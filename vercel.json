@@ -3,7 +3,7 @@
   "framework": null,
   "installCommand": "",
   "buildCommand": "",
-  "outputDirectory": "site",
+  "outputDirectory": ".",
   "cleanUrls": true,
   "fluid": true
 }
