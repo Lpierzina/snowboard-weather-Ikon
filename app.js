@@ -5,6 +5,7 @@ import { calculatePowderScore, snowQualityAssessment } from './powder-score.js';
 import { reliabilityScore } from './forecast-uncertainty.js';
 import { elevationStatus } from './elevation-forecast.js';
 import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchModelComparison, providerMetadata } from './weather-provider.js';
+import { RESORT_IMAGES } from './resort-images.js';
 
 const RESORTS = [
   {id:'revelstoke',name:'Revelstoke Mountain Resort',place:'British Columbia, Canada',region:'canada',lat:50.96,lon:-118.16,elevation:1770,ikon:true,base:true},
@@ -68,7 +69,6 @@ const RESORTS = [
   }
 }));
 
-const RESORT_IMAGES = Array.from({ length: 5 }, (_, index) => `assets/resorts/mountain-${index + 1}.webp`);
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const byId = id => RESORTS.find(resort => resort.id === id);
@@ -150,9 +150,9 @@ function card(resort, index) {
   const result = evaluation(resort);
   const day = bestDay(resort);
   const summary = result?.summary;
-  const image = RESORT_IMAGES[RESORTS.indexOf(resort) % RESORT_IMAGES.length];
+  const image = RESORT_IMAGES[resort.id];
   return `<article class="card">
-    <div class="card-top powder-art"><img src="${image}" alt="Snow-covered mountain landscape, illustrative" loading="lazy" width="900" height="506"><span class="rank">#${index + 1} · ${state.sort === 'name' ? 'RESORT' : 'POWDER RANK'}</span>${resort.ikon ? '<span class="ikon">IKON DESTINATION</span>' : ''}</div>
+    <div class="card-top powder-art"><img src="${image.src}" alt="${esc(image.alt)}" loading="lazy" width="960" height="640"><span class="rank">#${index + 1} · ${state.sort === 'name' ? 'RESORT' : 'POWDER RANK'}</span>${resort.ikon ? '<span class="ikon">IKON DESTINATION</span>' : ''}<a class="photo-credit" href="${image.source}" target="_blank" rel="noopener" title="${esc(image.credit)} · ${esc(image.license)}">Photo: ${esc(image.credit)} · ${esc(image.license)} ↗</a></div>
     <div class="card-body"><h3>${esc(resort.name)}</h3><div class="location">⌖ ${esc(resort.place)}</div>
       <div class="score-row">${scoreMarkup(result?.score)}<div><div class="metric-label">Forecast next ${periodLabel(state.hours)}</div><div class="big-num">${summary ? formatSnow(summary.snowfallCm, state.units).replace(' ', '<span class="unit"> ') + '</span>' : '—'}</div></div></div>
       <div class="forecast-grid">

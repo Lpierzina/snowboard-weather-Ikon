@@ -36,7 +36,7 @@ Missing nonessential inputs are not replaced. Available weights are normalized a
 - [Open-Meteo Forecast API](https://open-meteo.com/en/docs): best-match, GFS, ICON, and ECMWF model output (CC BY 4.0 attribution required).
 - [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api): individual GFS ensemble members.
 - [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles and Leaflet from a public CDN.
-- Original bundled WebP hero artwork generated for Powder Chase, plus optimized bundled resort-card landscapes from the project's existing Unsplash image set.
+- Original bundled WebP hero artwork generated for Powder Chase, plus an optimized resort-specific Wikimedia Commons photo for every mountain card. Each card links to its source, photographer, and license.
 
 Network access is required. For significant production traffic, review Open-Meteo's licence and use a production tile provider or self-host tiles. The app contains no secrets or undocumented environment variables.
 
