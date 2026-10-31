@@ -1,30 +1,57 @@
-# Powder Chase
+# Powder Chase v3
 
-Static ski and snowboard storm tracker. Serve the folder as a static website. No build step or API key required.
+Static ski and snowboard forecast intelligence for 50 destinations. No build step, account, private API key, or backend is required.
 
-## Version 2
+## Implemented
 
-- 50 ski destinations with searchable IKON destination discovery flags.
-- Interactive snowfall pin map (Leaflet + CARTO/OpenStreetMap) sharing forecast periods and resort filters with the leaderboard. The map pins represent modeled mountain snowfall, **not** radar or verified resort snow reports.
-- Resort detail popups and local saved-mountain watchlist.
-- Cinematic mountain photography and responsive alpine dashboard.
+- Global US/Metric display mode persisted in `localStorage`; calculations stay in canonical °C, km/h, cm, m, and meters of visibility.
+- Batched Open-Meteo best-match forecasts at the directory's mountain reference elevation.
+- Deterministic experimental Powder Chase Score, daily recommendation, snow-quality estimate, completeness disclosure, and score explanation.
+- On-demand NOAA GFS, DWD ICON, and ECMWF IFS comparison.
+- NOAA GFS ensemble-member P10, median, P90, spread, and agreement labels where the provider returns enough members.
+- Resort-local day grouping with IANA time zones returned by Open-Meteo.
+- Forecast/observation separation. No observation feed is configured, so the UI explicitly reports observed snowfall as unavailable.
+- Snowfall, score, and agreement map modes; agreement remains gray until comparison data is available.
+- Saved mountains, IKON discovery filters, 24/48/72-hour and seven-day windows, responsive details, and reduced-motion support.
 
-**External resources:** live forecasts use Open-Meteo, map tiles come from OpenStreetMap's standard public tile service (subject to its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/)), the Leaflet map library loads from a public CDN, and decorative mountain photos load from Unsplash. Network access is needed. If map assets are blocked, the forecast cards remain available. For production at significant traffic, switch to a commercial or self-hosted tile service.
+## Evidence limits
 
-**Pass accuracy:** the IKON and Base labels are an exploratory guide, not a determination of eligibility or remaining ski days. Verify access against the [official current season directory](https://www.ikonpass.com/en/destinations) and the [pass comparison](https://www.ikonpass.com/en/compare-benefits). Some worldwide multi-resort destinations are represented by a single approximate reference coordinate. Base candidates have deliberately conservative coverage pending a complete entitlement dataset.
+The existing directory contains approximate mountain reference points, not a verified base/mid/summit survey. Those points are retained as the mid-mountain forecast location and are explicitly marked unverified in code. Base and summit remain unavailable rather than being inferred. Open-Meteo's `elevation` parameter performs statistical downscaling of gridded model output; it does not turn a forecast into an observation at that elevation.
 
-**DADA:** the requested AnEntrypoint/dada package could not be independently verified in this build environment, so no unverified design automation was installed. The visual style uses project-local CSS.
+The Powder Chase Score is a proprietary experimental heuristic, not a safety assessment or scientifically validated measure of ride quality. It uses:
 
-Live forecast data is requested from [Open-Meteo](https://open-meteo.com/) for mountain coordinates. Forecast values are not observed resort reports. IKON pass information is an exploratory directory; verify eligibility, exclusions, and operating status with the official provider.
+| Component | Configured weight |
+| --- | ---: |
+| Forecast snowfall | 40% |
+| Forecast snow-quality potential | 20% |
+| Wind | 15% |
+| Observed snowfall | 10% |
+| Visibility | 10% |
+| Forecast reliability | 5% |
 
-## Preview
+Missing nonessential inputs are not replaced. Available weights are normalized and the UI discloses coverage. Snowfall, quality, and wind are minimum requirements. See `powder-score.js` for the deterministic piecewise-linear curves.
+
+## Data and external resources
+
+- [Open-Meteo Forecast API](https://open-meteo.com/en/docs): best-match, GFS, ICON, and ECMWF model output (CC BY 4.0 attribution required).
+- [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api): individual GFS ensemble members.
+- [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles and Leaflet from a public CDN.
+- Original bundled WebP hero artwork generated for Powder Chase.
+
+Network access is required. For significant production traffic, review Open-Meteo's licence and use a production tile provider or self-host tiles. The app contains no secrets or undocumented environment variables.
+
+IKON labels are discovery aids, not access determinations. Verify current access, exclusions, resort operations, road conditions, and avalanche advisories with official sources.
+
+## Preview and tests
 
 ```sh
 python3 -m http.server 8080
+# open http://localhost:8080
+
+npm test
+npm run check
 ```
 
-Open http://localhost:8080 when serving this directory.
+## Static deployment
 
-## Deploy
-
-Upload the folder contents with `index.html` at the static site root. Network access is needed for weather requests and remote imagery. On API failure, the application shows an error rather than fabricated snowfall.
+Upload the deployment archive contents with `index.html` at the archive root. The archive must contain only regular files; do not zip the parent directory.

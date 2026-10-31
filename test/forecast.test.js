@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { aggregateRows, localDateKey, consolidateModels } from '../forecast-aggregation.js';
+import { normalizeForecast } from '../forecast-normalizer.js';
+import { uncertaintyFromTotals } from '../forecast-uncertainty.js';
+
+test('normalizer preserves missing values and rejects invalid time rows', () => {
+  const forecast = normalizeForecast({
+    elevation: 2000,
+    timezone: 'America/Denver',
+    hourly: {
+      time: [100, 200, 'bad'],
+      snowfall: [1, -2, 4],
+      temperature_2m: [-5, null, -4],
+      wind_speed_10m: [10, 20, 30]
+    }
+  });
+  assert.equal(forecast.rows.length, 2);
+  assert.deepEqual(forecast.rows.map(row => row.snowfallCm), [1, 0]);
+  assert.equal(forecast.rows[1].temperatureC, null);
+});
+
+test('hourly snowfall aggregation handles partial values', () => {
+  const result = aggregateRows([
+    { time: 1, snowfallCm: 2, precipitationMm: 3, rainMm: 0, temperatureC: -4, windKmh: 10, gustKmh: 20, visibilityM: 5000, freezingLevelM: 1500 },
+    { time: 2, snowfallCm: 3, precipitationMm: 4, rainMm: 0, temperatureC: null, windKmh: 30, gustKmh: null, visibilityM: null, freezingLevelM: 1700 }
+  ]);
+  assert.equal(result.snowfallCm, 5);
+  assert.equal(result.maximumWindKmh, 30);
+  assert.equal(result.averageTemperatureC, -4);
+});
+
+test('local date grouping respects resort time zones', () => {
+  const timestamp = Date.parse('2026-01-01T02:00:00Z') / 1000;
+  assert.equal(localDateKey(timestamp, 'America/Denver'), '2025-12-31');
+  assert.equal(localDateKey(timestamp, 'Asia/Tokyo'), '2026-01-01');
+});
+
+test('model consolidation uses a median and uncertainty uses percentiles', () => {
+  const consolidated = consolidateModels([
+    { summary: { snowfallCm: 10 } },
+    { summary: { snowfallCm: 30 } },
+    { summary: { snowfallCm: 20 } }
+  ]);
+  assert.equal(consolidated.snowfallCm, 20);
+  const uncertainty = uncertaintyFromTotals([0, 10, 20, 30, 40]);
+  assert.equal(uncertainty.median, 20);
+  assert.equal(uncertainty.validMembers, 5);
+  assert.ok(uncertainty.p10 < uncertainty.p90);
+});
