@@ -7,7 +7,7 @@ test('every resort has a local, attributed mountain photo', async () => {
   const appSource = await readFile(new URL('../app.js', import.meta.url), 'utf8');
   const resortIds = [...appSource.matchAll(/\{id:'([^']+)',name:/g)].map(match => match[1]);
 
-  assert.equal(resortIds.length, 52);
+  assert.equal(resortIds.length, 53);
   assert.deepEqual(Object.keys(RESORT_IMAGES), resortIds);
 
   await Promise.all(resortIds.map(async id => {

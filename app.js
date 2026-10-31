@@ -48,6 +48,7 @@ const RESORTS = [
   {id:'eldora',name:'Eldora Mountain Resort',place:'Colorado, United States',region:'us',lat:39.94,lon:-105.59,elevation:2900,ikon:true,base:false},
   {id:'june',name:'June Mountain',place:'California, United States',region:'us',lat:37.76,lon:-119.09,elevation:2700,ikon:true,base:false},
   {id:'alyerska',name:'Alyeska Resort',place:'Alaska, United States',region:'us',lat:60.97,lon:-149.10,elevation:550,ikon:true,base:false},
+  {id:'snowshoe',name:'Snowshoe Mountain',place:'West Virginia, United States',region:'us',lat:38.41,lon:-79.99,elevation:1350,ikon:true,base:true},
   {id:'sugarbush',name:'Sugarbush Resort',place:'Vermont, United States',region:'us',lat:44.14,lon:-72.90,elevation:900,ikon:true,base:false},
   {id:'stratton',name:'Stratton Mountain',place:'Vermont, United States',region:'us',lat:43.11,lon:-72.91,elevation:850,ikon:true,base:false},
   {id:'killington',name:'Killington',place:'Vermont, United States',region:'us',lat:43.63,lon:-72.80,elevation:1100,ikon:true,base:false},
