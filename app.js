@@ -1,7 +1,11 @@
-/* Powder Chase — static, no-key Open-Meteo resort forecast client.
- * IKON tags are indicative destination discovery, not pass access verification.
- */
-'use strict';
+/* Powder Chase v3 — static, no-key Open-Meteo resort forecast client. */
+import { formatElevation, formatFreezingLevel, formatSnow, formatTemperature, formatVisibility, formatWind } from './units.js';
+import { aggregateByLocalDay, consolidateModels, summarizeForecast } from './forecast-aggregation.js';
+import { calculatePowderScore, snowQualityAssessment } from './powder-score.js';
+import { reliabilityScore } from './forecast-uncertainty.js';
+import { elevationStatus } from './elevation-forecast.js';
+import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchModelComparison, providerMetadata } from './weather-provider.js';
+
 const RESORTS = [
   {id:'revelstoke',name:'Revelstoke Mountain Resort',place:'British Columbia, Canada',region:'canada',lat:50.96,lon:-118.16,elevation:1770,ikon:true,base:true},
   {id:'kicking-horse',name:'Kicking Horse',place:'British Columbia, Canada',region:'canada',lat:51.30,lon:-117.05,elevation:1900,ikon:false,base:false},
@@ -53,174 +57,351 @@ const RESORTS = [
   {id:'grandvalira',name:'Grandvalira Resorts',place:'Andorra',region:'europe',lat:42.54,lon:1.72,elevation:2100,ikon:true,base:false},
   {id:'kitzbuhel',name:'Kitzbühel',place:'Tyrol, Austria',region:'europe',lat:47.44,lon:12.39,elevation:1500,ikon:true,base:false},
   {id:'dolomiti',name:'Dolomiti Superski',place:'Dolomites, Italy',region:'europe',lat:46.54,lon:11.72,elevation:2000,ikon:true,base:false}
-];
-// Broadly varying landscape assets; remote imagery is decorative and not purported to depict exact resorts.
-const IMAGES = [
- 'https://images.unsplash.com/photo-1454496522488-7a8e488e860b?auto=format&fit=crop&w=700&q=75',
- 'https://images.unsplash.com/photo-1517299321609-52687d1bc55a?auto=format&fit=crop&w=700&q=75',
- 'https://images.unsplash.com/photo-1486911278844-a81c5267e227?auto=format&fit=crop&w=700&q=75',
- 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=700&q=75',
- 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?auto=format&fit=crop&w=700&q=75'
-];
-const $=s=>document.querySelector(s);
-const state={hours:72,region:'all',pass:'all',query:'',sort:'snow',forecasts:new Map(),failed:new Set(),loading:true};
-let map=null,markerLayer=null,lastBoundsKey='';
+].map(resort => ({
+  ...resort,
+  timezone: null,
+  officialWebsite: null,
+  elevations: {
+    base: null,
+    mid: { lat: resort.lat, lon: resort.lon, elevation: resort.elevation, verified: false },
+    summit: null
+  }
+}));
+
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+const byId = id => RESORTS.find(resort => resort.id === id);
+const periodLabel = hours => hours === 168 ? '7 days' : `${hours} hours`;
+const dateLabel = (date, timezone) => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: timezone || 'UTC' }).format(new Date(`${date}T12:00:00Z`));
+const state = {
+  hours: 72, region: 'all', pass: 'all', query: '', sort: 'score', units: localStorage.getItem('powder-chase-units') === 'metric' ? 'metric' : 'us',
+  elevation: 'mid', mapMode: 'snow', forecasts: new Map(), agreements: new Map(), failed: new Set(), loading: true, detailController: null
+};
+let map = null;
+let markerLayer = null;
+let lastBoundsKey = '';
 let favorites;
-try{favorites=new Set(JSON.parse(localStorage.getItem('powder-chase-favorites')||'[]'))}catch{favorites=new Set()}
-const fmt=n=>Number.isFinite(n)?n.toFixed(1):'—';
-const inches=cm=>cm/2.54;
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const byId=id=>RESORTS.find(r=>r.id===id);
-function summary(r,hours=state.hours){
- const data=state.forecasts.get(r.id);
- if(!data)return null;
- const now=Date.now()/1000;
- const rows=data.filter(x=>x.time>=now-3600&&x.time<now+hours*3600);
- if(!rows.length)return null;
- const snow=rows.reduce((a,b)=>a+(b.snow||0),0);
- const peak=rows.reduce((a,b)=>b.snow>a.snow?b:a,rows[0]);
- const maxWind=Math.max(...rows.map(x=>x.wind||0));
- const avgTemp=rows.reduce((a,b)=>a+b.temp,0)/rows.length;
- const daily=new Map();
- for(const row of rows){const key=new Date(row.time*1000).toISOString().slice(0,10);const val=daily.get(key)||{snow:0,wind:0,count:0};val.snow+=row.snow;val.wind+=row.wind;val.count++;daily.set(key,val)}
- const best=[...daily.entries()].map(([date,d])=>({date,snow:d.snow,wind:d.wind/d.count,score:d.snow-Math.max(0,d.wind-25)*.1})).sort((a,b)=>b.score-a.score)[0];
- return {snow,inches:inches(snow),peak,maxWind,avgTemp,best,daily:[...daily.entries()]};
-}
-function filtered(){
- const results=RESORTS.filter(r=>(state.region==='all'||state.region===r.region)&&(state.pass==='all'||(state.pass==='ikon'?r.ikon:r.base))&&(r.name+' '+r.place).toLowerCase().includes(state.query.toLowerCase()));
- results.sort((a,b)=>{
-  if(state.sort==='name')return a.name.localeCompare(b.name);
-  const sa=summary(a),sb=summary(b);
-  if(!sa)return 1;if(!sb)return -1;
-  return state.sort==='day'?(sb.best?.score||0)-(sa.best?.score||0):sb.snow-sa.snow;
- });
- return results;
-}
-function status(){
- const loaded=state.forecasts.size,failed=state.failed.size,total=RESORTS.length;
- const el=$('#status');
- el.classList.toggle('error',loaded===0&&!state.loading);
- const msg=state.loading?`Updating forecasts · ${loaded+failed}/${total} mountains`:
-  loaded===0?'Forecast service unavailable — retry by refreshing':
-  failed?`Updated ${loaded} resorts · ${failed} unavailable`:`Live forecasts · ${loaded} mountains`;
- el.querySelector('span:last-child').textContent=msg;
-}
-function card(r,i){
- const s=summary(r);const img=IMAGES[Math.abs(RESORTS.indexOf(r))%IMAGES.length];
- return `<article class="card"><div class="card-top"><img src="${img}" alt="Snowy mountain landscape (illustrative)" loading="lazy" onerror="this.style.display='none'"><span class="rank">#${i+1} · ${state.sort==='name'?'RESORT':'POWDER RANK'}</span>${r.ikon?'<span class="ikon">IKON DESTINATION</span>':''}</div><div class="card-body"><h3>${esc(r.name)}</h3><div class="location">⌖ ${esc(r.place)}</div><div class="metric-row"><div><div class="metric-label">Next ${state.hours===168?'7 days':state.hours+' hours'}</div><div class="big-num">${s?fmt(s.inches):'—'}<span class="unit"> in</span></div></div><div class="weather-chip">${s?'<b>'+Math.round(s.avgTemp)+'°C</b><br>'+Math.round(s.maxWind)+' km/h peak wind':'Forecast<br>unavailable'}</div></div><div class="mini-divider"></div><div class="card-foot"><button class="more" data-detail="${r.id}">View mountain forecast ↗</button><button class="fav ${favorites.has(r.id)?'saved':''}" aria-label="${favorites.has(r.id)?'Remove':'Save'} ${esc(r.name)}" data-fav="${r.id}">${favorites.has(r.id)?'★':'☆'}</button></div></div></article>`;
-}
-function render(){
- const matches=filtered();
- $('#result-count').textContent=`${matches.length} mountains · ${state.hours===168?'7-day':state.hours+'-hour'} forecast`;
- $('#cards').innerHTML=matches.length?matches.map(card).join(''):'<div class="empty"><strong>No mountains found</strong>Try a different location or pass filter.</div>';
- status();renderFavorites();renderMap();
-}
-function mapColor(inch){
- if(inch==null)return 'empty-pin';
- if(inch>=12)return 'epic';
- if(inch>=6)return 'heavy';
- if(inch>=2)return 'good';
- return '';
-}
-function initMap(){
- if(typeof L==='undefined'){
-  $('#map').innerHTML='<div class="map-fallback"><div><strong>Map tiles are unavailable</strong><p>The forecast leaderboard above still works. Check your connection or content blocker to load the interactive map.</p></div></div>';
-  return;
- }
- $('#map').innerHTML='';
- map=L.map('map',{scrollWheelZoom:false,worldCopyJump:true}).setView([43,-105],3);
- L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-  attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-  maxZoom:18
- }).addTo(map);
- markerLayer=L.layerGroup().addTo(map);
- renderMap();
-}
-function renderMap(){
- const items=filtered();
- $('#map-count').textContent=items.length+' mountain markers · '+(state.hours===168?'7-day':state.hours+'-hour')+' forecast';
- if(!map||!markerLayer)return;
- markerLayer.clearLayers();
- for(const r of items){
-  const s=summary(r),inch=s?.inches??null;
-  const cls=mapColor(inch);
-  const label=inch==null?'—':fmt(inch);
-  const icon=L.divIcon({className:'',html:'<div class="map-pin '+cls+'">'+label+' <span>in</span></div>',iconSize:[46,30],iconAnchor:[23,15]});
-  const marker=L.marker([r.lat,r.lon],{icon,title:r.name}).addTo(markerLayer);
-  marker.bindPopup('<strong>'+esc(r.name)+'</strong><br>'+esc(r.place)+'<br><b>'+(inch==null?'Forecast unavailable':fmt(inch)+' in predicted snow')+'</b><br><button type="button" data-detail="'+r.id+'">View mountain forecast ↗</button>');
- }
- const key=state.region+'|'+state.pass+'|'+state.query;
- if(items.length&&key!==lastBoundsKey){
-  const bounds=L.latLngBounds(items.map(r=>[r.lat,r.lon]));
-  map.fitBounds(bounds.pad(.22),{maxZoom:items.length===1?9:7,animate:false});
-  lastBoundsKey=key;
- }
-}
-function renderFavorites(){
- const list=[...favorites].map(byId).filter(Boolean);
- $('#watchlist').innerHTML=list.length?list.map(r=>{const s=summary(r);return `<div class="watch-card"><strong>${esc(r.name)}</strong><div class="small">${esc(r.place)}</div><div><span class="big-num" style="font-size:34px">${s?fmt(s.inches):'—'}</span> <span class="small">in next ${state.hours===168?'7 days':state.hours+'h'}</span></div><button data-detail="${r.id}">View forecast →</button> &nbsp; <button data-fav="${r.id}" aria-label="Remove saved resort">Remove ★</button></div>`}).join(''):'<div class="empty"><strong>Your mountain lineup starts here.</strong>Tap ☆ on a resort to save it to your watchlist.</div>';
-}
-function showDetail(id){
- const r=byId(id);if(!r)return;
- const data=state.forecasts.get(id);
- const summaries=[24,48,72,168].map(h=>summary(r,h));
- $('#detail-title').textContent=r.name;$('#detail-location').textContent=r.place;
- if(!data){$('#detail-body').innerHTML='<div class="insight">A forecast is not available for this mountain. Please refresh to retry.</div>';$('#detail').showModal();return}
- const seven=summary(r,168);
- const forecast=seven?.daily||[];
- const max=Math.max(1,...forecast.map(([,d])=>d.snow));
- const best=seven?.best;
- const bars=forecast.slice(0,7).map(([day,d])=>`<div class="bar-wrap"><b>${fmt(inches(d.snow))} in</b><div class="bar" style="height:${Math.max(3,Math.round(d.snow/max*110))}px"></div><div>${new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',timeZone:'UTC'})}</div></div>`).join('');
- $('#detail-body').innerHTML=`<div class="modal-stats">${summaries.map((s,i)=>`<div class="modal-stat"><span class="small">${[24,48,72,168][i]===168?'7 days':[24,48,72][i]+' hours'}</span><b>${s?fmt(s.inches):'—'} in</b></div>`).join('')}</div>
- <div class="kicker">7-day snowfall outlook</div><div class="bar-chart">${bars}</div>
- <div class="insight"><strong>❄ Best upcoming powder window</strong><div>${best?`${new Date(best.date+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric',timeZone:'UTC'})}: ${fmt(inches(best.snow))} in forecast. Our simple score favors fresh snow and penalizes strong average winds.`:'Not enough forecast data to select a day.'}</div></div>
- <p class="small">Forecast generated from Open-Meteo hourly model values near approximately ${r.elevation} m mountain elevation. Daily bars use UTC calendar days for comparison. Resort snowpack, lift operations, road conditions and avalanche hazards are not provided.</p>
- <div class="actions"><a class="btn primary" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.name+', '+r.place)}" target="_blank" rel="noopener">See mountain map ↗</a>${r.ikon?'<a class="btn secondary" href="https://www.ikonpass.com/en/shop-passes/ikon-pass" target="_blank" rel="noopener">Verify IKON pass access ↗</a>':''}</div>`;
- $('#detail').showModal();
-}
-function bind(){
- $('#search').addEventListener('input',e=>{state.query=e.target.value.trim();render()});
- $('#region').addEventListener('change',e=>{state.region=e.target.value;render()});
- $('#pass').addEventListener('change',e=>{state.pass=e.target.value;render()});
- $('#sort').addEventListener('change',e=>{state.sort=e.target.value;render()});
- document.querySelectorAll('[data-hours]').forEach(el=>el.addEventListener('click',()=>{
-  state.hours=Number(el.dataset.hours);document.querySelectorAll('[data-hours]').forEach(b=>b.classList.toggle('active',b===el));render();
- }));
- document.addEventListener('click',e=>{
-  const save=e.target.closest('[data-fav]');if(save){const id=save.dataset.fav;if(favorites.has(id))favorites.delete(id);else favorites.add(id);try{localStorage.setItem('powder-chase-favorites',JSON.stringify([...favorites]))}catch{}render();return}
-  const details=e.target.closest('[data-detail]');if(details)showDetail(details.dataset.detail);
- });
- $('#ikon-cta').addEventListener('click',()=>{$('#pass').value='ikon';state.pass='ikon';render();$('#finder').scrollIntoView({behavior:'smooth'})});
- $('#close-dialog').addEventListener('click',()=>$('#detail').close());
- $('#detail').addEventListener('click',e=>{if(e.target===$('#detail'))$('#detail').close()});
-}
-async function fetchChunk(chunk){
- const qs=new URLSearchParams({
-  latitude:chunk.map(r=>r.lat).join(','),longitude:chunk.map(r=>r.lon).join(','),
-  hourly:'snowfall,temperature_2m,wind_speed_10m',forecast_days:'8',
-  timeformat:'unixtime',timezone:'GMT',wind_speed_unit:'kmh'
- });
- const ctl=new AbortController();const timeout=setTimeout(()=>ctl.abort(),17000);
- try{
-  const res=await fetch('https://api.open-meteo.com/v1/forecast?'+qs,{signal:ctl.signal});
-  if(!res.ok)throw Error('Weather API returned '+res.status);
-  const body=await res.json();const results=Array.isArray(body)?body:[body];
-  if(results.length!==chunk.length)throw Error('Unexpected forecast response size');
-  results.forEach((obj,i)=>{
-   const h=obj.hourly;
-   if(!h||!Array.isArray(h.time)||!Array.isArray(h.snowfall))throw Error('Incomplete forecast data');
-   const points=h.time.map((time,j)=>({time:Number(time),snow:Math.max(0,Number(h.snowfall[j])||0),temp:Number(h.temperature_2m[j])||0,wind:Number(h.wind_speed_10m[j])||0}));
-   state.forecasts.set(chunk[i].id,points);
+try { favorites = new Set(JSON.parse(localStorage.getItem('powder-chase-favorites') || '[]')); } catch { favorites = new Set(); }
+
+function evaluation(resort, hours = state.hours, forecast = state.forecasts.get(resort.id), reliability = null) {
+  const summary = summarizeForecast(forecast, hours);
+  if (!summary) return null;
+  const quality = snowQualityAssessment(summary, resort.elevations.mid.elevation);
+  const score = calculatePowderScore({
+    snowfallCm: summary.snowfallCm,
+    qualityScore: quality.score,
+    maximumWindKmh: summary.maximumWindKmh,
+    observedSnowCm: null,
+    averageVisibilityM: summary.averageVisibilityM,
+    reliabilityScore: reliability
   });
- }catch(e){chunk.forEach(r=>state.failed.add(r.id));console.warn('Forecast unavailable for a group:',e.message)}
- finally{clearTimeout(timeout);render()}
+  return { summary, quality, score };
 }
-async function load(){
- state.loading=true;render();
- const chunks=[];for(let i=0;i<RESORTS.length;i+=5)chunks.push(RESORTS.slice(i,i+5));
- // Bounded concurrency to avoid overwhelming a no-key public forecast service.
- for(let i=0;i<chunks.length;i+=3)await Promise.all(chunks.slice(i,i+3).map(fetchChunk));
- state.loading=false;render();
+
+function bestDay(resort, forecast = state.forecasts.get(resort.id)) {
+  const days = aggregateByLocalDay(forecast, forecast?.timezone || 'UTC').slice(0, 7).map(day => {
+    const quality = snowQualityAssessment(day.summary, resort.elevations.mid.elevation);
+    const score = calculatePowderScore({
+      snowfallCm: day.summary.snowfallCm,
+      qualityScore: quality.score,
+      maximumWindKmh: day.summary.maximumWindKmh,
+      observedSnowCm: null,
+      averageVisibilityM: day.summary.averageVisibilityM,
+      reliabilityScore: null
+    });
+    return { ...day, quality, score };
+  }).filter(day => Number.isFinite(day.score.score));
+  return days.sort((a, b) => b.score.score - a.score.score || a.date.localeCompare(b.date))[0] || null;
 }
-bind();render();load();
+
+function filtered() {
+  const matches = RESORTS.filter(resort =>
+    (state.region === 'all' || state.region === resort.region) &&
+    (state.pass === 'all' || (state.pass === 'ikon' ? resort.ikon : resort.base)) &&
+    `${resort.name} ${resort.place}`.toLowerCase().includes(state.query.toLowerCase())
+  );
+  return matches.sort((a, b) => {
+    if (state.sort === 'name') return a.name.localeCompare(b.name);
+    const ea = evaluation(a);
+    const eb = evaluation(b);
+    if (!ea) return 1;
+    if (!eb) return -1;
+    if (state.sort === 'snow' || state.sort === 'storm') return eb.summary.snowfallCm - ea.summary.snowfallCm || a.name.localeCompare(b.name);
+    if (state.sort === 'day') return (bestDay(b)?.score.score || -1) - (bestDay(a)?.score.score || -1) || a.name.localeCompare(b.name);
+    if (state.sort === 'agreement') {
+      const aa = state.agreements.get(a.id);
+      const ab = state.agreements.get(b.id);
+      if (!aa && !ab) return a.name.localeCompare(b.name);
+      if (!aa) return 1;
+      if (!ab) return -1;
+      return aa.relativeSpread - ab.relativeSpread || a.name.localeCompare(b.name);
+    }
+    return eb.score.score - ea.score.score || eb.summary.snowfallCm - ea.summary.snowfallCm || a.name.localeCompare(b.name);
+  });
+}
+
+function scoreMarkup(score) {
+  if (!score || !Number.isFinite(score.score)) return '<div class="score unavailable"><b>—</b><span>Score unavailable</span></div>';
+  return `<div class="score score-${Math.floor(score.score / 20)}" role="img" aria-label="Powder Chase Score ${score.score} out of 100"><b>${score.score}</b><span>/ 100<br>${esc(score.label)}</span></div>`;
+}
+
+function card(resort, index) {
+  const result = evaluation(resort);
+  const day = bestDay(resort);
+  const summary = result?.summary;
+  return `<article class="card">
+    <div class="card-top powder-art"><span class="rank">#${index + 1} · ${state.sort === 'name' ? 'RESORT' : 'POWDER RANK'}</span>${resort.ikon ? '<span class="ikon">IKON DESTINATION</span>' : ''}</div>
+    <div class="card-body"><h3>${esc(resort.name)}</h3><div class="location">⌖ ${esc(resort.place)}</div>
+      <div class="score-row">${scoreMarkup(result?.score)}<div><div class="metric-label">Forecast next ${periodLabel(state.hours)}</div><div class="big-num">${summary ? formatSnow(summary.snowfallCm, state.units).replace(' ', '<span class="unit"> ') + '</span>' : '—'}</div></div></div>
+      <div class="forecast-grid">
+        <span><small>BEST DAY</small><b>${day ? dateLabel(day.date, state.forecasts.get(resort.id)?.timezone).split(',')[0] : 'Unavailable'}</b></span>
+        <span><small>TEMP</small><b>${formatTemperature(summary?.averageTemperatureC, state.units)}</b></span>
+        <span><small>PEAK WIND</small><b>${formatWind(summary?.maximumWindKmh, state.units)}</b></span>
+        <span><small>ELEVATION</small><b>Mid · ${formatElevation(resort.elevation, state.units)}</b></span>
+      </div>
+      <div class="data-note">${result?.score.partial ? `Partial score · ${result.score.coverage}% data completeness` : 'Full score inputs available'} · Updated ${summary ? 'from live forecast' : 'unavailable'}</div>
+      <div class="mini-divider"></div><div class="card-foot"><button class="more" data-detail="${resort.id}">View mountain intelligence ↗</button><button class="fav ${favorites.has(resort.id) ? 'saved' : ''}" aria-label="${favorites.has(resort.id) ? 'Remove' : 'Save'} ${esc(resort.name)}" data-fav="${resort.id}">${favorites.has(resort.id) ? '★' : '☆'}</button></div>
+    </div></article>`;
+}
+
+function status() {
+  const loaded = state.forecasts.size;
+  const failed = state.failed.size;
+  const element = $('#status');
+  element.classList.toggle('error', loaded === 0 && !state.loading);
+  element.querySelector('span:last-child').textContent = state.loading
+    ? `Updating forecasts · ${loaded + failed}/${RESORTS.length} mountains`
+    : loaded === 0 ? 'Forecast service unavailable — refresh to retry'
+      : failed ? `Updated ${loaded} resorts · ${failed} unavailable` : `Live forecasts · ${loaded} mountains`;
+}
+
+function render() {
+  const matches = filtered();
+  $('#result-count').textContent = `${matches.length} mountains · ${periodLabel(state.hours)} · ${state.elevation}-mountain`;
+  $('#cards').innerHTML = matches.length ? matches.map(card).join('') : '<div class="empty"><strong>No mountains found</strong>Try a different location or pass filter.</div>';
+  $('#unit-us').classList.toggle('active', state.units === 'us');
+  $('#unit-metric').classList.toggle('active', state.units === 'metric');
+  status();
+  renderFavorites();
+  renderMap();
+}
+
+function renderFavorites() {
+  const list = [...favorites].map(byId).filter(Boolean);
+  $('#watchlist').innerHTML = list.length ? list.map(resort => {
+    const result = evaluation(resort);
+    return `<div class="watch-card"><strong>${esc(resort.name)}</strong><div class="small">${esc(resort.place)}</div>${scoreMarkup(result?.score)}<div class="small">${result ? formatSnow(result.summary.snowfallCm, state.units) : 'Forecast unavailable'} next ${periodLabel(state.hours)}</div><button data-detail="${resort.id}">View forecast →</button> &nbsp; <button data-fav="${resort.id}">Remove ★</button></div>`;
+  }).join('') : '<div class="empty"><strong>Your mountain lineup starts here.</strong>Tap ☆ on a resort to save it.</div>';
+}
+
+function mapDisplay(resort) {
+  const result = evaluation(resort);
+  if (!result) return { label: '—', className: 'empty-pin' };
+  if (state.mapMode === 'score') {
+    const score = result.score.score;
+    return { label: Number.isFinite(score) ? String(score) : '—', className: Number.isFinite(score) ? `score-pin score-${Math.floor(score / 20)}` : 'empty-pin' };
+  }
+  if (state.mapMode === 'agreement') {
+    const agreement = state.agreements.get(resort.id);
+    if (!agreement) return { label: '—', className: 'empty-pin' };
+    const className = agreement.relativeSpread <= .35 ? 'score-pin score-4' : agreement.relativeSpread <= .8 ? 'score-pin score-2' : 'score-pin score-0';
+    return { label: `${Math.round(agreement.relativeSpread * 100)}%`, className };
+  }
+  const inches = result.summary.snowfallCm / 2.54;
+  const className = inches >= 12 ? 'epic' : inches >= 6 ? 'heavy' : inches >= 2 ? 'good' : '';
+  return { label: formatSnow(result.summary.snowfallCm, state.units), className };
+}
+
+function initMap() {
+  if (typeof L === 'undefined') {
+    $('#map').innerHTML = '<div class="map-fallback"><div><strong>Map assets unavailable</strong><p>The leaderboard still works.</p></div></div>';
+    return;
+  }
+  $('#map').innerHTML = '';
+  map = L.map('map', { scrollWheelZoom: false, worldCopyJump: true }).setView([43, -105], 3);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors', maxZoom: 18 }).addTo(map);
+  markerLayer = L.layerGroup().addTo(map);
+  renderMap();
+}
+
+function renderMap() {
+  const items = filtered();
+  $('#map-count').textContent = `${items.length} markers · ${state.mapMode === 'agreement' ? 'agreement requires an opened mountain comparison' : periodLabel(state.hours)}`;
+  document.querySelectorAll('[data-map-mode]').forEach(button => button.classList.toggle('active', button.dataset.mapMode === state.mapMode));
+  if (!map || !markerLayer) return;
+  markerLayer.clearLayers();
+  for (const resort of items) {
+    const display = mapDisplay(resort);
+    const icon = L.divIcon({ className: '', html: `<div class="map-pin ${display.className}">${display.label}</div>`, iconSize: [58, 30], iconAnchor: [29, 15] });
+    const marker = L.marker([resort.lat, resort.lon], { icon, title: resort.name }).addTo(markerLayer);
+    const result = evaluation(resort);
+    marker.bindPopup(`<strong>${esc(resort.name)}</strong><br>${esc(resort.place)}<br><b>${result ? `${formatSnow(result.summary.snowfallCm, state.units)} forecast · score ${result.score.score}` : 'Forecast unavailable'}</b><br><button type="button" data-detail="${resort.id}">View details ↗</button>`);
+  }
+  const key = `${state.region}|${state.pass}|${state.query}`;
+  if (items.length && key !== lastBoundsKey) {
+    map.fitBounds(L.latLngBounds(items.map(resort => [resort.lat, resort.lon])).pad(.22), { maxZoom: items.length === 1 ? 9 : 7, animate: false });
+    lastBoundsKey = key;
+  }
+}
+
+function contributionMarkup(score) {
+  const names = { snowfall: 'Fresh snowfall', quality: 'Snow quality', wind: 'Wind', observed: 'Recent observed snow', visibility: 'Visibility', reliability: 'Reliability' };
+  return Object.entries(names).map(([key, label]) => {
+    const value = score.contributions[key];
+    return `<li><span>${label}</span><b>${value ? `${value.points.toFixed(1)} / ${value.max.toFixed(1)}` : 'Unavailable'}</b></li>`;
+  }).join('');
+}
+
+async function showDetail(id) {
+  const resort = byId(id);
+  if (!resort) return;
+  state.detailController?.abort();
+  state.detailController = new AbortController();
+  const signal = state.detailController.signal;
+  $('#detail-title').textContent = resort.name;
+  $('#detail-location').textContent = resort.place;
+  $('#detail').showModal();
+  await renderDetail(resort, state.elevation, signal);
+}
+
+async function renderDetail(resort, level, signal) {
+  const status = elevationStatus(resort, level);
+  const selector = `<div class="elevation-tabs" role="tablist">${['base', 'mid', 'summit'].map(name => {
+    const available = elevationStatus(resort, name).available;
+    return `<button type="button" data-elevation="${name}" data-resort="${resort.id}" class="seg ${name === level ? 'active' : ''}" ${available ? '' : 'disabled'}>${name.toUpperCase()}</button>`;
+  }).join('')}</div>`;
+  if (!status.available) {
+    $('#detail-body').innerHTML = `${selector}<div class="insight">Verified ${level}-mountain elevation data unavailable. No elevation-specific forecast has been generated.</div>`;
+    return;
+  }
+  $('#detail-body').innerHTML = `${selector}<div class="loading"></div><p class="small">Loading elevation and model intelligence…</p>`;
+  try {
+    const forecast = level === 'mid' ? state.forecasts.get(resort.id) : await fetchElevationForecast(resort, level, signal);
+    const [models, ensembleTotals] = await Promise.all([
+      fetchModelComparison(resort, level, state.hours, signal),
+      fetchEnsembleTotals(resort, level, state.hours, signal)
+    ]);
+    const modelRows = models.map(model => ({ model, summary: summarizeForecast(model, state.hours) })).filter(item => item.summary);
+    const consolidated = consolidateModels(modelRows);
+    const { uncertaintyFromTotals } = await import('./forecast-uncertainty.js');
+    const uncertainty = uncertaintyFromTotals(ensembleTotals.length ? ensembleTotals : modelRows.map(item => item.summary.snowfallCm));
+    if (uncertainty) {
+      state.agreements.set(resort.id, uncertainty);
+      renderMap();
+    }
+    const result = evaluation(resort, state.hours, forecast, reliabilityScore(uncertainty));
+    const days = aggregateByLocalDay(forecast, forecast?.timezone || 'UTC').slice(0, 7);
+    const maxSnow = Math.max(1, ...days.map(day => day.summary.snowfallCm));
+    const best = bestDay(resort, forecast);
+    const bars = days.map(day => `<div class="bar-wrap"><b>${formatSnow(day.summary.snowfallCm, state.units)}</b><div class="bar" style="height:${Math.max(3, Math.round(day.summary.snowfallCm / maxSnow * 110))}px"></div><div>${dateLabel(day.date, forecast?.timezone).split(',')[0]}</div></div>`).join('');
+    const modelTable = modelRows.length ? modelRows.map(item => `<tr><th>${esc(item.model.model)}</th><td>${formatSnow(item.summary.snowfallCm, state.units)}</td><td>${formatElevation(item.model.elevationM, state.units)}</td><td>${periodLabel(state.hours)}</td></tr>`).join('') : '<tr><td colspan="4">Model comparison unavailable.</td></tr>';
+    const uncertaintyMarkup = uncertainty
+      ? `<div class="uncertainty"><div><small>EXPECTED (MEDIAN)</small><b>${formatSnow(uncertainty.median, state.units)}</b></div><div><small>P10–P90 RANGE</small><b>${formatSnow(uncertainty.p10, state.units)} – ${formatSnow(uncertainty.p90, state.units)}</b></div><div><small>AGREEMENT</small><b>${uncertainty.agreement}</b></div><p>${uncertainty.validMembers} valid ${ensembleTotals.length ? 'ensemble members' : 'model totals'}. This percentile range describes forecast spread, not guaranteed outcomes.</p></div>`
+      : '<div class="insight">Forecast uncertainty unavailable.</div>';
+    const explanation = best ? bestDayExplanation(best) : 'Not enough data to recommend a day.';
+    $('#detail-body').innerHTML = `${selector}
+      <div class="detail-hero">${scoreMarkup(result?.score)}<div><div class="kicker">${level} mountain · ${formatElevation(status.point.elevation, state.units)}</div><h3>${result?.score.label || 'Score unavailable'}</h3><p>${result?.quality.explanation || ''}</p></div></div>
+      <div class="modal-stats">
+        <div class="modal-stat"><span class="small">Forecast snowfall</span><b>${formatSnow(result?.summary.snowfallCm, state.units)}</b></div>
+        <div class="modal-stat"><span class="small">Temperature</span><b>${formatTemperature(result?.summary.averageTemperatureC, state.units)}</b></div>
+        <div class="modal-stat"><span class="small">Wind / gusts</span><b>${formatWind(result?.summary.maximumWindKmh, state.units)}</b><span>${formatWind(result?.summary.maximumGustKmh, state.units)}</span></div>
+        <div class="modal-stat"><span class="small">Visibility</span><b>${formatVisibility(result?.summary.averageVisibilityM, state.units)}</b><span>Freezing: ${formatFreezingLevel(result?.summary.averageFreezingLevelM, state.units)}</span></div>
+      </div>
+      <div class="detail-columns"><section><div class="kicker">Best day to ride</div><div class="insight"><strong>${best ? dateLabel(best.date, forecast?.timezone) : 'Unavailable'} · ${best?.score.score ?? '—'} / 100</strong><p>${explanation}</p></div></section>
+      <section><details><summary>Why this score?</summary><ul class="contributions">${result ? contributionMarkup(result.score) : ''}</ul><p class="small">${result?.score.partial ? `Partial score normalized across available components; ${result.score.coverage}% of configured input weight is present.` : ''}</p></details></section></div>
+      <div class="kicker">Daily snow accumulation</div><div class="bar-chart">${bars}</div>
+      <div class="kicker">Forecast uncertainty</div>${uncertaintyMarkup}
+      <div class="kicker">Model comparison</div><div class="table-scroll"><table class="model-table"><thead><tr><th>Model</th><th>Snowfall</th><th>Elevation</th><th>Period</th></tr></thead><tbody>${modelTable}</tbody></table></div>
+      ${consolidated ? `<p class="small">Consolidated snowfall: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b>. ${consolidated.method}. Correlated products are shown as model comparison, not independent proof.</p>` : ''}
+      <div class="observed-grid"><div><div class="kicker">Observed last 24 hours</div><strong>Observed snowfall unavailable.</strong><p>No licensed resort observation feed is configured; forecast values are never substituted.</p></div><div><div class="kicker">Forecast next 24 hours</div><strong>${formatSnow(summarizeForecast(forecast, 24)?.snowfallCm, state.units)}</strong><p>${providerMetadata.forecast}</p></div></div>
+      <p class="provenance">${status.disclosure} Forecast fetched ${new Date(forecast.generatedAt).toLocaleString()}. Official resort website and verified base/summit coordinates are unavailable in the current directory.</p>
+      <div class="warn-note"><b>Plan safely.</b> A favorable score does not guarantee safe terrain. Check official resort, avalanche-center, and road advisories before travel.</div>`;
+  } catch (error) {
+    if (error.name !== 'AbortError') $('#detail-body').innerHTML = `${selector}<div class="insight">Advanced forecast unavailable: ${esc(error.message)}</div>`;
+  }
+}
+
+function bestDayExplanation(day) {
+  const parts = [];
+  if (day.summary.snowfallCm >= 15) parts.push('significant new snow is forecast');
+  else if (day.summary.snowfallCm > 2.5) parts.push('fresh snow is forecast');
+  if (day.summary.maximumWindKmh < 40) parts.push('winds remain comparatively manageable');
+  else parts.push('strong wind remains a concern');
+  if (day.summary.averageVisibilityM < 1500) parts.push('visibility may be poor');
+  return `${parts.length ? parts.join(', ') : 'it has the strongest balanced daily score'}. This deterministic recommendation uses forecast snow, temperature, wind and visibility.`;
+}
+
+function bind() {
+  $('#search').addEventListener('input', event => { state.query = event.target.value.trim(); render(); });
+  $('#region').addEventListener('change', event => { state.region = event.target.value; render(); });
+  $('#pass').addEventListener('change', event => { state.pass = event.target.value; render(); });
+  $('#sort').addEventListener('change', event => { state.sort = event.target.value; render(); });
+  document.addEventListener('click', event => {
+    const period = event.target.closest('[data-hours]');
+    if (period) {
+      state.hours = Number(period.dataset.hours);
+      document.querySelectorAll('[data-hours]').forEach(button => button.classList.toggle('active', Number(button.dataset.hours) === state.hours));
+      render();
+      return;
+    }
+    const unit = event.target.closest('[data-units]');
+    if (unit) {
+      state.units = unit.dataset.units;
+      localStorage.setItem('powder-chase-units', state.units);
+      render();
+      return;
+    }
+    const mode = event.target.closest('[data-map-mode]');
+    if (mode) { state.mapMode = mode.dataset.mapMode; renderMap(); return; }
+    const save = event.target.closest('[data-fav]');
+    if (save) {
+      favorites.has(save.dataset.fav) ? favorites.delete(save.dataset.fav) : favorites.add(save.dataset.fav);
+      localStorage.setItem('powder-chase-favorites', JSON.stringify([...favorites]));
+      render();
+      return;
+    }
+    const detail = event.target.closest('[data-detail]');
+    if (detail) { showDetail(detail.dataset.detail); return; }
+    const elevation = event.target.closest('[data-elevation]');
+    if (elevation) {
+      state.elevation = elevation.dataset.elevation;
+      renderDetail(byId(elevation.dataset.resort), state.elevation, state.detailController.signal);
+    }
+  });
+  $('#ikon-cta').addEventListener('click', () => { $('#pass').value = 'ikon'; state.pass = 'ikon'; render(); $('#finder').scrollIntoView({ behavior: 'smooth' }); });
+  $('#close-dialog').addEventListener('click', () => { state.detailController?.abort(); $('#detail').close(); });
+  $('#detail').addEventListener('click', event => { if (event.target === $('#detail')) { state.detailController?.abort(); $('#detail').close(); } });
+}
+
+async function fetchChunk(chunk) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const forecasts = await fetchForecastBatch(chunk, controller.signal);
+    forecasts.forEach((forecast, index) => {
+      state.forecasts.set(chunk[index].id, forecast);
+      chunk[index].timezone = forecast.timezone;
+    });
+  } catch (error) {
+    chunk.forEach(resort => state.failed.add(resort.id));
+    console.warn('Forecast group unavailable:', error.message);
+  } finally {
+    clearTimeout(timeout);
+    render();
+  }
+}
+
+async function load() {
+  state.loading = true;
+  render();
+  const chunks = [];
+  for (let index = 0; index < RESORTS.length; index += 5) chunks.push(RESORTS.slice(index, index + 5));
+  for (let index = 0; index < chunks.length; index += 3) await Promise.all(chunks.slice(index, index + 3).map(fetchChunk));
+  state.loading = false;
+  render();
+}
+
+bind();
+render();
+load();
 initMap();
