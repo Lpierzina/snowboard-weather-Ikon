@@ -18,6 +18,7 @@ export function normalizeForecast(response, model = 'Open-Meteo best match') {
     gustKmh: Math.max(0, numeric(hourly.wind_gusts_10m?.[index]) ?? 0),
     visibilityM: numeric(hourly.visibility?.[index]),
     freezingLevelM: numeric(hourly.freezing_level_height?.[index]),
+    snowDepthM: numeric(hourly.snow_depth?.[index]),
     weatherCode: numeric(hourly.weather_code?.[index])
   })).filter(row => Number.isFinite(row.time));
 
@@ -48,6 +49,7 @@ export function normalizeModelResponse(response, model, variableSuffix = '') {
       wind_gusts_10m: hourly[`wind_gusts_10m${suffix}`] || hourly.wind_gusts_10m,
       visibility: hourly[`visibility${suffix}`] || hourly.visibility,
       freezing_level_height: hourly[`freezing_level_height${suffix}`] || hourly.freezing_level_height,
+      snow_depth: hourly[`snow_depth${suffix}`] || hourly.snow_depth,
       weather_code: hourly[`weather_code${suffix}`] || hourly.weather_code
     }
   };

@@ -6,11 +6,13 @@ Static ski and snowboard forecast intelligence for 53 destinations. No build ste
 
 - Global US/Metric display mode persisted in `localStorage`; calculations stay in canonical °C, km/h, cm, m, and meters of visibility.
 - Batched Open-Meteo best-match forecasts at the directory's mountain reference elevation.
+- Modeled snowfall for the previous 24 hours and seven days, current modeled snow depth, and on-demand season-to-date snowfall from Open-Meteo historical reanalysis.
+- An accessible “Stoke Spider” in mountain details comparing season snow, upcoming forecast snow, snow depth, and the last seven days at a glance.
 - Deterministic experimental Powder Chase Score, daily recommendation, snow-quality estimate, completeness disclosure, and score explanation.
 - On-demand NOAA GFS, DWD ICON, and ECMWF IFS comparison.
 - NOAA GFS ensemble-member P10, median, P90, spread, and agreement labels where the provider returns enough members.
 - Resort-local day grouping with IANA time zones returned by Open-Meteo.
-- Forecast/observation separation. No observation feed is configured, so the UI explicitly reports observed snowfall as unavailable.
+- Forecast/observation separation. Recent snowfall, snow depth, and season totals are labeled as model estimates; no official resort observation feed is configured.
 - Snowfall, score, and agreement map modes; agreement remains gray until comparison data is available.
 - Saved mountains, IKON discovery filters, 24/48/72-hour and seven-day windows, responsive details, and reduced-motion support.
 
@@ -34,6 +36,7 @@ Missing nonessential inputs are not replaced. Available weights are normalized a
 ## Data and external resources
 
 - [Open-Meteo Forecast API](https://open-meteo.com/en/docs): best-match, GFS, ICON, and ECMWF model output (CC BY 4.0 attribution required).
+- [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api): reanalysis used for modeled season snowfall totals.
 - [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api): individual GFS ensemble members.
 - [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles and Leaflet from a public CDN.
 - Original bundled WebP hero artwork generated for Powder Chase, plus an optimized resort-specific Wikimedia Commons photo for every mountain card. Each card links to its source, photographer, and license.

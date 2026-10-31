@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateRows, localDateKey, consolidateModels } from '../forecast-aggregation.js';
+import { aggregateRows, consolidateModels, currentSnowDepth, localDateKey, summarizeRecentSnow } from '../forecast-aggregation.js';
 import { normalizeForecast } from '../forecast-normalizer.js';
 import { uncertaintyFromTotals } from '../forecast-uncertainty.js';
+import { snowfallSeasonStart } from '../weather-provider.js';
 
 test('normalizer preserves missing values and rejects invalid time rows', () => {
   const forecast = normalizeForecast({
@@ -11,6 +12,7 @@ test('normalizer preserves missing values and rejects invalid time rows', () => 
     hourly: {
       time: [100, 200, 'bad'],
       snowfall: [1, -2, 4],
+      snow_depth: [0.4, 0.35, 0.3],
       temperature_2m: [-5, null, -4],
       wind_speed_10m: [10, 20, 30]
     }
@@ -18,6 +20,7 @@ test('normalizer preserves missing values and rejects invalid time rows', () => 
   assert.equal(forecast.rows.length, 2);
   assert.deepEqual(forecast.rows.map(row => row.snowfallCm), [1, 0]);
   assert.equal(forecast.rows[1].temperatureC, null);
+  assert.equal(forecast.rows[0].snowDepthM, 0.4);
 });
 
 test('hourly snowfall aggregation handles partial values', () => {
@@ -34,6 +37,27 @@ test('local date grouping respects resort time zones', () => {
   const timestamp = Date.parse('2026-01-01T02:00:00Z') / 1000;
   assert.equal(localDateKey(timestamp, 'America/Denver'), '2025-12-31');
   assert.equal(localDateKey(timestamp, 'Asia/Tokyo'), '2026-01-01');
+});
+
+test('recent snow and current depth only use past model rows', () => {
+  const now = 10_000;
+  const forecast = {
+    rows: [
+      { time: now - 25 * 3600, snowfallCm: 8, snowDepthM: 0.2 },
+      { time: now - 2 * 3600, snowfallCm: 2, snowDepthM: 0.3 },
+      { time: now, snowfallCm: 1, snowDepthM: 0.32 },
+      { time: now + 3600, snowfallCm: 9, snowDepthM: 0.4 }
+    ]
+  };
+  assert.equal(summarizeRecentSnow(forecast, 24, now), 3);
+  assert.equal(currentSnowDepth(forecast, now), 32);
+});
+
+test('snowfall season starts in October north and May south', () => {
+  assert.equal(snowfallSeasonStart(40, new Date('2026-01-15T00:00:00Z')), '2025-10-01');
+  assert.equal(snowfallSeasonStart(40, new Date('2026-10-15T00:00:00Z')), '2026-10-01');
+  assert.equal(snowfallSeasonStart(-36, new Date('2026-02-15T00:00:00Z')), '2025-05-01');
+  assert.equal(snowfallSeasonStart(-36, new Date('2026-06-15T00:00:00Z')), '2026-05-01');
 });
 
 test('model consolidation uses a median and uncertainty uses percentiles', () => {

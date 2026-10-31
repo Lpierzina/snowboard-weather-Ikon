@@ -1,11 +1,12 @@
 /* Powder Chase v3 — static, no-key Open-Meteo resort forecast client. */
 import { formatElevation, formatFreezingLevel, formatSnow, formatTemperature, formatVisibility, formatWind } from './units.js';
-import { aggregateByLocalDay, consolidateModels, summarizeForecast } from './forecast-aggregation.js';
+import { aggregateByLocalDay, consolidateModels, currentSnowDepth, summarizeForecast, summarizeRecentSnow } from './forecast-aggregation.js';
 import { calculatePowderScore, snowQualityAssessment } from './powder-score.js';
 import { reliabilityScore } from './forecast-uncertainty.js';
 import { elevationStatus } from './elevation-forecast.js';
-import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchModelComparison, providerMetadata } from './weather-provider.js';
+import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchModelComparison, fetchSeasonSnowfall, providerMetadata } from './weather-provider.js';
 import { RESORT_IMAGES } from './resort-images.js';
+import { spiderPoints, stokeSpiderAxes } from './stoke-spider.js';
 
 const RESORTS = [
   {id:'revelstoke',name:'Revelstoke Mountain Resort',place:'British Columbia, Canada',region:'canada',lat:50.96,lon:-118.16,elevation:1770,ikon:true,base:true},
@@ -77,6 +78,7 @@ const esc = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&am
 const byId = id => RESORTS.find(resort => resort.id === id);
 const periodLabel = hours => hours === 168 ? '7 days' : `${hours} hours`;
 const dateLabel = (date, timezone) => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: timezone || 'UTC' }).format(new Date(`${date}T12:00:00Z`));
+const shortDateLabel = date => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`));
 const state = {
   hours: 72, region: 'all', pass: 'all', query: '', sort: 'score', units: localStorage.getItem('powder-chase-units') === 'metric' ? 'metric' : 'us',
   elevation: 'mid', mapMode: 'snow', forecasts: new Map(), agreements: new Map(), failed: new Set(), loading: true, detailController: null
@@ -149,15 +151,54 @@ function scoreMarkup(score) {
   return `<div class="score score-${Math.floor(score.score / 20)}" role="img" aria-label="Powder Chase Score ${score.score} out of 100"><b>${score.score}</b><span>/ 100<br>${esc(score.label)}</span></div>`;
 }
 
+function stokeSpiderMarkup({ seasonSnowCm, forecastSnowCm, snowDepthCm, recent7dCm }) {
+  const axes = stokeSpiderAxes({ seasonSnowCm, forecastSnowCm, snowDepthCm, recent7dCm }, state.hours);
+  const points = spiderPoints(axes);
+  const pointList = points.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
+  const circles = points.filter(point => point.available)
+    .map(point => `<circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="5"></circle>`)
+    .join('');
+  const rings = [29, 58, 86, 115]
+    .map(radius => `<polygon points="150,${150 - radius} ${150 + radius},150 150,${150 + radius} ${150 - radius},150"></polygon>`)
+    .join('');
+  const available = axes.filter(axis => axis.ratio !== null).length;
+  const aria = `Stoke Spider: season snowfall ${formatSnow(seasonSnowCm, state.units)}, forecast ${formatSnow(forecastSnowCm, state.units)}, snow depth ${formatSnow(snowDepthCm, state.units)}, last 7 days ${formatSnow(recent7dCm, state.units)}`;
+  return `<section class="stoke-card">
+    <div class="stoke-head"><div><div class="kicker">Conditions at a glance</div><h3>STOKE SPIDER</h3></div><span>${available}/4 metrics</span></div>
+    <div class="stoke-chart">
+      <div class="stoke-axis stoke-top"><small>SEASON SNOWFALL</small><b>${formatSnow(seasonSnowCm, state.units)}</b></div>
+      <div class="stoke-axis stoke-right"><small>FORECAST · ${periodLabel(state.hours)}</small><b>${formatSnow(forecastSnowCm, state.units)}</b></div>
+      <div class="stoke-axis stoke-bottom"><small>SNOW DEPTH</small><b>${formatSnow(snowDepthCm, state.units)}</b></div>
+      <div class="stoke-axis stoke-left"><small>LAST 7 DAYS</small><b>${formatSnow(recent7dCm, state.units)}</b></div>
+      <svg viewBox="0 0 300 300" role="img" aria-label="${esc(aria)}">
+        <g class="stoke-grid">${rings}<line x1="150" y1="35" x2="150" y2="265"></line><line x1="35" y1="150" x2="265" y2="150"></line></g>
+        <polygon class="stoke-area" points="${pointList}"></polygon>
+        <g class="stoke-points">${circles}</g>
+        <circle class="stoke-center" cx="150" cy="150" r="4"></circle>
+      </svg>
+    </div>
+    <p>Shape compares each value with a fixed metric-specific display range. It is a quick conditions summary, not a safety or snow-quality rating.</p>
+  </section>`;
+}
+
 function card(resort, index) {
   const result = evaluation(resort);
   const day = bestDay(resort);
   const summary = result?.summary;
+  const forecast = state.forecasts.get(resort.id);
+  const recent24 = summarizeRecentSnow(forecast, 24);
+  const recent7d = summarizeRecentSnow(forecast, 168);
+  const depth = currentSnowDepth(forecast);
   const image = RESORT_IMAGES[resort.id];
   return `<article class="card">
     <div class="card-top powder-art"><img src="${image.src}" alt="${esc(image.alt)}" loading="lazy" width="960" height="640"><span class="rank">#${index + 1} · ${state.sort === 'name' ? 'RESORT' : 'POWDER RANK'}</span>${resort.ikon ? '<span class="ikon">IKON DESTINATION</span>' : ''}<a class="photo-credit" href="${image.source}" target="_blank" rel="noopener" title="${esc(image.credit)} · ${esc(image.license)}">Photo: ${esc(image.credit)} · ${esc(image.license)} ↗</a></div>
     <div class="card-body"><h3>${esc(resort.name)}</h3><div class="location">⌖ ${esc(resort.place)}</div>
       <div class="score-row">${scoreMarkup(result?.score)}<div><div class="metric-label">Forecast next ${periodLabel(state.hours)}</div><div class="big-num">${summary ? formatSnow(summary.snowfallCm, state.units).replace(' ', '<span class="unit"> ') + '</span>' : '—'}</div></div></div>
+      <div class="snow-report" aria-label="Modeled recent snow conditions">
+        <span><small>FRESH · 24 HRS</small><b>${formatSnow(recent24, state.units)}</b></span>
+        <span><small>LAST 7 DAYS</small><b>${formatSnow(recent7d, state.units)}</b></span>
+        <span><small>SNOW DEPTH</small><b>${formatSnow(depth, state.units)}</b></span>
+      </div>
       <div class="forecast-grid">
         <span><small>BEST DAY</small><b>${day ? dateLabel(day.date, state.forecasts.get(resort.id)?.timezone).split(',')[0] : 'Unavailable'}</b></span>
         <span><small>TEMP</small><b>${formatTemperature(summary?.averageTemperatureC, state.units)}</b></span>
@@ -282,9 +323,10 @@ async function renderDetail(resort, level, signal) {
   $('#detail-body').innerHTML = `${selector}<div class="loading"></div><p class="small">Loading elevation and model intelligence…</p>`;
   try {
     const forecast = level === 'mid' ? state.forecasts.get(resort.id) : await fetchElevationForecast(resort, level, signal);
-    const [models, ensembleTotals] = await Promise.all([
+    const [models, ensembleTotals, season] = await Promise.all([
       fetchModelComparison(resort, level, state.hours, signal),
-      fetchEnsembleTotals(resort, level, state.hours, signal)
+      fetchEnsembleTotals(resort, level, state.hours, signal),
+      level === 'mid' ? fetchSeasonSnowfall(resort, forecast, signal) : Promise.resolve(null)
     ]);
     const modelRows = models.map(model => ({ model, summary: summarizeForecast(model, state.hours) })).filter(item => item.summary);
     const consolidated = consolidateModels(modelRows);
@@ -298,6 +340,9 @@ async function renderDetail(resort, level, signal) {
     const days = aggregateByLocalDay(forecast, forecast?.timezone || 'UTC').slice(0, 7);
     const maxSnow = Math.max(1, ...days.map(day => day.summary.snowfallCm));
     const best = bestDay(resort, forecast);
+    const recent24 = summarizeRecentSnow(forecast, 24);
+    const recent7d = summarizeRecentSnow(forecast, 168);
+    const depth = currentSnowDepth(forecast);
     const bars = days.map(day => `<div class="bar-wrap"><b>${formatSnow(day.summary.snowfallCm, state.units)}</b><div class="bar" style="height:${Math.max(3, Math.round(day.summary.snowfallCm / maxSnow * 110))}px"></div><div>${dateLabel(day.date, forecast?.timezone).split(',')[0]}</div></div>`).join('');
     const modelTable = modelRows.length ? modelRows.map(item => `<tr><th>${esc(item.model.model)}</th><td>${formatSnow(item.summary.snowfallCm, state.units)}</td><td>${formatElevation(item.model.elevationM, state.units)}</td><td>${periodLabel(state.hours)}</td></tr>`).join('') : '<tr><td colspan="4">Model comparison unavailable.</td></tr>';
     const uncertaintyMarkup = uncertainty
@@ -308,17 +353,22 @@ async function renderDetail(resort, level, signal) {
       <div class="detail-hero">${scoreMarkup(result?.score)}<div><div class="kicker">${level} mountain · ${formatElevation(status.point.elevation, state.units)}</div><h3>${result?.score.label || 'Score unavailable'}</h3><p>${result?.quality.explanation || ''}</p></div></div>
       <div class="modal-stats">
         <div class="modal-stat"><span class="small">Forecast snowfall</span><b>${formatSnow(result?.summary.snowfallCm, state.units)}</b></div>
+        <div class="modal-stat"><span class="small">Fresh · last 24 hours</span><b>${formatSnow(recent24, state.units)}</b><span>Modeled estimate</span></div>
+        <div class="modal-stat"><span class="small">Fresh · last 7 days</span><b>${formatSnow(recent7d, state.units)}</b><span>Modeled estimate</span></div>
+        <div class="modal-stat"><span class="small">Current snow depth</span><b>${formatSnow(depth, state.units)}</b><span>Modeled at forecast point</span></div>
+        <div class="modal-stat"><span class="small">Season snowfall${season ? ` · since ${shortDateLabel(season.startDate)}` : ''}</span><b>${formatSnow(season?.snowfallCm, state.units)}</b><span>Modeled estimate</span></div>
         <div class="modal-stat"><span class="small">Temperature</span><b>${formatTemperature(result?.summary.averageTemperatureC, state.units)}</b></div>
         <div class="modal-stat"><span class="small">Wind / gusts</span><b>${formatWind(result?.summary.maximumWindKmh, state.units)}</b><span>${formatWind(result?.summary.maximumGustKmh, state.units)}</span></div>
         <div class="modal-stat"><span class="small">Visibility</span><b>${formatVisibility(result?.summary.averageVisibilityM, state.units)}</b><span>Freezing: ${formatFreezingLevel(result?.summary.averageFreezingLevelM, state.units)}</span></div>
       </div>
+      ${stokeSpiderMarkup({ seasonSnowCm: season?.snowfallCm, forecastSnowCm: result?.summary.snowfallCm, snowDepthCm: depth, recent7dCm: recent7d })}
       <div class="detail-columns"><section><div class="kicker">Best day to ride</div><div class="insight"><strong>${best ? dateLabel(best.date, forecast?.timezone) : 'Unavailable'} · ${best?.score.score ?? '—'} / 100</strong><p>${explanation}</p></div></section>
       <section><details><summary>Why this score?</summary><ul class="contributions">${result ? contributionMarkup(result.score) : ''}</ul><p class="small">${result?.score.partial ? `Partial score normalized across available components; ${result.score.coverage}% of configured input weight is present.` : ''}</p></details></section></div>
       <div class="kicker">Daily snow accumulation</div><div class="bar-chart">${bars}</div>
       <div class="kicker">Forecast uncertainty</div>${uncertaintyMarkup}
       <div class="kicker">Model comparison</div><div class="table-scroll"><table class="model-table"><thead><tr><th>Model</th><th>Snowfall</th><th>Elevation</th><th>Period</th></tr></thead><tbody>${modelTable}</tbody></table></div>
       ${consolidated ? `<p class="small">Combined model forecast: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b></p>` : ''}
-      <div class="observed-grid"><div><div class="kicker">Observed last 24 hours</div><strong>Observed snowfall unavailable.</strong><p>No licensed resort observation feed is configured; forecast values are never substituted.</p></div><div><div class="kicker">Forecast next 24 hours</div><strong>${formatSnow(summarizeForecast(forecast, 24)?.snowfallCm, state.units)}</strong><p>${providerMetadata.forecast}</p></div></div>
+      <div class="observed-grid"><div><div class="kicker">Recent snow conditions</div><strong>${formatSnow(recent24, state.units)} fresh on ${formatSnow(depth, state.units)} depth</strong><p>${formatSnow(recent7d, state.units)} in the last 7 days${season ? ` · ${formatSnow(season.snowfallCm, state.units)} since ${shortDateLabel(season.startDate)}` : ''}. These are model estimates, not measurements.</p></div><div><div class="kicker">Official resort report</div><strong>Observed snowfall and base unavailable.</strong><p>No licensed resort observation feed is configured. ${providerMetadata.historical} is never labeled as observed.</p></div></div>
       <p class="provenance">${status.disclosure} Forecast fetched ${new Date(forecast.generatedAt).toLocaleString()}. Official resort website and verified base/summit coordinates are unavailable in the current directory.</p>
       <div class="warn-note"><b>Plan safely.</b> A favorable score does not guarantee safe terrain. Check official resort, avalanche-center, and road advisories before travel.</div>`;
   } catch (error) {
