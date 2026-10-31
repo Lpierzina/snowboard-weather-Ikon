@@ -280,6 +280,13 @@ export const RESORT_IMAGES = Object.freeze({
     "license": "CC BY-SA 3.0",
     "source": "https://commons.wikimedia.org/wiki/File:Alyeska_Resort,_Alaska.jpg"
   },
+  "snowshoe": {
+    "src": "assets/snowshoe.webp",
+    "alt": "Snowshoe mountain and ski terrain",
+    "credit": "Curtis Palmer",
+    "license": "CC BY 2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Presidents%27_Day_snow_in_Snowshoe,_West_Virginia.jpg"
+  },
   "sugarbush": {
     "src": "assets/sugarbush.webp",
     "alt": "Sugarbush Resort mountain and ski terrain",
