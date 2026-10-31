@@ -1,41 +1,30 @@
-# Outrider
+# Powder Chase
 
-**Find your weather window.** A live forecast for outdoor and extreme sports: the next 48 hours, six sports, every hour graded *go*, *marginal* or *no-go*, with the best window called out.
+Static ski and snowboard storm tracker. Serve the folder as a static website. No build step or API key required.
 
-- **Window finder**: a 6 × 48 heatmap (mountain biking, climbing, paragliding, kite & windsurf, paddling, trail running). Pick a row to see its best contiguous window and its limits on the charts.
-- **Charts**: wind & gusts with the selected sport's limits, temperature and feels-like, rain probability; move across any chart to read an hour.
-- **Week**: seven days with the sport that has the most go hours each day.
-- **Daylight**: sunrise, golden hour, sunset and the sun's position.
-- **Method**: every rule the grid uses, generated from the same code, so the table can't drift from the colours.
+## Version 2
 
-Data: [Open-Meteo](https://open-meteo.com/) forecast and geocoding APIs (no key, CC BY 4.0). No accounts or tracking; the last place, unit and sport are kept in `localStorage`.
+- 50 ski destinations with searchable IKON destination discovery flags.
+- Interactive snowfall pin map (Leaflet + CARTO/OpenStreetMap) sharing forecast periods and resort filters with the leaderboard. The map pins represent modeled mountain snowfall, **not** radar or verified resort snow reports.
+- Resort detail popups and local saved-mountain watchlist.
+- Cinematic mountain photography and responsive alpine dashboard.
 
-## Structure
+**External resources:** live forecasts use Open-Meteo, map tiles come from OpenStreetMap's standard public tile service (subject to its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/)), the Leaflet map library loads from a public CDN, and decorative mountain photos load from Unsplash. Network access is needed. If map assets are blocked, the forecast cards remain available. For production at significant traffic, switch to a commercial or self-hosted tile service.
 
+**Pass accuracy:** the IKON and Base labels are an exploratory guide, not a determination of eligibility or remaining ski days. Verify access against the [official current season directory](https://www.ikonpass.com/en/destinations) and the [pass comparison](https://www.ikonpass.com/en/compare-benefits). Some worldwide multi-resort destinations are represented by a single approximate reference coordinate. Base candidates have deliberately conservative coverage pending a complete entitlement dataset.
+
+**DADA:** the requested AnEntrypoint/dada package could not be independently verified in this build environment, so no unverified design automation was installed. The visual style uses project-local CSS.
+
+Live forecast data is requested from [Open-Meteo](https://open-meteo.com/) for mountain coordinates. Forecast values are not observed resort reports. IKON pass information is an exploratory directory; verify eligibility, exclusions, and operating status with the official provider.
+
+## Preview
+
+```sh
+python3 -m http.server 8080
 ```
-site/          the deployable site (static; no build)
-  index.html   page
-  styles.css   all styles
-  app.js       fetch, grading rules, grid, charts, week, daylight
-  404.html
-  favicon.svg
-index.html     redirect to site/
-vercel.json    root deploy config (outputDirectory: site)
-DESIGN-LOG.md  DADA design record
-```
 
-## Run locally
-
-```bash
-python -m http.server 4318 --directory site
-```
+Open http://localhost:8080 when serving this directory.
 
 ## Deploy
 
-Ready for Vercel as-is: framework none, no install or build step. The root `vercel.json` serves `site/`; `site/vercel.json` covers a Root Directory set to `site`.
-
-## Changing a rule
-
-Rules live in the `SPORTS` array in `site/app.js` (mph, °F, %). The Method table is generated from it. If you change a wind threshold, update `LIMITS` for the chart's dashed lines too.
-
-© 2026 SolutionsAsService
+Upload the folder contents with `index.html` at the static site root. Network access is needed for weather requests and remote imagery. On API failure, the application shows an error rather than fabricated snowfall.
