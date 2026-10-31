@@ -137,16 +137,16 @@ export function snowfallSeasonStart(latitude, now = new Date()) {
   return `${startYear}-${String(startMonth + 1).padStart(2, '0')}-01`;
 }
 
-export async function fetchSeasonSnowfall(resort, forecast, signal, now = new Date()) {
+export async function fetchSeasonSnowfall(resort, forecast, signal, now = new Date(), point = resort.elevations?.mid ?? resort) {
   const startDate = snowfallSeasonStart(resort.lat, now);
   const archiveEndDate = new Date(now);
   archiveEndDate.setUTCDate(archiveEndDate.getUTCDate() - 6);
   const archiveEnd = dateKey(archiveEndDate);
   if (archiveEnd < startDate) return null;
   const params = new URLSearchParams({
-    latitude: resort.lat,
-    longitude: resort.lon,
-    elevation: resort.elevation,
+    latitude: point.lat ?? resort.lat,
+    longitude: point.lon ?? resort.lon,
+    elevation: point.elevation ?? resort.elevation,
     start_date: startDate,
     end_date: archiveEnd,
     daily: 'snowfall_sum',

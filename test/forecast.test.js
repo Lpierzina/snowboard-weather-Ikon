@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { aggregateRows, consolidateModels, currentSnowDepth, localDateKey, summarizeRecentSnow } from '../forecast-aggregation.js';
 import { normalizeForecast } from '../forecast-normalizer.js';
 import { uncertaintyFromTotals } from '../forecast-uncertainty.js';
-import { snowfallSeasonStart } from '../weather-provider.js';
+import { fetchSeasonSnowfall, snowfallSeasonStart } from '../weather-provider.js';
 
 test('normalizer preserves missing values and rejects invalid time rows', () => {
   const forecast = normalizeForecast({
@@ -58,6 +58,30 @@ test('snowfall season starts in October north and May south', () => {
   assert.equal(snowfallSeasonStart(40, new Date('2026-10-15T00:00:00Z')), '2026-10-01');
   assert.equal(snowfallSeasonStart(-36, new Date('2026-02-15T00:00:00Z')), '2025-05-01');
   assert.equal(snowfallSeasonStart(-36, new Date('2026-06-15T00:00:00Z')), '2026-05-01');
+});
+
+test('season snowfall requests the selected terrain elevation', async () => {
+  const originalFetch = global.fetch;
+  let requestedUrl;
+  global.fetch = async url => {
+    requestedUrl = new URL(url);
+    return { ok: true, json: async () => ({ daily: { snowfall_sum: [1, 2] } }) };
+  };
+  try {
+    const result = await fetchSeasonSnowfall(
+      { lat: 44, lon: -110, elevation: 2000 },
+      { rows: [], timezone: 'UTC' },
+      undefined,
+      new Date('2026-10-31T12:00:00Z'),
+      { lat: 44.1, lon: -110.1, elevation: 3000 }
+    );
+    assert.equal(requestedUrl.searchParams.get('latitude'), '44.1');
+    assert.equal(requestedUrl.searchParams.get('longitude'), '-110.1');
+    assert.equal(requestedUrl.searchParams.get('elevation'), '3000');
+    assert.equal(result.snowfallCm, 3);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });
 
 test('model consolidation uses a median and uncertainty uses percentiles', () => {

@@ -6,7 +6,8 @@ Static ski and snowboard forecast intelligence for 53 destinations. No build ste
 
 - Global US/Metric display mode persisted in `localStorage`; calculations stay in canonical °C, km/h, cm, m, and meters of visibility.
 - Batched Open-Meteo best-match forecasts at the directory's mountain reference elevation.
-- Modeled snowfall for the previous 24 hours and seven days, current modeled snow depth, and on-demand season-to-date snowfall from Open-Meteo historical reanalysis.
+- Base, mid-mountain, and summit forecast views for every destination, using mapped terrain elevations.
+- Modeled snowfall for the previous 24 hours and seven days, current modeled snow depth, and on-demand season-to-date snowfall at the selected elevation from Open-Meteo historical reanalysis.
 - An accessible “Stoke Spider” in mountain details comparing season snow, upcoming forecast snow, snow depth, and the last seven days at a glance.
 - Deterministic experimental Powder Chase Score, daily recommendation, snow-quality estimate, completeness disclosure, and score explanation.
 - On-demand NOAA GFS, DWD ICON, and ECMWF IFS comparison.
@@ -18,7 +19,7 @@ Static ski and snowboard forecast intelligence for 53 destinations. No build ste
 
 ## Evidence limits
 
-The existing directory contains approximate mountain reference points, not a verified base/mid/summit survey. Those points are retained as the mid-mountain forecast location and are explicitly marked unverified in code. Base and summit remain unavailable rather than being inferred. Open-Meteo's `elevation` parameter performs statistical downscaling of gridded model output; it does not turn a forecast into an observation at that elevation.
+The directory's base and summit terrain ranges come from OpenSkiData / OpenSkiMap.org; the existing approximate mountain reference points remain the mid-mountain locations. Broad destinations such as Aspen Snowmass and Dolomiti Superski use their mapped combined skiable range. Open-Meteo's `elevation` parameter performs statistical downscaling of gridded model output; it does not turn a forecast into an observation at that elevation.
 
 The Powder Chase Score is a proprietary experimental heuristic, not a safety assessment or scientifically validated measure of ride quality. It uses:
 
@@ -38,6 +39,7 @@ Missing nonessential inputs are not replaced. Available weights are normalized a
 - [Open-Meteo Forecast API](https://open-meteo.com/en/docs): best-match, GFS, ICON, and ECMWF model output (CC BY 4.0 attribution required).
 - [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api): reanalysis used for modeled season snowfall totals.
 - [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api): individual GFS ensemble members.
+- [OpenSkiData / OpenSkiMap.org](https://openskidata.org/): mapped base and summit terrain elevations (OpenStreetMap-derived data under ODbL, with upstream attributions).
 - [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles and Leaflet from a public CDN.
 - Original bundled WebP hero artwork generated for Powder Chase, plus an optimized resort-specific Wikimedia Commons photo for every mountain card. Each card links to its source, photographer, and license.
 

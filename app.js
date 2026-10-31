@@ -4,8 +4,9 @@ import { aggregateByLocalDay, consolidateModels, currentSnowDepth, summarizeFore
 import { calculatePowderScore, snowQualityAssessment } from './powder-score.js';
 import { reliabilityScore } from './forecast-uncertainty.js';
 import { elevationStatus } from './elevation-forecast.js';
-import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchModelComparison, fetchSeasonSnowfall, providerMetadata } from './weather-provider.js';
+import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchModelComparison, fetchSeasonSnowfall } from './weather-provider.js';
 import { RESORT_IMAGES } from './resort-images.js';
+import { ELEVATION_DATA_SOURCE, RESORT_METADATA } from './resort-metadata.js';
 import { spiderPoints, stokeSpiderAxes } from './stoke-spider.js';
 
 const RESORTS = [
@@ -65,11 +66,11 @@ const RESORTS = [
 ].map(resort => ({
   ...resort,
   timezone: null,
-  officialWebsite: null,
+  officialWebsite: RESORT_METADATA[resort.id].website,
   elevations: {
-    base: null,
+    base: { lat: resort.lat, lon: resort.lon, elevation: RESORT_METADATA[resort.id].baseM, verified: true },
     mid: { lat: resort.lat, lon: resort.lon, elevation: resort.elevation, verified: false },
-    summit: null
+    summit: { lat: resort.lat, lon: resort.lon, elevation: RESORT_METADATA[resort.id].summitM, verified: true }
   }
 }));
 
@@ -197,7 +198,7 @@ function card(resort, index) {
       <div class="snow-report" aria-label="Modeled recent snow conditions">
         <span><small>FRESH · 24 HRS</small><b>${formatSnow(recent24, state.units)}</b></span>
         <span><small>LAST 7 DAYS</small><b>${formatSnow(recent7d, state.units)}</b></span>
-        <span><small>SNOW DEPTH</small><b>${formatSnow(depth, state.units)}</b></span>
+        <span><small>MID-MTN DEPTH</small><b>${formatSnow(depth, state.units)}</b></span>
       </div>
       <div class="forecast-grid">
         <span><small>BEST DAY</small><b>${day ? dateLabel(day.date, state.forecasts.get(resort.id)?.timezone).split(',')[0] : 'Unavailable'}</b></span>
@@ -326,7 +327,7 @@ async function renderDetail(resort, level, signal) {
     const [models, ensembleTotals, season] = await Promise.all([
       fetchModelComparison(resort, level, state.hours, signal),
       fetchEnsembleTotals(resort, level, state.hours, signal),
-      level === 'mid' ? fetchSeasonSnowfall(resort, forecast, signal) : Promise.resolve(null)
+      fetchSeasonSnowfall(resort, forecast, signal, undefined, status.point)
     ]);
     const modelRows = models.map(model => ({ model, summary: summarizeForecast(model, state.hours) })).filter(item => item.summary);
     const consolidated = consolidateModels(modelRows);
@@ -355,7 +356,7 @@ async function renderDetail(resort, level, signal) {
         <div class="modal-stat"><span class="small">Forecast snowfall</span><b>${formatSnow(result?.summary.snowfallCm, state.units)}</b></div>
         <div class="modal-stat"><span class="small">Fresh · last 24 hours</span><b>${formatSnow(recent24, state.units)}</b><span>Modeled estimate</span></div>
         <div class="modal-stat"><span class="small">Fresh · last 7 days</span><b>${formatSnow(recent7d, state.units)}</b><span>Modeled estimate</span></div>
-        <div class="modal-stat"><span class="small">Current snow depth</span><b>${formatSnow(depth, state.units)}</b><span>Modeled at forecast point</span></div>
+        <div class="modal-stat"><span class="small">${level[0].toUpperCase() + level.slice(1)} snow depth</span><b>${formatSnow(depth, state.units)}</b><span>Modeled at ${formatElevation(status.point.elevation, state.units)}</span></div>
         <div class="modal-stat"><span class="small">Season snowfall${season ? ` · since ${shortDateLabel(season.startDate)}` : ''}</span><b>${formatSnow(season?.snowfallCm, state.units)}</b><span>Modeled estimate</span></div>
         <div class="modal-stat"><span class="small">Temperature</span><b>${formatTemperature(result?.summary.averageTemperatureC, state.units)}</b></div>
         <div class="modal-stat"><span class="small">Wind / gusts</span><b>${formatWind(result?.summary.maximumWindKmh, state.units)}</b><span>${formatWind(result?.summary.maximumGustKmh, state.units)}</span></div>
@@ -368,8 +369,8 @@ async function renderDetail(resort, level, signal) {
       <div class="kicker">Forecast uncertainty</div>${uncertaintyMarkup}
       <div class="kicker">Model comparison</div><div class="table-scroll"><table class="model-table"><thead><tr><th>Model</th><th>Snowfall</th><th>Elevation</th><th>Period</th></tr></thead><tbody>${modelTable}</tbody></table></div>
       ${consolidated ? `<p class="small">Combined model forecast: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b></p>` : ''}
-      <div class="observed-grid"><div><div class="kicker">Recent snow conditions</div><strong>${formatSnow(recent24, state.units)} fresh on ${formatSnow(depth, state.units)} depth</strong><p>${formatSnow(recent7d, state.units)} in the last 7 days${season ? ` · ${formatSnow(season.snowfallCm, state.units)} since ${shortDateLabel(season.startDate)}` : ''}. These are model estimates, not measurements.</p></div><div><div class="kicker">Official resort report</div><strong>Observed snowfall and base unavailable.</strong><p>No licensed resort observation feed is configured. ${providerMetadata.historical} is never labeled as observed.</p></div></div>
-      <p class="provenance">${status.disclosure} Forecast fetched ${new Date(forecast.generatedAt).toLocaleString()}. Official resort website and verified base/summit coordinates are unavailable in the current directory.</p>
+      <div class="observed-grid"><div><div class="kicker">${level} mountain conditions</div><strong>${formatSnow(recent24, state.units)} fresh on ${formatSnow(depth, state.units)} depth</strong><p>${formatSnow(recent7d, state.units)} in the last 7 days${season ? ` · ${formatSnow(season.snowfallCm, state.units)} since ${shortDateLabel(season.startDate)}` : ''}. These are model estimates, not measurements.</p></div><div><div class="kicker">Official resort report</div><strong>Snow base not reported.</strong><p>Resorts may not publish base depth until opening. <a href="${esc(resort.officialWebsite)}" target="_blank" rel="noopener">Check the official resort report ↗</a></p></div></div>
+      <p class="provenance">${status.disclosure} Forecast fetched ${new Date(forecast.generatedAt).toLocaleString()}. Terrain elevations from <a href="${ELEVATION_DATA_SOURCE.url}" target="_blank" rel="noopener">${ELEVATION_DATA_SOURCE.name}</a>; broad multi-mountain destinations use their mapped skiable range.</p>
       <div class="warn-note"><b>Plan safely.</b> A favorable score does not guarantee safe terrain. Check official resort, avalanche-center, and road advisories before travel.</div>`;
   } catch (error) {
     if (error.name !== 'AbortError') $('#detail-body').innerHTML = `${selector}<div class="insight">Advanced forecast unavailable: ${esc(error.message)}</div>`;
