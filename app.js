@@ -16,7 +16,7 @@ const RESORTS = [
   {id:'lake-louise',name:'Lake Louise Ski Resort',place:'Alberta, Canada',region:'canada',lat:51.44,lon:-116.16,elevation:2100,ikon:true,base:true},
   {id:'whistler',name:'Whistler Blackcomb',place:'British Columbia, Canada',region:'canada',lat:50.09,lon:-122.95,elevation:1650,ikon:false,base:false},
   {id:'crystal',name:'Crystal Mountain',place:'Washington, United States',region:'us',lat:46.94,lon:-121.50,elevation:1660,ikon:true,base:true},
-  {id:'bachelor',name:'Mt. Bachelor',place:'Oregon, United States',region:'us',lat:43.98,lon:-121.69,elevation:2180,ikon:true,base:true},
+  {id:'bachelor',name:'Mt. Bachelor Ski Resort',place:'Oregon, United States',region:'us',lat:43.98,lon:-121.69,elevation:2180,ikon:true,base:true},
   {id:'schweitzer',name:'Schweitzer',place:'Idaho, United States',region:'us',lat:48.37,lon:-116.62,elevation:1640,ikon:true,base:true},
   {id:'jackson',name:'Jackson Hole Mountain Resort',place:'Wyoming, United States',region:'us',lat:43.59,lon:-110.85,elevation:2500,ikon:true,base:false},
   {id:'bigsky',name:'Big Sky Resort',place:'Montana, United States',region:'us',lat:45.28,lon:-111.40,elevation:2400,ikon:true,base:true},
@@ -298,7 +298,7 @@ async function renderDetail(resort, level, signal) {
     const bars = days.map(day => `<div class="bar-wrap"><b>${formatSnow(day.summary.snowfallCm, state.units)}</b><div class="bar" style="height:${Math.max(3, Math.round(day.summary.snowfallCm / maxSnow * 110))}px"></div><div>${dateLabel(day.date, forecast?.timezone).split(',')[0]}</div></div>`).join('');
     const modelTable = modelRows.length ? modelRows.map(item => `<tr><th>${esc(item.model.model)}</th><td>${formatSnow(item.summary.snowfallCm, state.units)}</td><td>${formatElevation(item.model.elevationM, state.units)}</td><td>${periodLabel(state.hours)}</td></tr>`).join('') : '<tr><td colspan="4">Model comparison unavailable.</td></tr>';
     const uncertaintyMarkup = uncertainty
-      ? `<div class="uncertainty"><div><small>EXPECTED (MEDIAN)</small><b>${formatSnow(uncertainty.median, state.units)}</b></div><div><small>P10–P90 RANGE</small><b>${formatSnow(uncertainty.p10, state.units)} – ${formatSnow(uncertainty.p90, state.units)}</b></div><div><small>AGREEMENT</small><b>${uncertainty.agreement}</b></div><p>${uncertainty.validMembers} valid ${ensembleTotals.length ? 'ensemble members' : 'model totals'}. This percentile range describes forecast spread, not guaranteed outcomes.</p></div>`
+      ? `<div class="uncertainty"><div><small>EXPECTED</small><b>${formatSnow(uncertainty.median, state.units)}</b></div><div><small>POSSIBLE RANGE</small><b>${formatSnow(uncertainty.p10, state.units)} – ${formatSnow(uncertainty.p90, state.units)}</b></div><div><small>FORECAST AGREEMENT</small><b>${uncertainty.agreement}</b></div></div>`
       : '<div class="insight">Forecast uncertainty unavailable.</div>';
     const explanation = best ? bestDayExplanation(best) : 'Not enough data to recommend a day.';
     $('#detail-body').innerHTML = `${selector}
@@ -314,7 +314,7 @@ async function renderDetail(resort, level, signal) {
       <div class="kicker">Daily snow accumulation</div><div class="bar-chart">${bars}</div>
       <div class="kicker">Forecast uncertainty</div>${uncertaintyMarkup}
       <div class="kicker">Model comparison</div><div class="table-scroll"><table class="model-table"><thead><tr><th>Model</th><th>Snowfall</th><th>Elevation</th><th>Period</th></tr></thead><tbody>${modelTable}</tbody></table></div>
-      ${consolidated ? `<p class="small">Consolidated snowfall: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b>. ${consolidated.method}. Correlated products are shown as model comparison, not independent proof.</p>` : ''}
+      ${consolidated ? `<p class="small">Combined model forecast: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b></p>` : ''}
       <div class="observed-grid"><div><div class="kicker">Observed last 24 hours</div><strong>Observed snowfall unavailable.</strong><p>No licensed resort observation feed is configured; forecast values are never substituted.</p></div><div><div class="kicker">Forecast next 24 hours</div><strong>${formatSnow(summarizeForecast(forecast, 24)?.snowfallCm, state.units)}</strong><p>${providerMetadata.forecast}</p></div></div>
       <p class="provenance">${status.disclosure} Forecast fetched ${new Date(forecast.generatedAt).toLocaleString()}. Official resort website and verified base/summit coordinates are unavailable in the current directory.</p>
       <div class="warn-note"><b>Plan safely.</b> A favorable score does not guarantee safe terrain. Check official resort, avalanche-center, and road advisories before travel.</div>`;
@@ -330,7 +330,8 @@ function bestDayExplanation(day) {
   if (day.summary.maximumWindKmh < 40) parts.push('winds remain comparatively manageable');
   else parts.push('strong wind remains a concern');
   if (day.summary.averageVisibilityM < 1500) parts.push('visibility may be poor');
-  return `${parts.length ? parts.join(', ') : 'it has the strongest balanced daily score'}. This deterministic recommendation uses forecast snow, temperature, wind and visibility.`;
+  const explanation = parts.length ? parts.join(', ') : 'it has the strongest balanced daily score';
+  return `${explanation[0].toUpperCase()}${explanation.slice(1)}.`;
 }
 
 function initSnowfall() {
