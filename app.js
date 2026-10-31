@@ -68,6 +68,7 @@ const RESORTS = [
   }
 }));
 
+const RESORT_IMAGES = Array.from({ length: 5 }, (_, index) => `assets/resorts/mountain-${index + 1}.webp`);
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const byId = id => RESORTS.find(resort => resort.id === id);
@@ -149,8 +150,9 @@ function card(resort, index) {
   const result = evaluation(resort);
   const day = bestDay(resort);
   const summary = result?.summary;
+  const image = RESORT_IMAGES[RESORTS.indexOf(resort) % RESORT_IMAGES.length];
   return `<article class="card">
-    <div class="card-top powder-art"><span class="rank">#${index + 1} · ${state.sort === 'name' ? 'RESORT' : 'POWDER RANK'}</span>${resort.ikon ? '<span class="ikon">IKON DESTINATION</span>' : ''}</div>
+    <div class="card-top powder-art"><img src="${image}" alt="Snow-covered mountain landscape, illustrative" loading="lazy" width="900" height="506"><span class="rank">#${index + 1} · ${state.sort === 'name' ? 'RESORT' : 'POWDER RANK'}</span>${resort.ikon ? '<span class="ikon">IKON DESTINATION</span>' : ''}</div>
     <div class="card-body"><h3>${esc(resort.name)}</h3><div class="location">⌖ ${esc(resort.place)}</div>
       <div class="score-row">${scoreMarkup(result?.score)}<div><div class="metric-label">Forecast next ${periodLabel(state.hours)}</div><div class="big-num">${summary ? formatSnow(summary.snowfallCm, state.units).replace(' ', '<span class="unit"> ') + '</span>' : '—'}</div></div></div>
       <div class="forecast-grid">
