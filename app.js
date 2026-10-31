@@ -333,6 +333,31 @@ function bestDayExplanation(day) {
   return `${parts.length ? parts.join(', ') : 'it has the strongest balanced daily score'}. This deterministic recommendation uses forecast snow, temperature, wind and visibility.`;
 }
 
+function initSnowfall() {
+  const snowfield = $('.snowfall');
+  const flakes = document.createDocumentFragment();
+  for (let index = 0; index < 58; index += 1) {
+    const flake = document.createElement('span');
+    const size = 1 + Math.random() * 3.8;
+    const duration = 10 + Math.random() * 12;
+    const wind = 25 + Math.random() * 95;
+    const gust = amount => wind * amount + (Math.random() - 0.5) * 45;
+    flake.className = 'snowflake';
+    flake.style.setProperty('--left', `${Math.random() * 100}%`);
+    flake.style.setProperty('--size', `${size}px`);
+    flake.style.setProperty('--opacity', 0.2 + Math.random() * 0.58);
+    flake.style.setProperty('--blur', `${Math.max(0, 1.5 - size) * 0.35}px`);
+    flake.style.setProperty('--duration', `${duration}s`);
+    flake.style.setProperty('--delay', `${-Math.random() * duration}s`);
+    flake.style.setProperty('--sway-one', `${gust(0.2)}px`);
+    flake.style.setProperty('--sway-two', `${gust(0.5)}px`);
+    flake.style.setProperty('--sway-three', `${gust(0.76)}px`);
+    flake.style.setProperty('--drift', `${gust(1)}px`);
+    flakes.append(flake);
+  }
+  snowfield.replaceChildren(flakes);
+}
+
 function bind() {
   $('#search').addEventListener('input', event => { state.query = event.target.value.trim(); render(); });
   $('#region').addEventListener('change', event => { state.region = event.target.value; render(); });
@@ -403,6 +428,7 @@ async function load() {
   render();
 }
 
+initSnowfall();
 bind();
 render();
 load();
