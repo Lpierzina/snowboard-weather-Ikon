@@ -6,6 +6,7 @@ import { reliabilityScore } from './forecast-uncertainty.js';
 import { elevationStatus } from './elevation-forecast.js';
 import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchModelComparison, fetchSeasonSnowfall, providerMetadata } from './weather-provider.js';
 import { RESORT_IMAGES } from './resort-images.js';
+import { spiderPoints, stokeSpiderAxes } from './stoke-spider.js';
 
 const RESORTS = [
   {id:'revelstoke',name:'Revelstoke Mountain Resort',place:'British Columbia, Canada',region:'canada',lat:50.96,lon:-118.16,elevation:1770,ikon:true,base:true},
@@ -145,6 +146,36 @@ function filtered() {
 function scoreMarkup(score) {
   if (!score || !Number.isFinite(score.score)) return '<div class="score unavailable"><b>—</b><span>Score unavailable</span></div>';
   return `<div class="score score-${Math.floor(score.score / 20)}" role="img" aria-label="Powder Chase Score ${score.score} out of 100"><b>${score.score}</b><span>/ 100<br>${esc(score.label)}</span></div>`;
+}
+
+function stokeSpiderMarkup({ seasonSnowCm, forecastSnowCm, snowDepthCm, recent7dCm }) {
+  const axes = stokeSpiderAxes({ seasonSnowCm, forecastSnowCm, snowDepthCm, recent7dCm }, state.hours);
+  const points = spiderPoints(axes);
+  const pointList = points.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
+  const circles = points.filter(point => point.available)
+    .map(point => `<circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="5"></circle>`)
+    .join('');
+  const rings = [29, 58, 86, 115]
+    .map(radius => `<polygon points="150,${150 - radius} ${150 + radius},150 150,${150 + radius} ${150 - radius},150"></polygon>`)
+    .join('');
+  const available = axes.filter(axis => axis.ratio !== null).length;
+  const aria = `Stoke Spider: season snowfall ${formatSnow(seasonSnowCm, state.units)}, forecast ${formatSnow(forecastSnowCm, state.units)}, snow depth ${formatSnow(snowDepthCm, state.units)}, last 7 days ${formatSnow(recent7dCm, state.units)}`;
+  return `<section class="stoke-card">
+    <div class="stoke-head"><div><div class="kicker">Conditions at a glance</div><h3>STOKE SPIDER</h3></div><span>${available}/4 metrics</span></div>
+    <div class="stoke-chart">
+      <div class="stoke-axis stoke-top"><small>SEASON SNOWFALL</small><b>${formatSnow(seasonSnowCm, state.units)}</b></div>
+      <div class="stoke-axis stoke-right"><small>FORECAST · ${periodLabel(state.hours)}</small><b>${formatSnow(forecastSnowCm, state.units)}</b></div>
+      <div class="stoke-axis stoke-bottom"><small>SNOW DEPTH</small><b>${formatSnow(snowDepthCm, state.units)}</b></div>
+      <div class="stoke-axis stoke-left"><small>LAST 7 DAYS</small><b>${formatSnow(recent7dCm, state.units)}</b></div>
+      <svg viewBox="0 0 300 300" role="img" aria-label="${esc(aria)}">
+        <g class="stoke-grid">${rings}<line x1="150" y1="35" x2="150" y2="265"></line><line x1="35" y1="150" x2="265" y2="150"></line></g>
+        <polygon class="stoke-area" points="${pointList}"></polygon>
+        <g class="stoke-points">${circles}</g>
+        <circle class="stoke-center" cx="150" cy="150" r="4"></circle>
+      </svg>
+    </div>
+    <p>Shape compares each value with a fixed metric-specific display range. It is a quick conditions summary, not a safety or snow-quality rating.</p>
+  </section>`;
 }
 
 function card(resort, index) {
@@ -327,6 +358,7 @@ async function renderDetail(resort, level, signal) {
         <div class="modal-stat"><span class="small">Wind / gusts</span><b>${formatWind(result?.summary.maximumWindKmh, state.units)}</b><span>${formatWind(result?.summary.maximumGustKmh, state.units)}</span></div>
         <div class="modal-stat"><span class="small">Visibility</span><b>${formatVisibility(result?.summary.averageVisibilityM, state.units)}</b><span>Freezing: ${formatFreezingLevel(result?.summary.averageFreezingLevelM, state.units)}</span></div>
       </div>
+      ${stokeSpiderMarkup({ seasonSnowCm: season?.snowfallCm, forecastSnowCm: result?.summary.snowfallCm, snowDepthCm: depth, recent7dCm: recent7d })}
       <div class="detail-columns"><section><div class="kicker">Best day to ride</div><div class="insight"><strong>${best ? dateLabel(best.date, forecast?.timezone) : 'Unavailable'} · ${best?.score.score ?? '—'} / 100</strong><p>${explanation}</p></div></section>
       <section><details><summary>Why this score?</summary><ul class="contributions">${result ? contributionMarkup(result.score) : ''}</ul><p class="small">${result?.score.partial ? `Partial score normalized across available components; ${result.score.coverage}% of configured input weight is present.` : ''}</p></details></section></div>
       <div class="kicker">Daily snow accumulation</div><div class="bar-chart">${bars}</div>

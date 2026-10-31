@@ -7,6 +7,7 @@ Static ski and snowboard forecast intelligence for 50 destinations. No build ste
 - Global US/Metric display mode persisted in `localStorage`; calculations stay in canonical °C, km/h, cm, m, and meters of visibility.
 - Batched Open-Meteo best-match forecasts at the directory's mountain reference elevation.
 - Modeled snowfall for the previous 24 hours and seven days, current modeled snow depth, and on-demand season-to-date snowfall from Open-Meteo historical reanalysis.
+- An accessible “Stoke Spider” in mountain details comparing season snow, upcoming forecast snow, snow depth, and the last seven days at a glance.
 - Deterministic experimental Powder Chase Score, daily recommendation, snow-quality estimate, completeness disclosure, and score explanation.
 - On-demand NOAA GFS, DWD ICON, and ECMWF IFS comparison.
 - NOAA GFS ensemble-member P10, median, P90, spread, and agreement labels where the provider returns enough members.
