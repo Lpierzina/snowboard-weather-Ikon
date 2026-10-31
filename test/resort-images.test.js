@@ -12,7 +12,7 @@ test('every resort has a local, attributed mountain photo', async () => {
 
   await Promise.all(resortIds.map(async id => {
     const image = RESORT_IMAGES[id];
-    assert.match(image.src, new RegExp(`^assets/resorts/${id}\\.webp$`));
+    assert.match(image.src, new RegExp(`^assets/${id}\\.webp$`));
     assert.ok(image.alt.includes('mountain'));
     assert.match(image.source, /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
     assert.ok(image.credit);
