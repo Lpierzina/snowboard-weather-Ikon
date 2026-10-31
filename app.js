@@ -68,7 +68,7 @@ const RESORTS = [
   }
 }));
 
-const RESORT_IMAGES = Array.from({ length: 5 }, (_, index) => `assets/resorts/mountain-${index + 1}.webp`);
+const RESORT_IMAGES = Array.from({ length: 5 }, (_, index) => `assets/mountain-${index + 1}.webp`);
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const byId = id => RESORTS.find(resort => resort.id === id);
