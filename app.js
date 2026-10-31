@@ -17,10 +17,11 @@ const RESORTS = [
   {id:'lake-louise',name:'Lake Louise Ski Resort',place:'Alberta, Canada',region:'canada',lat:51.44,lon:-116.16,elevation:2100,ikon:true,base:true},
   {id:'whistler',name:'Whistler Blackcomb',place:'British Columbia, Canada',region:'canada',lat:50.09,lon:-122.95,elevation:1650,ikon:false,base:false},
   {id:'crystal',name:'Crystal Mountain',place:'Washington, United States',region:'us',lat:46.94,lon:-121.50,elevation:1660,ikon:true,base:true},
-  {id:'bachelor',name:'Mt. Bachelor',place:'Oregon, United States',region:'us',lat:43.98,lon:-121.69,elevation:2180,ikon:true,base:true},
+  {id:'bachelor',name:'Mt. Bachelor Ski Resort',place:'Oregon, United States',region:'us',lat:43.98,lon:-121.69,elevation:2180,ikon:true,base:true},
   {id:'schweitzer',name:'Schweitzer',place:'Idaho, United States',region:'us',lat:48.37,lon:-116.62,elevation:1640,ikon:true,base:true},
   {id:'jackson',name:'Jackson Hole Mountain Resort',place:'Wyoming, United States',region:'us',lat:43.59,lon:-110.85,elevation:2500,ikon:true,base:false},
   {id:'bigsky',name:'Big Sky Resort',place:'Montana, United States',region:'us',lat:45.28,lon:-111.40,elevation:2400,ikon:true,base:true},
+  {id:'bridger-bowl',name:'Bridger Bowl',place:'Montana, United States',region:'us',lat:45.82,lon:-110.90,elevation:2260,ikon:false,base:false},
   {id:'snowbird',name:'Snowbird',place:'Utah, United States',region:'us',lat:40.58,lon:-111.65,elevation:2600,ikon:true,base:true},
   {id:'alta',name:'Alta Ski Area',place:'Utah, United States',region:'us',lat:40.59,lon:-111.64,elevation:2700,ikon:true,base:false},
   {id:'solitude',name:'Solitude Mountain Resort',place:'Utah, United States',region:'us',lat:40.62,lon:-111.59,elevation:2700,ikon:true,base:true},
@@ -32,6 +33,7 @@ const RESORTS = [
   {id:'mammoth',name:'Mammoth Mountain',place:'California, United States',region:'us',lat:37.63,lon:-119.03,elevation:2900,ikon:true,base:true},
   {id:'palisades',name:'Palisades Tahoe',place:'California, United States',region:'us',lat:39.20,lon:-120.24,elevation:2400,ikon:true,base:true},
   {id:'bigbear',name:'Big Bear Mountain Resort',place:'California, United States',region:'us',lat:34.23,lon:-116.89,elevation:2300,ikon:true,base:true},
+  {id:'sunrise',name:'Sunrise Park Resort',place:'Arizona, United States',region:'us',lat:33.97,lon:-109.56,elevation:3100,ikon:false,base:false},
   {id:'snowbowl',name:'Arizona Snowbowl',place:'Arizona, United States',region:'us',lat:35.33,lon:-111.71,elevation:2850,ikon:false,base:false},
   {id:'taos',name:'Taos Ski Valley',place:'New Mexico, United States',region:'us',lat:36.59,lon:-105.45,elevation:2900,ikon:true,base:true},
   {id:'niseko',name:'Niseko United',place:'Hokkaido, Japan',region:'japan',lat:42.84,lon:140.69,elevation:700,ikon:true,base:true},
@@ -47,6 +49,7 @@ const RESORTS = [
   {id:'eldora',name:'Eldora Mountain Resort',place:'Colorado, United States',region:'us',lat:39.94,lon:-105.59,elevation:2900,ikon:true,base:false},
   {id:'june',name:'June Mountain',place:'California, United States',region:'us',lat:37.76,lon:-119.09,elevation:2700,ikon:true,base:false},
   {id:'alyerska',name:'Alyeska Resort',place:'Alaska, United States',region:'us',lat:60.97,lon:-149.10,elevation:550,ikon:true,base:false},
+  {id:'snowshoe',name:'Snowshoe Mountain',place:'West Virginia, United States',region:'us',lat:38.41,lon:-79.99,elevation:1350,ikon:true,base:true},
   {id:'sugarbush',name:'Sugarbush Resort',place:'Vermont, United States',region:'us',lat:44.14,lon:-72.90,elevation:900,ikon:true,base:false},
   {id:'stratton',name:'Stratton Mountain',place:'Vermont, United States',region:'us',lat:43.11,lon:-72.91,elevation:850,ikon:true,base:false},
   {id:'killington',name:'Killington',place:'Vermont, United States',region:'us',lat:43.63,lon:-72.80,elevation:1100,ikon:true,base:false},
@@ -343,7 +346,7 @@ async function renderDetail(resort, level, signal) {
     const bars = days.map(day => `<div class="bar-wrap"><b>${formatSnow(day.summary.snowfallCm, state.units)}</b><div class="bar" style="height:${Math.max(3, Math.round(day.summary.snowfallCm / maxSnow * 110))}px"></div><div>${dateLabel(day.date, forecast?.timezone).split(',')[0]}</div></div>`).join('');
     const modelTable = modelRows.length ? modelRows.map(item => `<tr><th>${esc(item.model.model)}</th><td>${formatSnow(item.summary.snowfallCm, state.units)}</td><td>${formatElevation(item.model.elevationM, state.units)}</td><td>${periodLabel(state.hours)}</td></tr>`).join('') : '<tr><td colspan="4">Model comparison unavailable.</td></tr>';
     const uncertaintyMarkup = uncertainty
-      ? `<div class="uncertainty"><div><small>EXPECTED (MEDIAN)</small><b>${formatSnow(uncertainty.median, state.units)}</b></div><div><small>P10–P90 RANGE</small><b>${formatSnow(uncertainty.p10, state.units)} – ${formatSnow(uncertainty.p90, state.units)}</b></div><div><small>AGREEMENT</small><b>${uncertainty.agreement}</b></div><p>${uncertainty.validMembers} valid ${ensembleTotals.length ? 'ensemble members' : 'model totals'}. This percentile range describes forecast spread, not guaranteed outcomes.</p></div>`
+      ? `<div class="uncertainty"><div><small>EXPECTED</small><b>${formatSnow(uncertainty.median, state.units)}</b></div><div><small>POSSIBLE RANGE</small><b>${formatSnow(uncertainty.p10, state.units)} – ${formatSnow(uncertainty.p90, state.units)}</b></div><div><small>FORECAST AGREEMENT</small><b>${uncertainty.agreement}</b></div></div>`
       : '<div class="insight">Forecast uncertainty unavailable.</div>';
     const explanation = best ? bestDayExplanation(best) : 'Not enough data to recommend a day.';
     $('#detail-body').innerHTML = `${selector}
@@ -364,7 +367,7 @@ async function renderDetail(resort, level, signal) {
       <div class="kicker">Daily snow accumulation</div><div class="bar-chart">${bars}</div>
       <div class="kicker">Forecast uncertainty</div>${uncertaintyMarkup}
       <div class="kicker">Model comparison</div><div class="table-scroll"><table class="model-table"><thead><tr><th>Model</th><th>Snowfall</th><th>Elevation</th><th>Period</th></tr></thead><tbody>${modelTable}</tbody></table></div>
-      ${consolidated ? `<p class="small">Consolidated snowfall: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b>. ${consolidated.method}. Correlated products are shown as model comparison, not independent proof.</p>` : ''}
+      ${consolidated ? `<p class="small">Combined model forecast: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b></p>` : ''}
       <div class="observed-grid"><div><div class="kicker">Recent snow conditions</div><strong>${formatSnow(recent24, state.units)} fresh on ${formatSnow(depth, state.units)} depth</strong><p>${formatSnow(recent7d, state.units)} in the last 7 days${season ? ` · ${formatSnow(season.snowfallCm, state.units)} since ${shortDateLabel(season.startDate)}` : ''}. These are model estimates, not measurements.</p></div><div><div class="kicker">Official resort report</div><strong>Observed snowfall and base unavailable.</strong><p>No licensed resort observation feed is configured. ${providerMetadata.historical} is never labeled as observed.</p></div></div>
       <p class="provenance">${status.disclosure} Forecast fetched ${new Date(forecast.generatedAt).toLocaleString()}. Official resort website and verified base/summit coordinates are unavailable in the current directory.</p>
       <div class="warn-note"><b>Plan safely.</b> A favorable score does not guarantee safe terrain. Check official resort, avalanche-center, and road advisories before travel.</div>`;
@@ -380,7 +383,8 @@ function bestDayExplanation(day) {
   if (day.summary.maximumWindKmh < 40) parts.push('winds remain comparatively manageable');
   else parts.push('strong wind remains a concern');
   if (day.summary.averageVisibilityM < 1500) parts.push('visibility may be poor');
-  return `${parts.length ? parts.join(', ') : 'it has the strongest balanced daily score'}. This deterministic recommendation uses forecast snow, temperature, wind and visibility.`;
+  const explanation = parts.length ? parts.join(', ') : 'it has the strongest balanced daily score';
+  return `${explanation[0].toUpperCase()}${explanation.slice(1)}.`;
 }
 
 function initSnowfall() {

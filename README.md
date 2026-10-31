@@ -1,6 +1,6 @@
 # Powder Chase v3
 
-Static ski and snowboard forecast intelligence for 50 destinations. No build step, account, private API key, or backend is required.
+Static ski and snowboard forecast intelligence for 53 destinations. No build step, account, private API key, or backend is required.
 
 ## Implemented
 
