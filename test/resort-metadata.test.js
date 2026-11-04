@@ -4,7 +4,7 @@ import { ELEVATION_DATA_SOURCE, RESORT_METADATA } from '../resort-metadata.js';
 
 test('every directory resort has usable base and summit metadata', () => {
   const entries = Object.entries(RESORT_METADATA);
-  assert.equal(entries.length, 53);
+  assert.equal(entries.length, 54);
   for (const [id, resort] of entries) {
     assert.ok(Number.isFinite(resort.baseM), `${id} needs a base elevation`);
     assert.ok(Number.isFinite(resort.summitM), `${id} needs a summit elevation`);

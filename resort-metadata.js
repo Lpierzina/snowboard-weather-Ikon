@@ -22,6 +22,7 @@ export const RESORT_METADATA = {
   winterpark: { baseM: 2771, summitM: 3654, website: 'https://www.winterparkresort.com/' },
   copper: { baseM: 2959, summitM: 3765, website: 'https://www.coppercolorado.com/' },
   aspensnowmass: { baseM: 2473, summitM: 3819, website: 'https://www.aspensnowmass.com/' },
+  'wolf-creek': { baseM: 3139, summitM: 3628, website: 'https://wolfcreekski.com/' },
   mammoth: { baseM: 2456, summitM: 3361, website: 'https://www.mammothmountain.com/' },
   palisades: { baseM: 1889, summitM: 2667, website: 'https://www.palisadestahoe.com/' },
   bigbear: { baseM: 2116, summitM: 2680, website: 'https://www.bigbearmountainresort.com/' },
