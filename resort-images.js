@@ -147,6 +147,13 @@ export const RESORT_IMAGES = Object.freeze({
     "license": "CC BY-SA 3.0",
     "source": "https://commons.wikimedia.org/wiki/File:Lift_1A_on_Aspen_Mountain.jpg"
   },
+  "wolf-creek": {
+    "src": "assets/wolf-creek.webp",
+    "alt": "Wolf Creek Ski Area mountain and ski terrain",
+    "credit": "Doc Searls",
+    "license": "CC BY-SA 2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:WolfCreekSkiArea,_aerialview.jpg"
+  },
   "mammoth": {
     "src": "assets/mammoth.webp",
     "alt": "Mammoth Mountain mountain and ski terrain",

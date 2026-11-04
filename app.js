@@ -31,6 +31,7 @@ const RESORTS = [
   {id:'winterpark',name:'Winter Park',place:'Colorado, United States',region:'us',lat:39.89,lon:-105.76,elevation:2950,ikon:true,base:true},
   {id:'copper',name:'Copper Mountain',place:'Colorado, United States',region:'us',lat:39.50,lon:-106.15,elevation:3000,ikon:true,base:true},
   {id:'aspensnowmass',name:'Aspen Snowmass',place:'Colorado, United States',region:'us',lat:39.20,lon:-106.95,elevation:2800,ikon:true,base:true},
+  {id:'wolf-creek',name:'Wolf Creek Ski Area',place:'Colorado, United States',region:'us',lat:37.47,lon:-106.79,elevation:3384,ikon:false,base:false},
   {id:'mammoth',name:'Mammoth Mountain',place:'California, United States',region:'us',lat:37.63,lon:-119.03,elevation:2900,ikon:true,base:true},
   {id:'palisades',name:'Palisades Tahoe',place:'California, United States',region:'us',lat:39.20,lon:-120.24,elevation:2400,ikon:true,base:true},
   {id:'bigbear',name:'Big Bear Mountain Resort',place:'California, United States',region:'us',lat:34.23,lon:-116.89,elevation:2300,ikon:true,base:true},
