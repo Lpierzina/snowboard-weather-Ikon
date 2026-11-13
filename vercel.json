@@ -5,5 +5,11 @@
   "buildCommand": "",
   "outputDirectory": ".",
   "cleanUrls": true,
-  "fluid": true
+  "fluid": true,
+  "crons": [
+    {
+      "path": "/api/alerts/deliver",
+      "schedule": "17 */6 * * *"
+    }
+  ]
 }
