@@ -1,11 +1,13 @@
 # Powder Chase v3
 
-Static ski and snowboard forecast intelligence for 54 destinations. No build step, account, private API key, or backend is required.
+Ski and snowboard forecast intelligence for 54 destinations. The forecast directory still works without an account or private browser key; optional serverless APIs add resilient weather delivery and confirmed email/SMS alerts.
 
 ## Implemented
 
 - Global US/Metric display mode persisted in `localStorage`; calculations stay in canonical °C, km/h, cm, m, and meters of visibility.
 - Batched Open-Meteo best-match forecasts at the directory's mountain reference elevation.
+- Same-origin weather gateway with provider retries, edge caching, 24-hour stale serving, direct-provider failover, and a 48-hour last-good browser cache.
+- Independent MET Norway Locationforecast fallback. It also appears in mountain model comparisons when Open-Meteo is healthy; fallback snowfall is an estimate derived from forecast precipitation type, amount, and temperature.
 - Base, mid-mountain, and summit forecast views for every destination, using mapped terrain elevations.
 - Modeled snowfall for the previous 24 hours and seven days, current modeled snow depth, and on-demand season-to-date snowfall at the selected elevation from Open-Meteo historical reanalysis.
 - An accessible “Stoke Spider” in mountain details comparing season snow, upcoming forecast snow, snow depth, and the last seven days at a glance.
@@ -16,6 +18,7 @@ Static ski and snowboard forecast intelligence for 54 destinations. No build ste
 - Forecast/observation separation. Recent snowfall, snow depth, and season totals are labeled as model estimates; no official resort observation feed is configured.
 - Snowfall, score, and agreement map modes; agreement remains gray until comparison data is available.
 - Saved mountains, IKON discovery filters, 24/48/72-hour and seven-day windows, responsive details, and reduced-motion support.
+- Double-opt-in Powder Chase Alerts by email or SMS for saved mountains, configurable at 2, 6, or 12 forecast inches, with per-resort cooldowns and one-click unsubscribe.
 
 ## Evidence limits
 
@@ -43,7 +46,7 @@ Missing nonessential inputs are not replaced. Available weights are normalized a
 - [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles and Leaflet from a public CDN.
 - Original bundled WebP hero artwork generated for Powder Chase, plus an optimized resort-specific Wikimedia Commons photo for every mountain card. Each card links to its source, photographer, and license.
 
-Network access is required. For significant production traffic, review Open-Meteo's licence and use a production tile provider or self-host tiles. The app contains no secrets or undocumented environment variables.
+Network access is required. For significant production traffic, review Open-Meteo's and MET Norway's terms and use a production tile provider or self-host tiles. Weather credentials are not exposed to the browser.
 
 IKON labels are discovery aids, not access determinations. Verify current access, exclusions, resort operations, road conditions, and avalanche advisories with official sources.
 
@@ -59,4 +62,16 @@ npm run check
 
 ## Static deployment
 
-Upload the deployment archive contents with `index.html` at the archive root. The archive must contain only regular files; do not zip the parent directory.
+Upload the deployment archive contents with `index.html` at the archive root. On a static-only host, forecasts fall back to direct Open-Meteo requests and the browser's last-good cache; the same-origin weather gateway, MET Norway fallback, and alerts require a host that runs the included `/api` serverless functions.
+
+## Serverless weather and alerts
+
+The included Vercel configuration runs the weather gateway and checks active alerts every six hours. Configure the names in `.env.example`:
+
+- Upstash Redis or Vercel KV stores pending and active subscriptions.
+- Resend delivers confirmation and forecast emails.
+- Twilio delivers confirmations and forecast texts. Point the Twilio incoming-message webhook to `/api/alerts/sms` and enable Advanced Opt-Out so standard STOP keywords are enforced by Twilio as well as removed from application storage.
+- `CRON_SECRET` protects scheduled alert delivery.
+- `PUBLIC_SITE_URL` must be the canonical HTTPS deployment so confirmation and unsubscribe links cannot use a request-supplied host.
+
+Email and SMS signups are inactive until the corresponding provider and storage variables are configured. The API never reports a successful signup when delivery is unavailable. Production operators remain responsible for sender verification, privacy disclosures, regional consent requirements, and Twilio/Resend account configuration.

@@ -1,4 +1,4 @@
-/* Powder Chase v3 — static, no-key Open-Meteo resort forecast client. */
+/* Powder Chase v4 — resilient multi-provider resort forecasts and alerts. */
 import { formatElevation, formatFreezingLevel, formatSnow, formatTemperature, formatVisibility, formatWind } from './units.js';
 import { aggregateByLocalDay, consolidateModels, currentSnowDepth, summarizeForecast, summarizeRecentSnow } from './forecast-aggregation.js';
 import { calculatePowderScore, snowQualityAssessment } from './powder-score.js';
@@ -88,6 +88,7 @@ const state = {
 let map = null;
 let markerLayer = null;
 let lastBoundsKey = '';
+let lastAlertFavoritesKey = '';
 let favorites;
 try { favorites = new Set(JSON.parse(localStorage.getItem('powder-chase-favorites') || '[]')); } catch { favorites = new Set(); }
 
@@ -207,7 +208,7 @@ function card(resort, index) {
         <span><small>PEAK WIND</small><b>${formatWind(summary?.maximumWindKmh, state.units)}</b></span>
         <span><small>ELEVATION</small><b>Mid · ${formatElevation(resort.elevation, state.units)}</b></span>
       </div>
-      <div class="data-note">${result?.score.partial ? `Partial score · ${result.score.coverage}% data completeness` : 'Full score inputs available'} · Updated ${summary ? 'from live forecast' : 'unavailable'}</div>
+      <div class="data-note">${result?.score.partial ? `Partial score · ${result.score.coverage}% data completeness` : 'Full score inputs available'} · ${summary ? esc(forecast.model) : 'Forecast unavailable'}</div>
       <div class="mini-divider"></div><div class="card-foot"><button class="more" data-detail="${resort.id}">View mountain intelligence ↗</button><button class="fav ${favorites.has(resort.id) ? 'saved' : ''}" aria-label="${favorites.has(resort.id) ? 'Remove' : 'Save'} ${esc(resort.name)}" data-fav="${resort.id}">${favorites.has(resort.id) ? '★' : '☆'}</button></div>
     </div></article>`;
 }
@@ -215,12 +216,14 @@ function card(resort, index) {
 function status() {
   const loaded = state.forecasts.size;
   const failed = state.failed.size;
+  const fallback = [...state.forecasts.values()].filter(forecast => forecast?.model?.startsWith('MET Norway')).length;
   const element = $('#status');
   element.classList.toggle('error', loaded === 0 && !state.loading);
   element.querySelector('span:last-child').textContent = state.loading
     ? `Updating forecasts · ${loaded + failed}/${RESORTS.length} mountains`
     : loaded === 0 ? 'Forecast service unavailable — refresh to retry'
-      : failed ? `Updated ${loaded} resorts · ${failed} unavailable` : `Live forecasts · ${loaded} mountains`;
+      : failed ? `Updated ${loaded} resorts · ${failed} unavailable`
+        : fallback ? `Forecasts online · ${fallback} using independent backup` : `Live forecasts · ${loaded} mountains`;
 }
 
 function render() {
@@ -240,6 +243,59 @@ function renderFavorites() {
     const result = evaluation(resort);
     return `<div class="watch-card"><strong>${esc(resort.name)}</strong><div class="small">${esc(resort.place)}</div>${scoreMarkup(result?.score)}<div class="small">${result ? formatSnow(result.summary.snowfallCm, state.units) : 'Forecast unavailable'} next ${periodLabel(state.hours)}</div><button data-detail="${resort.id}">View forecast →</button> &nbsp; <button data-fav="${resort.id}">Remove ★</button></div>`;
   }).join('') : '<div class="empty"><strong>Your mountain lineup starts here.</strong>Tap ☆ on a resort to save it.</div>';
+  renderAlertResorts(list);
+}
+
+function renderAlertResorts(list) {
+  const key = list.map(resort => resort.id).sort().join('|');
+  if (key === lastAlertFavoritesKey) return;
+  lastAlertFavoritesKey = key;
+  $('#alert-resorts').innerHTML = list.length
+    ? list.map(resort => `<label><input type="checkbox" name="resorts" value="${resort.id}" checked> ${esc(resort.name)}</label>`).join('')
+    : '<span class="small">Save at least one mountain with ☆ before creating an alert.</span>';
+}
+
+async function subscribeAlerts(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const message = $('#alert-message');
+  const button = form.querySelector('button[type="submit"]');
+  const data = new FormData(form);
+  const payload = {
+    channel: data.get('channel'),
+    contact: data.get('contact'),
+    thresholdInches: Number(data.get('thresholdInches')),
+    resorts: data.getAll('resorts'),
+    website: data.get('website')
+  };
+  message.classList.remove('error');
+  message.textContent = 'Creating your alert…';
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/alerts/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || 'Unable to create an alert right now');
+    message.textContent = body.message;
+    form.querySelector('[name="consent"]').checked = false;
+  } catch (error) {
+    message.classList.add('error');
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function updateAlertContact(channel) {
+  const input = $('#alert-contact');
+  const sms = channel === 'sms';
+  input.type = sms ? 'tel' : 'email';
+  input.autocomplete = sms ? 'tel' : 'email';
+  input.placeholder = sms ? '+12065551234' : 'you@example.com';
+  $('#alert-contact-label').textContent = sms ? 'Mobile number · include country code' : 'Email address';
 }
 
 function mapDisplay(resort) {
@@ -454,6 +510,8 @@ function bind() {
   $('#ikon-cta').addEventListener('click', () => { $('#pass').value = 'ikon'; state.pass = 'ikon'; render(); $('#finder').scrollIntoView({ behavior: 'smooth' }); });
   $('#close-dialog').addEventListener('click', () => { state.detailController?.abort(); $('#detail').close(); });
   $('#detail').addEventListener('click', event => { if (event.target === $('#detail')) { state.detailController?.abort(); $('#detail').close(); } });
+  $('#alert-channel').addEventListener('change', event => updateAlertContact(event.target.value));
+  $('#alert-form').addEventListener('submit', subscribeAlerts);
 }
 
 async function fetchChunk(chunk) {
@@ -462,8 +520,13 @@ async function fetchChunk(chunk) {
   try {
     const forecasts = await fetchForecastBatch(chunk, controller.signal);
     forecasts.forEach((forecast, index) => {
-      state.forecasts.set(chunk[index].id, forecast);
-      chunk[index].timezone = forecast.timezone;
+      if (forecast) {
+        state.forecasts.set(chunk[index].id, forecast);
+        state.failed.delete(chunk[index].id);
+        chunk[index].timezone = forecast.timezone;
+      } else {
+        state.failed.add(chunk[index].id);
+      }
     });
   } catch (error) {
     chunk.forEach(resort => state.failed.add(resort.id));
