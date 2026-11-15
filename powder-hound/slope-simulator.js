@@ -105,6 +105,39 @@ function sameSettings(a, b) {
   return a && b && ['snowpack', 'added', 'trigger'].every(key => a[key] === b[key]);
 }
 
+const settingKeys = ['snowpack', 'added', 'trigger'];
+
+const stageDetails = {
+  inspect: { label: 'Conditions shown', caption: 'The selected surface and snowpack are highlighted.' },
+  'wind-load': { label: 'Wind load builds', caption: 'The tapered wind-loaded pocket adds weight above the slab.' },
+  load: { label: 'Load applied', caption: 'The simulated rider load reaches the snowpack at the marked point.' },
+  'local-failure': { label: 'Weak layer fractures', caption: 'A local fracture appears in the buried weak layer.' },
+  'short-fracture': { label: 'Local fracture', caption: 'A short fracture starts beneath the marked load.' },
+  stopped: { label: 'Crack stops', caption: 'The crack arrests and the slab stays in place.' },
+  propagate: { label: 'Crack spreads', caption: 'The buried fracture travels along the weak layer before the crown opens.' },
+  release: { label: 'Slab releases', caption: 'The slab moves as one piece, breaks into chunks, and leaves a settling powder plume.' },
+  hold: { label: 'No release', caption: 'No slab movement is shown in this fictional demo.' }
+};
+
+function getPlaybackStages(settings, scene) {
+  if (scene.outcome === 'release') {
+    return [
+      settings.trigger === 'rider' ? 'load' : 'wind-load',
+      'local-failure',
+      'propagate',
+      'release'
+    ];
+  }
+  if (scene.outcome === 'stop') return ['load', 'short-fracture', 'stopped'];
+  return [settings.trigger === 'rider' ? 'load' : 'inspect', 'hold'];
+}
+
+function comparisonSuggestion(settings) {
+  return settings.added === 'wind'
+    ? { added: 'none', label: 'Try without the wind drift' }
+    : { added: 'wind', label: 'Try with a wind-loaded pocket' };
+}
+
 export function setupSlopeSimulator() {
   const root = document.querySelector('[data-slope-simulator]');
   if (!root) return;
@@ -115,137 +148,168 @@ export function setupSlopeSimulator() {
   const replayButton = root.querySelector('[data-action="replay"]');
   const resetButton = root.querySelector('[data-action="reset"]');
   const nextButton = root.querySelector('[data-action="next"]');
+  const pauseButton = root.querySelector('[data-action="pause"]');
+  const compareButton = root.querySelector('[data-action="compare"]');
   const result = root.querySelector('.slope-result');
+  const comparison = root.querySelector('.run-comparison');
   const status = root.querySelector('.slope-status');
-  const previousToggle = root.querySelector('[data-action="previous"]');
-  const previousPanel = root.querySelector('.previous-run');
+  const stageStrip = root.querySelector('.stage-strip');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const defaults = { ...slopePresets.bonded };
-  let timerIds = [];
+  let timerId = null;
   let playbackId = 0;
   let activeRun = null;
   let lastCompleted = null;
   let previousRun = null;
-  let stageIndex = -1;
 
-  const clearTimers = () => {
+  const stopPlayback = () => {
     playbackId += 1;
-    timerIds.forEach(clearTimeout);
-    timerIds = [];
+    clearTimeout(timerId);
+    timerId = null;
     activeRun = null;
-    stageIndex = -1;
-    runButton.disabled = false;
+    runButton.hidden = false;
+    pauseButton.hidden = true;
     nextButton.hidden = true;
   };
 
-  const setStage = stage => {
+  const setStage = (stage, index = -1) => {
     terrain.dataset.stage = stage || 'idle';
-    root.querySelector('.stage-label').textContent = {
-      idle: 'Ready to run',
-      inspect: 'Inspecting the selected features',
-      hold: 'The layers hold in this example',
-      load: 'Load reaches the slab',
-      'local-failure': 'Local weak-layer failure',
-      'short-fracture': 'A short crack forms',
-      stopped: 'The crack stops; the slab stays in place',
-      propagate: 'The fracture travels along the weak layer',
-      release: 'The crown opens and the slab moves',
-      settled: 'Debris settles; the older base stays in place'
-    }[stage || 'idle'];
+    const detail = stageDetails[stage];
+    root.querySelector('.stage-label').textContent = detail?.caption || 'Ready to run';
+    [...stageStrip.children].forEach((item, itemIndex) => {
+      item.classList.toggle('is-active', itemIndex === index);
+      item.classList.toggle('is-complete', itemIndex < index);
+      if (itemIndex === index) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+  };
+
+  const renderStageStrip = stages => {
+    stageStrip.style.setProperty('--stage-count', stages.length);
+    stageStrip.innerHTML = stages.map((stage, index) =>
+      `<li data-stage-item="${stage}"><span>${index + 1}</span>${stageDetails[stage].label}</li>`
+    ).join('');
   };
 
   const updateIllustration = settings => {
     terrain.dataset.snowpack = settings.snowpack;
     terrain.dataset.added = settings.added;
     terrain.dataset.trigger = settings.trigger;
+    renderStageStrip(getPlaybackStages(settings, getSlopeScene(settings)));
     setStage('idle');
   };
 
-  const clearDisplayedResult = () => {
-    clearTimers();
+  const clearDisplayedResult = ({ preserveHistory = true } = {}) => {
+    stopPlayback();
     result.hidden = true;
+    result.innerHTML = '';
     replayButton.hidden = true;
-    previousToggle.hidden = true;
-    previousToggle.setAttribute('aria-expanded', 'false');
-    previousPanel.hidden = true;
+    compareButton.hidden = true;
+    comparison.hidden = true;
+    comparison.innerHTML = '';
     status.textContent = '';
+    if (!preserveHistory) {
+      lastCompleted = null;
+      previousRun = null;
+    }
   };
 
-  const renderPrevious = current => {
-    if (!previousRun || sameSettings(previousRun.settings, current.settings)) {
-      previousToggle.hidden = true;
-      previousPanel.hidden = true;
-      return;
-    }
-    const rows = ['snowpack', 'added', 'trigger'].map(key => {
+  const renderComparison = current => {
+    if (!previousRun || sameSettings(previousRun.settings, current.settings)) return;
+    const rows = settingKeys.map(key => {
       const changed = previousRun.settings[key] !== current.settings[key];
-      return `<li class="${changed ? 'changed' : ''}"><span>${key === 'added' ? 'Added snow' : key[0].toUpperCase() + key.slice(1)}</span><strong>${labels[key][previousRun.settings[key]]}</strong>${changed ? '<em>Changed</em>' : ''}</li>`;
+      const heading = key === 'added' ? 'Added snow' : key[0].toUpperCase() + key.slice(1);
+      return `<tr class="${changed ? 'changed' : ''}"><th scope="row">${heading}${changed ? '<em>Changed</em>' : ''}</th><td>${labels[key][previousRun.settings[key]]}</td><td>${labels[key][current.settings[key]]}</td></tr>`;
     }).join('');
-    previousPanel.innerHTML = `<div class="kicker">Previous completed run</div><ul>${rows}</ul><p><strong>${previousRun.scene.title}.</strong> ${previousRun.scene.explanation}</p>`;
-    previousToggle.hidden = false;
+    comparison.innerHTML = `<div class="kicker">Completed demo comparison</div><h3>Previous run / Current run</h3><div class="comparison-table-wrap"><table><thead><tr><th>Setting</th><th>Previous run</th><th>Current run</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th scope="row">Result</th><td>${previousRun.scene.title}</td><td>${current.scene.title}</td></tr></tfoot></table></div>`;
+    comparison.hidden = false;
   };
 
   const completeRun = run => {
     if (!activeRun || run.id !== activeRun.id) return;
+    clearTimeout(timerId);
+    timerId = null;
     activeRun = null;
-    runButton.disabled = false;
+    runButton.hidden = true;
+    pauseButton.hidden = true;
     nextButton.hidden = true;
-    result.innerHTML = `<div class="result-tag result-${run.scene.outcome}">${run.scene.title}</div><p>${run.scene.explanation}</p><p><strong>Try next:</strong> ${run.scene.tryNext}</p><div class="result-links"><a href="#forecasts">Check your official avalanche forecast</a><a href="https://avalanche.org/avalanche-courses/" target="_blank" rel="noopener">Find formal training ↗</a><a href="https://avalanche.org/avalanche-encyclopedia/avalanche/avalanche-release/slab-avalanche-release/" target="_blank" rel="noopener">How slab release works ↗</a></div>`;
+    result.innerHTML = `<div class="result-tag result-${run.scene.outcome}">${run.scene.title}</div><p>${run.scene.explanation}</p><div class="result-links"><a href="#forecasts">Check your official avalanche forecast</a><a href="https://avalanche.org/avalanche-courses/" target="_blank" rel="noopener">Find formal training ↗</a><a href="https://avalanche.org/avalanche-encyclopedia/avalanche/avalanche-release/slab-avalanche-release/" target="_blank" rel="noopener">How slab release works ↗</a></div>`;
     result.hidden = false;
     replayButton.hidden = false;
-    if (lastCompleted && !sameSettings(lastCompleted.settings, run.settings)) previousRun = lastCompleted;
+    if (lastCompleted && !sameSettings(lastCompleted.settings, run.settings)) {
+      previousRun = lastCompleted;
+    }
     lastCompleted = run;
-    renderPrevious(run);
+    if (previousRun && !sameSettings(previousRun.settings, run.settings)) {
+      compareButton.hidden = true;
+      renderComparison(run);
+    } else {
+      const suggestion = comparisonSuggestion(run.settings);
+      compareButton.textContent = suggestion.label;
+      compareButton.dataset.added = suggestion.added;
+      compareButton.hidden = false;
+    }
     status.textContent = `${run.scene.title}. ${run.scene.explanation}`;
   };
 
-  const showStage = run => {
+  const stageDuration = stage => ({
+    'local-failure': 2400,
+    'short-fracture': 2200,
+    propagate: 2400,
+    release: 3600
+  }[stage] || 2200);
+
+  const scheduleNext = run => {
+    clearTimeout(timerId);
+    if (reducedMotion || run.paused) return;
+    const stage = run.stages[run.index];
+    timerId = setTimeout(() => {
+      if (!activeRun || activeRun.id !== run.id) return;
+      if (run.index === run.stages.length - 1) completeRun(run);
+      else showStage(run, run.index + 1);
+    }, stageDuration(stage));
+  };
+
+  const showStage = (run, index) => {
     if (!activeRun || run.id !== activeRun.id) return;
-    stageIndex += 1;
-    setStage(run.scene.stages[stageIndex]);
-    if (stageIndex === run.scene.stages.length - 1) {
-      if (reducedMotion) {
-        nextButton.textContent = 'Show result';
-      } else {
-        timerIds.push(setTimeout(() => completeRun(run), 650));
-      }
-    } else if (reducedMotion) {
-      nextButton.textContent = 'Next stage';
-    }
+    run.index = index;
+    setStage(run.stages[index], index);
+    nextButton.textContent = index === run.stages.length - 1 ? 'Show result' : 'Step through';
+    status.textContent = `${stageDetails[run.stages[index]].label}. ${stageDetails[run.stages[index]].caption}`;
+    scheduleNext(run);
   };
 
   const runDemo = settings => {
-    clearTimers();
+    stopPlayback();
     result.hidden = true;
+    result.innerHTML = '';
     replayButton.hidden = true;
-    previousToggle.hidden = true;
-    previousPanel.hidden = true;
+    compareButton.hidden = true;
+    comparison.hidden = true;
     status.textContent = '';
     const scene = getSlopeScene(settings);
-    const run = { id: playbackId, settings: { ...settings }, scene };
+    const run = {
+      id: playbackId,
+      settings: { ...settings },
+      scene,
+      stages: getPlaybackStages(settings, scene),
+      index: 0,
+      paused: false
+    };
     activeRun = run;
-    runButton.disabled = true;
-    if (reducedMotion) {
-      nextButton.hidden = false;
-      showStage(run);
-      return;
-    }
-    const stageInterval = scene.stages.length === 2 ? 2400 : 800;
-    scene.stages.forEach((stage, index) => {
-      timerIds.push(setTimeout(() => {
-        if (!activeRun || run.id !== activeRun.id) return;
-        stageIndex = index;
-        setStage(stage);
-        if (index === scene.stages.length - 1) timerIds.push(setTimeout(() => completeRun(run), 650));
-      }, index * stageInterval));
-    });
+    runButton.hidden = true;
+    pauseButton.hidden = reducedMotion;
+    pauseButton.textContent = 'Pause';
+    nextButton.hidden = false;
+    renderStageStrip(run.stages);
+    showStage(run, 0);
   };
 
-  const applySettings = settings => {
+  const applySettings = (settings, options) => {
     Object.entries(settings).forEach(([name, value]) => {
       form.elements[name].value = value;
     });
-    clearDisplayedResult();
+    clearDisplayedResult(options);
     updateIllustration(settings);
   };
 
@@ -265,20 +329,26 @@ export function setupSlopeSimulator() {
   runButton.addEventListener('click', () => runDemo(settingsFromForm(form)));
   replayButton.addEventListener('click', () => runDemo(lastCompleted?.settings || settingsFromForm(form)));
   resetButton.addEventListener('click', () => {
-    lastCompleted = null;
-    previousRun = null;
-    applySettings(defaults);
+    applySettings(defaults, { preserveHistory: false });
     root.querySelectorAll('[data-preset]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.preset === 'bonded')));
   });
   nextButton.addEventListener('click', () => {
     if (!activeRun) return;
-    if (stageIndex === activeRun.scene.stages.length - 1) completeRun(activeRun);
-    else showStage(activeRun);
+    if (activeRun.index === activeRun.stages.length - 1) completeRun(activeRun);
+    else showStage(activeRun, activeRun.index + 1);
   });
-  previousToggle.addEventListener('click', () => {
-    const open = previousToggle.getAttribute('aria-expanded') !== 'true';
-    previousToggle.setAttribute('aria-expanded', String(open));
-    previousPanel.hidden = !open;
+  pauseButton.addEventListener('click', () => {
+    if (!activeRun) return;
+    activeRun.paused = !activeRun.paused;
+    pauseButton.textContent = activeRun.paused ? 'Resume' : 'Pause';
+    if (activeRun.paused) clearTimeout(timerId);
+    else scheduleNext(activeRun);
+  });
+  compareButton.addEventListener('click', () => {
+    if (!lastCompleted) return;
+    const nextSettings = { ...lastCompleted.settings, added: compareButton.dataset.added };
+    applySettings(nextSettings);
+    root.querySelectorAll('[data-preset]').forEach(button => button.setAttribute('aria-pressed', 'false'));
   });
 
   updateIllustration(defaults);
