@@ -7,6 +7,7 @@ import {
   snowLayers,
   videos
 } from './content.js';
+import { setupSlopeSimulator } from './slope-simulator.js';
 
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -210,6 +211,7 @@ renderCenters();
 $('#forecast-search').addEventListener('input', event => renderCenters(event.target.value));
 renderProfile();
 renderLessons();
+setupSlopeSimulator();
 renderVideos();
 renderDog();
 renderReviews();

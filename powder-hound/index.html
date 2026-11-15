@@ -76,7 +76,122 @@
             <div class="layer-detail" id="layer-detail" role="region" aria-live="polite" aria-label="Selected layer details"></div>
           </div>
           <div class="lessons" id="lessons"></div>
+          <noscript>
+            <article class="no-script-lab">
+              <h3>Illustrative snow profile</h3>
+              <ol><li>New snow</li><li>Cohesive slab</li><li>Crust</li><li>Weak layer</li><li>Older base</li></ol>
+              <h3>Snow Lab lessons</h3>
+              <p>Learn how to read an avalanche forecast, log a snow pit, describe a snow layer, understand the limits of one test, and recognize terrain traps and red flags.</p>
+              <p><a class="source" href="https://avalanche.org/avalanche-education/">Read Avalanche.org education resources ↗</a></p>
+            </article>
+          </noscript>
         </div>
+
+        <article class="slope-simulator" data-slope-simulator aria-labelledby="slope-title">
+          <header class="slope-header">
+            <div>
+              <div class="kicker">Snow Lab / Interactive demo</div>
+              <h2 id="slope-title">Build a slope</h2>
+              <p>Change the conditions on a fictional slope. Run the demo to see what happens beneath the snow.</p>
+            </div>
+            <p class="scope-label"><strong>Fictional teaching example.</strong> This isn’t a forecast or a way to judge a real slope.</p>
+          </header>
+
+          <div class="preset-bar" aria-labelledby="preset-title">
+            <strong id="preset-title">Start with a lesson</strong>
+            <div class="preset-list">
+              <button type="button" data-preset="bonded" aria-pressed="true">Bonded layers</button>
+              <button type="button" data-preset="stops" aria-pressed="false">Crack stops</button>
+              <button type="button" data-preset="releases" aria-pressed="false">Slab releases</button>
+            </div>
+          </div>
+
+          <div class="slope-layout">
+            <div class="slope-visual">
+              <svg class="slope-terrain" viewBox="0 0 760 530" role="img" aria-labelledby="terrain-title terrain-desc" data-stage="idle" data-snowpack="bonded" data-added="none" data-trigger="none">
+                <title id="terrain-title">Fictional mountain snowpack cross-section</title>
+                <desc id="terrain-desc">A labeled cross-section shows a cohesive slab, an optional buried weak layer, and an older base. Added snow, a load point, and fracture stages appear according to the selected teaching scene.</desc>
+                <defs>
+                  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#14384b"/><stop offset="1" stop-color="#081d2c"/></linearGradient>
+                  <linearGradient id="slab" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#dff9ff"/><stop offset="1" stop-color="#82e9ff"/></linearGradient>
+                  <filter id="glow"><feGaussianBlur stdDeviation="4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                  <clipPath id="snow-shape"><path d="M52 155 Q178 104 303 166 Q420 221 565 300 Q650 348 729 384 L729 470 L52 470Z"/></clipPath>
+                </defs>
+                <rect width="760" height="530" rx="18" fill="url(#sky)"/>
+                <path d="M0 220 L145 74 L237 164 L342 52 L520 242 L632 134 L760 254 V530 H0Z" fill="#102d3e" opacity=".72"/>
+                <path d="M0 289 L142 179 L240 251 L365 113 L532 300 L648 217 L760 319 V530 H0Z" fill="#173b4d"/>
+                <g clip-path="url(#snow-shape)">
+                  <path class="older-base" d="M20 236 Q170 184 307 242 Q440 296 585 375 Q669 421 760 455 V530 H20Z" fill="#315266"/>
+                  <path class="weak-layer" d="M18 206 Q172 153 310 211 Q443 266 588 344 Q670 389 760 425 L760 446 Q671 411 580 361 Q438 284 304 231 Q169 173 18 226Z" fill="#c6ff7c"/>
+                  <g class="moving-slab">
+                    <path class="cohesive-slab" d="M18 145 Q173 91 316 153 Q448 209 593 286 Q673 329 760 365 L760 425 Q671 391 582 342 Q439 265 308 211 Q170 154 18 206Z" fill="url(#slab)"/>
+                    <path class="fresh-layer" d="M18 124 Q174 69 319 132 Q451 188 596 265 Q676 308 760 344 L760 365 Q673 331 589 285 Q447 208 315 153 Q172 96 18 145Z" fill="#f4fdff"/>
+                    <path class="wind-pocket" d="M368 176 Q451 178 544 236 Q585 261 619 281 L599 307 Q526 270 457 232 Q407 207 368 203Z" fill="#f4fdff"/>
+                  </g>
+                </g>
+                <path class="surface-line" d="M52 155 Q178 104 303 166 Q420 221 565 300 Q650 348 729 384" fill="none" stroke="#f4fdff" stroke-width="5"/>
+                <path class="crown" d="M248 141 L247 215" fill="none" stroke="#06131f" stroke-width="10" stroke-linecap="round"/>
+                <path class="fracture fracture-local" d="M385 269 l18 -10 l15 11 l17 -10" fill="none" stroke="#ff726f" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+                <path class="fracture fracture-travel" d="M412 268 Q503 302 640 379" fill="none" stroke="#ff726f" stroke-width="8" stroke-linecap="round" pathLength="1"/>
+                <g class="load-marker" aria-label="Simulated rider load point">
+                  <path d="M400 122 v69" stroke="#ffd17b" stroke-width="4" stroke-dasharray="7 7"/>
+                  <circle cx="400" cy="112" r="20" fill="#ffd17b"/>
+                  <path d="M391 111 h18 M400 102 v18" stroke="#06131f" stroke-width="4" stroke-linecap="round"/>
+                  <text x="425" y="117">SIMULATED LOAD</text>
+                </g>
+                <g class="debris">
+                  <path d="M507 330 q83 14 162 83 q-38 17 -107 5 q-70 -12 -96 -47Z" fill="#dff9ff" opacity=".9"/>
+                  <circle cx="603" cy="393" r="17" fill="#f4fdff"/><circle cx="650" cy="420" r="12" fill="#82e9ff"/>
+                </g>
+                <g class="terrain-labels" aria-hidden="true">
+                  <text x="92" y="185">COHESIVE SLAB</text>
+                  <text class="weak-label" x="110" y="235">BURIED WEAK LAYER</text>
+                  <text x="92" y="285">OLDER BASE</text>
+                  <text class="fresh-label" x="90" y="128">FRESH SNOWFALL</text>
+                  <text class="wind-label" x="445" y="214">WIND-DRIFTED POCKET</text>
+                </g>
+              </svg>
+              <div class="stage-readout"><span aria-hidden="true"></span><strong class="stage-label">Ready to run</strong></div>
+              <div class="layer-key" aria-label="Illustration layer labels">
+                <span><i class="key-slab"></i>Cohesive slab</span>
+                <span class="key-weak"><i></i>Buried weak layer</span>
+                <span><i class="key-base"></i>Older base</span>
+              </div>
+            </div>
+
+            <div class="slope-panel">
+              <form class="slope-controls">
+                <fieldset>
+                  <legend><span>1</span> Snowpack</legend>
+                  <label><input type="radio" name="snowpack" value="bonded" checked><span><strong>Bonded layers</strong></span></label>
+                  <label><input type="radio" name="snowpack" value="weak"><span><strong>Cohesive slab</strong><small>over a buried weak layer</small></span></label>
+                </fieldset>
+                <fieldset>
+                  <legend><span>2</span> Added snow</legend>
+                  <label><input type="radio" name="added" value="none" checked><span><strong>None</strong></span></label>
+                  <label><input type="radio" name="added" value="fresh"><span><strong>Fresh snowfall</strong></span></label>
+                  <label><input type="radio" name="added" value="wind"><span><strong>Wind-drifted pocket</strong></span></label>
+                </fieldset>
+                <fieldset>
+                  <legend><span>3</span> Demo trigger</legend>
+                  <label><input type="radio" name="trigger" value="none" checked><span><strong>No added trigger</strong></span></label>
+                  <label><input type="radio" name="trigger" value="rider"><span><strong>Simulated rider load</strong></span></label>
+                </fieldset>
+              </form>
+              <div class="demo-actions">
+                <button class="btn run-demo" type="button" data-action="run">Run demo</button>
+                <button class="btn secondary" type="button" data-action="next" hidden>Next stage</button>
+                <button class="btn secondary" type="button" data-action="replay" hidden>Replay</button>
+                <button class="reset-demo" type="button" data-action="reset">Reset</button>
+              </div>
+              <p class="editing-note">Settings only change the illustration. Nothing runs until you choose <strong>Run demo</strong>.</p>
+              <div class="slope-status visually-hidden" role="status" aria-live="polite"></div>
+              <section class="slope-result" aria-label="Demo result" hidden></section>
+              <button class="previous-toggle" type="button" data-action="previous" aria-expanded="false" aria-controls="previous-run" hidden>Show previous run</button>
+              <div class="previous-run" id="previous-run" hidden></div>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 
