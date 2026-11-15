@@ -8,6 +8,7 @@ import { fetchElevationForecast, fetchEnsembleTotals, fetchForecastBatch, fetchM
 import { RESORT_IMAGES } from './resort-images.js';
 import { ELEVATION_DATA_SOURCE, RESORT_METADATA } from './resort-metadata.js';
 import { spiderPoints, stokeSpiderAxes } from './stoke-spider.js';
+import { resortForecastLinks } from './powder-hound/content.js';
 
 const RESORTS = [
   {id:'revelstoke',name:'Revelstoke Mountain Resort',place:'British Columbia, Canada',region:'canada',lat:50.96,lon:-118.16,elevation:1770,ikon:true,base:true},
@@ -407,6 +408,12 @@ async function renderDetail(resort, level, signal) {
       ? `<div class="uncertainty"><div><small>EXPECTED</small><b>${formatSnow(uncertainty.median, state.units)}</b></div><div><small>POSSIBLE RANGE</small><b>${formatSnow(uncertainty.p10, state.units)} – ${formatSnow(uncertainty.p90, state.units)}</b></div><div><small>FORECAST AGREEMENT</small><b>${uncertainty.agreement}</b></div></div>`
       : '<div class="insight">Forecast uncertainty unavailable.</div>';
     const explanation = best ? bestDayExplanation(best) : 'Not enough data to recommend a day.';
+    const mappedForecast = resortForecastLinks[resort.id];
+    const avalancheLink = resort.region === 'us'
+      ? mappedForecast
+        ? `<div class="warn-note"><b>Nearby backcountry forecast · ${esc(mappedForecast.label)}</b><p>This resort is near the linked forecast region, but a resort pin is not a zone boundary. Confirm your exact location, issue time and validity with the issuing center.</p><a href="${esc(mappedForecast.url)}" target="_blank" rel="noopener">Check nearby official forecast ↗</a></div>`
+        : '<div class="warn-note"><b>Choose the correct backcountry zone.</b><p>This resort cannot be mapped to one official zone with enough confidence. Use the national map and select your actual travel location.</p><a href="https://avalanche.org/" target="_blank" rel="noopener">Open the official U.S. forecast map ↗</a></div>'
+      : '';
     $('#detail-body').innerHTML = `${selector}
       <div class="detail-hero">${scoreMarkup(result?.score)}<div><div class="kicker">${level} mountain · ${formatElevation(status.point.elevation, state.units)}</div><h3>${result?.score.label || 'Score unavailable'}</h3><p>${result?.quality.explanation || ''}</p></div></div>
       <div class="modal-stats">
@@ -428,7 +435,8 @@ async function renderDetail(resort, level, signal) {
       ${consolidated ? `<p class="small">Combined model forecast: <b>${formatSnow(consolidated.snowfallCm, state.units)}</b></p>` : ''}
       <div class="observed-grid"><div><div class="kicker">${level} mountain conditions</div><strong>${formatSnow(recent24, state.units)} fresh on ${formatSnow(depth, state.units)} depth</strong><p>${formatSnow(recent7d, state.units)} in the last 7 days${season ? ` · ${formatSnow(season.snowfallCm, state.units)} since ${shortDateLabel(season.startDate)}` : ''}. These are model estimates, not measurements.</p></div><div><div class="kicker">Official resort report</div><strong>Snow base not reported.</strong><p>Resorts may not publish base depth until opening. <a href="${esc(resort.officialWebsite)}" target="_blank" rel="noopener">Check the official resort report ↗</a></p></div></div>
       <p class="provenance">${status.disclosure} Forecast fetched ${new Date(forecast.generatedAt).toLocaleString()}. Terrain elevations from <a href="${ELEVATION_DATA_SOURCE.url}" target="_blank" rel="noopener">${ELEVATION_DATA_SOURCE.name}</a>; broad multi-mountain destinations use their mapped skiable range.</p>
-      <div class="warn-note"><b>Plan safely.</b> A favorable score does not guarantee safe terrain. Check official resort, avalanche-center, and road advisories before travel.</div>`;
+      <div class="warn-note"><b>Plan safely.</b> Powder Chase scores measure modeled ride conditions only. They are not avalanche danger ratings and do not make terrain safe.</div>
+      ${avalancheLink}`;
   } catch (error) {
     if (error.name !== 'AbortError') $('#detail-body').innerHTML = `${selector}<div class="insight">Advanced forecast unavailable: ${esc(error.message)}</div>`;
   }

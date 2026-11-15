@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#06131f">
+  <meta name="description" content="Powder Hound: official U.S. avalanche forecast links, beginner snowpack education, rescue-dog stories, and backcountry gear guides.">
+  <meta property="og:title" content="Powder Hound | Read the mountain before you ride it">
+  <meta property="og:description" content="Official avalanche forecast links and beginner-friendly backcountry education from Powder Chase.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://snowboard-weather-ikon-2.shadw.app/powder-hound/">
+  <meta property="og:image" content="https://snowboard-weather-ikon-2.shadw.app/powder-hound/assets/powder-hound-avalanche.svg">
+  <meta property="og:image:alt" content="Original illustration of an avalanche descending a distant alpine slope">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://snowboard-weather-ikon-2.shadw.app/powder-hound/">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>❄</text></svg>">
+  <link rel="stylesheet" href="./styles.css">
+  <title>Powder Hound | Read the mountain before you ride it</title>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="../" aria-label="Powder Chase home"><span class="brand-icon" aria-hidden="true">❄</span><span>POWDER<span style="color:var(--ice)">CHASE</span></span></a>
+    <button class="menu-button" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
+    <nav id="main-nav" aria-label="Main navigation">
+      <a href="../#storms">Storm Tracker</a>
+      <a href="../#snow-map">Snowfall Map</a>
+      <a href="#forecasts">Official Forecasts</a>
+      <a href="#snow-lab">Snow Lab</a>
+      <a class="nav-pill" href="../#favorites">★ My Mountains</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-art" role="img" aria-label="Original illustration of an avalanche descending a distant alpine slope"></div>
+      <div class="snow" aria-hidden="true"></div>
+      <div class="shell hero-inner">
+        <div class="eyebrow">Powder Chase / Backcountry</div>
+        <h1 id="hero-title">Powder <span>Hound</span></h1>
+        <p class="tagline">Read the mountain before you ride it.</p>
+        <p class="hero-copy">Check your local avalanche forecast, learn what’s beneath the snow, and meet the dogs and patrol teams trained to respond.</p>
+        <div class="actions">
+          <a class="btn primary" href="#forecasts">Find my avalanche forecast ↗</a>
+          <a class="btn secondary" href="#snow-lab">Explore the Snow Lab →</a>
+        </div>
+      </div>
+      <span class="art-note">Original Powder Chase illustration · not footage of a real event</span>
+      <button class="pause" type="button" aria-pressed="false">Pause snowfall</button>
+    </section>
+
+    <section class="forecast" id="forecasts">
+      <div class="shell">
+        <div class="section-head"><div><div class="kicker">Official sources / United States</div><h2>Find your forecast</h2><p>Search official regional forecast centers. A resort pin is not a forecast-zone boundary—confirm the exact zone, issue time and validity on the issuing center’s site.</p></div></div>
+        <p class="notice"><strong>Weather is not avalanche danger.</strong> Powder Chase scores and snowfall estimates never produce danger ratings or “safe to ride” advice. These links open official sources; Powder Chase is not affiliated with or endorsed by them.</p>
+        <div class="forecast-tools">
+          <label><span class="kicker">Search by state, region, or center</span><input id="forecast-search" type="search" autocomplete="off" placeholder="Try Utah, WA, Sierra, Alaska…" aria-controls="forecast-centers"></label>
+          <div class="resource-links" id="official-resources" aria-label="Avalanche.org resources"></div>
+        </div>
+        <div class="center-grid" id="forecast-centers" aria-live="polite"></div>
+        <p class="principle">Directory coverage is intentionally limited to verified links. If your area is missing or the zone is uncertain, use the <a class="source" href="https://avalanche.org/" target="_blank" rel="noopener">Avalanche.org forecast map ↗</a>. Public observations on center websites are community reports and are separate from professional forecasts.</p>
+      </div>
+    </section>
+
+    <section id="snow-lab">
+      <div class="shell">
+        <div class="section-head"><div><div class="kicker">Snow Lab / Illustrative example</div><h2>See what’s beneath</h2><p>A beginner-friendly model for learning snowpack vocabulary. It represents no current mountain or condition and returns no stability score or slope recommendation.</p></div></div>
+        <div class="lab-grid">
+          <div class="profile-wrap">
+            <div class="profile-label"><strong>ILLUSTRATIVE EXAMPLE</strong><span class="kicker">Surface · 0 cm</span></div>
+            <div class="profile" id="snow-profile" role="listbox" aria-label="Illustrative snow layers; use arrow keys to move between layers"></div>
+            <div class="layer-detail" id="layer-detail" role="region" aria-live="polite" aria-label="Selected layer details"></div>
+          </div>
+          <div class="lessons" id="lessons"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="videos" id="videos">
+      <div class="shell">
+        <div class="section-head"><div><div class="kicker">Watch / Notice / Learn</div><h2>Avalanche videos</h2><p>Players load only after you choose play. Third-party footage remains at its source and may become unavailable.</p></div></div>
+        <div class="video-grid" id="video-grid"></div>
+      </div>
+    </section>
+
+    <section id="hound">
+      <div class="shell">
+        <div class="section-head"><div><div class="kicker">Recurring feature</div><h2>Powder Hound of the Week</h2><p>Credited stories from patrol teams now, with room for approved original handler interviews, drill footage and contributed photography later.</p></div></div>
+        <div id="dog-feature"></div>
+      </div>
+    </section>
+
+    <section class="gear" id="gear">
+      <div class="shell">
+        <div class="section-head"><div><div class="kicker">Gear Bench</div><h2>Tools need training</h2><p>Rescue equipment supports practiced partners; it never makes avalanche terrain safe. These launch cards are buyer’s guides and specs overviews—not invented field tests.</p></div></div>
+        <div class="review-grid" id="reviews"></div>
+        <p class="principle">Optional partner offers appear only when a verified retailer, destination, terms and unexpired date are configured. None are configured at launch.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer><div class="shell footer-inner"><div><strong>❄ POWDER CHASE / POWDER HOUND</strong><div>Read the mountain before you ride it.</div></div><div><a href="../">Powder Chase home</a> · <a href="https://avalanche.org/avalanche-courses/" target="_blank" rel="noopener">Find professional instruction ↗</a></div></div></footer>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Illustrated alpine avalanche</title>
+  <desc id="desc">Original stylized artwork of a powder cloud descending a distant mountain slope at dusk.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#183b54"/><stop offset=".55" stop-color="#315e74"/><stop offset="1" stop-color="#d4edf4"/></linearGradient>
+    <linearGradient id="ridge" x2="0" y2="1"><stop stop-color="#d9f4fa"/><stop offset="1" stop-color="#6f98aa"/></linearGradient>
+    <linearGradient id="near" x2="0" y2="1"><stop stop-color="#8bb1bf"/><stop offset="1" stop-color="#112f42"/></linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="24"/></filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="8"/></filter>
+  </defs>
+  <rect width="1800" height="1000" fill="url(#sky)"/>
+  <circle cx="1390" cy="185" r="112" fill="#c9f2fa" opacity=".22"/>
+  <path d="M0 665 160 520 310 590 515 310 675 490 830 285 1010 535 1190 345 1370 500 1535 280 1800 555V1000H0Z" fill="url(#ridge)"/>
+  <path d="m515 310 73 252 87-72-48 143-317-43Z" fill="#f3fcff" opacity=".82"/>
+  <path d="m830 285 120 287 60-37-47 116-288-161Z" fill="#eefbff" opacity=".76"/>
+  <path d="m1535 280 98 296 167-21V1000h-330l-100-500Z" fill="#e9f9fd" opacity=".72"/>
+  <path d="M0 795 210 628 402 758 624 560 798 721 1005 589 1210 755 1405 592 1800 740V1000H0Z" fill="url(#near)"/>
+  <path d="M805 354c67 39 84 96 106 151 35 87 105 103 174 151 61 42 78 100 70 151-81 25-201-22-266-77-73-62-82-142-116-207-24-45-51-83-82-110 33-53 72-77 114-59Z" fill="#eefbff" opacity=".8" filter="url(#soft)"/>
+  <path d="M795 391c41 61 58 122 105 167 45 44 128 53 177 112-93 1-177-33-231-87-47-47-78-116-112-163Z" fill="#fff" opacity=".9"/>
+  <g fill="#f6fdff" opacity=".72" filter="url(#blur)">
+    <ellipse cx="971" cy="675" rx="168" ry="88"/><ellipse cx="1084" cy="731" rx="190" ry="94"/><ellipse cx="881" cy="614" rx="115" ry="74"/>
+  </g>
+  <g fill="none" stroke="#f6fdff" stroke-width="10" opacity=".26">
+    <path d="M820 474c66 69 92 131 204 166"/><path d="M850 512c39 72 102 120 217 154"/><path d="M907 579c60 43 116 56 212 89"/>
+  </g>
+  <path d="M0 900c260-92 476-78 700 8 280 108 599 79 1100-30v122H0Z" fill="#071827" opacity=".82"/>
+</svg>
+
