@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Powder Hound social preview</title>
+  <desc id="desc">Powder Hound title over an original illustrated alpine avalanche.</desc>
+  <rect width="1200" height="630" fill="#214b62"/>
+  <circle cx="930" cy="118" r="72" fill="#c9f2fa" opacity=".22"/>
+  <path d="M0 420 115 322 220 370 350 192 468 324 568 175 700 352 810 236 925 334 1040 174 1200 350V630H0Z" fill="#b8dce6"/>
+  <path d="m350 192 48 158 70-26-54 104-208-58Z" fill="#f3fcff" opacity=".82"/>
+  <path d="m568 175 80 190 52-13-48 84-184-112Z" fill="#eefbff" opacity=".76"/>
+  <path d="m1040 174 68 198 92-22v280H992l-67-296Z" fill="#e9f9fd" opacity=".72"/>
+  <path d="M0 505 145 398 275 484 424 354 538 458 680 372 818 480 950 376 1200 468V630H0Z" fill="#315a6c"/>
+  <path d="M548 228c46 28 57 66 72 103 23 58 70 69 116 101 41 28 52 67 47 101-54 17-134-14-177-51-49-42-55-95-78-139-16-30-34-55-55-73 22-35 48-51 75-42Z" fill="#eefbff" opacity=".82"/>
+  <ellipse cx="700" cy="454" rx="136" ry="63" fill="#f6fdff" opacity=".52"/>
+  <path d="M0 570c174-58 320-48 470 7 187 68 400 50 730-19v72H0Z" fill="#071827" opacity=".9"/>
+  <rect width="1200" height="630" fill="url(#shade)"/>
+  <defs>
+    <linearGradient id="shade" x2="1">
+      <stop stop-color="#04121f" stop-opacity=".94"/>
+      <stop offset=".7" stop-color="#061827" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#061827" stop-opacity=".05"/>
+    </linearGradient>
+  </defs>
+  <text x="74" y="90" fill="#82e9ff" font-family="Arial, sans-serif" font-size="18" font-weight="700" letter-spacing="4">POWDER CHASE / BACKCOUNTRY</text>
+  <text x="70" y="295" fill="#f4f9fc" font-family="Arial Narrow, Arial, sans-serif" font-size="126" font-weight="800" letter-spacing="-3">POWDER</text>
+  <text x="70" y="420" fill="#82e9ff" font-family="Arial Narrow, Arial, sans-serif" font-size="126" font-weight="800" letter-spacing="-3">HOUND</text>
+  <text x="76" y="498" fill="#f4f9fc" font-family="Arial, sans-serif" font-size="28">Read the mountain before you ride it.</text>
+  <text x="76" y="570" fill="#b8cdd7" font-family="Arial, sans-serif" font-size="15">Original Powder Chase illustration · not footage of a real event</text>
+</svg>
+

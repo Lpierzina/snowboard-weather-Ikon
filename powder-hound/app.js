@@ -14,16 +14,21 @@ const esc = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&am
 function setupNavigation() {
   const button = $('.menu-button');
   const nav = $('#main-nav');
+  const closeMenu = (restoreFocus = false) => {
+    nav.classList.remove('open');
+    button.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) button.focus();
+  };
   button.addEventListener('click', () => {
     const open = button.getAttribute('aria-expanded') !== 'true';
     button.setAttribute('aria-expanded', String(open));
     nav.classList.toggle('open', open);
   });
   nav.addEventListener('click', event => {
-    if (event.target.closest('a')) {
-      nav.classList.remove('open');
-      button.setAttribute('aria-expanded', 'false');
-    }
+    if (event.target.closest('a')) closeMenu();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && nav.classList.contains('open')) closeMenu(true);
   });
 }
 
@@ -133,7 +138,9 @@ function renderLessons() {
 function videoCard(video) {
   return `<article class="video-card">
     <div class="video-stage" data-video="${esc(video.id)}" style="background-image:url('https://i.ytimg.com/vi/${esc(video.id)}/hqdefault.jpg')">
-      <button class="play" type="button" aria-label="Play ${esc(video.title)}">▶</button>
+      ${video.embed
+        ? `<button class="play" type="button" aria-label="Play ${esc(video.title)}">▶</button>`
+        : `<a class="play" href="${video.sourceUrl}" target="_blank" rel="noopener" aria-label="Watch ${esc(video.title)} at its source">↗</a>`}
     </div>
     <div class="video-copy"><div class="kicker">${esc(video.creator)}</div><h3>${esc(video.title)}</h3><p><strong>Watch for:</strong> ${esc(video.prompt)}</p>
     <a href="${video.sourceUrl}" target="_blank" rel="noopener">Watch at source ↗</a>${video.educationUrl ? ` · <a href="${video.educationUrl}" target="_blank" rel="noopener">Education page ↗</a>` : ''}</div>
@@ -143,12 +150,13 @@ function videoCard(video) {
 function renderVideos() {
   $('#video-grid').innerHTML = videos.map(videoCard).join('');
   $('#video-grid').addEventListener('click', event => {
-    const button = event.target.closest('.play');
+    const button = event.target.closest('button.play');
     if (!button) return;
     const stage = button.closest('[data-video]');
     const video = videos.find(item => item.id === stage.dataset.video);
     if (!video?.embed) return;
     stage.innerHTML = `<iframe class="video-frame" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.id)}?autoplay=1&cc_load_policy=1" title="${esc(video.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+    stage.querySelector('iframe').focus();
   });
 }
 
@@ -170,6 +178,7 @@ function renderDog() {
   $('.dog-play').addEventListener('click', event => {
     const stage = event.currentTarget.closest('[data-video]');
     stage.innerHTML = `<iframe class="video-frame" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(dogSpotlight.video.id)}?autoplay=1&start=19&cc_load_policy=1" title="${esc(dogSpotlight.video.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+    stage.querySelector('iframe').focus();
   });
 }
 
@@ -187,6 +196,7 @@ function renderReviews() {
     const toggle = event.target.closest('.offer-toggle');
     if (!toggle) return;
     const offer = document.getElementById(toggle.getAttribute('aria-controls'));
+    if (!offer) return;
     const open = toggle.getAttribute('aria-expanded') !== 'true';
     toggle.setAttribute('aria-expanded', String(open));
     offer.hidden = !open;

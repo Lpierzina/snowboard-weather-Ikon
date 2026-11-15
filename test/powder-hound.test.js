@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   dogSpotlight,
   forecastCenters,
@@ -55,5 +56,13 @@ test('gear cards do not claim field testing or expose unconfigured offers', () =
   assert.ok(reviews.every(review => review.type !== 'Field-tested'));
   assert.ok(reviews.every(review => review.tested && review.notTested && review.reviewed));
   assert.ok(reviews.every(review => review.offer === null));
+});
+
+test('subroute assets work without relying on a trailing slash', async () => {
+  const html = await readFile(new URL('../powder-hound/index.html', import.meta.url), 'utf8');
+  assert.match(html, /href="\/powder-hound\/styles\.css"/);
+  assert.match(html, /src="\/powder-hound\/app\.js"/);
+  assert.match(html, /powder-hound-social\.png/);
+  assert.match(html, /name="twitter:image"/);
 });
 

@@ -455,6 +455,10 @@ function bestDayExplanation(day) {
 
 function initSnowfall() {
   const snowfield = $('.snowfall');
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    snowfield.replaceChildren();
+    return;
+  }
   const flakes = document.createDocumentFragment();
   for (let index = 0; index < 58; index += 1) {
     const flake = document.createElement('span');
