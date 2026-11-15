@@ -65,4 +65,3 @@ test('subroute assets work without relying on a trailing slash', async () => {
   assert.match(html, /powder-hound-social\.png/);
   assert.match(html, /name="twitter:image"/);
 });
-

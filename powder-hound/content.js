@@ -91,4 +91,3 @@ export const reviews = [
   { category: 'Shovels', title: 'Metal rescue shovels', type: 'Buyer’s guide', tested: 'No timed excavation test has been completed.', notTested: 'Blade durability, shaft fit and excavation speed in set-up debris.', forWhom: 'Every member of a backcountry group.', tradeoff: 'Larger blades move more snow but can tire the user faster; compact tools pack more easily.', reviewed: reviewedOn, offer: null },
   { category: 'Airbags', title: 'Avalanche airbag systems', type: 'Specs overview', tested: 'We have not deployed or field-tested the systems in this overview.', notTested: 'Deployment reliability, refill logistics, travel handling and pack durability.', forWhom: 'Trained riders evaluating an additional tool—not a substitute for terrain choices or rescue gear.', tradeoff: 'Added weight, cost, maintenance and travel constraints vary by system.', reviewed: reviewedOn, offer: null }
 ];
-

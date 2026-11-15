@@ -27,4 +27,3 @@ Required safeguards:
 - Keep public observations in a separately labeled collection and never style them as professional forecasts.
 - Fail closed: malformed, partial, stale, or unrecognized responses become `unavailable`.
 - Preserve provider attribution and provide a direct path to the complete official bulletin.
-

@@ -213,4 +213,3 @@ renderLessons();
 renderVideos();
 renderDog();
 renderReviews();
-
