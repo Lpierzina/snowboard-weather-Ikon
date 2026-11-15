@@ -100,22 +100,23 @@
           <div class="preset-bar" aria-labelledby="preset-title">
             <strong id="preset-title">Start with a lesson</strong>
             <div class="preset-list">
-              <button type="button" data-preset="bonded" aria-pressed="true">Bonded layers</button>
-              <button type="button" data-preset="stops" aria-pressed="false">Crack stops</button>
-              <button type="button" data-preset="releases" aria-pressed="false">Slab releases</button>
+              <button type="button" data-preset="bonded" aria-pressed="true">Bonded snow</button>
+              <button type="button" data-preset="stops" aria-pressed="false">Buried weak layer</button>
+              <button type="button" data-preset="releases" aria-pressed="false">Wind-loaded pocket</button>
             </div>
           </div>
 
           <div class="slope-layout">
             <div class="slope-visual">
-              <svg class="slope-terrain" viewBox="0 0 760 530" role="img" aria-labelledby="terrain-title terrain-desc" data-stage="idle" data-snowpack="bonded" data-added="none" data-trigger="none">
-                <title id="terrain-title">Fictional mountain snowpack cross-section</title>
-                <desc id="terrain-desc">A labeled cross-section shows a cohesive slab, an optional buried weak layer, and an older base. Added snow, a load point, and fracture stages appear according to the selected teaching scene.</desc>
+              <svg class="slope-terrain" viewBox="0 0 760 530" role="img" aria-label="Fictional mountain snowpack cross-section" aria-describedby="terrain-description" data-stage="idle" data-snowpack="bonded" data-added="none" data-trigger="none">
                 <defs>
                   <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#14384b"/><stop offset="1" stop-color="#081d2c"/></linearGradient>
                   <linearGradient id="slab" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#dff9ff"/><stop offset="1" stop-color="#82e9ff"/></linearGradient>
                   <filter id="glow"><feGaussianBlur stdDeviation="4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
                   <clipPath id="snow-shape"><path d="M52 155 Q178 104 303 166 Q420 221 565 300 Q650 348 729 384 L729 470 L52 470Z"/></clipPath>
+                  <clipPath id="chunk-one"><path d="M250 125 L390 175 L435 290 L285 240Z"/></clipPath>
+                  <clipPath id="chunk-two"><path d="M390 170 L520 235 L560 355 L430 290Z"/></clipPath>
+                  <clipPath id="chunk-three"><path d="M515 230 L645 300 L690 415 L550 355Z"/></clipPath>
                 </defs>
                 <rect width="760" height="530" rx="18" fill="url(#sky)"/>
                 <path d="M0 220 L145 74 L237 164 L342 52 L520 242 L632 134 L760 254 V530 H0Z" fill="#102d3e" opacity=".72"/>
@@ -125,8 +126,8 @@
                   <path class="weak-layer" d="M18 206 Q172 153 310 211 Q443 266 588 344 Q670 389 760 425 L760 446 Q671 411 580 361 Q438 284 304 231 Q169 173 18 226Z" fill="#c6ff7c"/>
                   <g class="moving-slab">
                     <path class="cohesive-slab" d="M18 145 Q173 91 316 153 Q448 209 593 286 Q673 329 760 365 L760 425 Q671 391 582 342 Q439 265 308 211 Q170 154 18 206Z" fill="url(#slab)"/>
-                    <path class="fresh-layer" d="M18 124 Q174 69 319 132 Q451 188 596 265 Q676 308 760 344 L760 365 Q673 331 589 285 Q447 208 315 153 Q172 96 18 145Z" fill="#f4fdff"/>
-                    <path class="wind-pocket" d="M368 176 Q451 178 544 236 Q585 261 619 281 L599 307 Q526 270 457 232 Q407 207 368 203Z" fill="#f4fdff"/>
+                    <path class="fresh-layer" d="M18 118 Q174 61 320 126 Q454 182 600 259 Q680 302 760 337 L760 365 Q673 331 589 285 Q447 208 315 153 Q172 96 18 145Z" fill="#f7fdff" stroke="#82e9ff" stroke-width="3"/>
+                    <path class="wind-pocket" d="M345 167 Q425 165 510 212 Q567 243 622 278 Q605 289 595 312 Q527 276 458 235 Q398 200 345 199Z" fill="#f7fdff" stroke="#82e9ff" stroke-width="3"/>
                   </g>
                 </g>
                 <path class="surface-line" d="M52 155 Q178 104 303 166 Q420 221 565 300 Q650 348 729 384" fill="none" stroke="#f4fdff" stroke-width="5"/>
@@ -134,24 +135,34 @@
                 <path class="fracture fracture-local" d="M385 269 l18 -10 l15 11 l17 -10" fill="none" stroke="#ff726f" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
                 <path class="fracture fracture-travel" d="M412 268 Q503 302 640 379" fill="none" stroke="#ff726f" stroke-width="8" stroke-linecap="round" pathLength="1"/>
                 <g class="load-marker" aria-label="Simulated rider load point">
-                  <path d="M400 122 v69" stroke="#ffd17b" stroke-width="4" stroke-dasharray="7 7"/>
+                  <path d="M400 132 Q402 195 410 258" stroke="#ffd17b" stroke-width="4" stroke-dasharray="7 7"/>
+                  <circle cx="410" cy="260" r="7" fill="#ffd17b"/>
                   <circle cx="400" cy="112" r="20" fill="#ffd17b"/>
                   <path d="M391 111 h18 M400 102 v18" stroke="#06131f" stroke-width="4" stroke-linecap="round"/>
                   <text x="425" y="117">SIMULATED LOAD</text>
                 </g>
-                <g class="debris">
-                  <path d="M507 330 q83 14 162 83 q-38 17 -107 5 q-70 -12 -96 -47Z" fill="#dff9ff" opacity=".9"/>
-                  <circle cx="603" cy="393" r="17" fill="#f4fdff"/><circle cx="650" cy="420" r="12" fill="#82e9ff"/>
+                <g class="release-chunks" aria-hidden="true">
+                  <path class="release-chunk chunk-one" clip-path="url(#chunk-one)" d="M18 145 Q173 91 316 153 Q448 209 593 286 Q673 329 760 365 L760 425 Q671 391 582 342 Q439 265 308 211 Q170 154 18 206Z" fill="url(#slab)"/>
+                  <path class="release-chunk chunk-two" clip-path="url(#chunk-two)" d="M18 145 Q173 91 316 153 Q448 209 593 286 Q673 329 760 365 L760 425 Q671 391 582 342 Q439 265 308 211 Q170 154 18 206Z" fill="url(#slab)"/>
+                  <path class="release-chunk chunk-three" clip-path="url(#chunk-three)" d="M18 145 Q173 91 316 153 Q448 209 593 286 Q673 329 760 365 L760 425 Q671 391 582 342 Q439 265 308 211 Q170 154 18 206Z" fill="url(#slab)"/>
+                </g>
+                <g class="powder-plume" aria-hidden="true">
+                  <circle cx="558" cy="398" r="20"/><circle cx="598" cy="414" r="34"/><circle cx="646" cy="434" r="29"/><circle cx="690" cy="447" r="19"/>
                 </g>
                 <g class="terrain-labels" aria-hidden="true">
-                  <text x="92" y="185">COHESIVE SLAB</text>
+                  <rect class="label-plate slab-plate" x="76" y="162" width="154" height="29" rx="5"/>
+                  <text x="88" y="182">COHESIVE SLAB</text>
+                  <rect class="label-plate weak-plate" x="76" y="211" width="194" height="29" rx="5"/>
                   <text class="weak-label" x="110" y="235">BURIED WEAK LAYER</text>
-                  <text x="92" y="285">OLDER BASE</text>
-                  <text class="fresh-label" x="90" y="128">FRESH SNOWFALL</text>
-                  <text class="wind-label" x="445" y="214">WIND-DRIFTED POCKET</text>
+                  <rect class="label-plate base-plate" x="76" y="260" width="128" height="29" rx="5"/>
+                  <text class="base-label" x="88" y="280">OLDER BASE</text>
+                  <g class="fresh-label"><path d="M78 108 L105 124" class="label-leader"/><rect class="label-plate" x="76" y="76" width="157" height="29" rx="5"/><text x="88" y="96">FRESH SNOWFALL</text></g>
+                  <g class="wind-label"><path d="M518 184 L492 213" class="label-leader"/><rect class="label-plate" x="500" y="142" width="193" height="32" rx="5"/><text x="513" y="163">WIND-LOADED POCKET</text></g>
                 </g>
               </svg>
-              <div class="stage-readout"><span aria-hidden="true"></span><strong class="stage-label">Ready to run</strong></div>
+              <p class="visually-hidden" id="terrain-description">A labeled cutaway shows a cohesive slab, an optional buried weak layer, and an older base. Fresh snow appears as a continuous surface layer; wind loading appears as a tapered pocket. The demo highlights the load, fracture, crack travel, and slab movement for the selected fictional scene.</p>
+              <ol class="stage-strip" aria-label="Demo stages"></ol>
+              <div class="stage-readout" aria-live="polite"><span aria-hidden="true"></span><strong class="stage-label">Ready to run</strong></div>
               <div class="layer-key" aria-label="Illustration layer labels">
                 <span><i class="key-slab"></i>Cohesive slab</span>
                 <span class="key-weak"><i></i>Buried weak layer</span>
@@ -180,16 +191,19 @@
               </form>
               <div class="demo-actions">
                 <button class="btn run-demo" type="button" data-action="run">Run demo</button>
-                <button class="btn secondary" type="button" data-action="next" hidden>Next stage</button>
+                <button class="btn secondary" type="button" data-action="pause" hidden>Pause</button>
+                <button class="btn secondary" type="button" data-action="next" hidden>Step through</button>
                 <button class="btn secondary" type="button" data-action="replay" hidden>Replay</button>
                 <button class="reset-demo" type="button" data-action="reset">Reset</button>
               </div>
               <p class="editing-note">Settings only change the illustration. Nothing runs until you choose <strong>Run demo</strong>.</p>
               <div class="slope-status visually-hidden" role="status" aria-live="polite"></div>
-              <section class="slope-result" aria-label="Demo result" hidden></section>
-              <button class="previous-toggle" type="button" data-action="previous" aria-expanded="false" aria-controls="previous-run" hidden>Show previous run</button>
-              <div class="previous-run" id="previous-run" hidden></div>
             </div>
+          </div>
+          <div class="slope-postrun">
+            <section class="slope-result" aria-label="Demo result" hidden></section>
+            <button class="comparison-action btn secondary" type="button" data-action="compare" hidden></button>
+            <section class="run-comparison" aria-label="Run comparison" hidden></section>
           </div>
         </article>
       </div>

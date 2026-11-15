@@ -106,3 +106,14 @@ test('Build a Slope keeps education links and no-script Snow Lab content in the 
   assert.match(simulator, /avalanche-release\/slab-avalanche-release/);
   assert.match(html, /avalanche-courses/);
 });
+
+test('Build a Slope exposes staged playback and labeled surface shapes without native SVG tooltips', async () => {
+  const html = await readFile(new URL('../powder-hound/index.html', import.meta.url), 'utf8');
+  assert.match(html, /class="stage-strip"/);
+  assert.match(html, /data-action="pause"/);
+  assert.match(html, /data-action="compare"/);
+  assert.match(html, /WIND-LOADED POCKET/);
+  assert.match(html, /aria-label="Fictional mountain snowpack cross-section"/);
+  assert.match(html, /aria-describedby="terrain-description"/);
+  assert.doesNotMatch(html, /<title id="terrain-title">/);
+});
