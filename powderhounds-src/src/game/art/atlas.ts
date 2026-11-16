@@ -882,6 +882,63 @@ for (const v of [0, 1, 2]) {
   });
 }
 
+// --- map status chips -------------------------------------------------------
+
+// Zone status on the operations map: a symbol and a word on a small chip, so
+// status never rests on colour alone. Open terrain gets only a ring: it says
+// guests may enter, not that the snowpack is safe.
+
+type ChipIcon = 'cross' | 'query' | 'check' | 'barred';
+
+function chip(c: Ctx, w: number, h: number, text: string, icon: ChipIcon, fill: string, border: string, ink: string, dashed = false): void {
+  c.font = '800 10px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+  const width = Math.min(w - 2, c.measureText(text).width + 28);
+  const x = (w - width) / 2;
+  rr(c, x, 1, width, h - 2, 4.5, fill, 3, INK);
+  if (dashed) c.setLineDash([4, 2.6]);
+  rr(c, x + 1.2, 2.2, width - 2.4, h - 4.4, 3.6, null, 1.3, border);
+  c.setLineDash([]);
+  const ix = x + 11;
+  const iy = h / 2;
+  if (icon === 'cross') {
+    seg(c, [ix - 3.4, iy - 3.4, ix + 3.4, iy + 3.4], ink, 2.2);
+    seg(c, [ix + 3.4, iy - 3.4, ix - 3.4, iy + 3.4], ink, 2.2);
+  } else if (icon === 'check') {
+    seg(c, [ix - 4, iy + 0.2, ix - 1.2, iy + 3.2, ix + 4.2, iy - 3.4], ink, 2.2);
+  } else if (icon === 'barred') {
+    ell(c, ix, iy, 4.6, 4.6, null, 1.8, 0, ink);
+    seg(c, [ix - 3.2, iy + 3.2, ix + 3.2, iy - 3.2], ink, 1.8);
+  } else {
+    ell(c, ix, iy, 5.2, 5.2, ink, 0);
+    label(c, '?', ix, iy + 0.6, 9.5, fill, 900);
+  }
+  c.font = '800 10px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+  c.textAlign = 'left';
+  c.textBaseline = 'middle';
+  c.fillStyle = ink;
+  c.fillText(text, x + 20, iy + 0.6);
+}
+
+/** Frame sizes of the status chips in screen pixels, for label layout. */
+export const CHIP = {
+  open: { name: 'status-open', w: 14, h: 14 },
+  closed: { name: 'chip-closed', w: 72, h: 19 },
+  'needs-recheck': { name: 'chip-needs-recheck', w: 116, h: 19 },
+  rechecked: { name: 'chip-rechecked', w: 144, h: 19 },
+  boundary: { name: 'chip-boundary', w: 116, h: 19 },
+} as const;
+
+def(CHIP.open.name, CHIP.open.w, CHIP.open.h, 0.5, 0.5, (c) => {
+  ell(c, 7, 7, 4.4, 4.4, null, 4.6, 0, INK);
+  ell(c, 7, 7, 4.4, 4.4, null, 2.4, 0, '#49d6c4');
+});
+def(CHIP.closed.name, CHIP.closed.w, CHIP.closed.h, 0.5, 0.5, (c) => chip(c, CHIP.closed.w, CHIP.closed.h, 'CLOSED', 'cross', '#e5484d', '#ffb3b5', '#ffffff'));
+def(CHIP['needs-recheck'].name, CHIP['needs-recheck'].w, CHIP['needs-recheck'].h, 0.5, 0.5, (c) =>
+  chip(c, CHIP['needs-recheck'].w, CHIP['needs-recheck'].h, 'NEEDS RECHECK', 'query', PAL.amber, '#fff0c8', INK, true),
+);
+def(CHIP.rechecked.name, CHIP.rechecked.w, CHIP.rechecked.h, 0.5, 0.5, (c) => chip(c, CHIP.rechecked.w, CHIP.rechecked.h, 'RECHECKED · CLOSED', 'check', '#14294a', PAL.mark, '#d4e9ff'));
+def(CHIP.boundary.name, CHIP.boundary.w, CHIP.boundary.h, 0.5, 0.5, (c) => chip(c, CHIP.boundary.w, CHIP.boundary.h, 'OUT OF BOUNDS', 'barred', '#8b1f2a', '#ffc4c9', '#ffffff', true));
+
 // --- packing ----------------------------------------------------------------
 
 export interface Atlas {

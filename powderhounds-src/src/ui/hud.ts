@@ -28,6 +28,12 @@ export class Hud {
   private readonly minimap: HTMLCanvasElement;
   private trackerOpen = window.innerWidth >= NARROW;
   private radioOpen = false;
+  /** Narrow screens: the briefing sheet folded down to its header. Remembered for the shift. */
+  private briefingMin = false;
+  /** Narrow screens: the zone or landmark sheet folded down. Opens again with each new selection. */
+  private infoMin = false;
+  private infoKey = '';
+  private generation = -1;
   private minimapAt = -1;
   private overlayKey = '';
   private lastPhase = '';
@@ -166,6 +172,13 @@ export class Hud {
       case 'zoom':
         app.zoomSteps += Number(d.dir) || 0;
         break;
+      case 'fit':
+        app.fitResort();
+        break;
+      case 'panel-toggle':
+        if (app.selection.zone || app.selection.landmark) this.infoMin = !this.infoMin;
+        else this.briefingMin = !this.briefingMin;
+        break;
       case 'tracker-toggle':
         this.trackerOpen = !this.trackerOpen;
         break;
@@ -189,20 +202,38 @@ export class Hud {
     const ops = app.view === 'ops';
     const briefing = s.phase === 'briefing';
 
-    let panel = '';
-    if (ops && app.overlay !== 'stormboard' && s.phase !== 'debrief') {
-      if (app.selection.zone) panel = panels.zonePanel(app, app.selection.zone);
-      else if (app.selection.landmark) panel = panels.landmarkPanel(app, app.selection.landmark);
-      else if (briefing) panel = panels.briefingPanel(app);
+    if (app.generation !== this.generation) {
+      this.generation = app.generation;
+      this.briefingMin = false;
     }
-    const hasPanel = panel !== '';
+    const infoKey = app.selection.zone ?? app.selection.landmark ?? '';
+    if (infoKey !== this.infoKey) {
+      this.infoKey = infoKey;
+      this.infoMin = false;
+    }
+    let panel = '';
+    let folded = false;
+    if (ops && app.overlay !== 'stormboard' && s.phase !== 'debrief') {
+      if (app.selection.zone) {
+        folded = narrow && this.infoMin;
+        panel = panels.zonePanel(app, app.selection.zone, folded);
+      } else if (app.selection.landmark) {
+        folded = narrow && this.infoMin;
+        panel = panels.landmarkPanel(app, app.selection.landmark, folded);
+      } else if (briefing) {
+        folded = narrow && this.briefingMin;
+        panel = panels.briefingPanel(app, folded);
+      }
+    }
+    // A folded panel is one header row: the map, the ability bar and the map tools stay in use around it.
+    const hasPanel = panel !== '' && !folded;
     // On a narrow screen the tracker folds back to its one-line objective whenever the phase changes.
     if (s.phase !== this.lastPhase) {
       this.lastPhase = s.phase;
       if (narrow) this.trackerOpen = false;
     }
 
-    this.root.className = `hud ${narrow ? 'hud--narrow' : 'hud--wide'} hud--${app.view} hud--${s.phase}${hasPanel ? ' hud--panel' : ''}${app.settings.reducedMotion ? ' hud--still' : ''}${s.paused ? ' hud--paused' : ''}`;
+    this.root.className = `hud ${narrow ? 'hud--narrow' : 'hud--wide'} hud--${app.view} hud--${s.phase}${hasPanel ? ' hud--panel' : ''}${folded ? ' hud--panel-min' : ''}${app.settings.reducedMotion ? ' hud--still' : ''}${s.paused ? ' hud--paused' : ''}`;
 
     morph(this.slots.top, panels.statusBar(app) + panels.topButtons(app));
     morph(this.slots.left, panels.party(app));
@@ -263,23 +294,33 @@ export class Hud {
       }
     }
 
-    this.measureInsets(narrow, width, height);
+    this.measureInsets(narrow, width, briefing);
   }
 
   /**
-   * Tell the scene which part of the screen the HUD covers so the operations map centres in what is left.
-   * The right-hand column is reserved whether or not a panel is open, so the map does not jump when one opens.
+   * Tell the scene which part of the screen the HUD covers so the operations map can fit the resort into what is left.
+   * The insets do not depend on whether an info panel is open, so opening or closing one never moves the map:
+   * the right-hand column is always reserved on a wide screen, and a narrow screen's bottom sheet can be folded away.
    */
-  private measureInsets(narrow: boolean, width: number, height: number): void {
+  private measureInsets(narrow: boolean, width: number, briefing: boolean): void {
     const insets = this.app.insets;
     const top = this.slots.top.getBoundingClientRect();
     const left = this.slots.left.getBoundingClientRect();
+    this.app.mapAtTop = narrow;
+    const floating: App['hudRects'] = [];
+    for (const slot of [this.slots.maptools, this.slots.radio]) {
+      for (const el of Array.from(slot.children)) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) floating.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+      }
+    }
+    this.app.hudRects = floating;
     if (narrow) {
       insets.left = 0;
       insets.right = 0;
-      insets.top = Math.max(top.bottom, left.bottom) + 4;
-      // Sit the map at the top of the free space; a bottom sheet covers the rest.
-      insets.bottom = Math.max(74, height - insets.top - (width - 28) * (WORLD.height / WORLD.width) - 28);
+      // Below the status and crew strips, and below the one-line objective and radio once the shift is under way.
+      insets.top = Math.max(top.bottom, left.bottom) + 4 + (briefing ? 0 : 68);
+      insets.bottom = 70;
     } else {
       insets.left = left.right;
       insets.right = Math.min(392, Math.max(0, width - left.right - 320));

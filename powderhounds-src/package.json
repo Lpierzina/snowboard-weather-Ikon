@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "map-check": "node scripts/map-check.mjs"
   },
   "dependencies": {
     "phaser": "^3.90.0"

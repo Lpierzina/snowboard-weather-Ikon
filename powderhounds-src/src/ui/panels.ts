@@ -331,7 +331,12 @@ function observationAge(o: Observation, s: MissionState): string {
 
 const SOURCE_NAME: Record<Observation['source'], string> = { archive: 'Log', field: 'Field site', drone: 'Drone', recheck: 'Recheck', result: 'Control result' };
 
-export function zonePanel(app: App, id: ZoneId): string {
+/** Narrow screens only: fold a panel down to its header so the map behind it can be seen and used. */
+function panelToggle(min: boolean): string {
+  return `<button type="button" class="tbtn panel__toggle" data-act="panel-toggle" aria-expanded="${!min}" aria-label="${min ? 'Expand panel' : 'Collapse panel to see the map'}">${min ? ICON['chevron-up'] : ICON['chevron-down']}</button>`;
+}
+
+export function zonePanel(app: App, id: ZoneId, min = false): string {
   const s = app.sim.state;
   const sim = app.sim;
   const zone = ZONES[id];
@@ -389,9 +394,9 @@ export function zonePanel(app: App, id: ZoneId): string {
     ? '<p class="panel__note">Outside the operating area. Permanently closed, never controlled, and nobody is posted here.</p>'
     : `<p class="panel__note">${ICON['patrol-charge']}Patrol Charge and hands-on rechecks happen at <b>${esc(controlPointOf(id as ManagedZoneId).name)}</b>, the amber pole above the zone. After any control work the zone reads <b>Needs recheck</b>, never Safe.</p>`;
 
-  return `<aside class="panel panel--zone" aria-label="${esc(zone.name)}">
-    <header class="panel__head"><div><h2>${esc(zone.name)}</h2>${statusChip(app, id)}</div><button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></header>
-    <div class="panel__scroll">
+  return `<aside class="panel panel--zone${min ? ' is-min' : ''}" aria-label="${esc(zone.name)}">
+    <header class="panel__head"><div><h2>${esc(zone.name)}</h2>${statusChip(app, id)}</div><div class="panel__btns">${panelToggle(min)}<button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></div></header>
+    ${min ? '' : `<div class="panel__scroll">
       <div class="estimate"><h3>Hazard estimate <small>fictional game model</small></h3><div class="band band--${band.confidence}" role="img" aria-label="Estimate ${esc(bandLabel(band))}, ${band.confidence}">${segments}</div><p><b>${esc(bandLabel(band))}</b> · ${confidence}</p></div>
       <dl class="readings">${rows}</dl>
       <div class="panel__actions">${actions.join('')}</div>
@@ -399,11 +404,11 @@ export function zonePanel(app: App, id: ZoneId): string {
       ${note}
       <h3>Observations</h3>
       <ol class="observations">${observations}</ol>
-    </div>
+    </div>`}
   </aside>`;
 }
 
-export function landmarkPanel(app: App, id: LandmarkId): string {
+export function landmarkPanel(app: App, id: LandmarkId, min = false): string {
   const l = LANDMARKS[id];
   const s = app.sim.state;
   const kind: Record<string, string> = { building: 'Building', tower: 'Lift tower', treeline: 'Treeline', 'control-point': 'Control point', gate: 'Gate', pickup: 'Snowcat pickup', lz: 'Helicopter landing zone', station: 'Lift station', zone: 'Zone' };
@@ -414,27 +419,28 @@ export function landmarkPanel(app: App, id: LandmarkId): string {
   if (id === 'bench-lz') here.push(s.heli.status);
   if (id === 'ridge-cannon') here.push(s.cannonCooldown > 0 ? `Crew resetting: ${Math.ceil(s.cannonCooldown)} s` : 'Crew standing by.');
   const d = Math.round(dist(l.pos, s.player.pos));
-  return `<aside class="panel panel--landmark" aria-label="${esc(l.name)}">
-    <header class="panel__head"><div><h2>${esc(l.name)}</h2><span class="chip">${kind[l.kind]}${l.memorable ? ' · landmark' : ''}</span></div><button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></header>
-    <div class="panel__scroll">
+  return `<aside class="panel panel--landmark${min ? ' is-min' : ''}" aria-label="${esc(l.name)}">
+    <header class="panel__head"><div><h2>${esc(l.name)}</h2><span class="chip">${kind[l.kind]}${l.memorable ? ' · landmark' : ''}</span></div><div class="panel__btns">${panelToggle(min)}<button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></div></header>
+    ${min ? '' : `<div class="panel__scroll">
       <p>${esc(l.blurb)}</p>
       ${here.map((h) => `<p class="panel__note">${esc(h)}</p>`).join('')}
       <p class="panel__dist">${d} m from you</p>
       <div class="panel__actions">${button('landmark-waypoint', 'Set waypoint', { data: { id }, icon: 'flag', selected: s.waypoint?.landmarkId === id })}</div>
-    </div>
+    </div>`}
   </aside>`;
 }
 
 export function mapTools(app: App): string {
   if (app.view !== 'ops') return '';
-  return `<div class="maptools" role="group" aria-label="Map zoom">
+  return `<div class="maptools" role="group" aria-label="Map view">
     <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>
     <button type="button" class="tbtn" data-act="zoom" data-dir="-1" aria-label="Zoom out">${ICON.minus}</button>
+    <button type="button" class="tbtn tbtn--wide tbtn--fit" data-act="fit" aria-label="Fit Resort: show the whole mountain (F)" title="Fit Resort (F)">${ICON.fit}<span>Fit<b> Resort</b></span></button>
   </div>
   <div class="legend" aria-label="Map legend">
-    <span><i class="lg lg--groomed"></i>Groomed</span><span><i class="lg lg--cat"></i>Cat track</span><span><i class="lg lg--traverse"></i>Patrol traverse</span>
-    <span><i class="lg lg--closed"></i>Closed</span><span><i class="lg lg--recheck"></i>Needs recheck</span><span><i class="lg lg--oob"></i>Out of bounds</span>
-    <span class="legend__tip">Click a zone or landmark · right-click sets a waypoint · drag and scroll to move</span>
+    <span><i class="lg lg--groomed"></i>Groomed run</span><span><i class="lg lg--cat"></i>Cat track</span><span><i class="lg lg--traverse"></i>Patrol traverse</span><span><i class="lg lg--lift"></i>Chairlift</span>
+    <span><i class="lg lg--open"></i>Open to guests</span><span><i class="lg lg--closed"></i>Closed</span><span><i class="lg lg--recheck"></i>Needs recheck</span><span><i class="lg lg--oob"></i>Out of bounds</span>
+    <span class="legend__tip">Open is access, not a snowpack verdict. Click a zone or landmark · right-click sets a waypoint · drag and scroll to move</span>
   </div>`;
 }
 
@@ -464,15 +470,21 @@ export function stormBoard(app: App): string {
   </div>`;
 }
 
-export function briefingPanel(app: App): string {
+export function briefingPanel(app: App, min = false): string {
   const s = app.sim.state;
   const sim = app.sim;
   const left = s.briefing.budgetTotal - s.briefing.budgetUsed;
   const decision = s.briefing.catDecision;
   const step = (n: number, done: boolean, title: string, body: string): string => `<li class="step${done ? ' done' : ''}"><span class="step__n">${done ? ICON.check : n}</span><div><h3>${title}</h3>${body}</div></li>`;
-  return `<aside class="panel panel--briefing" aria-label="Briefing">
-    <header class="panel__head"><div><h2>Briefing · Patrol Hut</h2><span class="chip">${esc(app.sim.scenario.name)}</span></div></header>
-    <div class="panel__scroll">
+  const next =
+    s.mark === null || s.waypoint === null
+      ? 'Next: mark a zone and set a waypoint'
+      : decision === null
+        ? 'Next: decide where the snowcat waits'
+        : 'Ready: head out for first chair';
+  return `<aside class="panel panel--briefing${min ? ' is-min' : ''}" aria-label="Briefing">
+    <header class="panel__head"><div><h2>Briefing · Patrol Hut</h2><span class="chip">${min ? next : esc(app.sim.scenario.name)}</span></div><div class="panel__btns">${panelToggle(min)}</div></header>
+    ${min ? '' : `<div class="panel__scroll">
       <div class="budget"><div class="budget__top"><span>Recon time before first chair</span><b>${left} of ${s.briefing.budgetTotal} min left</b></div>${bar(left / s.briefing.budgetTotal, 'bar--amber', 'Recon time left')}</div>
       <ol class="steps">
         ${step(1, s.mark !== null && s.waypoint !== null, 'Mark a zone and set a waypoint', '<p>Click a zone on the map. Both marks show in the field view too: it is the same mountain.</p>')}
@@ -491,7 +503,7 @@ export function briefingPanel(app: App): string {
       </ol>
       ${button('head-out', 'Head out for first chair', { primary: true, reason: sim.checkHeadOut() })}
       <p class="panel__note">Press <kbd>M</kbd> to look at the hut in the field view. Your marks will be there.</p>
-    </div>
+    </div>`}
   </aside>`;
 }
 
@@ -505,6 +517,8 @@ const CONTROLS: [string, string][] = [
   ['E', 'Interact: mount, inspect, investigate, dig (hold), stabilise, load, hand off, deliver'],
   ['1 – 8', 'Abilities, left to right'],
   ['M', 'Operations map / field view'],
+  ['Scroll / drag', 'Map: zoom and pan. Opening or closing a panel leaves the view where you put it'],
+  ['F', 'Map: Fit Resort, the whole mountain back in view'],
   ['Space', 'Pause'],
   ['Esc', 'Cancel targeting or close a panel'],
 ];

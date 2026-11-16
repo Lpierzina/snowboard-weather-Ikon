@@ -6,6 +6,7 @@ import { closestPointOnPolyline, closestPointOnSegment, dist, pointInPolygon } f
 import { EDGES, LANDMARKS, LIFT, NODES, PLAY_BOUNDS, ROCKS, SPRUCE_LINE, WORLD, ZONES, inBuilding, treelineY } from '../../sim/resort';
 import { stream } from '../../sim/rng';
 import { offsetPath, samplePath } from './paths';
+import { SURROUND, forestDensity } from './terrain';
 
 export interface Prop {
   kind: 'spruce' | 'old-spruce' | 'krummholz' | 'rock';
@@ -31,6 +32,9 @@ function nearPlace(p: Vec): boolean {
   return dist(p, NODES.plaza) < 210 || dist(p, LIFT.base) < 130;
 }
 
+const STEP_X = 74;
+const STEP_Y = 58;
+
 export function buildScenery(): Prop[] {
   const rng = stream('stormline-ridge-art', 'scenery');
   const props: Prop[] = [];
@@ -45,27 +49,25 @@ export function buildScenery(): Prop[] {
     }
   }
 
-  // Forest below the line, on a jittered grid.
-  const stepX = 74;
-  const stepY = 58;
-  for (let gy = 2200; gy < 4660; gy += stepY) {
-    for (let gx = 90; gx < WORLD.width - 60; gx += stepX) {
-      const p = { x: gx + rng.range(-26, 26) + ((gy / stepY) % 2) * 30, y: gy + rng.range(-20, 20) };
+  // Forest below the line: stands and clearings rather than an even carpet.
+  for (let gy = 2200; gy < 4660; gy += STEP_Y) {
+    for (let gx = 90; gx < WORLD.width - 60; gx += STEP_X) {
+      const p = { x: gx + rng.range(-26, 26) + ((gy / STEP_Y) % 2) * 30, y: gy + rng.range(-20, 20) };
       const roll = rng.next();
       const variant = rng.int(0, 2);
-      const scale = rng.range(0.82, 1.18);
-      if (p.y < treelineY(p.x) + 46) continue;
+      const size = rng.next();
       if (p.x < PLAY_BOUNDS.minX - 20 || p.x > WORLD.width - 40) continue;
+      const density = forestDensity(p.x, p.y);
+      if (roll > density * 0.97) continue;
       if (nearRoute(p) || nearPlace(p)) continue;
       if (pointInPolygon(p, ZONES['spruce-glades'].polygon)) {
-        if (roll > 0.42) continue;
         if (pointInPolygon(p, ZONES['spruce-glades'].debrisPolygon)) continue;
         if (closestPointOnPolyline(p, ZONES['spruce-glades'].flowPath).distance < 70) continue;
       }
       if (pointInPolygon(p, ZONES.hourglass.polygon)) continue;
       if (p.y > 4250 && roll > 0.35) continue;
-      if (roll > 0.93) continue;
-      props.push({ kind: 'spruce', variant, pos: p, scale });
+      // Taller timber in the heart of a stand, smaller trees at its edge.
+      props.push({ kind: 'spruce', variant, pos: p, scale: 0.78 + 0.26 * density + 0.2 * size });
     }
   }
 
@@ -89,4 +91,26 @@ export function buildScenery(): Prop[] {
   }
 
   return props;
+}
+
+/**
+ * Trees for the decorative foothills around the resort. They are painted into
+ * the backdrop, never placed as objects, so nothing out there can be clicked or collided with.
+ */
+export function buildBackdropTrees(): { pos: Vec; scale: number }[] {
+  const rng = stream('stormline-ridge-art', 'backdrop');
+  const trees: { pos: Vec; scale: number }[] = [];
+  for (let gy = 1900; gy < WORLD.height + SURROUND.bottom; gy += STEP_Y) {
+    for (let gx = -SURROUND.left; gx < WORLD.width + SURROUND.right; gx += STEP_X) {
+      const p = { x: gx + rng.range(-26, 26) + ((gy / STEP_Y) % 2) * 30, y: gy + rng.range(-20, 20) };
+      const roll = rng.next();
+      const size = rng.next();
+      const inside = p.x > PLAY_BOUNDS.minX - 20 && p.x < WORLD.width - 40 && p.y < 4660;
+      if (inside) continue;
+      const density = forestDensity(p.x, p.y);
+      if (roll > density * 0.97) continue;
+      trees.push({ pos: p, scale: 0.78 + 0.26 * density + 0.2 * size });
+    }
+  }
+  return trees;
 }

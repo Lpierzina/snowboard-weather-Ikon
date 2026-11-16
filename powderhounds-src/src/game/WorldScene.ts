@@ -8,24 +8,33 @@ import type { Vec } from '../sim/geometry';
 import { clamp, dist, pointAlong, pointInPolygon, polygonBounds, polylineLength } from '../sim/geometry';
 import { TUNING } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
-import { BUILDINGS, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, ROCKS, WORLD, ZONES, zoneAt } from '../sim/resort';
+import { BUILDINGS, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, NODES, ROCKS, WORLD, ZONES, zoneAt } from '../sim/resort';
 import { stream } from '../sim/rng';
 import { MOXIE } from '../sim/search';
-import type { MissionState, SimEvent, ZoneStatus } from '../sim/types';
+import type { MissionState, Phase, SimEvent, ZoneStatus } from '../sim/types';
 import type { Frame } from './art/atlas';
-import { SUPERSAMPLE, buildAtlas } from './art/atlas';
-import { TEXEL, paintGround } from './art/ground';
+import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
+import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
+import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
+import { RESORT_BOUNDS, SURROUND } from './art/terrain';
+import type { LabelSpec, PlacedLabel, Rect } from './labels';
+import { layoutLabels } from './labels';
 
-const DEPTH = { ground: -1000, decal: -500, rope: -400, cable: 5200, ops: 6000, marker: 6400, label: 7000, fog: 8990, weather: 9000 } as const;
+const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
 const CABLE_HEIGHT = 166;
 const FLAKES = 240;
+/** Clear screen pixels kept between the fitted resort and the HUD. */
+const FIT_PAD = 14;
+/** Below DETAIL.from the map shows forest masses and landmarks only; above DETAIL.to every tree, post and chair is drawn. */
+const DETAIL = { from: 0.3, to: 0.52 } as const;
 
 type Img = Phaser.GameObjects.Image;
 
 interface Label {
+  key: string;
   text: Phaser.GameObjects.Text;
   pos: Vec;
   offsetPx: number;
@@ -33,6 +42,28 @@ interface Label {
   field: boolean;
   landmark: LandmarkId | null;
   zone: ZoneId | null;
+  /** Lower is more important. Collisions are settled in this order. */
+  rank: number;
+  /** Shown at any zoom, taking the least bad spot if it has to. */
+  required: boolean;
+  /** The sprite standing at this place, if it has one. Labels keep off it. */
+  icon: Img | null;
+  alternates: Vec[];
+}
+
+/** A label as it was placed on screen this frame. */
+export interface LabelBox extends Rect {
+  id: string;
+  text: string;
+  /** For zones: the status the chip shows. Empty for an open zone, which carries a ring and no word. */
+  status: string;
+  leader: boolean;
+}
+
+/** A landmark sprite that grows on the overview so it can be picked out at a glance. */
+interface Standout {
+  img: Img;
+  max: number;
 }
 
 interface FenceItem {
@@ -66,8 +97,31 @@ export const STATUS_TEXT: Record<ZoneStatus, string> = {
   open: 'OPEN',
   closed: 'CLOSED',
   'needs-recheck': 'NEEDS RECHECK',
-  rechecked: 'RECHECKED · STILL CLOSED',
+  rechecked: 'RECHECKED · CLOSED',
 };
+
+const ZONE_TINT: Record<ZoneStatus | 'boundary', string> = {
+  open: '#ffffff',
+  closed: '#ffd9da',
+  'needs-recheck': '#ffe8b8',
+  rechecked: '#d4e9ff',
+  boundary: '#ffd0d4',
+};
+
+/** Places the current objective sends the player to. Their labels are promoted while it lasts. */
+const OBJECTIVE_PLACES: Record<Phase, readonly LandmarkId[]> = {
+  briefing: [],
+  opening: ['bowl-shoulder', 'kestrel-notch', 'glades-gate'],
+  storm: [],
+  incident: ['hourglass-toe', 'rope-gate'],
+  evacuation: ['bowl-bench', 'bench-lz', 'aid-station'],
+  debrief: [],
+};
+
+/** Trail names worth printing on the overview; the rest appear on zoom. */
+const MAIN_TRAILS: readonly string[] = ['Cache Road', 'Homeward', 'High Traverse'];
+
+const inWorld = (p: Vec): boolean => p.x >= 0 && p.x <= WORLD.width && p.y >= 0 && p.y <= WORLD.height;
 
 export class WorldScene extends Phaser.Scene {
   private frames = new Map<string, Frame>();
@@ -78,19 +132,37 @@ export class WorldScene extends Phaser.Scene {
 
   private blend = 1;
   private opsZoom = 0.15;
-  private opsCenter: Vec = { x: WORLD.width / 2, y: WORLD.height / 2 };
+  private opsCenter: Vec = WorldScene.fitCenter();
   private opsAdjusted = false;
+  /** Set while the camera eases back to the fitted view after Fit Resort. */
+  private refitting = false;
+  private fitSeen = 0;
+  /** 0 on the overview, 1 once the camera is close enough for every tree and post. */
+  private detail = 0;
+  private detailShown = -1;
   private drag: { sx: number; sy: number; moved: boolean; button: number } | null = null;
 
+  private overview!: Img;
   private decals!: Phaser.GameObjects.Graphics;
+  private trails!: Phaser.GameObjects.Graphics;
   private ropes!: Phaser.GameObjects.Graphics;
+  private cable!: Phaser.GameObjects.Graphics;
   private ops!: Phaser.GameObjects.Graphics;
+  private leaders!: Phaser.GameObjects.Graphics;
   private fog!: Phaser.GameObjects.Rectangle;
   private ropeSignature = '';
 
+  /** Sprites that only matter up close: trees, rope posts, signs, chairs. They fade out toward the overview. */
+  private fine: Img[] = [];
+  private standouts: Standout[] = [];
+  private trailLines: { kind: 'groomed' | 'cat-track' | 'traverse'; pts: Vec[] }[] = [];
+
   private labels: Label[] = [];
   private zoneLabels = new Map<ZoneId, Label>();
+  private zoneChips = new Map<ZoneId, Img>();
   private actorLabels = new Map<string, Phaser.GameObjects.Text>();
+  private labelSlots = new Map<string, number>();
+  private labelBoxes: LabelBox[] = [];
   private fences: FenceItem[] = [];
   private fenceLines = new Map<ZoneId, Vec[]>();
   private hatches = new Map<ZoneId, { a: [Vec, Vec][]; b: [Vec, Vec][] }>();
@@ -133,9 +205,11 @@ export class WorldScene extends Phaser.Scene {
 
   create(): void {
     const props = buildScenery();
-    const ground = paintGround(props);
-    this.app.ground = ground;
-    this.textures.addCanvas('ground', ground);
+    const art = paintGround(props);
+    this.app.ground = art.minimap;
+    this.textures.addCanvas('ground', art.ground);
+    this.textures.addCanvas('overview', art.overview);
+    this.textures.addCanvas('backdrop', art.backdrop);
     const atlas = buildAtlas();
     const texture = this.textures.addCanvas('atlas', atlas.canvas);
     if (!texture) throw new Error('Atlas texture failed');
@@ -144,16 +218,22 @@ export class WorldScene extends Phaser.Scene {
       this.frames.set(f.name, f);
     }
 
-    this.cameras.main.setBackgroundColor('#0d1626');
+    this.cameras.main.setBackgroundColor(BACKDROP_INK);
+    // Decorative foothills and sky. A picture under the world: it has no objects, so it can never take a click.
+    this.add.image(-SURROUND.left, -SURROUND.top, 'backdrop').setOrigin(0, 0).setScale(BACKDROP_TEXEL).setDepth(DEPTH.backdrop);
     this.add.image(0, 0, 'ground').setOrigin(0, 0).setScale(TEXEL).setDepth(DEPTH.ground);
+    this.overview = this.add.image(-OVERVIEW_PAD, -OVERVIEW_PAD, 'overview').setOrigin(0, 0).setScale(OVERVIEW_TEXEL).setDepth(DEPTH.overview);
 
     this.decals = this.add.graphics().setDepth(DEPTH.decal);
+    this.trails = this.add.graphics().setDepth(DEPTH.trail);
     this.ropes = this.add.graphics().setDepth(DEPTH.rope);
     this.ops = this.add.graphics().setDepth(DEPTH.ops);
+    this.leaders = this.add.graphics().setDepth(DEPTH.leader);
+    this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, pts: smoothPath(edge.points, 3) }));
 
     for (const p of props) {
       const name = p.kind === 'old-spruce' ? 'old-spruce' : `${p.kind}-${p.variant}`;
-      this.sprite(name, p.pos.x, p.pos.y).setScale(p.scale / SUPERSAMPLE);
+      this.fine.push(this.sprite(name, p.pos.x, p.pos.y).setScale(p.scale / SUPERSAMPLE));
     }
     this.buildLift();
     this.buildPlaces();
@@ -196,34 +276,52 @@ export class WorldScene extends Phaser.Scene {
     return pts;
   }
 
+  private placeIcons = new Map<LandmarkId, Img>();
+
   private buildLift(): void {
-    for (const t of LIFT_TOWERS) this.sprite(`tower-${t.number}`, t.pos.x, t.pos.y);
-    this.sprite('terminal', LIFT.base.x, LIFT.base.y, LIFT.base.y + 46);
-    this.sprite('terminal', LIFT.top.x, LIFT.top.y, LIFT.top.y + 46);
-    const cable = this.add.graphics().setDepth(DEPTH.cable);
-    for (const side of [-1, 1]) {
-      cable.lineStyle(5, hex(PAL.ink), 0.9);
-      cable.strokePoints(this.cablePoints(side), false);
-      cable.lineStyle(2, 0x9fb0c8, 1);
-      cable.strokePoints(this.cablePoints(side), false);
+    for (const t of LIFT_TOWERS) {
+      const img = this.sprite(`tower-${t.number}`, t.pos.x, t.pos.y);
+      // Tower Three is a landmark and stays on the overview; the others are drawn there as ticks on the lift line.
+      if (t.number === 3) {
+        this.standouts.push({ img, max: 1.75 });
+        this.placeIcons.set(t.id, img);
+      } else this.fine.push(img);
     }
-    for (let i = 0; i < 9; i++) this.chairs.push(this.sprite('chair', 0, 0));
+    this.standouts.push({ img: this.sprite('terminal', LIFT.base.x, LIFT.base.y, LIFT.base.y + 46), max: 1.25 });
+    const top = this.sprite('terminal', LIFT.top.x, LIFT.top.y, LIFT.top.y + 46);
+    this.standouts.push({ img: top, max: 1.25 });
+    this.placeIcons.set('summit-station', top);
+    this.cable = this.add.graphics().setDepth(DEPTH.cable);
+    for (const side of [-1, 1]) {
+      this.cable.lineStyle(5, hex(PAL.ink), 0.9);
+      this.cable.strokePoints(this.cablePoints(side), false);
+      this.cable.lineStyle(2, 0x9fb0c8, 1);
+      this.cable.strokePoints(this.cablePoints(side), false);
+    }
+    for (let i = 0; i < 9; i++) {
+      const chair = this.sprite('chair', 0, 0);
+      this.chairs.push(chair);
+      this.fine.push(chair);
+    }
   }
 
   private buildPlaces(): void {
+    const boost: Partial<Record<LandmarkId, number>> = { 'base-lodge': 1.15, 'patrol-hut': 1.7, 'aid-station': 1.6, 'timberline-cache': 1.9, 'ridge-cannon': 1.8 };
     for (const b of BUILDINGS) {
       const l = LANDMARKS[b.id];
-      this.sprite(b.id, l.pos.x, l.pos.y + b.height / 2);
+      const img = this.sprite(b.id, l.pos.x, l.pos.y + b.height / 2);
+      this.standouts.push({ img, max: boost[b.id] ?? 1.5 });
+      this.placeIcons.set(b.id, img);
     }
     for (const id of MANAGED_ZONE_IDS) {
       const cp = LANDMARKS[ZONES[id].controlPoint as LandmarkId];
-      this.sprite('control-pole', cp.pos.x + 34, cp.pos.y - 22);
+      this.fine.push(this.sprite('control-pole', cp.pos.x + 34, cp.pos.y - 22));
     }
-    this.sprite('gate-sign', LANDMARKS['bowl-gate'].pos.x + 52, LANDMARKS['bowl-gate'].pos.y - 44);
-    this.sprite('gate-sign', LANDMARKS['bowl-bench'].pos.x - 10, LANDMARKS['bowl-bench'].pos.y - 70);
-    this.sprite('gate-sign', LANDMARKS['hourglass-toe'].pos.x + 52, LANDMARKS['hourglass-toe'].pos.y - 36);
-    this.sprite('boundary-sign', LANDMARKS['rope-gate'].pos.x + 6, LANDMARKS['rope-gate'].pos.y - 48);
-    this.sprite('boundary-sign', LANDMARKS['hourglass-toe'].pos.x - 44, LANDMARKS['hourglass-toe'].pos.y - 44);
+    this.fine.push(this.sprite('gate-sign', LANDMARKS['bowl-gate'].pos.x + 52, LANDMARKS['bowl-gate'].pos.y - 44));
+    this.fine.push(this.sprite('gate-sign', LANDMARKS['bowl-bench'].pos.x - 10, LANDMARKS['bowl-bench'].pos.y - 70));
+    this.fine.push(this.sprite('gate-sign', LANDMARKS['hourglass-toe'].pos.x + 52, LANDMARKS['hourglass-toe'].pos.y - 36));
+    this.fine.push(this.sprite('boundary-sign', LANDMARKS['rope-gate'].pos.x + 6, LANDMARKS['rope-gate'].pos.y - 48));
+    this.fine.push(this.sprite('boundary-sign', LANDMARKS['hourglass-toe'].pos.x - 44, LANDMARKS['hourglass-toe'].pos.y - 44));
   }
 
   private buildFences(): void {
@@ -240,6 +338,7 @@ export class WorldScene extends Phaser.Scene {
         const sign = i % 6 === 2;
         const img = this.sprite(sign ? (zone.kind === 'boundary' ? 'boundary-sign' : 'closed-sign') : 'rope-post', post.pos.x, post.pos.y);
         this.fences.push({ img, zone: id });
+        this.fine.push(img);
       });
       this.hatches.set(id, { a: hatchPolygon(zone.polygon, 58, Math.PI / 4), b: hatchPolygon(zone.polygon, 58, -Math.PI / 4) });
     }
@@ -291,19 +390,19 @@ export class WorldScene extends Phaser.Scene {
     for (let i = 0; i < 46; i++) this.paws.push(this.sprite('paw', 0, 0, DEPTH.rope + 3).setVisible(false));
   }
 
-  private makeText(text: string, size: number, color = '#ffffff'): Phaser.GameObjects.Text {
+  private makeText(text: string, size: number, color = '#ffffff', style = 'bold'): Phaser.GameObjects.Text {
     return this.add
       .text(0, 0, text, {
         fontFamily: '"Trebuchet MS", "Segoe UI", system-ui, sans-serif',
         fontSize: `${size}px`,
-        fontStyle: 'bold',
+        fontStyle: style,
         color,
         stroke: PAL.ink,
         strokeThickness: 4,
         align: 'center',
       })
       .setResolution(2)
-      .setOrigin(0.5, 0)
+      .setOrigin(0, 0)
       .setDepth(DEPTH.label);
   }
 
@@ -314,22 +413,45 @@ export class WorldScene extends Phaser.Scene {
       const building = BUILDINGS.find((b) => b.id === id);
       const primary = l.memorable || id === 'aid-station';
       const tower = l.kind === 'tower' && !l.memorable;
+      const place = !!building || l.kind === 'station';
       const text = this.makeText(tower ? `T${id === 'tower-one' ? 1 : id === 'tower-two' ? 2 : id === 'tower-four' ? 4 : 5}` : l.name, primary ? 13 : 11.5, l.memorable ? '#ffe2a8' : '#ffffff');
       this.labels.push({
+        key: id,
         text,
         pos: { x: l.pos.x, y: l.pos.y + (building ? building.height / 2 : 0) },
         offsetPx: l.kind === 'treeline' ? 12 : 6,
-        minZoom: primary ? 0 : tower ? 0.3 : 0.19,
+        // Named places show on the overview when there is room; gates, pads and control points wait for a closer look.
+        minZoom: primary || place ? 0 : tower ? 0.3 : 0.24,
         field: !tower,
         landmark: id,
         zone: null,
+        rank: l.memorable ? 3 : id === 'aid-station' ? 3.5 : place ? 5 : tower ? 7.5 : 6,
+        required: primary,
+        icon: this.placeIcons.get(id) ?? null,
+        alternates: [],
       });
     }
+    const zoneRank: Record<ZoneId, number> = { 'north-bowl': 2, 'kestrel-chutes': 2.1, 'spruce-glades': 2.2, hourglass: 2.3 };
     for (const id of Object.keys(ZONES) as ZoneId[]) {
-      const text = this.makeText(ZONES[id].name, 14).setOrigin(0.5, 0.5);
-      const label: Label = { text, pos: ZONES[id].anchor, offsetPx: 0, minZoom: 0, field: false, landmark: null, zone: id };
+      const text = this.makeText(ZONES[id].name, 14);
+      // The gully is long and thin: its name can also sit in the lower bulb, clear of North Bowl's.
+      const alternates = id === 'hourglass' ? [{ x: 430, y: 1840 }, { x: 395, y: 780 }] : [];
+      const label: Label = { key: id, text, pos: ZONES[id].anchor, offsetPx: 0, minZoom: 0, field: false, landmark: null, zone: id, rank: zoneRank[id], required: true, icon: null, alternates };
       this.labels.push(label);
       this.zoneLabels.set(id, label);
+      this.zoneChips.set(id, this.sprite(CHIP.open.name, 0, 0, DEPTH.label).setVisible(false));
+    }
+    // One name per trail, at the middle of its longest leg.
+    const named = new Map<string, { length: number; pos: Vec }>();
+    for (const edge of EDGES) {
+      const length = polylineLength(edge.points);
+      const best = named.get(edge.name);
+      if (!best || length > best.length) named.set(edge.name, { length, pos: pointAlong(edge.points, length * 0.5) });
+    }
+    for (const [name, at] of named) {
+      const main = MAIN_TRAILS.includes(name);
+      const text = this.makeText(name, 10.5, '#dbe7ff', 'italic bold');
+      this.labels.push({ key: `trail:${name}`, text, pos: at.pos, offsetPx: 4, minZoom: main ? 0 : 0.3, field: false, landmark: null, zone: null, rank: main ? 7 : 7.4, required: false, icon: null, alternates: [] });
     }
     for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Patient', 'Search area', 'Last seen']) {
       this.actorLabels.set(key, this.makeText(key, 11.5, '#ffe2a8'));
@@ -358,6 +480,9 @@ export class WorldScene extends Phaser.Scene {
     this.lastShift = 0;
     this.blend = 1;
     this.opsAdjusted = false;
+    this.refitting = false;
+    this.fitSeen = this.app.fitRequests;
+    this.labelSlots.clear();
     this.tweens.killAll();
     for (const p of this.puffs) p.setVisible(false);
   }
@@ -383,6 +508,7 @@ export class WorldScene extends Phaser.Scene {
       this.opsCenter.x = clamp(this.opsCenter.x - (pointer.x - pointer.prevPosition.x) / cam.zoom, 0, WORLD.width);
       this.opsCenter.y = clamp(this.opsCenter.y - (pointer.y - pointer.prevPosition.y) / cam.zoom, 0, WORLD.height);
       this.opsAdjusted = true;
+      this.refitting = false;
     });
     this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
       const drag = this.drag;
@@ -393,7 +519,13 @@ export class WorldScene extends Phaser.Scene {
       const pos = { x: world.x, y: world.y };
       const event = pointer.event as MouseEvent | undefined;
       const secondary = drag.button === 2 || !!event?.shiftKey;
-      this.app.worldClick(pos, secondary, this.hitTest(pos));
+      if (this.app.view === 'ops' && !inWorld(pos)) {
+        // The foothills around the resort are scenery. A click out there is a click on nothing: it can
+        // clear the selection, but it never selects, targets or sets a waypoint.
+        if (!secondary && this.app.targeting === null) this.app.worldClick(pos, false, { landmark: null, zone: null });
+        return;
+      }
+      this.app.worldClick(pos, secondary, this.hitTest(pos, { x: pointer.x, y: pointer.y }));
       if (!secondary && this.app.view === 'field' && !this.app.modal && this.app.targeting === null) {
         this.rings.push({ pos, born: this.app.now, life: 0.5, color: 0xffffff, maxRadius: 26 });
       }
@@ -404,11 +536,21 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
+  private static fitCenter(): Vec {
+    return { x: (RESORT_BOUNDS.minX + RESORT_BOUNDS.maxX) / 2, y: (RESORT_BOUNDS.minY + RESORT_BOUNDS.maxY) / 2 };
+  }
+
+  /** The zoom at which the whole resort, summit ridge to valley road, fits the map area the HUD leaves free. */
   private fitZoom(): number {
     const i = this.app.insets;
-    const w = Math.max(160, this.scale.width - i.left - i.right - 28);
-    const h = Math.max(160, this.scale.height - i.top - i.bottom - 28);
-    return Math.min(w / WORLD.width, h / WORLD.height);
+    const w = Math.max(160, this.scale.width - i.left - i.right - FIT_PAD * 2);
+    const h = Math.max(160, this.scale.height - i.top - i.bottom - FIT_PAD * 2);
+    return Math.min(w / (RESORT_BOUNDS.maxX - RESORT_BOUNDS.minX), h / (RESORT_BOUNDS.maxY - RESORT_BOUNDS.minY));
+  }
+
+  /** For the browser checks: the fitted zoom and the world rows it has to show. */
+  fitInfo(): { zoom: number; top: number; bottom: number; adjusted: boolean } {
+    return { zoom: this.fitZoom(), top: RESORT_BOUNDS.minY, bottom: RESORT_BOUNDS.maxY, adjusted: this.opsAdjusted };
   }
 
   private zoomOps(factor: number, anchor: { x: number; y: number } | null): void {
@@ -416,6 +558,7 @@ export class WorldScene extends Phaser.Scene {
     const before = anchor ? cam.getWorldPoint(anchor.x, anchor.y) : null;
     const fit = this.fitZoom();
     const next = clamp(this.opsZoom * factor, fit, 1.1);
+    this.refitting = false;
     if (before && anchor) {
       // Keep the world point under the cursor where it is.
       const cx = this.scale.width / 2;
@@ -426,19 +569,25 @@ export class WorldScene extends Phaser.Scene {
     }
     this.opsZoom = next;
     this.opsAdjusted = next > fit * 1.02;
-    if (!this.opsAdjusted) this.opsCenter = { x: WORLD.width / 2, y: WORLD.height / 2 };
+    if (!this.opsAdjusted) this.opsCenter = WorldScene.fitCenter();
   }
 
   /** How far the map's centre sits from the screen centre, in world units, because HUD panels cover part of the screen. */
   private opsShift(zoom: number): Vec {
     const i = this.app.insets;
-    return { x: (i.left - i.right) / 2 / zoom, y: (i.top - i.bottom) / 2 / zoom };
+    let bottom = i.bottom;
+    if (this.app.mapAtTop) {
+      // On a narrow screen the fitted resort sits against the top of the free space, clear of a bottom sheet.
+      const need = (RESORT_BOUNDS.maxY - RESORT_BOUNDS.minY) * this.fitZoom() + FIT_PAD * 2;
+      bottom = Math.max(bottom, this.scale.height - i.top - need);
+    }
+    return { x: (i.left - i.right) / 2 / zoom, y: (i.top - bottom) / 2 / zoom };
   }
 
-  private hitTest(pos: Vec): { landmark: LandmarkId | null; zone: ZoneId | null } {
+  private hitTest(pos: Vec, screen: Vec | null = null): { landmark: LandmarkId | null; zone: ZoneId | null } {
     const zoom = this.cameras.main.zoom;
     let landmark: LandmarkId | null = null;
-    let best = 26 / zoom;
+    const best = 26 / zoom;
     for (const id of Object.keys(LANDMARKS) as LandmarkId[]) {
       const l = LANDMARKS[id];
       if (l.kind === 'zone') continue;
@@ -447,7 +596,13 @@ export class WorldScene extends Phaser.Scene {
       const d = dist(l.pos, pos);
       if (d < reach && (landmark === null || d < dist(LANDMARKS[landmark].pos, pos))) landmark = id;
     }
-    if (landmark) best = 0;
+    // A landmark name that stands off on a leader line is part of its landmark.
+    if (!landmark && screen && this.app.view === 'ops') {
+      for (const box of this.labelBoxes) {
+        if (!box.leader || !(box.id in LANDMARKS)) continue;
+        if (screen.x >= box.x && screen.x <= box.x + box.w && screen.y >= box.y && screen.y <= box.y + box.h) landmark = box.id as LandmarkId;
+      }
+    }
     return { landmark, zone: zoneAt(pos)?.id ?? null };
   }
 
@@ -477,10 +632,16 @@ export class WorldScene extends Phaser.Scene {
       this.zoomOps(Math.pow(1.35, app.zoomSteps), null);
       app.zoomSteps = 0;
     }
+    if (app.fitRequests !== this.fitSeen) {
+      this.fitSeen = app.fitRequests;
+      this.refitting = this.opsAdjusted;
+    }
     this.updateCamera(dt, s);
+    this.syncDetail();
     this.syncActors(s);
     this.syncScenery(s);
     this.drawDecals(s);
+    this.drawTrails(s);
     this.drawOps(s);
     this.updateLabels(s);
     this.updateWeather(s, frozen ? 0 : dt);
@@ -499,9 +660,20 @@ export class WorldScene extends Phaser.Scene {
     const e = this.blend * this.blend * (3 - 2 * this.blend);
 
     const fit = this.fitZoom();
+    if (this.refitting) {
+      // Fit Resort: ease back to the whole mountain, then hand over to the fitted view.
+      const home = WorldScene.fitCenter();
+      const k = app.settings.reducedMotion ? 1 : 1 - Math.exp(-dt * 11);
+      this.opsZoom = Math.exp(Math.log(this.opsZoom) + (Math.log(fit) - Math.log(this.opsZoom)) * k);
+      this.opsCenter = { x: this.opsCenter.x + (home.x - this.opsCenter.x) * k, y: this.opsCenter.y + (home.y - this.opsCenter.y) * k };
+      if (Math.abs(this.opsZoom / fit - 1) < 0.004 && dist(this.opsCenter, home) * fit < 0.6) {
+        this.refitting = false;
+        this.opsAdjusted = false;
+      }
+    }
     if (!this.opsAdjusted) {
       this.opsZoom = fit;
-      this.opsCenter = { x: WORLD.width / 2, y: WORLD.height / 2 };
+      this.opsCenter = WorldScene.fitCenter();
     }
     this.opsZoom = Math.max(this.opsZoom, fit);
     const fz = this.fieldZoom();
@@ -523,6 +695,25 @@ export class WorldScene extends Phaser.Scene {
     cam.setZoom(zoom);
     cam.centerOn(fx + (ox - fx) * e, fy + (oy - fy) * e);
     app.camera = { zoom, x: cam.midPoint.x, y: cam.midPoint.y, blend: e };
+    this.detail = smoothstep(DETAIL.from, DETAIL.to, zoom);
+  }
+
+  /**
+   * Cross-fade between the overview painting, where trees are forest masses, and the placed detail.
+   * Landmark buildings and Tower Three grow a little on the overview so they can be picked out at a glance.
+   */
+  private syncDetail(): void {
+    const detail = this.detail;
+    if (Math.abs(detail - this.detailShown) > 0.004 || (detail === 0) !== (this.detailShown === 0) || (detail === 1) !== (this.detailShown === 1)) {
+      this.detailShown = detail;
+      const visible = detail > 0.01;
+      this.overview.setAlpha(1 - detail).setVisible(detail < 0.99);
+      for (const img of this.fine) img.setAlpha(detail).setVisible(visible);
+      this.cable.setAlpha(detail).setVisible(visible);
+      this.ropes.setAlpha(detail).setVisible(visible);
+    }
+    const zoom = this.cameras.main.zoom;
+    for (const item of this.standouts) item.img.setScale(clamp(DETAIL.from / zoom, 1, item.max) / SUPERSAMPLE);
   }
 
   /** Figures and markers grow as the camera pulls back so they stay readable on the map. */
@@ -700,6 +891,15 @@ export class WorldScene extends Phaser.Scene {
       img.setVisible(!!c && !s.patient);
       if (c) this.place(img, c.pos, Math.min(k, 2.2));
     });
+
+    // On the map, the crew and the marks the player set read above trails and zone outlines.
+    const onMap = this.app.camera.blend > 0.5;
+    this.lastKnown.setDepth(onMap ? DEPTH.marker : DEPTH.rope + 2);
+    if (onMap) {
+      for (const img of [this.snowmobile, this.cat, this.tomas, this.moxie, this.sled, this.patient, this.strikeFlag, this.markPin, this.waypointFlag, this.player]) {
+        img.setDepth(DEPTH.marker + 1 + img.y / 10000);
+      }
+    }
   }
 
   /** Height of the cable above the ground at a given point up the lift line. */
@@ -720,7 +920,7 @@ export class WorldScene extends Phaser.Scene {
 
     for (const item of this.fences) {
       const visible = ZONES[item.zone].kind === 'boundary' || s.zones[item.zone].status !== 'open';
-      item.img.setVisible(visible);
+      item.img.setVisible(visible && this.detail > 0.01);
     }
     const signature = (Object.keys(ZONES) as ZoneId[]).map((id) => s.zones[id].status).join('|');
     if (signature !== this.ropeSignature) {
@@ -834,9 +1034,22 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // Route being followed.
+    // Markings on the pads: the landing zone and the three control points. Up close only; the map draws its own symbols.
+    if (this.detail > 0.01) {
+      const lz = LANDMARKS['bench-lz'].pos;
+      g.lineStyle(6, hex(PAL.amber), 0.9 * this.detail);
+      g.strokeCircle(lz.x, lz.y, 70);
+      g.lineStyle(9, hex(PAL.amber), 0.9 * this.detail);
+      g.lineBetween(lz.x - 22, lz.y - 28, lz.x - 22, lz.y + 28);
+      g.lineBetween(lz.x + 22, lz.y - 28, lz.x + 22, lz.y + 28);
+      g.lineBetween(lz.x - 22, lz.y, lz.x + 22, lz.y);
+      g.lineStyle(4, hex(PAL.amber), 0.85 * this.detail);
+      for (const id of MANAGED_ZONE_IDS) this.dashedCircle(g, LANDMARKS[ZONES[id].controlPoint as LandmarkId].pos, 44, 12);
+    }
+
+    // Route being followed. On the map it is drawn above the trail network instead.
     const route = this.app.route;
-    if (route.length > 0 && s.player.moveTarget) {
+    if (route.length > 0 && s.player.moveTarget && this.app.camera.blend <= 0.5) {
       g.lineStyle(Math.max(4, 3 * px), hex(PAL.amber), 0.85);
       this.dashedLine(g, [s.player.pos, s.player.moveTarget, ...route], 18 * Math.max(1, px * 0.5), 14 * Math.max(1, px * 0.5));
     }
@@ -980,78 +1193,65 @@ export class WorldScene extends Phaser.Scene {
     return ZONES[id].kind === 'boundary' ? 'boundary' : s.zones[id].status;
   }
 
-  private drawOps(s: MissionState): void {
-    const g = this.ops;
+  /**
+   * The trail network and the lift, drawn live from the route data under every sprite.
+   * Three line styles: a solid white run, an amber dashed cat track, a dotted patrol traverse.
+   */
+  private drawTrails(s: MissionState): void {
+    const g = this.trails;
     g.clear();
     const e = this.app.camera.blend;
     if (e < 0.02) return;
-    const zoom = this.cameras.main.zoom;
-    const px = 1 / zoom;
+    const px = 1 / this.cameras.main.zoom;
     g.setAlpha(e);
 
-    // Trails, drawn over the painted ground so the network reads at map scale.
-    for (const edge of EDGES) {
-      const pts = smoothPath(edge.points, 3);
-      if (edge.kind === 'groomed') {
-        g.lineStyle(5 * px, 0x23406f, 0.85);
-        g.strokePoints(pts, false);
+    for (const t of this.trailLines) {
+      if (t.kind === 'traverse') g.lineStyle(4 * px, 0xf4f8ff, 0.62);
+      else g.lineStyle(5.2 * px, 0x1c3560, 0.85);
+      g.strokePoints(t.pts, false);
+    }
+    for (const t of this.trailLines) {
+      if (t.kind === 'groomed') {
         g.lineStyle(2.4 * px, 0xffffff, 1);
-        g.strokePoints(pts, false);
-      } else if (edge.kind === 'cat-track') {
-        g.lineStyle(4.4 * px, 0x23406f, 0.8);
-        g.strokePoints(pts, false);
-        g.lineStyle(2 * px, hex(PAL.amber), 1);
-        this.dashedLine(g, pts, 9 * px, 5 * px);
+        g.strokePoints(t.pts, false);
+      } else if (t.kind === 'cat-track') {
+        g.lineStyle(2.8 * px, hex(PAL.amber), 1);
+        this.dashedLine(g, t.pts, 8 * px, 4.5 * px);
       } else {
-        g.lineStyle(1.8 * px, 0x23406f, 0.9);
-        this.dashedLine(g, pts, 3 * px, 4 * px);
+        g.lineStyle(2.2 * px, 0x21488a, 1);
+        this.dashedLine(g, t.pts, 2 * px, 3.6 * px);
       }
     }
-    g.lineStyle(2.4 * px, hex(PAL.ink), 0.95);
+
+    // Junctions: small round dots.
+    for (const id of ['junction', 'spruce-gap', 'homeward-low', 'kestrel-exit', 'glades-exit', 'tower-three'] as const) {
+      const n = NODES[id];
+      g.fillStyle(0x1c3560, 1);
+      g.fillCircle(n.x, n.y, 3.6 * px);
+      g.fillStyle(0xffffff, 1);
+      g.fillCircle(n.x, n.y, 2.3 * px);
+    }
+
+    // The chairlift: a dark cable with a bar across it at each tower, so towers never read as junctions.
+    const dx = LIFT.top.x - LIFT.base.x;
+    const dy = LIFT.top.y - LIFT.base.y;
+    const len = Math.hypot(dx, dy);
+    const across = { x: -dy / len, y: dx / len };
+    g.lineStyle(3.4 * px, hex(PAL.ink), 0.95);
+    g.lineBetween(LIFT.base.x, LIFT.base.y, LIFT.top.x, LIFT.top.y);
+    g.lineStyle(1 * px, 0xaab8d0, 1);
     g.lineBetween(LIFT.base.x, LIFT.base.y, LIFT.top.x, LIFT.top.y);
     for (const t of LIFT_TOWERS) {
-      g.fillStyle(t.number === 3 ? hex(PAL.amber) : 0xf1f5fb, 1);
-      g.fillCircle(t.pos.x, t.pos.y, (t.number === 3 ? 5.5 : 3.6) * px);
-      g.lineStyle(1.6 * px, hex(PAL.ink), 1);
-      g.strokeCircle(t.pos.x, t.pos.y, (t.number === 3 ? 5.5 : 3.6) * px);
-    }
-
-    for (const id of Object.keys(ZONES) as ZoneId[]) {
-      const style = this.zoneStyle(s, id);
-      const color = STATUS_COLOR[style];
-      const pts = ZONES[id].polygon as Vec[];
-      const hatch = this.hatches.get(id) as { a: [Vec, Vec][]; b: [Vec, Vec][] };
-      const selected = this.app.selection.zone === id;
-      const cannonTarget = this.app.targeting === 'cannon' && ZONES[id].cannonPreset;
-
-      if (style !== 'open') {
-        g.fillStyle(color, style === 'rechecked' ? 0.1 : 0.16);
-        g.fillPoints(pts, true);
-        // Pattern as well as colour: one direction for closed, crossed for unverified or out of bounds.
-        g.lineStyle(1.3 * px, color, 0.8);
-        if (style === 'rechecked') {
-          hatch.a.forEach((line, i) => {
-            if (i % 2 === 0) this.dashedLine(g, line, 5 * px, 7 * px);
-          });
-        } else {
-          for (const line of hatch.a) g.lineBetween(line[0].x, line[0].y, line[1].x, line[1].y);
-          if (style !== 'closed') for (const line of hatch.b) g.lineBetween(line[0].x, line[0].y, line[1].x, line[1].y);
-        }
-      }
-      g.lineStyle((selected ? 6 : 4.5) * px, hex(PAL.ink), 0.9);
-      g.strokePoints(pts, true);
-      g.lineStyle((selected ? 3.6 : 2.4) * px, selected ? 0xffffff : color, 1);
-      if (style === 'open' || style === 'boundary' || style === 'rechecked') g.strokePoints(pts, true);
-      else this.dashedLine(g, closed(pts), (style === 'closed' ? 12 : 5) * px, 5 * px);
-
-      if (cannonTarget) {
-        const pulse = this.app.settings.reducedMotion ? 1 : 0.6 + 0.4 * Math.sin(this.animT * 5);
-        g.lineStyle(5 * px, hex(PAL.amber), pulse);
-        g.strokePoints(pts, true);
-        const from = LANDMARKS['ridge-cannon'].pos;
-        g.lineStyle(2 * px, hex(PAL.amber), 0.9);
-        this.dashedLine(g, [from, ZONES[id].flowPath[0]], 6 * px, 5 * px);
-      }
+      const landmark = t.number === 3;
+      const half = (landmark ? 7.5 : 5) * px;
+      const ax = t.pos.x - across.x * half;
+      const ay = t.pos.y - across.y * half;
+      const bx = t.pos.x + across.x * half;
+      const by = t.pos.y + across.y * half;
+      g.lineStyle((landmark ? 6 : 4.4) * px, hex(PAL.ink), 1);
+      g.lineBetween(ax, ay, bx, by);
+      g.lineStyle((landmark ? 3.4 : 1.8) * px, landmark ? hex(PAL.amber) : 0xf1f5fb, 1);
+      g.lineBetween(ax + across.x * px, ay + across.y * px, bx - across.x * px, by - across.y * px);
     }
 
     // Trails buried by dense debris.
@@ -1060,94 +1260,305 @@ export class WorldScene extends Phaser.Scene {
       for (const edge of EDGES) {
         const hit = edge.points.find((p) => pointInPolygon(p, debris.polygon));
         if (!hit) continue;
-        g.lineStyle(3 * px, 0xe5484d, 1);
+        g.lineStyle(5 * px, hex(PAL.ink), 0.9);
         g.lineBetween(hit.x - 7 * px, hit.y - 7 * px, hit.x + 7 * px, hit.y + 7 * px);
         g.lineBetween(hit.x - 7 * px, hit.y + 7 * px, hit.x + 7 * px, hit.y - 7 * px);
+        g.lineStyle(2.6 * px, 0xe5484d, 1);
+        g.lineBetween(hit.x - 7 * px, hit.y - 7 * px, hit.x + 7 * px, hit.y + 7 * px);
+        g.lineBetween(hit.x - 7 * px, hit.y + 7 * px, hit.x + 7 * px, hit.y - 7 * px);
+      }
+    }
+  }
+
+  /**
+   * The gameplay overlay, weakest first so the strongest reads on top: terrain status,
+   * landmark symbols, then the selection, the active route and where the player is.
+   */
+  private drawOps(s: MissionState): void {
+    const g = this.ops;
+    g.clear();
+    const e = this.app.camera.blend;
+    if (e < 0.02) return;
+    const zoom = this.cameras.main.zoom;
+    const px = 1 / zoom;
+    const still = this.app.settings.reducedMotion;
+    g.setAlpha(e);
+
+    for (const id of Object.keys(ZONES) as ZoneId[]) {
+      const style = this.zoneStyle(s, id);
+      const color = style === 'boundary' ? 0xc8323f : STATUS_COLOR[style];
+      const pts = ZONES[id].polygon as Vec[];
+      const hatch = this.hatches.get(id) as { a: [Vec, Vec][]; b: [Vec, Vec][] };
+      const selected = this.app.selection.zone === id;
+      const cannonTarget = this.app.targeting === 'cannon' && ZONES[id].cannonPreset;
+
+      // Status is carried by pattern and line style as well as colour. Open terrain gets no fill at all.
+      if (style !== 'open') {
+        g.fillStyle(STATUS_COLOR[style], style === 'rechecked' ? 0.05 : 0.08);
+        g.fillPoints(pts, true);
+        g.lineStyle(1.1 * px, color, style === 'boundary' ? 0.42 : 0.55);
+        const sparse = (lines: [Vec, Vec][], dashed: boolean): void => {
+          lines.forEach((line, i) => {
+            if (i % 2 !== 0) return;
+            if (dashed) this.dashedLine(g, line, 5 * px, 7 * px);
+            else g.lineBetween(line[0].x, line[0].y, line[1].x, line[1].y);
+          });
+        };
+        sparse(hatch.a, style === 'rechecked');
+        if (style === 'needs-recheck' || style === 'boundary') sparse(hatch.b, false);
+      }
+      if (selected) {
+        g.fillStyle(0xffffff, 0.07);
+        g.fillPoints(pts, true);
+      }
+
+      // Thin outlines. Only the selected zone gets a heavy one.
+      g.lineStyle((selected ? 5.6 : 3.4) * px, hex(PAL.ink), selected ? 0.9 : style === 'open' ? 0.32 : 0.5);
+      g.strokePoints(pts, true);
+      g.lineStyle((selected ? 2.6 : style === 'open' ? 1.5 : 2) * px, selected ? 0xffffff : color, 1);
+      if (selected || style === 'open' || style === 'boundary' || style === 'rechecked') g.strokePoints(pts, true);
+      else this.dashedLine(g, closed(pts), (style === 'closed' ? 9 : 4) * px, (style === 'closed' ? 5 : 4) * px);
+
+      if (cannonTarget) {
+        const pulse = still ? 1 : 0.6 + 0.4 * Math.sin(this.animT * 5);
+        g.lineStyle(4 * px, hex(PAL.amber), pulse);
+        g.strokePoints(pts, true);
+        const from = LANDMARKS['ridge-cannon'].pos;
+        g.lineStyle(2 * px, hex(PAL.amber), 0.9);
+        this.dashedLine(g, [from, ZONES[id].flowPath[0]], 6 * px, 5 * px);
+      }
+    }
+
+    // Landmark symbols for the places that have no building: each kind has its own shape.
+    for (const id of Object.keys(LANDMARKS) as LandmarkId[]) {
+      const l = LANDMARKS[id];
+      const { x, y } = l.pos;
+      if (l.kind === 'control-point') {
+        const r = 5.4 * px;
+        g.fillStyle(hex(PAL.ink), 1);
+        g.fillPoints([{ x, y: y - r - 1.6 * px }, { x: x + r + 1.6 * px, y }, { x, y: y + r + 1.6 * px }, { x: x - r - 1.6 * px, y }], true);
+        g.fillStyle(hex(PAL.amber), 1);
+        g.fillPoints([{ x, y: y - r }, { x: x + r, y }, { x, y: y + r }, { x: x - r, y }], true);
+      } else if (l.kind === 'gate' || l.kind === 'pickup') {
+        const r = (l.kind === 'pickup' ? 4.6 : 3.6) * px;
+        g.fillStyle(hex(PAL.ink), 1);
+        g.fillRect(x - r - 1.5 * px, y - r - 1.5 * px, (r + 1.5 * px) * 2, (r + 1.5 * px) * 2);
+        g.fillStyle(l.kind === 'pickup' ? hex(PAL.catOrange) : 0xf1f5fb, 1);
+        g.fillRect(x - r, y - r, r * 2, r * 2);
+      } else if (l.kind === 'lz') {
+        g.fillStyle(hex(PAL.ink), 1);
+        g.fillCircle(x, y, 7.4 * px);
+        g.fillStyle(hex(PAL.teal), 1);
+        g.fillCircle(x, y, 5.8 * px);
+        g.lineStyle(1.5 * px, 0xffffff, 1);
+        g.lineBetween(x - 2.2 * px, y - 3 * px, x - 2.2 * px, y + 3 * px);
+        g.lineBetween(x + 2.2 * px, y - 3 * px, x + 2.2 * px, y + 3 * px);
+        g.lineBetween(x - 2.2 * px, y, x + 2.2 * px, y);
       }
     }
 
     const sel = this.app.selection.landmark;
     if (sel) {
       const pos = LANDMARKS[sel].pos;
-      g.lineStyle(3 * px, 0xffffff, 1);
-      this.dashedCircle(g, pos, 20 * px, 10, this.app.settings.reducedMotion ? 0 : this.animT);
+      g.lineStyle(5 * px, hex(PAL.ink), 0.7);
+      this.dashedCircle(g, pos, 20 * px, 10, still ? 0 : this.animT);
+      g.lineStyle(2.6 * px, 0xffffff, 1);
+      this.dashedCircle(g, pos, 20 * px, 10, still ? 0 : this.animT);
+    }
+
+    // The route being followed: the one line on the map allowed to shout.
+    const route = this.app.route;
+    if (route.length > 0 && s.player.moveTarget && e > 0.5) {
+      const line = [s.player.pos, s.player.moveTarget, ...route];
+      g.lineStyle(7 * px, hex(PAL.ink), 0.9);
+      g.strokePoints(line, false);
+      g.lineStyle(4 * px, hex(PAL.amber), 1);
+      g.strokePoints(line, false);
+      g.lineStyle(1.4 * px, 0xfff4d6, 1);
+      this.dashedLine(g, line, 7 * px, 7 * px);
     }
 
     // You are here.
     const p = s.player.pos;
-    const pulse = this.app.settings.reducedMotion ? 0.5 : (Math.sin(this.animT * 3) + 1) / 2;
+    const pulse = still ? 0.5 : (Math.sin(this.animT * 3) + 1) / 2;
     g.lineStyle(2.4 * px, 0xffffff, 0.95);
     g.strokeCircle(p.x, p.y - 8 * px, (17 + pulse * 5) * px);
     g.lineStyle(1.6 * px, hex(PAL.patrolRed), 1);
     g.strokeCircle(p.x, p.y - 8 * px, (14 + pulse * 5) * px);
   }
 
+  /** Names of every label on screen, for the browser checks. */
+  visibleLabels(): string[] {
+    const out: string[] = [];
+    for (const label of this.labels) if (label.text.visible) out.push(label.text.text);
+    for (const text of this.actorLabels.values()) if (text.visible) out.push(text.text);
+    return out;
+  }
+
+  /** Map labels as placed on screen this frame, in screen pixels. Empty in the field view. */
+  placedLabels(): LabelBox[] {
+    return this.labelBoxes.map((box) => ({ ...box }));
+  }
+
   private updateLabels(s: MissionState): void {
     const cam = this.cameras.main;
     const zoom = cam.zoom;
-    const e = this.app.camera.blend;
     const px = 1 / zoom;
-    for (const label of this.labels) {
-      const chosen = (label.landmark !== null && (this.app.selection.landmark === label.landmark || s.waypoint?.landmarkId === label.landmark)) || (label.zone !== null && this.app.selection.zone === label.zone);
-      const opsVisible = e > 0.5 && (zoom >= label.minZoom || chosen);
-      const fieldVisible = e <= 0.5 && label.field;
-      label.text.setVisible(opsVisible || fieldVisible);
-      if (!label.text.visible) continue;
-      label.text.setPosition(label.pos.x, label.pos.y + label.offsetPx * px).setScale(px);
-      label.text.setAlpha(e > 0.5 ? 1 : 0.9);
-    }
-    // Zone names stay whole when the map runs to the edge of a narrow screen.
-    const view = cam.worldView;
-    for (const label of this.zoneLabels.values()) {
-      const half = (label.text.width / 2 + 6) * px;
-      if (view.width > half * 2) label.text.x = clamp(label.pos.x, view.x + half, view.right - half);
-    }
-    for (const id of Object.keys(ZONES) as ZoneId[]) {
-      const label = this.zoneLabels.get(id) as Label;
-      const z = s.zones[id];
-      const boundary = ZONES[id].kind === 'boundary';
-      const status = boundary ? 'OUT OF BOUNDS' : STATUS_TEXT[z.status];
-      const icon = boundary ? '✕' : z.status === 'open' ? '○' : z.status === 'closed' ? '✕' : z.status === 'needs-recheck' ? '?' : '✓';
-      const text = `${ZONES[id].name}\n${icon} ${status}`;
-      if (label.text.text !== text) label.text.setText(text);
-      const style = this.zoneStyle(s, id);
-      label.text.setColor(style === 'open' ? '#c9fff5' : style === 'closed' ? '#ffd0d2' : style === 'needs-recheck' ? '#ffe2a8' : style === 'rechecked' ? '#cfe6ff' : '#ffc4c9');
-    }
+    this.leaders.clear();
+    this.labelBoxes = [];
 
-    // On a small map the long boundary label slides down its gully rather than sit on its neighbour's name.
-    for (const [id, label] of this.zoneLabels) {
-      if (ZONES[id].kind !== 'boundary' || !label.text.visible) continue;
-      const mine = label.text.getBounds();
-      const lowest = ZONES[id].anchor.y + 150;
-      for (const [otherId, other] of this.zoneLabels) {
-        if (otherId === id || !other.text.visible) continue;
-        const theirs = other.text.getBounds();
-        if (mine.right > theirs.x && mine.x < theirs.right && mine.bottom > theirs.y && mine.y < theirs.bottom) {
-          label.text.y = Math.min(lowest, label.text.y + (theirs.bottom - mine.y) + 4 * px);
-        }
+    if (this.app.camera.blend <= 0.5) {
+      // Field view: a name under each place, nothing else.
+      for (const label of this.labels) {
+        label.text.setVisible(label.field);
+        if (label.field) label.text.setPosition(label.pos.x - (label.text.width / 2) * px, label.pos.y + label.offsetPx * px).setScale(px).setAlpha(0.9);
       }
+      for (const chip of this.zoneChips.values()) chip.setVisible(false);
+      for (const text of this.actorLabels.values()) text.setVisible(false);
+      return;
     }
 
-    // Actor names sit above the figure, so they stay clear of the place names printed below buildings.
+    // Operations map: lay the labels out in screen pixels, most important first.
+    const i = this.app.insets;
+    const bounds: Rect = { x: i.left + 4, y: i.top + 4, w: Math.max(60, this.scale.width - i.left - i.right - 8), h: Math.max(60, this.scale.height - i.top - i.bottom - 8) };
+    const near = (p: Vec): boolean => p.x > bounds.x - 24 && p.x < bounds.x + bounds.w + 24 && p.y > bounds.y - 24 && p.y < bounds.y + bounds.h + 24;
+    const selection = this.app.selection;
+    const objective = new Set<LandmarkId>(OBJECTIVE_PLACES[s.phase]);
+    const specs: LabelSpec[] = [];
+    const obstacles: Rect[] = [...this.app.hudRects];
+
+    for (const label of this.labels) {
+      const chosen = (label.landmark !== null && (selection.landmark === label.landmark || s.waypoint?.landmarkId === label.landmark)) || (label.zone !== null && selection.zone === label.zone);
+      const wanted = label.landmark !== null && objective.has(label.landmark);
+      const anchor = this.worldToScreen(label.pos);
+      if (!(zoom >= label.minZoom || chosen || wanted) || !near(anchor)) continue;
+      const priority = chosen ? 1 : wanted ? 1.2 : label.rank;
+      if (label.zone !== null) {
+        const style = this.zoneStyle(s, label.zone);
+        const chip = CHIP[style];
+        const stacked = style !== 'open';
+        label.text.setColor(ZONE_TINT[style]);
+        // Markers on the anchor (flag, pin) stand above it, so the name goes below; nothing else may sit on the anchor.
+        obstacles.push({ x: anchor.x - 8, y: anchor.y - 12, w: 16, h: 14 });
+        specs.push({
+          id: label.key,
+          anchor,
+          w: stacked ? Math.max(label.text.width, chip.w) : label.text.width + chip.w + 2,
+          h: stacked ? label.text.height + chip.h - 3 : label.text.height,
+          priority,
+          required: true,
+          clear: { up: 4, down: 4, side: 0 },
+          sides: ['below', 'above', 'right', 'left'],
+          alternates: label.alternates.map((p) => this.worldToScreen(p)).filter(near),
+          slide: true,
+        });
+        continue;
+      }
+      let clear = label.landmark === null ? { up: 4, down: 4, side: 4 } : { up: 7, down: 7, side: 7 };
+      if (label.icon?.visible) {
+        const b = label.icon.getBounds();
+        clear = { up: (label.pos.y - b.top) * zoom, down: Math.max(2, (b.bottom - label.pos.y) * zoom), side: (b.width / 2) * zoom };
+      } else if (label.landmark !== null && LANDMARKS[label.landmark].kind === 'treeline') {
+        clear = { up: 9, down: 5, side: 0 };
+      }
+      specs.push({
+        id: label.key,
+        anchor,
+        w: label.text.width,
+        h: label.text.height,
+        priority,
+        required: label.required || chosen || wanted,
+        clear,
+        sides: label.landmark === null ? ['right', 'left', 'above', 'below'] : undefined,
+        leader: label.landmark !== null && LANDMARKS[label.landmark].kind !== 'treeline',
+      });
+    }
+
+    // Crew and incident names. They sit above the figure so they stay clear of the place names below buildings.
     const k = this.actorScale();
-    const show = (key: string, pos: Vec | null, lift: number, above = 0): void => {
-      const text = this.actorLabels.get(key);
-      if (!text) return;
-      const visible = !!pos && e > 0.5;
-      text.setVisible(visible);
-      if (!pos || !visible) return;
-      if (above > 0) text.setOrigin(0.5, 1).setPosition(pos.x, pos.y - above * k - 2 * px).setScale(px);
-      else text.setOrigin(0.5, 0).setPosition(pos.x, pos.y + lift * px).setScale(px);
+    const actor = (key: string, pos: Vec | null, above: number, below: number, priority: number): void => {
+      if (!pos) return;
+      const text = this.actorLabels.get(key) as Phaser.GameObjects.Text;
+      const anchor = this.worldToScreen(pos);
+      if (!near(anchor)) return;
+      specs.push({
+        id: `actor:${key}`,
+        anchor,
+        w: text.width,
+        h: text.height,
+        priority,
+        required: priority < 2,
+        clear: { up: above * k * zoom, down: below, side: 14 * k * zoom },
+        sides: above > 0 ? ['above', 'right', 'left', 'below'] : ['below'],
+      });
     };
-    show('You', s.player.pos, 0, s.player.mode === 'snowcat' ? 58 : 46);
-    show('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < 60 * px ? null : s.moxie.pos, 0, 30);
-    show('Tomas', dist(s.tomas.pos, s.player.pos) < 60 * px ? null : s.tomas.pos, 0, 44);
-    show('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 0, 58);
-    show('Helicopter', s.heli.state === 'inbound' || s.heli.state === 'landed' ? s.heli.pos : null, 0, 50);
-    show('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, s.player.pos) > 60 * px ? s.patient.pos : null, 0, 22);
+    const apart = 60 * px;
     const area = s.incident && !s.patient ? s.incident.searchArea : null;
-    show('Search area', area ? { x: area.center.x, y: area.center.y + area.radius } : null, 4);
-    show('Last seen', s.incident && !s.patient ? s.incident.lastKnown : null, 14);
+    actor('Search area', area ? { x: area.center.x, y: area.center.y + area.radius } : null, 0, 4, 0);
+    actor('Last seen', s.incident && !s.patient ? s.incident.lastKnown : null, 0, 14, 0.1);
+    actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
+    actor('You', s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
+    actor('Helicopter', s.heli.state === 'inbound' || s.heli.state === 'landed' ? s.heli.pos : null, 50, 3, 1.6);
+    actor('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 58, 3, 4);
+    actor('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
+    actor('Tomas', dist(s.tomas.pos, s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
+
+    for (const marker of [this.waypointFlag, this.markPin]) {
+      if (!marker.visible) continue;
+      const b = marker.getBounds();
+      const at = this.worldToScreen({ x: b.x, y: b.y });
+      obstacles.push({ x: at.x, y: at.y, w: b.width * zoom, h: b.height * zoom });
+    }
+
+    const placed = layoutLabels(specs, { bounds, obstacles, previous: this.labelSlots });
+    this.labelSlots = new Map([...placed].map(([id, at]) => [id, at.slot]));
+
+    const worldX = (x: number): number => (x - cam.width / 2) * px + cam.midPoint.x;
+    const worldY = (y: number): number => (y - cam.height / 2) * px + cam.midPoint.y;
+    const leader = (at: PlacedLabel): void => {
+      if (!at.leader) return;
+      const a = { x: worldX(at.leader.from.x), y: worldY(at.leader.from.y) };
+      const b = { x: worldX(at.leader.to.x), y: worldY(at.leader.to.y) };
+      this.leaders.lineStyle(3.2 * px, hex(PAL.ink), 0.85);
+      this.leaders.lineBetween(a.x, a.y, b.x, b.y);
+      this.leaders.lineStyle(1.2 * px, 0xffffff, 0.95);
+      this.leaders.lineBetween(a.x, a.y, b.x, b.y);
+    };
+
+    for (const label of this.labels) {
+      const at = placed.get(label.key);
+      const chip = label.zone !== null ? (this.zoneChips.get(label.zone) as Img) : null;
+      label.text.setVisible(!!at);
+      chip?.setVisible(!!at);
+      if (!at) continue;
+      let status = '';
+      if (label.zone !== null && chip) {
+        const style = this.zoneStyle(s, label.zone);
+        const frame = CHIP[style];
+        this.setFrame(chip, frame.name);
+        chip.setScale(px / SUPERSAMPLE);
+        if (style === 'open') {
+          chip.setPosition(worldX(at.x + frame.w / 2), worldY(at.y + at.h / 2));
+          label.text.setPosition(worldX(at.x + frame.w + 2), worldY(at.y));
+        } else {
+          status = style === 'boundary' ? 'OUT OF BOUNDS' : STATUS_TEXT[style];
+          label.text.setPosition(worldX(at.x + (at.w - label.text.width) / 2), worldY(at.y));
+          chip.setPosition(worldX(at.x + at.w / 2), worldY(at.y + at.h - frame.h / 2));
+        }
+      } else {
+        label.text.setPosition(worldX(at.x), worldY(at.y));
+      }
+      label.text.setScale(px).setAlpha(1);
+      leader(at);
+      this.labelBoxes.push({ id: label.key, text: label.text.text, status, leader: !!at.leader, x: at.x, y: at.y, w: at.w, h: at.h });
+    }
+    for (const [key, text] of this.actorLabels) {
+      const at = placed.get(`actor:${key}`);
+      text.setVisible(!!at);
+      if (!at) continue;
+      text.setPosition(worldX(at.x), worldY(at.y)).setScale(px);
+      this.labelBoxes.push({ id: `actor:${key}`, text: key, status: '', leader: false, x: at.x, y: at.y, w: at.w, h: at.h });
+    }
   }
 
   private updateWeather(s: MissionState, dt: number): void {
@@ -1157,11 +1568,13 @@ export class WorldScene extends Phaser.Scene {
     const reduced = this.app.settings.reducedMotion;
     // Screen-space objects are scaled by the camera zoom, so undo it.
     const inv = 1 / cam.zoom;
-    const fogAlpha = clamp((1 - s.weather.visibility) * 0.62, 0, 0.5);
+    // Weather is atmosphere in the field and a distraction on the map: thin it out there so labels stay readable.
+    const map = this.app.camera.blend;
+    const fogAlpha = clamp((1 - s.weather.visibility) * 0.62, 0, 0.5) * (1 - map * 0.6);
     this.fog.setAlpha(fogAlpha);
     this.fog.setScale(inv).setPosition((w - w * inv) / 2, (h - h * inv) / 2);
 
-    const active = Math.round(FLAKES * clamp(0.18 + s.weather.snowRate * 0.82, 0, 1) * (reduced ? 0.3 : 1));
+    const active = Math.round(FLAKES * clamp(0.18 + s.weather.snowRate * 0.82, 0, 1) * (reduced ? 0.3 : 1) * (1 - map * 0.55));
     const wind = (30 + s.weather.windKmh * 3.2) * (reduced ? 0.35 : 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     this.flakes.forEach((flake, i) => {
@@ -1174,12 +1587,10 @@ export class WorldScene extends Phaser.Scene {
       if (flake.y > 1.05) flake.y -= 1.1;
       const sx = (flake.x * w - w / 2) * inv + w / 2;
       const sy = (flake.y * h - h / 2) * inv + h / 2;
-      // Thin the snow on the operations map so it stays a map.
-      const map = this.app.camera.blend;
       flake.img
         .setPosition(sx, sy)
         .setScale(flake.size * inv * (0.7 + s.weather.snowRate * 0.5) * (1 - map * 0.45))
-        .setAlpha((0.55 + flake.size * 0.25) * (1 - map * 0.6));
+        .setAlpha((0.55 + flake.size * 0.25) * (1 - map * 0.82));
     });
   }
 
