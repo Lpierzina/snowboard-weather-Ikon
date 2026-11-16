@@ -1,0 +1,92 @@
+// Where the trees and rocks stand. Fixed for the resort, independent of the
+// mission seed, so the mountain looks the same on every replay.
+
+import type { Vec } from '../../sim/geometry';
+import { closestPointOnPolyline, closestPointOnSegment, dist, pointInPolygon } from '../../sim/geometry';
+import { EDGES, LANDMARKS, LIFT, NODES, PLAY_BOUNDS, ROCKS, SPRUCE_LINE, WORLD, ZONES, inBuilding, treelineY } from '../../sim/resort';
+import { stream } from '../../sim/rng';
+import { offsetPath, samplePath } from './paths';
+
+export interface Prop {
+  kind: 'spruce' | 'old-spruce' | 'krummholz' | 'rock';
+  variant: number;
+  pos: Vec;
+  scale: number;
+}
+
+const CORRIDOR = { groomed: 96, 'cat-track': 56, traverse: 34 } as const;
+
+function nearRoute(p: Vec, extra = 0): boolean {
+  for (const e of EDGES) {
+    if (closestPointOnPolyline(p, e.points).distance < CORRIDOR[e.kind] + extra) return true;
+  }
+  return dist(p, closestPointOnSegment(p, LIFT.base, LIFT.top)) < 58 + extra;
+}
+
+function nearPlace(p: Vec): boolean {
+  if (inBuilding(p, 70)) return true;
+  for (const id of ['bench-lz', 'bowl-bench', 'glades-gate', 'hourglass-toe', 'summit-station', 'ridge-cannon'] as const) {
+    if (dist(p, LANDMARKS[id].pos) < 95) return true;
+  }
+  return dist(p, NODES.plaza) < 210 || dist(p, LIFT.base) < 130;
+}
+
+export function buildScenery(): Prop[] {
+  const rng = stream('stormline-ridge-art', 'scenery');
+  const props: Prop[] = [];
+
+  // The Spruce Line: two ruler-straight rows.
+  for (const run of SPRUCE_LINE) {
+    for (const [row, offset] of [-17, 17].entries()) {
+      for (const s of samplePath(offsetPath(run, offset), 36, row * 18)) {
+        if (nearRoute(s.pos, -8)) continue;
+        props.push({ kind: 'old-spruce', variant: 0, pos: s.pos, scale: 1 });
+      }
+    }
+  }
+
+  // Forest below the line, on a jittered grid.
+  const stepX = 74;
+  const stepY = 58;
+  for (let gy = 2200; gy < 4660; gy += stepY) {
+    for (let gx = 90; gx < WORLD.width - 60; gx += stepX) {
+      const p = { x: gx + rng.range(-26, 26) + ((gy / stepY) % 2) * 30, y: gy + rng.range(-20, 20) };
+      const roll = rng.next();
+      const variant = rng.int(0, 2);
+      const scale = rng.range(0.82, 1.18);
+      if (p.y < treelineY(p.x) + 46) continue;
+      if (p.x < PLAY_BOUNDS.minX - 20 || p.x > WORLD.width - 40) continue;
+      if (nearRoute(p) || nearPlace(p)) continue;
+      if (pointInPolygon(p, ZONES['spruce-glades'].polygon)) {
+        if (roll > 0.42) continue;
+        if (pointInPolygon(p, ZONES['spruce-glades'].debrisPolygon)) continue;
+        if (closestPointOnPolyline(p, ZONES['spruce-glades'].flowPath).distance < 70) continue;
+      }
+      if (pointInPolygon(p, ZONES.hourglass.polygon)) continue;
+      if (p.y > 4250 && roll > 0.35) continue;
+      if (roll > 0.93) continue;
+      props.push({ kind: 'spruce', variant, pos: p, scale });
+    }
+  }
+
+  // Stunted trees and rock just above the line; bare rock higher up.
+  for (let i = 0; i < 520; i++) {
+    const p = { x: rng.range(120, WORLD.width - 120), y: rng.range(500, 2200) };
+    const roll = rng.next();
+    const scale = rng.range(0.8, 1.25);
+    const variant = rng.int(0, 1);
+    if (nearRoute(p, 30) || nearPlace(p)) continue;
+    if (ROCKS.some((r) => pointInPolygon(p, r.polygon))) continue;
+    const above = treelineY(p.x) - p.y;
+    if (above < 30) continue;
+    const zone = (Object.keys(ZONES) as (keyof typeof ZONES)[]).find((id) => pointInPolygon(p, ZONES[id].polygon));
+    if (above < 230) {
+      if (roll < 0.5 && !zone) props.push({ kind: 'krummholz', variant, pos: p, scale });
+      continue;
+    }
+    if (zone) continue;
+    if (roll < 0.2) props.push({ kind: 'rock', variant, pos: p, scale });
+  }
+
+  return props;
+}

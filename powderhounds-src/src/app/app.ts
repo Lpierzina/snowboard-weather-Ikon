@@ -1,0 +1,671 @@
+// The controller between input, the simulation and the two renderers. It owns
+// view-only state (which view is up, what is selected, toasts) and turns key
+// presses and clicks into simulation commands. It never changes mission state
+// itself and never reads the simulation's hidden truth.
+
+import { planDrive } from '../sim/autopilot';
+import type { Vec } from '../sim/geometry';
+import { closestPointOnPolyline, dist, length } from '../sim/geometry';
+import { MissionSim, edgesUnderDebris } from '../sim/mission';
+import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
+import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
+import { DEFAULT_SEED } from '../sim/scenario';
+import type { AbilityId, Result, SimEvent } from '../sim/types';
+import type { SoundName } from './audio';
+import { Sound } from './audio';
+
+export type View = 'field' | 'ops';
+export type Targeting = null | 'moxie' | 'cannon';
+export type Overlay = null | 'stormboard' | 'help' | 'settings';
+
+export interface Settings {
+  sound: boolean;
+  reducedMotion: boolean;
+  shake: 'off' | 'subtle';
+  hintSeen: boolean;
+}
+
+export interface Toast {
+  id: number;
+  text: string;
+  tone: 'info' | 'warn' | 'good';
+  until: number;
+}
+
+export interface ConfirmDialog {
+  title: string;
+  body: string;
+  confirm: string;
+  run: () => void;
+}
+
+export interface MapHit {
+  landmark: LandmarkId | null;
+  zone: ZoneId | null;
+}
+
+const SETTINGS_KEY = 'powderhounds.settings.v1';
+const MOVE_KEYS: Record<string, Vec> = {
+  KeyW: { x: 0, y: -1 },
+  ArrowUp: { x: 0, y: -1 },
+  KeyS: { x: 0, y: 1 },
+  ArrowDown: { x: 0, y: 1 },
+  KeyA: { x: -1, y: 0 },
+  ArrowLeft: { x: -1, y: 0 },
+  KeyD: { x: 1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+};
+export const ABILITY_ORDER: readonly AbilityId[] = ['moxie-search', 'moxie-recall', 'probe', 'patrol-charge', 'ridge-cannon', 'drone', 'snowcat', 'helicopter'];
+
+function loadSettings(): Settings {
+  const prefersReduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', hintSeen: false };
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Settings>) };
+  } catch {
+    // Storage can be blocked; the defaults still work.
+  }
+  return base;
+}
+
+export class App {
+  sim: MissionSim;
+  seed: string;
+  /** Debug time multiplier from ?speed=. 1 in normal play. */
+  readonly speed: number;
+  view: View = 'ops';
+  selection: { zone: ZoneId | null; landmark: LandmarkId | null } = { zone: null, landmark: null };
+  targeting: Targeting = null;
+  dialog: ConfirmDialog | null = null;
+  overlay: Overlay = 'stormboard';
+  toasts: Toast[] = [];
+  /** Name of the landmark the player just reached, shown briefly like an MMO zone title. */
+  banner: { text: string; until: number } | null = null;
+  /** Remaining auto-travel points. */
+  route: Vec[] = [];
+  settings: Settings;
+  readonly sound = new Sound();
+  /** Bumped on every restart so the renderers know to rebuild. */
+  generation = 0;
+  /** Real seconds since load, for view-only timers. */
+  now = 0;
+  /** Screen pixels the HUD covers, so the operations map can centre in what is left. */
+  insets = { left: 0, right: 0, top: 0, bottom: 0 };
+  /** Scene hook for effects tied to simulation events. */
+  fx: ((event: SimEvent) => void) | null = null;
+  /** Pointer position in world coordinates, set by the scene. */
+  pointerWorld: Vec | null = null;
+  /** World to screen pixels, set by the scene. Shared by the HUD's edge markers and the browser check. */
+  project: (world: Vec) => Vec = (world) => world;
+  camera = { zoom: 1, x: 0, y: 0, blend: 1 };
+  /** Zoom steps asked for by HUD buttons; the scene consumes them. */
+  zoomSteps = 0;
+  /** The painted mountain, shared with the minimap. */
+  ground: HTMLCanvasElement | null = null;
+  /** True while the on-screen interact button is held down, the pointer's version of holding E. */
+  holdInteract = false;
+
+  private keys = new Set<string>();
+  private nextToast = 1;
+  private lastRadioSound = -10;
+  private stall = 0;
+
+  constructor() {
+    const params = new URLSearchParams(window.location.search);
+    this.seed = (params.get('seed') ?? '').trim() || DEFAULT_SEED;
+    const speed = Number(params.get('speed'));
+    this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
+    this.settings = loadSettings();
+    this.sound.enabled = this.settings.sound;
+    this.sim = new MissionSim(this.seed);
+    this.sim.drainEvents();
+    this.bindKeys();
+  }
+
+  // --- lifecycle -------------------------------------------------------------
+
+  restart(seed: string): void {
+    this.seed = seed.trim() || DEFAULT_SEED;
+    this.sim = new MissionSim(this.seed);
+    this.sim.drainEvents();
+    this.view = 'ops';
+    this.selection = { zone: null, landmark: null };
+    this.targeting = null;
+    this.dialog = null;
+    this.overlay = 'stormboard';
+    this.toasts = [];
+    this.banner = null;
+    this.route = [];
+    this.keys.clear();
+    this.generation++;
+    const url = new URL(window.location.href);
+    if (this.seed === DEFAULT_SEED) url.searchParams.delete('seed');
+    else url.searchParams.set('seed', this.seed);
+    window.history.replaceState(null, '', url);
+  }
+
+  saveSettings(patch: Partial<Settings>): void {
+    this.settings = { ...this.settings, ...patch };
+    this.sound.setEnabled(this.settings.sound);
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    } catch {
+      // Not persisted; still applies for this session.
+    }
+  }
+
+  get modal(): boolean {
+    return this.dialog !== null || this.overlay !== null || this.sim.state.phase === 'debrief';
+  }
+
+  // --- frame -----------------------------------------------------------------
+
+  frame(dt: number): void {
+    this.now += dt;
+    const s = this.sim.state;
+    const move = this.modal ? { x: 0, y: 0 } : this.moveVector();
+    if (length(move) > 0) this.route = [];
+    this.sim.setMoveInput(move);
+    this.feedRoute(dt);
+    if (!this.modal && (this.keys.has('KeyE') || this.holdInteract) && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
+    this.sim.step(dt * this.speed);
+    for (const event of this.sim.drainEvents()) this.handle(event);
+    this.toasts = this.toasts.filter((t) => t.until > this.now);
+    if (this.banner && this.banner.until < this.now) this.banner = null;
+    if (this.targeting === 'moxie' && this.sim.checkMoxieSearch(null)) this.targeting = null;
+    if (s.phase === 'debrief') this.targeting = null;
+  }
+
+  private moveVector(): Vec {
+    const v = { x: 0, y: 0 };
+    for (const code of this.keys) {
+      const d = MOVE_KEYS[code];
+      if (d) {
+        v.x += d.x;
+        v.y += d.y;
+      }
+    }
+    return v;
+  }
+
+  private feedRoute(dt: number): void {
+    const p = this.sim.state.player;
+    if (this.route.length === 0) {
+      this.stall = 0;
+      return;
+    }
+    if (this.sim.state.paused) return;
+    if (p.moveTarget === null) {
+      const next = this.route.shift() as Vec;
+      this.sim.setMoveTarget(next);
+      this.stall = 0;
+      return;
+    }
+    this.stall = p.moving ? 0 : this.stall + dt;
+    if (this.stall > 1.2) {
+      this.route = [];
+      this.sim.setMoveTarget(null);
+    }
+  }
+
+  private handle(event: SimEvent): void {
+    switch (event.kind) {
+      case 'toast':
+        this.toast(event.text, event.tone);
+        break;
+      case 'radio':
+        if (this.now - this.lastRadioSound > 0.5) {
+          this.lastRadioSound = this.now;
+          this.sound.play('radio');
+        }
+        break;
+      case 'phase':
+        if (event.phase === 'incident') this.sound.play('alarm');
+        if (event.phase === 'evacuation') this.targeting = null;
+        break;
+      case 'landmark':
+        this.banner = { text: event.name, until: this.now + 2.6 };
+        break;
+      case 'moxie':
+        this.sound.play(({ send: 'whistle', recall: 'whistle', clue: 'whine', interest: 'whine', alert: 'bark', bark: 'bark', dig: 'dig', 'no-scent': 'whine', tired: 'whine', ready: 'click' } as const)[event.cue]);
+        break;
+      case 'probe':
+        this.sound.play(event.reading.band === 'strike' ? 'strike' : (`ping-${Math.max(0, Math.min(4, event.reading.bars))}` as SoundName));
+        break;
+      case 'dig':
+        this.sound.play('dig');
+        break;
+      case 'blast':
+        this.sound.play('blast');
+        break;
+      case 'slide':
+        this.sound.play('slide');
+        break;
+      case 'found':
+        this.sound.play('found');
+        break;
+      case 'delivered':
+      case 'stabilize-step':
+        this.sound.play('good');
+        break;
+      case 'vehicle':
+        if (event.what === 'mount' || event.what === 'cat-loaded' || event.what === 'cat-called') this.sound.play('engine');
+        if (event.what === 'heli-called' || event.what === 'heli-landed' || event.what === 'heli-departed') this.sound.play('rotor');
+        break;
+      default:
+        break;
+    }
+    this.fx?.(event);
+  }
+
+  // --- feedback --------------------------------------------------------------
+
+  toast(text: string, tone: Toast['tone'] = 'info'): void {
+    const same = this.toasts.find((t) => t.text === text);
+    if (same) {
+      same.until = this.now + 3.2;
+      return;
+    }
+    this.toasts.push({ id: this.nextToast++, text, tone, until: this.now + (tone === 'warn' ? 4.2 : 3.2) });
+    if (this.toasts.length > 4) this.toasts.shift();
+  }
+
+  private deny(reason: string): false {
+    this.toast(reason, 'warn');
+    this.sound.play('deny');
+    return false;
+  }
+
+  private attempt(result: Result, sound: SoundName | null = 'click'): boolean {
+    if (!result.ok) return this.deny(result.reason);
+    if (sound) this.sound.play(sound);
+    return true;
+  }
+
+  // --- view ------------------------------------------------------------------
+
+  setView(view: View): void {
+    if (this.overlay === 'stormboard' || this.sim.state.phase === 'debrief') return;
+    this.view = view;
+    if (view === 'field' && this.targeting === 'cannon') this.targeting = null;
+    this.sound.play('click');
+  }
+
+  toggleView(): void {
+    this.setView(this.view === 'field' ? 'ops' : 'field');
+  }
+
+  togglePause(): void {
+    if (this.sim.state.phase === 'debrief' || this.overlay === 'stormboard') return;
+    this.sim.togglePause();
+    this.sound.play('click');
+  }
+
+  closeOverlay(): void {
+    if (this.overlay === 'stormboard') this.view = 'ops';
+    this.overlay = null;
+    this.sound.play('click');
+  }
+
+  selectZone(zone: ZoneId | null): void {
+    this.selection = { zone, landmark: null };
+  }
+
+  selectLandmark(landmark: LandmarkId | null): void {
+    this.selection = { zone: null, landmark };
+  }
+
+  // --- map and world clicks --------------------------------------------------
+
+  worldClick(pos: Vec, secondary: boolean, hit: MapHit): void {
+    if (this.modal) return;
+    if (secondary) {
+      this.setWaypointAt(pos, hit);
+      return;
+    }
+    if (this.targeting === 'moxie') {
+      if (this.attempt(this.sim.sendMoxieTo(pos), null)) this.targeting = null;
+      return;
+    }
+    if (this.targeting === 'cannon') {
+      if (!hit.zone) {
+        this.deny('Pick one of the preset zones: North Bowl or Kestrel Chutes');
+        return;
+      }
+      this.targeting = null;
+      this.selectZone(hit.zone);
+      this.cannon(hit.zone);
+      return;
+    }
+    if (this.view === 'ops') {
+      if (hit.landmark) this.selectLandmark(hit.landmark);
+      else if (hit.zone) this.selectZone(hit.zone);
+      else this.selection = { zone: null, landmark: null };
+      this.sound.play('click');
+      return;
+    }
+    this.travelTo(pos, false);
+  }
+
+  setWaypointAt(pos: Vec, hit: MapHit): void {
+    const result = hit.landmark
+      ? this.sim.setWaypointToLandmark(hit.landmark)
+      : this.sim.setWaypoint(pos, hit.zone ? ZONES[hit.zone].name : 'Map point');
+    if (this.attempt(result)) this.toast(`Waypoint set: ${this.sim.state.waypoint?.label}`, 'info');
+  }
+
+  /** Head for a point. Vehicles follow the route network; on foot it is a straight line unless roads are asked for. */
+  travelTo(target: Vec, preferRoads: boolean): boolean {
+    const s = this.sim.state;
+    if (s.phase === 'briefing') return this.deny('Finish the briefing to head out');
+    if (s.paused) return this.deny('Paused');
+    const p = s.player;
+    this.route = [];
+    const vehicle = p.mode === 'snowmobile' || p.mode === 'snowcat';
+    const onRoad = (nearestOnNetwork(p.pos, 'snowmobile')?.distance ?? 999) < 130;
+    if (!vehicle && !(preferRoads && onRoad && dist(p.pos, target) > 320)) {
+      this.sim.setMoveTarget(target);
+      return true;
+    }
+    const mode: TravelMode = p.mode === 'snowcat' ? 'snowcat' : 'snowmobile';
+    const avoid = p.mode === 'snowmobile' ? new Set(edgesUnderDebris(s)) : undefined;
+    const goal = nearestOnNetwork(target, mode, avoid);
+    if (!goal) return this.deny('No route there');
+    if (dist(p.pos, goal.point) < 260) {
+      this.sim.setMoveTarget(goal.point);
+      return true;
+    }
+    const ends = [goal.edge.a, goal.edge.b].map((node) => planDrive(p.pos, node, mode, avoid));
+    let best: Vec[] | null = null;
+    let bestLength = Infinity;
+    for (const path of ends) {
+      const hit = closestPointOnPolyline(goal.point, path);
+      // Either the path already passes the goal, or it reaches the edge's end and runs along it.
+      const total = hit.distance < 30 ? hit.along : this.pathLength(path) + dist(path[path.length - 1], goal.point);
+      if (total < bestLength) {
+        bestLength = total;
+        best = hit.distance < 30 ? this.truncate(path, hit.along) : [...path, goal.point];
+      }
+    }
+    if (!best || best.length === 0) return this.deny('No route there');
+    this.route = best.slice(1);
+    this.sim.setMoveTarget(best[0]);
+    return true;
+  }
+
+  private pathLength(path: readonly Vec[]): number {
+    let total = 0;
+    for (let i = 1; i < path.length; i++) total += dist(path[i - 1], path[i]);
+    return total;
+  }
+
+  private truncate(path: readonly Vec[], along: number): Vec[] {
+    const out: Vec[] = [path[0]];
+    let travelled = 0;
+    for (let i = 1; i < path.length; i++) {
+      const step = dist(path[i - 1], path[i]);
+      if (travelled + step >= along) {
+        const t = step > 0 ? (along - travelled) / step : 0;
+        out.push({ x: path[i - 1].x + (path[i].x - path[i - 1].x) * t, y: path[i - 1].y + (path[i].y - path[i - 1].y) * t });
+        return out;
+      }
+      travelled += step;
+      out.push(path[i]);
+    }
+    return out;
+  }
+
+  rideToWaypoint(): void {
+    if (this.modal) return;
+    const wp = this.sim.state.waypoint;
+    if (!wp) {
+      this.deny('Set a waypoint first: right-click the map, or use a zone or landmark panel');
+      return;
+    }
+    if (this.travelTo(wp.pos, true)) {
+      const mode = this.sim.state.player.mode;
+      this.toast(mode === 'snowmobile' || mode === 'snowcat' ? `Following the route toward ${wp.label}` : `Heading for ${wp.label}`, 'info');
+      this.sound.play('click');
+    }
+  }
+
+  stopTravel(): void {
+    this.route = [];
+    this.sim.setMoveTarget(null);
+  }
+
+  // --- commands --------------------------------------------------------------
+
+  interact(): void {
+    if (this.modal) return;
+    this.stopTravel();
+    this.attempt(this.sim.interact(), null);
+  }
+
+  private cannon(zone: ZoneId): void {
+    const reason = this.sim.state.paused ? 'Paused' : this.sim.checkCannon(zone);
+    if (reason) {
+      // Goes through the simulation so a blocked attempt is on the record.
+      this.attempt(this.sim.fireCannon(zone));
+      return;
+    }
+    this.dialog = {
+      title: 'Ridge Cannon',
+      body: `Send the Ridge Cannon crew the preset for ${ZONES[zone].name}? The zone is closed and nobody is inside. Whatever the result, it will need a recheck before anyone calls it done.`,
+      confirm: `Fire on ${ZONES[zone].name}`,
+      run: () => this.attempt(this.sim.fireCannon(zone), null),
+    };
+  }
+
+  useAbility(id: AbilityId): void {
+    if (this.modal) return;
+    const s = this.sim.state;
+    switch (id) {
+      case 'moxie-search': {
+        if (this.targeting === 'moxie') {
+          this.targeting = null;
+          return;
+        }
+        const reason = s.paused ? 'Paused' : this.sim.checkMoxieSearch(null);
+        if (reason) {
+          this.deny(reason);
+          return;
+        }
+        this.targeting = 'moxie';
+        this.toast('Click where Moxie should search. She works a pattern around that point', 'info');
+        this.sound.play('click');
+        return;
+      }
+      case 'moxie-recall':
+        this.targeting = null;
+        this.attempt(this.sim.recallMoxie(), null);
+        return;
+      case 'probe':
+        this.attempt(this.sim.ping(), null);
+        return;
+      case 'patrol-charge': {
+        const reason = s.paused ? 'Paused' : this.sim.checkCharge();
+        const zone = this.sim.controlPointZoneNear(s.player.pos);
+        if (reason || !zone) {
+          this.attempt(this.sim.useCharge());
+          return;
+        }
+        this.dialog = {
+          title: 'Patrol Charge',
+          body: `Use a Patrol Charge on ${ZONES[zone].name} from ${controlPointOf(zone).name}? ${s.charges} left. The zone is closed and nobody is inside. Whatever the result, it will need a recheck.`,
+          confirm: 'Use the charge',
+          run: () => this.attempt(this.sim.useCharge(), null),
+        };
+        return;
+      }
+      case 'ridge-cannon': {
+        const selected = this.selection.zone;
+        if (selected && ZONES[selected].cannonPreset && this.view === 'ops') {
+          this.cannon(selected);
+          return;
+        }
+        const status = this.sim.abilities().find((a) => a.id === 'ridge-cannon');
+        if (status && !status.ok) {
+          this.deny(status.reason);
+          return;
+        }
+        this.view = 'ops';
+        this.targeting = 'cannon';
+        this.toast('Ridge Cannon: pick a preset zone on the map', 'info');
+        this.sound.play('click');
+        return;
+      }
+      case 'drone': {
+        const target: ZoneId | null = s.phase === 'incident' ? 'hourglass' : (this.selection.zone ?? s.mark);
+        if (!target && !s.paused) this.view = 'ops';
+        this.attempt(this.sim.launchDrone(target));
+        return;
+      }
+      case 'snowcat':
+        this.attempt(this.sim.callSnowcat(), null);
+        return;
+      case 'helicopter':
+        this.attempt(this.sim.callHelicopter(), null);
+        return;
+    }
+  }
+
+  zoneAction(action: string, zone: ZoneId): void {
+    if (this.dialog) return;
+    const sim = this.sim;
+    switch (action) {
+      case 'mark':
+        this.attempt(sim.markZone(sim.state.mark === zone ? null : zone));
+        break;
+      case 'waypoint':
+        this.setWaypointAt(ZONES[zone].anchor, { landmark: zone as LandmarkId, zone });
+        break;
+      case 'field':
+        this.attempt(sim.recon('field', zone));
+        break;
+      case 'drone':
+        this.attempt(sim.launchDrone(zone));
+        break;
+      case 'close':
+        this.attempt(sim.closeZone(zone));
+        break;
+      case 'reopen':
+        this.attempt(sim.reopenZone(zone));
+        break;
+      case 'cannon':
+        this.cannon(zone);
+        break;
+      case 'tomas':
+        this.attempt(sim.sendTomas(zone as ManagedZoneId));
+        break;
+      default:
+        break;
+    }
+  }
+
+  landmarkWaypoint(id: LandmarkId): void {
+    this.setWaypointAt(LANDMARKS[id].pos, { landmark: id, zone: null });
+  }
+
+  clearWaypoint(): void {
+    this.attempt(this.sim.clearWaypoint());
+  }
+
+  decideSnowcat(staged: boolean): void {
+    this.attempt(this.sim.decideSnowcat(staged));
+  }
+
+  headOut(): void {
+    if (this.attempt(this.sim.headOut())) {
+      this.view = 'field';
+      this.selection = { zone: null, landmark: null };
+    }
+  }
+
+  reportTerrainSet(): void {
+    const reason = this.sim.state.paused ? 'Paused' : this.sim.checkReport();
+    if (reason) {
+      this.deny(reason);
+      return;
+    }
+    const unchecked = (Object.keys(ZONES) as ZoneId[]).filter((id) => this.sim.state.zones[id].status === 'needs-recheck').map((id) => ZONES[id].name);
+    this.dialog = {
+      title: 'Report terrain set',
+      body: `This ends the opening window now: the storm pulse arrives and no more control work is possible.${unchecked.length ? ` Still needing a recheck: ${unchecked.join(', ')}.` : ''}`,
+      confirm: 'Report terrain set',
+      run: () => this.attempt(this.sim.reportTerrainSet()),
+    };
+  }
+
+  confirmDialog(): void {
+    const dialog = this.dialog;
+    if (!dialog) return;
+    this.dialog = null;
+    dialog.run();
+  }
+
+  cancelDialog(): void {
+    this.dialog = null;
+    this.sound.play('click');
+  }
+
+  // --- keyboard --------------------------------------------------------------
+
+  private bindKeys(): void {
+    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+    this.sound.unlock();
+
+    if (MOVE_KEYS[e.code]) {
+      e.preventDefault();
+      this.keys.add(e.code);
+      return;
+    }
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) this.togglePause();
+      return;
+    }
+    if (e.code === 'Escape') {
+      if (this.dialog) this.cancelDialog();
+      else if (this.overlay === 'help' || this.overlay === 'settings') this.closeOverlay();
+      else if (this.targeting) this.targeting = null;
+      else if (this.selection.zone || this.selection.landmark) this.selection = { zone: null, landmark: null };
+      return;
+    }
+    if (e.code === 'Enter' && this.dialog && !(target && target.tagName === 'BUTTON')) {
+      e.preventDefault();
+      this.confirmDialog();
+      return;
+    }
+    if (e.repeat && e.code !== 'KeyE') return;
+    if (e.code === 'KeyE') {
+      this.keys.add(e.code);
+      if (!e.repeat) this.interact();
+      return;
+    }
+    if (e.code === 'KeyM') {
+      this.toggleView();
+      return;
+    }
+    if (e.code === 'KeyG') {
+      this.rideToWaypoint();
+      return;
+    }
+    if (e.code === 'KeyH' || (e.code === 'Slash' && e.shiftKey)) {
+      if (this.overlay === null) this.overlay = 'help';
+      else if (this.overlay === 'help') this.overlay = null;
+      return;
+    }
+    const digit = /^(Digit|Numpad)([1-8])$/.exec(e.code);
+    if (digit) this.useAbility(ABILITY_ORDER[Number(digit[2]) - 1]);
+  }
+}
