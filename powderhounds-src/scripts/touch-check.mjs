@@ -1128,6 +1128,11 @@ async function search(p, check, plan) {
 
   const struck = await p.homeIn();
   s = await p.state();
+  // The walking ping can be the one that strikes, with the patroller already past the spot. Go back and stand on the flag.
+  if (s.search.strike && dist(s.player.pos, s.search.strike) > 10) {
+    await p.walkTo(s.search.strike, 8, 30);
+    s = await p.state();
+  }
   check.ok(struck, 'Echo Probe confirms the find', `${s.search.pings} pings`);
   await page.waitForSelector('.probe--strike', { timeout: 3000 }).catch(() => {});
   const readout = await p.text('.probe');
