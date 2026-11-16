@@ -80,6 +80,8 @@ The built game is committed in `powderhounds/`, so the static site serves it wit
 | `E` | Interact: mount, inspect, investigate, dig (hold), stabilise, load, hand off |
 | `1`-`8` | Moxie search, recall, echo probe, patrol charge, ridge cannon, drone, snowcat, helicopter |
 | `M` | Operations map / field view |
+| Scroll, drag | Operations map: zoom and pan |
+| `F` | Operations map: fit the whole resort (the Fit Resort button) |
 | `Space` | Pause |
 | `H` | Controls |
 | `Esc` | Cancel targeting or close a panel |
@@ -99,9 +101,10 @@ npm run powderhounds:dev       # dev server, prints the URL (…/powderhounds/)
 npm run powderhounds:test      # simulation specs (Vitest, no browser)
 npm run powderhounds:build     # type-check and rebuild powderhounds/
 npm run powderhounds:e2e       # plays four full shifts in Chrome against the build (CHROME=/path/to/chrome)
+npm run powderhounds:map-check # operations map framing, labels, clicks and field alignment, with screenshots
 ```
 
-Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies; `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. `?speed=` (0.25 to 8) scales the simulation clock for testing.
+Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies; `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. The mountain is painted at load by `src/game/art/` from the same world coordinates the rules use (`src/sim/resort.ts`); trails, zone outlines, status chips, markers and names are drawn live on top, so the painting never carries gameplay state. `?speed=` (0.25 to 8) scales the simulation clock for testing.
 
 ## Static deployment
 
