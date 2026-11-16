@@ -88,6 +88,22 @@ The built game is committed in `powderhounds/`, so the static site serves it wit
 
 Every action also has an on-screen button, and a locked button says why it is locked.
 
+On a touchscreen the same actions are on screen, and the game needs no keyboard, hover or right-click:
+
+| Touch | Action |
+| --- | --- |
+| Thumbstick, lower left | Move. Lifting the thumb stops at once |
+| Action button, lower right | Named for what it does here: Mount, Excavate (hold), Stabilise, Load Patient, Hand Off |
+| Buttons above the action button | The tools the moment calls for: Moxie's Search and Recall and the Echo Probe during a search, then the Snowcat and Helicopter calls |
+| Tools | Every ability, each with its name and what it is waiting for |
+| Search, then tap the snow | Send Moxie. A bar with a Cancel button shows while a target is being placed |
+| Tap | Field view: move there. Operations map: select a zone or landmark |
+| One-finger drag, two-finger pinch | Operations map: pan and zoom. Neither ends as a selection |
+| Set Waypoint, Follow Route | On the selected zone or landmark's sheet. Follow Route is also beside the objective |
+| Map / Field, Pause, Radio | Top right |
+
+The controls follow whichever input was used last, so a touchscreen laptop can switch between the two at any time. A phone held upright gets a bottom sheet for the briefing and zone details that folds to one row; on its side the sheet takes the right-hand side. Setting a waypoint on open snow, away from any zone or landmark, is still a right-click or Shift-click.
+
 Two seeds are built in. Add `?seed=` to the URL or pick one on the storm board:
 
 - `STORMLINE-0412` (default): the weather closes in and the helicopter is grounded. Where the snowcat spent the morning decides the ground evacuation.
@@ -98,11 +114,14 @@ Working on the game:
 ```sh
 npm run powderhounds:install   # once
 npm run powderhounds:dev       # dev server, prints the URL (…/powderhounds/)
-npm run powderhounds:test      # simulation specs (Vitest, no browser)
+npm run powderhounds:test      # simulation and input specs (Vitest, no browser)
 npm run powderhounds:build     # type-check and rebuild powderhounds/
 npm run powderhounds:e2e       # plays four full shifts in Chrome against the build (CHROME=/path/to/chrome)
 npm run powderhounds:map-check # operations map framing, labels, clicks and field alignment, with screenshots
+npm run powderhounds:touch-check # plays both seeds on phone-sized screens with touch events only, with screenshots
 ```
+
+`touch-check` drives Chrome's touch emulation: real touch and pointer events, multi-touch included, but not a phone. It cannot show how the controls feel under a thumb, or what Safari on iOS does with its toolbars and edge swipes.
 
 Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies; `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. The mountain is painted at load by `src/game/art/` from the same world coordinates the rules use (`src/sim/resort.ts`); trails, zone outlines, status chips, markers and names are drawn live on top, so the painting never carries gameplay state. `?speed=` (0.25 to 8) scales the simulation clock for testing.
 
