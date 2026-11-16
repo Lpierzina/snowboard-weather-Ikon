@@ -224,10 +224,11 @@ export class Hud {
 
     const hint = !app.settings.hintSeen && !app.modal && !briefing ? panels.hintCard() : '';
     morph(this.slots.bottom, `${hint}${panels.prompt(app)}${panels.abilityBar(app)}`);
-    morph(this.slots.radio, narrow ? '' : panels.radio(app, this.radioOpen));
+    const mapTools = app.modal ? '' : panels.mapTools(app);
+    morph(this.slots.radio, narrow ? '' : mapTools + panels.radio(app, this.radioOpen));
     morph(this.slots.toasts, panels.toasts(app));
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
-    morph(this.slots.maptools, app.modal ? '' : panels.mapTools(app));
+    morph(this.slots.maptools, narrow ? mapTools : '');
 
     let overlay = '';
     let key = '';
@@ -277,14 +278,14 @@ export class Hud {
       insets.left = 0;
       insets.right = 0;
       insets.top = Math.max(top.bottom, left.bottom) + 4;
-      insets.bottom = 74;
+      // Sit the map at the top of the free space; a bottom sheet covers the rest.
+      insets.bottom = Math.max(74, height - insets.top - (width - 28) * (WORLD.height / WORLD.width) - 28);
     } else {
       insets.left = left.right;
       insets.right = Math.min(392, Math.max(0, width - left.right - 320));
       insets.top = top.bottom;
       insets.bottom = 96;
     }
-    insets.bottom = Math.min(insets.bottom, height * 0.4);
   }
 
   private drawMinimap(): void {

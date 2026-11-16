@@ -604,7 +604,7 @@ export function edgeMarkers(app: App, width: number, height: number): string {
 
   // The clear part of the screen, inside the HUD panels.
   const narrow = width < 720;
-  const box = narrow ? { l: 34, r: width - 34, t: 210, b: height - 270 } : { l: 276, r: width - 336, t: 104, b: height - 196 };
+  const box = narrow ? { l: 34, r: width - 34, t: 210, b: height - 270 } : { l: 356, r: width - 336, t: 104, b: height - 196 };
   const out: string[] = [];
   const centre = app.project(s.player.pos);
   for (const t of targets) {

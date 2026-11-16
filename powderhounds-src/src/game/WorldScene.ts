@@ -487,7 +487,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private fieldZoom(): number {
-    return clamp(Math.min(this.scale.width, this.scale.height * 1.3) / 780, 0.5, 1.3);
+    return clamp(Math.min(this.scale.width, this.scale.height * 1.3) / 780, 0.62, 1.3);
   }
 
   private updateCamera(dt: number, s: MissionState): void {
@@ -510,8 +510,12 @@ export class WorldScene extends Phaser.Scene {
     const halfW = cam.width / 2 / fz;
     const halfH = cam.height / 2 / fz;
     const p = s.player.pos;
+    // The HUD covers the top and bottom of the screen, so the camera may run that far past the
+    // edge of the world. Otherwise the patroller ends up underneath the ability bar at the base.
+    const narrow = cam.width < 720;
+    const over = { top: (narrow ? 190 : 90) / fz, bottom: (narrow ? 210 : 150) / fz };
     const fx = WORLD.width > halfW * 2 ? clamp(p.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
-    const fy = WORLD.height > halfH * 2 ? clamp(p.y, halfH, WORLD.height - halfH) : WORLD.height / 2;
+    const fy = WORLD.height > halfH * 2 ? clamp(p.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
     const shift = this.opsShift(this.opsZoom);
     const ox = this.opsCenter.x - shift.x;
     const oy = this.opsCenter.y - shift.y;
@@ -1092,6 +1096,12 @@ export class WorldScene extends Phaser.Scene {
       label.text.setPosition(label.pos.x, label.pos.y + label.offsetPx * px).setScale(px);
       label.text.setAlpha(e > 0.5 ? 1 : 0.9);
     }
+    // Zone names stay whole when the map runs to the edge of a narrow screen.
+    const view = cam.worldView;
+    for (const label of this.zoneLabels.values()) {
+      const half = (label.text.width / 2 + 6) * px;
+      if (view.width > half * 2) label.text.x = clamp(label.pos.x, view.x + half, view.right - half);
+    }
     for (const id of Object.keys(ZONES) as ZoneId[]) {
       const label = this.zoneLabels.get(id) as Label;
       const z = s.zones[id];
@@ -1102,6 +1112,20 @@ export class WorldScene extends Phaser.Scene {
       if (label.text.text !== text) label.text.setText(text);
       const style = this.zoneStyle(s, id);
       label.text.setColor(style === 'open' ? '#c9fff5' : style === 'closed' ? '#ffd0d2' : style === 'needs-recheck' ? '#ffe2a8' : style === 'rechecked' ? '#cfe6ff' : '#ffc4c9');
+    }
+
+    // On a small map the long boundary label slides down its gully rather than sit on its neighbour's name.
+    for (const [id, label] of this.zoneLabels) {
+      if (ZONES[id].kind !== 'boundary' || !label.text.visible) continue;
+      const mine = label.text.getBounds();
+      const lowest = ZONES[id].anchor.y + 150;
+      for (const [otherId, other] of this.zoneLabels) {
+        if (otherId === id || !other.text.visible) continue;
+        const theirs = other.text.getBounds();
+        if (mine.right > theirs.x && mine.x < theirs.right && mine.bottom > theirs.y && mine.y < theirs.bottom) {
+          label.text.y = Math.min(lowest, label.text.y + (theirs.bottom - mine.y) + 4 * px);
+        }
+      }
     }
 
     // Actor names sit above the figure, so they stay clear of the place names printed below buildings.

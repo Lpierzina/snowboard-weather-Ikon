@@ -209,6 +209,7 @@ ul {
 .clock b {
   font: 700 20px/1 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .clock--warn b,
 .clock--warn .ico {
@@ -1253,6 +1254,13 @@ button:focus-visible {
   bottom: 10px;
   width: min(330px, calc(50vw - 250px));
   min-width: 232px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.hud-radio > .radio {
+  width: 100%;
 }
 .radio {
   padding: 6px 10px 8px;
@@ -1938,7 +1946,7 @@ button:focus-visible {
   display: none;
 }
 .hud--narrow .clock b {
-  font-size: 17px;
+  font-size: 16px;
 }
 .hud--narrow .tbtn {
   min-width: 32px;
@@ -2084,7 +2092,7 @@ button:focus-visible {
 }
 .hud--narrow .hud-maptools {
   left: 6px;
-  bottom: 70px;
+  bottom: 178px;
   width: auto;
 }
 .hud--narrow .maptools {
@@ -2129,12 +2137,16 @@ button:focus-visible {
   place-items: start center;
 }
 
+@media (max-height: 720px) {
+  .hud--wide .legend {
+    display: none;
+  }
+}
 @media (max-height: 560px) {
   .hud--wide .member {
     min-height: 44px;
   }
-  .hud--wide .hud-radio,
-  .hud--wide .legend {
+  .hud--wide .hud-radio {
     display: none;
   }
 }
