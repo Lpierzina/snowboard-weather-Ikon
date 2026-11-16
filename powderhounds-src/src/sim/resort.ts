@@ -1,0 +1,654 @@
+// Stormline Ridge: the single source of truth for the resort.
+//
+// The operations map and the field view both draw from this module. Every
+// landmark, zone, trail, lift tower, building and debris path lives here once,
+// in world coordinates (1 unit = 1 metre, +y is downhill). Nothing in this file
+// knows about Phaser, the DOM or the browser.
+
+import type { Vec } from './geometry';
+import { closestPointOnPolyline, lerp, pointInPolygon, polylineLength } from './geometry';
+
+export const WORLD = { width: 3200, height: 4800 } as const;
+
+/** Walkable bounds: the ridge crest caps the top, the valley road caps the bottom. */
+export const PLAY_BOUNDS = { minX: 70, maxX: WORLD.width - 70, minY: 440, maxY: WORLD.height - 130 } as const;
+
+export type ZoneId = 'north-bowl' | 'kestrel-chutes' | 'spruce-glades' | 'hourglass';
+export type ManagedZoneId = Exclude<ZoneId, 'hourglass'>;
+export const MANAGED_ZONE_IDS: readonly ManagedZoneId[] = ['north-bowl', 'kestrel-chutes', 'spruce-glades'];
+
+export type LandmarkId =
+  | 'base-lodge'
+  | 'patrol-hut'
+  | 'aid-station'
+  | 'tower-one'
+  | 'tower-two'
+  | 'tower-three'
+  | 'tower-four'
+  | 'tower-five'
+  | 'spruce-line'
+  | 'timberline-cache'
+  | 'north-bowl'
+  | 'kestrel-chutes'
+  | 'spruce-glades'
+  | 'hourglass'
+  | 'summit-station'
+  | 'ridge-cannon'
+  | 'bowl-shoulder'
+  | 'kestrel-notch'
+  | 'glades-gate'
+  | 'bowl-gate'
+  | 'bowl-bench'
+  | 'bench-lz'
+  | 'rope-gate'
+  | 'hourglass-toe';
+
+export type LandmarkKind = 'building' | 'tower' | 'treeline' | 'zone' | 'control-point' | 'gate' | 'pickup' | 'lz' | 'station';
+
+export interface Landmark {
+  id: LandmarkId;
+  name: string;
+  kind: LandmarkKind;
+  pos: Vec;
+  /** The five places a player should be able to navigate by without a waypoint. */
+  memorable: boolean;
+  blurb: string;
+}
+
+const lm = (id: LandmarkId, name: string, kind: LandmarkKind, x: number, y: number, blurb: string, memorable = false): Landmark => ({
+  id,
+  name,
+  kind,
+  pos: { x, y },
+  memorable,
+  blurb,
+});
+
+export const LIFT = {
+  id: 'stormline-chair',
+  name: 'Stormline Chair',
+  base: { x: 1640, y: 4150 },
+  top: { x: 1780, y: 820 },
+} as const;
+
+const towerPos = (n: number): Vec => lerp(LIFT.base, LIFT.top, n / 6);
+const T1 = towerPos(1);
+const T2 = towerPos(2);
+const T3 = towerPos(3);
+const T4 = towerPos(4);
+const T5 = towerPos(5);
+
+export const LANDMARKS: Record<LandmarkId, Landmark> = {
+  'base-lodge': lm('base-lodge', 'Base Lodge', 'building', 1450, 4500, 'Timber lodge at the foot of the Stormline Chair. Warm windows, visible from half the mountain.', true),
+  'patrol-hut': lm('patrol-hut', 'Patrol Hut', 'building', 960, 4330, 'Where the shift starts. The storm board and the operations map live here.'),
+  'aid-station': lm('aid-station', 'Base Aid Station', 'building', 1930, 4460, 'Where every patient on this mountain ends up. Teal plus on the gable.'),
+  'tower-one': lm('tower-one', 'Tower One', 'tower', T1.x, T1.y, 'First tower above the base terminal.'),
+  'tower-two': lm('tower-two', 'Tower Two', 'tower', T2.x, T2.y, 'Second tower, deep in the trees.'),
+  'tower-three': lm('tower-three', 'Tower Three', 'tower', T3.x, T3.y, 'The amber-banded tower where Cache Road ducks under the chair. Halfway up.', true),
+  'tower-four': lm('tower-four', 'Tower Four', 'tower', T4.x, T4.y, 'First tower above treeline.'),
+  'tower-five': lm('tower-five', 'Tower Five', 'tower', T5.x, T5.y, 'Last tower before the summit station.'),
+  'spruce-line': lm('spruce-line', 'Spruce Line', 'treeline', 1320, 2262, 'A ruler-straight double row of old dark spruce. Everything above it is alpine.', true),
+  'timberline-cache': lm('timberline-cache', 'Timberline Cache', 'building', 2360, 1940, 'Stone gear cache just above Spruce Line. The snowcat can wait here.', true),
+  'north-bowl': lm('north-bowl', 'North Bowl', 'zone', 1180, 1080, 'The big wind-loaded bowl west of the chair.', true),
+  'kestrel-chutes': lm('kestrel-chutes', 'Kestrel Chutes', 'zone', 2520, 960, 'Steep ribbed chutes east of the summit.'),
+  'spruce-glades': lm('spruce-glades', 'Spruce Glades', 'zone', 2590, 2800, 'Low-angle tree skiing below Timberline Cache.'),
+  hourglass: lm('hourglass', 'Hourglass Gully', 'zone', 400, 1010, 'Out of bounds beyond the west rope line. Permanently closed, never controlled.'),
+  'summit-station': lm('summit-station', 'Summit Station', 'station', 1790, 800, 'Top of the Stormline Chair.'),
+  'ridge-cannon': lm('ridge-cannon', 'Ridge Cannon', 'building', 1960, 716, 'The cannon shed. It only reaches its two preset ridge zones.'),
+  'bowl-shoulder': lm('bowl-shoulder', 'Bowl Shoulder', 'control-point', 1200, 540, 'Marked control point on Ridge Road above North Bowl.'),
+  'kestrel-notch': lm('kestrel-notch', 'Kestrel Notch', 'control-point', 2400, 470, 'Marked control point on Ridge Road above Kestrel Chutes.'),
+  'glades-gate': lm('glades-gate', 'Glades Gate', 'control-point', 2470, 2220, 'Marked control point at the top of Spruce Glades.'),
+  'bowl-gate': lm('bowl-gate', 'Bowl Gate', 'gate', 1290, 1700, 'Where North Bowl empties onto the High Traverse.'),
+  'bowl-bench': lm('bowl-bench', 'Bowl Bench', 'pickup', 990, 1790, 'End of the High Traverse. The snowcat picks up here.'),
+  'bench-lz': lm('bench-lz', 'Bench Landing Zone', 'lz', 960, 1935, 'Designated helicopter pickup site below Bowl Bench.'),
+  'rope-gate': lm('rope-gate', 'Rope Gate', 'gate', 660, 1335, 'The notch in the rock where the west boundary rope crosses into Hourglass.'),
+  'hourglass-toe': lm('hourglass-toe', 'Hourglass Toe', 'gate', 640, 2250, 'Bottom of Hourglass Gully, reached by Toe Trail.'),
+};
+
+export const MEMORABLE_LANDMARKS: readonly LandmarkId[] = ['base-lodge', 'tower-three', 'spruce-line', 'timberline-cache', 'north-bowl'];
+
+export const LIFT_TOWERS: readonly { id: LandmarkId; number: number; pos: Vec }[] = [
+  { id: 'tower-one', number: 1, pos: T1 },
+  { id: 'tower-two', number: 2, pos: T2 },
+  { id: 'tower-three', number: 3, pos: T3 },
+  { id: 'tower-four', number: 4, pos: T4 },
+  { id: 'tower-five', number: 5, pos: T5 },
+];
+
+/** The treeline landmark. Two runs with a gap where Homeward passes through. */
+export const SPRUCE_LINE: readonly (readonly Vec[])[] = [
+  [
+    { x: 800, y: 2190 },
+    { x: 1100, y: 2245 },
+    { x: 1500, y: 2275 },
+    { x: 1900, y: 2262 },
+    { x: 2100, y: 2238 },
+  ],
+  [
+    { x: 2245, y: 2205 },
+    { x: 2480, y: 2262 },
+    { x: 2800, y: 2250 },
+    { x: 3100, y: 2215 },
+  ],
+];
+
+/** Treeline height at a given x: trees grow below (greater y than) this line. */
+export function treelineY(x: number): number {
+  const pts = [...SPRUCE_LINE[0], ...SPRUCE_LINE[1]];
+  if (x <= pts[0].x) return pts[0].y - (pts[0].x - x) * 0.1;
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (x <= pts[i + 1].x) {
+      const t = (x - pts[i].x) / (pts[i + 1].x - pts[i].x);
+      return pts[i].y + (pts[i + 1].y - pts[i].y) * t;
+    }
+  }
+  return pts[pts.length - 1].y;
+}
+
+export type SlopeCategory = 'low-angle' | 'moderate' | 'steep';
+
+export interface Zone {
+  id: ZoneId;
+  name: string;
+  /** Managed zones can be closed and mitigated. The boundary zone is permanently closed. */
+  kind: 'managed' | 'boundary';
+  polygon: readonly Vec[];
+  /** Label position, and where a zone mark is planted. */
+  anchor: Vec;
+  slope: SlopeCategory;
+  aspect: string;
+  /** How exposed the zone is to ridge wind, 0..1. Limits the drone. */
+  exposure: number;
+  /** Marked interaction point for rechecks and Patrol Charges. Always outside the polygon. */
+  controlPoint: LandmarkId | null;
+  /** Whether the Ridge Cannon has a preset for this zone. */
+  cannonPreset: boolean;
+  /** Centre line a release follows, crown first. */
+  flowPath: readonly Vec[];
+  /** Where a release leaves dense debris. */
+  debrisPolygon: readonly Vec[];
+}
+
+export const ZONES: Record<ZoneId, Zone> = {
+  'north-bowl': {
+    id: 'north-bowl',
+    name: 'North Bowl',
+    kind: 'managed',
+    polygon: [
+      { x: 760, y: 820 },
+      { x: 1000, y: 640 },
+      { x: 1380, y: 620 },
+      { x: 1620, y: 800 },
+      { x: 1640, y: 1150 },
+      { x: 1500, y: 1480 },
+      { x: 1200, y: 1620 },
+      { x: 900, y: 1600 },
+      { x: 700, y: 1440 },
+      { x: 690, y: 1200 },
+    ],
+    anchor: LANDMARKS['north-bowl'].pos,
+    slope: 'steep',
+    aspect: 'North-east',
+    exposure: 1,
+    controlPoint: 'bowl-shoulder',
+    cannonPreset: true,
+    flowPath: [
+      { x: 1200, y: 700 },
+      { x: 1225, y: 1000 },
+      { x: 1185, y: 1300 },
+      { x: 1160, y: 1520 },
+    ],
+    debrisPolygon: [
+      { x: 985, y: 1265 },
+      { x: 1180, y: 1215 },
+      { x: 1375, y: 1250 },
+      { x: 1445, y: 1440 },
+      { x: 1210, y: 1585 },
+      { x: 940, y: 1535 },
+    ],
+  },
+  'kestrel-chutes': {
+    id: 'kestrel-chutes',
+    name: 'Kestrel Chutes',
+    kind: 'managed',
+    polygon: [
+      { x: 2150, y: 560 },
+      { x: 2700, y: 520 },
+      { x: 2960, y: 800 },
+      { x: 2900, y: 1300 },
+      { x: 2620, y: 1480 },
+      { x: 2250, y: 1350 },
+      { x: 2100, y: 950 },
+    ],
+    anchor: LANDMARKS['kestrel-chutes'].pos,
+    slope: 'steep',
+    aspect: 'South-east',
+    exposure: 1,
+    controlPoint: 'kestrel-notch',
+    cannonPreset: true,
+    flowPath: [
+      { x: 2500, y: 640 },
+      { x: 2565, y: 950 },
+      { x: 2545, y: 1250 },
+      { x: 2510, y: 1400 },
+    ],
+    debrisPolygon: [
+      { x: 2380, y: 1180 },
+      { x: 2540, y: 1130 },
+      { x: 2705, y: 1165 },
+      { x: 2760, y: 1370 },
+      { x: 2600, y: 1455 },
+      { x: 2335, y: 1335 },
+    ],
+  },
+  'spruce-glades': {
+    id: 'spruce-glades',
+    name: 'Spruce Glades',
+    kind: 'managed',
+    polygon: [
+      { x: 2300, y: 2300 },
+      { x: 2850, y: 2280 },
+      { x: 2980, y: 3050 },
+      { x: 2650, y: 3440 },
+      { x: 2250, y: 3200 },
+      { x: 2180, y: 2700 },
+    ],
+    anchor: LANDMARKS['spruce-glades'].pos,
+    slope: 'low-angle',
+    aspect: 'East',
+    exposure: 0.5,
+    controlPoint: 'glades-gate',
+    cannonPreset: false,
+    flowPath: [
+      { x: 2520, y: 2420 },
+      { x: 2620, y: 2800 },
+      { x: 2570, y: 3200 },
+    ],
+    debrisPolygon: [
+      { x: 2450, y: 2950 },
+      { x: 2610, y: 2890 },
+      { x: 2760, y: 2930 },
+      { x: 2800, y: 3240 },
+      { x: 2625, y: 3390 },
+      { x: 2425, y: 3215 },
+    ],
+  },
+  hourglass: {
+    id: 'hourglass',
+    name: 'Hourglass Gully',
+    kind: 'boundary',
+    polygon: [
+      { x: 200, y: 720 },
+      { x: 520, y: 660 },
+      { x: 640, y: 900 },
+      { x: 600, y: 1225 },
+      { x: 625, y: 1440 },
+      { x: 665, y: 1850 },
+      { x: 610, y: 2200 },
+      { x: 330, y: 2262 },
+      { x: 190, y: 1900 },
+      { x: 255, y: 1500 },
+      { x: 235, y: 1220 },
+      { x: 140, y: 960 },
+    ],
+    anchor: LANDMARKS.hourglass.pos,
+    slope: 'steep',
+    aspect: 'North',
+    exposure: 0.8,
+    controlPoint: null,
+    cannonPreset: false,
+    flowPath: [
+      { x: 380, y: 760 },
+      { x: 420, y: 1100 },
+      { x: 410, y: 1500 },
+      { x: 440, y: 1900 },
+      { x: 460, y: 2150 },
+    ],
+    debrisPolygon: [
+      { x: 300, y: 1180 },
+      { x: 430, y: 1150 },
+      { x: 540, y: 1200 },
+      { x: 575, y: 1480 },
+      { x: 640, y: 1850 },
+      { x: 588, y: 2160 },
+      { x: 345, y: 2218 },
+      { x: 215, y: 1890 },
+      { x: 272, y: 1500 },
+    ],
+  },
+};
+
+/** Impassable rock. The Hourglass Wall is why there are only two ways into the gully. */
+export const ROCKS: readonly { id: string; name: string; polygon: readonly Vec[] }[] = [
+  {
+    id: 'hourglass-wall-upper',
+    name: 'Hourglass Wall',
+    polygon: [
+      { x: 640, y: 880 },
+      { x: 720, y: 900 },
+      { x: 735, y: 1180 },
+      { x: 690, y: 1262 },
+      { x: 612, y: 1250 },
+      { x: 655, y: 1040 },
+    ],
+  },
+  {
+    id: 'hourglass-wall-lower',
+    name: 'Hourglass Wall',
+    polygon: [
+      { x: 640, y: 1405 },
+      { x: 780, y: 1430 },
+      { x: 800, y: 1700 },
+      { x: 770, y: 2100 },
+      { x: 660, y: 2135 },
+      { x: 690, y: 1800 },
+    ],
+  },
+];
+
+export interface Building {
+  id: LandmarkId;
+  /** Collision footprint, centred on the landmark position. */
+  width: number;
+  height: number;
+}
+
+export const BUILDINGS: readonly Building[] = [
+  { id: 'base-lodge', width: 430, height: 190 },
+  { id: 'patrol-hut', width: 120, height: 84 },
+  { id: 'aid-station', width: 150, height: 96 },
+  { id: 'timberline-cache', width: 130, height: 86 },
+  { id: 'ridge-cannon', width: 70, height: 46 },
+];
+
+// ---------------------------------------------------------------------------
+// Route network
+// ---------------------------------------------------------------------------
+
+export type NodeId =
+  | 'hut'
+  | 'plaza'
+  | 'aid'
+  | 'lift-base'
+  | 'tower-three'
+  | 'junction'
+  | 'spruce-gap'
+  | 'homeward-low'
+  | 'cache'
+  | 'summit'
+  | 'bowl-shoulder'
+  | 'kestrel-notch'
+  | 'glades-gate'
+  | 'bowl-gate'
+  | 'bowl-bench'
+  | 'lz'
+  | 'rope-gate'
+  | 'hourglass-toe'
+  | 'kestrel-exit'
+  | 'glades-exit';
+
+export const NODES: Record<NodeId, Vec> = {
+  hut: { x: 985, y: 4418 },
+  plaza: { x: 1560, y: 4285 },
+  aid: { x: 1880, y: 4392 },
+  'lift-base': { x: 1640, y: 4170 },
+  'tower-three': { x: 1680, y: 2540 },
+  junction: { x: 2050, y: 2500 },
+  'spruce-gap': { x: 2172, y: 2200 },
+  'homeward-low': { x: 1850, y: 3650 },
+  cache: { x: 2260, y: 1995 },
+  summit: { x: 1800, y: 800 },
+  'bowl-shoulder': LANDMARKS['bowl-shoulder'].pos,
+  'kestrel-notch': LANDMARKS['kestrel-notch'].pos,
+  'glades-gate': LANDMARKS['glades-gate'].pos,
+  'bowl-gate': LANDMARKS['bowl-gate'].pos,
+  'bowl-bench': LANDMARKS['bowl-bench'].pos,
+  lz: LANDMARKS['bench-lz'].pos,
+  'rope-gate': LANDMARKS['rope-gate'].pos,
+  'hourglass-toe': LANDMARKS['hourglass-toe'].pos,
+  'kestrel-exit': { x: 2560, y: 1545 },
+  'glades-exit': { x: 2500, y: 3482 },
+};
+
+/** Human names for route nodes, for radio calls and the debrief. */
+export const NODE_NAMES: Record<NodeId, string> = {
+  hut: 'Patrol Hut',
+  plaza: 'Base Lodge',
+  aid: 'Base Aid Station',
+  'lift-base': 'Stormline Chair base',
+  'tower-three': 'Tower Three',
+  junction: 'Cache Road junction',
+  'spruce-gap': 'Spruce Line',
+  'homeward-low': 'Lower Homeward',
+  cache: 'Timberline Cache',
+  summit: 'Summit Station',
+  'bowl-shoulder': 'Bowl Shoulder',
+  'kestrel-notch': 'Kestrel Notch',
+  'glades-gate': 'Glades Gate',
+  'bowl-gate': 'Bowl Gate',
+  'bowl-bench': 'Bowl Bench',
+  lz: 'Bench Landing Zone',
+  'rope-gate': 'Rope Gate',
+  'hourglass-toe': 'Hourglass Toe',
+  'kestrel-exit': 'Kestrel runout',
+  'glades-exit': 'Glades runout',
+};
+
+/**
+ * groomed   – corduroy. Snowcat, snowmobile, guests.
+ * cat-track – packed road. Snowcat and snowmobile.
+ * traverse  – narrow patrol track. Snowmobile only; the snowcat does not fit.
+ */
+export type EdgeKind = 'groomed' | 'cat-track' | 'traverse';
+
+export interface RouteEdge {
+  id: string;
+  name: string;
+  kind: EdgeKind;
+  a: NodeId;
+  b: NodeId;
+  /** Full polyline from a to b, endpoints included. */
+  points: readonly Vec[];
+  length: number;
+  /** Set when the edge crosses a managed zone, so closures can restrict it. */
+  zoneId?: ManagedZoneId;
+}
+
+const HOMEWARD_MID_VIA: Vec[] = [
+  { x: 2120, y: 2900 },
+  { x: 1950, y: 3300 },
+];
+const HOMEWARD_BASE_VIA: Vec[] = [{ x: 1650, y: 4000 }];
+
+function edge(id: string, name: string, kind: EdgeKind, a: NodeId, b: NodeId, via: Vec[] = [], zoneId?: ManagedZoneId): RouteEdge {
+  const points = [NODES[a], ...via, NODES[b]];
+  return { id, name, kind, a, b, points, length: polylineLength(points), zoneId };
+}
+
+export const EDGES: readonly RouteEdge[] = [
+  edge('cache-road-lower', 'Cache Road', 'cat-track', 'hut', 'tower-three', [
+    { x: 1080, y: 3950 },
+    { x: 1280, y: 3400 },
+    { x: 1500, y: 2900 },
+  ]),
+  edge('cache-road-upper', 'Cache Road', 'cat-track', 'tower-three', 'junction'),
+  edge('homeward-summit', 'Homeward', 'groomed', 'summit', 'cache', [
+    { x: 1960, y: 1150 },
+    { x: 2080, y: 1600 },
+  ]),
+  edge('homeward-cache', 'Homeward', 'groomed', 'cache', 'spruce-gap'),
+  edge('homeward-gap', 'Homeward', 'groomed', 'spruce-gap', 'junction'),
+  edge('homeward-mid', 'Homeward', 'groomed', 'junction', 'homeward-low', HOMEWARD_MID_VIA),
+  edge('homeward-base', 'Homeward', 'groomed', 'homeward-low', 'plaza', HOMEWARD_BASE_VIA),
+  edge('base-flats-hut', 'Base Flats', 'cat-track', 'plaza', 'hut', [{ x: 1290, y: 4352 }]),
+  edge('base-flats-aid', 'Base Flats', 'cat-track', 'plaza', 'aid', [{ x: 1730, y: 4330 }]),
+  edge('base-flats-lift', 'Base Flats', 'groomed', 'plaza', 'lift-base'),
+  edge('high-traverse-east', 'High Traverse', 'cat-track', 'cache', 'bowl-gate', [
+    { x: 1900, y: 1880 },
+    { x: 1560, y: 1800 },
+  ]),
+  edge('high-traverse-west', 'High Traverse', 'cat-track', 'bowl-gate', 'bowl-bench'),
+  edge('ridge-road-west', 'Ridge Road', 'traverse', 'summit', 'bowl-shoulder', [{ x: 1560, y: 620 }]),
+  edge('ridge-road-east', 'Ridge Road', 'traverse', 'summit', 'kestrel-notch', [{ x: 2050, y: 640 }]),
+  edge(
+    'bowl-traverse',
+    'Bowl Traverse',
+    'traverse',
+    'bowl-gate',
+    'rope-gate',
+    [
+      { x: 1150, y: 1500 },
+      { x: 900, y: 1400 },
+      { x: 780, y: 1345 },
+    ],
+    'north-bowl',
+  ),
+  edge('toe-trail', 'Toe Trail', 'traverse', 'bowl-bench', 'hourglass-toe', [
+    { x: 905, y: 2080 },
+    { x: 770, y: 2232 },
+  ]),
+  edge('bench-spur', 'Bench Spur', 'traverse', 'bowl-bench', 'lz'),
+  edge('glades-spur', 'Glades Spur', 'traverse', 'cache', 'glades-gate'),
+  edge('kestrel-runout', 'Kestrel Runout', 'traverse', 'kestrel-exit', 'cache', [{ x: 2420, y: 1780 }]),
+  edge('glades-runout', 'Glades Runout', 'traverse', 'glades-exit', 'homeward-low', [{ x: 2150, y: 3625 }]),
+];
+
+export type TravelMode = 'snowmobile' | 'snowcat';
+
+export function edgeAllows(e: RouteEdge, mode: TravelMode): boolean {
+  return mode === 'snowmobile' ? true : e.kind !== 'traverse';
+}
+
+/** Nearest point on the part of the network a vehicle may use. */
+export function nearestOnNetwork(p: Vec, mode: TravelMode, blockedEdges?: ReadonlySet<string>): { point: Vec; distance: number; edge: RouteEdge } | null {
+  let best: { point: Vec; distance: number; edge: RouteEdge } | null = null;
+  for (const e of EDGES) {
+    if (!edgeAllows(e, mode) || blockedEdges?.has(e.id)) continue;
+    const hit = closestPointOnPolyline(p, e.points);
+    if (!best || hit.distance < best.distance) best = { point: hit.point, distance: hit.distance, edge: e };
+  }
+  return best;
+}
+
+export function nearestNode(p: Vec, mode: TravelMode): NodeId {
+  let best: NodeId = 'plaza';
+  let bestD = Infinity;
+  const reachable = new Set<NodeId>();
+  for (const e of EDGES) {
+    if (!edgeAllows(e, mode)) continue;
+    reachable.add(e.a);
+    reachable.add(e.b);
+  }
+  for (const id of reachable) {
+    const d = Math.hypot(NODES[id].x - p.x, NODES[id].y - p.y);
+    if (d < bestD) {
+      bestD = d;
+      best = id;
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// Guests
+// ---------------------------------------------------------------------------
+
+export interface Itinerary {
+  id: 'homeward' | ManagedZoneId;
+  /** Zone this lap drops into, if any. */
+  zoneId: ManagedZoneId | null;
+  /** Summit to the zone gate (or the whole lap for Homeward). */
+  approach: readonly Vec[];
+  /** Gate, through the zone, back to the lift base. */
+  descent: readonly Vec[];
+  /** Taken from the gate instead of `descent` when the zone is closed. */
+  bypass: readonly Vec[];
+}
+
+const HOMEWARD_FROM_CACHE: Vec[] = [NODES.cache, NODES['spruce-gap'], NODES.junction, ...HOMEWARD_MID_VIA, NODES['homeward-low'], ...HOMEWARD_BASE_VIA, NODES.plaza, NODES['lift-base']];
+const HOMEWARD_FULL: Vec[] = [NODES.summit, { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, ...HOMEWARD_FROM_CACHE];
+
+export const ITINERARIES: readonly Itinerary[] = [
+  { id: 'homeward', zoneId: null, approach: HOMEWARD_FULL, descent: [], bypass: [] },
+  {
+    id: 'north-bowl',
+    zoneId: 'north-bowl',
+    approach: [NODES.summit, { x: 1720, y: 770 }, { x: 1672, y: 782 }],
+    descent: [
+      { x: 1672, y: 782 },
+      { x: 1450, y: 900 },
+      { x: 1250, y: 1150 },
+      { x: 1300, y: 1450 },
+      NODES['bowl-gate'],
+      { x: 1560, y: 1800 },
+      { x: 1900, y: 1880 },
+      ...HOMEWARD_FROM_CACHE,
+    ],
+    bypass: [{ x: 1672, y: 782 }, NODES.summit, { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, ...HOMEWARD_FROM_CACHE],
+  },
+  {
+    id: 'kestrel-chutes',
+    zoneId: 'kestrel-chutes',
+    approach: [NODES.summit, { x: 2050, y: 640 }, { x: 2118, y: 628 }],
+    descent: [
+      { x: 2118, y: 628 },
+      { x: 2400, y: 750 },
+      { x: 2600, y: 1050 },
+      { x: 2500, y: 1350 },
+      NODES['kestrel-exit'],
+      { x: 2420, y: 1780 },
+      ...HOMEWARD_FROM_CACHE,
+    ],
+    bypass: [{ x: 2118, y: 628 }, { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, ...HOMEWARD_FROM_CACHE],
+  },
+  {
+    id: 'spruce-glades',
+    zoneId: 'spruce-glades',
+    approach: [NODES.summit, { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, NODES.cache, NODES['glades-gate']],
+    descent: [
+      NODES['glades-gate'],
+      { x: 2550, y: 2500 },
+      { x: 2700, y: 2900 },
+      { x: 2560, y: 3300 },
+      NODES['glades-exit'],
+      { x: 2150, y: 3625 },
+      NODES['homeward-low'],
+      ...HOMEWARD_BASE_VIA,
+      NODES.plaza,
+      NODES['lift-base'],
+    ],
+    bypass: [NODES['glades-gate'], ...HOMEWARD_FROM_CACHE],
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Queries
+// ---------------------------------------------------------------------------
+
+export function zoneAt(p: Vec): Zone | null {
+  for (const id of Object.keys(ZONES) as ZoneId[]) {
+    if (pointInPolygon(p, ZONES[id].polygon)) return ZONES[id];
+  }
+  return null;
+}
+
+export function inRock(p: Vec): boolean {
+  return ROCKS.some((r) => pointInPolygon(p, r.polygon));
+}
+
+export function inBuilding(p: Vec, margin = 0): boolean {
+  return BUILDINGS.some((b) => {
+    const c = LANDMARKS[b.id].pos;
+    return Math.abs(p.x - c.x) < b.width / 2 + margin && Math.abs(p.y - c.y) < b.height / 2 + margin;
+  });
+}
+
+/** Whether someone on foot can stand here. */
+export function walkable(p: Vec): boolean {
+  if (p.x < PLAY_BOUNDS.minX || p.x > PLAY_BOUNDS.maxX || p.y < PLAY_BOUNDS.minY || p.y > PLAY_BOUNDS.maxY) return false;
+  return !inRock(p) && !inBuilding(p);
+}
+
+export function controlPointOf(zoneId: ManagedZoneId): Landmark {
+  return LANDMARKS[ZONES[zoneId].controlPoint as LandmarkId];
+}

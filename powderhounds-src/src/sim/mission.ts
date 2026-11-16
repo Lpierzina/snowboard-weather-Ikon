@@ -1,0 +1,1779 @@
+// The shift itself: "First Chair After the Storm".
+//
+// MissionSim owns every rule and every timer. It is plain TypeScript with no
+// Phaser, DOM or browser dependency, so the same object runs under the game,
+// under the tests and under a headless bot. Views read `state`, send commands,
+// and drain `events` for sound and animation cues.
+//
+// Time only moves inside `step`, and `step` does nothing while paused. That is
+// the whole pause implementation: weather, cooldowns, Moxie, the snowcat and
+// the incident clock all advance from the same `dt`.
+
+import type { Vec } from './geometry';
+import { add, dist, length, normalize, pointInPolygon, scale, sub } from './geometry';
+import type { IncidentTruth } from './dispatch';
+import { classifyEntry, dispatchCall, planIncident } from './dispatch';
+import {
+  CAT_BASE_NODE,
+  EVAC,
+  VITALITY,
+  callSnowcat,
+  conditionOf,
+  distanceToPad,
+  drainPatient,
+  newHelicopter,
+  newSnowcat,
+  placeSnowcat,
+  stepHelicopter,
+  stepSnowcat,
+} from './evacuation';
+import type { GuestBrain } from './guests';
+import { countGuestsIn, createGuests, guestsNear, shakeGuestsIn, stepGuests } from './guests';
+import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
+import {
+  EDGES,
+  LANDMARKS,
+  MANAGED_ZONE_IDS,
+  NODES,
+  NODE_NAMES,
+  ZONES,
+  controlPointOf,
+  nearestNode,
+  nearestOnNetwork,
+  treelineY,
+  walkable,
+} from './resort';
+import type { Rng } from './rng';
+import { stream } from './rng';
+import { constrainToNetwork, findRoute, followPath } from './routes';
+import type { Scenario } from './scenario';
+import { createScenario } from './scenario';
+import type { MoxieBrain } from './search';
+import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, sendMoxie, stepMoxie } from './search';
+import type { Knowledge, SnowpackTruth } from './snowpack';
+import {
+  NATURAL_THRESHOLD,
+  RELEASE_THRESHOLD,
+  afterRelease,
+  bandLabel,
+  categoryOf,
+  describeSurface,
+  describeWeakLayer,
+  estimateBand,
+  instability,
+} from './snowpack';
+import { buildDebrief } from './scoring';
+import type {
+  AbilityId,
+  AbilityStatus,
+  EvacMode,
+  Facts,
+  Interaction,
+  MissionState,
+  MitigationRecord,
+  Observation,
+  Phase,
+  RadioMessage,
+  Result,
+  SearchMarkerKind,
+  SimEvent,
+  TimelineEntry,
+  ZoneState,
+} from './types';
+import { OK, PHASE_TRANSITIONS, no } from './types';
+
+export const TUNING = {
+  budgetMinutes: 40,
+  fieldMinutes: 20,
+  droneMinutes: 10,
+  stageMinutes: 20,
+  /** Seconds between heading out and the storm pulse. */
+  openingSeconds: 200,
+  stormSeconds: 8,
+  naturalReleaseAt: 1.2,
+  incidentSlideAt: 3,
+  charges: 2,
+  cannonCooldown: 75,
+  droneBatteries: 2,
+  droneWindLimitKmh: 45,
+  droneFlightSeconds: 9,
+  recheckSeconds: 5,
+  tomasRecheckSeconds: 6,
+  tomasSpeed: 230,
+  tomasFootSpeed: 72,
+  stabilizeStepSeconds: 1.2,
+  stabilizeSteps: 3,
+  speedFoot: 95,
+  speedFootPacked: 118,
+  speedFootDebris: 62,
+  speedSnowmobile: 300,
+  snowmobileCorridor: 60,
+  mountRange: 78,
+  controlPointRange: 100,
+  cannonArc: 150,
+  slideSeconds: 5,
+  wrapSeconds: 2.5,
+  maxStep: 1 / 30,
+} as const;
+
+export const STABILIZE_STEPS = ['Sheltered from the wind', 'Wrapped warm', 'Settled and ready to move'] as const;
+
+interface Hidden {
+  zones: Record<ZoneId, SnowpackTruth>;
+  knowledge: Record<ZoneId, Knowledge>;
+  incident: IncidentTruth | null;
+  /** The guest's reserve while still under the snow. */
+  buriedVitality: number;
+  lastProbeDistance: number | null;
+}
+
+/** For tests and the debrief only. Never read from a view. */
+export interface Reveal {
+  buried: Vec | null;
+  scent: Vec | null;
+  alertPoint: Vec | null;
+  clues: Vec[];
+  instability: Record<ZoneId, number>;
+}
+
+const START = {
+  player: { x: 1010, y: 4444 },
+  snowmobile: { x: 1078, y: 4430 },
+  moxie: { x: 978, y: 4470 },
+};
+
+export class MissionSim {
+  readonly state: MissionState;
+  readonly scenario: Scenario;
+
+  #hidden: Hidden;
+  private events: SimEvent[] = [];
+  private input: Vec = { x: 0, y: 0 };
+  private moxieBrain: MoxieBrain = newMoxieBrain();
+  private guestBrains: GuestBrain[];
+  private guestRng: Rng;
+  private nextId = 1;
+  private stormStage = 0;
+  private buildingAnnounced = false;
+  private wrapTimer = -1;
+  private wasRestricted: Partial<Record<ZoneId, boolean>> = {};
+  private landmarkSeen: Partial<Record<LandmarkId, number>> = {};
+  private debrisToastAt = -10;
+  private briefingOrder = 0;
+  private inDebrisBefore = false;
+
+  constructor(seed: string) {
+    this.scenario = createScenario(seed);
+    const sc = this.scenario;
+    this.guestRng = stream(seed, 'guests');
+    const made = createGuests(stream(seed, 'guest-setup'));
+    this.guestBrains = made.brains;
+
+    const zoneIds = Object.keys(ZONES) as ZoneId[];
+    const hiddenZones = {} as Record<ZoneId, SnowpackTruth>;
+    const knowledge = {} as Record<ZoneId, Knowledge>;
+    const zones = {} as Record<ZoneId, ZoneState>;
+    for (const id of zoneIds) {
+      hiddenZones[id] = { ...sc.zones[id].truth };
+      knowledge[id] = { loadSeen: false, weakLayer: 'none' };
+      zones[id] = {
+        id,
+        status: ZONES[id].kind === 'boundary' ? 'closed' : 'open',
+        readings: { ...sc.zones[id].readings },
+        observations: sc.zones[id].archive.map((o) => ({ ...o })),
+        estimate: estimateBand(sc.zones[id].readings, hiddenZones[id], knowledge[id]),
+        initialBand: estimateBand(sc.zones[id].readings, hiddenZones[id], knowledge[id]),
+        inspected: false,
+        mitigations: [],
+        released: null,
+        guestsInside: 0,
+        closedAt: null,
+      };
+    }
+    this.#hidden = { zones: hiddenZones, knowledge, incident: null, buriedVitality: VITALITY.start, lastProbeDistance: null };
+
+    const facts: Facts = {
+      recon: [],
+      budgetUsed: 0,
+      catStaged: null,
+      closures: [],
+      reopenings: [],
+      mitigations: [],
+      blockedAttempts: [],
+      rechecks: [],
+      naturalReleases: [],
+      zoneOutcome: {},
+      heliGroundedAt: null,
+      heliFlyable: false,
+      dispatchAt: null,
+      northBowlStatusAtDispatch: null,
+      intel: false,
+      searchRadius: 0,
+      response: { arrivedAt: null, entry: null, distance: 0 },
+      restricted: [],
+      restrictedSeconds: 0,
+      crewInRelease: [],
+      moxieSends: 0,
+      moxieAlertAt: null,
+      moxieInterests: 0,
+      cluesInvestigated: 0,
+      pings: 0,
+      pingsBeforeAlert: 0,
+      strikeAt: null,
+      strikeInsideAlert: false,
+      excavatedAt: null,
+      tomasArrivedAt: null,
+      tomasFrom: null,
+      stabilizedAt: null,
+      vitalityAtExcavation: null,
+      vitalityAtStabilized: null,
+      vitalityAtDelivery: null,
+      cat: { calledAt: null, arrivedAt: null, from: null, routeLength: 0, loadedAt: null, loadedWhere: null, patientAtPickupAt: null, driveDistance: 0 },
+      heli: { calledAt: null, landedAt: null, handoffAt: null },
+      towDistance: 0,
+      evacMode: null,
+      deliveredAt: null,
+      pausedCount: 0,
+    };
+
+    this.state = {
+      seed,
+      scenarioName: sc.name,
+      phase: 'briefing',
+      paused: false,
+      clock: { shift: 0, incident: null, incidentRunning: false, openingRemaining: TUNING.openingSeconds, phaseElapsed: 0 },
+      weather: { ...sc.weatherOpening },
+      briefing: { budgetTotal: TUNING.budgetMinutes, budgetUsed: 0, catDecision: null },
+      zones,
+      mark: null,
+      waypoint: null,
+      player: { pos: { ...START.player }, facing: { x: 0, y: -1 }, mode: 'foot', moving: false, channel: null, moveTarget: null },
+      snowmobile: { pos: { ...START.snowmobile }, facing: { x: -0.4, y: -0.9 } },
+      moxie: {
+        pos: { ...START.moxie },
+        facing: { x: 0, y: -1 },
+        state: 'heel',
+        stamina: 100,
+        recoverIn: 0,
+        cue: 'At heel',
+        target: null,
+        moving: false,
+        barkAge: 99,
+        aboard: false,
+        sends: 0,
+      },
+      tomas: {
+        pos: { ...NODES.summit },
+        facing: { x: 0, y: 1 },
+        state: 'posted',
+        post: 'summit',
+        path: [],
+        pathIndex: 0,
+        timer: 0,
+        zoneId: null,
+        status: 'Posted at Summit Station',
+      },
+      cat: newSnowcat(),
+      heli: newHelicopter(),
+      drone: { batteries: TUNING.droneBatteries, flight: null, pos: null },
+      guests: made.guests,
+      liftRunning: false,
+      slides: [],
+      debris: [],
+      incident: null,
+      search: { markers: [], lastReading: null, pings: 0, pingCooldown: 0, strike: null, digProgress: 0, digCooldown: 0, spottedClues: [] },
+      patient: null,
+      charges: TUNING.charges,
+      cannonCooldown: 0,
+      radio: [],
+      timeline: [],
+      facts,
+      debrief: null,
+    };
+
+    stepHelicopter(this.state.heli, this.state.weather, 0);
+    this.say('Dispatch', `Morning, Lead. ${sc.stormBoard[0]}`, 'info');
+  }
+
+  // -------------------------------------------------------------------------
+  // Plumbing
+  // -------------------------------------------------------------------------
+
+  drainEvents(): SimEvent[] {
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
+  /** Test and debrief access to the hidden truth. Views must not call this. */
+  debugReveal(): Reveal {
+    const h = this.#hidden;
+    const inst = {} as Record<ZoneId, number>;
+    for (const id of Object.keys(ZONES) as ZoneId[]) inst[id] = this.instabilityOf(id);
+    return {
+      buried: h.incident ? { ...h.incident.buried } : null,
+      scent: h.incident ? { ...h.incident.scent } : null,
+      alertPoint: h.incident ? { ...h.incident.alertPoint } : null,
+      clues: h.incident ? h.incident.clues.map((c) => ({ ...c.pos })) : [],
+      instability: inst,
+    };
+  }
+
+  private emit(event: SimEvent): void {
+    this.events.push(event);
+  }
+
+  private say(from: string, text: string, tone: RadioMessage['tone'] = 'info'): void {
+    const message: RadioMessage = { id: this.nextId++, at: this.state?.clock.shift ?? 0, from, text, tone };
+    if (this.state) {
+      this.state.radio.push(message);
+      if (this.state.radio.length > 40) this.state.radio.shift();
+    }
+    this.emit({ kind: 'radio', message });
+  }
+
+  private toast(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
+    this.emit({ kind: 'toast', text, tone });
+  }
+
+  private log(tag: TimelineEntry['tag'], text: string): void {
+    const s = this.state;
+    const at = s.phase === 'briefing' ? -1000 + this.briefingOrder++ : s.clock.shift;
+    s.timeline.push({ at, phase: s.phase, text, tag });
+  }
+
+  private transition(to: Phase): void {
+    const s = this.state;
+    if (!PHASE_TRANSITIONS[s.phase].includes(to)) throw new Error(`Illegal phase transition ${s.phase} -> ${to}`);
+    s.phase = to;
+    s.clock.phaseElapsed = 0;
+    this.emit({ kind: 'phase', phase: to });
+  }
+
+  private instabilityOf(id: ZoneId): number {
+    const t = this.#hidden.zones[id];
+    const r = this.state.zones[id].readings;
+    return instability(t.load, t.weakLayer, r.slope, r.tempTrend);
+  }
+
+  private refreshEstimate(id: ZoneId): void {
+    const z = this.state.zones[id];
+    z.estimate = estimateBand(z.readings, this.#hidden.zones[id], this.#hidden.knowledge[id]);
+  }
+
+  private guard(): Result | null {
+    if (this.state.paused) return no('Paused');
+    if (this.state.phase === 'debrief') return no('The shift is over');
+    return null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Pause and input
+  // -------------------------------------------------------------------------
+
+  setPaused(paused: boolean): void {
+    if (this.state.phase === 'debrief' || this.state.paused === paused) return;
+    this.state.paused = paused;
+    if (paused) this.state.facts.pausedCount++;
+  }
+
+  togglePause(): void {
+    this.setPaused(!this.state.paused);
+  }
+
+  /** Movement intent from WASD or arrows. Any vector; it is normalised. */
+  setMoveInput(v: Vec): void {
+    this.input = { x: v.x, y: v.y };
+    if (length(v) > 0.01) this.state.player.moveTarget = null;
+  }
+
+  /** Click-to-move destination, or null to stop. */
+  setMoveTarget(target: Vec | null): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    if (this.state.phase === 'briefing') return no('Finish the briefing to head out');
+    this.state.player.moveTarget = target ? { ...target } : null;
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // Map marks
+  // -------------------------------------------------------------------------
+
+  markZone(zoneId: ZoneId | null): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    this.state.mark = zoneId;
+    return OK;
+  }
+
+  setWaypoint(pos: Vec, label: string, landmarkId: LandmarkId | null = null): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    this.state.waypoint = { pos: { ...pos }, label, landmarkId };
+    return OK;
+  }
+
+  setWaypointToLandmark(id: LandmarkId): Result {
+    return this.setWaypoint(LANDMARKS[id].pos, LANDMARKS[id].name, id);
+  }
+
+  clearWaypoint(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    this.state.waypoint = null;
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // Briefing
+  // -------------------------------------------------------------------------
+
+  private budgetLeft(): number {
+    return this.state.briefing.budgetTotal - this.state.briefing.budgetUsed;
+  }
+
+  droneWindOver(zoneId: ZoneId): number {
+    return Math.round(this.state.weather.windKmh * ZONES[zoneId].exposure);
+  }
+
+  checkRecon(kind: 'field' | 'drone', zoneId: ZoneId): string | null {
+    const s = this.state;
+    if (s.phase !== 'briefing') return 'Briefing recon is over. Use the drone or a control point in the field';
+    const k = this.#hidden.knowledge[zoneId];
+    if (kind === 'field') {
+      if (ZONES[zoneId].kind === 'boundary') return 'Out of bounds: no field site in Hourglass';
+      if (k.weakLayer === 'tested') return 'Field site already visited';
+      if (this.budgetLeft() < TUNING.fieldMinutes) return `Needs ${TUNING.fieldMinutes} min, ${this.budgetLeft()} min left`;
+      return null;
+    }
+    if (k.weakLayer !== 'none' || k.loadSeen) return 'Already looked at this zone';
+    if (s.drone.batteries <= 0) return 'Drone batteries are flat';
+    const wind = this.droneWindOver(zoneId);
+    if (wind > TUNING.droneWindLimitKmh) return `Wind over ${ZONES[zoneId].name} is ${wind} km/h, above the drone's ${TUNING.droneWindLimitKmh} km/h limit`;
+    if (this.budgetLeft() < TUNING.droneMinutes) return `Needs ${TUNING.droneMinutes} min, ${this.budgetLeft()} min left`;
+    return null;
+  }
+
+  recon(kind: 'field' | 'drone', zoneId: ZoneId): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkRecon(kind, zoneId);
+    if (reason) return no(reason);
+    const s = this.state;
+    const minutes = kind === 'field' ? TUNING.fieldMinutes : TUNING.droneMinutes;
+    s.briefing.budgetUsed += minutes;
+    s.facts.budgetUsed = s.briefing.budgetUsed;
+    s.facts.recon.push({ kind, zoneId, minutes });
+    if (kind === 'drone') s.drone.batteries--;
+    this.observe(zoneId, kind);
+    this.log('recon', `${kind === 'field' ? 'Field site visit' : 'Drone flight'} at ${ZONES[zoneId].name} (${minutes} min of recon time).`);
+    return OK;
+  }
+
+  /** Apply what a look at a zone teaches the crew. */
+  private observe(zoneId: ZoneId, source: 'field' | 'drone' | 'recheck'): void {
+    const s = this.state;
+    const z = s.zones[zoneId];
+    const truth = this.#hidden.zones[zoneId];
+    const k = this.#hidden.knowledge[zoneId];
+    k.loadSeen = true;
+    let text: string;
+    if (source === 'drone') {
+      if (k.weakLayer === 'none') k.weakLayer = 'hint';
+      text = `Drone pass: ${describeSurface(truth.load, truth.weakLayer)}.`;
+      if (zoneId === 'hourglass') {
+        s.facts.intel = true;
+        text += ' Terrain photo of the gully filed with dispatch.';
+      }
+    } else {
+      k.weakLayer = 'tested';
+      const where = ZONES[zoneId].controlPoint ? LANDMARKS[ZONES[zoneId].controlPoint as LandmarkId].name : ZONES[zoneId].name;
+      text = `${source === 'recheck' ? 'Recheck' : 'Field site'} at ${where}: ${describeWeakLayer(truth.weakLayer)}; ${describeSurface(truth.load, truth.weakLayer)}.`;
+    }
+    z.inspected = true;
+    const observation: Observation = { source, text, takenAt: s.phase === 'briefing' ? null : s.clock.shift, stale: false };
+    z.observations.unshift(observation);
+    this.refreshEstimate(zoneId);
+  }
+
+  checkSnowcatDecision(staged: boolean): string | null {
+    const s = this.state;
+    if (s.phase !== 'briefing') return 'The snowcat stays where the briefing left it';
+    if (staged && s.briefing.catDecision !== 'staged' && this.budgetLeft() < TUNING.stageMinutes) {
+      return `Staging takes ${TUNING.stageMinutes} min, ${this.budgetLeft()} min left`;
+    }
+    return null;
+  }
+
+  decideSnowcat(staged: boolean): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkSnowcatDecision(staged);
+    if (reason) return no(reason);
+    const s = this.state;
+    const was = s.briefing.catDecision;
+    if (staged && was !== 'staged') s.briefing.budgetUsed += TUNING.stageMinutes;
+    if (!staged && was === 'staged') s.briefing.budgetUsed -= TUNING.stageMinutes;
+    s.briefing.catDecision = staged ? 'staged' : 'base';
+    s.facts.budgetUsed = s.briefing.budgetUsed;
+    s.facts.catStaged = staged;
+    placeSnowcat(s.cat, staged);
+    return OK;
+  }
+
+  checkHeadOut(): string | null {
+    if (this.state.phase !== 'briefing') return 'Already on the hill';
+    if (this.state.briefing.catDecision === null) return 'Decide where the snowcat waits first';
+    return null;
+  }
+
+  headOut(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkHeadOut();
+    if (reason) return no(reason);
+    const s = this.state;
+    const staged = s.briefing.catDecision === 'staged';
+    this.log(
+      'staging',
+      staged
+        ? `Snowcat staged at Timberline Cache (${TUNING.stageMinutes} min of recon time).`
+        : 'Snowcat left at Base Lodge. Recon time kept for observations.',
+    );
+    this.transition('opening');
+    s.liftRunning = true;
+    this.say('Dispatch', 'First chair is loading. Set your terrain before the storm pulse.', 'info');
+    this.say('Ines', staged ? 'Cat is parked at Timberline Cache. Call when you need me.' : 'Cat is at Base Lodge. Call when you need me.', 'info');
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // Closures and mitigation
+  // -------------------------------------------------------------------------
+
+  checkClose(zoneId: ZoneId): string | null {
+    const z = this.state.zones[zoneId];
+    if (ZONES[zoneId].kind === 'boundary') return 'Permanently closed: outside the operating area';
+    if (z.status !== 'open') return 'Already closed';
+    return null;
+  }
+
+  closeZone(zoneId: ZoneId): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkClose(zoneId);
+    if (reason) return no(reason);
+    const s = this.state;
+    const z = s.zones[zoneId];
+    z.status = 'closed';
+    z.closedAt = s.clock.shift;
+    s.facts.closures.push({ zoneId, at: s.clock.shift, phase: s.phase });
+    this.log('closure', `${ZONES[zoneId].name} closed.`);
+    this.emit({ kind: 'zone-status', zoneId, status: 'closed' });
+    this.say('Dispatch', `${ZONES[zoneId].name} is closed. Ropes and signs are up at the gates.`, 'info');
+    return OK;
+  }
+
+  checkReopen(zoneId: ZoneId): string | null {
+    const z = this.state.zones[zoneId];
+    if (ZONES[zoneId].kind === 'boundary') return 'Permanently closed: outside the operating area';
+    if (z.status === 'open') return 'Already open';
+    if (z.status === 'needs-recheck') return 'Needs recheck before it can reopen';
+    if (this.state.phase === 'storm' || this.state.phase === 'incident' || this.state.phase === 'evacuation') return 'Lifts are on wind hold';
+    return null;
+  }
+
+  reopenZone(zoneId: ZoneId): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkReopen(zoneId);
+    if (reason) return no(reason);
+    const s = this.state;
+    s.zones[zoneId].status = 'open';
+    s.zones[zoneId].closedAt = null;
+    s.facts.reopenings.push({ zoneId, at: s.clock.shift });
+    this.log('closure', `${ZONES[zoneId].name} reopened.`);
+    this.emit({ kind: 'zone-status', zoneId, status: 'open' });
+    this.say('Dispatch', `${ZONES[zoneId].name} is open.`, 'info');
+    return OK;
+  }
+
+  private crewInArc(zoneId: ManagedZoneId): string | null {
+    const s = this.state;
+    const cp = controlPointOf(zoneId);
+    const polygon = ZONES[zoneId].polygon;
+    if (pointInPolygon(s.player.pos, polygon)) return `You are inside ${ZONES[zoneId].name}`;
+    if (dist(s.player.pos, cp.pos) < TUNING.cannonArc) return `You are inside the cannon arc at ${cp.name}`;
+    if (pointInPolygon(s.tomas.pos, polygon) || dist(s.tomas.pos, cp.pos) < TUNING.cannonArc) return `Tomas is inside the cannon arc at ${cp.name}`;
+    return null;
+  }
+
+  private checkMitigationCommon(zoneId: ZoneId): string | null {
+    const s = this.state;
+    if (s.phase === 'briefing') return 'Control work starts once you head out';
+    if (s.phase !== 'opening') return 'Control work is suspended during the rescue';
+    if (ZONES[zoneId].kind === 'boundary') return 'Outside the operating area: never controlled';
+    const z = s.zones[zoneId];
+    if (z.status === 'open') return `Close ${ZONES[zoneId].name} first`;
+    if (z.status === 'needs-recheck') return 'Recheck the last result first';
+    const guests = countGuestsIn(s.guests, zoneId);
+    if (guests > 0) return `${guests} guest${guests === 1 ? '' : 's'} still inside ${ZONES[zoneId].name}`;
+    return null;
+  }
+
+  checkCannon(zoneId: ZoneId): string | null {
+    const common = this.checkMitigationCommon(zoneId);
+    if (!ZONES[zoneId].cannonPreset) return `No cannon preset for ${ZONES[zoneId].name}`;
+    if (common) return common;
+    if (this.state.cannonCooldown > 0) return `Cannon crew resetting: ${Math.ceil(this.state.cannonCooldown)} s`;
+    return this.crewInArc(zoneId as ManagedZoneId);
+  }
+
+  fireCannon(zoneId: ZoneId): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkCannon(zoneId);
+    if (reason) {
+      this.noteBlocked(zoneId, 'ridge-cannon', reason);
+      return no(reason);
+    }
+    this.state.cannonCooldown = TUNING.cannonCooldown;
+    this.mitigate(zoneId as ManagedZoneId, 'ridge-cannon');
+    return OK;
+  }
+
+  /** The zone whose marked control point the player is standing at, if any. */
+  controlPointZoneNear(pos: Vec): ManagedZoneId | null {
+    for (const id of MANAGED_ZONE_IDS) {
+      if (dist(pos, controlPointOf(id).pos) < TUNING.controlPointRange) return id;
+    }
+    return null;
+  }
+
+  checkCharge(): string | null {
+    const s = this.state;
+    if (s.phase === 'briefing') return 'Control work starts once you head out';
+    if (s.phase !== 'opening') return 'Control work is suspended during the rescue';
+    if (s.charges <= 0) return 'No Patrol Charges left';
+    if (s.player.mode === 'snowcat' || s.player.mode === 'towing') return 'Not while moving a patient';
+    const zoneId = this.controlPointZoneNear(s.player.pos);
+    if (!zoneId) return 'Stand at a marked control point (amber pole)';
+    return this.checkMitigationCommon(zoneId);
+  }
+
+  useCharge(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const zoneId = this.controlPointZoneNear(this.state.player.pos);
+    const reason = this.checkCharge();
+    if (reason) {
+      if (zoneId) this.noteBlocked(zoneId, 'patrol-charge', reason);
+      return no(reason);
+    }
+    this.state.charges--;
+    this.mitigate(zoneId as ManagedZoneId, 'patrol-charge');
+    return OK;
+  }
+
+  private noteBlocked(zoneId: ZoneId, tool: MitigationRecord['tool'], reason: string): void {
+    if (ZONES[zoneId].kind !== 'managed') return;
+    if (!/guest|inside|Tomas/.test(reason)) return;
+    this.state.facts.blockedAttempts.push({ zoneId: zoneId as ManagedZoneId, tool, at: this.state.clock.shift, reason });
+    this.log('mitigation', `${tool === 'ridge-cannon' ? 'Ridge Cannon' : 'Patrol Charge'} held at ${ZONES[zoneId].name}: ${reason.toLowerCase()}.`);
+  }
+
+  private mitigate(zoneId: ManagedZoneId, tool: MitigationRecord['tool']): void {
+    const s = this.state;
+    const z = s.zones[zoneId];
+    const toolName = tool === 'ridge-cannon' ? 'Ridge Cannon' : 'Patrol Charge';
+    const released = this.instabilityOf(zoneId) >= RELEASE_THRESHOLD;
+    const bandAtAction = { ...z.estimate };
+    z.mitigations.push({ tool, at: s.clock.shift, released });
+    s.facts.mitigations.push({ zoneId, tool, at: s.clock.shift, released, informed: z.inspected, bandAtAction });
+    this.emit({ kind: 'blast', zoneId, tool });
+
+    if (released) {
+      this.release(zoneId, 'controlled');
+      z.observations.unshift({ source: 'result', text: `${toolName}: slab released and ran onto the bench.`, takenAt: s.clock.shift, stale: false });
+      this.say('Dispatch', `${toolName} on ${ZONES[zoneId].name}: release. Debris is on the bench. It needs a recheck before anyone calls it done.`, 'warn');
+    } else {
+      z.observations.unshift({ source: 'result', text: `${toolName}: no result. The slope did not react.`, takenAt: s.clock.shift, stale: false });
+      this.say('Dispatch', `${toolName} on ${ZONES[zoneId].name}: no result. It still needs a recheck.`, 'info');
+    }
+    z.status = 'needs-recheck';
+    this.emit({ kind: 'zone-status', zoneId, status: 'needs-recheck' });
+    this.log('mitigation', `${toolName} on ${ZONES[zoneId].name}: ${released ? 'release' : 'no result'}. Status: needs recheck.`);
+  }
+
+  /** A slide runs in a zone. Updates the hidden snowpack and leaves debris. */
+  private release(zoneId: ZoneId, kind: 'controlled' | 'natural' | 'incident'): void {
+    const s = this.state;
+    s.slides.push({ id: this.nextId++, zoneId, kind, progress: 0, duration: TUNING.slideSeconds });
+    if (!s.debris.some((d) => d.zoneId === zoneId)) {
+      s.debris.push({ zoneId, kind, polygon: ZONES[zoneId].debrisPolygon, coverage: 0 });
+    }
+    this.emit({ kind: 'slide', zoneId, slideKind: kind });
+    if (kind === 'incident') return;
+    const z = s.zones[zoneId];
+    this.#hidden.zones[zoneId] = afterRelease(this.#hidden.zones[zoneId]);
+    z.released = kind;
+    // What everyone can see changed; what is under the surface has to be looked at again.
+    z.readings.loadEstimate = Math.round(this.#hidden.zones[zoneId].load * 20) / 20;
+    this.#hidden.knowledge[zoneId] = { loadSeen: false, weakLayer: 'none' };
+    this.refreshEstimate(zoneId);
+  }
+
+  checkRecheckHere(): { zoneId: ManagedZoneId | null; reason: string | null } {
+    const s = this.state;
+    const zoneId = this.controlPointZoneNear(s.player.pos);
+    if (!zoneId) return { zoneId: null, reason: 'Stand at a marked control point' };
+    if (s.phase === 'briefing') return { zoneId, reason: 'Finish the briefing first' };
+    if (this.#hidden.knowledge[zoneId].weakLayer === 'tested') return { zoneId, reason: 'Already inspected since the last change' };
+    if (s.player.channel) return { zoneId, reason: 'Busy' };
+    return { zoneId, reason: null };
+  }
+
+  private completeRecheck(zoneId: ManagedZoneId, by: 'lead' | 'tomas'): void {
+    const s = this.state;
+    const z = s.zones[zoneId];
+    this.observe(zoneId, 'recheck');
+    s.facts.rechecks.push({ zoneId, at: s.clock.shift, by });
+    if (z.status === 'needs-recheck' || z.status === 'closed') {
+      z.status = 'rechecked';
+      this.emit({ kind: 'zone-status', zoneId, status: 'rechecked' });
+    }
+    const who = by === 'lead' ? 'You' : 'Tomas';
+    this.log('mitigation', `${who} rechecked ${ZONES[zoneId].name}: estimate now ${bandLabel(z.estimate)}.`);
+    this.say(by === 'lead' ? 'Dispatch' : 'Tomas', `${ZONES[zoneId].name} rechecked. Estimate: ${bandLabel(z.estimate)}. Your call whether it opens.`, 'good');
+  }
+
+  checkSendTomas(zoneId: ZoneId): string | null {
+    const s = this.state;
+    if (ZONES[zoneId].kind === 'boundary') return 'Nobody gets posted out of bounds';
+    if (s.phase === 'briefing') return 'Tomas rides up on first chair. Post him once you head out';
+    if (s.phase !== 'opening') return 'Tomas is committed to the rescue';
+    if (s.tomas.state === 'rechecking') return 'Tomas is mid-inspection';
+    const cp = controlPointOf(zoneId as ManagedZoneId);
+    if (s.tomas.state === 'posted' && dist(s.tomas.pos, cp.pos) < 40) return `Tomas is already at ${cp.name}`;
+    if (s.tomas.state === 'traveling' && s.tomas.zoneId === zoneId) return `Tomas is already heading to ${cp.name}`;
+    return null;
+  }
+
+  sendTomas(zoneId: ZoneId): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkSendTomas(zoneId);
+    if (reason) return no(reason);
+    const s = this.state;
+    const id = zoneId as ManagedZoneId;
+    const cp = controlPointOf(id);
+    const from = nearestNode(s.tomas.pos, 'snowmobile');
+    const route = findRoute(from, ZONES[id].controlPoint as NodeId, 'snowmobile', new Set(['bowl-traverse']));
+    s.tomas.path = route ? route.points : [{ ...cp.pos }];
+    s.tomas.pathIndex = 0;
+    s.tomas.state = 'traveling';
+    s.tomas.zoneId = id;
+    s.tomas.post = cp.id;
+    s.tomas.status = `Riding to ${cp.name}`;
+    this.log('crew', `Tomas sent to ${cp.name}.`);
+    this.say('Tomas', `Copy. Heading for ${cp.name}.`, 'info');
+    return OK;
+  }
+
+  checkReport(): string | null {
+    return this.state.phase === 'opening' ? null : 'Nothing to report yet';
+  }
+
+  /** End the opening window early: the terrain is as set as it is going to be. */
+  reportTerrainSet(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkReport();
+    if (reason) return no(reason);
+    this.state.clock.openingRemaining = 0;
+    this.beginStorm();
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // Drone
+  // -------------------------------------------------------------------------
+
+  checkDrone(zoneId: ZoneId | null): string | null {
+    const s = this.state;
+    if (s.drone.batteries <= 0) return 'Drone batteries are flat';
+    if (s.drone.flight) return 'Drone is already in the air';
+    if (s.phase === 'evacuation') return 'Nothing left to scout';
+    if (s.phase === 'storm') return 'Hold: storm pulse coming through';
+    if (!zoneId) return 'Select or mark a zone on the map first';
+    if (s.phase === 'briefing') return this.checkRecon('drone', zoneId);
+    const wind = this.droneWindOver(zoneId);
+    if (wind > TUNING.droneWindLimitKmh) return `Wind over ${ZONES[zoneId].name} is ${wind} km/h, above the drone's ${TUNING.droneWindLimitKmh} km/h limit`;
+    if (s.phase === 'incident') {
+      if (zoneId !== 'hourglass') return 'The drone is needed over the debris';
+      if (s.patient) return 'The guest is already found';
+      if (s.search.spottedClues.length > 0) return 'Debris already photographed';
+      return null;
+    }
+    const k = this.#hidden.knowledge[zoneId];
+    if (k.loadSeen) return 'Nothing new for the drone to see here';
+    return null;
+  }
+
+  launchDrone(zoneId: ZoneId | null): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkDrone(zoneId);
+    if (reason) return no(reason);
+    const s = this.state;
+    const id = zoneId as ZoneId;
+    if (s.phase === 'briefing') return this.recon('drone', id);
+    s.drone.batteries--;
+    const to = id === 'hourglass' && s.incident ? s.incident.searchArea.center : ZONES[id].anchor;
+    s.drone.flight = { zoneId: id, elapsed: 0, duration: TUNING.droneFlightSeconds, from: { ...s.player.pos }, to: { ...to } };
+    s.drone.pos = { ...s.player.pos };
+    this.emit({ kind: 'vehicle', what: 'drone-launch' });
+    this.toast(`Drone away to ${ZONES[id].name}`, 'info');
+    return OK;
+  }
+
+  private stepDrone(dt: number): void {
+    const s = this.state;
+    const f = s.drone.flight;
+    if (!f) return;
+    f.elapsed += dt;
+    const t = Math.min(1, f.elapsed / f.duration);
+    // Out for the first 45%, hover, then back to wherever the player now is.
+    if (t < 0.45) s.drone.pos = add(f.from, scale(sub(f.to, f.from), t / 0.45));
+    else if (t < 0.6) s.drone.pos = { ...f.to };
+    else s.drone.pos = add(f.to, scale(sub(s.player.pos, f.to), (t - 0.6) / 0.4));
+    if (t < 1) return;
+    s.drone.flight = null;
+    s.drone.pos = null;
+    this.emit({ kind: 'vehicle', what: 'drone-back' });
+    if (s.phase === 'incident' && f.zoneId === 'hourglass') {
+      const truth = this.#hidden.incident;
+      if (truth && !s.patient) {
+        s.search.spottedClues = truth.clues.map((c) => ({ id: c.id, pos: { ...c.pos }, investigated: s.search.markers.some((m) => m.kind === 'clue-found' && dist(m.center, c.pos) < 5) }));
+        this.say('Drone', 'Debris photographed. Two objects on the surface are marked. The camera cannot see under the snow.', 'info');
+        this.log('search', 'Drone pass over the debris marked surface objects.');
+      }
+      return;
+    }
+    if (s.phase === 'opening' || s.phase === 'storm') {
+      this.observe(f.zoneId, 'drone');
+      this.log('recon', `Drone flight over ${ZONES[f.zoneId].name} during opening.`);
+      this.say('Drone', `${ZONES[f.zoneId].name}: ${s.zones[f.zoneId].observations[0].text}`, 'info');
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Search
+  // -------------------------------------------------------------------------
+
+  private searchTruth(): IncidentTruth | null {
+    return this.state.phase === 'incident' && !this.state.patient ? this.#hidden.incident : null;
+  }
+
+  checkMoxieSearch(target: Vec | null): string | null {
+    const s = this.state;
+    if (s.phase === 'briefing' || s.phase === 'opening' || s.phase === 'storm') return 'Moxie searches once dispatch gives a search area';
+    if (s.patient || s.phase === 'evacuation') return 'Her work is done: the guest is out';
+    if (s.player.mode === 'snowcat') return 'Not from inside the snowcat';
+    const m = s.moxie;
+    if (m.state === 'recovering') return `Moxie is recovering: ${Math.ceil(m.recoverIn)} s`;
+    if (m.state === 'ranging' || m.state === 'clue' || m.state === 'interest') return 'Moxie is working. Recall her first';
+    if (m.stamina < MOXIE.minToSend) return 'Moxie is too tired to range';
+    if (target && dist(target, s.player.pos) > MOXIE.maxSendDistance) return `Too far: send her within ${MOXIE.maxSendDistance} m of you`;
+    return null;
+  }
+
+  sendMoxieTo(target: Vec): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkMoxieSearch(target);
+    if (reason) return no(reason);
+    const s = this.state;
+    sendMoxie(s.moxie, this.moxieBrain, target);
+    s.facts.moxieSends = s.moxie.sends;
+    this.emit({ kind: 'moxie', cue: 'send' });
+    this.log('search', `Moxie sent to search (send ${s.moxie.sends}).`);
+    return OK;
+  }
+
+  checkMoxieRecall(): string | null {
+    const st = this.state.moxie.state;
+    if (st === 'heel' || st === 'recovering') return 'Moxie is already with you';
+    if (st === 'returning') return 'Moxie is already coming back';
+    return null;
+  }
+
+  recallMoxie(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkMoxieRecall();
+    if (reason) return no(reason);
+    recallMoxie(this.state.moxie);
+    this.emit({ kind: 'moxie', cue: 'recall' });
+    return OK;
+  }
+
+  checkPing(): string | null {
+    const s = this.state;
+    if (s.phase !== 'incident') return s.phase === 'evacuation' ? 'The guest is already out' : 'Nothing to search for yet';
+    if (s.search.strike) return 'Location confirmed. Dig';
+    if (s.player.mode !== 'foot') return 'Use the Echo Probe on foot';
+    if (s.search.pingCooldown > 0) return 'Probe settling';
+    return null;
+  }
+
+  ping(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkPing();
+    if (reason) return no(reason);
+    const s = this.state;
+    const truth = this.#hidden.incident as IncidentTruth;
+    const d = dist(s.player.pos, truth.buried);
+    const reading = probeReading(d, this.#hidden.lastProbeDistance, s.clock.shift, s.player.pos);
+    this.#hidden.lastProbeDistance = d;
+    s.search.lastReading = reading;
+    s.search.pings++;
+    s.search.pingCooldown = PROBE.cooldown;
+    s.facts.pings = s.search.pings;
+    const alert = s.search.markers.find((m) => m.kind === 'alert');
+    if (!alert) s.facts.pingsBeforeAlert++;
+    this.emit({ kind: 'probe', reading });
+
+    if (reading.band === 'strike') {
+      s.search.strike = { ...s.player.pos };
+      s.facts.strikeAt = s.clock.shift;
+      s.facts.strikeInsideAlert = !!alert && dist(s.player.pos, alert.center) <= alert.radius;
+      this.addMarker('strike', s.player.pos, 22, 'Confirmed strike');
+      this.log('search', `Echo Probe strike after ${s.search.pings} ping${s.search.pings === 1 ? '' : 's'}${s.facts.strikeInsideAlert ? ", inside Moxie's alert area" : ''}.`);
+      this.say('Dispatch', 'Strike confirmed. Dig. Snowcat and helicopter can be called now.', 'good');
+    }
+    return OK;
+  }
+
+  private addMarker(kind: SearchMarkerKind, center: Vec, radius: number, label: string, flow?: Vec): void {
+    this.state.search.markers.push({ id: this.nextId++, kind, center: { ...center }, radius, label, flow, at: this.state.clock.shift });
+  }
+
+  private clueNear(pos: Vec): { id: number; pos: Vec } | null {
+    const s = this.state;
+    const truth = this.#hidden.incident;
+    if (!truth) return null;
+    const flagged = [
+      ...s.search.markers.filter((m) => m.kind === 'interest').map((m) => m.center),
+      ...s.search.spottedClues.filter((c) => !c.investigated).map((c) => c.pos),
+    ];
+    if (!flagged.some((f) => dist(f, pos) < 62)) return null;
+    const found = truth.clues.find((c) => dist(c.pos, pos) < 80 && !s.search.markers.some((m) => m.kind === 'clue-found' && dist(m.center, c.pos) < 5));
+    return found ? { id: found.id, pos: found.pos } : null;
+  }
+
+  private investigate(): Result {
+    const s = this.state;
+    const truth = this.#hidden.incident as IncidentTruth;
+    const near = this.clueNear(s.player.pos);
+    if (!near) return no('Nothing to investigate here');
+    const clue = truth.clues.find((c) => c.id === near.id) as IncidentTruth['clues'][number];
+    s.search.markers = s.search.markers.filter((m) => !(m.kind === 'interest' && dist(m.center, clue.pos) < 62));
+    for (const c of s.search.spottedClues) if (c.id === clue.id) c.investigated = true;
+    this.addMarker('clue-found', clue.pos, 18, `Surface clue: ${clue.kind}`, clue.flow);
+    s.facts.cluesInvestigated++;
+    const downhill = clue.flow.y > 0.25 ? 'downhill' : clue.flow.y < -0.25 ? 'uphill' : 'across the slope';
+    const side = clue.flow.x > 0.35 ? ' and east' : clue.flow.x < -0.35 ? ' and west' : '';
+    this.log('search', `Investigated a surface clue (${clue.kind}).`);
+    this.say('Dispatch', `A ${clue.kind} on the surface, not a burial. The slide carried things ${downhill}${side} from here. The arrow shows the flow.`, 'info');
+    return OK;
+  }
+
+  private dig(): Result {
+    const s = this.state;
+    if (s.search.digCooldown > 0) return OK;
+    s.search.digCooldown = DIG.strokeCooldown;
+    s.search.digProgress = Math.min(1, s.search.digProgress + DIG.perStroke);
+    this.emit({ kind: 'dig' });
+    if (s.search.digProgress >= 1) this.completeExcavation();
+    return OK;
+  }
+
+  private completeExcavation(): void {
+    const s = this.state;
+    if (s.patient) return;
+    const truth = this.#hidden.incident as IncidentTruth;
+    const vitality = this.#hidden.buriedVitality;
+    s.patient = {
+      name: truth.guestName,
+      pos: { ...(s.search.strike as Vec) },
+      vitality,
+      condition: conditionOf(vitality),
+      stabilizeStep: 0,
+      stabilized: false,
+      carrier: 'snow',
+    };
+    s.facts.excavatedAt = s.clock.shift;
+    s.facts.vitalityAtExcavation = vitality;
+    if (s.moxie.state !== 'recovering') {
+      s.moxie.state = 'heel';
+      s.moxie.target = null;
+    }
+    this.emit({ kind: 'found' });
+    this.log('rescue', `${truth.guestName} excavated ${this.clockText(s.clock.incident ?? 0)} after dispatch. Condition: ${s.patient.condition}.`);
+    this.say('Dispatch', `${truth.guestName} is out of the snow. Condition ${s.patient.condition.toLowerCase()}. Stabilise before you move them.`, 'good');
+  }
+
+  private clockText(seconds: number): string {
+    const total = Math.max(0, Math.round(seconds));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  // -------------------------------------------------------------------------
+  // Evacuation
+  // -------------------------------------------------------------------------
+
+  checkCallSnowcat(): string | null {
+    const s = this.state;
+    if (s.phase !== 'incident' && s.phase !== 'evacuation') return 'Ines holds the cat until there is a patient';
+    if (!s.search.strike) return 'The snowcat rolls once a location is confirmed';
+    if (s.patient?.carrier === 'delivered' || s.patient?.carrier === 'helicopter') return 'Patient already handed off';
+    if (s.cat.state === 'enroute') return `Already climbing: ${Math.round(s.cat.remaining)} m to go`;
+    if (s.cat.state === 'waiting') return 'Already waiting at Bowl Bench';
+    if (s.cat.state === 'driven') return 'You are driving it';
+    return null;
+  }
+
+  callSnowcat(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkCallSnowcat();
+    if (reason) return no(reason);
+    const s = this.state;
+    const from = s.cat.at;
+    const routeLength = callSnowcat(s.cat);
+    s.facts.cat.calledAt = s.clock.shift;
+    s.facts.cat.from = from;
+    s.facts.cat.routeLength = routeLength;
+    this.emit({ kind: 'vehicle', what: 'cat-called' });
+    this.log('evac', `Snowcat called from ${NODE_NAMES[from]}: ${Math.round(routeLength)} m to Bowl Bench.`);
+    this.say('Ines', `Rolling from ${NODE_NAMES[from]}. ${Math.round(routeLength)} m to Bowl Bench.`, 'info');
+    return OK;
+  }
+
+  checkCallHelicopter(): string | null {
+    const s = this.state;
+    if (s.heli.state === 'inbound') return 'Already inbound';
+    if (s.heli.state === 'landed') return 'Already on the pad';
+    if (s.heli.state === 'departing' || s.heli.state === 'gone') return 'Already away with the patient';
+    if (s.weather.ceiling === 'grounded') return 'Grounded: ceiling below minimums';
+    if (s.phase !== 'incident' && s.phase !== 'evacuation') return 'The helicopter launches for a confirmed patient';
+    if (s.weather.ceiling !== 'flyable') return 'Ceiling marginal: not cleared to launch';
+    if (!s.search.strike) return 'The helicopter launches once a location is confirmed';
+    if (s.patient?.carrier === 'snowcat') return 'Patient is already in the snowcat';
+    const pad = LANDMARKS['bench-lz'].pos;
+    if (guestsNear(s.guests, pad, EVAC.lzRadius) > 0) return 'Landing zone not clear: guests on the pad';
+    if (dist(s.cat.pos, pad) < EVAC.lzRadius) return 'Landing zone not clear: snowcat on the pad';
+    return null;
+  }
+
+  callHelicopter(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkCallHelicopter();
+    if (reason) return no(reason);
+    const s = this.state;
+    s.heli.state = 'inbound';
+    s.heli.timer = 0;
+    s.facts.heli.calledAt = s.clock.shift;
+    this.emit({ kind: 'vehicle', what: 'heli-called' });
+    this.log('evac', 'Helicopter called to Bench Landing Zone.');
+    this.say('Flight', `Lifting from the valley. ${EVAC.heliEta} seconds to Bench Landing Zone.`, 'info');
+    return OK;
+  }
+
+  private deliver(mode: EvacMode): void {
+    const s = this.state;
+    const patient = s.patient;
+    if (!patient || s.facts.deliveredAt !== null) return;
+    s.facts.deliveredAt = s.clock.shift;
+    s.facts.evacMode = mode;
+    s.facts.vitalityAtDelivery = patient.vitality;
+    s.clock.incidentRunning = false;
+    this.wrapTimer = mode === 'helicopter' ? EVAC.heliDepart + 1 : TUNING.wrapSeconds;
+    this.emit({ kind: 'delivered', mode });
+    const how = mode === 'helicopter' ? 'handed to the flight crew at Bench Landing Zone' : mode === 'snowcat' ? 'delivered to the Base Aid Station by snowcat' : 'towed by hand to the Base Aid Station';
+    this.log('evac', `${patient.name} ${how}. Condition: ${patient.condition}. Incident clock ${this.clockText(s.clock.incident ?? 0)}.`);
+    this.say('Dispatch', `${patient.name} ${how}. Good work, Lead.`, 'good');
+  }
+
+  // -------------------------------------------------------------------------
+  // Context interaction (E)
+  // -------------------------------------------------------------------------
+
+  currentInteraction(): Interaction | null {
+    const s = this.state;
+    if (s.phase === 'briefing' || s.phase === 'debrief') return null;
+    const p = s.player;
+    const good = (id: Interaction['id'], label: string): Interaction => ({ id, label, ok: true, reason: '' });
+    const bad = (id: Interaction['id'], label: string, reason: string): Interaction => ({ id, label, ok: false, reason });
+
+    if (p.mode === 'snowcat') {
+      if (dist(p.pos, NODES.aid) < EVAC.deliverRange) return good('deliver-snowcat', 'Unload at the Base Aid Station');
+      return null;
+    }
+
+    if (p.mode === 'towing') {
+      if (s.heli.state === 'landed' && distanceToPad(p.pos) < EVAC.handoffRange) return good('handoff-helicopter', 'Hand off to the flight crew');
+      if (dist(p.pos, s.cat.pos) < EVAC.loadRange) {
+        if (s.cat.state === 'enroute') return bad('load-snowcat', 'Load the snowcat', 'The snowcat is still rolling');
+        return good('load-snowcat', 'Load the patient into the snowcat');
+      }
+      if (dist(p.pos, NODES.aid) < EVAC.deliverRange) return good('deliver-sled', 'Deliver to the Base Aid Station');
+      if (dist(p.pos, s.snowmobile.pos) < TUNING.mountRange) return bad('mount', 'Mount snowmobile', 'The snowmobile cannot carry a patient');
+      return null;
+    }
+
+    if (p.mode === 'foot') {
+      if (s.patient && !s.patient.stabilized && dist(p.pos, s.patient.pos) < 60) {
+        if (p.channel) return bad('stabilize', `Stabilising: ${STABILIZE_STEPS[s.patient.stabilizeStep]}`, 'Hold still');
+        return good('stabilize', `Stabilise (${s.patient.stabilizeStep + 1} of ${TUNING.stabilizeSteps})`);
+      }
+      if (s.search.strike && !s.patient && dist(p.pos, s.search.strike) < DIG.reach) return good('dig', 'Dig');
+      if (s.phase === 'incident' && !s.patient && this.clueNear(p.pos)) return good('investigate', "Investigate what Moxie found");
+    }
+
+    const recheck = this.checkRecheckHere();
+    if (recheck.zoneId && !recheck.reason && (p.mode === 'foot' || p.mode === 'snowmobile') && s.phase === 'opening') {
+      return good('recheck', `Inspect ${ZONES[recheck.zoneId].name} from ${controlPointOf(recheck.zoneId).name}`);
+    }
+
+    if (p.mode === 'snowmobile') return good('dismount', 'Dismount');
+    if (p.mode === 'foot' && dist(p.pos, s.snowmobile.pos) < TUNING.mountRange) return good('mount', 'Mount snowmobile');
+    return null;
+  }
+
+  interact(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const s = this.state;
+    const action = this.currentInteraction();
+    if (!action) return no('Nothing to do here');
+    if (!action.ok) return no(action.reason);
+
+    switch (action.id) {
+      case 'mount':
+        s.player.mode = 'snowmobile';
+        s.player.pos = { ...s.snowmobile.pos };
+        s.player.moveTarget = null;
+        this.emit({ kind: 'vehicle', what: 'mount' });
+        return OK;
+      case 'dismount':
+        s.player.mode = 'foot';
+        s.snowmobile.pos = { ...s.player.pos };
+        s.snowmobile.facing = { ...s.player.facing };
+        s.player.moveTarget = null;
+        this.stepOffVehicle();
+        this.emit({ kind: 'vehicle', what: 'dismount' });
+        return OK;
+      case 'recheck': {
+        const zoneId = this.controlPointZoneNear(s.player.pos) as ManagedZoneId;
+        s.player.channel = { kind: 'recheck', zoneId, elapsed: 0, duration: TUNING.recheckSeconds, origin: { ...s.player.pos } };
+        s.player.moveTarget = null;
+        return OK;
+      }
+      case 'investigate':
+        return this.investigate();
+      case 'dig':
+        return this.dig();
+      case 'stabilize':
+        s.player.channel = { kind: 'stabilize', elapsed: 0, duration: TUNING.stabilizeStepSeconds, origin: { ...s.player.pos } };
+        s.player.moveTarget = null;
+        return OK;
+      case 'load-snowcat': {
+        const patient = s.patient;
+        if (!patient) return no('No patient');
+        patient.carrier = 'snowcat';
+        s.player.mode = 'snowcat';
+        s.player.pos = { ...s.cat.pos };
+        s.player.moveTarget = null;
+        s.facts.cat.loadedAt = s.clock.shift;
+        s.facts.cat.loadedWhere = NODE_NAMES[s.cat.at];
+        s.cat.state = 'driven';
+        s.cat.status = 'You are driving. Ines is with the patient';
+        this.emit({ kind: 'vehicle', what: 'cat-loaded' });
+        this.log('evac', `Patient loaded into the snowcat at ${NODE_NAMES[s.cat.at]}.`);
+        this.say('Ines', 'Patient is aboard and warm. You drive, I will ride with them. Homeward to the Aid Station.', 'good');
+        return OK;
+      }
+      case 'handoff-helicopter': {
+        const patient = s.patient;
+        if (!patient) return no('No patient');
+        patient.carrier = 'helicopter';
+        s.player.mode = 'foot';
+        s.heli.state = 'departing';
+        s.heli.timer = 0;
+        s.facts.heli.handoffAt = s.clock.shift;
+        this.emit({ kind: 'vehicle', what: 'heli-departed' });
+        this.deliver('helicopter');
+        return OK;
+      }
+      case 'deliver-snowcat':
+        this.deliver('snowcat');
+        return OK;
+      case 'deliver-sled':
+        this.deliver('sled');
+        return OK;
+    }
+  }
+
+  /** Put the rider beside the machine rather than on top of it. */
+  private stepOffVehicle(): void {
+    const p = this.state.player;
+    const side = { x: -p.facing.y, y: p.facing.x };
+    for (const k of [34, -34]) {
+      const spot = add(p.pos, scale(side, k));
+      if (walkable(spot)) {
+        p.pos = spot;
+        return;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // HUD queries
+  // -------------------------------------------------------------------------
+
+  abilities(droneTarget: ZoneId | null = null): AbilityStatus[] {
+    const s = this.state;
+    const make = (id: AbilityId, reason: string | null, extra: Partial<AbilityStatus> = {}): AbilityStatus => ({
+      id,
+      ok: reason === null && !s.paused,
+      reason: s.paused ? 'Paused' : (reason ?? ''),
+      cooldown: 0,
+      cooldownTotal: 0,
+      uses: null,
+      active: false,
+      ...extra,
+    });
+
+    const m = s.moxie;
+    const cannonReason = ((): string | null => {
+      const presets = MANAGED_ZONE_IDS.filter((id) => ZONES[id].cannonPreset);
+      const reasons = presets.map((id) => this.checkCannon(id));
+      if (reasons.some((r) => r === null)) return null;
+      if (s.phase !== 'opening') return reasons[0];
+      if (s.cannonCooldown > 0) return `Cannon crew resetting: ${Math.ceil(s.cannonCooldown)} s`;
+      const closed = presets.filter((id) => s.zones[id].status !== 'open');
+      if (closed.length === 0) return 'Close a preset zone first: North Bowl or Kestrel Chutes';
+      return this.checkCannon(closed[0]);
+    })();
+
+    const droneZone = s.phase === 'incident' ? 'hourglass' : droneTarget;
+
+    return [
+      make('moxie-search', this.checkMoxieSearch(null), { active: m.state === 'ranging' || m.state === 'clue' || m.state === 'interest', cooldown: m.recoverIn, cooldownTotal: 20 }),
+      make('moxie-recall', this.checkMoxieRecall()),
+      make('probe', this.checkPing(), { cooldown: s.search.pingCooldown, cooldownTotal: PROBE.cooldown }),
+      make('patrol-charge', this.checkCharge(), { uses: s.charges }),
+      make('ridge-cannon', cannonReason, { cooldown: s.cannonCooldown, cooldownTotal: TUNING.cannonCooldown }),
+      make('drone', this.checkDrone(droneZone), { uses: s.drone.batteries, active: !!s.drone.flight }),
+      make('snowcat', this.checkCallSnowcat(), { active: s.cat.state === 'enroute' }),
+      make('helicopter', this.checkCallHelicopter(), { active: s.heli.state === 'inbound' || s.heli.state === 'landed' }),
+    ];
+  }
+
+  /** Whether patrol crew may travel through a zone without logging exposure. */
+  isRestricted(zoneId: ZoneId): boolean {
+    const s = this.state;
+    if (ZONES[zoneId].kind === 'boundary') return s.phase !== 'incident' && s.phase !== 'evacuation' && s.phase !== 'debrief';
+    const status = s.zones[zoneId].status;
+    return status === 'closed' || status === 'needs-recheck';
+  }
+
+  // -------------------------------------------------------------------------
+  // Time
+  // -------------------------------------------------------------------------
+
+  step(dt: number): void {
+    const s = this.state;
+    if (s.paused || s.phase === 'debrief' || s.phase === 'briefing') return;
+    let remaining = Math.min(dt, 0.5);
+    while (remaining > 1e-6) {
+      const slice = Math.min(remaining, TUNING.maxStep);
+      this.tick(slice);
+      remaining -= slice;
+      if (this.state.phase === 'debrief') break;
+    }
+  }
+
+  private tick(dt: number): void {
+    const s = this.state;
+    s.clock.shift += dt;
+    s.clock.phaseElapsed += dt;
+    if (s.clock.incidentRunning && s.clock.incident !== null) s.clock.incident += dt;
+
+    s.cannonCooldown = Math.max(0, s.cannonCooldown - dt);
+    s.search.pingCooldown = Math.max(0, s.search.pingCooldown - dt);
+    s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
+
+    this.stepPhase(dt);
+    this.movePlayer(dt);
+    this.stepChannel(dt);
+    stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, dt);
+    for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
+    this.stepTomas(dt);
+    this.stepDrone(dt);
+    this.stepSlides(dt);
+
+    stepMoxie(
+      s.moxie,
+      this.moxieBrain,
+      {
+        playerPos: s.player.pos,
+        playerFacing: s.player.facing,
+        playerMode: s.player.mode,
+        catPos: s.cat.pos,
+        truth: this.searchTruth(),
+        emit: (e) => this.emit(e),
+        say: (text) => this.say('Moxie', text, 'dog'),
+        mark: (kind, center, radius, label) => this.addMarker(kind, center, radius, label),
+        onAlert: () => {
+          s.facts.moxieAlertAt = s.clock.shift;
+          this.log('search', `Moxie alerted ${this.clockText(s.clock.incident ?? 0)} after dispatch.`);
+        },
+        onInterest: () => {
+          s.facts.moxieInterests++;
+        },
+      },
+      dt,
+    );
+
+    if (stepSnowcat(s.cat, dt)) {
+      s.facts.cat.arrivedAt = s.clock.shift;
+      this.emit({ kind: 'vehicle', what: 'cat-arrived' });
+      const took = s.clock.shift - (s.facts.cat.calledAt ?? s.clock.shift);
+      this.log('evac', `Snowcat reached Bowl Bench ${this.clockText(took)} after the call.`);
+      this.say('Ines', 'At Bowl Bench. Bring the sled to me.', 'good');
+    }
+
+    const heliTick = stepHelicopter(s.heli, s.weather, dt);
+    if (heliTick === 'landed') {
+      s.facts.heli.landedAt = s.clock.shift;
+      this.emit({ kind: 'vehicle', what: 'heli-landed' });
+      this.say('Flight', 'On the pad at Bench Landing Zone. Bring the patient to us.', 'good');
+    }
+
+    this.stepPatient(dt);
+    this.trackRestricted(dt);
+    this.trackLandmarks();
+
+    if (this.wrapTimer >= 0) {
+      this.wrapTimer -= dt;
+      if (this.wrapTimer < 0) this.finish();
+    }
+  }
+
+  private stepPhase(dt: number): void {
+    const s = this.state;
+    const sc = this.scenario;
+
+    if (s.phase === 'opening') {
+      s.clock.openingRemaining = Math.max(0, s.clock.openingRemaining - dt);
+      if (!this.buildingAnnounced && s.clock.openingRemaining < TUNING.openingSeconds * 0.45) {
+        this.buildingAnnounced = true;
+        s.weather = { ...sc.weatherBuilding };
+        this.emit({ kind: 'weather', weather: s.weather });
+        this.say('Dispatch', sc.pattern === 'closing' ? 'Wind is building and the ceiling is coming down. Storm pulse is close.' : 'Breaks in the cloud to the north. One more pulse to come through.', 'warn');
+      }
+      if (s.clock.openingRemaining <= 0) this.beginStorm();
+      return;
+    }
+
+    if (s.phase === 'storm') {
+      const t = s.clock.phaseElapsed;
+      if (this.stormStage === 0 && t >= TUNING.naturalReleaseAt) {
+        this.stormStage = 1;
+        this.naturalReleases();
+      }
+      if (this.stormStage === 1 && t >= TUNING.incidentSlideAt) {
+        this.stormStage = 2;
+        this.release('hourglass', 'incident');
+      }
+      if (t >= TUNING.stormSeconds) this.beginIncident();
+      return;
+    }
+
+    if (s.phase === 'incident' && !s.patient) {
+      this.#hidden.buriedVitality = Math.max(VITALITY.floor, this.#hidden.buriedVitality - VITALITY.buriedPerSecond * dt);
+      // Helpers keep digging between the player's own strokes.
+      if (s.search.strike && s.search.digProgress > 0 && s.search.digProgress < 1) {
+        let help = 0;
+        if (s.tomas.state === 'on-scene' && dist(s.tomas.pos, s.search.strike) < DIG.helperRange) help += DIG.tomasPerSecond;
+        if ((s.moxie.state === 'alert' || s.moxie.state === 'heel') && dist(s.moxie.pos, s.search.strike) < DIG.helperRange) help += DIG.moxiePerSecond;
+        s.search.digProgress = Math.min(1, s.search.digProgress + help * dt);
+        if (s.search.digProgress >= 1) this.completeExcavation();
+      }
+    }
+  }
+
+  private beginStorm(): void {
+    const s = this.state;
+    if (s.phase !== 'opening') return;
+    this.transition('storm');
+    this.stormStage = 0;
+    s.weather = { ...this.scenario.weatherStorm };
+    s.liftRunning = false;
+    this.emit({ kind: 'weather', weather: s.weather });
+    stepHelicopter(s.heli, s.weather, 0);
+    s.facts.heliFlyable = s.weather.ceiling === 'flyable';
+    if (s.weather.ceiling === 'grounded') {
+      s.facts.heliGroundedAt = s.clock.shift;
+      this.log('weather', 'Weather closed in. Helicopter grounded: ceiling below minimums. Lifts on wind hold.');
+      this.say('Dispatch', 'Storm pulse is on us. Ceiling is gone: the helicopter is grounded. Lifts are on wind hold.', 'warn');
+    } else {
+      this.log('weather', 'Storm broke. Ceiling lifting: helicopter is flyable. Lifts on hold for the last pulse.');
+      this.say('Dispatch', 'Last pulse coming through, then it breaks. Ceiling is lifting: the helicopter is flyable.', 'good');
+    }
+  }
+
+  private naturalReleases(): void {
+    const s = this.state;
+    for (const id of MANAGED_ZONE_IDS) {
+      const z = s.zones[id];
+      const value = this.instabilityOf(id);
+      const startTruth = this.scenario.zones[id].truth;
+      s.facts.zoneOutcome[id] = {
+        categoryAtPulse: categoryOf(value),
+        categoryAtStart: categoryOf(instability(startTruth.load, startTruth.weakLayer, z.readings.slope, z.readings.tempTrend)),
+        statusAtPulse: z.status,
+      };
+      if (value < NATURAL_THRESHOLD) continue;
+      const wasOpen = z.status === 'open';
+      if (pointInPolygon(s.player.pos, ZONES[id].polygon)) s.facts.crewInRelease.push({ zoneId: id, who: 'lead' });
+      if (pointInPolygon(s.tomas.pos, ZONES[id].polygon)) s.facts.crewInRelease.push({ zoneId: id, who: 'tomas' });
+      const caught = wasOpen ? shakeGuestsIn(s.guests, this.guestBrains, id) : 0;
+      s.facts.naturalReleases.push({ zoneId: id, status: z.status, guestsCaught: caught });
+      this.release(id, 'natural');
+      z.observations.unshift({ source: 'result', text: 'Released on its own in the storm pulse.', takenAt: s.clock.shift, stale: false });
+      if (wasOpen) {
+        z.status = 'closed';
+        z.closedAt = s.clock.shift;
+        this.emit({ kind: 'zone-status', zoneId: id, status: 'closed' });
+        const who = caught > 0 ? `${caught} guest${caught === 1 ? ' was' : 's were'} caught on the surface and walked out shaken` : 'nobody happened to be in the path';
+        this.log('release', `${ZONES[id].name} released naturally while OPEN: ${who}.`);
+        this.say('Dispatch', `${ZONES[id].name} just released on its own while it was open. ${caught > 0 ? `${caught} guest${caught === 1 ? '' : 's'} caught on the surface, shaken, walking out.` : 'Nobody was in the path. That was luck.'} It is closed now.`, 'warn');
+      } else {
+        this.log('release', `${ZONES[id].name} released naturally while closed. Nobody was in it.`);
+        this.say('Dispatch', `${ZONES[id].name} released on its own. It was closed and empty. The closure held.`, 'good');
+      }
+    }
+  }
+
+  private beginIncident(): void {
+    const s = this.state;
+    const plan = planIncident(s.seed, s.facts.intel);
+    this.#hidden.incident = plan.truth;
+    this.#hidden.buriedVitality = VITALITY.start;
+    this.transition('incident');
+    s.incident = {
+      dispatchedAt: s.clock.shift,
+      lastKnown: plan.lastKnown,
+      searchArea: { center: plan.searchCenter, radius: plan.searchRadius },
+      intel: s.facts.intel,
+      reachedSearchArea: false,
+    };
+    s.clock.incident = 0;
+    s.clock.incidentRunning = true;
+    s.facts.dispatchAt = s.clock.shift;
+    s.facts.searchRadius = plan.searchRadius;
+    s.facts.northBowlStatusAtDispatch = s.zones['north-bowl'].status;
+    s.facts.response.distance = 0;
+    this.inDebrisBefore = false;
+    this.log('dispatch', `Dispatch: burial reported in Hourglass Gully. First search area ${plan.searchRadius} m${s.facts.intel ? ' (tightened by the morning drone photo)' : ''}.`);
+    this.say('Dispatch', dispatchCall(s.facts.intel, plan.searchRadius), 'warn');
+    const nb = s.zones['north-bowl'].status;
+    if (nb === 'closed' || nb === 'needs-recheck') {
+      this.say('Dispatch', 'North Bowl is unverified, so Bowl Traverse is restricted. The crew-safe way in is Toe Trail from Bowl Bench.', 'warn');
+    } else {
+      this.say('Dispatch', 'North Bowl is cleared for crew. Bowl Traverse to Rope Gate is the direct way in.', 'info');
+    }
+    this.tomasRespond();
+  }
+
+  private finish(): void {
+    const s = this.state;
+    if (s.phase !== 'evacuation') return;
+    this.transition('debrief');
+    s.debrief = buildDebrief(s);
+  }
+
+  // -------------------------------------------------------------------------
+  // Movement
+  // -------------------------------------------------------------------------
+
+  private inDenseDebris(p: Vec): boolean {
+    return this.state.debris.some((d) => d.coverage > 0.5 && pointInPolygon(p, d.polygon));
+  }
+
+  private movePlayer(dt: number): void {
+    const s = this.state;
+    const p = s.player;
+    let dir = normalize(this.input);
+    if (length(dir) < 0.01 && p.moveTarget) {
+      const gap = dist(p.pos, p.moveTarget);
+      if (gap < 8) p.moveTarget = null;
+      else dir = normalize(sub(p.moveTarget, p.pos));
+    }
+    p.moving = false;
+    if (length(dir) < 0.01) return;
+
+    if (p.channel) {
+      p.channel = null;
+      this.toast('Interrupted', 'warn');
+    }
+    p.facing = dir;
+    const from = p.pos;
+    let next = from;
+
+    if (p.mode === 'snowmobile') {
+      const wanted = add(from, scale(dir, TUNING.speedSnowmobile * dt));
+      const candidate = constrainToNetwork(wanted, 'snowmobile', TUNING.snowmobileCorridor);
+      if (this.inDenseDebris(candidate)) {
+        if (s.clock.shift - this.debrisToastAt > 4) {
+          this.debrisToastAt = s.clock.shift;
+          this.toast('Dense debris: the snowmobile cannot cross. Dismount (E) and go on foot', 'warn');
+        }
+      } else {
+        next = candidate;
+      }
+      s.snowmobile.pos = { ...next };
+      s.snowmobile.facing = { ...dir };
+    } else if (p.mode === 'snowcat') {
+      const wanted = add(from, scale(dir, EVAC.catDriveSpeed * dt));
+      next = constrainToNetwork(wanted, 'snowcat', EVAC.catCorridor);
+      const moved = dist(from, next);
+      if (moved > 0.01) s.cat.facing = normalize(sub(next, from));
+      s.cat.pos = { ...next };
+      s.facts.cat.driveDistance += moved;
+    } else {
+      const packed = (nearestOnNetwork(from, 'snowmobile')?.distance ?? 999) < 55;
+      const debris = this.inDenseDebris(from);
+      let speed: number;
+      if (p.mode === 'towing') speed = packed && !debris ? EVAC.towSpeedPacked : EVAC.towSpeedDeep;
+      else speed = debris ? TUNING.speedFootDebris : packed ? TUNING.speedFootPacked : TUNING.speedFoot;
+      const stepVec = scale(dir, speed * dt);
+      const full = add(from, stepVec);
+      if (walkable(full)) next = full;
+      else if (walkable({ x: full.x, y: from.y })) next = { x: full.x, y: from.y };
+      else if (walkable({ x: from.x, y: full.y })) next = { x: from.x, y: full.y };
+      if (p.mode === 'towing') s.facts.towDistance += dist(from, next);
+    }
+
+    const moved = dist(from, next);
+    p.moving = moved > 0.01;
+    p.pos = next;
+
+    if (s.phase === 'incident' && s.facts.response.arrivedAt === null) {
+      s.facts.response.distance += moved;
+      const inDebris = pointInPolygon(p.pos, ZONES.hourglass.debrisPolygon);
+      if (inDebris && !this.inDebrisBefore) {
+        s.facts.response.arrivedAt = s.clock.shift;
+        s.facts.response.entry = classifyEntry(p.pos);
+        if (s.incident) s.incident.reachedSearchArea = true;
+        const took = s.clock.shift - (s.facts.dispatchAt ?? s.clock.shift);
+        this.log('response', `Reached the debris ${this.clockText(took)} after dispatch, by ${s.facts.response.entry === 'rope-gate' ? 'Rope Gate (Bowl Traverse)' : s.facts.response.entry === 'toe' ? 'Hourglass Toe (Toe Trail)' : 'an off-route line'}: ${Math.round(s.facts.response.distance)} m travelled.`);
+      }
+      this.inDebrisBefore = inDebris;
+    }
+  }
+
+  private stepChannel(dt: number): void {
+    const s = this.state;
+    const c = s.player.channel;
+    if (!c) return;
+    c.elapsed += dt;
+    if (c.elapsed < c.duration) return;
+    s.player.channel = null;
+    if (c.kind === 'recheck' && c.zoneId) {
+      this.completeRecheck(c.zoneId, 'lead');
+      return;
+    }
+    const patient = s.patient;
+    if (c.kind !== 'stabilize' || !patient) return;
+    this.emit({ kind: 'stabilize-step', step: patient.stabilizeStep });
+    this.toast(STABILIZE_STEPS[patient.stabilizeStep], 'good');
+    patient.stabilizeStep++;
+    if (patient.stabilizeStep < TUNING.stabilizeSteps) return;
+    patient.stabilized = true;
+    patient.carrier = 'sled';
+    s.player.mode = 'towing';
+    s.facts.stabilizedAt = s.clock.shift;
+    s.facts.vitalityAtStabilized = patient.vitality;
+    this.transition('evacuation');
+    this.log('rescue', `${patient.name} stabilised and packaged in the rescue sled.`);
+    const air = s.weather.ceiling === 'flyable';
+    this.say(
+      'Dispatch',
+      air
+        ? 'Patient is packaged. Helicopter is flyable: tow to Bench Landing Zone, or use the snowcat or the sled down Homeward.'
+        : 'Patient is packaged. No helicopter today. Tow to the snowcat at Bowl Bench, or take the sled all the way down Homeward.',
+      'info',
+    );
+  }
+
+  private stepPatient(dt: number): void {
+    const s = this.state;
+    const patient = s.patient;
+    if (!patient || patient.carrier === 'delivered') return;
+    if (s.facts.deliveredAt !== null) return;
+    drainPatient(patient, s.weather, dt);
+    if (patient.carrier === 'sled') {
+      patient.pos = sub(s.player.pos, scale(s.player.facing, 40));
+      if (s.facts.cat.patientAtPickupAt === null && dist(s.player.pos, NODES[EVAC.pickupNode]) < EVAC.loadRange) {
+        s.facts.cat.patientAtPickupAt = s.clock.shift;
+      }
+    }
+    else if (patient.carrier === 'snowcat') patient.pos = { ...s.cat.pos };
+  }
+
+  // -------------------------------------------------------------------------
+  // Crew
+  // -------------------------------------------------------------------------
+
+  private stepTomas(dt: number): void {
+    const s = this.state;
+    const t = s.tomas;
+    if (t.state === 'traveling') {
+      if (followPath(t, TUNING.tomasSpeed, dt)) {
+        const cp = t.zoneId ? controlPointOf(t.zoneId) : null;
+        t.state = 'posted';
+        t.status = cp ? `Posted at ${cp.name}` : 'Posted';
+      }
+    }
+    if (t.state === 'posted' && t.zoneId && s.phase === 'opening') {
+      const z = s.zones[t.zoneId];
+      const needs = z.status === 'needs-recheck' || (z.status === 'closed' && this.#hidden.knowledge[t.zoneId].weakLayer !== 'tested');
+      if (needs && dist(t.pos, controlPointOf(t.zoneId).pos) < 40) {
+        t.state = 'rechecking';
+        t.timer = TUNING.tomasRecheckSeconds;
+        t.status = `Inspecting ${ZONES[t.zoneId].name}`;
+      }
+    }
+    if (t.state === 'rechecking') {
+      t.timer -= dt;
+      t.status = `Inspecting ${t.zoneId ? ZONES[t.zoneId].name : ''}: ${Math.ceil(Math.max(0, t.timer))} s`;
+      if (t.timer <= 0 && t.zoneId) {
+        this.completeRecheck(t.zoneId, 'tomas');
+        t.state = 'posted';
+        t.status = `Posted at ${controlPointOf(t.zoneId).name}`;
+      }
+    }
+    if (t.state === 'responding') {
+      if (followPath(t, TUNING.tomasSpeed, dt)) {
+        t.state = 'on-scene';
+        t.status = 'On the debris, coming to you';
+      }
+    }
+    if (t.state === 'on-scene') {
+      const goal = s.search.strike ?? s.player.pos;
+      const gap = dist(t.pos, goal);
+      if (gap > 62) {
+        t.facing = normalize(sub(goal, t.pos));
+        t.pos = add(t.pos, scale(t.facing, Math.min(gap - 60, TUNING.tomasFootSpeed * dt)));
+        t.status = 'On the debris, coming to you';
+      } else {
+        if (s.facts.tomasArrivedAt === null && (s.phase === 'incident' || s.phase === 'evacuation')) {
+          s.facts.tomasArrivedAt = s.clock.shift;
+          this.log('crew', `Tomas reached you ${this.clockText(s.clock.shift - (s.facts.dispatchAt ?? 0))} after dispatch, from ${s.facts.tomasFrom}.`);
+          this.say('Tomas', 'With you. I have a shovel.', 'good');
+        }
+        t.status = s.patient ? 'With you on the debris' : s.search.strike ? 'Digging with you' : 'With you, ready to dig';
+      }
+      if (s.phase === 'evacuation' && s.player.mode === 'snowcat') t.status = 'Sweeping the debris';
+    }
+  }
+
+  private tomasRespond(): void {
+    const s = this.state;
+    const t = s.tomas;
+    const nb = s.zones['north-bowl'];
+    const direct = !(nb.status === 'closed' || nb.status === 'needs-recheck') && !nb.released;
+    const goal: NodeId = direct ? 'rope-gate' : 'hourglass-toe';
+    const from = nearestNode(t.pos, 'snowmobile');
+    const route = findRoute(from, goal, 'snowmobile', direct ? undefined : new Set(['bowl-traverse']));
+    s.facts.tomasFrom = NODE_NAMES[from];
+    t.path = route ? route.points : [{ ...NODES[goal] }];
+    t.pathIndex = 0;
+    t.state = 'responding';
+    t.zoneId = null;
+    t.post = goal;
+    t.status = `Responding from ${NODE_NAMES[from]}`;
+    this.say('Tomas', `Responding from ${NODE_NAMES[from]} by ${direct ? 'Bowl Traverse' : 'Toe Trail'}.`, 'info');
+  }
+
+  // -------------------------------------------------------------------------
+  // Slides
+  // -------------------------------------------------------------------------
+
+  private stepSlides(dt: number): void {
+    const s = this.state;
+    for (const slide of s.slides) {
+      slide.progress = Math.min(1, slide.progress + dt / slide.duration);
+      const debris = s.debris.find((d) => d.zoneId === slide.zoneId);
+      if (debris) debris.coverage = Math.max(debris.coverage, slide.progress);
+    }
+    s.slides = s.slides.filter((slide) => slide.progress < 1);
+  }
+
+  // -------------------------------------------------------------------------
+  // Tracking
+  // -------------------------------------------------------------------------
+
+  private trackRestricted(dt: number): void {
+    const s = this.state;
+    for (const id of Object.keys(ZONES) as ZoneId[]) {
+      const inside = this.isRestricted(id) && pointInPolygon(s.player.pos, ZONES[id].polygon);
+      if (inside) {
+        s.facts.restrictedSeconds += dt;
+        if (!this.wasRestricted[id]) {
+          s.facts.restricted.push({ zoneId: id, at: s.clock.shift, phase: s.phase });
+          this.emit({ kind: 'restricted', zoneId: id });
+          this.log('crew', `Entered restricted terrain: ${ZONES[id].name} (${ZONES[id].kind === 'boundary' ? 'out of bounds' : 'closed and unverified'}).`);
+          this.toast(`Restricted terrain: ${ZONES[id].name} is ${ZONES[id].kind === 'boundary' ? 'out of bounds' : 'closed and unverified'}. Crew exposure logged`, 'warn');
+        }
+      }
+      this.wasRestricted[id] = inside;
+    }
+  }
+
+  private trackLandmarks(): void {
+    const s = this.state;
+    const now = s.clock.shift;
+    for (const id of Object.keys(LANDMARKS) as LandmarkId[]) {
+      const l = LANDMARKS[id];
+      if (l.kind === 'tower' && !l.memorable) continue;
+      let near: boolean;
+      if (l.kind === 'zone') near = pointInPolygon(s.player.pos, ZONES[id as ZoneId].polygon);
+      else if (l.kind === 'treeline') near = Math.abs(s.player.pos.y - treelineY(s.player.pos.x)) < 60 && s.player.pos.x > 780;
+      else near = dist(s.player.pos, l.pos) < (l.kind === 'building' ? 230 : 150);
+      if (!near) continue;
+      const last = this.landmarkSeen[id];
+      this.landmarkSeen[id] = now;
+      if (last === undefined || now - last > 30) this.emit({ kind: 'landmark', id, name: l.name });
+    }
+  }
+}
+
+/** Route edges a snowmobile cannot currently use because dense debris sits on them. */
+export function edgesUnderDebris(state: MissionState): string[] {
+  const blocked: string[] = [];
+  for (const e of EDGES) {
+    if (e.points.some((p) => state.debris.some((d) => d.coverage > 0.5 && pointInPolygon(p, d.polygon)))) blocked.push(e.id);
+  }
+  return blocked;
+}
+
+export { CAT_BASE_NODE };
