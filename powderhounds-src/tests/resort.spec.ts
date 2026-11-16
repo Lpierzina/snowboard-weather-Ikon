@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { dist, pointInPolygon } from '../src/sim/geometry';
+import { closestPointOnPolyline, dist, pointInPolygon } from '../src/sim/geometry';
 import { CAT_BASE_NODE, CAT_STAGED_NODE, catRouteLength } from '../src/sim/evacuation';
-import { MissionSim } from '../src/sim/mission';
+import { MissionSim, TUNING } from '../src/sim/mission';
 import {
   EDGES,
   ITINERARIES,
@@ -108,6 +108,27 @@ describe('one resort, one set of coordinates', () => {
     expect(EDGES.find((e) => e.id === 'toe-trail')!.zoneId).toBeUndefined();
     expect(EDGES.find((e) => e.id === 'bowl-traverse')!.points.some((p) => pointInPolygon(p, ZONES['north-bowl'].polygon))).toBe(true);
     expect(EDGES.find((e) => e.id === 'toe-trail')!.points.some((p) => pointInPolygon(p, ZONES['north-bowl'].polygon))).toBe(false);
+  });
+
+  test('roads that do not cross a zone stay a full riding corridor clear of it', () => {
+    // A rider may drift this far off a road. Riding a road past closed terrain must never count as entering it.
+    for (const edge of EDGES) {
+      for (const id of MANAGED_ZONE_IDS) {
+        if (edge.zoneId === id) continue;
+        const outline = [...ZONES[id].polygon, ZONES[id].polygon[0]];
+        let nearest = Infinity;
+        for (let i = 1; i < edge.points.length; i++) {
+          const a = edge.points[i - 1];
+          const b = edge.points[i];
+          for (let t = 0; t <= 1; t += 0.02) {
+            const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+            expect(pointInPolygon(p, ZONES[id].polygon), `${edge.id} enters ${id}`).toBe(false);
+            nearest = Math.min(nearest, closestPointOnPolyline(p, outline).distance);
+          }
+        }
+        expect(nearest, `${edge.id} runs ${Math.round(nearest)} m from ${id}`).toBeGreaterThan(TUNING.snowmobileCorridor + 10);
+      }
+    }
   });
 
   test('the snowcat can reach the pickup from both morning spots and the staged one is much closer', () => {

@@ -177,7 +177,7 @@ export const ZONES: Record<ZoneId, Zone> = {
     polygon: [
       { x: 760, y: 820 },
       { x: 1000, y: 640 },
-      { x: 1380, y: 620 },
+      { x: 1380, y: 660 },
       { x: 1620, y: 800 },
       { x: 1640, y: 1150 },
       { x: 1500, y: 1480 },
@@ -212,8 +212,8 @@ export const ZONES: Record<ZoneId, Zone> = {
     name: 'Kestrel Chutes',
     kind: 'managed',
     polygon: [
-      { x: 2150, y: 560 },
-      { x: 2700, y: 520 },
+      { x: 2200, y: 650 },
+      { x: 2700, y: 540 },
       { x: 2960, y: 800 },
       { x: 2900, y: 1300 },
       { x: 2620, y: 1480 },

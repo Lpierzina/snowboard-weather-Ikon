@@ -260,6 +260,22 @@ describe('scoring follows what happened', () => {
     expect(score(safe.sim, 'decisions')).toBe(100);
   });
 
+  test('riding the ridge roads to either control point past closed terrain is never logged as entering it', () => {
+    const bowl = playShift(DEFAULT_SEED, { stageCat: true, evac: 'snowcat' });
+    const chutes = playShift(ALTERNATE_SEED, {
+      stageCat: false,
+      recon: [{ kind: 'field', zoneId: 'kestrel-chutes' }],
+      close: ['kestrel-chutes'],
+      cannonAndRecheck: 'kestrel-chutes',
+      evac: 'helicopter',
+    });
+    for (const run of [bowl, chutes]) {
+      expect(run.sim.state.facts.rechecks.length).toBe(1);
+      expect(run.sim.state.facts.restricted).toEqual([]);
+      expect(score(run.sim, 'crew')).toBe(100);
+    }
+  });
+
   test('a morning drone photo of Hourglass tightens the first search area', () => {
     const blind = playShift(DEFAULT_SEED, { stageCat: true, evac: 'snowcat', recon: [{ kind: 'field', zoneId: 'north-bowl' }] });
     const intel = playShift(DEFAULT_SEED, { stageCat: true, evac: 'snowcat', recon: [{ kind: 'drone', zoneId: 'hourglass' }, { kind: 'drone', zoneId: 'spruce-glades' }] });
