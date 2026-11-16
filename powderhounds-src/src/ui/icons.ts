@@ -34,6 +34,8 @@ export const ICON = {
   fit: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path d="M7.5 16.5 11 10l2.2 3.4 1.5-1.9 2.8 5Z" fill="currentColor" stroke-width="1"/>'),
   'chevron-down': svg('<path d="M5.5 9 12 15.5 18.5 9"/>'),
   'chevron-up': svg('<path d="M5.5 15 12 8.5 18.5 15"/>'),
+  tools: svg('<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>'),
+  stop: svg('<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>'),
   sound: svg('<path d="M4 9.5v5h4l5 4v-13l-5 4Z"/><path d="M16.5 9a4.5 4.5 0 0 1 0 6"/>'),
 } as const;
 

@@ -4,12 +4,13 @@
 import type { App } from '../app/app';
 import { ABILITY_ORDER } from '../app/app';
 import { dist } from '../sim/geometry';
+import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { STABILIZE_STEPS, TUNING } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { LANDMARKS, MANAGED_ZONE_IDS, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
 import { ALTERNATE_SEED, DEFAULT_SEED } from '../sim/scenario';
 import { clockText } from '../sim/scoring';
-import { bandWords } from '../sim/search';
+import { MOXIE, bandWords } from '../sim/search';
 import { HAZARD_LABELS, bandLabel, loadLabel, slopeLabel, trendLabel } from '../sim/snowpack';
 import type { AbilityId, AbilityStatus, MissionState, Observation, Phase, ZoneStatus } from '../sim/types';
 import type { IconName } from './icons';
@@ -111,9 +112,21 @@ export function statusBar(app: App): string {
   </div>`;
 }
 
-export function topButtons(app: App): string {
+export function topButtons(app: App, radio: { open: boolean; unread: boolean } = { open: false, unread: false }): string {
   const s = app.sim.state;
   const ops = app.view === 'ops';
+  if (app.touch) {
+    // Fingers get the name of each button under its icon, and no key to press.
+    const last =
+      app.layout === 'wide'
+        ? `<button type="button" class="tbtn" data-act="help" aria-label="Controls and help">${ICON.help}<span>Help</span></button>`
+        : `<button type="button" class="tbtn${radio.open ? ' is-on' : ''}" data-act="radio-toggle" aria-expanded="${radio.open}" aria-label="Radio log${radio.unread ? ': new message' : ''}">${ICON.radio}<span>Radio</span>${radio.unread ? '<i class="tbtn__dot"></i>' : ''}</button>`;
+    return `<div class="topbtns">
+      <button type="button" class="tbtn" data-act="view" aria-label="${ops ? 'Switch to field view' : 'Open the operations map'}">${ICON[ops ? 'field' : 'map']}<span>${ops ? 'Field' : 'Map'}</span></button>
+      <button type="button" class="tbtn${s.paused ? ' is-on' : ''}" data-act="pause" aria-label="${s.paused ? 'Resume' : 'Pause'}" aria-pressed="${s.paused}">${ICON[s.paused ? 'play' : 'pause']}<span>${s.paused ? 'Resume' : 'Pause'}</span></button>
+      ${last}
+    </div>`;
+  }
   return `<div class="topbtns">
     <button type="button" class="tbtn tbtn--wide" data-act="view" aria-label="${ops ? 'Switch to field view' : 'Open the operations map'} (M)">${ICON[ops ? 'field' : 'map']}<span>${ops ? 'Field' : 'Map'}</span><kbd>M</kbd></button>
     <button type="button" class="tbtn${s.paused ? ' is-on' : ''}" data-act="pause" aria-label="${s.paused ? 'Resume' : 'Pause'} (Space)" aria-pressed="${s.paused}">${ICON[s.paused ? 'play' : 'pause']}</button>
@@ -171,6 +184,8 @@ interface Objective {
 
 function objectives(app: App): { title: string; items: Objective[]; extra: string } {
   const s = app.sim.state;
+  // The same steps, named by the key on a keyboard and by the button on a touchscreen.
+  const how = (key: string, button: string): string => (app.touch ? button : key);
   const closed = MANAGED_ZONE_IDS.filter((id) => s.zones[id].status !== 'open');
   const pending = MANAGED_ZONE_IDS.filter((id) => s.zones[id].status === 'needs-recheck');
   switch (s.phase) {
@@ -207,10 +222,10 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
         title: 'Burial in Hourglass Gully',
         items: [
           { done: reached, text: 'Reach the debris in Hourglass Gully' },
-          { done: alerted || strike, text: 'Send Moxie (1) to narrow the search', optional: true },
-          { done: strike, text: 'Confirm the spot with the Echo Probe (3)' },
-          { done: out, text: 'Dig (hold E)' },
-          { done: false, text: out ? `Stabilise the patient (E): ${s.patient?.stabilizeStep ?? 0} of ${TUNING.stabilizeSteps}` : 'Stabilise the patient (E)' },
+          { done: alerted || strike, text: how('Send Moxie (1) to narrow the search', 'Send Moxie to narrow the search: Search, then tap the snow'), optional: true },
+          { done: strike, text: how('Confirm the spot with the Echo Probe (3)', 'Confirm the spot with the Echo Probe: tap Probe as you walk') },
+          { done: out, text: how('Dig (hold E)', 'Dig: hold Excavate') },
+          { done: false, text: out ? `${how('Stabilise the patient (E)', 'Stabilise the patient')}: ${s.patient?.stabilizeStep ?? 0} of ${TUNING.stabilizeSteps}` : how('Stabilise the patient (E)', 'Stabilise the patient') },
         ],
         extra: '',
       };
@@ -219,10 +234,10 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
       const flyable = s.weather.ceiling === 'flyable';
       const cat = s.cat.state;
       const items: Objective[] = [];
-      if (s.player.mode === 'snowcat') items.push({ done: false, text: 'Drive Homeward to the Base Aid Station, then unload (E)' });
+      if (s.player.mode === 'snowcat') items.push({ done: false, text: how('Drive Homeward to the Base Aid Station, then unload (E)', 'Drive Homeward to the Base Aid Station, then Unload') });
       else {
-        items.push({ done: false, text: cat === 'parked' ? 'Snowcat: call it (7), then tow the sled to Bowl Bench' : cat === 'enroute' ? `Snowcat: tow the sled to Bowl Bench. ${Math.round(s.cat.remaining)} m out` : 'Snowcat is at Bowl Bench: tow the sled to it and load (E)' });
-        if (flyable) items.push({ done: false, text: s.heli.state === 'landed' ? 'Helicopter is on the pad: tow to Bench Landing Zone and hand off (E)' : s.heli.state === 'inbound' ? 'Helicopter inbound: tow to Bench Landing Zone' : 'Helicopter: call it (8), then tow to Bench Landing Zone' });
+        items.push({ done: false, text: cat === 'parked' ? how('Snowcat: call it (7), then tow the sled to Bowl Bench', 'Snowcat: tap Snowcat to call it, then tow the sled to Bowl Bench') : cat === 'enroute' ? `Snowcat: tow the sled to Bowl Bench. ${Math.round(s.cat.remaining)} m out` : how('Snowcat is at Bowl Bench: tow the sled to it and load (E)', 'Snowcat is at Bowl Bench: tow the sled to it, then Load Patient') });
+        if (flyable) items.push({ done: false, text: s.heli.state === 'landed' ? how('Helicopter is on the pad: tow to Bench Landing Zone and hand off (E)', 'Helicopter is on the pad: tow to Bench Landing Zone, then Hand Off') : s.heli.state === 'inbound' ? 'Helicopter inbound: tow to Bench Landing Zone' : how('Helicopter: call it (8), then tow to Bench Landing Zone', 'Helicopter: tap Helicopter to call it, then tow to Bench Landing Zone') });
         items.push({ done: false, text: 'Or tow the sled down Homeward to the Base Aid Station', optional: true });
       }
       return { title: s.facts.deliveredAt !== null ? 'Patient delivered' : 'Get the patient to care', items, extra: '' };
@@ -232,7 +247,38 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
   }
 }
 
+/** Follow Route, or Stop while a route is being followed. The touch version of the G key, with the reason printed when it cannot start. */
+export function routeButton(app: App, withPlace: boolean): string {
+  const wp = app.sim.state.waypoint;
+  if (app.riding) return button('stop-route', 'Stop', { icon: 'stop', small: true, hint: withPlace ? 'following the route' : undefined, selected: true });
+  const place = wp && withPlace ? `${wp.label} · ${Math.round(dist(wp.pos, app.sim.state.player.pos))} m` : undefined;
+  return button('ride', 'Follow Route', { icon: 'flag', small: true, hint: place, reason: app.checkRide() });
+}
+
+function touchTracker(app: App, open: boolean): string {
+  const s = app.sim.state;
+  const o = objectives(app);
+  const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
+  const wp = s.waypoint;
+  const m = s.moxie;
+  // What the dog is doing, in words, while she is out working: her portrait is too small to carry it on a phone.
+  const working = s.phase === 'incident' && !s.patient && !m.aboard && m.state !== 'heel';
+  const cue = working ? `<span class="tracker__moxie tracker__moxie--${m.state}">Moxie: ${esc(m.state === 'recovering' ? `recovering, ${Math.ceil(m.recoverIn)} s` : m.cue)}</span>` : '';
+  const waypoint = wp
+    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, s.player.pos))} m</span><button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button></div>`
+    : '';
+  return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
+    <div class="tracker__row">
+      <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
+      ${wp ? routeButton(app, true) : ''}
+    </div>
+    <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
+    ${o.extra}${waypoint}
+  </section>`;
+}
+
 export function tracker(app: App, open: boolean): string {
+  if (app.touch) return touchTracker(app, open);
   const o = objectives(app);
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = app.sim.state.waypoint;
@@ -245,6 +291,79 @@ export function tracker(app: App, open: boolean): string {
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
     ${o.extra}${waypoint}
   </section>`;
+}
+
+// --- touch controls ----------------------------------------------------------
+
+function abilityStatus(app: App): (id: AbilityId) => AbilityStatus {
+  const statuses = app.sim.abilities(app.selection.zone ?? app.sim.state.mark);
+  return (id) => statuses.find((x) => x.id === id) as AbilityStatus;
+}
+
+const isTargeting = (app: App, id: AbilityId): boolean => (id === 'moxie-search' && app.targeting === 'moxie') || (id === 'ridge-cannon' && app.targeting === 'cannon');
+
+function cooldownMarks(a: AbilityStatus): string {
+  const cd = a.cooldown > 0 && a.cooldownTotal > 0 ? Math.min(1, a.cooldown / a.cooldownTotal) : 0;
+  return cd > 0 ? `<span class="ab__cd" style="height:${Math.round(cd * 100)}%"></span><span class="ab__sec">${Math.ceil(a.cooldown)}</span>` : '';
+}
+
+/**
+ * The thumb controls on the right: the tools the moment calls for, the tray with the rest, and one button
+ * that is named for what it will do. They call the same App actions as the keys and the ability bar.
+ */
+export function deck(app: App, trayOpen: boolean): string {
+  const s = app.sim.state;
+  const status = abilityStatus(app);
+  const field = app.view === 'field';
+  const quick = (id: AbilityId): string => {
+    const a = status(id);
+    const targeting = isTargeting(app, id);
+    return `<button type="button" class="qt${a.ok ? '' : ' qt--locked'}${a.active ? ' qt--active' : ''}${targeting ? ' qt--targeting' : ''}" data-act="ability" data-id="${id}" data-key="q-${id}" aria-label="${esc(ABILITY_INFO[id].name)}. ${esc(a.ok ? 'Ready' : a.reason)}"${a.ok ? '' : ' aria-disabled="true"'}>
+      ${ICON[id]}<span class="qt__name">${TOOL_SHORT[id]}</span>
+      ${a.uses !== null ? `<span class="ab__uses">${a.uses}</span>` : ''}${cooldownMarks(a)}${a.ok ? '' : `<span class="ab__lock">${ICON.lock}</span>`}
+    </button>`;
+  };
+  const tools = field ? quickTools(s, app.sim.controlPointZoneNear(s.player.pos) !== null) : [];
+
+  const action = app.sim.currentInteraction();
+  const channel = s.player.channel;
+  let main: string;
+  if (channel) {
+    main = `<div class="action action--busy" role="status"><b>${channel.kind === 'recheck' ? 'Inspecting' : 'Stabilising'}</b><small>Hold still</small></div>`;
+  } else if (!action) {
+    main = field ? `<button type="button" class="action action--none" data-act="interact" aria-disabled="true" aria-label="No action: nothing in reach"><b>No action</b><small>Nothing in reach</small></button>` : '';
+  } else {
+    const label = actionLabel(action, s);
+    main = `<button type="button" class="action${action.ok ? '' : ' action--locked'}${action.id === 'dig' ? ' action--hold' : ''}" data-act="interact" data-id="${action.id}" aria-label="${esc(action.label)}${action.ok ? '' : `. ${esc(action.reason)}`}"${action.ok ? '' : ' aria-disabled="true"'}><b>${esc(label.title)}</b><small>${action.ok ? esc(label.note) : `${ICON.lock}${esc(action.reason)}`}</small></button>`;
+  }
+  return `<div class="deck" role="toolbar" aria-label="Actions and tools">
+    ${tools.length ? `<div class="deck__quick">${tools.map(quick).join('')}</div>` : ''}
+    <div class="deck__main"><button type="button" class="qt qt--tools${trayOpen ? ' is-on' : ''}" data-act="tray-toggle" aria-expanded="${trayOpen}" aria-label="${trayOpen ? 'Close the tools tray' : 'Tools: every ability'}">${ICON.tools}<span class="qt__name">Tools</span></button>${main}</div>
+  </div>`;
+}
+
+/** Every ability, each with its name and its state in words, so a locked tool explains itself without a hover. */
+export function toolsTray(app: App): string {
+  const status = abilityStatus(app);
+  const cell = (id: AbilityId): string => {
+    const a = status(id);
+    const targeting = isTargeting(app, id);
+    const state = targeting ? 'Choosing a target' : a.ok ? (a.active ? 'Working' : 'Ready') : a.reason;
+    return `<button type="button" class="tool${a.ok ? '' : ' tool--locked'}${a.active ? ' tool--active' : ''}${targeting ? ' tool--targeting' : ''}" data-act="ability" data-id="${id}" data-key="${id}"${a.ok ? '' : ' aria-disabled="true"'}>
+      <span class="tool__icon">${ICON[id]}${a.uses !== null ? `<span class="ab__uses">${a.uses}</span>` : ''}${cooldownMarks(a)}</span>
+      <span class="tool__body"><b>${esc(ABILITY_INFO[id].name)}</b><span class="tool__state ${a.ok ? 'ok' : 'no'}">${a.ok ? '' : ICON.lock}${esc(state)}</span></span>
+    </button>`;
+  };
+  return `<section class="tray" aria-label="Tools">
+    <header class="tray__head"><h2>Tools</h2><span>A locked tool says what it is waiting for</span><button type="button" class="tbtn" data-act="tray-toggle" aria-label="Close the tools tray">${ICON.cross}</button></header>
+    <div class="tray__grid">${ABILITY_ORDER.map(cell).join('')}</div>
+  </section>`;
+}
+
+/** Targeting on a touchscreen: what the next tap will do, and a button that backs out of it. */
+export function targetBar(app: App): string {
+  const moxie = app.targeting === 'moxie';
+  return `<div class="targetbar" role="status">${ICON[moxie ? 'moxie-search' : 'ridge-cannon']}<span><b>${moxie ? 'Moxie: Search' : 'Ridge Cannon'}</b>${moxie ? `Tap the snow within ${MOXIE.maxSendDistance} m of you. She works a pattern around that point` : 'Tap a preset zone on the map: North Bowl or Kestrel Chutes'}</span><button type="button" class="btn btn--cancel" data-act="cancel-target">${ICON.cross}<span class="btn__label">Cancel</span></button></div>`;
 }
 
 // --- ability bar -------------------------------------------------------------
@@ -273,9 +392,11 @@ export function abilityBar(app: App): string {
 export function prompt(app: App): string {
   const s = app.sim.state;
   const parts: string[] = [];
-  if (app.targeting === 'moxie') parts.push(`<div class="hintline hintline--target">${ICON['moxie-search']}Click where Moxie should search, within ${650} m of you. <kbd>Esc</kbd> cancels</div>`);
-  if (app.targeting === 'cannon') parts.push(`<div class="hintline hintline--target">${ICON['ridge-cannon']}Pick a preset zone on the map: North Bowl or Kestrel Chutes. <kbd>Esc</kbd> cancels</div>`);
-  if (app.route.length > 0) parts.push(`<div class="hintline">${ICON.flag}Following the route. Any move key takes over</div>`);
+  // On a touchscreen the target bar and the action button carry these, so the lines here are the readouts alone.
+  const touch = app.touch;
+  if (app.targeting === 'moxie' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['moxie-search']}Click where Moxie should search, within ${MOXIE.maxSendDistance} m of you. <kbd>Esc</kbd> cancels</div>`);
+  if (app.targeting === 'cannon' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['ridge-cannon']}Pick a preset zone on the map: North Bowl or Kestrel Chutes. <kbd>Esc</kbd> cancels</div>`);
+  if (app.route.length > 0) parts.push(`<div class="hintline">${ICON.flag}Following the route. ${touch ? 'The stick takes over' : 'Any move key takes over'}</div>`);
 
   const reading = s.search.lastReading;
   if (s.phase === 'incident' && !s.patient && reading) {
@@ -293,7 +414,7 @@ export function prompt(app: App): string {
   }
 
   const action = app.sim.currentInteraction();
-  if (action && !channel) {
+  if (action && !channel && !touch) {
     const label = action.id === 'dig' ? 'Dig (hold)' : action.label;
     parts.push(`<button type="button" class="prompt${action.ok ? '' : ' prompt--locked'}" data-act="interact"${action.ok ? '' : ' aria-disabled="true"'}><kbd>E</kbd><span>${esc(label)}</span>${action.ok ? '' : `<em>${ICON.lock}${esc(action.reason)}</em>`}</button>`);
   }
@@ -309,6 +430,23 @@ export function radio(app: App, open: boolean): string {
     <button type="button" class="radio__head" data-act="radio-toggle" aria-expanded="${open}">${ICON.radio}<span>Radio</span><small>${open ? 'less' : 'more'}</small></button>
     <ol class="radio__list" aria-live="polite">${shown.map((m) => `<li class="tone-${m.tone}" data-key="r${m.id}"><b>${esc(m.from)}</b> ${esc(m.text)}</li>`).join('')}</ol>
   </section>`;
+}
+
+/** Compact touch layouts: the whole log, newest first, in a sheet that scrolls like any page. */
+export function radioLog(app: App): string {
+  const s = app.sim.state;
+  const lines = s.radio.slice(-40).reverse();
+  return `<section class="radio radio--log is-open" aria-label="Radio log">
+    <header class="radio__bar">${ICON.radio}<h2>Radio</h2><button type="button" class="tbtn" data-act="radio-toggle" aria-label="Close the radio log">${ICON.cross}</button></header>
+    <ol class="radio__list">${lines.length ? lines.map((m) => `<li class="tone-${m.tone}" data-key="r${m.id}"><b>${esc(m.from)}</b> ${esc(m.text)}</li>`).join('') : '<li>Nothing on the radio yet.</li>'}</ol>
+  </section>`;
+}
+
+/** Compact touch layouts: a new radio call shows for a few seconds, then leaves the mountain clear. */
+export function radioFresh(app: App): string {
+  const m = app.sim.state.radio[app.sim.state.radio.length - 1];
+  if (!m) return '';
+  return `<div class="radio-fresh tone-${m.tone}" role="status" data-key="f${m.id}">${ICON.radio}<span><b>${esc(m.from)}</b> ${esc(m.text)}</span></div>`;
 }
 
 export function toasts(app: App): string {
@@ -369,8 +507,15 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
 
   const actions: string[] = [];
   const zd = { zone: id };
-  actions.push(button('zone', s.mark === id ? 'Unmark zone' : 'Mark zone', { data: { ...zd, action: 'mark' }, icon: 'pin', small: true, selected: s.mark === id }));
-  actions.push(button('zone', 'Set waypoint', { data: { ...zd, action: 'waypoint' }, icon: 'flag', small: true }));
+  if (app.touch) {
+    // Pinned under the header, so the route actions stay on screen whether the sheet is open or folded.
+    actions.push(button('zone', 'Set Waypoint', { data: { ...zd, action: 'waypoint' }, icon: 'flag', small: true, selected: s.waypoint?.landmarkId === id }));
+    if (s.phase !== 'briefing') actions.push(routeButton(app, false));
+    actions.push(button('zone', s.mark === id ? 'Unmark' : 'Mark', { data: { ...zd, action: 'mark' }, icon: 'pin', small: true, selected: s.mark === id }));
+  } else {
+    actions.push(button('zone', s.mark === id ? 'Unmark zone' : 'Mark zone', { data: { ...zd, action: 'mark' }, icon: 'pin', small: true, selected: s.mark === id }));
+    actions.push(button('zone', 'Set waypoint', { data: { ...zd, action: 'waypoint' }, icon: 'flag', small: true }));
+  }
 
   const work: string[] = [];
   if (s.phase === 'briefing') {
@@ -396,10 +541,11 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
 
   return `<aside class="panel panel--zone${min ? ' is-min' : ''}" aria-label="${esc(zone.name)}">
     <header class="panel__head"><div><h2>${esc(zone.name)}</h2>${statusChip(app, id)}</div><div class="panel__btns">${panelToggle(min)}<button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></div></header>
+    ${app.touch ? `<div class="panel__pin">${actions.join('')}</div>` : ''}
     ${min ? '' : `<div class="panel__scroll">
       <div class="estimate"><h3>Hazard estimate <small>fictional game model</small></h3><div class="band band--${band.confidence}" role="img" aria-label="Estimate ${esc(bandLabel(band))}, ${band.confidence}">${segments}</div><p><b>${esc(bandLabel(band))}</b> · ${confidence}</p></div>
       <dl class="readings">${rows}</dl>
-      <div class="panel__actions">${actions.join('')}</div>
+      ${app.touch ? '' : `<div class="panel__actions">${actions.join('')}</div>`}
       <div class="panel__work">${work.join('')}</div>
       ${note}
       <h3>Observations</h3>
@@ -419,28 +565,31 @@ export function landmarkPanel(app: App, id: LandmarkId, min = false): string {
   if (id === 'bench-lz') here.push(s.heli.status);
   if (id === 'ridge-cannon') here.push(s.cannonCooldown > 0 ? `Crew resetting: ${Math.ceil(s.cannonCooldown)} s` : 'Crew standing by.');
   const d = Math.round(dist(l.pos, s.player.pos));
+  const setWaypoint = button('landmark-waypoint', app.touch ? 'Set Waypoint' : 'Set waypoint', { data: { id }, icon: 'flag', small: app.touch, selected: s.waypoint?.landmarkId === id });
   return `<aside class="panel panel--landmark${min ? ' is-min' : ''}" aria-label="${esc(l.name)}">
     <header class="panel__head"><div><h2>${esc(l.name)}</h2><span class="chip">${kind[l.kind]}${l.memorable ? ' · landmark' : ''}</span></div><div class="panel__btns">${panelToggle(min)}<button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></div></header>
+    ${app.touch ? `<div class="panel__pin">${setWaypoint}${s.phase !== 'briefing' ? routeButton(app, false) : ''}</div>` : ''}
     ${min ? '' : `<div class="panel__scroll">
       <p>${esc(l.blurb)}</p>
       ${here.map((h) => `<p class="panel__note">${esc(h)}</p>`).join('')}
       <p class="panel__dist">${d} m from you</p>
-      <div class="panel__actions">${button('landmark-waypoint', 'Set waypoint', { data: { id }, icon: 'flag', selected: s.waypoint?.landmarkId === id })}</div>
+      ${app.touch ? '' : `<div class="panel__actions">${setWaypoint}</div>`}
     </div>`}
   </aside>`;
 }
 
 export function mapTools(app: App): string {
   if (app.view !== 'ops') return '';
+  const touch = app.touch;
   return `<div class="maptools" role="group" aria-label="Map view">
     <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>
     <button type="button" class="tbtn" data-act="zoom" data-dir="-1" aria-label="Zoom out">${ICON.minus}</button>
-    <button type="button" class="tbtn tbtn--wide tbtn--fit" data-act="fit" aria-label="Fit Resort: show the whole mountain (F)" title="Fit Resort (F)">${ICON.fit}<span>Fit<b> Resort</b></span></button>
+    <button type="button" class="tbtn tbtn--wide tbtn--fit" data-act="fit" aria-label="Fit Resort: show the whole mountain${touch ? '' : ' (F)'}"${touch ? '' : ' title="Fit Resort (F)"'}>${ICON.fit}<span>Fit<b> Resort</b></span></button>
   </div>
   <div class="legend" aria-label="Map legend">
     <span><i class="lg lg--groomed"></i>Groomed run</span><span><i class="lg lg--cat"></i>Cat track</span><span><i class="lg lg--traverse"></i>Patrol traverse</span><span><i class="lg lg--lift"></i>Chairlift</span>
     <span><i class="lg lg--open"></i>Open to guests</span><span><i class="lg lg--closed"></i>Closed</span><span><i class="lg lg--recheck"></i>Needs recheck</span><span><i class="lg lg--oob"></i>Out of bounds</span>
-    <span class="legend__tip">Open is access, not a snowpack verdict. Click a zone or landmark · right-click sets a waypoint · drag and scroll to move</span>
+    <span class="legend__tip">Open is access, not a snowpack verdict. ${touch ? 'Tap a zone or landmark, then Set Waypoint · drag to move · pinch to zoom' : 'Click a zone or landmark · right-click sets a waypoint · drag and scroll to move'}</span>
   </div>`;
 }
 
@@ -463,7 +612,11 @@ export function stormBoard(app: App): string {
         ${seedButton(DEFAULT_SEED, 'Default shift', 'Storm closing in')}
         ${seedButton(ALTERNATE_SEED, 'Alternate shift', 'Storm breaking')}
       </div>
-      <p class="board__controls"><kbd>WASD</kbd>/<kbd>arrows</kbd> move · click to move · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>G</kbd> follow route to waypoint · <kbd>Space</kbd> pause</p>
+      ${
+        app.touch
+          ? '<p class="board__controls">Left thumb on the stick to move · the big button on the right is named for what it does · <b>Tools</b> holds every ability · <b>Map</b> to plan, set a waypoint and follow the route</p>'
+          : '<p class="board__controls"><kbd>WASD</kbd>/<kbd>arrows</kbd> move · click to move · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>G</kbd> follow route to waypoint · <kbd>Space</kbd> pause</p>'
+      }
       ${button('close-overlay', 'Open the operations map', { primary: true, icon: 'map' })}
       <p class="board__fiction">PowderHounds is a game. Its snowpack model, tools and procedures are invented for play. It is not avalanche forecasting, training or safety guidance.</p>
     </div>
@@ -487,7 +640,7 @@ export function briefingPanel(app: App, min = false): string {
     ${min ? '' : `<div class="panel__scroll">
       <div class="budget"><div class="budget__top"><span>Recon time before first chair</span><b>${left} of ${s.briefing.budgetTotal} min left</b></div>${bar(left / s.briefing.budgetTotal, 'bar--amber', 'Recon time left')}</div>
       <ol class="steps">
-        ${step(1, s.mark !== null && s.waypoint !== null, 'Mark a zone and set a waypoint', '<p>Click a zone on the map. Both marks show in the field view too: it is the same mountain.</p>')}
+        ${step(1, s.mark !== null && s.waypoint !== null, 'Mark a zone and set a waypoint', `<p>${app.touch ? 'Tap a zone on the map, then <b>Mark</b> and <b>Set Waypoint</b>. Fold this sheet with the arrow to see more of the mountain.' : 'Click a zone on the map.'} Both marks show in the field view too: it is the same mountain.</p>`)}
         ${step(2, s.facts.recon.length > 0, 'Look before you decide <small>optional</small>', `<p>Uninspected zones show a wide range, not a score. A <b>field site visit</b> (${TUNING.fieldMinutes} min) narrows it most. The <b>drone</b> (${TUNING.droneMinutes} min) is a quicker surface look and cannot fly in strong ridge wind. Both are in the zone panel.</p>`)}
         ${step(
           3,
@@ -502,7 +655,7 @@ export function briefingPanel(app: App, min = false): string {
         ${step(4, MANAGED_ZONE_IDS.some((id) => s.zones[id].status !== 'open'), 'Close terrain <small>optional now</small>', '<p>You can close zones from here or once you are on the hill. Guests stay out of closed zones.</p>')}
       </ol>
       ${button('head-out', 'Head out for first chair', { primary: true, reason: sim.checkHeadOut() })}
-      <p class="panel__note">Press <kbd>M</kbd> to look at the hut in the field view. Your marks will be there.</p>
+      <p class="panel__note">${app.touch ? 'Tap <b>Field</b>, top right,' : 'Press <kbd>M</kbd>'} to look at the hut in the field view. Your marks will be there.</p>
     </div>`}
   </aside>`;
 }
@@ -523,10 +676,26 @@ const CONTROLS: [string, string][] = [
   ['Esc', 'Cancel targeting or close a panel'],
 ];
 
-export function helpOverlay(): string {
+const TOUCH_CONTROLS: [string, string][] = [
+  ['Stick, lower left', 'Move. On the snowmobile and snowcat you stay on the route network'],
+  ['Tap the snow', 'Field: go there'],
+  ['Action button, lower right', 'Named for what it does: Mount, Inspect, Investigate, Excavate (hold), Stabilise, Load Patient, Hand Off, Unload'],
+  ['Search · Recall · Probe', 'Beside the action button during a search. Search, then tap the snow to send Moxie. Cancel backs out'],
+  ['Tools', 'Every ability, and what each locked one is waiting for'],
+  ['Map / Field', 'The operations map and the field view of the same mountain'],
+  ['Map: drag and pinch', 'One finger moves the map, two fingers zoom. The + and − buttons and Fit Resort do the same'],
+  ['Map: tap', 'Select a zone or landmark, then Set Waypoint'],
+  ['Follow Route', 'Travel to the waypoint. Stop, or the stick, takes over'],
+  ['Pause', 'Pause, settings and this list'],
+];
+
+export function helpOverlay(app: App): string {
+  const table = (rows: [string, string][]): string => `<dl class="keys">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+  // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
+  const controls = app.touch ? `${table(TOUCH_CONTROLS)}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(CONTROLS)}` : ''}` : table(CONTROLS);
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title"><div class="sheet">
     <h2 id="help-title">Controls</h2>
-    <dl class="keys">${CONTROLS.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    ${controls}
     <h3>Your tools</h3>
     <dl class="tools">
       <div><dt>Snowmobile</dt><dd>Fast solo travel on connected routes. Stops at dense debris and cannot carry a patient.</dd></div>
@@ -554,7 +723,7 @@ export function pauseOverlay(app: App): string {
   return `<div class="overlay overlay--pause" role="dialog" aria-modal="true" aria-labelledby="pause-title"><div class="sheet sheet--narrow">
     <h2 id="pause-title">${ICON.pause}Paused</h2>
     <p>The shift clock, the weather, Moxie, the snowcat and every cooldown are stopped.${s.clock.incident !== null ? ` Incident clock holds at <b>${clockText(s.clock.incident)}</b>.` : ''}</p>
-    ${button('pause', 'Resume', { primary: true, icon: 'play', hint: 'Space' })}
+    ${button('pause', 'Resume', { primary: true, icon: 'play', hint: app.touch ? undefined : 'Space' })}
     <div class="sheet__row">${button('help', 'Controls', { small: true, icon: 'help' })}${button('settings', 'Settings', { small: true, icon: 'gear' })}${button('restart', 'Restart shift', { small: true, data: { seed: app.seed } })}</div>
   </div></div>`;
 }
@@ -568,7 +737,10 @@ export function dialogOverlay(app: App): string {
   </div></div>`;
 }
 
-export function hintCard(): string {
+export function hintCard(app: App): string {
+  if (app.touch) {
+    return `<div class="hint hint--touch" role="note"><b>Touch controls</b><span>Left thumb on the stick to move. The big button is named for what it does. <em>Tools</em> has every ability, <em>Map</em> has the route.</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
+  }
   return `<div class="hint" role="note"><b>Controls</b><span><kbd>WASD</kbd> move · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>G</kbd> follow route · <kbd>Space</kbd> pause</span><button type="button" class="link" data-act="hint-ok">Got it</button></div>`;
 }
 
@@ -618,7 +790,8 @@ export function edgeMarkers(app: App, width: number, height: number): string {
 
   // The clear part of the screen, inside the HUD panels.
   const narrow = width < 720;
-  const box = narrow ? { l: 34, r: width - 34, t: 210, b: height - 270 } : { l: 356, r: width - 336, t: 104, b: height - 196 };
+  const c = app.markers;
+  const box = app.touch && app.layout !== 'wide' ? { l: c.l + 34, r: c.r - 34, t: c.t + 22, b: c.b - 44 } : narrow ? { l: 34, r: width - 34, t: 210, b: height - 270 } : { l: 356, r: width - 336, t: 104, b: height - 196 };
   const out: string[] = [];
   const centre = app.project(s.player.pos);
   for (const t of targets) {
