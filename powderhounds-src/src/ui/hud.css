@@ -2087,6 +2087,10 @@ button:focus-visible {
 .hud--narrow .hud-toasts {
   top: 204px;
 }
+/* The map fills the top of a narrow screen, so messages sit over the portrait strip instead of the ridge. */
+.hud--narrow.hud--ops .hud-toasts {
+  top: 52px;
+}
 .hud--narrow .banner {
   font-size: 22px;
 }
