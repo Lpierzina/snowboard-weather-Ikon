@@ -1,0 +1,255 @@
+// A scripted patroller that plays the shift through the same public commands a
+// person uses: movement input, ability calls and the interact key. It never
+// reads the hidden truth. The automated tests use it to play whole shifts, and
+// the browser check uses the same route planning to decide which keys to hold.
+
+import type { Vec } from './geometry';
+import { closestPointOnPolyline, dist, pointInPolygon, polylineLength } from './geometry';
+import type { MissionSim } from './mission';
+import type { ManagedZoneId, NodeId, TravelMode } from './resort';
+import { EDGES, NODES, ZONES, edgeAllows } from './resort';
+import { findRoute } from './routes';
+import type { PlayerMode } from './types';
+
+/** Polyline from an arbitrary spot on the network to a route node. */
+export function planDrive(from: Vec, to: NodeId, mode: TravelMode, avoid?: ReadonlySet<string>): Vec[] {
+  let best: { points: Vec[]; length: number } | null = null;
+  let nearest = Infinity;
+  const candidates = EDGES.filter((e) => edgeAllows(e, mode) && !avoid?.has(e.id)).map((e) => ({ e, hit: closestPointOnPolyline(from, e.points) }));
+  for (const c of candidates) nearest = Math.min(nearest, c.hit.distance);
+  for (const { e, hit } of candidates) {
+    if (hit.distance > nearest + 30) continue;
+    const before: Vec[] = [];
+    const after: Vec[] = [];
+    let travelled = 0;
+    for (let i = 0; i < e.points.length; i++) {
+      if (i > 0) travelled += dist(e.points[i - 1], e.points[i]);
+      if (travelled <= hit.along) before.push(e.points[i]);
+      else after.push(e.points[i]);
+    }
+    const viaA = findRoute(e.a, to, mode, avoid);
+    const viaB = findRoute(e.b, to, mode, avoid);
+    if (viaA) {
+      const lead = [hit.point, ...[...before].reverse()];
+      const points = [...lead, ...viaA.points.slice(1)];
+      const total = polylineLength(points);
+      if (!best || total < best.length) best = { points, length: total };
+    }
+    if (viaB) {
+      const lead = [hit.point, ...after];
+      const points = [...lead, ...viaB.points.slice(1)];
+      const total = polylineLength(points);
+      if (!best || total < best.length) best = { points, length: total };
+    }
+  }
+  return best ? best.points : [{ ...NODES[to] }];
+}
+
+/** Walking line from Rope Gate or Hourglass Toe onto the debris, clear of the rock. */
+export const DEBRIS_ENTRY = {
+  'rope-gate': [NODES['rope-gate'], { x: 585, y: 1340 }, { x: 520, y: 1360 }],
+  toe: [NODES['hourglass-toe'], { x: 560, y: 2185 }, { x: 500, y: 2080 }],
+} as const;
+
+export class Autopilot {
+  readonly dt: number;
+  /** Seconds of simulation this pilot has run. */
+  elapsed = 0;
+
+  constructor(
+    readonly sim: MissionSim,
+    dt = 1 / 30,
+  ) {
+    this.dt = dt;
+  }
+
+  run(seconds: number): void {
+    const steps = Math.ceil(seconds / this.dt);
+    for (let i = 0; i < steps; i++) {
+      this.sim.step(this.dt);
+      this.elapsed += this.dt;
+    }
+  }
+
+  runUntil(done: () => boolean, maxSeconds = 600): boolean {
+    const steps = Math.ceil(maxSeconds / this.dt);
+    for (let i = 0; i < steps; i++) {
+      if (done()) return true;
+      this.sim.step(this.dt);
+      this.elapsed += this.dt;
+    }
+    return done();
+  }
+
+  private get pos(): Vec {
+    return this.sim.state.player.pos;
+  }
+
+  /** Hold a movement input toward a point until close. Returns false on timeout. */
+  moveTo(target: Vec, tolerance = 14, maxSeconds = 120): boolean {
+    let lastGap = Infinity;
+    let stalled = 0;
+    const ok = this.runUntilWith(
+      () => {
+        const gap = dist(this.pos, target);
+        if (gap <= tolerance) return true;
+        stalled = gap > lastGap - 0.01 ? stalled + 1 : 0;
+        lastGap = gap;
+        this.sim.setMoveInput({ x: target.x - this.pos.x, y: target.y - this.pos.y });
+        return stalled > 90;
+      },
+      maxSeconds,
+    );
+    this.sim.setMoveInput({ x: 0, y: 0 });
+    return ok && dist(this.pos, target) <= tolerance;
+  }
+
+  private runUntilWith(tick: () => boolean, maxSeconds: number): boolean {
+    const steps = Math.ceil(maxSeconds / this.dt);
+    for (let i = 0; i < steps; i++) {
+      if (tick()) return true;
+      this.sim.step(this.dt);
+      this.elapsed += this.dt;
+    }
+    return false;
+  }
+
+  follow(points: readonly Vec[], tolerance = 22): boolean {
+    for (const p of points) {
+      if (!this.moveTo(p, tolerance)) return false;
+    }
+    return true;
+  }
+
+  private mode(): PlayerMode {
+    return this.sim.state.player.mode;
+  }
+
+  mount(): boolean {
+    if (this.mode() === 'snowmobile') return true;
+    if (!this.moveTo(this.sim.state.snowmobile.pos, 40)) return false;
+    return this.sim.interact().ok && this.mode() === 'snowmobile';
+  }
+
+  dismount(): boolean {
+    if (this.mode() !== 'snowmobile') return true;
+    // The interact key prefers an inspection when one is on offer, so only
+    // press it when it really means "dismount".
+    if (this.sim.currentInteraction()?.id !== 'dismount') return false;
+    return this.sim.interact().ok;
+  }
+
+  /** Ride the snowmobile to a route node. */
+  rideTo(node: NodeId, avoid?: ReadonlySet<string>): boolean {
+    if (!this.mount()) return false;
+    return this.follow(planDrive(this.pos, node, 'snowmobile', avoid), 24);
+  }
+
+  /** Drive the loaded snowcat to a route node. */
+  driveTo(node: NodeId): boolean {
+    return this.follow(planDrive(this.pos, node, 'snowcat'), 24);
+  }
+
+  /** Stand still and let a channelled action finish. */
+  waitForChannel(): void {
+    this.runUntil(() => this.sim.state.player.channel === null, 30);
+  }
+
+  /** Inspect a zone from its control point. The pilot must already be there. */
+  recheckHere(): boolean {
+    const action = this.sim.currentInteraction();
+    if (action?.id !== 'recheck') return false;
+    if (!this.sim.interact().ok) return false;
+    this.waitForChannel();
+    return true;
+  }
+
+  /** Probe ping, waiting out the cooldown first. */
+  ping(): number {
+    this.runUntil(() => this.sim.state.search.pingCooldown <= 0, 5);
+    this.sim.ping();
+    return this.sim.state.search.lastReading?.bars ?? 0;
+  }
+
+  /**
+   * Home in on a signal using only what the probe reports: step, ping, keep
+   * going if it says closer, otherwise back up and try another heading.
+   */
+  homeIn(maxPings = 80): boolean {
+    const headings: Vec[] = [
+      { x: 0, y: 1 },
+      { x: 1, y: 0 },
+      { x: 0, y: -1 },
+      { x: -1, y: 0 },
+    ];
+    let stride = 34;
+    let heading = 0;
+    let failures = 0;
+    this.ping();
+    for (let i = 0; i < maxPings && !this.sim.state.search.strike; i++) {
+      const origin = { ...this.pos };
+      const h = headings[heading];
+      this.moveTo({ x: origin.x + h.x * stride, y: origin.y + h.y * stride }, 4, 6);
+      this.ping();
+      const reading = this.sim.state.search.lastReading;
+      if (this.sim.state.search.strike) break;
+      if (reading && reading.trend === 'closer') {
+        failures = 0;
+        continue;
+      }
+      this.moveTo(origin, 4, 6);
+      this.ping();
+      heading = (heading + 1) % headings.length;
+      failures++;
+      if (failures >= headings.length) {
+        failures = 0;
+        stride = Math.max(8, stride * 0.55);
+      }
+    }
+    return !!this.sim.state.search.strike;
+  }
+
+  /** Walk a coarse grid over the search area until the probe hears anything. */
+  sweepForSignal(): boolean {
+    const area = this.sim.state.incident?.searchArea;
+    if (!area) return false;
+    const debris = ZONES.hourglass.debrisPolygon;
+    const spots: Vec[] = [];
+    for (let y = area.center.y - area.radius; y <= area.center.y + area.radius; y += 150) {
+      const row: Vec[] = [];
+      for (let x = area.center.x - area.radius; x <= area.center.x + area.radius; x += 150) {
+        const p = { x, y };
+        if (dist(p, area.center) <= area.radius && pointInPolygon(p, debris)) row.push(p);
+      }
+      spots.push(...(spots.length % 2 === 0 ? row : row.reverse()));
+    }
+    for (const spot of spots) {
+      this.moveTo(spot, 10, 40);
+      if (this.ping() > 0) return true;
+    }
+    return false;
+  }
+
+  dig(): boolean {
+    return this.runUntilWith(() => {
+      if (this.sim.state.patient) return true;
+      if (this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
+      return false;
+    }, 60);
+  }
+
+  stabilize(): boolean {
+    for (let i = 0; i < 6 && this.sim.state.patient && !this.sim.state.patient.stabilized; i++) {
+      if (this.sim.currentInteraction()?.id === 'stabilize') this.sim.interact();
+      this.waitForChannel();
+      this.run(0.1);
+    }
+    return !!this.sim.state.patient?.stabilized;
+  }
+
+  /** Close a zone and wait for any guests inside to ski out. */
+  closeAndClear(zoneId: ManagedZoneId): void {
+    this.sim.closeZone(zoneId);
+    this.runUntil(() => this.sim.state.zones[zoneId].guestsInside === 0, 60);
+  }
+}

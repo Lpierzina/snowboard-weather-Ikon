@@ -60,6 +60,49 @@ npm test
 npm run check
 ```
 
+## PowderHounds
+
+A playable ski-patrol game at `/powderhounds/`: one resort, one shift ("First Chair After the Storm"), from the storm briefing to the debrief in about ten minutes. Everything in it is fiction. It is not an avalanche forecasting, rescue, or training tool.
+
+```sh
+python3 -m http.server 8080
+# open http://localhost:8080/powderhounds/
+```
+
+The built game is committed in `powderhounds/`, so the static site serves it with no build step. Its source is the Phaser + TypeScript + Vite project in `powderhounds-src/`.
+
+| Input | Action |
+| --- | --- |
+| `W` `A` `S` `D` or arrows | Move. Vehicles stay on the route network |
+| Click | Field view: move there. Operations map: select a zone or landmark |
+| Right-click or Shift-click | Set a waypoint |
+| `G` | Follow the route to the waypoint |
+| `E` | Interact: mount, inspect, investigate, dig (hold), stabilise, load, hand off |
+| `1`-`8` | Moxie search, recall, echo probe, patrol charge, ridge cannon, drone, snowcat, helicopter |
+| `M` | Operations map / field view |
+| `Space` | Pause |
+| `H` | Controls |
+| `Esc` | Cancel targeting or close a panel |
+
+Every action also has an on-screen button, and a locked button says why it is locked.
+
+Two seeds are built in. Add `?seed=` to the URL or pick one on the storm board:
+
+- `STORMLINE-0412` (default): the weather closes in and the helicopter is grounded. Where the snowcat spent the morning decides the ground evacuation.
+- `CLEARING-0907`: the ceiling holds, so the airlift from Bench Landing Zone is available.
+
+Working on the game:
+
+```sh
+npm run powderhounds:install   # once
+npm run powderhounds:dev       # dev server, prints the URL (…/powderhounds/)
+npm run powderhounds:test      # simulation specs (Vitest, no browser)
+npm run powderhounds:build     # type-check and rebuild powderhounds/
+npm run powderhounds:e2e       # plays four full shifts in Chrome against the build (CHROME=/path/to/chrome)
+```
+
+Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies; `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. `?speed=` (0.25 to 8) scales the simulation clock for testing.
+
 ## Static deployment
 
 Upload the deployment archive contents with `index.html` at the archive root. On a static-only host, forecasts fall back to direct Open-Meteo requests and the browser's last-good cache; the same-origin weather gateway, MET Norway fallback, and alerts require a host that runs the included `/api` serverless functions.

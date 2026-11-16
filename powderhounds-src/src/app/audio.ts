@@ -1,0 +1,170 @@
+// Procedural sound. Every cue here also has a visible counterpart in the HUD
+// or the world, so the game reads the same with sound off.
+
+export type SoundName =
+  | 'click'
+  | 'deny'
+  | 'radio'
+  | 'bark'
+  | 'whine'
+  | 'dig'
+  | 'ping-0'
+  | 'ping-1'
+  | 'ping-2'
+  | 'ping-3'
+  | 'ping-4'
+  | 'strike'
+  | 'blast'
+  | 'slide'
+  | 'found'
+  | 'good'
+  | 'engine'
+  | 'rotor'
+  | 'whistle'
+  | 'alarm';
+
+export class Sound {
+  enabled = true;
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
+
+  /** Browsers only allow audio after a gesture, so this is called from the first key or click. */
+  unlock(): void {
+    if (this.ctx || !this.enabled) {
+      if (this.ctx?.state === 'suspended') void this.ctx.resume();
+      return;
+    }
+    const AudioCtor = window.AudioContext;
+    if (!AudioCtor) return;
+    try {
+      this.ctx = new AudioCtor();
+    } catch {
+      return;
+    }
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.32;
+    this.master.connect(this.ctx.destination);
+    const length = this.ctx.sampleRate;
+    this.noise = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+    const data = this.noise.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+  }
+
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    if (!on && this.ctx) void this.ctx.suspend();
+    if (on) this.unlock();
+  }
+
+  private tone(freq: number, to: number, duration: number, type: OscillatorType, gain: number, delay = 0): void {
+    if (!this.ctx || !this.master) return;
+    const t = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + duration);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + duration + 0.05);
+  }
+
+  private hiss(duration: number, from: number, to: number, gain: number, delay = 0, q = 0.8): void {
+    if (!this.ctx || !this.master || !this.noise) return;
+    const t = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(from, t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(30, to), t + duration);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.05, duration * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    src.connect(filter).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + duration + 0.05);
+  }
+
+  play(name: SoundName): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    switch (name) {
+      case 'click':
+        this.tone(880, 660, 0.06, 'triangle', 0.25);
+        break;
+      case 'deny':
+        this.tone(220, 160, 0.16, 'square', 0.14);
+        break;
+      case 'radio':
+        this.hiss(0.09, 2400, 1800, 0.18);
+        this.tone(1250, 1250, 0.07, 'sine', 0.12, 0.08);
+        break;
+      case 'bark':
+        this.tone(420, 250, 0.11, 'sawtooth', 0.4);
+        this.hiss(0.1, 900, 500, 0.3);
+        this.tone(460, 240, 0.12, 'sawtooth', 0.4, 0.2);
+        this.hiss(0.1, 900, 500, 0.3, 0.2);
+        break;
+      case 'whine':
+        this.tone(700, 1100, 0.22, 'sine', 0.2);
+        this.tone(1100, 760, 0.2, 'sine', 0.16, 0.2);
+        break;
+      case 'dig':
+        this.hiss(0.14, 1600, 500, 0.4, 0, 0.5);
+        break;
+      case 'ping-0':
+      case 'ping-1':
+      case 'ping-2':
+      case 'ping-3':
+      case 'ping-4': {
+        const level = Number(name.slice(-1));
+        const f = 420 + level * 150;
+        this.tone(f, f, 0.2, 'sine', 0.3);
+        for (let i = 1; i <= level; i++) this.tone(f * 1.5, f * 1.5, 0.07, 'sine', 0.2, 0.1 + i * 0.09);
+        break;
+      }
+      case 'strike':
+        for (let i = 0; i < 4; i++) this.tone(1320, 1320, 0.09, 'square', 0.16, i * 0.1);
+        break;
+      case 'blast':
+        this.tone(140, 34, 0.5, 'sine', 0.9);
+        this.hiss(0.5, 700, 90, 0.6, 0, 0.4);
+        break;
+      case 'slide':
+        this.hiss(3.6, 240, 70, 0.75, 0, 0.3);
+        this.tone(64, 38, 3.2, 'sine', 0.5);
+        break;
+      case 'found':
+        [523, 659, 784].forEach((f, i) => this.tone(f, f, 0.2, 'triangle', 0.3, i * 0.12));
+        break;
+      case 'good':
+        this.tone(660, 660, 0.12, 'triangle', 0.25);
+        this.tone(880, 880, 0.18, 'triangle', 0.25, 0.12);
+        break;
+      case 'engine':
+        this.tone(92, 120, 0.3, 'sawtooth', 0.12);
+        this.hiss(0.3, 300, 420, 0.1);
+        break;
+      case 'rotor':
+        for (let i = 0; i < 6; i++) this.hiss(0.09, 180, 110, 0.5, i * 0.12, 1.2);
+        break;
+      case 'whistle':
+        this.tone(1500, 2100, 0.14, 'sine', 0.22);
+        this.tone(2100, 1600, 0.2, 'sine', 0.22, 0.14);
+        break;
+      case 'alarm':
+        this.tone(740, 740, 0.16, 'square', 0.16);
+        this.tone(554, 554, 0.2, 'square', 0.16, 0.18);
+        this.tone(740, 740, 0.16, 'square', 0.16, 0.42);
+        this.tone(554, 554, 0.2, 'square', 0.16, 0.6);
+        break;
+    }
+  }
+}
