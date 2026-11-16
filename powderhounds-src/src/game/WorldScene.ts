@@ -4,6 +4,8 @@
 
 import Phaser from 'phaser';
 import type { App } from '../app/app';
+import type { PointerKind } from '../app/gestures';
+import { SurfaceGestures } from '../app/gestures';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist, pointAlong, pointInPolygon, polygonBounds, polylineLength } from '../sim/geometry';
 import { TUNING } from '../sim/mission';
@@ -140,7 +142,12 @@ export class WorldScene extends Phaser.Scene {
   /** 0 on the overview, 1 once the camera is close enough for every tree and post. */
   private detail = 0;
   private detailShown = -1;
-  private drag: { sx: number; sy: number; moved: boolean; button: number } | null = null;
+  /** Phones: where the map is sliding to so a newly selected place clears the sheet, and the selection it was for. */
+  private reveal: Vec | null = null;
+  private revealKey = '';
+  private revealIn = 0;
+  /** Phones: how far the field camera is leaning toward Moxie's search, in world units. */
+  private look: Vec = { x: 0, y: 0 };
 
   private overview!: Img;
   private decals!: Phaser.GameObjects.Graphics;
@@ -481,6 +488,9 @@ export class WorldScene extends Phaser.Scene {
     this.blend = 1;
     this.opsAdjusted = false;
     this.refitting = false;
+    this.reveal = null;
+    this.revealKey = '';
+    this.look = { x: 0, y: 0 };
     this.fitSeen = this.app.fitRequests;
     this.labelSlots.clear();
     this.tweens.killAll();
@@ -489,51 +499,157 @@ export class WorldScene extends Phaser.Scene {
 
   // --- input -----------------------------------------------------------------
 
+  /**
+   * Mouse, touch and pen arrive as DOM pointer events and go through one gesture recogniser, so two fingers
+   * can pinch, a cancelled touch does nothing, and every device ends in the same App calls.
+   */
   private bindInput(): void {
-    this.input.mouse?.disableContextMenu();
-    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      this.app.sound.unlock();
-      this.drag = { sx: pointer.x, sy: pointer.y, moved: false, button: pointer.button };
+    const canvas = this.game.canvas;
+    const app = this.app;
+    const at = (e: MouseEvent): Vec => {
+      const r = canvas.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) * this.scale.width) / Math.max(1, r.width), y: ((e.clientY - r.top) * this.scale.height) / Math.max(1, r.height) };
+    };
+    const kind = (e: PointerEvent): PointerKind => (e.pointerType === 'touch' ? 'touch' : e.pointerType === 'pen' ? 'pen' : 'mouse');
+    const usable = (): boolean => !app.modal;
+
+    const gestures = new SurfaceGestures({
+      dragMode: () => (!usable() ? 'none' : app.view === 'ops' ? 'pan' : app.targeting === 'moxie' ? 'aim' : 'none'),
+      pan: (dx, dy) => {
+        if (app.view !== 'ops' || !usable()) return;
+        const zoom = this.cameras.main.zoom;
+        this.opsCenter = this.clampOps({ x: this.opsCenter.x - dx / zoom, y: this.opsCenter.y - dy / zoom }, this.opsZoom);
+        this.opsAdjusted = true;
+        this.refitting = false;
+        this.reveal = null;
+      },
+      pinch: (factor, x, y) => {
+        if (app.view !== 'ops' || !usable()) return;
+        this.reveal = null;
+        this.zoomOps(factor, { x, y });
+      },
+      hover: (point) => {
+        if (!point) {
+          app.pointerWorld = null;
+          return;
+        }
+        const world = this.cameras.main.getWorldPoint(point.x, point.y);
+        app.pointerWorld = { x: world.x, y: world.y };
+      },
+      tap: (tap) => {
+        const world = this.cameras.main.getWorldPoint(tap.x, tap.y);
+        const pos = { x: world.x, y: world.y };
+        if (app.view === 'ops' && !inWorld(pos)) {
+          // The foothills around the resort are scenery. A click out there is a click on nothing: it can
+          // clear the selection, but it never selects, targets or sets a waypoint.
+          if (!tap.secondary && app.targeting === null) app.worldClick(pos, false, { landmark: null, zone: null });
+          return;
+        }
+        const ordered = !tap.secondary && app.view === 'field' && usable() && app.targeting === null;
+        app.worldClick(pos, tap.secondary, this.hitTest(pos, { x: tap.x, y: tap.y }, tap.kind !== 'mouse'));
+        // The ring marks a place the patroller was sent. A tap that placed a target sent nobody.
+        if (ordered) this.rings.push({ pos, born: app.now, life: 0.5, color: 0xffffff, maxRadius: 26 });
+      },
     });
-    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      const cam = this.cameras.main;
-      const world = cam.getWorldPoint(pointer.x, pointer.y);
-      this.app.pointerWorld = { x: world.x, y: world.y };
-      if (!this.drag || !pointer.isDown) return;
-      const dx = pointer.x - this.drag.sx;
-      const dy = pointer.y - this.drag.sy;
-      if (!this.drag.moved && Math.hypot(dx, dy) < 7) return;
-      if (this.app.view !== 'ops' || this.app.modal) return;
-      this.drag.moved = true;
-      this.opsCenter.x = clamp(this.opsCenter.x - (pointer.x - pointer.prevPosition.x) / cam.zoom, 0, WORLD.width);
-      this.opsCenter.y = clamp(this.opsCenter.y - (pointer.y - pointer.prevPosition.y) / cam.zoom, 0, WORLD.height);
-      this.opsAdjusted = true;
-      this.refitting = false;
-    });
-    this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
-      const drag = this.drag;
-      this.drag = null;
-      if (!drag || drag.moved) return;
-      const cam = this.cameras.main;
-      const world = cam.getWorldPoint(pointer.x, pointer.y);
-      const pos = { x: world.x, y: world.y };
-      const event = pointer.event as MouseEvent | undefined;
-      const secondary = drag.button === 2 || !!event?.shiftKey;
-      if (this.app.view === 'ops' && !inWorld(pos)) {
-        // The foothills around the resort are scenery. A click out there is a click on nothing: it can
-        // clear the selection, but it never selects, targets or sets a waypoint.
-        if (!secondary && this.app.targeting === null) this.app.worldClick(pos, false, { landmark: null, zone: null });
-        return;
+    app.onRelease(() => gestures.reset());
+
+    canvas.addEventListener('pointerdown', (e) => {
+      app.sound.unlock();
+      // Keep the gesture when the pointer slides under a HUD panel, and keep the browser from starting one of its own.
+      e.preventDefault();
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointers cannot be captured. The gesture still works over the canvas.
       }
-      this.app.worldClick(pos, secondary, this.hitTest(pos, { x: pointer.x, y: pointer.y }));
-      if (!secondary && this.app.view === 'field' && !this.app.modal && this.app.targeting === null) {
-        this.rings.push({ pos, born: this.app.now, life: 0.5, color: 0xffffff, maxRadius: 26 });
+      const p = at(e);
+      gestures.down(e.pointerId, kind(e), p.x, p.y, e.button);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const p = at(e);
+      gestures.move(e.pointerId, kind(e), p.x, p.y);
+    });
+    canvas.addEventListener('pointerup', (e) => {
+      const p = at(e);
+      gestures.up(e.pointerId, p.x, p.y, e.shiftKey);
+    });
+    canvas.addEventListener('pointercancel', (e) => gestures.cancel(e.pointerId));
+    canvas.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse' && gestures.active === 0) app.pointerWorld = null;
+    });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Safari's own pinch events. `touch-action` already keeps the page still where it is honoured.
+    for (const type of ['gesturestart', 'gesturechange']) canvas.addEventListener(type, (e) => e.preventDefault());
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        if (app.view !== 'ops' || !usable()) return;
+        this.reveal = null;
+        this.zoomOps(Math.exp(-e.deltaY * 0.0014), at(e));
+      },
+      { passive: false },
+    );
+  }
+
+  /**
+   * How far the map may be dragged. On the desktop the centre of the map frame can reach every edge of the world.
+   * Where a sheet or the thumb controls cover part of that frame, the map can go far enough for any place on the
+   * mountain to be brought into what is left.
+   */
+  private clampOps(center: Vec, zoom: number): Vec {
+    const slack = this.clearOffset(zoom);
+    return {
+      x: clamp(center.x, Math.min(0, slack.x), WORLD.width + Math.max(0, slack.x)),
+      y: clamp(center.y, Math.min(0, slack.y), WORLD.height + Math.max(0, slack.y)),
+    };
+  }
+
+  /** From the middle of the clear part of the screen to the point the map is centred on, in world units. */
+  private clearOffset(zoom: number): Vec {
+    const c = this.app.clear;
+    if (c.r - c.l < 40 || c.b - c.t < 40) return { x: 0, y: 0 };
+    const shift = this.opsShift(zoom);
+    return {
+      x: (this.scale.width / 2 - (c.l + c.r) / 2) / zoom + shift.x,
+      y: (this.scale.height / 2 - (c.t + c.b) / 2) / zoom + shift.y,
+    };
+  }
+
+  /**
+   * Phones only: a place that was just selected, and that the sheet which opened for it now covers,
+   * slides into the part of the map that is still showing. The desktop never moves the map on a selection.
+   */
+  private revealSelection(dt: number): void {
+    const app = this.app;
+    const key = app.view === 'ops' && app.layout !== 'wide' ? (app.selection.landmark ?? app.selection.zone ?? '') : '';
+    if (key !== this.revealKey) {
+      this.revealKey = key;
+      this.reveal = null;
+      // The sheet is measured after it is drawn, so look again in a couple of frames.
+      this.revealIn = key ? 3 : 0;
+    }
+    if (this.revealIn > 0 && --this.revealIn === 0 && key && this.blend > 0.95) {
+      const place = app.selection.landmark ? LANDMARKS[app.selection.landmark].pos : app.selection.zone ? ZONES[app.selection.zone].anchor : null;
+      const c = app.clear;
+      if (place && c.r - c.l >= 40 && c.b - c.t >= 40) {
+        const at = this.worldToScreen(place);
+        const pad = 34;
+        if (at.x < c.l + pad || at.x > c.r - pad || at.y < c.t + pad || at.y > c.b - pad) {
+          const slack = this.clearOffset(this.opsZoom);
+          this.reveal = this.clampOps({ x: place.x + slack.x, y: place.y + slack.y }, this.opsZoom);
+        }
       }
-    });
-    this.input.on('wheel', (pointer: Phaser.Input.Pointer, _over: unknown, _dx: number, dy: number) => {
-      if (this.app.view !== 'ops' || this.app.modal) return;
-      this.zoomOps(Math.exp(-dy * 0.0014), { x: pointer.x, y: pointer.y });
-    });
+    }
+    if (!this.reveal) return;
+    const k = app.settings.reducedMotion ? 1 : 1 - Math.exp(-dt * 12);
+    this.opsCenter = { x: this.opsCenter.x + (this.reveal.x - this.opsCenter.x) * k, y: this.opsCenter.y + (this.reveal.y - this.opsCenter.y) * k };
+    this.opsAdjusted = true;
+    this.refitting = false;
+    if (dist(this.opsCenter, this.reveal) * this.opsZoom < 0.6) {
+      this.opsCenter = this.reveal;
+      this.reveal = null;
+    }
   }
 
   private static fitCenter(): Vec {
@@ -564,8 +680,7 @@ export class WorldScene extends Phaser.Scene {
       const cx = this.scale.width / 2;
       const cy = this.scale.height / 2;
       const shift = this.opsShift(next);
-      this.opsCenter.x = clamp(before.x - (anchor.x - cx) / next + shift.x, 0, WORLD.width);
-      this.opsCenter.y = clamp(before.y - (anchor.y - cy) / next + shift.y, 0, WORLD.height);
+      this.opsCenter = this.clampOps({ x: before.x - (anchor.x - cx) / next + shift.x, y: before.y - (anchor.y - cy) / next + shift.y }, next);
     }
     this.opsZoom = next;
     this.opsAdjusted = next > fit * 1.02;
@@ -584,10 +699,11 @@ export class WorldScene extends Phaser.Scene {
     return { x: (i.left - i.right) / 2 / zoom, y: (i.top - bottom) / 2 / zoom };
   }
 
-  private hitTest(pos: Vec, screen: Vec | null = null): { landmark: LandmarkId | null; zone: ZoneId | null } {
+  private hitTest(pos: Vec, screen: Vec | null = null, finger = false): { landmark: LandmarkId | null; zone: ZoneId | null } {
     const zoom = this.cameras.main.zoom;
     let landmark: LandmarkId | null = null;
-    const best = 26 / zoom;
+    // A fingertip is wider than a cursor, so a landmark's marker can be touched from a little further out.
+    const best = (finger ? 30 : 26) / zoom;
     for (const id of Object.keys(LANDMARKS) as LandmarkId[]) {
       const l = LANDMARKS[id];
       if (l.kind === 'zone') continue;
@@ -603,7 +719,14 @@ export class WorldScene extends Phaser.Scene {
         if (screen.x >= box.x && screen.x <= box.x + box.w && screen.y >= box.y && screen.y <= box.y + box.h) landmark = box.id as LandmarkId;
       }
     }
-    return { landmark, zone: zoneAt(pos)?.id ?? null };
+    const zone = zoneAt(pos)?.id ?? null;
+    // With the whole resort on a phone, a fingertip's reach around a marker covers a good part of the zone beside it.
+    // A touch nearer the zone's own name than the marker is meant for the zone.
+    if (finger && landmark && zone && !BUILDINGS.some((b) => b.id === landmark)) {
+      const name = LANDMARKS[zone as LandmarkId];
+      if (name && dist(name.pos, pos) < dist(LANDMARKS[landmark].pos, pos)) landmark = null;
+    }
+    return { landmark, zone };
   }
 
   worldToScreen(world: Vec): Vec {
@@ -635,7 +758,9 @@ export class WorldScene extends Phaser.Scene {
     if (app.fitRequests !== this.fitSeen) {
       this.fitSeen = app.fitRequests;
       this.refitting = this.opsAdjusted;
+      this.reveal = null;
     }
+    this.revealSelection(dt);
     this.updateCamera(dt, s);
     this.syncDetail();
     this.syncActors(s);
@@ -682,12 +807,26 @@ export class WorldScene extends Phaser.Scene {
     const halfW = cam.width / 2 / fz;
     const halfH = cam.height / 2 / fz;
     const p = s.player.pos;
-    // The HUD covers the top and bottom of the screen, so the camera may run that far past the
-    // edge of the world. Otherwise the patroller ends up underneath the ability bar at the base.
-    const narrow = cam.width < 720;
-    const over = { top: (narrow ? 190 : 90) / fz, bottom: (narrow ? 210 : 150) / fz };
-    const fx = WORLD.width > halfW * 2 ? clamp(p.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
-    const fy = WORLD.height > halfH * 2 ? clamp(p.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
+    let fx: number;
+    let fy: number;
+    const c = app.clear;
+    if (app.touch && app.layout !== 'wide' && c.r - c.l >= 40 && c.b - c.t >= 40) {
+      // Thumb controls: the patroller stands in the middle of the snow that is actually showing, between the
+      // objective strip and the thumbs, and the camera may run past the edge of the world by as much as they cover.
+      const look = this.moxieLook(dt, s, { x: (c.r - c.l) / 2 / fz, y: (c.b - c.t) / 2 / fz });
+      const cx = p.x + look.x + (cam.width / 2 - (c.l + c.r) / 2) / fz;
+      const cy = p.y + look.y + (cam.height / 2 - (c.t + c.b) / 2) / fz;
+      fx = clamp(cx, Math.min(halfW - c.l / fz, WORLD.width / 2), Math.max(WORLD.width - halfW + (cam.width - c.r) / fz, WORLD.width / 2));
+      fy = clamp(cy, Math.min(halfH - c.t / fz, WORLD.height / 2), Math.max(WORLD.height - halfH + (cam.height - c.b) / fz, WORLD.height / 2));
+    } else {
+      // The HUD covers the top and bottom of the screen, so the camera may run that far past the
+      // edge of the world. Otherwise the patroller ends up underneath the ability bar at the base.
+      const narrow = cam.width < 720;
+      const over = { top: (narrow ? 190 : 90) / fz, bottom: (narrow ? 210 : 150) / fz };
+      fx = WORLD.width > halfW * 2 ? clamp(p.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
+      fy = WORLD.height > halfH * 2 ? clamp(p.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
+      this.look = { x: 0, y: 0 };
+    }
     const shift = this.opsShift(this.opsZoom);
     const ox = this.opsCenter.x - shift.x;
     const oy = this.opsCenter.y - shift.y;
@@ -696,6 +835,26 @@ export class WorldScene extends Phaser.Scene {
     cam.centerOn(fx + (ox - fx) * e, fy + (oy - fy) * e);
     app.camera = { zoom, x: cam.midPoint.x, y: cam.midPoint.y, blend: e };
     this.detail = smoothstep(DETAIL.from, DETAIL.to, zoom);
+  }
+
+  /**
+   * While Moxie is out working, the camera leans toward her so the pattern she runs and the place she alerts
+   * are on screen, clear of the thumbs. The patroller never leaves the clear part of the screen for it.
+   * `half` is half the clear area, in world units.
+   */
+  private moxieLook(dt: number, s: MissionState, half: Vec): Vec {
+    const m = s.moxie;
+    let want = { x: 0, y: 0 };
+    const working = s.phase === 'incident' && !s.patient && !m.aboard && (m.state === 'ranging' || m.state === 'clue' || m.state === 'interest' || m.state === 'alert');
+    if (working) {
+      const to = m.target && (m.state === 'ranging' || m.state === 'clue') ? m.target : m.pos;
+      // Halfway puts the two of them the same distance from the middle. The margin keeps the patroller off the edge.
+      const reach = { x: Math.max(0, half.x - 70 / this.fieldZoom()), y: Math.max(0, half.y - 70 / this.fieldZoom()) };
+      want = { x: clamp((to.x - s.player.pos.x) / 2, -reach.x, reach.x), y: clamp((to.y - s.player.pos.y) / 2, -reach.y, reach.y) };
+    }
+    const k = 1 - Math.exp(-dt * 3.2);
+    this.look = { x: this.look.x + (want.x - this.look.x) * k, y: this.look.y + (want.y - this.look.y) * k };
+    return this.look;
   }
 
   /**

@@ -1,7 +1,9 @@
 // The controller between input, the simulation and the two renderers. It owns
 // view-only state (which view is up, what is selected, toasts) and turns key
-// presses and clicks into simulation commands. It never changes mission state
-// itself and never reads the simulation's hidden truth.
+// presses, clicks and touches into simulation commands. Every input device ends
+// in the same calls here, so there is one game and not a keyboard one and a
+// touch one. It never changes mission state itself and never reads the
+// simulation's hidden truth.
 
 import { planDrive } from '../sim/autopilot';
 import type { Vec } from '../sim/geometry';
@@ -13,6 +15,7 @@ import { DEFAULT_SEED } from '../sim/scenario';
 import type { AbilityId, Result, SimEvent } from '../sim/types';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
+import type { Layout } from './touch';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
@@ -23,6 +26,7 @@ export interface Settings {
   reducedMotion: boolean;
   shake: 'off' | 'subtle';
   hintSeen: boolean;
+  touchHintSeen: boolean;
 }
 
 export interface Toast {
@@ -57,9 +61,11 @@ const MOVE_KEYS: Record<string, Vec> = {
 };
 export const ABILITY_ORDER: readonly AbilityId[] = ['moxie-search', 'moxie-recall', 'probe', 'patrol-charge', 'ridge-cannon', 'drone', 'snowcat', 'helicopter'];
 
+const query = (q: string): boolean => typeof window.matchMedia === 'function' && window.matchMedia(q).matches;
+
 function loadSettings(): Settings {
-  const prefersReduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', hintSeen: false };
+  const prefersReduced = query('(prefers-reduced-motion: reduce)');
+  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', hintSeen: false, touchHintSeen: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Settings>) };
@@ -111,11 +117,32 @@ export class App {
   ground: HTMLCanvasElement | null = null;
   /** True while the on-screen interact button is held down, the pointer's version of holding E. */
   holdInteract = false;
+  /**
+   * True while the player is using a touchscreen: the HUD shows the thumbstick and the action button
+   * and words its hints for fingers. It follows whichever input was used last, so a laptop with a
+   * touchscreen gets the controls for the hand that is actually on it.
+   */
+  touch: boolean;
+  /** True when a mouse or trackpad is also attached, so the help can list both sets of controls. */
+  readonly hybrid: boolean;
+  /** Which arrangement of the HUD this screen gets. Set by the HUD every frame. */
+  layout: Layout = 'wide';
+  /** Direction held on the thumbstick. Added to the movement keys, so the two never fight. */
+  stick: Vec = { x: 0, y: 0 };
+  /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
+  clear = { l: 0, t: 0, r: 0, b: 0 };
+  /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
+  markers = { l: 0, t: 0, r: 0, b: 0 };
+  /** True from Follow Route until the trip ends or the player takes over. */
+  riding = false;
 
   private keys = new Set<string>();
   private nextToast = 1;
   private lastRadioSound = -10;
   private stall = 0;
+  private lastTouchAt = -10;
+  private heldKey = '';
+  private readonly releaseHooks: (() => void)[] = [];
 
   constructor() {
     const params = new URLSearchParams(window.location.search);
@@ -124,9 +151,12 @@ export class App {
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
     this.settings = loadSettings();
     this.sound.enabled = this.settings.sound;
+    this.touch = query('(pointer: coarse)') || (query('(hover: none)') && navigator.maxTouchPoints > 0);
+    this.hybrid = query('(any-pointer: fine)');
     this.sim = new MissionSim(this.seed);
     this.sim.drainEvents();
     this.bindKeys();
+    this.bindPointers();
   }
 
   // --- lifecycle -------------------------------------------------------------
@@ -143,7 +173,9 @@ export class App {
     this.toasts = [];
     this.banner = null;
     this.route = [];
+    this.riding = false;
     this.keys.clear();
+    this.releaseHeld();
     this.generation++;
     const url = new URL(window.location.href);
     if (this.seed === DEFAULT_SEED) url.searchParams.delete('seed');
@@ -170,10 +202,20 @@ export class App {
   frame(dt: number): void {
     this.now += dt;
     const s = this.sim.state;
+    // Whatever changed the view, opened an overlay or paused the shift, nothing stays held across it.
+    const heldKey = `${this.view}|${this.modal}|${s.paused}`;
+    if (heldKey !== this.heldKey) {
+      this.heldKey = heldKey;
+      this.releaseHeld();
+    }
     const move = this.modal ? { x: 0, y: 0 } : this.moveVector();
-    if (length(move) > 0) this.route = [];
+    if (length(move) > 0) {
+      this.route = [];
+      this.riding = false;
+    }
     this.sim.setMoveInput(move);
     this.feedRoute(dt);
+    if (this.riding && this.route.length === 0 && s.player.moveTarget === null) this.riding = false;
     if (!this.modal && (this.keys.has('KeyE') || this.holdInteract) && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
     this.sim.step(dt * this.speed);
     for (const event of this.sim.drainEvents()) this.handle(event);
@@ -184,7 +226,7 @@ export class App {
   }
 
   private moveVector(): Vec {
-    const v = { x: 0, y: 0 };
+    const v = { x: this.stick.x, y: this.stick.y };
     for (const code of this.keys) {
       const d = MOVE_KEYS[code];
       if (d) {
@@ -193,6 +235,29 @@ export class App {
       }
     }
     return v;
+  }
+
+  // --- held input ------------------------------------------------------------
+
+  /** Called with every release, so the thumbstick and the map gestures can forget the fingers that were on them. */
+  onRelease(hook: () => void): void {
+    this.releaseHooks.push(hook);
+  }
+
+  /**
+   * Let go of everything a finger or a mouse button is holding: the thumbstick, the action button, a drag on the map.
+   * Movement keys are left alone; the keyboard reports its own releases.
+   */
+  releaseHeld(): void {
+    this.stick = { x: 0, y: 0 };
+    this.holdInteract = false;
+    for (const hook of this.releaseHooks) hook();
+  }
+
+  setTouch(touch: boolean): void {
+    if (this.touch === touch) return;
+    this.touch = touch;
+    this.releaseHeld();
   }
 
   private feedRoute(dt: number): void {
@@ -293,6 +358,7 @@ export class App {
 
   setView(view: View): void {
     if (this.overlay === 'stormboard' || this.sim.state.phase === 'debrief') return;
+    if (view !== this.view) this.releaseHeld();
     this.view = view;
     if (view === 'field' && this.targeting === 'cannon') this.targeting = null;
     this.sound.play('click');
@@ -311,7 +377,14 @@ export class App {
 
   togglePause(): void {
     if (this.sim.state.phase === 'debrief' || this.overlay === 'stormboard') return;
+    this.releaseHeld();
     this.sim.togglePause();
+    this.sound.play('click');
+  }
+
+  cancelTargeting(): void {
+    if (this.targeting === null) return;
+    this.targeting = null;
     this.sound.play('click');
   }
 
@@ -358,6 +431,7 @@ export class App {
       this.sound.play('click');
       return;
     }
+    this.riding = false;
     this.travelTo(pos, false);
   }
 
@@ -429,14 +503,24 @@ export class App {
     return out;
   }
 
+  /** Why Follow Route cannot start, or null. The same reasons the G key gives. */
+  checkRide(): string | null {
+    const s = this.sim.state;
+    if (!s.waypoint) return 'Set a waypoint first';
+    if (s.phase === 'briefing') return 'Finish the briefing to head out';
+    if (s.paused) return 'Paused';
+    return null;
+  }
+
   rideToWaypoint(): void {
     if (this.modal) return;
     const wp = this.sim.state.waypoint;
     if (!wp) {
-      this.deny('Set a waypoint first: right-click the map, or use a zone or landmark panel');
+      this.deny(this.touch ? 'Set a waypoint first: tap a zone or landmark on the map, then Set Waypoint' : 'Set a waypoint first: right-click the map, or use a zone or landmark panel');
       return;
     }
     if (this.travelTo(wp.pos, true)) {
+      this.riding = true;
       const mode = this.sim.state.player.mode;
       this.toast(mode === 'snowmobile' || mode === 'snowcat' ? `Following the route toward ${wp.label}` : `Heading for ${wp.label}`, 'info');
       this.sound.play('click');
@@ -445,6 +529,7 @@ export class App {
 
   stopTravel(): void {
     this.route = [];
+    this.riding = false;
     this.sim.setMoveTarget(null);
   }
 
@@ -486,7 +571,8 @@ export class App {
           return;
         }
         this.targeting = 'moxie';
-        this.toast('Click where Moxie should search. She works a pattern around that point', 'info');
+        // On touch the targeting bar is on screen with the same instruction and the way out.
+        if (!this.touch) this.toast('Click where Moxie should search. She works a pattern around that point', 'info');
         this.sound.play('click');
         return;
       }
@@ -525,7 +611,7 @@ export class App {
         }
         this.view = 'ops';
         this.targeting = 'cannon';
-        this.toast('Ridge Cannon: pick a preset zone on the map', 'info');
+        if (!this.touch) this.toast('Ridge Cannon: pick a preset zone on the map', 'info');
         this.sound.play('click');
         return;
       }
@@ -628,7 +714,29 @@ export class App {
   private bindKeys(): void {
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.releaseHeld();
+    });
+  }
+
+  /** Follow the input in use: a finger brings up the touch controls, a mouse button or a game key puts them away. */
+  private bindPointers(): void {
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'mouse') {
+          // Not right after a touch: some browsers follow a tap with a mouse event of their own.
+          if (this.now - this.lastTouchAt > 0.8) this.setTouch(false);
+        } else {
+          this.lastTouchAt = this.now;
+          this.setTouch(true);
+        }
+      },
+      true,
+    );
+    // A rotated phone moves every control out from under the thumbs.
+    window.addEventListener('orientationchange', () => this.releaseHeld());
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -637,6 +745,7 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
+    if (MOVE_KEYS[e.code] || /^(Key[EMGFH]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
     if (MOVE_KEYS[e.code]) {
       e.preventDefault();
       this.keys.add(e.code);

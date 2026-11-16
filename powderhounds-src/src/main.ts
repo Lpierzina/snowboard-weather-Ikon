@@ -25,9 +25,9 @@ try {
     scale: { mode: Phaser.Scale.RESIZE, width: window.innerWidth, height: window.innerHeight },
     render: { antialias: true, roundPixels: false, powerPreference: 'high-performance' },
     audio: { noAudio: true },
-    input: { keyboard: false },
+    // The App reads the keyboard and the scene reads pointer events itself, so mouse, touch and pen share one path.
+    input: { keyboard: false, mouse: false, touch: false },
     banner: false,
-    disableContextMenu: true,
     scene,
   });
 
@@ -38,8 +38,30 @@ try {
   // A hidden tab stops rendering. Pause the shift rather than let a long frame skip ahead on return.
   document.addEventListener('visibilitychange', () => {
     const s = app.sim.state;
+    if (document.hidden) app.releaseHeld();
     if (document.hidden && !s.paused && s.phase !== 'briefing' && s.phase !== 'debrief') app.sim.setPaused(true);
   });
+
+  // Phaser measures its container again on a window resize. On a rotation it redraws at the size it measured before
+  // the turn and only then records the new one, so nothing tells it to redraw; and a phone's toolbars can slide in and
+  // out with no window resize at all. So the canvas is checked against its container here, now and once more when the
+  // browser has settled.
+  const holder = document.getElementById('game');
+  const refit = (): void => {
+    if (!holder || !game.canvas) return;
+    const want = holder.getBoundingClientRect();
+    const have = game.canvas.getBoundingClientRect();
+    if (Math.abs(want.width - have.width) < 1 && Math.abs(want.height - have.height) < 1) return;
+    game.scale.getParentBounds();
+    game.scale.refresh();
+  };
+  const refitSoon = (): void => {
+    refit();
+    window.setTimeout(refit, 300);
+  };
+  window.addEventListener('orientationchange', refitSoon);
+  window.addEventListener('resize', refitSoon);
+  window.visualViewport?.addEventListener('resize', refitSoon);
 
   // For the browser checks: public state and the camera projection only. The buried position is not reachable from here.
   (window as unknown as Record<string, unknown>).__powderhounds = {
@@ -54,6 +76,10 @@ try {
     },
     get seed() {
       return app.seed;
+    },
+    /** Which controls are showing, and where the HUD leaves the world clear. */
+    get controls() {
+      return { touch: app.touch, layout: app.layout, clear: { ...app.clear }, stick: { ...app.stick }, hold: app.holdInteract, targeting: app.targeting, riding: app.riding, selection: { ...app.selection } };
     },
     get renderer() {
       return game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas';
