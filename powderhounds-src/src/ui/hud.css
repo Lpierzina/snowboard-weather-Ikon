@@ -255,6 +255,9 @@ ul {
 .tbtn--wide {
   padding: 0 10px;
 }
+.tbtn--fit span b {
+  font-weight: inherit;
+}
 .tbtn .ico {
   width: 20px;
   height: 20px;
@@ -601,6 +604,19 @@ button:focus-visible {
 .panel__head .tbtn {
   min-width: 32px;
   height: 32px;
+}
+.panel__btns {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+/* Folding a panel away is for narrow screens, where it is a sheet over the map. */
+.panel__toggle {
+  display: none;
+}
+.panel.is-min .panel__head {
+  border-bottom: 0;
+  padding-bottom: 10px;
 }
 .panel__scroll {
   padding: 10px 12px 12px;
@@ -1484,11 +1500,40 @@ button:focus-visible {
   height: 0;
   border-top: 4px solid #fff;
 }
+.lg--groomed {
+  box-shadow: 0 0 0 1px #1c3560;
+}
 .lg--cat {
-  border-top: 4px double #ffc46e;
+  border-top: 4px dashed #ffb02e;
 }
 .lg--traverse {
-  border-top: 3px dashed #96c8ff;
+  height: 5px;
+  border: 0;
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg, #21488a 0 3px, #f4f8ff 3px 6px);
+  box-shadow: 0 0 0 1px #f4f8ff;
+}
+.lg--lift {
+  position: relative;
+  border-top: 3px solid #0f1a2c;
+  box-shadow: 0 0 0 1px rgba(170, 184, 208, 0.7);
+}
+.lg--lift::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: -8px;
+  width: 3px;
+  height: 13px;
+  background: #f1f5fb;
+  box-shadow: 0 0 0 1px #0f1a2c;
+}
+.lg--open {
+  width: 11px;
+  height: 11px;
+  border: 2.5px solid #49d6c4;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0f1a2c;
 }
 .lg--closed,
 .lg--recheck,
@@ -2101,6 +2146,31 @@ button:focus-visible {
 }
 .hud--narrow .maptools {
   flex-direction: column;
+}
+.hud--narrow .tbtn--fit {
+  flex-direction: column;
+  gap: 0;
+  height: 46px;
+  min-width: 40px;
+  font-size: 10px;
+  line-height: 1;
+}
+.hud--narrow .tbtn--fit span {
+  display: inline;
+}
+.hud--narrow .tbtn--fit span b {
+  display: none;
+}
+.hud--narrow .panel__toggle {
+  display: inline-flex;
+}
+/* A folded sheet is one header row parked above the ability bar; everything else on screen stays usable. */
+.hud--narrow.hud--panel-min .hud-right {
+  bottom: 70px;
+}
+.hud--narrow.hud--panel-min .panel__head h2 {
+  font-size: 15px;
+  margin-bottom: 2px;
 }
 .hud--narrow .legend {
   display: none;

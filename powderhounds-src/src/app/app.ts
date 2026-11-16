@@ -90,8 +90,12 @@ export class App {
   generation = 0;
   /** Real seconds since load, for view-only timers. */
   now = 0;
-  /** Screen pixels the HUD covers, so the operations map can centre in what is left. */
+  /** Screen pixels the HUD covers, so the operations map can fit the resort into what is left. */
   insets = { left: 0, right: 0, top: 0, bottom: 0 };
+  /** Narrow screens: sit the fitted resort at the top of the free space, clear of a bottom sheet. */
+  mapAtTop = false;
+  /** Screen rectangles of HUD pieces that float over the map area, so map labels can keep out from under them. */
+  hudRects: { x: number; y: number; w: number; h: number }[] = [];
   /** Scene hook for effects tied to simulation events. */
   fx: ((event: SimEvent) => void) | null = null;
   /** Pointer position in world coordinates, set by the scene. */
@@ -101,6 +105,8 @@ export class App {
   camera = { zoom: 1, x: 0, y: 0, blend: 1 };
   /** Zoom steps asked for by HUD buttons; the scene consumes them. */
   zoomSteps = 0;
+  /** Bumped by Fit Resort; the scene brings the whole mountain back into view when it changes. */
+  fitRequests = 0;
   /** The painted mountain, shared with the minimap. */
   ground: HTMLCanvasElement | null = null;
   /** True while the on-screen interact button is held down, the pointer's version of holding E. */
@@ -294,6 +300,13 @@ export class App {
 
   toggleView(): void {
     this.setView(this.view === 'field' ? 'ops' : 'field');
+  }
+
+  /** Fit Resort: put the whole mountain back in the map area. */
+  fitResort(): void {
+    if (this.modal || this.view !== 'ops') return;
+    this.fitRequests++;
+    this.sound.play('click');
   }
 
   togglePause(): void {
@@ -658,6 +671,10 @@ export class App {
     }
     if (e.code === 'KeyG') {
       this.rideToWaypoint();
+      return;
+    }
+    if (e.code === 'KeyF') {
+      this.fitResort();
       return;
     }
     if (e.code === 'KeyH' || (e.code === 'Slash' && e.shiftKey)) {

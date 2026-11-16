@@ -59,6 +59,12 @@ try {
       return game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas';
     },
     project: (world: { x: number; y: number }) => app.project(world),
+    /** Names of the labels on screen. */
+    labels: () => scene.visibleLabels(),
+    /** Map labels with their screen rectangles and zone status chips. */
+    labelBoxes: () => scene.placedLabels(),
+    /** The zoom that fits the whole resort, and the world rows it shows. */
+    fit: () => scene.fitInfo(),
   };
 } catch (error) {
   fail(`PowderHounds could not start: ${error instanceof Error ? error.message : String(error)}`);
