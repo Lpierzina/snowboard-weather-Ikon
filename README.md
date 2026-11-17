@@ -92,7 +92,7 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 
 | Touch | Action |
 | --- | --- |
-| Thumbstick, lower left | Move. Lifting the thumb stops at once |
+| Thumbstick, lower left | Field view: move. Lifting the thumb stops at once |
 | Action button, lower right | Named for what it does here: Mount, Excavate (hold), Stabilise, Load Patient, Hand Off |
 | Buttons above the action button | The tools the moment calls for: Moxie's Search and Recall and the Echo Probe during a search, then the Snowcat and Helicopter calls |
 | Tools | Every ability, each with its name and what it is waiting for |
@@ -100,7 +100,7 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 | Tap | Field view: move there. Operations map: select a zone or landmark |
 | One-finger drag, two-finger pinch | Operations map: pan and zoom. Neither ends as a selection |
 | Set Waypoint, Follow Route | On the selected zone or landmark's sheet. Follow Route is also beside the objective |
-| Map / Field, Pause, Radio | Top right |
+| Map / Field, Pause, Radio | Top right. The stick is in the field view, since one finger drags the map. Dismounting on the map goes to the field view, and with nothing in reach the map's action button is Field View |
 
 The controls follow whichever input was used last, so a touchscreen laptop can switch between the two at any time. A phone held upright gets a bottom sheet for the briefing and zone details that folds to one row; on its side the sheet takes the right-hand side. Setting a waypoint on open snow, away from any zone or landmark, is still a right-click or Shift-click.
 

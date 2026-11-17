@@ -1012,11 +1012,23 @@ async function opening(p, check, plan) {
 
 async function respond(p, check) {
   check.ok(await p.ride('hourglass-toe', { tolerance: 70, timeout: 200 }), 'Rode to Hourglass Toe: tap the landmark, Set Waypoint, Follow Route');
-  await p.setView('field');
+  // The ride ended on the map, where there is no stick. Stepping off there has to lead to walking.
   const label = await p.act('Dismount');
   await p.until((s) => s.player.mode === 'foot', { timeout: 5, label: 'on foot' });
   check.ok(label.title === 'Dismount', 'The action button says Dismount on the snowmobile');
+  await p.page.waitForFunction(() => window.__powderhounds.view === 'field' && window.__powderhounds.camera.blend < 0.01, null, { timeout: 15000 }).catch(() => {});
+  check.ok((await p.info()).view === 'field' && (await p.visible('.stick')), 'Dismounting on the map brings up the field view and the thumbstick');
   check.ok(await p.follow(TOE_ENTRY, 20), 'Walked onto the debris with the stick');
+
+  // Back on the map, on foot with nothing in reach: the action button says where the stick is, and goes there.
+  await p.setView('ops');
+  const walk = await p.action();
+  check.ok(!(await p.visible('.stick')) && walk?.title === 'Field View' && /walk/i.test(walk.note), 'On the map on foot, the action button offers the field view to walk', `${walk?.title} / ${walk?.note}`);
+  await auditTargets(p, check, 'Map on foot');
+  await p.shot('map-on-foot');
+  await p.tap('.action', { reveal: false });
+  await p.page.waitForFunction(() => window.__powderhounds.view === 'field' && window.__powderhounds.camera.blend < 0.01, null, { timeout: 15000 }).catch(() => {});
+  check.ok((await p.info()).view === 'field' && (await p.visible('.stick')), 'That button brings up the field view and the thumbstick');
   await p.shot('debris');
 }
 

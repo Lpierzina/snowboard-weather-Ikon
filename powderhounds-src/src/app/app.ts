@@ -538,7 +538,11 @@ export class App {
   interact(): void {
     if (this.modal) return;
     this.stopTravel();
+    const before = this.sim.state.player.mode;
     this.attempt(this.sim.interact(), null);
+    // The thumbstick is in the field view. Stepping off the snowmobile on the map means walking next, and a
+    // touch player has no other way to walk, so the view follows. The keyboard walks from either view.
+    if (this.touch && this.view === 'ops' && before === 'snowmobile' && this.sim.state.player.mode === 'foot') this.setView('field');
   }
 
   private cannon(zone: ZoneId): void {

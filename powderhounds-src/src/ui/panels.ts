@@ -331,7 +331,11 @@ export function deck(app: App, trayOpen: boolean): string {
   if (channel) {
     main = `<div class="action action--busy" role="status"><b>${channel.kind === 'recheck' ? 'Inspecting' : 'Stabilising'}</b><small>Hold still</small></div>`;
   } else if (!action) {
-    main = field ? `<button type="button" class="action action--none" data-act="interact" aria-disabled="true" aria-label="No action: nothing in reach"><b>No action</b><small>Nothing in reach</small></button>` : '';
+    // The map has no stick: it is dragged with one finger. With nothing else to offer there, the button says where the stick is.
+    const how = s.player.mode === 'snowmobile' || s.player.mode === 'snowcat' ? 'Steer' : 'Walk';
+    main = field
+      ? `<button type="button" class="action action--none" data-act="interact" aria-disabled="true" aria-label="No action: nothing in reach"><b>No action</b><small>Nothing in reach</small></button>`
+      : `<button type="button" class="action action--view" data-act="view" data-key="to-field" aria-label="Field view: ${how.toLowerCase()} with the thumbstick"><b>Field View</b><small>${how} with the stick</small></button>`;
   } else {
     const label = actionLabel(action, s);
     main = `<button type="button" class="action${action.ok ? '' : ' action--locked'}${action.id === 'dig' ? ' action--hold' : ''}" data-act="interact" data-id="${action.id}" aria-label="${esc(action.label)}${action.ok ? '' : `. ${esc(action.reason)}`}"${action.ok ? '' : ' aria-disabled="true"'}><b>${esc(label.title)}</b><small>${action.ok ? esc(label.note) : `${ICON.lock}${esc(action.reason)}`}</small></button>`;
@@ -677,12 +681,12 @@ const CONTROLS: [string, string][] = [
 ];
 
 const TOUCH_CONTROLS: [string, string][] = [
-  ['Stick, lower left', 'Move. On the snowmobile and snowcat you stay on the route network'],
+  ['Stick, lower left', 'Field view: move. On the snowmobile and snowcat you stay on the route network'],
   ['Tap the snow', 'Field: go there'],
   ['Action button, lower right', 'Named for what it does: Mount, Inspect, Investigate, Excavate (hold), Stabilise, Load Patient, Hand Off, Unload'],
   ['Search · Recall · Probe', 'Beside the action button during a search. Search, then tap the snow to send Moxie. Cancel backs out'],
   ['Tools', 'Every ability, and what each locked one is waiting for'],
-  ['Map / Field', 'The operations map and the field view of the same mountain'],
+  ['Map / Field', 'The operations map and the field view of the same mountain. The stick is in the field view; the map is dragged'],
   ['Map: drag and pinch', 'One finger moves the map, two fingers zoom. The + and − buttons and Fit Resort do the same'],
   ['Map: tap', 'Select a zone or landmark, then Set Waypoint'],
   ['Follow Route', 'Travel to the waypoint. Stop, or the stick, takes over'],
