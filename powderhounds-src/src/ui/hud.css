@@ -2433,6 +2433,20 @@ button:focus-visible {
   border: 2px dashed #3a4d72;
   box-shadow: none;
 }
+/* On the map: not something done on the mountain, so it is not the amber of an action. */
+.action--view {
+  background: linear-gradient(180deg, #2f4a78, #1d3050);
+  color: var(--snow);
+  border-color: #7fa3dc;
+  box-shadow:
+    0 4px 0 #101c30,
+    0 8px 18px rgba(4, 8, 18, 0.5);
+}
+.action--view:active {
+  box-shadow:
+    0 2px 0 #101c30,
+    0 6px 14px rgba(4, 8, 18, 0.5);
+}
 
 .hud-tray {
   position: absolute;
@@ -2952,17 +2966,19 @@ button:focus-visible {
   top: auto;
   bottom: 0;
 }
+/* During play the action button keeps its corner in both views, so the sheet stops above it. */
+.hud--touch.hud--landscape:not(.hud--briefing):not(.hud--debrief) .panel {
+  max-height: calc(100% - 84px);
+}
+.hud--touch.hud--landscape:not(.hud--briefing):not(.hud--debrief) .panel.is-min {
+  bottom: 84px;
+}
 .hud--touch.hud--landscape .stick {
   left: 2px;
   bottom: 0;
 }
 .hud--touch.hud--landscape .hud-deck {
   bottom: 8px;
-}
-.hud--touch.hud--landscape.hud--ops .hud-deck {
-  right: auto;
-  left: 174px;
-  bottom: 10px;
 }
 .hud--touch.hud--landscape .hud-bottom {
   bottom: 6px;
