@@ -1032,6 +1032,62 @@ async function respond(p, check) {
   await p.shot('debris');
 }
 
+/** The drone pad beside the Patrol Hut. */
+const DRONE_PAD = { x: 866, y: 4404 };
+
+/** The Drone tool by touch: it flies out, sweeps and comes home while the thumbs keep the patroller. */
+async function droneByTouch(p, check) {
+  const page = p.page;
+  const closeTray = async () => {
+    if (await p.visible('.tray')) await p.tap('.tray [data-act="tray-toggle"]', { reveal: false });
+  };
+  await p.setView('field');
+  const before = await p.state();
+  const how = await p.tool('drone');
+  let s = await p.until((x) => !!x.drone.flight, { timeout: 5, every: 40, label: 'drone launch' });
+  check.ok(dist(s.drone.flight.base, DRONE_PAD) < 1 && s.search.spottedClues.length === before.search.spottedClues.length, 'Drone launches from the pad at the Patrol Hut, and the tap itself reveals nothing', `from the ${how}`);
+  await closeTray();
+
+  // The left thumb still steers while it is in the air.
+  const from = { ...s.player.pos };
+  const c = await p.stickCentre();
+  check.ok(!!c, 'The thumbstick stays on screen during the flight');
+  const id = await p.touch.down(c.x, c.y);
+  await p.touch.move(id, c.x + c.r * 0.8, c.y);
+  await p.simWait(1.5);
+  const mid = await p.state();
+  await p.touch.up(id);
+  await sleep(80);
+  check.ok(dist(mid.player.pos, from) > 8 && !!mid.drone.flight && mid.drone.flight.stage !== 'landed', 'The stick steers the patroller while the drone is airborne', `${Math.round(dist(mid.player.pos, from))} m, drone ${mid.drone.flight?.stage}`);
+  check.ok(!(await p.visible('.overlay--dialog')) && !(await p.visible('.overlay--pause')), 'No dialog opens for the flight');
+
+  s = await p.until((x) => x.drone.flight?.stage === 'scanning' || !x.drone.flight, { timeout: 30, every: 50, label: 'drone over the sector' });
+  const line = await p.box('.tracker__drone');
+  const crew = await p.box('.member[data-key="drone"]');
+  const info = await p.info();
+  check.ok(!!line && /Drone: (Scanning .*% covered|Returning)/.test(line.text), 'The objective line says what the drone is doing', line?.text ?? 'no drone line');
+  check.ok(!!crew && crew.x >= 0 && crew.x + crew.w <= info.w, 'The drone joins the crew strip with its progress bar, inside the screen', crew ? `${Math.round(crew.x)}..${Math.round(crew.x + crew.w)} of ${info.w} px` : '');
+  await p.shot('drone-scanning');
+
+  // A second launch is refused, and the flight on the map is the same flight.
+  const first = (await p.state()).drone;
+  await p.tool('drone');
+  await sleep(200);
+  const toast = (await p.toastText()).join(' | ');
+  await closeTray();
+  await p.setView('ops');
+  await sleep(250);
+  await p.shot('drone-on-map');
+  const onMap = (await p.state()).drone;
+  await p.setView('field');
+  check.ok(/already in the air/i.test(toast) && onMap.batteries === first.batteries, 'A second launch while it is airborne is refused, with the reason', toast);
+  check.ok(!!onMap.flight && onMap.flight.elapsed >= (first.flight?.elapsed ?? 0), 'Switching to the map and back shows the same flight: it does not restart', `${(first.flight?.elapsed ?? 0).toFixed(1)} s > ${(onMap.flight?.elapsed ?? 0).toFixed(1)} s`);
+
+  s = await p.until((x) => !x.drone.flight, { timeout: 90, label: 'drone back on the pad' });
+  check.ok(dist(s.drone.pos, DRONE_PAD) < 1 && s.drone.altitude === 0, 'The drone lands on the pad it left from', `${Math.round(s.drone.pos.x)},${Math.round(s.drone.pos.y)}`);
+  check.ok(s.search.spottedClues.length > 0 && !s.search.strike && s.people.every((x) => x.status === 'unlocated'), 'Its sweep marked surface objects and located nobody', `${s.search.spottedClues.length} objects`);
+}
+
 async function search(p, check, plan) {
   const page = p.page;
   let s = await p.state();
@@ -1299,6 +1355,7 @@ async function playShift(browser, origin, plan) {
     await fieldControls(p, check, plan);
     await opening(p, check, plan);
     await respond(p, check);
+    if (plan.drone) await droneByTouch(p, check);
     await search(p, check, plan);
     await rescue(p, check, plan);
     await towToBench(p, check);
@@ -1542,7 +1599,7 @@ async function main() {
   const want = (tag) => !ONLY || ONLY.split(',').includes(tag);
   const results = [];
   if (want('portrait')) {
-    results.push(await playShift(browser, origin, { tag: 'portrait', title: 'CLEARING-0907 on an upright phone (390 x 844), touch only: staged snowcat, Moxie, airlift', seed: ALTERNATE_SEED, width: 390, height: 844, layout: 'portrait', stage: true, evac: 'helicopter' }));
+    results.push(await playShift(browser, origin, { tag: 'portrait', title: 'CLEARING-0907 on an upright phone (390 x 844), touch only: staged snowcat, drone, Moxie, airlift', seed: ALTERNATE_SEED, width: 390, height: 844, layout: 'portrait', stage: true, evac: 'helicopter', drone: true }));
   }
   if (want('landscape')) {
     results.push(await playShift(browser, origin, { tag: 'landscape', title: 'Default storm seed on a phone on its side (844 x 390), touch only: staged snowcat, ground evacuation', seed: DEFAULT_SEED, width: 844, height: 390, layout: 'landscape', stage: true, evac: 'snowcat' }));
