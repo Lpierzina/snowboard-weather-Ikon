@@ -882,15 +882,16 @@ async function search(p, check, { useMoxie = true, drone = null }) {
 }
 
 /** After a rescue with someone still missing: Moxie goes out again unsent, and the next alert is hers to give. */
-async function followMoxie(p, check, done, total) {
+async function followMoxie(p, check, done, total, resumed) {
   const page = p.page;
   let s = await p.state();
-  const sends = s.moxie.sends;
-  const from = { ...s.moxie.pos };
+  // Counted from the rescue itself: she is already off by the time the repeated presses have been checked.
+  const sends = resumed.sends;
+  const from = { ...resumed.pos };
   const rescued = new Set(s.people.filter((x) => x.status === 'rescued').map((x) => x.id));
-  const states = new Set();
-  let path = 0;
-  let last = from;
+  const states = new Set([resumed.state]);
+  let path = dist(s.moxie.pos, from);
+  let last = { ...s.moxie.pos };
   let shot = false;
   s = await p.until(
     async (x) => {
@@ -906,7 +907,8 @@ async function followMoxie(p, check, done, total) {
     { timeout: 240, every: 80, label: `Moxie's alert on person ${done + 1}` },
   );
   const marker = s.search.markers.find((m) => m.kind === 'alert');
-  check.ok(states.has('ranging') && s.moxie.sends === sends, `After rescue ${done} of ${total}, Moxie ranges out again without being sent`, [...states].join(', '));
+  // The sim counts each time she goes out unsent; her states are sampled, so a short cast can fall between two reads.
+  check.ok(s.facts.moxieResumes === done && s.moxie.sends === sends, `After rescue ${done} of ${total}, Moxie ranges out again without being sent`, `${s.facts.moxieResumes} unsent, ${s.moxie.sends - sends} sends since; seen ${[...states].join(', ')}`);
   const straight = dist(from, marker.center);
   check.ok(path > straight * 1.25 + 40, 'She works a new line to the next find: no beeline', `ran ${Math.round(path)} m to an alert ${Math.round(straight)} m away`);
   check.ok(!rescued.has(marker.personId) && s.people[marker.personId].status === 'located', 'Her alert marks a new person as located, not rescued', `person ${marker.personId + 1}: ${s.people.map((x) => x.status).join(', ')}`);
@@ -964,7 +966,7 @@ async function rescue(p, check, { call, index = 0, people = 1 }) {
     }
     const again = await p.state();
     check.ok(again.people.filter((x) => x.status === 'rescued').length === count && !again.patient, 'Repeating the action does not count anyone twice', again.people.map((x) => x.status).join(', '));
-    return again;
+    return { state: s.moxie.state, sends: s.moxie.sends, pos: { ...s.moxie.pos } };
   }
   s = await p.until((x) => x.phase === 'evacuation', { timeout: 20, label: 'evacuation phase' });
   if (people > 1) {
@@ -1085,8 +1087,9 @@ async function playShift(browser, origin, plan) {
       check.ok(beforeSearch.people.every((x) => x.status === 'unlocated' && x.pos === null), 'Everyone starts unlocated, with no position in the shared state');
     }
     const dugOut = [];
+    let resumed = null;
     for (let index = 0; index < people; index++) {
-      const found = index === 0 ? await search(p, check, plan) : await followMoxie(p, check, index, people);
+      const found = index === 0 ? await search(p, check, plan) : await followMoxie(p, check, index, people, resumed);
       // Nothing the game showed before the strike was the buried spot itself.
       const strike = found.search.strike;
       const shown = publicPositions(found);
@@ -1094,7 +1097,7 @@ async function playShift(browser, origin, plan) {
       check.ok(closest.d > 20, 'No marker, clue or dispatch point sat on the buried guest', `closest was ${closest.what} at ${Math.round(closest.d)} m; search area ${beforeSearch.incident.searchArea.radius} m`);
       for (const other of dugOut) check.ok(dist(other, strike) > 150, 'Each person is in their own pocket of the debris', `${Math.round(dist(other, strike))} m from the last find`);
       dugOut.push({ ...strike });
-      await rescue(p, check, { ...plan, call: index === 0 ? plan.call : null, index, people });
+      resumed = await rescue(p, check, { ...plan, call: index === 0 ? plan.call : null, index, people });
     }
     if (plan.pauseCheck) await pauseHolds(p, check);
     let final;
