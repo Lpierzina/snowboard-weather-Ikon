@@ -11,8 +11,9 @@
 
 import type { Vec } from './geometry';
 import { add, dist, length, normalize, pointInPolygon, scale, sub } from './geometry';
-import type { IncidentTruth } from './dispatch';
+import type { BuriedTruth, IncidentTruth } from './dispatch';
 import { classifyEntry, dispatchCall, planIncident } from './dispatch';
+import { droneAirborne, newDrone, planFlight, stepDroneFlight } from './drone';
 import {
   CAT_BASE_NODE,
   EVAC,
@@ -48,8 +49,8 @@ import { stream } from './rng';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
-import type { MoxieBrain } from './search';
-import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, sendMoxie, stepMoxie } from './search';
+import type { MoxieBrain, MoxieTruth } from './search';
+import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
 import type { Knowledge, SnowpackTruth } from './snowpack';
 import {
   NATURAL_THRESHOLD,
@@ -66,6 +67,7 @@ import { buildDebrief } from './scoring';
 import type {
   AbilityId,
   AbilityStatus,
+  DroneFlight,
   EvacMode,
   Facts,
   Interaction,
@@ -96,7 +98,6 @@ export const TUNING = {
   cannonCooldown: 75,
   droneBatteries: 2,
   droneWindLimitKmh: 45,
-  droneFlightSeconds: 9,
   recheckSeconds: 5,
   tomasRecheckSeconds: 6,
   tomasSpeed: 230,
@@ -122,9 +123,15 @@ interface Hidden {
   zones: Record<ZoneId, SnowpackTruth>;
   knowledge: Record<ZoneId, Knowledge>;
   incident: IncidentTruth | null;
-  /** The guest's reserve while still under the snow. */
-  buriedVitality: number;
+  /** Each person's reserve while still under the snow, by person id. */
+  vitality: number[];
   lastProbeDistance: number | null;
+  /** Whose position the current probe strike confirmed. */
+  strikeId: number | null;
+  /** When each person was first located, by person id. */
+  locatedAt: (number | null)[];
+  /** The drone has already flown the debris on this call. */
+  debrisScanned: boolean;
 }
 
 /** For tests and the debrief only. Never read from a view. */
@@ -133,7 +140,19 @@ export interface Reveal {
   scent: Vec | null;
   alertPoint: Vec | null;
   clues: Vec[];
+  /** Everyone caught, in the same order as the public `people` list. The fields above describe the first of them. */
+  people: { buried: Vec; scent: Vec; alertPoint: Vec }[];
   instability: Record<ZoneId, number>;
+}
+
+const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five'];
+
+/** How far the rescue has got, in the words dispatch uses. Empty before anyone is reported missing. */
+export function rescueProgress(state: MissionState): string {
+  const total = state.people.length;
+  if (total === 0) return '';
+  const rescued = state.people.filter((p) => p.status === 'rescued').length;
+  return rescued === total ? 'All accounted for' : `${rescued} of ${total} rescued`;
 }
 
 const START = {
@@ -161,12 +180,14 @@ export class MissionSim {
   private debrisToastAt = -10;
   private briefingOrder = 0;
   private inDebrisBefore = false;
+  /** Set when a rescue leaves people still unlocated: Moxie goes back out as soon as she is able. */
+  private moxieResume = false;
 
   constructor(seed: string) {
     this.scenario = createScenario(seed);
     const sc = this.scenario;
     this.guestRng = stream(seed, 'guests');
-    const made = createGuests(stream(seed, 'guest-setup'));
+    const made = createGuests(stream(seed, 'guest-setup'), stream(seed, 'riders'));
     this.guestBrains = made.brains;
 
     const zoneIds = Object.keys(ZONES) as ZoneId[];
@@ -190,7 +211,7 @@ export class MissionSim {
         closedAt: null,
       };
     }
-    this.#hidden = { zones: hiddenZones, knowledge, incident: null, buriedVitality: VITALITY.start, lastProbeDistance: null };
+    this.#hidden = { zones: hiddenZones, knowledge, incident: null, vitality: [], lastProbeDistance: null, strikeId: null, locatedAt: [], debrisScanned: false };
 
     const facts: Facts = {
       recon: [],
@@ -228,6 +249,9 @@ export class MissionSim {
       vitalityAtExcavation: null,
       vitalityAtStabilized: null,
       vitalityAtDelivery: null,
+      peopleCount: 0,
+      rescues: [],
+      moxieResumes: 0,
       cat: { calledAt: null, arrivedAt: null, from: null, routeLength: 0, loadedAt: null, loadedWhere: null, patientAtPickupAt: null, driveDistance: 0 },
       heli: { calledAt: null, landedAt: null, handoffAt: null },
       towDistance: 0,
@@ -275,13 +299,14 @@ export class MissionSim {
       },
       cat: newSnowcat(),
       heli: newHelicopter(),
-      drone: { batteries: TUNING.droneBatteries, flight: null, pos: null },
+      drone: newDrone(TUNING.droneBatteries),
       guests: made.guests,
       liftRunning: false,
       slides: [],
       debris: [],
       incident: null,
       search: { markers: [], lastReading: null, pings: 0, pingCooldown: 0, strike: null, digProgress: 0, digCooldown: 0, spottedClues: [] },
+      people: [],
       patient: null,
       charges: TUNING.charges,
       cannonCooldown: 0,
@@ -310,11 +335,13 @@ export class MissionSim {
     const h = this.#hidden;
     const inst = {} as Record<ZoneId, number>;
     for (const id of Object.keys(ZONES) as ZoneId[]) inst[id] = this.instabilityOf(id);
+    const first = h.incident?.people[0] ?? null;
     return {
-      buried: h.incident ? { ...h.incident.buried } : null,
-      scent: h.incident ? { ...h.incident.scent } : null,
-      alertPoint: h.incident ? { ...h.incident.alertPoint } : null,
+      buried: first ? { ...first.buried } : null,
+      scent: first ? { ...first.scent } : null,
+      alertPoint: first ? { ...first.alertPoint } : null,
       clues: h.incident ? h.incident.clues.map((c) => ({ ...c.pos })) : [],
+      people: h.incident ? h.incident.people.map((p) => ({ buried: { ...p.buried }, scent: { ...p.scent }, alertPoint: { ...p.alertPoint } })) : [],
       instability: inst,
     };
   }
@@ -449,6 +476,8 @@ export class MissionSim {
     }
     if (k.weakLayer !== 'none' || k.loadSeen) return 'Already looked at this zone';
     if (s.drone.batteries <= 0) return 'Drone batteries are flat';
+    const busy = this.droneBusy();
+    if (busy) return busy;
     const wind = this.droneWindOver(zoneId);
     if (wind > TUNING.droneWindLimitKmh) return `Wind over ${ZONES[zoneId].name} is ${wind} km/h, above the drone's ${TUNING.droneWindLimitKmh} km/h limit`;
     if (this.budgetLeft() < TUNING.droneMinutes) return `Needs ${TUNING.droneMinutes} min, ${this.budgetLeft()} min left`;
@@ -465,9 +494,15 @@ export class MissionSim {
     s.briefing.budgetUsed += minutes;
     s.facts.budgetUsed = s.briefing.budgetUsed;
     s.facts.recon.push({ kind, zoneId, minutes });
-    if (kind === 'drone') s.drone.batteries--;
+    if (kind === 'drone') {
+      // The time and the battery are spent at launch. What the camera sees is filed when it has flown the zone.
+      s.drone.batteries--;
+      this.startFlight(zoneId, 'briefing');
+      this.log('recon', `Drone flight at ${ZONES[zoneId].name} (${minutes} min of recon time).`);
+      return OK;
+    }
     this.observe(zoneId, kind);
-    this.log('recon', `${kind === 'field' ? 'Field site visit' : 'Drone flight'} at ${ZONES[zoneId].name} (${minutes} min of recon time).`);
+    this.log('recon', `Field site visit at ${ZONES[zoneId].name} (${minutes} min of recon time).`);
     return OK;
   }
 
@@ -482,7 +517,8 @@ export class MissionSim {
     if (source === 'drone') {
       if (k.weakLayer === 'none') k.weakLayer = 'hint';
       text = `Drone pass: ${describeSurface(truth.load, truth.weakLayer)}.`;
-      if (zoneId === 'hourglass') {
+      // A photo only helps dispatch if it is on file before the call comes in.
+      if (zoneId === 'hourglass' && !s.incident) {
         s.facts.intel = true;
         text += ' Terrain photo of the gully filed with dispatch.';
       }
@@ -800,10 +836,17 @@ export class MissionSim {
   // Drone
   // -------------------------------------------------------------------------
 
+  private droneBusy(): string | null {
+    const flight = this.state.drone.flight;
+    if (!flight) return null;
+    return flight.stage === 'landed' ? 'Drone just landed: swapping the battery' : 'Drone is already in the air';
+  }
+
   checkDrone(zoneId: ZoneId | null): string | null {
     const s = this.state;
     if (s.drone.batteries <= 0) return 'Drone batteries are flat';
-    if (s.drone.flight) return 'Drone is already in the air';
+    const busy = this.droneBusy();
+    if (busy) return busy;
     if (s.phase === 'evacuation') return 'Nothing left to scout';
     if (s.phase === 'storm') return 'Hold: storm pulse coming through';
     if (!zoneId) return 'Select or mark a zone on the map first';
@@ -812,8 +855,8 @@ export class MissionSim {
     if (wind > TUNING.droneWindLimitKmh) return `Wind over ${ZONES[zoneId].name} is ${wind} km/h, above the drone's ${TUNING.droneWindLimitKmh} km/h limit`;
     if (s.phase === 'incident') {
       if (zoneId !== 'hourglass') return 'The drone is needed over the debris';
-      if (s.patient) return 'The guest is already found';
-      if (s.search.spottedClues.length > 0) return 'Debris already photographed';
+      if (s.people.every((p) => p.excavated)) return s.people.length > 1 ? 'Everyone is already found' : 'The guest is already found';
+      if (this.#hidden.debrisScanned) return 'Debris already photographed';
       return null;
     }
     const k = this.#hidden.knowledge[zoneId];
@@ -830,56 +873,111 @@ export class MissionSim {
     const id = zoneId as ZoneId;
     if (s.phase === 'briefing') return this.recon('drone', id);
     s.drone.batteries--;
-    const to = id === 'hourglass' && s.incident ? s.incident.searchArea.center : ZONES[id].anchor;
-    s.drone.flight = { zoneId: id, elapsed: 0, duration: TUNING.droneFlightSeconds, from: { ...s.player.pos }, to: { ...to } };
-    s.drone.pos = { ...s.player.pos };
-    this.emit({ kind: 'vehicle', what: 'drone-launch' });
-    this.toast(`Drone away to ${ZONES[id].name}`, 'info');
+    this.startFlight(id, s.phase === 'incident' ? 'debris' : 'opening');
     return OK;
+  }
+
+  /** Put the drone in the air from its pad. Every launch, in every phase, comes through here. */
+  private startFlight(zoneId: ZoneId, purpose: DroneFlight['purpose']): void {
+    const s = this.state;
+    s.drone.flight = planFlight(zoneId, purpose, purpose === 'debris' ? this.debrisSector() : null);
+    s.drone.pos = { ...s.drone.flight.base };
+    s.drone.altitude = 0;
+    this.emit({ kind: 'vehicle', what: 'drone-launch' });
+    this.toast(`Drone away to ${ZONES[zoneId].name}`, 'info');
+  }
+
+  /**
+   * What a debris flight covers: the slide path from where the party was last seen
+   * down through the search area. All of it is on the dispatch call already.
+   */
+  private debrisSector(): { center: Vec; radius: number } | null {
+    const incident = this.state.incident;
+    if (!incident) return null;
+    const area = incident.searchArea;
+    const top = Math.min(incident.lastKnown.y - 40, area.center.y - area.radius);
+    const bottom = area.center.y + area.radius;
+    return { center: { x: area.center.x, y: (top + bottom) / 2 }, radius: (bottom - top) / 2 };
   }
 
   private stepDrone(dt: number): void {
     const s = this.state;
-    const f = s.drone.flight;
-    if (!f) return;
-    f.elapsed += dt;
-    const t = Math.min(1, f.elapsed / f.duration);
-    // Out for the first 45%, hover, then back to wherever the player now is.
-    if (t < 0.45) s.drone.pos = add(f.from, scale(sub(f.to, f.from), t / 0.45));
-    else if (t < 0.6) s.drone.pos = { ...f.to };
-    else s.drone.pos = add(f.to, scale(sub(s.player.pos, f.to), (t - 0.6) / 0.4));
-    if (t < 1) return;
-    s.drone.flight = null;
-    s.drone.pos = null;
-    this.emit({ kind: 'vehicle', what: 'drone-back' });
-    if (s.phase === 'incident' && f.zoneId === 'hourglass') {
-      const truth = this.#hidden.incident;
-      if (truth && !s.patient) {
-        s.search.spottedClues = truth.clues.map((c) => ({ id: c.id, pos: { ...c.pos }, investigated: s.search.markers.some((m) => m.kind === 'clue-found' && dist(m.center, c.pos) < 5) }));
-        this.say('Drone', 'Debris photographed. Two objects on the surface are marked. The camera cannot see under the snow.', 'info');
-        this.log('search', 'Drone pass over the debris marked surface objects.');
-      }
+    const flight = s.drone.flight;
+    if (!flight) return;
+    const wasScanning = flight.stage === 'scanning';
+    const entered = stepDroneFlight(s.drone, dt);
+    if (wasScanning || flight.stage === 'scanning') this.droneLook(flight);
+    for (const stage of entered) {
+      if (stage === 'scanning') this.emit({ kind: 'vehicle', what: 'drone-scan' });
+      else if (stage === 'returning') this.droneScanned(flight);
+      else if (stage === 'landed') this.emit({ kind: 'vehicle', what: 'drone-back' });
+    }
+  }
+
+  /**
+   * What the camera picks up as it passes: things lying on the surface, and only
+   * while they are under it. It never sees a buried person and never marks one.
+   */
+  private droneLook(flight: DroneFlight): void {
+    const s = this.state;
+    const truth = this.#hidden.incident;
+    if (flight.purpose !== 'debris' || s.phase !== 'incident' || !truth || s.people.every((p) => p.excavated)) return;
+    for (const clue of truth.clues) {
+      if (s.search.spottedClues.some((c) => c.id === clue.id) || dist(s.drone.pos, clue.pos) > flight.footprint) continue;
+      const investigated = s.search.markers.some((m) => m.kind === 'clue-found' && dist(m.center, clue.pos) < 5);
+      s.search.spottedClues.push({ id: clue.id, pos: { ...clue.pos }, investigated });
+      this.toast('Drone camera: object on the surface marked', 'info');
+    }
+  }
+
+  /** The sweep is complete: file what it showed. The drone still has to fly home. */
+  private droneScanned(flight: DroneFlight): void {
+    const s = this.state;
+    if (flight.purpose === 'debris') {
+      if (s.phase !== 'incident') return;
+      this.#hidden.debrisScanned = true;
+      const seen = s.search.spottedClues.length;
+      const what = seen === 0 ? 'Nothing is lying on the surface in that sector.' : `${COUNT_WORDS[seen] ?? seen} object${seen === 1 ? '' : 's'} on the surface ${seen === 1 ? 'is' : 'are'} marked.`;
+      this.say('Drone', `Debris photographed. ${what} The camera cannot see under the snow.`, 'info');
+      this.log('search', seen === 0 ? 'Drone pass over the debris found nothing on the surface.' : 'Drone pass over the debris marked surface objects.');
       return;
     }
-    if (s.phase === 'opening' || s.phase === 'storm') {
-      this.observe(f.zoneId, 'drone');
-      this.log('recon', `Drone flight over ${ZONES[f.zoneId].name} during opening.`);
-      this.say('Drone', `${ZONES[f.zoneId].name}: ${s.zones[f.zoneId].observations[0].text}`, 'info');
-    }
+    this.observe(flight.zoneId, 'drone');
+    if (flight.purpose === 'opening') this.log('recon', `Drone flight over ${ZONES[flight.zoneId].name} during opening.`);
+    this.say('Drone', `${ZONES[flight.zoneId].name}: ${s.zones[flight.zoneId].observations[0].text}`, 'info');
   }
 
   // -------------------------------------------------------------------------
   // Search
   // -------------------------------------------------------------------------
 
-  private searchTruth(): IncidentTruth | null {
-    return this.state.phase === 'incident' && !this.state.patient ? this.#hidden.incident : null;
+  /** What Moxie can find right now: only people nobody has located yet. */
+  private moxieTruth(): MoxieTruth | null {
+    const s = this.state;
+    const truth = this.#hidden.incident;
+    if (s.phase !== 'incident' || !truth) return null;
+    const targets = truth.people.filter((p) => s.people[p.id].status === 'unlocated').map((p) => ({ id: p.id, scent: p.scent, alertPoint: p.alertPoint }));
+    return targets.length > 0 ? { targets, clues: truth.clues } : null;
+  }
+
+  private stillBuried(): BuriedTruth[] {
+    const truth = this.#hidden.incident;
+    return truth ? truth.people.filter((p) => !this.state.people[p.id].excavated) : [];
+  }
+
+  private locate(personId: number, by: 'moxie' | 'probe'): void {
+    const person = this.state.people[personId];
+    if (!person || person.status !== 'unlocated') return;
+    person.status = 'located';
+    person.locatedBy = by;
+    this.#hidden.locatedAt[personId] = this.state.clock.shift;
   }
 
   checkMoxieSearch(target: Vec | null): string | null {
     const s = this.state;
     if (s.phase === 'briefing' || s.phase === 'opening' || s.phase === 'storm') return 'Moxie searches once dispatch gives a search area';
-    if (s.patient || s.phase === 'evacuation') return 'Her work is done: the guest is out';
+    if (s.phase === 'evacuation' || s.people.every((p) => p.excavated)) return s.people.length > 1 ? 'Her work is done: everyone is out' : 'Her work is done: the guest is out';
+    if (s.patient) return `Moxie stays close until ${s.patient.name} is stable`;
     if (s.player.mode === 'snowcat') return 'Not from inside the snowcat';
     const m = s.moxie;
     if (m.state === 'recovering') return `Moxie is recovering: ${Math.ceil(m.recoverIn)} s`;
@@ -896,6 +994,7 @@ export class MissionSim {
     if (reason) return no(reason);
     const s = this.state;
     sendMoxie(s.moxie, this.moxieBrain, target);
+    this.moxieResume = false;
     s.facts.moxieSends = s.moxie.sends;
     this.emit({ kind: 'moxie', cue: 'send' });
     this.log('search', `Moxie sent to search (send ${s.moxie.sends}).`);
@@ -922,6 +1021,7 @@ export class MissionSim {
   checkPing(): string | null {
     const s = this.state;
     if (s.phase !== 'incident') return s.phase === 'evacuation' ? 'The guest is already out' : 'Nothing to search for yet';
+    if (s.patient && s.people.some((p) => !p.excavated)) return `Stabilise ${s.patient.name} first`;
     if (s.search.strike) return 'Location confirmed. Dig';
     if (s.player.mode !== 'foot') return 'Use the Echo Probe on foot';
     if (s.search.pingCooldown > 0) return 'Probe settling';
@@ -934,31 +1034,38 @@ export class MissionSim {
     const reason = this.checkPing();
     if (reason) return no(reason);
     const s = this.state;
-    const truth = this.#hidden.incident as IncidentTruth;
-    const d = dist(s.player.pos, truth.buried);
+    // The probe hears whoever is closest and still under the snow.
+    let nearest: BuriedTruth | null = null;
+    for (const person of this.stillBuried()) {
+      if (!nearest || dist(s.player.pos, person.buried) < dist(s.player.pos, nearest.buried)) nearest = person;
+    }
+    if (!nearest) return no('Nobody left to find');
+    const d = dist(s.player.pos, nearest.buried);
     const reading = probeReading(d, this.#hidden.lastProbeDistance, s.clock.shift, s.player.pos);
     this.#hidden.lastProbeDistance = d;
     s.search.lastReading = reading;
     s.search.pings++;
     s.search.pingCooldown = PROBE.cooldown;
     s.facts.pings = s.search.pings;
-    const alert = s.search.markers.find((m) => m.kind === 'alert');
-    if (!alert) s.facts.pingsBeforeAlert++;
+    if (s.facts.moxieAlertAt === null) s.facts.pingsBeforeAlert++;
     this.emit({ kind: 'probe', reading });
 
     if (reading.band === 'strike') {
+      const alert = s.search.markers.find((m) => m.kind === 'alert' && m.personId === nearest.id);
       s.search.strike = { ...s.player.pos };
+      this.#hidden.strikeId = nearest.id;
+      this.locate(nearest.id, 'probe');
       s.facts.strikeAt = s.clock.shift;
       s.facts.strikeInsideAlert = !!alert && dist(s.player.pos, alert.center) <= alert.radius;
-      this.addMarker('strike', s.player.pos, 22, 'Confirmed strike');
+      this.addMarker('strike', s.player.pos, 22, 'Confirmed strike', undefined, nearest.id);
       this.log('search', `Echo Probe strike after ${s.search.pings} ping${s.search.pings === 1 ? '' : 's'}${s.facts.strikeInsideAlert ? ", inside Moxie's alert area" : ''}.`);
       this.say('Dispatch', 'Strike confirmed. Dig. Snowcat and helicopter can be called now.', 'good');
     }
     return OK;
   }
 
-  private addMarker(kind: SearchMarkerKind, center: Vec, radius: number, label: string, flow?: Vec): void {
-    this.state.search.markers.push({ id: this.nextId++, kind, center: { ...center }, radius, label, flow, at: this.state.clock.shift });
+  private addMarker(kind: SearchMarkerKind, center: Vec, radius: number, label: string, flow?: Vec, personId?: number): void {
+    this.state.search.markers.push({ id: this.nextId++, kind, center: { ...center }, radius, label, flow, personId, at: this.state.clock.shift });
   }
 
   private clueNear(pos: Vec): { id: number; pos: Vec } | null {
@@ -1003,11 +1110,16 @@ export class MissionSim {
 
   private completeExcavation(): void {
     const s = this.state;
-    if (s.patient) return;
-    const truth = this.#hidden.incident as IncidentTruth;
-    const vitality = this.#hidden.buriedVitality;
+    const id = this.#hidden.strikeId;
+    const truth = this.#hidden.incident;
+    if (s.patient || id === null || !truth) return;
+    const buried = truth.people[id];
+    const person = s.people[id];
+    if (person.excavated) return;
+    const vitality = this.#hidden.vitality[id];
     s.patient = {
-      name: truth.guestName,
+      personId: id,
+      name: buried.name,
       pos: { ...(s.search.strike as Vec) },
       vitality,
       condition: conditionOf(vitality),
@@ -1015,15 +1127,67 @@ export class MissionSim {
       stabilized: false,
       carrier: 'snow',
     };
+    person.excavated = true;
+    person.name = buried.name;
+    person.pos = { ...s.patient.pos };
+    person.condition = s.patient.condition;
     s.facts.excavatedAt = s.clock.shift;
     s.facts.vitalityAtExcavation = vitality;
-    if (s.moxie.state !== 'recovering') {
-      s.moxie.state = 'heel';
-      s.moxie.target = null;
+    s.facts.rescues.push({
+      personId: id,
+      name: buried.name,
+      locatedBy: person.locatedBy ?? 'probe',
+      locatedAt: this.#hidden.locatedAt[id] ?? s.clock.shift,
+      excavatedAt: s.clock.shift,
+      stabilizedAt: null,
+      vitalityAtExcavation: vitality,
+    });
+    // Moxie comes in off this find. If she is already working toward, or holding, someone else, she stays on that.
+    const m = s.moxie;
+    const busyElsewhere = (m.state === 'ranging' || m.state === 'clue' || m.state === 'interest' || (m.state === 'alert' && this.moxieBrain.alertId !== id)) && s.people.some((p) => !p.excavated);
+    if (m.state !== 'recovering' && !busyElsewhere) {
+      m.state = 'heel';
+      m.target = null;
+      this.moxieBrain.auto = false;
+      this.moxieBrain.alertId = null;
     }
     this.emit({ kind: 'found' });
-    this.log('rescue', `${truth.guestName} excavated ${this.clockText(s.clock.incident ?? 0)} after dispatch. Condition: ${s.patient.condition}.`);
-    this.say('Dispatch', `${truth.guestName} is out of the snow. Condition ${s.patient.condition.toLowerCase()}. Stabilise before you move them.`, 'good');
+    this.log('rescue', `${buried.name} excavated ${this.clockText(s.clock.incident ?? 0)} after dispatch. Condition: ${s.patient.condition}.`);
+    this.say('Dispatch', `${buried.name} is out of the snow. Condition ${s.patient.condition.toLowerCase()}. Stabilise before you move them.`, 'good');
+  }
+
+  /**
+   * After a rescue that leaves people unlocated, Moxie ranges out again by herself.
+   * She works from what the crew can already see, pocket by pocket, so she finds the
+   * next scent the way she found the first: by crossing it.
+   */
+  private stepMoxieResume(): void {
+    if (!this.moxieResume) return;
+    const s = this.state;
+    const m = s.moxie;
+    const missing = s.people.filter((p) => p.status === 'unlocated').length;
+    if (s.phase !== 'incident' || !s.incident || missing === 0) {
+      this.moxieResume = false;
+      return;
+    }
+    if (s.patient || s.player.mode === 'snowcat') return;
+    if (m.state === 'ranging' || m.state === 'clue' || m.state === 'interest' || m.state === 'alert') {
+      this.moxieResume = false;
+      return;
+    }
+    if (m.state === 'recovering' || m.stamina < MOXIE.minToSend) {
+      if (m.state === 'heel') m.cue = 'Catching her breath before she ranges again';
+      return;
+    }
+    this.moxieResume = false;
+    if (!resumeMoxie(m, this.moxieBrain, searchPockets(s.incident.searchArea, m.pos, s.search.markers))) {
+      this.say('Moxie', 'Moxie has worked every pocket in the search area. Send her somewhere new, or finish with the Echo Probe.', 'dog');
+      return;
+    }
+    s.facts.moxieResumes++;
+    this.emit({ kind: 'moxie', cue: 'resume' });
+    this.log('search', `Moxie ranged out again on her own with ${missing} still missing.`);
+    this.say('Moxie', 'Moxie is off again without being asked: nose down, casting across the debris for a new line.', 'dog');
   }
 
   private clockText(seconds: number): string {
@@ -1038,7 +1202,7 @@ export class MissionSim {
   checkCallSnowcat(): string | null {
     const s = this.state;
     if (s.phase !== 'incident' && s.phase !== 'evacuation') return 'Ines holds the cat until there is a patient';
-    if (!s.search.strike) return 'The snowcat rolls once a location is confirmed';
+    if (s.facts.strikeAt === null) return 'The snowcat rolls once a location is confirmed';
     if (s.patient?.carrier === 'delivered' || s.patient?.carrier === 'helicopter') return 'Patient already handed off';
     if (s.cat.state === 'enroute') return `Already climbing: ${Math.round(s.cat.remaining)} m to go`;
     if (s.cat.state === 'waiting') return 'Already waiting at Bowl Bench';
@@ -1071,7 +1235,7 @@ export class MissionSim {
     if (s.weather.ceiling === 'grounded') return 'Grounded: ceiling below minimums';
     if (s.phase !== 'incident' && s.phase !== 'evacuation') return 'The helicopter launches for a confirmed patient';
     if (s.weather.ceiling !== 'flyable') return 'Ceiling marginal: not cleared to launch';
-    if (!s.search.strike) return 'The helicopter launches once a location is confirmed';
+    if (s.facts.strikeAt === null) return 'The helicopter launches once a location is confirmed';
     if (s.patient?.carrier === 'snowcat') return 'Patient is already in the snowcat';
     const pad = LANDMARKS['bench-lz'].pos;
     if (guestsNear(s.guests, pad, EVAC.lzRadius) > 0) return 'Landing zone not clear: guests on the pad';
@@ -1106,7 +1270,9 @@ export class MissionSim {
     this.emit({ kind: 'delivered', mode });
     const how = mode === 'helicopter' ? 'handed to the flight crew at Bench Landing Zone' : mode === 'snowcat' ? 'delivered to the Base Aid Station by snowcat' : 'towed by hand to the Base Aid Station';
     this.log('evac', `${patient.name} ${how}. Condition: ${patient.condition}. Incident clock ${this.clockText(s.clock.incident ?? 0)}.`);
-    this.say('Dispatch', `${patient.name} ${how}. Good work, Lead.`, 'good');
+    const others = s.people.length - 1;
+    const rest = others > 0 ? ` The follow-up team has the other${others === 1 ? '' : 's'} on ${others === 1 ? 'a sled' : 'sleds'} behind you. All accounted for.` : '';
+    this.say('Dispatch', `${patient.name} ${how}.${rest} Good work, Lead.`, 'good');
   }
 
   // -------------------------------------------------------------------------
@@ -1279,7 +1445,7 @@ export class MissionSim {
       make('probe', this.checkPing(), { cooldown: s.search.pingCooldown, cooldownTotal: PROBE.cooldown }),
       make('patrol-charge', this.checkCharge(), { uses: s.charges }),
       make('ridge-cannon', cannonReason, { cooldown: s.cannonCooldown, cooldownTotal: TUNING.cannonCooldown }),
-      make('drone', this.checkDrone(droneZone), { uses: s.drone.batteries, active: !!s.drone.flight }),
+      make('drone', this.checkDrone(droneZone), { uses: s.drone.batteries, active: droneAirborne(s.drone) }),
       make('snowcat', this.checkCallSnowcat(), { active: s.cat.state === 'enroute' }),
       make('helicopter', this.checkCallHelicopter(), { active: s.heli.state === 'inbound' || s.heli.state === 'landed' }),
     ];
@@ -1299,11 +1465,13 @@ export class MissionSim {
 
   step(dt: number): void {
     const s = this.state;
-    if (s.paused || s.phase === 'debrief' || s.phase === 'briefing') return;
+    if (s.paused || s.phase === 'debrief') return;
     let remaining = Math.min(dt, 0.5);
     while (remaining > 1e-6) {
       const slice = Math.min(remaining, TUNING.maxStep);
-      this.tick(slice);
+      // The shift clock has not started in the briefing, but a drone sent from the hut still has to fly.
+      if (s.phase === 'briefing') this.stepDrone(slice);
+      else this.tick(slice);
       remaining -= slice;
       if (this.state.phase === 'debrief') break;
     }
@@ -1336,12 +1504,13 @@ export class MissionSim {
         playerFacing: s.player.facing,
         playerMode: s.player.mode,
         catPos: s.cat.pos,
-        truth: this.searchTruth(),
+        truth: this.moxieTruth(),
         emit: (e) => this.emit(e),
         say: (text) => this.say('Moxie', text, 'dog'),
-        mark: (kind, center, radius, label) => this.addMarker(kind, center, radius, label),
-        onAlert: () => {
-          s.facts.moxieAlertAt = s.clock.shift;
+        mark: (kind, center, radius, label, personId) => this.addMarker(kind, center, radius, label, undefined, personId),
+        onAlert: (personId) => {
+          this.locate(personId, 'moxie');
+          s.facts.moxieAlertAt ??= s.clock.shift;
           this.log('search', `Moxie alerted ${this.clockText(s.clock.incident ?? 0)} after dispatch.`);
         },
         onInterest: () => {
@@ -1350,6 +1519,7 @@ export class MissionSim {
       },
       dt,
     );
+    this.stepMoxieResume();
 
     if (stepSnowcat(s.cat, dt)) {
       s.facts.cat.arrivedAt = s.clock.shift;
@@ -1406,10 +1576,12 @@ export class MissionSim {
       return;
     }
 
-    if (s.phase === 'incident' && !s.patient) {
-      this.#hidden.buriedVitality = Math.max(VITALITY.floor, this.#hidden.buriedVitality - VITALITY.buriedPerSecond * dt);
+    if (s.phase === 'incident') {
+      for (const person of this.stillBuried()) {
+        this.#hidden.vitality[person.id] = Math.max(VITALITY.floor, this.#hidden.vitality[person.id] - VITALITY.buriedPerSecond * dt);
+      }
       // Helpers keep digging between the player's own strokes.
-      if (s.search.strike && s.search.digProgress > 0 && s.search.digProgress < 1) {
+      if (!s.patient && s.search.strike && s.search.digProgress > 0 && s.search.digProgress < 1) {
         let help = 0;
         if (s.tomas.state === 'on-scene' && dist(s.tomas.pos, s.search.strike) < DIG.helperRange) help += DIG.tomasPerSecond;
         if ((s.moxie.state === 'alert' || s.moxie.state === 'heel') && dist(s.moxie.pos, s.search.strike) < DIG.helperRange) help += DIG.moxiePerSecond;
@@ -1475,8 +1647,13 @@ export class MissionSim {
   private beginIncident(): void {
     const s = this.state;
     const plan = planIncident(s.seed, s.facts.intel);
+    const count = plan.truth.people.length;
     this.#hidden.incident = plan.truth;
-    this.#hidden.buriedVitality = VITALITY.start;
+    this.#hidden.vitality = plan.truth.people.map(() => VITALITY.start);
+    this.#hidden.locatedAt = plan.truth.people.map(() => null);
+    this.#hidden.strikeId = null;
+    s.people = plan.truth.people.map((p) => ({ id: p.id, name: null, status: 'unlocated', locatedBy: null, pos: null, condition: null, excavated: false }));
+    s.facts.peopleCount = count;
     this.transition('incident');
     s.incident = {
       dispatchedAt: s.clock.shift,
@@ -1492,8 +1669,8 @@ export class MissionSim {
     s.facts.northBowlStatusAtDispatch = s.zones['north-bowl'].status;
     s.facts.response.distance = 0;
     this.inDebrisBefore = false;
-    this.log('dispatch', `Dispatch: burial reported in Hourglass Gully. First search area ${plan.searchRadius} m${s.facts.intel ? ' (tightened by the morning drone photo)' : ''}.`);
-    this.say('Dispatch', dispatchCall(s.facts.intel, plan.searchRadius), 'warn');
+    this.log('dispatch', `Dispatch: ${count === 1 ? 'burial' : `${COUNT_WORDS[count].toLowerCase()} people buried`} reported in Hourglass Gully. First search area ${plan.searchRadius} m${s.facts.intel ? ' (tightened by the morning drone photo)' : ''}.`);
+    this.say('Dispatch', dispatchCall(s.facts.intel, plan.searchRadius, count), 'warn');
     const nb = s.zones['north-bowl'].status;
     if (nb === 'closed' || nb === 'needs-recheck') {
       this.say('Dispatch', 'North Bowl is unverified, so Bowl Traverse is restricted. The crew-safe way in is Toe Trail from Bowl Bench.', 'warn');
@@ -1608,18 +1785,46 @@ export class MissionSim {
     patient.stabilizeStep++;
     if (patient.stabilizeStep < TUNING.stabilizeSteps) return;
     patient.stabilized = true;
-    patient.carrier = 'sled';
-    s.player.mode = 'towing';
     s.facts.stabilizedAt = s.clock.shift;
     s.facts.vitalityAtStabilized = patient.vitality;
+    const person = s.people[patient.personId];
+    person.status = 'rescued';
+    person.condition = patient.condition;
+    const record = s.facts.rescues.find((r) => r.personId === patient.personId);
+    if (record) record.stabilizedAt = s.clock.shift;
+    const total = s.people.length;
+    const rescued = s.people.filter((p) => p.status === 'rescued').length;
+    if (total > 1) this.emit({ kind: 'rescued', rescued, total });
+
+    if (rescued < total) {
+      // Not the last: they stay sheltered where they were dug out, and the search goes on.
+      const left = total - rescued;
+      s.patient = null;
+      s.search.strike = null;
+      s.search.digProgress = 0;
+      s.search.lastReading = null;
+      s.search.markers = s.search.markers.filter((m) => !((m.kind === 'alert' || m.kind === 'strike') && m.personId === person.id));
+      this.#hidden.strikeId = null;
+      this.#hidden.lastProbeDistance = null;
+      this.log('rescue', `${patient.name} stabilised and sheltered at the dig site. ${rescued} of ${total} rescued.`);
+      this.say('Dispatch', `${patient.name} is stable and sheltered${s.tomas.state === 'on-scene' ? ', and Tomas has eyes on them' : ''}. ${rescued} of ${total} rescued. ${left === 1 ? 'One person is' : `${COUNT_WORDS[left]} people are`} still under the snow: keep searching.`, 'good');
+      this.toast(`${rescued} of ${total} rescued`, 'good');
+      this.moxieResume = s.people.some((p) => p.status === 'unlocated');
+      return;
+    }
+
+    patient.carrier = 'sled';
+    s.player.mode = 'towing';
     this.transition('evacuation');
-    this.log('rescue', `${patient.name} stabilised and packaged in the rescue sled.`);
+    this.log('rescue', `${patient.name} stabilised and packaged in the rescue sled.${total > 1 ? ` All accounted for: ${total} of ${total} rescued.` : ''}`);
+    if (total > 1) this.toast('All accounted for', 'good');
     const air = s.weather.ceiling === 'flyable';
+    const all = total > 1 ? 'All accounted for. ' : '';
     this.say(
       'Dispatch',
       air
-        ? 'Patient is packaged. Helicopter is flyable: tow to Bench Landing Zone, or use the snowcat or the sled down Homeward.'
-        : 'Patient is packaged. No helicopter today. Tow to the snowcat at Bowl Bench, or take the sled all the way down Homeward.',
+        ? `${all}Patient is packaged. Helicopter is flyable: tow to Bench Landing Zone, or use the snowcat or the sled down Homeward.`
+        : `${all}Patient is packaged. No helicopter today. Tow to the snowcat at Bowl Bench, or take the sled all the way down Homeward.`,
       'info',
     );
   }

@@ -467,6 +467,163 @@ GUESTS.forEach((g, i) => {
   def(`guest-${i}-sit`, 44, 64, 0.5, 60 / 64, (c) => person(c, 20, 60, { ...g, sit: true }));
 });
 
+// --- riders -----------------------------------------------------------------
+// Skiers and snowboarders are a body and, under it, what they ride. The skis or
+// the board are their own sprites so the scene can turn them to the rider's
+// heading; the body stays upright and leans. A skier stands square to the fall
+// line on two skis with poles. A snowboarder stands side-on across one board.
+
+function helmetHead(c: Ctx, cx: number, hy: number, o: Person, view: 'front' | 'back' | 'side'): void {
+  ell(c, cx, hy, 9, 9, PAL.skin, 2.5);
+  c.save();
+  c.beginPath();
+  c.rect(cx - 12, hy - 13, 24, view === 'back' ? 20 : 11);
+  c.clip();
+  ell(c, cx, hy, 10, 10, o.helmet, 2.5);
+  c.restore();
+  if (view === 'front') {
+    rr(c, cx - 8, hy - 3, 16, 6, 3, INK, 0);
+    rr(c, cx - 6, hy - 2, 12, 3.4, 1.7, PAL.amber, 0);
+  } else if (view === 'side') {
+    // Goggles wrap to the side the rider is looking.
+    rr(c, cx, hy - 3, 10, 6, 3, INK, 0);
+    rr(c, cx + 3, hy - 2, 6, 3.4, 1.7, PAL.amber, 0);
+  } else {
+    seg(c, [cx - 9, hy - 1, cx + 9, hy - 1], INK, 2.5);
+  }
+}
+
+/** A skier in a carving stance: feet apart, one on each ski, hands forward on the poles. */
+function skier(c: Ctx, cx: number, base: number, o: Person): void {
+  const hip = base - 18;
+  const view = o.back ? 'back' : 'front';
+  // Poles first, so the arms and legs sit over them.
+  for (const side of [-1, 1]) {
+    seg(c, [cx + side * 15, hip - 6, cx + side * 21, base - 1], INK, 3.2);
+    seg(c, [cx + side * 15, hip - 6, cx + side * 21, base - 1], '#c9d6ea', 1.3);
+    ell(c, cx + side * 20.5, base - 3.5, 2.6, 1.4, INK, 0);
+  }
+  // Two legs, knees bent, a boot on each ski.
+  rr(c, cx - 12, hip, 9, 15, 3, o.pants, 2.2);
+  rr(c, cx + 3, hip, 9, 15, 3, o.pants, 2.2);
+  rr(c, cx - 13, base - 6, 11, 6, 2.5, INK, 0);
+  rr(c, cx + 2, base - 6, 11, 6, 2.5, INK, 0);
+  const top = hip - 20;
+  if (o.back && o.pack) rr(c, cx - 9, top + 2, 18, 20, 4, o.pack, 2.2);
+  rr(c, cx - 11, top, 22, 23, 6, o.jacket, 2.5);
+  rr(c, cx + 2, top + 2, 8, 19, 4, o.jacketDark, 0);
+  // Arms out and forward, hands on the grips.
+  rr(c, cx - 18, top + 4, 8, 14, 3.5, o.jacket, 2.2);
+  rr(c, cx + 10, top + 4, 8, 14, 3.5, o.jacketDark, 2.2);
+  ell(c, cx - 14.5, top + 18, 3.4, 3.4, INK, 0);
+  ell(c, cx + 14.5, top + 18, 3.4, 3.4, INK, 0);
+  helmetHead(c, cx, top - 8, o, view);
+}
+
+/**
+ * A snowboarder seen side-on, the way they stand across the board. `edge` is which
+ * rail they are on: over the toes they crouch into the hill with the hands low; on
+ * the heels they sit back against it with the arms out for balance.
+ */
+function boarderSide(c: Ctx, cx: number, base: number, o: Person, edge: 'toe' | 'heel'): void {
+  const heel = edge === 'heel';
+  const hip = base - (heel ? 15 : 18);
+  const lean = heel ? -3 : 3;
+  // Both boots on the one board, the far leg a shade darker.
+  rr(c, cx - 8, hip, 8, base - hip - 3, 3, INK, 0);
+  rr(c, cx - 1, hip, 9, base - hip - 3, 3, o.pants, 2.2);
+  rr(c, cx - 9, base - 6, 9, 6, 2.5, INK, 0);
+  rr(c, cx - 1, base - 6, 11, 6, 2.5, INK, 0);
+  const top = hip - 20;
+  // Trailing arm behind the body.
+  if (heel) rr(c, cx - 15 + lean, top + 4, 15, 7, 3.5, o.jacketDark, 2.2);
+  else rr(c, cx - 11 + lean, top + 6, 7, 15, 3.5, o.jacketDark, 2.2);
+  rr(c, cx - 8 + lean, top, 16, 23, 6, o.jacket, 2.5);
+  rr(c, cx - 7 + lean, top + 2, 5, 19, 3, o.jacketDark, 0);
+  // Leading arm: out over the nose on the heel edge, down toward the snow on the toe edge.
+  if (heel) {
+    rr(c, cx + 2 + lean, top + 5, 16, 7, 3.5, o.jacket, 2.2);
+    ell(c, cx + 18 + lean, top + 8.5, 3.4, 3.4, INK, 0);
+  } else {
+    rr(c, cx + 3 + lean, top + 6, 7, 16, 3.5, o.jacket, 2.2);
+    ell(c, cx + 6.5 + lean, top + 22, 3.4, 3.4, INK, 0);
+  }
+  helmetHead(c, cx + lean * 1.4, top - 8, o, 'side');
+}
+
+/** A snowboarder riding across the screen: the wide stance and open arms face the camera, or away from it. */
+function boarderWide(c: Ctx, cx: number, base: number, o: Person): void {
+  const hip = base - 17;
+  rr(c, cx - 15, hip, 9, 14, 3, o.pants, 2.2);
+  rr(c, cx + 6, hip, 9, 14, 3, o.pants, 2.2);
+  rr(c, cx - 16, base - 6, 11, 6, 2.5, INK, 0);
+  rr(c, cx + 5, base - 6, 11, 6, 2.5, INK, 0);
+  const top = hip - 20;
+  if (o.back && o.pack) rr(c, cx - 9, top + 2, 18, 20, 4, o.pack, 2.2);
+  rr(c, cx - 11, top, 22, 23, 6, o.jacket, 2.5);
+  rr(c, cx + 2, top + 2, 8, 19, 4, o.jacketDark, 0);
+  // Arms held out along the board.
+  rr(c, cx - 22, top + 4, 13, 7, 3.5, o.jacket, 2.2);
+  rr(c, cx + 9, top + 4, 13, 7, 3.5, o.jacketDark, 2.2);
+  ell(c, cx - 22, top + 7.5, 3.4, 3.4, INK, 0);
+  ell(c, cx + 22, top + 7.5, 3.4, 3.4, INK, 0);
+  helmetHead(c, cx, top - 8, o, o.back ? 'back' : 'front');
+}
+
+const DECKS = ['#f2c14e', '#ff7a59', '#49d6c4', '#b08cf0'];
+
+GUESTS.forEach((g, i) => {
+  def(`skier-${i}-f`, 48, 64, 0.5, 60 / 64, (c) => skier(c, 24, 60, g));
+  def(`skier-${i}-b`, 48, 64, 0.5, 60 / 64, (c) => skier(c, 24, 60, { ...g, back: true }));
+  def(`boarder-${i}-toe`, 48, 64, 0.5, 60 / 64, (c) => boarderSide(c, 22, 60, g, 'toe'));
+  def(`boarder-${i}-heel`, 48, 64, 0.5, 60 / 64, (c) => boarderSide(c, 22, 60, g, 'heel'));
+  def(`boarder-${i}-f`, 52, 64, 0.5, 60 / 64, (c) => boarderWide(c, 26, 60, g));
+  def(`boarder-${i}-b`, 52, 64, 0.5, 60 / 64, (c) => boarderWide(c, 26, 60, { ...g, back: true }));
+  // One broad board, nose to the right, with a binding under each boot.
+  def(`deck-${i}`, 58, 20, 0.5, 0.5, (c) => {
+    rr(c, 3, 4, 52, 12, 6, DECKS[i], 2.6);
+    rr(c, 8, 6.5, 42, 3, 1.5, 'rgba(255,255,255,0.45)', 0);
+    rr(c, 17, 3.5, 5, 13, 1.5, INK, 0);
+    rr(c, 36, 3.5, 5, 13, 1.5, INK, 0);
+  });
+});
+
+// Two narrow skis, tips to the right, a boot's width apart.
+def('skis', 58, 20, 0.5, 0.5, (c) => {
+  for (const y of [5, 15]) {
+    seg(c, [5, y, 50, y, 54, y - 1.6], INK, 5.4);
+    seg(c, [5, y, 50, y, 54, y - 1.6], '#f1f5fb', 2.6);
+    rr(c, 24, y - 2.2, 9, 4.4, 1.5, INK, 0);
+  }
+});
+
+// Someone dug out, stabilised and left sheltered for the follow-up team: a bivvy bag with a marker wand.
+def('sheltered', 76, 44, 0.5, 34 / 44, (c) => {
+  ell(c, 36, 34, 34, 8, 'rgba(120,150,204,0.5)', 0);
+  seg(c, [66, 34, 66, 6], INK, 3.4);
+  poly(c, [66, 6, 76, 10, 66, 15], PAL.teal, 2);
+  rr(c, 8, 20, 44, 15, 7, PAL.catOrange, 2.5);
+  rr(c, 20, 20, 5, 15, 0, PAL.amber, 0);
+  rr(c, 34, 20, 5, 15, 0, PAL.amber, 0);
+  rr(c, 8, 20, 44, 15, 7, null, 2.5);
+  ell(c, 54, 25, 7, 7, PAL.skin, 2.2);
+  c.save();
+  c.beginPath();
+  c.rect(46, 16, 16, 8);
+  c.clip();
+  ell(c, 54, 25, 8, 8, '#e8eef6', 2.2);
+  c.restore();
+});
+
+// The drone's pad beside the Patrol Hut.
+def('drone-pad', 64, 40, 0.5, 0.5, (c) => {
+  poly(c, [6, 20, 32, 5, 58, 20, 32, 35], '#2a3550', 2.6);
+  poly(c, [14, 20, 32, 9.5, 50, 20, 32, 30.5], null, 1.6, PAL.amber);
+  seg(c, [26, 16.5, 26, 23.5], PAL.amber, 2.2);
+  seg(c, [38, 16.5, 38, 23.5], PAL.amber, 2.2);
+  seg(c, [26, 20, 38, 20], PAL.amber, 2.2);
+});
+
 // --- Moxie ------------------------------------------------------------------
 
 interface Dog {

@@ -5,14 +5,21 @@
 // alert is an area to check, never a pin. The Echo Probe is the only thing that
 // confirms a location, and it only gives signal strength and whether the last
 // step helped.
+//
+// When more than one person is buried she keeps going: an alert marks a find and
+// she holds it, and once that person is out and stable she ranges out again on
+// her own, pocket by pocket, until she catches the next scent or runs out of debris.
 
 import type { Vec } from './geometry';
-import { add, dist, normalize, scale, sub } from './geometry';
-import type { IncidentTruth } from './dispatch';
-import type { MoxieView, PlayerMode, ProbeBand, ProbeReading, SearchMarkerKind, SimEvent } from './types';
+import { add, dist, normalize, pointInPolygon, scale, sub } from './geometry';
+import type { SurfaceClue } from './dispatch';
+import { ZONES, flowLineX } from './resort';
+import type { MoxieView, PlayerMode, ProbeBand, ProbeReading, SearchMarker, SearchMarkerKind, SimEvent } from './types';
 
 export const MOXIE = {
   sendCost: 34,
+  /** What ranging out again on her own takes out of her. Less than a send: she is already on the debris. */
+  resumeCost: 16,
   minToSend: 30,
   recoverTo: 62,
   regenPerSecond: 3.2,
@@ -23,6 +30,9 @@ export const MOXIE = {
   /** Radius of the area marked when she alerts. Always contains the guest. */
   alertRadius: 85,
   patternHalfWidth: 120,
+  /** Spacing of the pockets she works down the gully, and how far a worked patch counts as covering. */
+  pocketSpacing: 190,
+  pocketWorked: 110,
   maxSendDistance: 650,
   speedHeel: 195,
   speedHeelVehicle: 345,
@@ -60,10 +70,43 @@ export interface MoxieBrain {
   indicated: number[];
   barkTimer: number;
   digBeat: boolean;
+  /** Whose scent she is working in, and whose find she is holding. Indexes into the public list of people. */
+  targetId: number | null;
+  alertId: number | null;
+  /** Pockets still to work on a search she started herself. */
+  pockets: Vec[];
+  /** True while she is ranging on her own after a rescue rather than on a send. */
+  auto: boolean;
 }
 
 export function newMoxieBrain(): MoxieBrain {
-  return { path: [], pathIndex: 0, trail: [], timer: 0, cluePhase: 'pause', backTarget: null, indicated: [], barkTimer: 0, digBeat: false };
+  return {
+    path: [],
+    pathIndex: 0,
+    trail: [],
+    timer: 0,
+    cluePhase: 'pause',
+    backTarget: null,
+    indicated: [],
+    barkTimer: 0,
+    digBeat: false,
+    targetId: null,
+    alertId: null,
+    pockets: [],
+    auto: false,
+  };
+}
+
+/** What a still-unlocated person leaves for her to find. Located and rescued people are never in this list. */
+export interface ScentTarget {
+  id: number;
+  scent: Vec;
+  alertPoint: Vec;
+}
+
+export interface MoxieTruth {
+  targets: ScentTarget[];
+  clues: SurfaceClue[];
 }
 
 export interface MoxieContext {
@@ -71,13 +114,39 @@ export interface MoxieContext {
   playerFacing: Vec;
   playerMode: PlayerMode;
   catPos: Vec;
-  /** Null until there is something to find, and again once the guest is out. */
-  truth: IncidentTruth | null;
+  /** Null until there is something to find, and again once everyone has been located. */
+  truth: MoxieTruth | null;
   emit: (event: SimEvent) => void;
   say: (text: string) => void;
-  mark: (kind: SearchMarkerKind, center: Vec, radius: number, label: string) => void;
-  onAlert: () => void;
+  mark: (kind: SearchMarkerKind, center: Vec, radius: number, label: string, personId?: number) => void;
+  onAlert: (personId: number) => void;
   onInterest: () => void;
+}
+
+/**
+ * The pockets of debris still worth working, nearest first, from what the crew can
+ * already see: the search area, the debris outline and the patches marked as worked.
+ * Nothing here knows where anyone is buried. The pocket she has just come out of
+ * goes last, so she starts on a new line rather than re-running the old one.
+ */
+export function searchPockets(area: { center: Vec; radius: number }, from: Vec, markers: readonly SearchMarker[]): Vec[] {
+  const debris = ZONES.hourglass.debrisPolygon;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of debris) {
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const worked = markers.filter((m) => m.kind === 'cleared').map((m) => m.center);
+  const pockets: Vec[] = [];
+  for (let y = minY + 100; y <= maxY - 60; y += MOXIE.pocketSpacing) {
+    const p = { x: flowLineX('hourglass', y), y };
+    if (!pointInPolygon(p, debris) || dist(p, area.center) > area.radius + 30) continue;
+    if (worked.some((w) => dist(w, p) < MOXIE.pocketWorked)) continue;
+    pockets.push(p);
+  }
+  const rank = (p: Vec): number => dist(p, from) + (dist(p, from) < 140 ? 10000 : 0);
+  return pockets.sort((a, b) => rank(a) - rank(b));
 }
 
 /** Zig-zag across the fall line around the spot the player picked. */
@@ -112,6 +181,61 @@ export function sendMoxie(m: MoxieView, brain: MoxieBrain, target: Vec): void {
   brain.path = quarteringPattern(m.pos, target);
   brain.pathIndex = 0;
   brain.trail = [{ ...m.pos }];
+  brain.pockets = [];
+  brain.auto = false;
+  brain.targetId = null;
+  brain.alertId = null;
+}
+
+/**
+ * Range out again without being sent: a short cast across the fall line away from
+ * the last find, then the nearest unworked pocket, then the next. Returns false
+ * when there is nowhere left to look.
+ */
+export function resumeMoxie(m: MoxieView, brain: MoxieBrain, pockets: readonly Vec[]): boolean {
+  if (pockets.length === 0) return false;
+  const first = pockets[0];
+  const down = first.y >= m.pos.y ? 1 : -1;
+  const side = first.x >= m.pos.x ? 1 : -1;
+  const cast = [
+    { x: m.pos.x - side * 100, y: m.pos.y + down * 40 },
+    { x: m.pos.x + side * 100, y: m.pos.y + down * 88 },
+  ];
+  m.state = 'ranging';
+  m.target = { ...first };
+  m.stamina = Math.max(0, m.stamina - MOXIE.resumeCost);
+  m.cue = 'Ranging out again: casting for a new line';
+  brain.path = [...cast, ...quarteringPattern(cast[1], first)];
+  brain.pathIndex = 0;
+  brain.trail = [{ ...m.pos }];
+  brain.pockets = pockets.slice(1).map((p) => ({ ...p }));
+  brain.auto = true;
+  brain.targetId = null;
+  brain.alertId = null;
+  return true;
+}
+
+/** Out of scent and out of pattern: move to the next pocket if she is working on her own, otherwise come back. */
+function moveOn(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, said: string): void {
+  brain.targetId = null;
+  const next = brain.auto ? brain.pockets.shift() : undefined;
+  if (next) {
+    m.state = 'ranging';
+    m.target = { ...next };
+    m.cue = 'Nothing there. Checking the next pocket';
+    brain.path = quarteringPattern(m.pos, next);
+    brain.pathIndex = 0;
+    ctx.emit({ kind: 'moxie', cue: 'no-scent' });
+    ctx.say(`${said} She moves on to the next pocket.`);
+    return;
+  }
+  const hadPockets = brain.auto;
+  brain.auto = false;
+  m.state = 'returning';
+  m.cue = 'No scent there. Coming back';
+  m.target = null;
+  ctx.emit({ kind: 'moxie', cue: 'no-scent' });
+  ctx.say(hadPockets ? `${said} She has worked every pocket she can reach from here. Send her somewhere new, or use the Echo Probe.` : `${said} That patch is marked as worked.`);
 }
 
 export function recallMoxie(m: MoxieView): void {
@@ -171,7 +295,9 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
         if (brain.trail.length > 10) brain.trail.shift();
       }
 
-      if (ctx.truth && dist(m.pos, ctx.truth.scent) < MOXIE.scentRadius) {
+      const scented = ctx.truth?.targets.find((t) => dist(m.pos, t.scent) < MOXIE.scentRadius);
+      if (scented) {
+        brain.targetId = scented.id;
         m.state = 'clue';
         m.cue = 'Head up: she has caught something';
         brain.cluePhase = 'pause';
@@ -200,12 +326,8 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
       }
 
       if (brain.pathIndex >= brain.path.length) {
-        if (m.target) ctx.mark('cleared', m.target, 150, 'No scent here');
-        m.state = 'returning';
-        m.cue = 'No scent there. Coming back';
-        m.target = null;
-        ctx.emit({ kind: 'moxie', cue: 'no-scent' });
-        ctx.say('Moxie finishes her pattern with no scent. That patch is marked as worked.');
+        if (m.target) ctx.mark('cleared', m.target, brain.auto ? 130 : 150, 'No scent here');
+        moveOn(m, brain, ctx, 'Moxie finishes her pattern with no scent.');
       }
       break;
     }
@@ -220,8 +342,17 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
     }
 
     case 'clue': {
-      if (!ctx.truth) {
-        m.state = 'returning';
+      const target = ctx.truth?.targets.find((t) => t.id === brain.targetId);
+      if (!target) {
+        // Whoever she was working toward has been found another way.
+        if (brain.auto && brain.pockets.length > 0) moveOn(m, brain, ctx, 'Moxie breaks off: that one is already found.');
+        else {
+          brain.auto = false;
+          brain.targetId = null;
+          m.state = 'returning';
+          m.target = null;
+          m.cue = 'Coming back to you';
+        }
         break;
       }
       if (brain.cluePhase === 'pause') {
@@ -237,7 +368,7 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
         const there = stepToward(m, brain.backTarget as Vec, MOXIE.speedWorking + 25, dt);
         if (there || brain.timer <= 0) {
           brain.cluePhase = 'work-in';
-          const goal = ctx.truth.alertPoint;
+          const goal = target.alertPoint;
           const toGoal = sub(goal, m.pos);
           const bend = scale(normalize({ x: -toGoal.y, y: toGoal.x }), 28);
           brain.path = [add(add(m.pos, scale(toGoal, 0.5)), bend), goal];
@@ -251,10 +382,14 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
           m.cue = 'ALERT: barking and digging';
           m.barkAge = 0;
           brain.barkTimer = 1.5;
-          ctx.mark('alert', ctx.truth.alertPoint, MOXIE.alertRadius, "Moxie's alert");
+          brain.alertId = target.id;
+          brain.targetId = null;
+          brain.auto = false;
+          brain.pockets = [];
+          ctx.mark('alert', target.alertPoint, MOXIE.alertRadius, "Moxie's alert", target.id);
           ctx.emit({ kind: 'moxie', cue: 'alert' });
           ctx.say('Moxie is barking and digging. Her alert area is marked. Check it with the Echo Probe.');
-          ctx.onAlert();
+          ctx.onAlert(target.id);
         }
       }
       break;

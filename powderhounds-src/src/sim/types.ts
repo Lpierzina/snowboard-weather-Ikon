@@ -120,6 +120,8 @@ export interface SearchMarker {
   center: Vec;
   radius: number;
   label: string;
+  /** Which entry in `people` an alert or a strike belongs to. An index into the public list, never a position. */
+  personId?: number;
   /** For found clues: which way the debris carried things from here. */
   flow?: Vec;
   at: number;
@@ -150,7 +152,28 @@ export interface SearchState {
 
 export type Condition = 'Stable' | 'Guarded' | 'Serious' | 'Critical';
 
+/**
+ * One person caught in the slide, as the crew knows them. Unlocated until Moxie
+ * alerts or the probe strikes, located until they are dug out and stabilised.
+ */
+export type PersonStatus = 'unlocated' | 'located' | 'rescued';
+
+export interface PersonState {
+  id: number;
+  /** Known once they are out of the snow. */
+  name: string | null;
+  status: PersonStatus;
+  locatedBy: 'moxie' | 'probe' | null;
+  /** Where they were dug out. Null while they are still under the snow. */
+  pos: Vec | null;
+  condition: Condition | null;
+  /** Out of the snow, whether or not they are stabilised yet. */
+  excavated: boolean;
+}
+
 export interface PatientState {
+  /** Index into `people`. */
+  personId: number;
   name: string;
   pos: Vec;
   /** 0..100 abstract reserve. */
@@ -197,11 +220,43 @@ export interface HelicopterState {
   status: string;
 }
 
+/** One flight, start to finish. Every view reads the same stage from here. */
+export type DroneStage = 'launching' | 'en-route' | 'scanning' | 'returning' | 'landed';
+
+export interface DroneFlight {
+  zoneId: ZoneId;
+  /** Why it went up, fixed at launch: a briefing look, a look during opening, or the debris search. */
+  purpose: 'briefing' | 'opening' | 'debris';
+  stage: DroneStage;
+  stageElapsed: number;
+  /** Seconds since launch and the planned length of the whole flight. */
+  elapsed: number;
+  duration: number;
+  /** The pad it left and will land on. */
+  base: Vec;
+  /** Centre of the sector it is sent to look at. */
+  target: Vec;
+  /** The line the camera flies over the sector. */
+  sweep: Vec[];
+  sweepLength: number;
+  /** Metres of the sweep flown so far. */
+  swept: number;
+  /** 0..1 of the sector the camera has covered. */
+  coverage: number;
+  /** Radius of ground the camera sees at once. */
+  footprint: number;
+}
+
 export interface DroneState {
   batteries: number;
-  flight: { zoneId: ZoneId; elapsed: number; duration: number; from: Vec; to: Vec } | null;
-  pos: Vec | null;
+  flight: DroneFlight | null;
+  /** Ground position under the drone. On the pad when it is not flying. */
+  pos: Vec;
+  /** 0 on the pad, 1 at cruising height. */
+  altitude: number;
 }
+
+export type RiderKind = 'ski' | 'board';
 
 export interface GuestState {
   id: number;
@@ -209,6 +264,13 @@ export interface GuestState {
   state: 'waiting' | 'lift' | 'skiing' | 'shaken' | 'held';
   variant: number;
   facing: Vec;
+  kind: RiderKind;
+  /** -1..1: how hard the rider is leaning into the turn, positive toward their right. Zero at the edge change. */
+  lean: number;
+  /** 0..1: how much of a full carve the run leaves room for here. */
+  carve: number;
+  /** Counts up each time a new edge bites, so a view can throw snow exactly once per turn. */
+  edge: number;
 }
 
 export interface SlideState {
@@ -291,12 +353,13 @@ export type SimEvent =
   | { kind: 'zone-status'; zoneId: ZoneId; status: ZoneStatus }
   | { kind: 'slide'; zoneId: ZoneId; slideKind: SlideState['kind'] }
   | { kind: 'blast'; zoneId: ZoneId; tool: MitigationRecord['tool'] }
-  | { kind: 'moxie'; cue: 'send' | 'clue' | 'alert' | 'interest' | 'no-scent' | 'recall' | 'tired' | 'ready' | 'bark' | 'dig' }
+  | { kind: 'moxie'; cue: 'send' | 'resume' | 'clue' | 'alert' | 'interest' | 'no-scent' | 'recall' | 'tired' | 'ready' | 'bark' | 'dig' }
   | { kind: 'probe'; reading: ProbeReading }
   | { kind: 'dig' }
   | { kind: 'found' }
   | { kind: 'stabilize-step'; step: number }
-  | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-back' }
+  | { kind: 'rescued'; rescued: number; total: number }
+  | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
   | { kind: 'weather'; weather: Weather }
   | { kind: 'delivered'; mode: EvacMode }
   | { kind: 'restricted'; zoneId: ZoneId };
@@ -353,6 +416,12 @@ export interface Facts {
   vitalityAtExcavation: number | null;
   vitalityAtStabilized: number | null;
   vitalityAtDelivery: number | null;
+  /** How many people dispatch reported caught. */
+  peopleCount: number;
+  /** One entry per person, in the order they were dug out. The single-value fields above follow the last of them. */
+  rescues: RescueRecord[];
+  /** Times Moxie ranged out again on her own after a rescue. */
+  moxieResumes: number;
   cat: {
     calledAt: number | null;
     arrivedAt: number | null;
@@ -369,6 +438,16 @@ export interface Facts {
   evacMode: EvacMode | null;
   deliveredAt: number | null;
   pausedCount: number;
+}
+
+export interface RescueRecord {
+  personId: number;
+  name: string;
+  locatedBy: 'moxie' | 'probe';
+  locatedAt: number;
+  excavatedAt: number;
+  stabilizedAt: number | null;
+  vitalityAtExcavation: number;
 }
 
 export interface ZoneOutcome {
@@ -438,6 +517,9 @@ export interface MissionState {
   debris: DebrisField[];
   incident: IncidentBrief | null;
   search: SearchState;
+  /** Everyone dispatch reported caught, in no meaningful order. Empty until dispatch calls. */
+  people: PersonState[];
+  /** The person the lead is working on or moving right now. */
   patient: PatientState | null;
   charges: number;
   cannonCooldown: number;

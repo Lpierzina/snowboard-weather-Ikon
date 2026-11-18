@@ -6,7 +6,7 @@
 // knows about Phaser, the DOM or the browser.
 
 import type { Vec } from './geometry';
-import { closestPointOnPolyline, lerp, pointInPolygon, polylineLength } from './geometry';
+import { closestPointOnPolyline, distanceToPolygonEdge, lerp, pointInPolygon, polylineLength } from './geometry';
 
 export const WORLD = { width: 3200, height: 4800 } as const;
 
@@ -106,6 +106,9 @@ export const LANDMARKS: Record<LandmarkId, Landmark> = {
 };
 
 export const MEMORABLE_LANDMARKS: readonly LandmarkId[] = ['base-lodge', 'tower-three', 'spruce-line', 'timberline-cache', 'north-bowl'];
+
+/** The patrol drone lives on a marked pad beside the Patrol Hut. Every flight starts and ends here. */
+export const DRONE_PAD = { name: 'Patrol Hut', pos: { x: 866, y: 4404 } as Vec } as const;
 
 export const LIFT_TOWERS: readonly { id: LandmarkId; number: number; pos: Vec }[] = [
   { id: 'tower-one', number: 1, pos: T1 },
@@ -513,6 +516,26 @@ export const EDGES: readonly RouteEdge[] = [
   edge('glades-runout', 'Glades Runout', 'traverse', 'glades-exit', 'homeward-low', [{ x: 2150, y: 3625 }]),
 ];
 
+/**
+ * How far either side of its centre line each kind of route is cut through the timber.
+ * The painted mountain plants nothing inside it and riders never carve outside it.
+ */
+export const RUN_HALF_WIDTH: Record<EdgeKind, number> = { groomed: 96, 'cat-track': 56, traverse: 34 };
+/** The cut under the chairlift cable. */
+export const LIFT_HALF_WIDTH = 58;
+/**
+ * The cleared line through Spruce Glades: in at Glades Gate, down the fall line, out to the
+ * runout. Timber stays `GLADE_LANE_HALF_WIDTH` back from it, and the Spruce Line rows open
+ * `GLADE_GATE_HALF_WIDTH` either side of it at the gate.
+ */
+export const GLADE_LANE: readonly Vec[] = [NODES['glades-gate'], ...ZONES['spruce-glades'].flowPath, NODES['glades-exit']];
+export const GLADE_LANE_HALF_WIDTH = 70;
+export const GLADE_GATE_HALF_WIDTH = 46;
+/** The clearing around the gate itself, where a guest turned back by the rope swings round. */
+export const GLADE_GATE_CLEARING = 78;
+/** Timber starts this far below Spruce Line; stunted trees and rock begin this far above it. */
+export const TREELINE_BAND = { below: 46, above: 30 } as const;
+
 export type TravelMode = 'snowmobile' | 'snowcat';
 
 export function edgeAllows(e: RouteEdge, mode: TravelMode): boolean {
@@ -565,8 +588,16 @@ export interface Itinerary {
   bypass: readonly Vec[];
 }
 
-const HOMEWARD_FROM_CACHE: Vec[] = [NODES.cache, NODES['spruce-gap'], NODES.junction, ...HOMEWARD_MID_VIA, NODES['homeward-low'], ...HOMEWARD_BASE_VIA, NODES.plaza, NODES['lift-base']];
+/**
+ * The last of every run: off Homeward, round the skier's-right side of the chair's bottom station
+ * and into the back of the lift line from below. One long arc, no doubling back uphill.
+ */
+const RUN_OUT: Vec[] = [...HOMEWARD_BASE_VIA, { x: 1566, y: 4150 }, { x: 1574, y: 4252 }, { x: 1636, y: 4296 }];
+const HOMEWARD_FROM_CACHE: Vec[] = [NODES.cache, NODES['spruce-gap'], NODES.junction, ...HOMEWARD_MID_VIA, NODES['homeward-low'], ...RUN_OUT];
 const HOMEWARD_FULL: Vec[] = [NODES.summit, { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, ...HOMEWARD_FROM_CACHE];
+
+/** Along Ridge Road toward Kestrel, swinging below the cannon shed rather than through it. */
+const KESTREL_APPROACH: Vec[] = [NODES.summit, { x: 1900, y: 792 }, { x: 2010, y: 760 }, { x: 2086, y: 676 }, { x: 2118, y: 628 }];
 
 export const ITINERARIES: readonly Itinerary[] = [
   { id: 'homeward', zoneId: null, approach: HOMEWARD_FULL, descent: [], bypass: [] },
@@ -589,7 +620,7 @@ export const ITINERARIES: readonly Itinerary[] = [
   {
     id: 'kestrel-chutes',
     zoneId: 'kestrel-chutes',
-    approach: [NODES.summit, { x: 2050, y: 640 }, { x: 2118, y: 628 }],
+    approach: KESTREL_APPROACH,
     descent: [
       { x: 2118, y: 628 },
       { x: 2400, y: 750 },
@@ -597,25 +628,23 @@ export const ITINERARIES: readonly Itinerary[] = [
       { x: 2500, y: 1350 },
       NODES['kestrel-exit'],
       { x: 2420, y: 1780 },
+      // Onto Homeward above the Timberline Cache, not through its wall.
+      { x: 2236, y: 1856 },
       ...HOMEWARD_FROM_CACHE,
     ],
-    bypass: [{ x: 2118, y: 628 }, { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, ...HOMEWARD_FROM_CACHE],
+    // Back along Ridge Road to the summit and down Homeward: a turned-back guest stays on a marked route.
+    bypass: [...[...KESTREL_APPROACH].reverse(), { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, ...HOMEWARD_FROM_CACHE],
   },
   {
     id: 'spruce-glades',
     zoneId: 'spruce-glades',
     approach: [NODES.summit, { x: 1960, y: 1150 }, { x: 2080, y: 1600 }, NODES.cache, NODES['glades-gate']],
+    // Through the gate and down the cleared fall line, not through the stands either side of it.
     descent: [
-      NODES['glades-gate'],
-      { x: 2550, y: 2500 },
-      { x: 2700, y: 2900 },
-      { x: 2560, y: 3300 },
-      NODES['glades-exit'],
+      ...GLADE_LANE,
       { x: 2150, y: 3625 },
       NODES['homeward-low'],
-      ...HOMEWARD_BASE_VIA,
-      NODES.plaza,
-      NODES['lift-base'],
+      ...RUN_OUT,
     ],
     bypass: [NODES['glades-gate'], ...HOMEWARD_FROM_CACHE],
   },
@@ -647,6 +676,44 @@ export function inBuilding(p: Vec, margin = 0): boolean {
 export function walkable(p: Vec): boolean {
   if (p.x < PLAY_BOUNDS.minX || p.x > PLAY_BOUNDS.maxX || p.y < PLAY_BOUNDS.minY || p.y > PLAY_BOUNDS.maxY) return false;
   return !inRock(p) && !inBuilding(p);
+}
+
+/** How far inside a route corridor a point sits: positive inside, negative outside. */
+export function routeClearance(p: Vec): number {
+  let best = LIFT_HALF_WIDTH - closestPointOnPolyline(p, [LIFT.base, LIFT.top]).distance;
+  for (const e of EDGES) best = Math.max(best, RUN_HALF_WIDTH[e.kind] - closestPointOnPolyline(p, e.points).distance);
+  return best;
+}
+
+/**
+ * Whether this is open snow, with nothing planted within `margin` metres: a route
+ * corridor, alpine terrain inside a zone, the gully, or the cleared lanes through
+ * Spruce Glades. It mirrors the rules the scenery is planted by, so a line that
+ * stays on open snow never runs through a tree or a rock.
+ */
+export function openSnow(p: Vec, margin = 0): boolean {
+  if (routeClearance(p) >= margin) return true;
+  // The glade lane is narrowest where it passes through the Spruce Line rows at the gate.
+  if (Math.hypot(p.x - GLADE_LANE[0].x, p.y - GLADE_LANE[0].y) <= GLADE_GATE_CLEARING - margin) return true;
+  const atRows = Math.abs(p.y - treelineY(p.x)) < TREELINE_BAND.below + 20;
+  if (closestPointOnPolyline(p, GLADE_LANE).distance <= (atRows ? GLADE_GATE_HALF_WIDTH : GLADE_LANE_HALF_WIDTH) - margin) return true;
+  const zone = zoneAt(p);
+  if (!zone) return false;
+  if (distanceToPolygonEdge(p, zone.polygon) < margin) return false;
+  if (zone.id === 'hourglass') return true;
+  if (p.y < treelineY(p.x) - TREELINE_BAND.above - margin) return true;
+  if (zone.id !== 'spruce-glades') return false;
+  return pointInPolygon(p, zone.debrisPolygon) && distanceToPolygonEdge(p, zone.debrisPolygon) >= margin;
+}
+
+/** Centre of a zone's fall line at a given height, clamped to its ends. */
+export function flowLineX(zoneId: ZoneId, y: number): number {
+  const path = ZONES[zoneId].flowPath;
+  if (y <= path[0].y) return path[0].x;
+  for (let i = 0; i < path.length - 1; i++) {
+    if (y <= path[i + 1].y) return path[i].x + ((path[i + 1].x - path[i].x) * (y - path[i].y)) / (path[i + 1].y - path[i].y);
+  }
+  return path[path.length - 1].x;
 }
 
 export function controlPointOf(zoneId: ManagedZoneId): Landmark {

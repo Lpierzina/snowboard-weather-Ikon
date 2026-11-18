@@ -2,7 +2,7 @@
 // mouse input, in system Chrome, and asserts on what a player can see.
 //
 //   node scripts/e2e.mjs                 serve the repo root, play every scenario
-//   node scripts/e2e.mjs --only staged   one scenario (staged, base, air, narrow)
+//   node scripts/e2e.mjs --only staged   one scenario (staged, base, air, narrow, one, two, three, two-touch)
 //   node scripts/e2e.mjs --url http://localhost:5199/powderhounds/   use a running server
 //   node scripts/e2e.mjs --speed 1       real-time pacing (default 3: the game's ?speed= time scale)
 //
@@ -32,6 +32,11 @@ const CHROME = process.env.CHROME ?? '/usr/local/bin/google-chrome';
 
 const DEFAULT_SEED = 'STORMLINE-0412';
 const ALTERNATE_SEED = 'CLEARING-0907';
+// The local fixtures: seeds known to bury one, two and three people. Opened as ?fixture=one|two|three.
+const FIXTURES = { one: 'RESCUE-ONE-01', two: 'RESCUE-TWO-07', three: 'RESCUE-THREE-31' };
+/** The drone pad beside the Patrol Hut. */
+const DRONE_PAD = { x: 866, y: 4404 };
+const FLIGHT_STAGES = ['launching', 'en-route', 'scanning', 'returning', 'landed'];
 
 // World coordinates of named places, read from the page's landmark panel flow where possible.
 const PLACES = {
@@ -405,7 +410,7 @@ class Player {
   }
 }
 
-async function open(browser, origin, { seed, width, height, tag, check, touch }) {
+async function open(browser, origin, { seed, width, height, tag, check, touch, fixture }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const errors = [];
@@ -418,7 +423,8 @@ async function open(browser, origin, { seed, width, height, tag, check, touch })
     if (r.status() >= 400) failedRequests.push(`${r.status()} ${r.url()}`);
   });
   const params = new URLSearchParams();
-  if (seed !== DEFAULT_SEED) params.set('seed', seed);
+  if (fixture) params.set('fixture', fixture);
+  else if (seed !== DEFAULT_SEED) params.set('seed', seed);
   if (SPEED !== 1) params.set('speed', String(SPEED));
   const url = `${origin}/powderhounds/${params.size ? `?${params}` : ''}`;
   await page.goto(url);
@@ -428,6 +434,96 @@ async function open(browser, origin, { seed, width, height, tag, check, touch })
 }
 
 // --- the shift, as a player plays it ---------------------------------------------
+
+/** What the HUD says about the drone, wherever this layout puts it. */
+function droneWords(page) {
+  return page.evaluate(() => {
+    const text = (sel) => document.querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    return { crew: text('.member[data-key="drone"]'), line: text('.droneline'), tracker: text('.tracker__drone'), bar: !!document.querySelector('.member[data-key="drone"] .bar, .droneline .bar') };
+  });
+}
+
+/**
+ * Watch one drone flight from the pad and back, the way a player would: in both views, while
+ * still walking about. `during` runs once, while the drone is scanning.
+ */
+async function watchFlight(p, check, where, { during = null, relaunch = null, walk = false } = {}) {
+  const page = p.page;
+  const seen = [];
+  const coverage = [];
+  const words = new Set();
+  let first = null;
+  let last = null;
+  let cluesBeforeScan = null;
+  let switched = null;
+  let moved = null;
+  let refused = null;
+  let modal = false;
+  let hasBar = false;
+  const start = await p.state();
+  const cluesAtLaunch = start.search.spottedClues.length;
+  const deadline = Date.now() + 90000;
+  for (;;) {
+    const s = await p.state();
+    const f = s.drone.flight;
+    if (!f) break;
+    if (!first) first = { pos: { ...s.drone.pos }, altitude: s.drone.altitude, base: { ...f.base }, stage: f.stage };
+    last = { pos: { ...s.drone.pos }, altitude: s.drone.altitude, stage: f.stage };
+    if (seen[seen.length - 1] !== f.stage) {
+      seen.push(f.stage);
+      if (f.stage === 'scanning') cluesBeforeScan = s.search.spottedClues.length;
+    }
+    const w = await droneWords(page);
+    for (const t of [w.crew, w.line, w.tracker]) if (t) words.add(t.replace(/\d+%/, 'N%'));
+    hasBar ||= w.bar;
+    coverage.push(f.coverage);
+    modal ||= await page.isVisible('.overlay--dialog, .overlay--pause');
+    if (f.stage === 'en-route' && refused === null && relaunch) {
+      // A second launch while it is airborne is refused, and the flight carries on untouched.
+      const before = { elapsed: f.elapsed, batteries: s.drone.batteries };
+      await relaunch();
+      await sleep(200);
+      const after = await p.state();
+      const toast = (await p.toastText()).join(' | ');
+      refused = { ok: !!after.drone.flight && after.drone.batteries === before.batteries && after.drone.flight.elapsed >= before.elapsed, toast };
+    }
+    if (f.stage === 'scanning' && switched === null) {
+      // Switching views shows the same flight at the same stage; nothing restarts.
+      const view = (await p.info()).view;
+      const before = f.elapsed;
+      await p.setView(view === 'ops' ? 'field' : 'ops');
+      const mid = (await p.state()).drone.flight;
+      await p.shot(`drone-${where}-${view === 'ops' ? 'field' : 'map'}`);
+      await p.setView(view);
+      const after = (await p.state()).drone.flight;
+      switched = { ok: !!mid && !!after && mid.elapsed >= before && after.elapsed >= mid.elapsed && FLIGHT_STAGES.indexOf(after.stage) >= FLIGHT_STAGES.indexOf('scanning'), from: before, to: after?.elapsed ?? 0 };
+      if (during) await during(await p.state());
+    }
+    if (walk && moved === null && (f.stage === 'en-route' || f.stage === 'scanning')) {
+      // The player still steers while the drone is up.
+      const from = { ...s.player.pos };
+      await p.keysToward({ x: from.x + 120, y: from.y + 10 }, 1.2);
+      const now = await p.state();
+      moved = { m: dist(now.player.pos, from), airborne: !!now.drone.flight && now.drone.flight.stage !== 'landed' };
+    }
+    if (Date.now() > deadline) throw new Error('Drone flight did not finish');
+    await sleep(60);
+  }
+  const end = await p.state();
+  const order = seen.map((x) => FLIGHT_STAGES.indexOf(x));
+  check.ok(seen[0] === 'launching' && seen.includes('scanning') && seen[seen.length - 1] === 'landed' && order.every((x, i) => i === 0 || x > order[i - 1]), `Drone (${where}): one flight runs Launching, En route, Scanning, Returning, Landed`, seen.join(' > '));
+  check.ok(!!first && dist(first.pos, DRONE_PAD) < 1 && dist(first.base, DRONE_PAD) < 1 && first.altitude < 0.35, `Drone (${where}): launches from the pad at the Patrol Hut`, first ? `${Math.round(first.pos.x)},${Math.round(first.pos.y)}` : '');
+  check.ok(dist(end.drone.pos, DRONE_PAD) < 1 && end.drone.altitude === 0 && last?.stage === 'landed', `Drone (${where}): lands on the same pad`, `${Math.round(end.drone.pos.x)},${Math.round(end.drone.pos.y)}`);
+  check.ok(coverage.every((c, i) => i === 0 || c >= coverage[i - 1]) && coverage[coverage.length - 1] === 1, `Drone (${where}): coverage only grows, to the whole sector`);
+  const said = [...words].join(' | ');
+  // At 3x the climb off the pad is under half a second, so the first words read may already be En route.
+  check.ok(/Launching|En route/.test(said) && /Scanning .*% covered/.test(said) && /Returning/.test(said) && /Landed/.test(said) && hasBar, `Drone (${where}): the HUD names each stage in words, with a progress bar`, said.slice(0, 220));
+  check.ok(!modal, `Drone (${where}): no dialog or pause takes the screen during the flight`);
+  if (switched) check.ok(switched.ok, `Drone (${where}): switching views mid-flight does not restart it`, `${switched.from.toFixed(1)} s > ${switched.to.toFixed(1)} s`);
+  if (refused) check.ok(refused.ok && /already in the air/i.test(refused.toast), `Drone (${where}): a second launch while airborne is refused`, refused.toast);
+  if (moved) check.ok(moved.m > 8 && moved.airborne, `Drone (${where}): the patroller still walks while the drone is airborne`, `${Math.round(moved.m)} m`);
+  return { start, end, cluesAtLaunch, cluesBeforeScan };
+}
 
 async function briefing(p, check, { stage, recon = 'field', zone = 'north-bowl', hourglassDrone = false }) {
   const zoneName = ZONE_NAMES[zone];
@@ -451,10 +547,14 @@ async function briefing(p, check, { stage, recon = 'field', zone = 'north-bowl',
     await p.clickWorld(PLACES.hourglass);
     await page.waitForSelector('.panel--zone');
     const title = await page.textContent('.panel--zone h2');
+    const filedBefore = (await p.state()).zones.hourglass.observations.filter((o) => o.source === 'drone').length;
     await p.click('[data-act="zone"][data-action="drone"]');
     await sleep(250);
     const s = await p.state();
     check.ok(title === 'Hourglass Gully' && s.facts.recon.some((r) => r.kind === 'drone' && r.zoneId === 'hourglass'), 'Briefing drone flight over Hourglass is recorded', `${s.briefing.budgetUsed} min used, ${s.drone.batteries} battery left`);
+    check.ok(!!s.drone.flight && s.zones.hourglass.observations.filter((o) => o.source === 'drone').length === filedBefore, 'The drone has to fly there first: nothing is filed the instant the button is pressed', s.drone.flight?.stage ?? 'no flight');
+    const flown = await watchFlight(p, check, 'briefing', { relaunch: () => p.pressLocked('[data-act="zone"][data-action="drone"]') });
+    check.ok(flown.end.zones.hourglass.observations.filter((o) => o.source === 'drone').length === filedBefore + 1, 'The drone observation is filed once the sweep is flown');
     await p.closePanel();
   }
 
@@ -699,10 +799,12 @@ async function search(p, check, { useMoxie = true, drone = null }) {
   if (drone === 'fly') {
     await p.ability('drone');
     s = await p.until((x) => !!x.drone.flight, { timeout: 5, every: 40, label: 'drone launch' });
-    await p.simWait(3);
-    await p.shot('drone-over-debris');
-    s = await p.until((x) => !x.drone.flight, { timeout: 40, label: 'drone back' });
+    check.ok(s.search.spottedClues.length === 0, 'Pressing Drone reveals nothing by itself', `${s.search.spottedClues.length} objects at launch`);
+    const flown = await watchFlight(p, check, 'debris', { relaunch: () => p.ability('drone'), walk: true });
+    s = flown.end;
+    check.ok(flown.cluesBeforeScan === flown.cluesAtLaunch, 'Surface objects appear as the sweep passes over them, not before', `${flown.cluesBeforeScan} before the scan, ${s.search.spottedClues.length} after`);
     check.ok(s.search.spottedClues.length > 0 && !s.search.strike, 'Drone marks surface objects on the debris and no burial position', `${s.search.spottedClues.length} objects, ${s.drone.batteries} battery left`);
+    check.ok(s.people.every((x) => x.status === 'unlocated' && x.pos === null), 'The drone locates and rescues nobody');
   }
   if (useMoxie) {
     const offsets = [
@@ -779,8 +881,55 @@ async function search(p, check, { useMoxie = true, drone = null }) {
   return s;
 }
 
-async function rescue(p, check, { call }) {
+/** After a rescue with someone still missing: Moxie goes out again unsent, and the next alert is hers to give. */
+async function followMoxie(p, check, done, total, resumed) {
   const page = p.page;
+  let s = await p.state();
+  // Counted from the rescue itself: she is already off by the time the repeated presses have been checked.
+  const sends = resumed.sends;
+  const from = { ...resumed.pos };
+  const rescued = new Set(s.people.filter((x) => x.status === 'rescued').map((x) => x.id));
+  const states = new Set([resumed.state]);
+  let path = dist(s.moxie.pos, from);
+  let last = { ...s.moxie.pos };
+  let shot = false;
+  s = await p.until(
+    async (x) => {
+      states.add(x.moxie.state);
+      path += dist(x.moxie.pos, last);
+      last = { ...x.moxie.pos };
+      if (!shot && x.moxie.state === 'ranging' && path > 60) {
+        shot = true;
+        await p.shot(`moxie-resumes-after-${done}`);
+      }
+      return x.search.markers.some((m) => m.kind === 'alert');
+    },
+    { timeout: 240, every: 80, label: `Moxie's alert on person ${done + 1}` },
+  );
+  const marker = s.search.markers.find((m) => m.kind === 'alert');
+  // The sim counts each time she goes out unsent; her states are sampled, so a short cast can fall between two reads.
+  check.ok(s.facts.moxieResumes === done && s.moxie.sends === sends, `After rescue ${done} of ${total}, Moxie ranges out again without being sent`, `${s.facts.moxieResumes} unsent, ${s.moxie.sends - sends} sends since; seen ${[...states].join(', ')}`);
+  const straight = dist(from, marker.center);
+  check.ok(path > straight * 1.25 + 40, 'She works a new line to the next find: no beeline', `ran ${Math.round(path)} m to an alert ${Math.round(straight)} m away`);
+  check.ok(!rescued.has(marker.personId) && s.people[marker.personId].status === 'located', 'Her alert marks a new person as located, not rescued', `person ${marker.personId + 1}: ${s.people.map((x) => x.status).join(', ')}`);
+  check.ok(s.people.filter((x) => x.status === 'rescued').length === done && s.phase === 'incident' && !s.patient, 'The alert alone rescues nobody');
+  const cue = await page.textContent('.member[data-key="moxie"] .member__line');
+  check.ok(/alert|here|dig|bark/i.test(cue ?? ''), 'Moxie holds the find and says so', cue ?? '');
+  await p.shot(`moxie-alert-${done + 1}`);
+  await p.walkTo(marker.center, 12, 90);
+  // She alerts once per person: still one alert marker, for the same person, when the patroller arrives.
+  const arrived = await p.state();
+  const alerts = arrived.search.markers.filter((m) => m.kind === 'alert');
+  check.ok(alerts.length === 1 && alerts[0].personId === marker.personId, 'One alert per person while she holds it', `${alerts.length} alert marker`);
+  const struck = await p.homeIn();
+  s = await p.state();
+  check.ok(struck, `Echo Probe confirms the strike on person ${done + 1}`, `${s.search.pings} pings`);
+  return s;
+}
+
+async function rescue(p, check, { call, index = 0, people = 1 }) {
+  const page = p.page;
+  const last = index === people - 1;
   if (call === 'snowcat') await p.ability('snowcat');
   if (call === 'helicopter') await p.ability('helicopter');
   await sleep(200);
@@ -790,17 +939,40 @@ async function rescue(p, check, { call }) {
 
   s = await p.holdInteract((x) => !!x.patient, { timeout: 90, every: 100, label: 'excavation' });
   check.ok(!!s.patient, 'Holding E digs the guest out', `condition ${s.patient.condition}`);
-  await p.shot('patient-out');
+  await p.shot(people > 1 ? `patient-out-${index + 1}` : 'patient-out');
+  const id = s.patient.personId;
+  if (people > 1) check.ok(s.people[id].status !== 'rescued' && s.people.filter((x) => x.status === 'rescued').length === index, 'Digging someone out is not yet a rescue: they still need stabilising', s.people.map((x) => x.status).join(', '));
   // Three abstract stabilisation steps, one press of E each.
   s = await p.until(
     async (x) => {
-      if (x.patient.stabilized) return true;
+      if (x.people[id].status === 'rescued' || x.patient?.stabilized) return true;
       if (!x.player.channel) await p.interact().catch(() => {});
       return false;
     },
     { timeout: 40, every: 150, label: 'stabilised' },
   );
+  if (!last) {
+    // Someone is still under the snow: the shift goes on, the count moves by exactly one, and the search is open again.
+    s = await p.until((x) => x.people[id].status === 'rescued' && !x.patient, { timeout: 10, label: 'rescue counted' });
+    const count = s.people.filter((x) => x.status === 'rescued').length;
+    const progress = await page.evaluate(() => document.getElementById('rescue-progress')?.textContent ?? null);
+    check.ok(count === index + 1 && progress === `${index + 1} of ${people} rescued`, `Progress reads ${index + 1} of ${people} rescued`, progress ?? 'no count on screen');
+    check.ok(s.phase === 'incident' && !s.debrief && !/All accounted for/.test((await page.textContent('.hud')) ?? ''), 'The mission is not complete while anyone is still buried');
+    // Pressing the rescue action again where they were dug out changes nothing.
+    for (let i = 0; i < 3; i++) {
+      if (p.touch) await page.click('.prompt', { timeout: 500 }).catch(() => {});
+      else await page.keyboard.press('e');
+      await sleep(120);
+    }
+    const again = await p.state();
+    check.ok(again.people.filter((x) => x.status === 'rescued').length === count && !again.patient, 'Repeating the action does not count anyone twice', again.people.map((x) => x.status).join(', '));
+    return { state: s.moxie.state, sends: s.moxie.sends, pos: { ...s.moxie.pos } };
+  }
   s = await p.until((x) => x.phase === 'evacuation', { timeout: 20, label: 'evacuation phase' });
+  if (people > 1) {
+    const progress = await page.evaluate(() => document.getElementById('rescue-progress')?.textContent ?? null);
+    check.ok(s.people.every((x) => x.status === 'rescued') && progress === 'All accounted for', 'All accounted for shows once every person has been rescued', progress ?? 'no count on screen');
+  }
   const card = await page.textContent('.member[data-key="patient"]');
   check.ok(/Stable|Guarded|Serious|Critical/.test(card ?? ''), 'Patient has a readable condition state', (card ?? '').replace(/\s+/g, ' ').trim());
   s = await p.until((x) => x.player.mode === 'towing', { timeout: 20, label: 'sled hitched' }).catch(async () => {
@@ -890,7 +1062,7 @@ function publicPositions(s) {
 async function playShift(browser, origin, plan) {
   const check = new Check(plan.tag);
   console.log(`\n== ${plan.title} ==`);
-  const session = await open(browser, origin, { seed: plan.seed, width: plan.width ?? 1366, height: plan.height ?? 800, tag: plan.tag, check, touch: !!plan.touch });
+  const session = await open(browser, origin, { seed: plan.seed, width: plan.width ?? 1366, height: plan.height ?? 800, tag: plan.tag, check, touch: !!plan.touch, fixture: plan.fixture });
   const { page, player: p } = session;
   const info = await p.info();
   check.ok(info.seed === plan.seed, `Loaded seed ${plan.seed}`, `${session.url}, ${info.renderer}`);
@@ -907,13 +1079,26 @@ async function playShift(browser, origin, plan) {
     await report(p, check);
     await respond(p, check);
     const beforeSearch = await p.state();
-    const found = await search(p, check, plan);
-    // Nothing the game showed before the strike was the buried spot itself.
-    const strike = found.search.strike;
-    const shown = publicPositions(found);
-    const closest = shown.reduce((best, x) => (dist(x.pos, strike) < best.d ? { d: dist(x.pos, strike), what: x.what } : best), { d: Infinity, what: '' });
-    check.ok(closest.d > 20, 'No marker, clue or dispatch point sat on the buried guest', `closest was ${closest.what} at ${Math.round(closest.d)} m; search area ${beforeSearch.incident.searchArea.radius} m`);
-    await rescue(p, check, plan);
+    const people = beforeSearch.people.length;
+    if (plan.people) {
+      check.ok(people === plan.people, `The ${plan.fixture} fixture buries ${plan.people}`, `${people} missing`);
+      const call = beforeSearch.radio.map((r) => r.text).join(' ');
+      check.ok(plan.people === 1 ? !/are missing/.test(call) : new RegExp(`${['', '', 'Two', 'Three'][plan.people]} people are missing`).test(call), 'Dispatch says how many are missing');
+      check.ok(beforeSearch.people.every((x) => x.status === 'unlocated' && x.pos === null), 'Everyone starts unlocated, with no position in the shared state');
+    }
+    const dugOut = [];
+    let resumed = null;
+    for (let index = 0; index < people; index++) {
+      const found = index === 0 ? await search(p, check, plan) : await followMoxie(p, check, index, people, resumed);
+      // Nothing the game showed before the strike was the buried spot itself.
+      const strike = found.search.strike;
+      const shown = publicPositions(found);
+      const closest = shown.reduce((best, x) => (dist(x.pos, strike) < best.d ? { d: dist(x.pos, strike), what: x.what } : best), { d: Infinity, what: '' });
+      check.ok(closest.d > 20, 'No marker, clue or dispatch point sat on the buried guest', `closest was ${closest.what} at ${Math.round(closest.d)} m; search area ${beforeSearch.incident.searchArea.radius} m`);
+      for (const other of dugOut) check.ok(dist(other, strike) > 150, 'Each person is in their own pocket of the debris', `${Math.round(dist(other, strike))} m from the last find`);
+      dugOut.push({ ...strike });
+      resumed = await rescue(p, check, { ...plan, call: index === 0 ? plan.call : null, index, people });
+    }
     if (plan.pauseCheck) await pauseHolds(p, check);
     let final;
     if (plan.evac === 'sled') {
@@ -956,6 +1141,20 @@ async function replayCheck(session, check, final) {
   return firstIncident;
 }
 
+/** Play Again on a fixture: the same seed draws the same party, and nothing from the last shift is left running. */
+async function fixtureReplay(session, check, final) {
+  const { page, player: p } = session;
+  const headline = final.debrief?.headline ?? '';
+  if (final.people.length > 1) check.ok(new RegExp(`All ${final.people.length} accounted for`).test(headline), 'The debrief counts everyone', headline.slice(0, 90));
+  await p.click('.debrief__again .btn--primary');
+  await page.waitForSelector('.overlay--board');
+  const fixtures = await page.evaluate(() => Array.from(document.querySelectorAll('.board__seeds--qa .seed code')).map((x) => x.textContent));
+  check.ok(fixtures.length === 3 && Object.values(FIXTURES).every((seed) => fixtures.includes(seed)), 'The storm board offers the three fixtures when opened with ?fixture=', fixtures.join(', '));
+  const s = await p.state();
+  check.ok(s.seed === final.seed && s.phase === 'briefing' && s.people.length === 0 && s.patient === null && s.search.markers.length === 0, 'Play Again restarts the fixture from a clean briefing');
+  check.ok(!s.drone.flight && dist(s.drone.pos, DRONE_PAD) < 1 && s.guests.every((g) => g.state === 'waiting'), 'Restart clears the drone and puts the riders back in the lift line');
+}
+
 async function main() {
   await mkdir(outDir, { recursive: true });
   let origin = arg('url', null);
@@ -973,6 +1172,12 @@ async function main() {
     { tag: 'base', title: 'Default seed, snowcat left at Base Lodge, same inputs otherwise', seed: DEFAULT_SEED, stage: false, recon: 'field', control: 'cannon', evac: 'snowcat', call: 'snowcat', drone: 'grounded' },
     { tag: 'air', title: 'Alternate seed: Patrol Charge, drone, helicopter evacuation, then Play Again and refresh', seed: ALTERNATE_SEED, stage: false, recon: 'field', zone: 'kestrel-chutes', control: 'charge', evac: 'helicopter', call: 'helicopter', drone: 'fly', after: replayCheck },
     { tag: 'narrow', title: 'Narrow layout (390 x 844), on-screen controls: drone recon, manual search, sled evacuation', seed: DEFAULT_SEED, stage: false, recon: 'field', hourglassDrone: true, control: 'none', evac: 'sled', call: null, useMoxie: false, width: 390, height: 844, touch: true },
+    ...[
+      ['one', 1],
+      ['two', 2],
+      ['three', 3],
+    ].map(([fixture, people]) => ({ tag: fixture, title: `Fixture ?fixture=${fixture}: ${people} buried, every one found and rescued, then Play Again`, seed: FIXTURES[fixture], fixture, people, stage: true, recon: 'field', control: 'none', evac: 'snowcat', call: 'snowcat', after: fixtureReplay })),
+    { tag: 'two-touch', title: 'Fixture ?fixture=two on a narrow touchscreen (390 x 844): probe to the first, Moxie leads to the second, sled evacuation', seed: FIXTURES.two, fixture: 'two', people: 2, stage: false, recon: 'field', control: 'none', evac: 'sled', call: null, useMoxie: false, width: 390, height: 844, touch: true, after: fixtureReplay },
   ].filter((plan) => !ONLY || ONLY.split(',').includes(plan.tag));
 
   const results = [];

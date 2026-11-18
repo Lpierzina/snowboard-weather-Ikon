@@ -35,12 +35,19 @@ export function briefing(sim: MissionSim, plan: ShiftPlan): void {
   for (const r of plan.recon ?? [{ kind: 'field', zoneId: 'north-bowl' }]) {
     const result = sim.recon(r.kind, r.zoneId);
     if (!result.ok) throw new Error(`recon failed: ${result.reason}`);
+    // A drone look is a real flight: it has to come home before the next one can go.
+    if (r.kind === 'drone') flyDrone(sim);
   }
   const staged = sim.decideSnowcat(plan.stageCat);
   if (!staged.ok) throw new Error(`staging failed: ${staged.reason}`);
   for (const id of plan.close ?? ['north-bowl']) sim.closeZone(id);
   const out = sim.headOut();
   if (!out.ok) throw new Error(`head out failed: ${out.reason}`);
+}
+
+/** Let a launched drone fly its sector and land back on the pad. */
+export function flyDrone(sim: MissionSim): void {
+  if (!new Autopilot(sim).runUntil(() => sim.state.drone.flight === null, 90)) throw new Error('the drone never came home');
 }
 
 export function opening(run: ShiftRun, plan: ShiftPlan): void {
@@ -105,8 +112,11 @@ export function search(run: ShiftRun, plan: ShiftPlan): void {
   if (plan.useMoxie === false) {
     if (!pilot.sweepForSignal()) throw new Error('manual sweep found no signal');
   } else {
-    let alerted = false;
-    for (const target of sendTargets(area.center)) {
+    // If she is already out working, let her finish: an alert she has given is never given twice.
+    const working = (): boolean => ['ranging', 'clue', 'interest'].includes(sim.state.moxie.state);
+    pilot.runUntil(() => !working(), 60);
+    let alerted = sim.state.search.markers.some((m) => m.kind === 'alert');
+    for (const target of alerted ? [] : sendTargets(area.center)) {
       // Get within earshot, then send her.
       pilot.runUntil(() => sim.checkMoxieSearch(null) === null, 60);
       if (dist(sim.state.player.pos, target) > 500) pilot.moveTo(target, 420, 60);
@@ -138,6 +148,30 @@ export function rescue(run: ShiftRun, plan: ShiftPlan): void {
   }
   if (!pilot.dig()) throw new Error('dig never finished');
   if (!pilot.stabilize()) throw new Error('stabilise never finished');
+}
+
+/**
+ * Find, dig out and stabilise everyone the slide caught. Moxie is sent for the first
+ * person only: after each rescue that leaves someone missing she ranges out by herself,
+ * and the pilot waits for her alert before following it up with the probe.
+ */
+export function rescueEveryone(run: ShiftRun, plan: ShiftPlan, afterEach?: (rescued: number) => void): void {
+  const { sim, pilot } = run;
+  search(run, plan);
+  rescue(run, plan);
+  afterEach?.(1);
+  for (let n = 2; sim.state.people.some((p) => p.status !== 'rescued'); n++) {
+    if (n > sim.state.people.length) throw new Error('more rescues than people');
+    const next = (): number => sim.state.people.findIndex((p) => p.status === 'located');
+    if (!pilot.runUntil(() => next() >= 0, 300)) throw new Error('Moxie never found the next person');
+    const marker = sim.state.search.markers.find((m) => m.kind === 'alert' && m.personId === next());
+    if (!marker) throw new Error('no alert marker for the next person');
+    pilot.moveTo(marker.center, 10, 90);
+    if (!pilot.homeIn()) throw new Error('probe never struck on the next person');
+    if (!pilot.dig()) throw new Error('dig never finished');
+    if (!pilot.stabilize()) throw new Error('stabilise never finished');
+    afterEach?.(n);
+  }
 }
 
 export function evacuate(run: ShiftRun, plan: ShiftPlan, approach: 'rope-gate' | 'toe'): void {
@@ -178,8 +212,7 @@ export function playShift(seed: string, plan: ShiftPlan): ShiftRun {
   briefing(sim, plan);
   opening(run, plan);
   const approach = respond(run, plan);
-  search(run, plan);
-  rescue(run, plan);
+  rescueEveryone(run, plan);
   evacuate(run, plan, approach);
   return run;
 }

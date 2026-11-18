@@ -8,12 +8,14 @@ import type { PointerKind } from '../app/gestures';
 import { SurfaceGestures } from '../app/gestures';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist, pointAlong, pointInPolygon, polygonBounds, polylineLength } from '../sim/geometry';
+import { droneAirborne } from '../sim/drone';
 import { TUNING } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
-import { BUILDINGS, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, NODES, ROCKS, WORLD, ZONES, zoneAt } from '../sim/resort';
+import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, NODES, ROCKS, WORLD, ZONES, zoneAt } from '../sim/resort';
 import { stream } from '../sim/rng';
+import { GUEST_COUNT } from '../sim/guests';
 import { MOXIE } from '../sim/search';
-import type { MissionState, Phase, SimEvent, ZoneStatus } from '../sim/types';
+import type { GuestState, MissionState, Phase, SimEvent, ZoneStatus } from '../sim/types';
 import type { Frame } from './art/atlas';
 import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
@@ -25,7 +27,7 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
 
-const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
+const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, tracks: -480, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
 const CABLE_HEIGHT = 166;
 const FLAKES = 240;
 /** Clear screen pixels kept between the fitted resort and the HUD. */
@@ -33,7 +35,54 @@ const FIT_PAD = 14;
 /** Below DETAIL.from the map shows forest masses and landmarks only; above DETAIL.to every tree, post and chair is drawn. */
 const DETAIL = { from: 0.3, to: 0.52 } as const;
 
+/**
+ * What riders leave on the snow. Tracks fade out and are capped per rider, and
+ * spray is a small fixed pool, both smaller on a touchscreen where the GPU is a phone's.
+ */
+const TRACKS = {
+  desktop: { spacing: 8, points: 150, life: 8, spray: 30, perBite: 3 },
+  touch: { spacing: 12, points: 56, life: 5, spray: 12, perBite: 2 },
+} as const;
+/** How far a rider's body tips into a turn, in radians at full lean. */
+const RIDER_TILT = 0.36;
+
 type Img = Phaser.GameObjects.Image;
+
+/** One point of a rider's track: where they were, which way is their right, and how hard they were on the edge. */
+interface TrackPoint {
+  x: number;
+  y: number;
+  /** Unit vector to the rider's right. */
+  rx: number;
+  ry: number;
+  lean: number;
+  born: number;
+  /** First point after a break: nothing is drawn back to the one before it. */
+  gap: boolean;
+}
+
+interface RiderView {
+  body: Img;
+  chair: Img;
+  gear: Img;
+  /** Snowboarders: whether the body is drawn side-on, and on which edge. Held between frames so it never flickers. */
+  side: boolean;
+  toe: boolean;
+  /** The last edge change that threw snow. */
+  edge: number;
+  track: TrackPoint[];
+  /** The track has a break before its next point. */
+  broken: boolean;
+}
+
+interface Spray {
+  img: Img;
+  vx: number;
+  vy: number;
+  age: number;
+  life: number;
+  size: number;
+}
 
 interface Label {
   key: string;
@@ -196,7 +245,10 @@ export class WorldScene extends Phaser.Scene {
   private droneShadow!: Img;
   private sled!: Img;
   private patient!: Img;
-  private guests: { body: Img; chair: Img }[] = [];
+  private sheltered: Img[] = [];
+  private guests: RiderView[] = [];
+  private tracks!: Phaser.GameObjects.Graphics;
+  private spray: Spray[] = [];
   private waypointFlag!: Img;
   private markPin!: Img;
   private lastKnown!: Img;
@@ -232,6 +284,7 @@ export class WorldScene extends Phaser.Scene {
     this.overview = this.add.image(-OVERVIEW_PAD, -OVERVIEW_PAD, 'overview').setOrigin(0, 0).setScale(OVERVIEW_TEXEL).setDepth(DEPTH.overview);
 
     this.decals = this.add.graphics().setDepth(DEPTH.decal);
+    this.tracks = this.add.graphics().setDepth(DEPTH.tracks);
     this.trails = this.add.graphics().setDepth(DEPTH.trail);
     this.ropes = this.add.graphics().setDepth(DEPTH.rope);
     this.ops = this.add.graphics().setDepth(DEPTH.ops);
@@ -381,17 +434,22 @@ export class WorldScene extends Phaser.Scene {
     this.heliShadow = this.sprite('shadow', 0, 0, DEPTH.rope + 1);
     this.heli = this.sprite('heli', 0, 0);
     this.rotor = this.sprite('rotor-0', 0, 0);
-    this.droneShadow = this.sprite('shadow', 0, 0, DEPTH.rope + 1);
+    // The pad the drone launches from and lands on. Part of the ground, so it fades with the rest of the detail.
+    this.fine.push(this.sprite('drone-pad', DRONE_PAD.pos.x, DRONE_PAD.pos.y, DEPTH.rope + 1));
+    this.droneShadow = this.sprite('shadow', 0, 0, DEPTH.rope + 2);
     this.drone = this.sprite('drone', 0, 0, DEPTH.cable + 10);
     this.sled = this.sprite('sled', 0, 0);
     this.patient = this.sprite('patient', 0, 0);
+    for (let i = 0; i < 3; i++) this.sheltered.push(this.sprite('sheltered', 0, 0).setVisible(false));
     this.waypointFlag = this.sprite('flag-waypoint', 0, 0);
     this.markPin = this.sprite('pin-mark', 0, 0);
     this.lastKnown = this.sprite('last-known', 0, 0, DEPTH.rope + 2);
     this.strikeFlag = this.sprite('flag-strike', 0, 0);
-    for (let i = 0; i < 12; i++) {
-      this.guests.push({ chair: this.sprite('chair', 0, 0), body: this.sprite('guest-0-0', 0, 0) });
+    for (let i = 0; i < GUEST_COUNT; i++) {
+      this.guests.push({ chair: this.sprite('chair', 0, 0), gear: this.sprite('skis', 0, 0), body: this.sprite('skier-0-f', 0, 0), side: true, toe: true, edge: -1, track: [], broken: true });
     }
+    // The pool is the desktop size; a touchscreen uses only the first part of it.
+    for (let i = 0; i < TRACKS.desktop.spray; i++) this.spray.push({ img: this.sprite('puff', 0, 0).setVisible(false), vx: 0, vy: 0, age: 0, life: 0, size: 1 });
     for (let i = 0; i < 4; i++) this.clueSprites.push(this.sprite(i % 2 ? 'clue-pole' : 'clue-glove', 0, 0).setVisible(false));
     for (let i = 0; i < 40; i++) this.puffs.push(this.sprite('puff', 0, 0).setVisible(false));
     for (let i = 0; i < 46; i++) this.paws.push(this.sprite('paw', 0, 0, DEPTH.rope + 3).setVisible(false));
@@ -460,7 +518,7 @@ export class WorldScene extends Phaser.Scene {
       const text = this.makeText(name, 10.5, '#dbe7ff', 'italic bold');
       this.labels.push({ key: `trail:${name}`, text, pos: at.pos, offsetPx: 4, minZoom: main ? 0 : 0.3, field: false, landmark: null, zone: null, rank: main ? 7 : 7.4, required: false, icon: null, alternates: [] });
     }
-    for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Patient', 'Search area', 'Last seen']) {
+    for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen']) {
       this.actorLabels.set(key, this.makeText(key, 11.5, '#ffe2a8'));
     }
   }
@@ -495,6 +553,18 @@ export class WorldScene extends Phaser.Scene {
     this.labelSlots.clear();
     this.tweens.killAll();
     for (const p of this.puffs) p.setVisible(false);
+    // Nothing a rider or the drone left behind carries into the new shift.
+    for (const rider of this.guests) {
+      rider.track = [];
+      rider.broken = true;
+      rider.edge = -1;
+    }
+    for (const drop of this.spray) {
+      drop.life = 0;
+      drop.img.setVisible(false);
+    }
+    this.tracks.clear();
+    for (const img of this.sheltered) img.setVisible(false);
   }
 
   // --- input -----------------------------------------------------------------
@@ -764,6 +834,7 @@ export class WorldScene extends Phaser.Scene {
     this.updateCamera(dt, s);
     this.syncDetail();
     this.syncActors(s);
+    this.syncRiders(s, frozen ? 0 : dt);
     this.syncScenery(s);
     this.drawDecals(s);
     this.drawTrails(s);
@@ -988,15 +1059,19 @@ export class WorldScene extends Phaser.Scene {
       this.heliShadow.setPosition(h.pos.x + 30, h.pos.y + 6).setScale(hk * (2.2 - h.altitude * 0.9) * 0.5).setAlpha(1 - h.altitude * 0.6);
     }
 
-    // Drone
+    // Drone: on its pad at the Patrol Hut, or wherever the one flight in the shared state has it.
     const d = s.drone.pos;
-    this.drone.setVisible(!!d);
-    this.droneShadow.setVisible(!!d);
-    if (d) {
-      const hover = this.app.settings.reducedMotion ? 0 : Math.sin(this.animT * 6) * 3;
-      this.drone.setPosition(d.x, d.y - 96 + hover).setScale(Math.min(k, 2.6) / SUPERSAMPLE);
-      this.droneShadow.setPosition(d.x + 12, d.y).setScale(0.45);
-    }
+    const alt = s.drone.altitude;
+    const dk = Math.min(k, 2.6);
+    const hover = alt > 0 && !this.app.settings.reducedMotion ? Math.sin(this.animT * 6) * 3 * alt : 0;
+    this.drone
+      .setPosition(d.x, d.y - (6 + alt * 90) * Math.min(dk, 1.6) + hover)
+      .setScale(dk / SUPERSAMPLE)
+      .setDepth(alt > 0.02 ? DEPTH.cable + 10 : d.y + 2);
+    this.droneShadow
+      .setPosition(d.x + 12 * alt, d.y + 2)
+      .setScale(0.45 * dk * (1 - 0.3 * alt))
+      .setAlpha(0.85 - 0.35 * alt);
 
     // Patient
     const patient = s.patient;
@@ -1005,24 +1080,12 @@ export class WorldScene extends Phaser.Scene {
     if (patient?.carrier === 'snow') this.place(this.patient, patient.pos, k);
     if (patient?.carrier === 'sled') this.place(this.sled, patient.pos, k, f.player < 0);
 
-    // Guests
-    const gk = clamp(0.2 / this.cameras.main.zoom, 1, 2);
-    s.guests.forEach((g, i) => {
-      const view = this.guests[i];
-      if (!view) return;
-      const variant = g.variant % 4;
-      const onLift = g.state === 'lift';
-      view.chair.setVisible(onLift);
-      if (onLift) {
-        const lift = this.cableLift(g.pos.y);
-        view.chair.setPosition(g.pos.x - 27, g.pos.y - lift).setDepth(g.pos.y + 1);
-        this.setFrame(view.body, `guest-${variant}-sit`);
-        view.body.setPosition(g.pos.x - 29, g.pos.y - lift + 62).setScale(0.82 / SUPERSAMPLE).setDepth(g.pos.y + 2);
-        return;
-      }
-      const frame = g.state === 'shaken' ? `guest-${variant}-sit` : `guest-${variant}-${g.state === 'skiing' ? Math.floor(this.animT * 5 + i) % 2 : 0}`;
-      this.setFrame(view.body, frame);
-      this.place(view.body, g.pos, gk * 0.92, g.facing.x < 0);
+    // Everyone already dug out and stabilised waits where they were found, sheltered, for the follow-up team.
+    this.sheltered.forEach((img, i) => {
+      const person = s.people[i];
+      const show = !!person && person.status === 'rescued' && !!person.pos && patient?.personId !== person.id;
+      img.setVisible(show);
+      if (show && person.pos) this.place(img, person.pos, k);
     });
 
     // Markers
@@ -1055,10 +1118,220 @@ export class WorldScene extends Phaser.Scene {
     const onMap = this.app.camera.blend > 0.5;
     this.lastKnown.setDepth(onMap ? DEPTH.marker : DEPTH.rope + 2);
     if (onMap) {
-      for (const img of [this.snowmobile, this.cat, this.tomas, this.moxie, this.sled, this.patient, this.strikeFlag, this.markPin, this.waypointFlag, this.player]) {
+      for (const img of [this.snowmobile, this.cat, this.tomas, this.moxie, this.sled, this.patient, ...this.sheltered, this.strikeFlag, this.markPin, this.waypointFlag, this.player]) {
         img.setDepth(DEPTH.marker + 1 + img.y / 10000);
       }
     }
+  }
+
+  // --- riders ------------------------------------------------------------------
+
+  /**
+   * Skiers and snowboarders. Each is a body over what they ride: the skis or the board turn to the
+   * rider's heading on the snow, the body leans the way the sim says the turn is going, and the
+   * track and the spray come from the same path. Nothing here decides where a rider goes.
+   */
+  private syncRiders(s: MissionState, dt: number): void {
+    const zoom = this.cameras.main.zoom;
+    const gk = clamp(0.2 / zoom, 1, 2) * 0.92;
+    const budget = this.app.touch ? TRACKS.touch : TRACKS.desktop;
+    const still = this.app.settings.reducedMotion;
+    const view = this.cameras.main.worldView;
+    const close = this.detail > 0.3;
+
+    s.guests.forEach((g, i) => {
+      const rider = this.guests[i];
+      if (!rider) return;
+      const variant = g.variant % 4;
+      const board = g.kind === 'board';
+      this.setFrame(rider.gear, board ? `deck-${variant}` : 'skis');
+      rider.chair.setVisible(g.state === 'lift');
+      if (g.state !== 'skiing') this.breakTrack(rider);
+
+      if (g.state === 'lift') {
+        const lift = this.cableLift(g.pos.y);
+        rider.chair.setPosition(g.pos.x - 27, g.pos.y - lift).setDepth(g.pos.y + 1);
+        this.setFrame(rider.body, `guest-${variant}-sit`);
+        rider.body.setPosition(g.pos.x - 29, g.pos.y - lift + 62).setScale(0.82 / SUPERSAMPLE).setRotation(0).setDepth(g.pos.y + 2);
+        // Skis or board hang under the boots on the way up.
+        rider.gear.setPosition(g.pos.x - 21, g.pos.y - lift + 63).setScale(0.74 / SUPERSAMPLE).setRotation(board ? 0.5 : 0.22).setDepth(g.pos.y + 3);
+        rider.edge = g.edge;
+        return;
+      }
+      if (g.state === 'shaken') {
+        this.setFrame(rider.body, `guest-${variant}-sit`);
+        this.place(rider.body, g.pos, gk);
+        rider.body.setRotation(0);
+        rider.gear.setPosition(g.pos.x + 16 * gk, g.pos.y + 3).setScale(gk / SUPERSAMPLE).setRotation(0.5).setDepth(g.pos.y - 0.5);
+        rider.edge = g.edge;
+        return;
+      }
+
+      const fx = g.facing.x;
+      const fy = g.facing.y;
+      // Which way the lean points on screen: a rider coming down the screen leaning to their right tips screen-left.
+      const leanX = -fy * g.lean;
+      let frame: string;
+      let flip = false;
+      if (!board) {
+        frame = `skier-${variant}-${fy < -0.4 ? 'b' : 'f'}`;
+      } else {
+        // Regular riders stand chest to the right of their line, goofy riders to the left.
+        const chest = g.id % 3 === 0 ? -1 : 1;
+        const chestX = -fy * chest;
+        const chestY = fx * chest;
+        rider.side = Math.abs(chestX) > (rider.side ? 0.42 : 0.58);
+        if (rider.side) {
+          // Over the toes when the lean is toward the chest. Held through the flat of the edge change.
+          if (Math.abs(g.lean) > 0.14) rider.toe = g.lean * chest > 0;
+          frame = `boarder-${variant}-${rider.toe ? 'toe' : 'heel'}`;
+          flip = chestX < 0;
+        } else {
+          frame = `boarder-${variant}-${chestY > 0 ? 'f' : 'b'}`;
+        }
+      }
+      this.setFrame(rider.body, frame);
+      this.place(rider.body, g.pos, gk, flip);
+      rider.body.setRotation(clamp(leanX, -1, 1) * RIDER_TILT);
+      rider.gear
+        .setPosition(g.pos.x, g.pos.y)
+        .setScale(gk / SUPERSAMPLE)
+        .setRotation(Math.atan2(fy, fx))
+        .setDepth(g.pos.y - 0.5);
+
+      if (g.state !== 'skiing') {
+        rider.edge = g.edge;
+        return;
+      }
+      this.layTrack(rider, g, budget.spacing, budget.points);
+      if (rider.edge < 0) rider.edge = g.edge;
+      if (g.edge !== rider.edge) {
+        rider.edge = g.edge;
+        const onScreen = g.pos.x > view.x - 40 && g.pos.x < view.right + 40 && g.pos.y > view.y - 40 && g.pos.y < view.bottom + 40;
+        if (close && onScreen && !still && dt > 0) this.throwSnow(g, budget.perBite + (board ? 1 : 0), budget.spray);
+      }
+    });
+
+    this.stepSpray(dt);
+    this.drawTracks(s, budget.life);
+  }
+
+  /** The rider left the snow (lift, queue, knocked down): the next track point starts a new line. */
+  private breakTrack(rider: RiderView): void {
+    rider.broken = true;
+  }
+
+  private layTrack(rider: RiderView, g: GuestState, spacing: number, cap: number): void {
+    const track = rider.track;
+    const last = track[track.length - 1];
+    const gap = rider.broken || !last;
+    const step = gap ? 0 : Math.hypot(g.pos.x - last.x, g.pos.y - last.y);
+    if (!gap && step < spacing) return;
+    rider.broken = false;
+    // On a slow frame, or with the clock sped up, a rider covers several track points at once. The
+    // stretch in between is filled in along the arc their heading describes, so a carve stays a
+    // curve in the snow and never turns into a zigzag of straight chords.
+    const extra = gap ? 0 : Math.min(8, Math.ceil(step / spacing) - 1);
+    for (let i = 1; i <= extra; i++) {
+      const t = i / (extra + 1);
+      const h00 = 2 * t * t * t - 3 * t * t + 1;
+      const h10 = t * t * t - 2 * t * t + t;
+      const h01 = -2 * t * t * t + 3 * t * t;
+      const h11 = t * t * t - t * t;
+      // The heading at each end, as stored: the rider's right is (rx, ry), so forward is (ry, -rx).
+      const x = h00 * last.x + h10 * step * last.ry + h01 * g.pos.x + h11 * step * g.facing.x;
+      const y = h00 * last.y - h10 * step * last.rx + h01 * g.pos.y + h11 * step * g.facing.y;
+      const rx = last.rx + (-g.facing.y - last.rx) * t;
+      const ry = last.ry + (g.facing.x - last.ry) * t;
+      const len = Math.hypot(rx, ry) || 1;
+      track.push({ x, y, rx: rx / len, ry: ry / len, lean: last.lean + (g.lean - last.lean) * t, born: this.animT, gap: false });
+    }
+    track.push({ x: g.pos.x, y: g.pos.y, rx: -g.facing.y, ry: g.facing.x, lean: g.lean, born: this.animT, gap });
+    while (track.length > cap) track.shift();
+  }
+
+  /** A short puff off the outside of the turn as the new edge bites. */
+  private throwSnow(g: GuestState, count: number, cap: number): void {
+    const side = Math.sign(g.lean) || 1;
+    const rx = -g.facing.y;
+    const ry = g.facing.x;
+    let made = 0;
+    for (const drop of this.spray.slice(0, cap)) {
+      if (made >= count) break;
+      if (drop.life > 0) continue;
+      const jitter = ((g.id * 7 + g.edge * 3 + made * 5) % 9) / 9 - 0.5;
+      drop.life = 0.42 + made * 0.07;
+      drop.age = 0;
+      drop.size = g.kind === 'board' ? 1 : 0.72;
+      // Snow leaves the edge away from the lean, and a little back along the track.
+      drop.vx = -rx * side * (54 + made * 14) - g.facing.x * 34 + jitter * 30;
+      drop.vy = -ry * side * (54 + made * 14) - g.facing.y * 34 - 22;
+      drop.img
+        .setPosition(g.pos.x - rx * side * 4, g.pos.y - ry * side * 4 - 2)
+        .setDepth(g.pos.y + 1)
+        .setVisible(true);
+      made++;
+    }
+  }
+
+  private stepSpray(dt: number): void {
+    for (const drop of this.spray) {
+      if (drop.life <= 0) continue;
+      drop.age += dt;
+      const t = drop.age / drop.life;
+      if (t >= 1) {
+        drop.life = 0;
+        drop.img.setVisible(false);
+        continue;
+      }
+      drop.img
+        .setPosition(drop.img.x + drop.vx * dt, drop.img.y + drop.vy * dt)
+        .setScale((0.22 + 0.5 * t) * drop.size)
+        .setAlpha(0.9 * (1 - t));
+    }
+  }
+
+  /**
+   * Tracks, drawn from each rider's own path. Two narrow lines for a pair of skis. One broad band
+   * for a board, with the trench of the working edge on whichever side the rider is leaning, so the
+   * edge change shows in the snow. They fade with age and are only drawn up close.
+   */
+  private drawTracks(s: MissionState, life: number): void {
+    const g = this.tracks;
+    g.clear();
+    const detail = this.detail;
+    for (const rider of this.guests) {
+      while (rider.track.length > 0 && this.animT - rider.track[0].born > life) rider.track.shift();
+    }
+    if (detail <= 0.01) return;
+    const view = this.cameras.main.worldView;
+    const seen = (p: TrackPoint): boolean => p.x > view.x - 30 && p.x < view.right + 30 && p.y > view.y - 30 && p.y < view.bottom + 30;
+    this.guests.forEach((rider, i) => {
+      const board = s.guests[i]?.kind === 'board';
+      const track = rider.track;
+      for (let k = 1; k < track.length; k++) {
+        const a = track[k - 1];
+        const b = track[k];
+        if (b.gap || (!seen(a) && !seen(b))) continue;
+        // Four steps of fade is plenty, and keeps the line styles few.
+        const fade = Math.ceil(clamp(1 - (this.animT - b.born) / life, 0, 1) * 4) / 4;
+        if (fade <= 0) continue;
+        const alpha = fade * detail;
+        const edge = Math.min(1, Math.abs(b.lean) * 1.4);
+        if (board) {
+          g.lineStyle(10, 0x9db6e0, 0.55 * alpha);
+          g.lineBetween(a.x, a.y, b.x, b.y);
+          if (edge > 0.15) {
+            const side = Math.sign(b.lean) * 4.6;
+            g.lineStyle(1.4 + 1.6 * edge, 0x6f8fc8, 0.8 * alpha * edge);
+            g.lineBetween(a.x + a.rx * side, a.y + a.ry * side, b.x + b.rx * side, b.y + b.ry * side);
+          }
+        } else {
+          g.lineStyle(1.5 + 1.1 * edge, 0x7f9fd4, 0.72 * alpha);
+          for (const side of [-5, 5]) g.lineBetween(a.x + a.rx * side, a.y + a.ry * side, b.x + b.rx * side, b.y + b.ry * side);
+        }
+      }
+    });
   }
 
   /** Height of the cable above the ground at a given point up the lift line. */
@@ -1339,12 +1612,71 @@ export class WorldScene extends Phaser.Scene {
       this.dashedCircle(g, { x: aid.x - 50, y: aid.y - 68 }, 120, 18, spin);
     }
 
+    this.drawDroneScan(g, s, px, spin);
+
     // Short-lived rings: probe pings and click feedback.
     this.rings = this.rings.filter((ring) => this.app.now - ring.born < ring.life);
     for (const ring of this.rings) {
       const t = (this.app.now - ring.born) / ring.life;
       g.lineStyle(Math.max(4, 2.5 * px) * (1 - t * 0.5), ring.color, 1 - t);
       g.strokeCircle(ring.pos.x, ring.pos.y, 10 + ring.maxRadius * t);
+    }
+  }
+
+  /**
+   * The drone's work, read straight from the one flight in the shared state: the line it will fly,
+   * the ground already under the camera, and the footprint it is looking at now. Drawn in world
+   * space, so the field view and the operations map show the same sweep at the same stage. With
+   * reduced motion the footprint is a plain ring and the coverage simply fills in.
+   */
+  private drawDroneScan(g: Phaser.GameObjects.Graphics, s: MissionState, px: number, spin: number): void {
+    const flight = s.drone.flight;
+    if (!flight || !droneAirborne(s.drone)) return;
+    const teal = hex(PAL.teal);
+    const fp = flight.footprint;
+    const sweep = flight.sweep;
+    const scanning = flight.stage === 'scanning';
+
+    if (flight.stage !== 'returning') {
+      g.lineStyle(Math.max(2, 1.2 * px), teal, 0.7);
+      this.dashedLine(g, sweep, 14, 12);
+    }
+
+    if (flight.swept > 0) {
+      // Rows run across the slope. Each covered stretch is a band as wide as the footprint, trimmed where the next row takes over.
+      const ys = [...new Set(sweep.map((p) => p.y))].sort((a, b) => a - b);
+      const gap = ys.length > 1 ? (ys[1] - ys[0]) / 2 : fp;
+      let acc = 0;
+      for (let i = 0; i < sweep.length - 1; i++) {
+        const a = sweep[i];
+        const b = sweep[i + 1];
+        const len = dist(a, b);
+        const done = clamp(flight.swept - acc, 0, len);
+        acc += len;
+        if (done <= 0) break;
+        if (Math.abs(a.y - b.y) > 1) continue;
+        const end = a.x + ((b.x - a.x) * done) / len;
+        const row = ys.indexOf(a.y);
+        const top = a.y - (row > 0 ? Math.min(fp, gap) : fp);
+        const bottom = a.y + (row < ys.length - 1 ? Math.min(fp, gap) : fp);
+        const left = Math.min(a.x, end) - fp;
+        const right = Math.max(a.x, end) + fp;
+        g.fillStyle(teal, 0.13);
+        g.fillRect(left, top, right - left, bottom - top);
+        g.lineStyle(Math.max(1.5, px), teal, 0.5);
+        g.strokeRect(left, top, right - left, bottom - top);
+      }
+    }
+
+    if (scanning) {
+      const at = s.drone.pos;
+      g.fillStyle(teal, 0.12);
+      g.fillCircle(at.x, at.y, fp);
+      g.lineStyle(Math.max(4, 2.5 * px), teal, 0.95);
+      if (this.app.settings.reducedMotion) g.strokeCircle(at.x, at.y, fp);
+      else this.dashedCircle(g, at, fp, 22, spin * 4);
+      g.lineStyle(Math.max(2, 1.2 * px), 0xffffff, 0.85);
+      g.strokeCircle(at.x, at.y, Math.max(6, 4 * px));
     }
   }
 
@@ -1658,6 +1990,7 @@ export class WorldScene extends Phaser.Scene {
     actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
     actor('You', s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
     actor('Helicopter', s.heli.state === 'inbound' || s.heli.state === 'landed' ? s.heli.pos : null, 50, 3, 1.6);
+    actor('Drone', droneAirborne(s.drone) ? s.drone.pos : null, 0, 8, 1.7);
     actor('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 58, 3, 4);
     actor('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
     actor('Tomas', dist(s.tomas.pos, s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
@@ -1811,9 +2144,13 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'moxie':
         if (event.cue === 'dig') this.burst(this.app.sim.state.moxie.pos, 2, 40, 0.9);
+        // She is off again on her own: one ring where she leaves from, so the eye finds her.
+        if (event.cue === 'resume') this.rings.push({ pos: { ...this.app.sim.state.moxie.pos }, born: this.app.now, life: 1.1, color: hex(PAL.amber), maxRadius: 90 });
         break;
       case 'vehicle':
         if (event.what === 'heli-landed') this.burst(this.app.sim.state.heli.pos, 10, 170, 3);
+        // Rotor wash on the pad as the drone lifts off and as it settles.
+        if ((event.what === 'drone-launch' || event.what === 'drone-back') && !this.app.settings.reducedMotion) this.burst(DRONE_PAD.pos, 3, 46, 0.8);
         break;
       default:
         break;

@@ -4,7 +4,7 @@
 
 import type { Vec } from '../../sim/geometry';
 import { pointInPolygon } from '../../sim/geometry';
-import { LIFT, WORLD, ZONES, treelineY } from '../../sim/resort';
+import { LIFT, TREELINE_BAND, WORLD, ZONES, treelineY } from '../../sim/resort';
 import { fbm, smoothstep } from './noise';
 
 /** Decorative, unplayable terrain painted around the world rectangle, in world units. */
@@ -203,7 +203,7 @@ export function elevation(x: number, y: number): number {
  */
 export function forestDensity(x: number, y: number): number {
   const below = y - treelineY(x);
-  if (below < 46) return 0;
+  if (below < TREELINE_BAND.below) return 0;
   const broad = fbm(x / 420 + 3.1, y / 420 + 7.7);
   const fine = fbm(x / 150 + 11.3, y / 150 + 1.9);
   let d: number;

@@ -5,14 +5,16 @@ import type { App } from '../app/app';
 import { ABILITY_ORDER } from '../app/app';
 import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
-import { STABILIZE_STEPS, TUNING } from '../sim/mission';
+import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
+import { ENCOUNTER_FIXTURES } from '../sim/fixtures';
+import { STABILIZE_STEPS, TUNING, rescueProgress } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { LANDMARKS, MANAGED_ZONE_IDS, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
 import { ALTERNATE_SEED, DEFAULT_SEED } from '../sim/scenario';
 import { clockText } from '../sim/scoring';
 import { MOXIE, bandWords } from '../sim/search';
 import { HAZARD_LABELS, bandLabel, loadLabel, slopeLabel, trendLabel } from '../sim/snowpack';
-import type { AbilityId, AbilityStatus, MissionState, Observation, Phase, ZoneStatus } from '../sim/types';
+import type { AbilityId, AbilityStatus, MissionState, Observation, PersonState, Phase, ZoneStatus } from '../sim/types';
 import type { IconName } from './icons';
 import { ICON } from './icons';
 import { esc } from './morph';
@@ -146,6 +148,30 @@ function member(key: string, portrait: string, name: string, line: string, extra
   return `<div class="member ${cls}" data-key="${key}"><span class="portrait portrait--${portrait}"></span><div class="member__body"><b>${esc(name)}</b><span class="member__line">${esc(line)}</span>${extra}</div></div>`;
 }
 
+/**
+ * The drone's one flight, as words and a bar. Every place that shows it reads the same flight from
+ * the shared state, so the stage and the coverage agree wherever the player is looking.
+ */
+export function droneLine(app: App, cls = ''): string {
+  const flight = app.sim.state.drone.flight;
+  if (!flight) return '';
+  const pct = Math.round(flightProgress(flight) * 100);
+  return `<div class="droneline droneline--${flight.stage} ${cls}" data-key="droneline" role="status" aria-label="Drone: ${esc(droneStatus(app.sim.state.drone))}">${ICON.drone}<div class="droneline__body"><span class="droneline__text"><b>${DRONE_STAGE_LABEL[flight.stage]}</b>${esc(droneStatus(app.sim.state.drone))}</span>${bar(pct / 100, 'bar--teal', 'Drone flight')}</div></div>`;
+}
+
+/** One buried person's state, in the words the crew would use on the radio. */
+function personWords(p: PersonState): string {
+  if (p.status === 'rescued') return p.name ? `${p.name}: rescued` : 'Rescued';
+  if (p.excavated) return p.name ? `${p.name}: dug out` : 'Dug out';
+  if (p.status === 'located') return p.locatedBy === 'moxie' ? 'Located by Moxie' : 'Located by probe';
+  return 'Not found yet';
+}
+
+/** `1 of 2 rescued`, for a call where dispatch gave a count above one. Empty for the usual single burial. */
+function rescueCount(s: MissionState): string {
+  return s.people.length > 1 ? rescueProgress(s) : '';
+}
+
 export function party(app: App): string {
   const s = app.sim.state;
   const p = s.player;
@@ -171,7 +197,18 @@ export function party(app: App): string {
     const where = s.patient.carrier === 'snow' ? (s.patient.stabilized ? 'Packaged' : `Needs stabilising (${s.patient.stabilizeStep} of ${TUNING.stabilizeSteps})`) : s.patient.carrier === 'sled' ? 'In the rescue sled' : s.patient.carrier === 'snowcat' ? 'Warm in the snowcat' : s.patient.carrier === 'helicopter' ? 'With the flight crew' : 'Delivered';
     patient = member('patient', 'patient', `${s.patient.name} · ${c}`, where, `<span class="pips pips--${c.toLowerCase()}" role="img" aria-label="Condition ${c}">${pips}</span>`, `member--patient member--${c.toLowerCase()}`);
   }
-  return `<div class="party">${lead}${moxie}${tomas}${cat}${flight}${patient}</div>`;
+  // The drone joins the crew strip for as long as its flight lasts: stage in words, progress as a bar.
+  const flying = s.drone.flight;
+  const drone = flying ? member('drone', 'drone', 'Drone', droneStatus(s.drone), bar(flightProgress(flying), 'bar--teal', 'Drone flight'), `member--drone member--${flying.stage}`) : '';
+
+  // More than one person missing: each of them, and how far along they are.
+  let people = '';
+  if (s.people.length > 1) {
+    const pips = s.people.map((x) => `<i class="${x.status === 'rescued' ? 'on' : x.status === 'located' ? 'half' : ''}"></i>`).join('');
+    people = member('people', 'people', rescueProgress(s), s.people.map(personWords).join(' · '), `<span class="pips pips--people" role="img" aria-label="${esc(rescueProgress(s))}">${pips}</span>`, 'member--people');
+  }
+  const crowded = [lead, moxie, tomas, cat, flight, drone, patient].filter(Boolean).length > 6;
+  return `<div class="party${crowded ? ' party--crowded' : ''}">${lead}${moxie}${tomas}${cat}${flight}${drone}${people}${patient}</div>`;
 }
 
 // --- tracker -----------------------------------------------------------------
@@ -218,11 +255,16 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
       const alerted = s.search.markers.some((m) => m.kind === 'alert');
       const strike = !!s.search.strike;
       const out = !!s.patient;
+      const rescued = s.people.filter((x) => x.status === 'rescued').length;
+      // After a rescue with someone still missing, Moxie is already out again without being sent.
+      const again = rescued > 0 && rescued < s.people.length && !out;
       return {
-        title: 'Burial in Hourglass Gully',
+        title: s.people.length > 1 ? `${s.people.length} buried in Hourglass Gully` : 'Burial in Hourglass Gully',
         items: [
           { done: reached, text: 'Reach the debris in Hourglass Gully' },
-          { done: alerted || strike, text: how('Send Moxie (1) to narrow the search', 'Send Moxie to narrow the search: Search, then tap the snow'), optional: true },
+          again
+            ? { done: alerted || strike, text: 'Moxie is ranging again on her own: follow her to the next alert', optional: true }
+            : { done: alerted || strike, text: how('Send Moxie (1) to narrow the search', 'Send Moxie to narrow the search: Search, then tap the snow'), optional: true },
           { done: strike, text: how('Confirm the spot with the Echo Probe (3)', 'Confirm the spot with the Echo Probe: tap Probe as you walk') },
           { done: out, text: how('Dig (hold E)', 'Dig: hold Excavate') },
           { done: false, text: out ? `${how('Stabilise the patient (E)', 'Stabilise the patient')}: ${s.patient?.stabilizeStep ?? 0} of ${TUNING.stabilizeSteps}` : how('Stabilise the patient (E)', 'Stabilise the patient') },
@@ -263,13 +305,22 @@ function touchTracker(app: App, open: boolean): string {
   const m = s.moxie;
   // What the dog is doing, in words, while she is out working: her portrait is too small to carry it on a phone.
   const working = s.phase === 'incident' && !s.patient && !m.aboard && m.state !== 'heel';
-  const cue = working ? `<span class="tracker__moxie tracker__moxie--${m.state}">Moxie: ${esc(m.state === 'recovering' ? `recovering, ${Math.ceil(m.recoverIn)} s` : m.cue)}</span>` : '';
+  // The drone's stage takes the line while it flies, unless the dog has something to say that cannot wait.
+  const urgent = m.state === 'alert' || m.state === 'clue' || m.state === 'interest';
+  const flight = s.drone.flight;
+  const cue =
+    flight && !(working && urgent)
+      ? `<span class="tracker__drone" data-key="tracker-drone">Drone: ${esc(droneStatus(s.drone))}</span>`
+      : working
+        ? `<span class="tracker__moxie tracker__moxie--${m.state}">Moxie: ${esc(m.state === 'recovering' ? `recovering, ${Math.ceil(m.recoverIn)} s` : m.cue)}</span>`
+        : '';
+  const count = rescueCount(s);
   const waypoint = wp
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, s.player.pos))} m</span><button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button></div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
-      <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
+      <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
       ${wp ? routeButton(app, true) : ''}
     </div>
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
@@ -283,11 +334,14 @@ export function tracker(app: App, open: boolean): string {
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = app.sim.state.waypoint;
   const p = app.sim.state.player.pos;
+  const count = rescueCount(app.sim.state);
+  // On a narrow window the crew strip is portraits only, so the drone's stage is spelled out here.
+  const drone = app.sim.state.drone.flight ? `<span class="tracker__drone" data-key="tracker-drone">Drone: ${esc(droneStatus(app.sim.state.drone))}</span>` : '';
   const waypoint = wp
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, p))} m</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
     : '';
   return `<section class="tracker${open ? ' is-open' : ''}" aria-label="Objectives">
-    <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span></button>
+    <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${drone}</button>
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
     ${o.extra}${waypoint}
   </section>`;
@@ -550,6 +604,7 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
       <div class="estimate"><h3>Hazard estimate <small>fictional game model</small></h3><div class="band band--${band.confidence}" role="img" aria-label="Estimate ${esc(bandLabel(band))}, ${band.confidence}">${segments}</div><p><b>${esc(bandLabel(band))}</b> · ${confidence}</p></div>
       <dl class="readings">${rows}</dl>
       ${app.touch ? '' : `<div class="panel__actions">${actions.join('')}</div>`}
+      ${droneLine(app)}
       <div class="panel__work">${work.join('')}</div>
       ${note}
       <h3>Observations</h3>
@@ -617,6 +672,15 @@ export function stormBoard(app: App): string {
         ${seedButton(ALTERNATE_SEED, 'Alternate shift', 'Storm breaking')}
       </div>
       ${
+        app.qa
+          ? `<div class="board__seeds board__seeds--qa" role="group" aria-label="Test fixtures">
+        ${seedButton(ENCOUNTER_FIXTURES.one, 'Fixture: one buried', 'The usual call')}
+        ${seedButton(ENCOUNTER_FIXTURES.two, 'Fixture: two buried', 'Moxie resumes once')}
+        ${seedButton(ENCOUNTER_FIXTURES.three, 'Fixture: three buried', 'Moxie resumes twice')}
+      </div>`
+          : ''
+      }
+      ${
         app.touch
           ? '<p class="board__controls">Left thumb on the stick to move · the big button on the right is named for what it does · <b>Tools</b> holds every ability · <b>Map</b> to plan, set a waypoint and follow the route</p>'
           : '<p class="board__controls"><kbd>WASD</kbd>/<kbd>arrows</kbd> move · click to move · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>G</kbd> follow route to waypoint · <kbd>Space</kbd> pause</p>'
@@ -643,6 +707,7 @@ export function briefingPanel(app: App, min = false): string {
     <header class="panel__head"><div><h2>Briefing · Patrol Hut</h2><span class="chip">${min ? next : esc(app.sim.scenario.name)}</span></div><div class="panel__btns">${panelToggle(min)}</div></header>
     ${min ? '' : `<div class="panel__scroll">
       <div class="budget"><div class="budget__top"><span>Recon time before first chair</span><b>${left} of ${s.briefing.budgetTotal} min left</b></div>${bar(left / s.briefing.budgetTotal, 'bar--amber', 'Recon time left')}</div>
+      ${droneLine(app)}
       <ol class="steps">
         ${step(1, s.mark !== null && s.waypoint !== null, 'Mark a zone and set a waypoint', `<p>${app.touch ? 'Tap a zone on the map, then <b>Mark</b> and <b>Set Waypoint</b>. Fold this sheet with the arrow to see more of the mountain.' : 'Click a zone on the map.'} Both marks show in the field view too: it is the same mountain.</p>`)}
         ${step(2, s.facts.recon.length > 0, 'Look before you decide <small>optional</small>', `<p>Uninspected zones show a wide range, not a score. A <b>field site visit</b> (${TUNING.fieldMinutes} min) narrows it most. The <b>drone</b> (${TUNING.droneMinutes} min) is a quicker surface look and cannot fly in strong ridge wind. Both are in the zone panel.</p>`)}

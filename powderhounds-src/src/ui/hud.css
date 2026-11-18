@@ -3094,3 +3094,107 @@ button:focus-visible {
 .hud--touch.hud--wide .status {
   max-width: min(760px, calc(100vw - 580px));
 }
+
+/* --- drone flight and rescue count ---------------------------------------- */
+
+.portrait--drone {
+  background-image: var(--portrait-drone);
+  background-color: #1d4b52;
+}
+.portrait--people {
+  background-image: var(--portrait-people);
+  background-color: #51324a;
+}
+.member--drone {
+  border-color: var(--teal);
+}
+.member--people .member__body b {
+  color: var(--amber);
+}
+.pips--people i.half {
+  background: repeating-linear-gradient(45deg, var(--amber) 0 3px, #0a1220 3px 6px);
+  border-color: var(--amber);
+}
+.droneline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 7px 9px;
+  border: 2px solid var(--teal);
+  border-radius: 9px;
+  background: rgba(55, 201, 182, 0.08);
+}
+.droneline svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--teal);
+}
+.droneline__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.droneline__text {
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: var(--snow);
+}
+.droneline__text b {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--teal);
+  color: var(--ink);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.tracker__count {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 9px;
+  border: 1.5px solid var(--amber);
+  color: var(--snow);
+  font: 700 11.5px var(--body);
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.tracker__drone {
+  display: block;
+  font-size: 12px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: var(--teal);
+}
+/* A wide window spells the drone's stage out in the crew column, so the objective keeps to the objective. */
+.hud--wide.hud--mouse .tracker__drone {
+  display: none;
+}
+.board__seeds--qa {
+  grid-template-columns: 1fr 1fr 1fr;
+  margin-top: 8px;
+}
+.board__seeds--qa .seed {
+  border-style: dashed;
+}
+.hud--narrow .board__seeds--qa {
+  grid-template-columns: 1fr;
+}
+/* Portraits only on a narrow screen: the count lives in the objective line, and seven portraits close up to fit a small phone. */
+.hud--narrow .member--people {
+  display: none;
+}
+.hud--narrow .party--crowded .member {
+  width: 40px;
+  padding: 2px;
+}
+.hud--narrow .party--crowded .member .portrait {
+  width: 30px;
+  height: 30px;
+}

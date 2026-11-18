@@ -3,7 +3,27 @@
 
 import type { Vec } from '../../sim/geometry';
 import { closestPointOnPolyline, closestPointOnSegment, dist, pointInPolygon } from '../../sim/geometry';
-import { EDGES, LANDMARKS, LIFT, NODES, PLAY_BOUNDS, ROCKS, SPRUCE_LINE, WORLD, ZONES, inBuilding, treelineY } from '../../sim/resort';
+import {
+  EDGES,
+  DRONE_PAD,
+  GLADE_GATE_CLEARING,
+  GLADE_GATE_HALF_WIDTH,
+  GLADE_LANE,
+  GLADE_LANE_HALF_WIDTH,
+  LANDMARKS,
+  LIFT,
+  LIFT_HALF_WIDTH,
+  NODES,
+  PLAY_BOUNDS,
+  ROCKS,
+  RUN_HALF_WIDTH,
+  SPRUCE_LINE,
+  TREELINE_BAND,
+  WORLD,
+  ZONES,
+  inBuilding,
+  treelineY,
+} from '../../sim/resort';
 import { stream } from '../../sim/rng';
 import { offsetPath, samplePath } from './paths';
 import { SURROUND, forestDensity } from './terrain';
@@ -15,13 +35,11 @@ export interface Prop {
   scale: number;
 }
 
-const CORRIDOR = { groomed: 96, 'cat-track': 56, traverse: 34 } as const;
-
 function nearRoute(p: Vec, extra = 0): boolean {
   for (const e of EDGES) {
-    if (closestPointOnPolyline(p, e.points).distance < CORRIDOR[e.kind] + extra) return true;
+    if (closestPointOnPolyline(p, e.points).distance < RUN_HALF_WIDTH[e.kind] + extra) return true;
   }
-  return dist(p, closestPointOnSegment(p, LIFT.base, LIFT.top)) < 58 + extra;
+  return dist(p, closestPointOnSegment(p, LIFT.base, LIFT.top)) < LIFT_HALF_WIDTH + extra;
 }
 
 function nearPlace(p: Vec): boolean {
@@ -44,6 +62,9 @@ export function buildScenery(): Prop[] {
     for (const [row, offset] of [-17, 17].entries()) {
       for (const s of samplePath(offsetPath(run, offset), 36, row * 18)) {
         if (nearRoute(s.pos, -8)) continue;
+        // The rows open at Glades Gate, where guests ski through the line.
+        if (closestPointOnPolyline(s.pos, GLADE_LANE).distance < GLADE_GATE_HALF_WIDTH) continue;
+        if (dist(s.pos, GLADE_LANE[0]) < GLADE_GATE_CLEARING) continue;
         props.push({ kind: 'old-spruce', variant: 0, pos: s.pos, scale: 1 });
       }
     }
@@ -60,10 +81,10 @@ export function buildScenery(): Prop[] {
       const density = forestDensity(p.x, p.y);
       if (roll > density * 0.97) continue;
       if (nearRoute(p) || nearPlace(p)) continue;
-      if (pointInPolygon(p, ZONES['spruce-glades'].polygon)) {
-        if (pointInPolygon(p, ZONES['spruce-glades'].debrisPolygon)) continue;
-        if (closestPointOnPolyline(p, ZONES['spruce-glades'].flowPath).distance < 70) continue;
-      }
+      if (closestPointOnPolyline(p, GLADE_LANE).distance < GLADE_LANE_HALF_WIDTH) continue;
+      // The drone pad sits in a clearing, open on the downhill side so no tree stands in front of it.
+      if (Math.abs(p.x - DRONE_PAD.pos.x) < 64 && p.y > DRONE_PAD.pos.y - 44 && p.y < DRONE_PAD.pos.y + 140) continue;
+      if (pointInPolygon(p, ZONES['spruce-glades'].polygon) && pointInPolygon(p, ZONES['spruce-glades'].debrisPolygon)) continue;
       if (pointInPolygon(p, ZONES.hourglass.polygon)) continue;
       if (p.y > 4250 && roll > 0.35) continue;
       // Taller timber in the heart of a stand, smaller trees at its edge.
@@ -80,7 +101,7 @@ export function buildScenery(): Prop[] {
     if (nearRoute(p, 30) || nearPlace(p)) continue;
     if (ROCKS.some((r) => pointInPolygon(p, r.polygon))) continue;
     const above = treelineY(p.x) - p.y;
-    if (above < 30) continue;
+    if (above < TREELINE_BAND.above) continue;
     const zone = (Object.keys(ZONES) as (keyof typeof ZONES)[]).find((id) => pointInPolygon(p, ZONES[id].polygon));
     if (above < 230) {
       if (roll < 0.5 && !zone) props.push({ kind: 'krummholz', variant, pos: p, scale });

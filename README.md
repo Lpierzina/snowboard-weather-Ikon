@@ -109,6 +109,12 @@ Two seeds are built in. Add `?seed=` to the URL or pick one on the storm board:
 - `STORMLINE-0412` (default): the weather closes in and the helicopter is grounded. Where the snowcat spent the morning decides the ground evacuation.
 - `CLEARING-0907`: the ceiling holds, so the airlift from Bench Landing Zone is available.
 
+Both of those bury one person. Any other seed draws one, two or three (75%, 22%, 3%) from a random stream of its own, so the terrain, weather and landmarks of a shared seed are the same whoever is under the snow. Dispatch says how many are missing and the objective counts them off (`1 of 2 rescued`). Moxie's alert marks a find; the dig and the stabilising are still the patroller's to do, and when someone is still missing she ranges out again on her own. The shift only moves on to the evacuation when everyone is accounted for.
+
+For testing, `?fixture=one`, `?fixture=two` and `?fixture=three` open a seed known to bury that many (`RESCUE-ONE-01`, `RESCUE-TWO-07`, `RESCUE-THREE-31`), and the storm board then offers all three.
+
+Skiers and snowboarders ride the lift and carve the open runs: skiers on two skis in tighter turns, snowboarders side-on on one board in wider heel-to-toe arcs. They are the same guests the terrain rules count, so they stay on open runs and out of closed zones. The Drone action flies a real sortie from the pad beside the Patrol Hut: it climbs, flies to the zone, sweeps it, and comes back to land. What it sees is filed as the sweep passes over it, and the same flight shows in the field view, on the operations map, on the minimap and in the crew column. It never marks where anyone is buried.
+
 Working on the game:
 
 ```sh
@@ -116,7 +122,7 @@ npm run powderhounds:install   # once
 npm run powderhounds:dev       # dev server, prints the URL (…/powderhounds/)
 npm run powderhounds:test      # simulation and input specs (Vitest, no browser)
 npm run powderhounds:build     # type-check and rebuild powderhounds/
-npm run powderhounds:e2e       # plays four full shifts in Chrome against the build (CHROME=/path/to/chrome)
+npm run powderhounds:e2e       # plays eight full shifts in Chrome against the build, the 1-, 2- and 3-person fixtures included (CHROME=/path/to/chrome)
 npm run powderhounds:map-check # operations map framing, labels, clicks and field alignment, with screenshots
 npm run powderhounds:touch-check # plays both seeds on phone-sized screens with touch events only, with screenshots
 ```

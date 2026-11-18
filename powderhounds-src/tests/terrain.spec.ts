@@ -4,6 +4,7 @@ import { pointInPolygon } from '../src/sim/geometry';
 import { MissionSim, TUNING } from '../src/sim/mission';
 import { ZONES } from '../src/sim/resort';
 import { ALTERNATE_SEED, DEFAULT_SEED } from '../src/sim/scenario';
+import { flyDrone } from './shift';
 import { HAZARD_LABELS, NATURAL_THRESHOLD, RELEASE_THRESHOLD, bandLabel, categoryOf, estimateBand, instability } from '../src/sim/snowpack';
 
 function headOut(seed = DEFAULT_SEED, staged = false): { sim: MissionSim; pilot: Autopilot } {
@@ -65,13 +66,21 @@ describe('fictional snowpack model', () => {
     const stormy = new MissionSim(DEFAULT_SEED);
     expect(stormy.checkRecon('drone', 'north-bowl')).toMatch(/above the drone's/);
     expect(stormy.recon('drone', 'spruce-glades').ok).toBe(true);
+    // One drone: the second look waits for the first to land, and nothing is filed until the camera has flown the zone.
+    expect(stormy.checkRecon('drone', 'hourglass')).toBe('Drone is already in the air');
+    expect(stormy.state.zones['spruce-glades'].inspected).toBe(false);
+    flyDrone(stormy);
+    expect(stormy.state.zones['spruce-glades'].inspected).toBe(true);
     expect(stormy.recon('drone', 'hourglass').ok).toBe(true);
     expect(stormy.state.drone.batteries).toBe(0);
+    expect(stormy.state.facts.intel).toBe(false);
+    flyDrone(stormy);
     expect(stormy.checkDrone('kestrel-chutes')).toMatch(/flat/);
     expect(stormy.state.facts.intel).toBe(true);
 
     const calm = new MissionSim(ALTERNATE_SEED);
     expect(calm.recon('drone', 'north-bowl').ok).toBe(true);
+    flyDrone(calm);
     // A camera narrows the range but cannot settle the buried layer.
     const truth = calm.debugReveal().instability['north-bowl'];
     const band = calm.state.zones['north-bowl'].estimate;

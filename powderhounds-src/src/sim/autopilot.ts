@@ -238,13 +238,16 @@ export class Autopilot {
     }, 60);
   }
 
+  /** Stabilise whoever was just dug out. True once they count as rescued, whether or not anyone else is still missing. */
   stabilize(): boolean {
+    const id = this.sim.state.patient?.personId;
+    if (id === undefined) return false;
     for (let i = 0; i < 6 && this.sim.state.patient && !this.sim.state.patient.stabilized; i++) {
       if (this.sim.currentInteraction()?.id === 'stabilize') this.sim.interact();
       this.waitForChannel();
       this.run(0.1);
     }
-    return !!this.sim.state.patient?.stabilized;
+    return this.sim.state.people[id].status === 'rescued';
   }
 
   /** Close a zone and wait for any guests inside to ski out. */
