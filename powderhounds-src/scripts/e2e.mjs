@@ -459,6 +459,7 @@ async function watchFlight(p, check, where, { during = null, relaunch = null, wa
   let moved = null;
   let refused = null;
   let modal = false;
+  let hasBar = false;
   const start = await p.state();
   const cluesAtLaunch = start.search.spottedClues.length;
   const deadline = Date.now() + 90000;
@@ -470,10 +471,11 @@ async function watchFlight(p, check, where, { during = null, relaunch = null, wa
     last = { pos: { ...s.drone.pos }, altitude: s.drone.altitude, stage: f.stage };
     if (seen[seen.length - 1] !== f.stage) {
       seen.push(f.stage);
-      const w = await droneWords(page);
-      for (const t of [w.crew, w.line, w.tracker]) if (t) words.add(t);
       if (f.stage === 'scanning') cluesBeforeScan = s.search.spottedClues.length;
     }
+    const w = await droneWords(page);
+    for (const t of [w.crew, w.line, w.tracker]) if (t) words.add(t.replace(/\d+%/, 'N%'));
+    hasBar ||= w.bar;
     coverage.push(f.coverage);
     modal ||= await page.isVisible('.overlay--dialog, .overlay--pause');
     if (f.stage === 'en-route' && refused === null && relaunch) {
@@ -514,7 +516,8 @@ async function watchFlight(p, check, where, { during = null, relaunch = null, wa
   check.ok(dist(end.drone.pos, DRONE_PAD) < 1 && end.drone.altitude === 0 && last?.stage === 'landed', `Drone (${where}): lands on the same pad`, `${Math.round(end.drone.pos.x)},${Math.round(end.drone.pos.y)}`);
   check.ok(coverage.every((c, i) => i === 0 || c >= coverage[i - 1]) && coverage[coverage.length - 1] === 1, `Drone (${where}): coverage only grows, to the whole sector`);
   const said = [...words].join(' | ');
-  check.ok(/Launching/.test(said) && /Scanning .*% covered/.test(said) && /Landed|Returning/.test(said), `Drone (${where}): the HUD names each stage in words`, said.slice(0, 150));
+  // At 3x the climb off the pad is under half a second, so the first words read may already be En route.
+  check.ok(/Launching|En route/.test(said) && /Scanning .*% covered/.test(said) && /Returning/.test(said) && /Landed/.test(said) && hasBar, `Drone (${where}): the HUD names each stage in words, with a progress bar`, said.slice(0, 220));
   check.ok(!modal, `Drone (${where}): no dialog or pause takes the screen during the flight`);
   if (switched) check.ok(switched.ok, `Drone (${where}): switching views mid-flight does not restart it`, `${switched.from.toFixed(1)} s > ${switched.to.toFixed(1)} s`);
   if (refused) check.ok(refused.ok && /already in the air/i.test(refused.toast), `Drone (${where}): a second launch while airborne is refused`, refused.toast);
