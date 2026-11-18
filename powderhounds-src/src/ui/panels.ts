@@ -3,6 +3,8 @@
 
 import type { App } from '../app/app';
 import { ABILITY_ORDER } from '../app/app';
+import type { CameraSubject } from '../app/camera';
+import { ABILITY_SUBJECT, CAMERA, ROSTER_SUBJECT } from '../app/camera';
 import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
@@ -144,8 +146,25 @@ function bar(value: number, cls: string, label: string): string {
   return `<span class="bar ${cls}" role="img" aria-label="${esc(label)} ${pct}%"><i style="width:${pct}%"></i></span>`;
 }
 
+/** How the crew strip ties into the Patrol Camera: which card is pinned, and whether the cards can be pressed. */
+export interface RosterCamera {
+  pin: CameraSubject | null;
+  /** False on a phone, where the portraits are too small to be buttons: the camera card beside them opens the photo. */
+  press: boolean;
+}
+
+let roster: RosterCamera = { pin: null, press: false };
+
 function member(key: string, portrait: string, name: string, line: string, extra = '', cls = ''): string {
-  return `<div class="member ${cls}" data-key="${key}"><span class="portrait portrait--${portrait}"></span><div class="member__body"><b>${esc(name)}</b><span class="member__line">${esc(line)}</span>${extra}</div></div>`;
+  const subject = ROSTER_SUBJECT[key];
+  const pinned = subject !== undefined && roster.pin === subject;
+  const body = `<span class="portrait portrait--${portrait}"></span><span class="member__body"><b>${esc(name)}</b><span class="member__line">${esc(line)}</span>${extra}</span>${pinned ? `<span class="member__pin">${ICON.pin}</span>` : ''}`;
+  const classes = `member ${cls}${pinned ? ' is-pinned' : ''}`;
+  // A card with a photo is a button: hover or focus previews it, a press pins it. The card's text is its name.
+  if (subject && roster.press) {
+    return `<button type="button" class="${classes}" data-key="${key}" data-act="cam-pin" data-cam="${subject}" aria-pressed="${pinned}" aria-description="${pinned ? 'Unpin' : 'Pin'} this photo in the Patrol Camera">${body}</button>`;
+  }
+  return `<div class="${classes}" data-key="${key}"${subject ? ` data-cam="${subject}"` : ''}>${body}</div>`;
 }
 
 /**
@@ -172,7 +191,8 @@ function rescueCount(s: MissionState): string {
   return s.people.length > 1 ? rescueProgress(s) : '';
 }
 
-export function party(app: App): string {
+export function party(app: App, camera: RosterCamera = { pin: null, press: false }): string {
+  roster = camera;
   const s = app.sim.state;
   const p = s.player;
   const mode = p.mode === 'foot' ? 'On foot' : p.mode === 'snowmobile' ? 'On the snowmobile' : p.mode === 'towing' ? 'Towing the rescue sled' : 'Driving the snowcat';
@@ -401,19 +421,20 @@ export function deck(app: App, trayOpen: boolean): string {
 }
 
 /** Every ability, each with its name and its state in words, so a locked tool explains itself without a hover. */
-export function toolsTray(app: App): string {
+export function toolsTray(app: App, info = false): string {
   const status = abilityStatus(app);
   const cell = (id: AbilityId): string => {
     const a = status(id);
     const targeting = isTargeting(app, id);
     const state = targeting ? 'Choosing a target' : a.ok ? (a.active ? 'Working' : 'Ready') : a.reason;
-    return `<button type="button" class="tool${a.ok ? '' : ' tool--locked'}${a.active ? ' tool--active' : ''}${targeting ? ' tool--targeting' : ''}" data-act="ability" data-id="${id}" data-key="${id}"${a.ok ? '' : ' aria-disabled="true"'}>
+    return `<button type="button" class="tool${a.ok ? '' : ' tool--locked'}${a.active ? ' tool--active' : ''}${targeting ? ' tool--targeting' : ''}" data-act="ability" data-id="${id}" data-key="${id}" data-cam="${ABILITY_SUBJECT[id]}" data-cam-ability="${id}"${a.ok ? '' : ' aria-disabled="true"'}${info ? ` aria-description="Shows the ${esc(CAMERA[ABILITY_SUBJECT[id]].name)} photo. Nothing is used"` : ''}>
       <span class="tool__icon">${ICON[id]}${a.uses !== null ? `<span class="ab__uses">${a.uses}</span>` : ''}${cooldownMarks(a)}</span>
       <span class="tool__body"><b>${esc(ABILITY_INFO[id].name)}</b><span class="tool__state ${a.ok ? 'ok' : 'no'}">${a.ok ? '' : ICON.lock}${esc(state)}</span></span>
     </button>`;
   };
-  return `<section class="tray" aria-label="Tools">
-    <header class="tray__head"><h2>Tools</h2><span>A locked tool says what it is waiting for</span><button type="button" class="tbtn" data-act="tray-toggle" aria-label="Close the tools tray">${ICON.cross}</button></header>
+  // Info is the touch stand-in for hovering a tool: the next tool pressed shows its photo and is not used.
+  return `<section class="tray${info ? ' tray--info' : ''}" aria-label="Tools">
+    <header class="tray__head"><h2>Tools</h2><span>${info ? 'Tap a tool to see its photo. Nothing is used' : 'A locked tool says what it is waiting for'}</span><button type="button" class="tbtn tray__info${info ? ' is-on' : ''}" data-act="tray-info" aria-pressed="${info}" aria-label="Info: show a tool's photo without using it">${ICON.info}<span>Info</span></button><button type="button" class="tbtn" data-act="tray-toggle" aria-label="Close the tools tray">${ICON.cross}</button></header>
     <div class="tray__grid">${ABILITY_ORDER.map(cell).join('')}</div>
   </section>`;
 }
@@ -436,7 +457,7 @@ export function abilityBar(app: App): string {
     const targeting = (id === 'moxie-search' && app.targeting === 'moxie') || (id === 'ridge-cannon' && app.targeting === 'cannon');
     const cd = a.cooldown > 0 && a.cooldownTotal > 0 ? Math.min(1, a.cooldown / a.cooldownTotal) : 0;
     const state = a.ok ? 'Ready' : a.reason;
-    return `<button type="button" class="ab${a.ok ? '' : ' ab--locked'}${a.active ? ' ab--active' : ''}${targeting ? ' ab--targeting' : ''}" data-act="ability" data-id="${id}" data-key="${id}" aria-label="${index + 1}: ${esc(info.name)}. ${esc(state)}"${a.ok ? '' : ' aria-disabled="true"'}>
+    return `<button type="button" class="ab${a.ok ? '' : ' ab--locked'}${a.active ? ' ab--active' : ''}${targeting ? ' ab--targeting' : ''}" data-act="ability" data-id="${id}" data-key="${id}" data-cam="${ABILITY_SUBJECT[id]}" data-cam-ability="${id}" aria-label="${index + 1}: ${esc(info.name)}. ${esc(state)}"${a.ok ? '' : ' aria-disabled="true"'}>
       <span class="ab__key">${index + 1}</span>${ICON[id]}
       ${a.uses !== null ? `<span class="ab__uses">${a.uses}</span>` : ''}
       ${cd > 0 ? `<span class="ab__cd" style="height:${Math.round(cd * 100)}%"></span><span class="ab__sec">${Math.ceil(a.cooldown)}</span>` : ''}
@@ -578,19 +599,19 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
   const work: string[] = [];
   if (s.phase === 'briefing') {
     work.push(button('zone', 'Visit the field site', { data: { ...zd, action: 'field' }, hint: `${TUNING.fieldMinutes} min · hands in the snow`, reason: sim.checkRecon('field', id) }));
-    work.push(button('zone', 'Fly the drone', { data: { ...zd, action: 'drone' }, icon: 'drone', hint: `${TUNING.droneMinutes} min · surface look, ${s.drone.batteries} batter${s.drone.batteries === 1 ? 'y' : 'ies'}`, reason: sim.checkRecon('drone', id) }));
+    work.push(button('zone', 'Fly the drone', { data: { ...zd, action: 'drone', cam: 'drone' }, icon: 'drone', hint: `${TUNING.droneMinutes} min · surface look, ${s.drone.batteries} batter${s.drone.batteries === 1 ? 'y' : 'ies'}`, reason: sim.checkRecon('drone', id) }));
   }
   if (!boundary) {
     if (z.status === 'open') work.push(button('zone', 'Close zone', { data: { ...zd, action: 'close' }, icon: 'cross', reason: sim.checkClose(id) }));
     else work.push(button('zone', 'Reopen zone', { data: { ...zd, action: 'reopen' }, icon: 'ring', reason: sim.checkReopen(id) }));
   }
   if (!boundary && s.phase !== 'briefing') {
-    work.push(button('zone', 'Ridge Cannon', { data: { ...zd, action: 'cannon' }, icon: 'ridge-cannon', hint: 'preset zone, confirm to fire', reason: sim.checkCannon(id) }));
-    work.push(button('zone', 'Send the drone', { data: { ...zd, action: 'drone' }, icon: 'drone', hint: `${s.drone.batteries} batter${s.drone.batteries === 1 ? 'y' : 'ies'} left`, reason: sim.checkDrone(id) }));
-    work.push(button('zone', `Post Tomas at ${controlPointOf(id as ManagedZoneId).name}`, { data: { ...zd, action: 'tomas' }, hint: 'he rechecks from there', reason: sim.checkSendTomas(id) }));
+    work.push(button('zone', 'Ridge Cannon', { data: { ...zd, action: 'cannon', cam: 'cannon' }, icon: 'ridge-cannon', hint: 'preset zone, confirm to fire', reason: sim.checkCannon(id) }));
+    work.push(button('zone', 'Send the drone', { data: { ...zd, action: 'drone', cam: 'drone' }, icon: 'drone', hint: `${s.drone.batteries} batter${s.drone.batteries === 1 ? 'y' : 'ies'} left`, reason: sim.checkDrone(id) }));
+    work.push(button('zone', `Post Tomas at ${controlPointOf(id as ManagedZoneId).name}`, { data: { ...zd, action: 'tomas', cam: 'tomas' }, hint: 'he rechecks from there', reason: sim.checkSendTomas(id) }));
   }
   if (boundary && s.phase === 'incident') {
-    work.push(button('zone', 'Send the drone over the debris', { data: { ...zd, action: 'drone' }, icon: 'drone', hint: 'marks surface objects only', reason: sim.checkDrone(id) }));
+    work.push(button('zone', 'Send the drone over the debris', { data: { ...zd, action: 'drone', cam: 'drone' }, icon: 'drone', hint: 'marks surface objects only', reason: sim.checkDrone(id) }));
   }
 
   const note = boundary
@@ -717,8 +738,8 @@ export function briefingPanel(app: App, min = false): string {
           'Where does the snowcat wait?',
           `<p>Ines can drive the snowcat up to <b>Timberline Cache</b> before first chair. Staging takes <b>${TUNING.stageMinutes} min</b> of recon time, the same as a field site visit. Staged, it starts the day just above Spruce Line, a short drive from the upper mountain. Left at <b>Base Lodge</b>, it has to climb all of Cache Road when you call it, or you take the slower groomed route down by sled.</p>
           <div class="choice" role="group" aria-label="Snowcat staging">
-            ${button('stage', 'Stage at Timberline Cache', { data: { staged: '1' }, hint: `costs ${TUNING.stageMinutes} min of recon time`, selected: decision === 'staged', reason: sim.checkSnowcatDecision(true), icon: 'snowcat' })}
-            ${button('stage', 'Leave at Base Lodge', { data: { staged: '0' }, hint: 'keeps the time for observations', selected: decision === 'base', reason: sim.checkSnowcatDecision(false), icon: 'snowcat' })}
+            ${button('stage', 'Stage at Timberline Cache', { data: { staged: '1', cam: 'ines' }, hint: `costs ${TUNING.stageMinutes} min of recon time`, selected: decision === 'staged', reason: sim.checkSnowcatDecision(true), icon: 'snowcat' })}
+            ${button('stage', 'Leave at Base Lodge', { data: { staged: '0', cam: 'ines' }, hint: 'keeps the time for observations', selected: decision === 'base', reason: sim.checkSnowcatDecision(false), icon: 'snowcat' })}
           </div>`,
         )}
         ${step(4, MANAGED_ZONE_IDS.some((id) => s.zones[id].status !== 'open'), 'Close terrain <small>optional now</small>', '<p>You can close zones from here or once you are on the hill. Guests stay out of closed zones.</p>')}
@@ -738,6 +759,7 @@ const CONTROLS: [string, string][] = [
   ['G', 'Follow the route to the waypoint'],
   ['E', 'Interact: mount, inspect, investigate, dig (hold), stabilise, load, hand off, deliver'],
   ['1 – 8', 'Abilities, left to right'],
+  ['Hover / click a crew card', 'Patrol Camera: preview that photo, or pin it. Illustrative stills, not a live feed'],
   ['M', 'Operations map / field view'],
   ['Scroll / drag', 'Map: zoom and pan. Opening or closing a panel leaves the view where you put it'],
   ['F', 'Map: Fit Resort, the whole mountain back in view'],
@@ -750,7 +772,8 @@ const TOUCH_CONTROLS: [string, string][] = [
   ['Tap the snow', 'Field: go there'],
   ['Action button, lower right', 'Named for what it does: Mount, Inspect, Investigate, Excavate (hold), Stabilise, Load Patient, Hand Off, Unload'],
   ['Search · Recall · Probe', 'Beside the action button during a search. Search, then tap the snow to send Moxie. Cancel backs out'],
-  ['Tools', 'Every ability, and what each locked one is waiting for'],
+  ['Tools', 'Every ability, and what each locked one is waiting for. Info, then a tool, shows its photo without using it'],
+  ['Camera card, beside the crew', 'Patrol Camera: open the photo, tap it for the next subject, tap the caption to pin. Illustrative stills, not a live feed'],
   ['Map / Field', 'The operations map and the field view of the same mountain. The stick is in the field view; the map is dragged'],
   ['Map: drag and pinch', 'One finger moves the map, two fingers zoom. The + and − buttons and Fit Resort do the same'],
   ['Map: tap', 'Select a zone or landmark, then Set Waypoint'],

@@ -3198,3 +3198,503 @@ button:focus-visible {
   width: 30px;
   height: 30px;
 }
+
+/* --- patrol camera --------------------------------------------------------- */
+
+/*
+ * Illustrative stills of the crew and their tools, tied to the same state the roster reads. On a wide screen the
+ * panel fills the gap under the crew column: a 16:9 photo over a dark caption strip. Where that gap is too short,
+ * and on a phone, it is a compact card that opens the photo on a press and puts it away again. The HUD sets the
+ * slot's position; nothing here moves the map.
+ */
+.hud-camera {
+  position: absolute;
+  left: 10px;
+  top: 0;
+  width: 232px;
+  z-index: 4;
+}
+.hud-camera[hidden] {
+  display: none;
+}
+.hud-camera.is-open {
+  z-index: 9;
+}
+.cam {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cam button {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.cam__sheet,
+.cam__card {
+  background: linear-gradient(180deg, rgba(27, 43, 71, 0.96), rgba(15, 26, 44, 0.96));
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px rgba(8, 14, 26, 0.9),
+    0 6px 18px rgba(4, 8, 18, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.cam__sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  width: 100%;
+}
+/* The photo's box is reserved whether or not an image has arrived, so a slow or missing photo never moves anything. */
+.cam__photo {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 1px solid #060b15;
+  border-radius: 6px;
+  background: radial-gradient(circle at 50% 35%, #223658, #0d1728 78%);
+  overflow: hidden;
+}
+.cam__photo:hover,
+.cam__cap:hover,
+.cam__card:hover {
+  border-color: var(--amber-deep);
+}
+.cam__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 32%;
+  opacity: 0;
+  transition: opacity 240ms ease;
+  pointer-events: none;
+}
+.cam__img.is-on {
+  opacity: 1;
+}
+.cam__photo.is-missing .cam__img {
+  opacity: 0;
+}
+.hud--still .cam__img {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cam__img {
+    transition: none;
+  }
+}
+/* No photo: the subject's own game icon and the same words. */
+.cam__missing {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 18px 10px 6px;
+  text-align: center;
+}
+.cam__photo.is-missing .cam__missing {
+  display: flex;
+}
+.cam__missing b {
+  font: 700 13px var(--title);
+  color: var(--snow);
+}
+.cam__missing > span:last-child {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--snow-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cam__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+}
+.cam__icon--tool {
+  border-radius: 50%;
+  border: 2px solid var(--amber-deep);
+  background: #2a4370;
+  box-shadow: inset 0 0 0 2px rgba(8, 14, 26, 0.6);
+  color: var(--snow);
+}
+.cam__icon--tool .ico {
+  width: 24px;
+  height: 24px;
+}
+.cam__label,
+.cam__tag,
+.cam__more {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line-soft);
+  background: rgba(10, 18, 32, 0.74);
+  font: 700 9.5px/1.3 var(--body);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--snow-dim);
+  white-space: nowrap;
+}
+.cam__label {
+  left: 5px;
+  top: 5px;
+}
+.cam__label .ico {
+  width: 11px;
+  height: 11px;
+}
+.cam__tag {
+  left: 5px;
+  bottom: 5px;
+  color: var(--snow);
+}
+.cam__tag:empty {
+  display: none;
+}
+.cam[data-mode='action'] .cam__tag {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.cam[data-mode='done'] .cam__tag {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+.cam[data-mode='pinned'] .cam__tag {
+  border-color: var(--amber-deep);
+}
+.cam__more {
+  right: 5px;
+  bottom: 5px;
+  opacity: 0;
+}
+.cam__more::after {
+  content: '›';
+  font-size: 13px;
+  line-height: 0.8;
+}
+.cam__photo:hover .cam__more,
+.cam__photo:focus-visible .cam__more,
+.hud--touch .cam__more {
+  opacity: 1;
+}
+/* The caption strip: who it is, and what the shift says they are doing. Pressing it pins the photo. */
+.cam__row {
+  display: flex;
+  gap: 4px;
+  height: 56px;
+}
+.cam__cap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 6px;
+  border: 1px solid #060b15;
+  border-radius: 6px;
+  background: #0a1220;
+}
+.cam__pin {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.cam__pin .ico {
+  width: 15px;
+  height: 15px;
+}
+.cam__cap[aria-pressed='true'] {
+  border-color: var(--amber-deep);
+}
+.cam__cap[aria-pressed='true'] .cam__pin {
+  color: var(--amber);
+}
+.cam__cap[aria-pressed='true'] .cam__pin .ico {
+  fill: currentColor;
+}
+.cam__text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.cam__name {
+  font: 700 13px/1.25 var(--title);
+  letter-spacing: 0.01em;
+  color: var(--amber);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cam__status {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--snow-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* A locked tool gives its existing reason in place of the status line. */
+.cam__why {
+  display: none;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: #ffb9a8;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cam.has-why .cam__why {
+  display: -webkit-box;
+}
+.cam.has-why .cam__why::before {
+  content: 'Locked: ';
+  color: var(--muted);
+}
+.cam.has-why .cam__status {
+  display: none;
+}
+.cam__close {
+  flex: none;
+  height: auto;
+}
+.cam--full .cam__close,
+.cam--full .cam__card {
+  display: none;
+}
+/* The panel's height is set by the HUD: the photo takes what the caption leaves, cropped to fit when the panel is short. */
+.cam--full .cam__sheet {
+  height: 100%;
+}
+.cam--full .cam__photo {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+
+/* Compact: a thumbnail and the caption on one row. The photo opens beside it and is put away with the cross. */
+.cam__card {
+  display: none;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px 3px 3px;
+}
+.cam--compact .cam__card {
+  display: flex;
+}
+.cam.is-open .cam__card {
+  border-color: var(--amber);
+}
+.cam__thumb {
+  position: relative;
+  flex: none;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  border: 1px solid #060b15;
+  border-radius: 6px;
+  background: radial-gradient(circle at 50% 35%, #223658, #0d1728 78%);
+  overflow: hidden;
+}
+.cam__thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cam__thumb img[hidden] {
+  display: none;
+}
+.cam__thumb .cam__icon {
+  width: 30px;
+  height: 30px;
+}
+.cam__thumb .cam__icon--tool .ico {
+  width: 18px;
+  height: 18px;
+}
+.cam__dot {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--snow-dim);
+  box-shadow: 0 0 0 2px rgba(8, 14, 26, 0.85);
+  display: none;
+}
+.cam[data-mode='action'] .cam__dot {
+  display: block;
+  background: var(--amber);
+}
+.cam[data-mode='done'] .cam__dot {
+  display: block;
+  background: var(--teal);
+}
+.cam[data-mode='pinned'] .cam__dot {
+  display: block;
+}
+.cam__brief {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.cam__brief b {
+  font: 700 12.5px/1.25 var(--title);
+  color: var(--amber);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cam__brief span {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--snow-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cam__chev {
+  flex: none;
+  color: var(--muted);
+}
+.cam__chev .ico {
+  width: 16px;
+  height: 16px;
+}
+.cam--thumb .cam__card {
+  padding: 2px;
+}
+.cam--thumb .cam__thumb {
+  flex: 1;
+  width: 100%;
+  aspect-ratio: auto;
+}
+.cam--thumb .cam__brief,
+.cam--thumb .cam__chev {
+  display: none;
+}
+.cam--compact .cam__sheet {
+  position: absolute;
+  display: none;
+}
+.cam--compact.is-open .cam__sheet {
+  display: flex;
+  box-shadow:
+    0 0 0 1px rgba(8, 14, 26, 0.9),
+    0 10px 26px rgba(4, 8, 18, 0.6);
+}
+.hud--touch .cam__close {
+  min-width: 48px;
+}
+
+/* Crew cards with a photo are buttons: hover or focus previews, a press pins. */
+button.member {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.hud--wide button.member {
+  width: 100%;
+}
+button.member:hover,
+.member.is-pinned {
+  box-shadow:
+    0 0 0 1px rgba(8, 14, 26, 0.9),
+    0 0 0 3px rgba(255, 176, 46, 0.3),
+    0 6px 18px rgba(4, 8, 18, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.member.is-pinned {
+  box-shadow:
+    0 0 0 1px rgba(8, 14, 26, 0.9),
+    0 0 0 3px rgba(255, 176, 46, 0.7),
+    0 6px 18px rgba(4, 8, 18, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.member__pin {
+  position: absolute;
+  right: 5px;
+  top: 4px;
+  display: grid;
+  color: var(--amber);
+}
+.member__pin .ico {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+.hud--narrow .member__pin {
+  right: -4px;
+  top: -5px;
+  padding: 1px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+/* The docked card takes the end of the objective's row. */
+.hud--cam-dock .hud-right > .tracker,
+.hud--cam-dock .hud-right > .targetbar {
+  width: calc(100% - 62px);
+  align-self: flex-start;
+}
+.hud--touch.hud--landscape.hud--cam-dock .radio-fresh {
+  right: 62px;
+}
+.hud--touch.hud--landscape.hud--cam-dock .hud-toasts:not([data-side='left']) {
+  right: 68px;
+}
+
+/* Touch: Info in the tools tray. The next tool pressed shows its photo and is not used. */
+.tray__info {
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+}
+.tray__head .tray__info span {
+  flex: none;
+  font: 700 10.5px/1 var(--body);
+  color: inherit;
+}
+.tray--info .tool {
+  border-style: solid;
+  border-color: var(--amber-deep);
+}
+.tray--info .tray__head > span {
+  color: var(--amber);
+}
