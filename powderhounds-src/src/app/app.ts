@@ -124,6 +124,8 @@ export class App {
    * touchscreen gets the controls for the hand that is actually on it.
    */
   touch: boolean;
+  /** Opened with ?fixture=: the storm board also offers the one-, two- and three-person test shifts. */
+  readonly qa: boolean;
   /** True when a mouse or trackpad is also attached, so the help can list both sets of controls. */
   readonly hybrid: boolean;
   /** Which arrangement of the HUD this screen gets. Set by the HUD every frame. */
@@ -149,6 +151,7 @@ export class App {
     const params = new URLSearchParams(window.location.search);
     // ?fixture=one|two|three is shorthand for a seed known to draw that many buried people.
     this.seed = (params.get('seed') ?? '').trim() || fixtureSeed(params.get('fixture')) || DEFAULT_SEED;
+    this.qa = params.has('fixture');
     const speed = Number(params.get('speed'));
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
     this.settings = loadSettings();

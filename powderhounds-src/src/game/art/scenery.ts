@@ -5,6 +5,7 @@ import type { Vec } from '../../sim/geometry';
 import { closestPointOnPolyline, closestPointOnSegment, dist, pointInPolygon } from '../../sim/geometry';
 import {
   EDGES,
+  DRONE_PAD,
   GLADE_GATE_CLEARING,
   GLADE_GATE_HALF_WIDTH,
   GLADE_LANE,
@@ -81,6 +82,8 @@ export function buildScenery(): Prop[] {
       if (roll > density * 0.97) continue;
       if (nearRoute(p) || nearPlace(p)) continue;
       if (closestPointOnPolyline(p, GLADE_LANE).distance < GLADE_LANE_HALF_WIDTH) continue;
+      // The drone pad sits in a clearing, open on the downhill side so no tree stands in front of it.
+      if (Math.abs(p.x - DRONE_PAD.pos.x) < 64 && p.y > DRONE_PAD.pos.y - 44 && p.y < DRONE_PAD.pos.y + 140) continue;
       if (pointInPolygon(p, ZONES['spruce-glades'].polygon) && pointInPolygon(p, ZONES['spruce-glades'].debrisPolygon)) continue;
       if (pointInPolygon(p, ZONES.hourglass.polygon)) continue;
       if (p.y > 4250 && roll > 0.35) continue;

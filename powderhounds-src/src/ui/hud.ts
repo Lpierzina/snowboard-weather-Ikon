@@ -6,6 +6,7 @@ import type { Layout } from '../app/touch';
 import { layoutOf, stickVector } from '../app/touch';
 import { spriteCanvas } from '../game/art/atlas';
 import { PAL } from '../game/art/palette';
+import { droneAirborne } from '../sim/drone';
 import type { LandmarkId, ZoneId } from '../sim/resort';
 import { EDGES, LANDMARKS, MANAGED_ZONE_IDS, WORLD, ZONES } from '../sim/resort';
 import type { AbilityId } from '../sim/types';
@@ -23,6 +24,8 @@ const PORTRAITS: Record<string, { sprite: string; focusY: number }> = {
   ines: { sprite: 'snowcat', focusY: 0.4 },
   flight: { sprite: 'heli', focusY: 0.5 },
   patient: { sprite: 'guest-1-sit', focusY: 0.1 },
+  drone: { sprite: 'drone', focusY: 0.5 },
+  people: { sprite: 'sheltered', focusY: 0.5 },
 };
 
 export class Hud {
@@ -674,6 +677,38 @@ export class Hud {
       ctx.lineWidth = 16;
       ctx.strokeStyle = PAL.ink;
       ctx.stroke();
+    }
+    // The drone's flight, the same one the scene draws: ground covered so far, the footprint, and the drone.
+    const flight = s.drone.flight;
+    if (flight && droneAirborne(s.drone)) {
+      if (flight.swept > 0) {
+        ctx.strokeStyle = 'rgba(73,214,196,0.38)';
+        ctx.lineWidth = flight.footprint * 1.6;
+        ctx.lineCap = 'butt';
+        ctx.beginPath();
+        let left = flight.swept;
+        flight.sweep.forEach((p, i) => {
+          if (i === 0) {
+            ctx.moveTo(p.x, p.y);
+            return;
+          }
+          if (left <= 0) return;
+          const a = flight.sweep[i - 1];
+          const len = Math.hypot(p.x - a.x, p.y - a.y);
+          const t = len > 0 ? Math.min(1, left / len) : 1;
+          ctx.lineTo(a.x + (p.x - a.x) * t, a.y + (p.y - a.y) * t);
+          left -= len;
+        });
+        ctx.stroke();
+      }
+      if (flight.stage === 'scanning') {
+        ctx.beginPath();
+        ctx.arc(s.drone.pos.x, s.drone.pos.y, flight.footprint, 0, Math.PI * 2);
+        ctx.strokeStyle = PAL.teal;
+        ctx.lineWidth = 20;
+        ctx.stroke();
+      }
+      dot(s.drone.pos, 40, PAL.teal, '#ffffff');
     }
     if (s.cat.state !== 'driven') dot(s.cat.pos, 52, PAL.catOrange);
     dot(s.tomas.pos, 44, PAL.heliBlue);
