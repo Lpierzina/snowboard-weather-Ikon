@@ -16,6 +16,8 @@ import { DEFAULT_SEED } from '../sim/scenario';
 import type { AbilityId, Result, SimEvent } from '../sim/types';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
+import type { CameraSubject } from './camera';
+import { ABILITY_SUBJECT } from './camera';
 import type { Layout } from './touch';
 
 export type View = 'field' | 'ops';
@@ -138,6 +140,12 @@ export class App {
   markers = { l: 0, t: 0, r: 0, b: 0 };
   /** True from Follow Route until the trip ends or the player takes over. */
   riding = false;
+  /**
+   * The crew member or tool the player last acted on, and the last place they tapped on the mountain. The Patrol
+   * Camera shows a photo as a consequence of the action; nothing here delays or changes the action itself.
+   */
+  camCue: { subject: CameraSubject; ability: AbilityId | null; serial: number } | null = null;
+  lastTap: { pos: Vec; serial: number } | null = null;
 
   private keys = new Set<string>();
   private nextToast = 1;
@@ -179,6 +187,8 @@ export class App {
     this.banner = null;
     this.route = [];
     this.riding = false;
+    this.camCue = null;
+    this.lastTap = null;
     this.keys.clear();
     this.releaseHeld();
     this.generation++;
@@ -349,6 +359,10 @@ export class App {
     if (this.toasts.length > 4) this.toasts.shift();
   }
 
+  private cue(subject: CameraSubject, ability: AbilityId | null = null): void {
+    this.camCue = { subject, ability, serial: (this.camCue?.serial ?? 0) + 1 };
+  }
+
   private deny(reason: string): false {
     this.toast(reason, 'warn');
     this.sound.play('deny');
@@ -413,6 +427,7 @@ export class App {
 
   worldClick(pos: Vec, secondary: boolean, hit: MapHit): void {
     if (this.modal) return;
+    this.lastTap = { pos: { x: pos.x, y: pos.y }, serial: (this.lastTap?.serial ?? 0) + 1 };
     if (secondary) {
       this.setWaypointAt(pos, hit);
       return;
@@ -569,6 +584,9 @@ export class App {
 
   useAbility(id: AbilityId): void {
     if (this.modal) return;
+    // A tool that is about to be refused brings its reason to the camera with it; one that works needs none.
+    const refused = this.sim.abilities().some((a) => a.id === id && !a.ok);
+    this.cue(ABILITY_SUBJECT[id], refused ? id : null);
     const s = this.sim.state;
     switch (id) {
       case 'moxie-search': {
@@ -655,6 +673,7 @@ export class App {
         this.attempt(sim.recon('field', zone));
         break;
       case 'drone':
+        this.cue('drone');
         this.attempt(sim.launchDrone(zone));
         break;
       case 'close':
@@ -664,9 +683,11 @@ export class App {
         this.attempt(sim.reopenZone(zone));
         break;
       case 'cannon':
+        this.cue('cannon');
         this.cannon(zone);
         break;
       case 'tomas':
+        this.cue('tomas');
         this.attempt(sim.sendTomas(zone as ManagedZoneId));
         break;
       default:
@@ -683,6 +704,7 @@ export class App {
   }
 
   decideSnowcat(staged: boolean): void {
+    this.cue('ines');
     this.attempt(this.sim.decideSnowcat(staged));
   }
 

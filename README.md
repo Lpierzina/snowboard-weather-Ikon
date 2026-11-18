@@ -85,6 +85,7 @@ The built game is committed in `powderhounds/`, so the static site serves it wit
 | `Space` | Pause |
 | `H` | Controls |
 | `Esc` | Cancel targeting or close a panel |
+| Hover or focus a crew card, a tool, or a crew marker on the map | Patrol Camera: preview that subject. Click a crew card to pin it |
 
 Every action also has an on-screen button, and a locked button says why it is locked.
 
@@ -100,6 +101,7 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 | Tap | Field view: move there. Operations map: select a zone or landmark |
 | One-finger drag, two-finger pinch | Operations map: pan and zoom. Neither ends as a selection |
 | Set Waypoint, Follow Route | On the selected zone or landmark's sheet. Follow Route is also beside the objective |
+| Camera card, at the end of the crew strip | Patrol Camera: tap to open the photo, tap the photo for the next subject, tap the caption to pin, tap the cross to close. Info in the Tools tray shows a tool's photo without using it |
 | Map / Field, Pause, Radio | Top right. The stick is in the field view, since one finger drags the map. Dismounting on the map goes to the field view, and with nothing in reach the map's action button is Field View |
 
 The controls follow whichever input was used last, so a touchscreen laptop can switch between the two at any time. A phone held upright gets a bottom sheet for the briefing and zone details that folds to one row; on its side the sheet takes the right-hand side. Setting a waypoint on open snow, away from any zone or landmark, is still a right-click or Shift-click.
@@ -115,6 +117,8 @@ For testing, `?fixture=one`, `?fixture=two` and `?fixture=three` open a seed kno
 
 Skiers and snowboarders ride the lift and carve the open runs: skiers on two skis in tighter turns, snowboarders side-on on one board in wider heel-to-toe arcs. They are the same guests the terrain rules count, so they stay on open runs and out of closed zones. The Drone action flies a real sortie from the pad beside the Patrol Hut: it climbs, flies to the zone, sweeps it, and comes back to land. What it sees is filed as the sweep passes over it, and the same flight shows in the field view, on the operations map, on the minimap and in the crew column. It never marks where anyone is buried.
 
+The Patrol Camera sits under the crew column (a compact card on a phone or a short window). It shows illustrative stills, not a live feed: a standby photo and an in-action photo for the lead, Moxie, Tomas, Ines and the snowcat, the helicopter, the Ridge Cannon, the drone and the Echo Probe, with a caption read from the current shift. Which photo is up is decided from the mission state alone, so the helicopter is only shown in the air, the cannon firing, or the drone flying while the game says so. An action in progress takes the camera from a pinned photo, a hover or keyboard focus previews something else for as long as it lasts, and when actions overlap the current one stays until it ends or a higher-priority rescue event starts. The camera never moves the map, reads nothing hidden, and changes no ability. The mapping of subject and state to photo and caption is `powderhounds-src/src/app/camera.ts`; the photos are 640 x 360 WebP files in `powderhounds-src/src/assets/camera/`, loaded the first time each is wanted, and a photo that fails to load is replaced by the subject's game icon and the same status text. The photos are original to this project: they were generated for it with an image model as one consistent set, and none is a photograph of a real person, patrol or resort.
+
 Working on the game:
 
 ```sh
@@ -125,6 +129,7 @@ npm run powderhounds:build     # type-check and rebuild powderhounds/
 npm run powderhounds:e2e       # plays eight full shifts in Chrome against the build, the 1-, 2- and 3-person fixtures included (CHROME=/path/to/chrome)
 npm run powderhounds:map-check # operations map framing, labels, clicks and field alignment, with screenshots
 npm run powderhounds:touch-check # plays both seeds on phone-sized screens with touch events only, with screenshots
+npm run powderhounds:camera-check # the Patrol Camera on both seeds: mouse, keyboard and touch, map and field view, missing photos
 ```
 
 `touch-check` drives Chrome's touch emulation: real touch and pointer events, multi-touch included, but not a phone. It cannot show how the controls feel under a thumb, or what Safari on iOS does with its toolbars and edge swipes.

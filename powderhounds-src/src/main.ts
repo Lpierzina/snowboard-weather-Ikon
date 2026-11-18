@@ -84,6 +84,10 @@ try {
     get renderer() {
       return game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas';
     },
+    /** The Patrol Camera: subject, shot and caption on screen. */
+    get patrolCamera() {
+      return hud.cameraInfo();
+    },
     project: (world: { x: number; y: number }) => app.project(world),
     /** Names of the labels on screen. */
     labels: () => scene.visibleLabels(),

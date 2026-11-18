@@ -2,6 +2,8 @@
 // markup every frame and patches it in, and turns clicks into App calls.
 
 import type { App } from '../app/app';
+import type { CameraFrame, CameraPreview, CameraSubject } from '../app/camera';
+import { ABILITY_SUBJECT, CAMERA_TIMING, CameraDirector, SUBJECT_ORDER, shotFor } from '../app/camera';
 import type { Layout } from '../app/touch';
 import { layoutOf, stickVector } from '../app/touch';
 import { spriteCanvas } from '../game/art/atlas';
@@ -10,12 +12,23 @@ import { droneAirborne } from '../sim/drone';
 import type { LandmarkId, ZoneId } from '../sim/resort';
 import { EDGES, LANDMARKS, MANAGED_ZONE_IDS, WORLD, ZONES } from '../sim/resort';
 import type { AbilityId } from '../sim/types';
+import type { CameraForm, CameraPlacement } from './camera-view';
+import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { morph } from './morph';
 import * as panels from './panels';
 
 const MINIMAP = { w: 150, h: 225 };
 /** A finger may slide this far on a button and still press it. */
 const PRESS_SLOP = 14;
+
+/** The camera's timers run on the wall clock: a hover should take as long on a slow frame as on a fast one. */
+const camNow = (): number => performance.now() / 1000;
+
+interface CameraTarget {
+  el: HTMLElement;
+  subject: CameraSubject;
+  ability: AbilityId | null;
+}
 
 const PORTRAITS: Record<string, { sprite: string; focusY: number }> = {
   lead: { sprite: 'lead-f-0', focusY: 0.02 },
@@ -57,6 +70,23 @@ export class Hud {
   private radioSeen = 0;
   private radioHeard = 0;
   private radioFreshUntil = 0;
+  /** The Patrol Camera: what it shows, its panel, and what the pointer and the keyboard focus are resting on. */
+  private readonly director = new CameraDirector();
+  private readonly camera: CameraView;
+  private camHover: CameraTarget | null = null;
+  private camFocus: CameraTarget | null = null;
+  private camFrame: CameraFrame | null = null;
+  private camForm: CameraForm = 'none';
+  private camHeight = 0;
+  /** Compact card only: the photo is open. */
+  private camOpen = false;
+  /** Compact card only: no room beside the crew strip, so the card sits beside the objective. */
+  private camDock = false;
+  private camScene = '';
+  private camCueSeen = 0;
+  private camTapSeen = 0;
+  /** Touch: the next tool pressed in the tray shows its photo and is not used. */
+  private trayInfo = false;
 
   constructor(
     private readonly app: App,
@@ -64,12 +94,13 @@ export class Hud {
   ) {
     this.root = root;
     this.trackerOpen = layoutOf(window.innerWidth, window.innerHeight, app.touch) === 'wide';
-    for (const name of ['top', 'left', 'right', 'bottom', 'radio', 'toasts', 'edges', 'maptools', 'deck', 'tray', 'overlay']) {
+    for (const name of ['top', 'left', 'camera', 'right', 'bottom', 'radio', 'toasts', 'edges', 'maptools', 'deck', 'tray', 'overlay']) {
       const el = document.createElement('div');
       el.className = `hud-${name}`;
       root.appendChild(el);
       this.slots[name] = el;
     }
+    this.camera = new CameraView(this.slots.camera);
     this.minimap = document.createElement('canvas');
     this.minimap.width = MINIMAP.w;
     this.minimap.height = MINIMAP.h;
@@ -162,6 +193,25 @@ export class Hud {
     // The browser took the touch for a scroll or a system gesture: nothing was pressed.
     window.addEventListener('pointercancel', (e) => lift(e, false));
     root.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // The Patrol Camera previews whatever a mouse rests on or the keyboard focuses. Neither presses anything.
+    const camOf = (node: EventTarget | null): CameraTarget | null => {
+      const el = node instanceof Element ? node.closest<HTMLElement>('[data-cam]') : null;
+      return el ? { el, subject: el.dataset.cam as CameraSubject, ability: (el.dataset.camAbility as AbilityId | undefined) ?? null } : null;
+    };
+    root.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'mouse') this.camHover = camOf(e.target);
+    });
+    root.addEventListener('pointerout', (e) => {
+      if (e.pointerType === 'mouse') this.camHover = camOf(e.relatedTarget);
+    });
+    root.addEventListener('focusin', (e) => {
+      const hit = camOf(e.target);
+      this.camFocus = hit && hit.el.matches(':focus-visible') ? hit : null;
+    });
+    root.addEventListener('focusout', () => {
+      this.camFocus = null;
+    });
   }
 
   /** The thumbstick feeds the same movement input as the keys. It lets go the moment its finger does. */
@@ -239,6 +289,13 @@ export class Hud {
         break;
       case 'ability': {
         const id = d.id as AbilityId;
+        if (this.trayInfo && el.closest('.tray')) {
+          this.trayInfo = false;
+          this.trayOpen = false;
+          this.director.note(ABILITY_SUBJECT[id], camNow(), id, CAMERA_TIMING.info);
+          this.camOpen = true;
+          break;
+        }
         // The tray gets out of the way once a tool is used. A locked tool leaves it open, with its reason on it.
         const ready = app.sim.abilities(app.selection.zone ?? app.sim.state.mark).find((a) => a.id === id)?.ok;
         app.useAbility(id);
@@ -248,6 +305,34 @@ export class Hud {
       case 'tray-toggle':
         this.trayOpen = !this.trayOpen;
         if (this.trayOpen) this.radioOpen = false;
+        break;
+      case 'tray-info':
+        this.trayInfo = !this.trayInfo;
+        break;
+      case 'cam-pin': {
+        const subject = d.cam as CameraSubject;
+        this.director.togglePin(subject, camNow());
+        // A compact card has no room for the photo, so pinning from the crew strip opens it and unpinning puts it away.
+        if (this.camForm === 'compact') this.camOpen = this.director.pin === subject;
+        break;
+      }
+      case 'cam-pin-shown':
+        if (this.camFrame) this.director.togglePin(this.camFrame.subject, camNow());
+        break;
+      case 'cam-next': {
+        const at = this.camFrame ? SUBJECT_ORDER.indexOf(this.camFrame.subject) : -1;
+        this.director.note(SUBJECT_ORDER[(at + 1) % SUBJECT_ORDER.length], camNow(), null, CAMERA_TIMING.info);
+        break;
+      }
+      case 'cam-toggle':
+        this.camOpen = !this.camOpen;
+        if (this.camOpen) {
+          this.trayOpen = false;
+          this.radioOpen = false;
+        }
+        break;
+      case 'cam-close':
+        this.camOpen = false;
         break;
       case 'cancel-target':
         app.cancelTargeting();
@@ -347,6 +432,12 @@ export class Hud {
       this.radioOpen = false;
       this.radioSeen = this.radioHeard = s.radio[s.radio.length - 1]?.id ?? 0;
       this.radioFreshUntil = 0;
+      // A new shift starts with a clean camera: nothing pinned, nothing in progress, nothing open.
+      this.director.reset();
+      this.camOpen = false;
+      this.trayInfo = false;
+      this.camCueSeen = app.camCue?.serial ?? 0;
+      this.camTapSeen = app.lastTap?.serial ?? 0;
     }
     const infoKey = app.selection.zone ?? app.selection.landmark ?? '';
     if (infoKey !== this.infoKey) {
@@ -379,6 +470,7 @@ export class Hud {
     const targeting = touch && app.targeting !== null;
     const deckOn = touch && playing;
     if (!deckOn || targeting) this.trayOpen = false;
+    if (!this.trayOpen) this.trayInfo = false;
     const stickOn = deckOn && !ops;
     if (this.stick.hidden === stickOn) {
       this.stick.hidden = !stickOn;
@@ -392,6 +484,10 @@ export class Hud {
       this.radioFreshUntil = app.now + 9;
     }
     const logOpen = compactTouch && this.radioOpen && !app.modal;
+    // An open photo is put away by anything that changes what the screen is for.
+    const camScene = `${layout}|${app.view}|${app.targeting ?? ''}|${infoKey}|${s.phase}`;
+    if (camScene !== this.camScene || app.modal || this.trayOpen || logOpen || this.camForm !== 'compact') this.camOpen = false;
+    this.camScene = camScene;
     if (logOpen) this.radioSeen = lastRadio;
     const fresh = compactTouch && !logOpen && !hasPanel && !targeting && !this.trayOpen && lastRadio > this.radioSeen && app.now < this.radioFreshUntil;
 
@@ -406,6 +502,7 @@ export class Hud {
       folded ? 'hud--panel-min' : '',
       targeting ? 'hud--targeting' : '',
       this.trayOpen ? 'hud--tray' : '',
+      this.camDock ? 'hud--cam-dock' : '',
       app.settings.reducedMotion ? 'hud--still' : '',
       s.paused ? 'hud--paused' : '',
     ]
@@ -413,7 +510,8 @@ export class Hud {
       .join(' ');
 
     morph(this.slots.top, panels.statusBar(app) + panels.topButtons(app, { open: logOpen, unread: lastRadio > this.radioSeen }));
-    morph(this.slots.left, panels.party(app));
+    // On a phone the portraits are too small to press; everywhere else a crew card pins its photo.
+    morph(this.slots.left, panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
 
     const showTracker = !briefing && s.phase !== 'debrief';
     const showMinimap = !ops && !narrow && !briefing;
@@ -441,7 +539,7 @@ export class Hud {
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
     morph(this.slots.maptools, narrow ? mapTools : '');
     morph(this.slots.deck, deckOn ? panels.deck(app, this.trayOpen) : '');
-    morph(this.slots.tray, deckOn && this.trayOpen ? panels.toolsTray(app) : '');
+    morph(this.slots.tray, deckOn && this.trayOpen ? panels.toolsTray(app, this.trayInfo) : '');
 
     let overlay = '';
     let key = '';
@@ -477,7 +575,207 @@ export class Hud {
       }
     }
 
+    this.renderCamera();
     this.measure(layout, width, height, briefing);
+    this.placeCamera(layout);
+  }
+
+  // --- patrol camera ---------------------------------------------------------
+
+  /** The crew member or tool drawn at a point on the mountain, within a few screen pixels. */
+  private subjectAt(world: { x: number; y: number }, reach: number): CameraSubject | null {
+    const app = this.app;
+    const s = app.sim.state;
+    const at = app.project(world);
+    const spots: [CameraSubject, { x: number; y: number }][] = [
+      ['tomas', s.tomas.pos],
+      ['drone', s.drone.pos],
+      ['cannon', LANDMARKS['ridge-cannon'].pos],
+      ['helicopter', LANDMARKS['bench-lz'].pos],
+    ];
+    // In the field view the pointer lives beside the patroller, steering. Resting there is not asking for a photo.
+    if (app.view === 'ops') spots.push(['lead', s.player.pos]);
+    if (!s.moxie.aboard) spots.push(['moxie', s.moxie.pos]);
+    if (s.cat.state !== 'driven') spots.push(['ines', s.cat.pos]);
+    if (s.heli.state === 'inbound' || s.heli.state === 'landed' || s.heli.state === 'departing') spots.push(['helicopter', s.heli.pos]);
+    let best: CameraSubject | null = null;
+    let bestD = reach;
+    for (const [subject, pos] of spots) {
+      const p = app.project(pos);
+      const d = Math.hypot(p.x - at.x, p.y - at.y);
+      if (d <= bestD) {
+        bestD = d;
+        best = subject;
+      }
+    }
+    return best;
+  }
+
+  private renderCamera(): void {
+    const app = this.app;
+    const s = app.sim.state;
+    const now = camNow();
+    const director = this.director;
+
+    // A tool that was just used, or a marker that was just tapped, brings its photo up afterwards. The press
+    // itself has already been handled by the game.
+    const cue = app.camCue;
+    if (cue && cue.serial !== this.camCueSeen) {
+      this.camCueSeen = cue.serial;
+      director.note(cue.subject, now, cue.ability);
+    }
+    const tap = app.lastTap;
+    if (tap && tap.serial !== this.camTapSeen) {
+      this.camTapSeen = tap.serial;
+      const hit = app.targeting === null ? this.subjectAt(tap.pos, app.touch ? 34 : 26) : null;
+      if (hit) director.note(hit, now);
+    }
+
+    if (this.camHover && !this.camHover.el.isConnected) this.camHover = null;
+    if (this.camFocus && document.activeElement !== this.camFocus.el) this.camFocus = null;
+    let preview: CameraPreview | null = null;
+    if (!app.modal) {
+      const marker = !app.touch && !this.camHover && app.pointerWorld ? this.subjectAt(app.pointerWorld, 24) : null;
+      if (this.camHover) preview = { subject: this.camHover.subject, ability: this.camHover.ability };
+      else if (marker) preview = { subject: marker };
+      else if (this.camFocus) preview = { subject: this.camFocus.subject, ability: this.camFocus.ability, immediate: true };
+    }
+    const landmark = app.selection.landmark;
+    const context: CameraSubject | null = app.targeting === 'moxie' ? 'moxie' : app.targeting === 'cannon' ? 'cannon' : landmark === 'ridge-cannon' ? 'cannon' : landmark === 'bench-lz' ? 'helicopter' : null;
+
+    const frame = director.update(s, { now, preview, context, abilities: () => app.sim.abilities(app.selection.zone ?? s.mark) });
+    this.camFrame = frame;
+    // The photo the pointer is settling on is fetched while it settles; no other photo loads before it is shown.
+    const pending = director.pending(preview);
+    if (pending) this.camera.prefetch(shotFor(s, pending).shot.file);
+    this.camera.update(frame, this.camOpen);
+  }
+
+  /**
+   * Find the camera its place. It takes the gap under the crew column on a wide screen and the end of the crew strip
+   * on a narrow one, and never changes `insets`, so the map stays exactly where it was.
+   */
+  private placeCamera(layout: Layout): void {
+    const frame = this.root.getBoundingClientRect();
+    const rect = (el: Element | null | undefined): DOMRect | null => {
+      const r = el?.getBoundingClientRect();
+      return r && r.width > 0 && r.height > 0 ? r : null;
+    };
+    const all = (slot: HTMLElement, selector?: string): DOMRect[] => {
+      const out: DOMRect[] = [];
+      for (const el of Array.from(selector ? slot.querySelectorAll(selector) : slot.children)) {
+        const r = rect(el);
+        if (r) out.push(r);
+      }
+      return out;
+    };
+    const slots = this.slots;
+    const stick = this.stick.hidden ? null : rect(this.stick);
+    // What heads the screen, and what the panel has to stay above.
+    const heads = [...all(slots.top, '.status, .topbtns'), ...all(slots.left, '.party'), ...all(slots.right, '.tracker, .targetbar, .radio-fresh, .radio')];
+    const lowers = [...all(slots.right, '.panel, .minimap'), ...all(slots.bottom), ...all(slots.radio), ...all(slots.maptools), ...all(slots.deck, '.deck__quick, .deck__main'), ...all(slots.tray), ...(stick ? [stick] : [])];
+    const gap = 6;
+    const none: CameraPlacement = { form: 'none', x: 0, y: 0, w: 0, h: 0, thumbOnly: false, sheet: null };
+    const party = rect(slots.left.querySelector('.party'));
+    const statusBottom = rect(slots.top.querySelector('.status'))?.bottom ?? frame.top;
+    let placement = none;
+    let dock = false;
+
+    if (layout === 'wide') {
+      const column = slots.left.getBoundingClientRect();
+      if (party && column.width > 0) {
+        const y0 = party.bottom + gap;
+        let floor = frame.bottom - gap;
+        for (const r of lowers) if (r.right > column.left && r.left < column.right && r.bottom > y0) floor = Math.min(floor, r.top - gap);
+        const room = floor - y0;
+        const need = cameraPanelHeight(column.width);
+        // Two sizes of panel and no more: the whole 16:9 photo, or a shorter crop of it when the crew column has grown.
+        // A few pixels of slack before changing size, so a radio line that wraps does not flip the panel back and forth.
+        const slack = (h: number): number => (this.camHeight >= h ? 0 : 10);
+        const full = room >= need + slack(need) ? need : room >= CAMERA_SHORT_H + slack(CAMERA_SHORT_H) ? CAMERA_SHORT_H : 0;
+        const form: CameraForm = full ? 'full' : room >= CAMERA_CARD_H + (this.camForm === 'none' ? 6 : 0) ? 'compact' : 'none';
+        if (form !== 'none') {
+          const h = full || CAMERA_CARD_H;
+          const sheetH = cameraPanelHeight(column.width);
+          const sheetY = Math.max(statusBottom + gap, Math.min(y0 + h - sheetH, frame.bottom - sheetH - gap));
+          placement = {
+            form,
+            x: Math.round(column.left - frame.left),
+            y: Math.round(y0 - frame.top),
+            w: Math.round(column.width),
+            h,
+            thumbOnly: false,
+            sheet: form === 'compact' ? { x: Math.round(column.right + 8 - frame.left), y: Math.round(sheetY - frame.top), w: Math.round(column.width) } : null,
+          };
+        }
+      }
+    } else {
+      // The compact card: at the end of the crew strip when there is room, beside the objective when there is not.
+      const strip = rect(slots.left);
+      const last = rect(slots.left.querySelector('.party')?.lastElementChild);
+      let card: { x: number; y: number; w: number; h: number } | null = null;
+      if (strip && last) {
+        const free = strip.right - last.right - 4;
+        if (free >= 48) {
+          const w = Math.floor(free >= 150 ? Math.min(free, 210) : Math.min(free, 72));
+          card = { x: strip.right - w, y: strip.top, w, h: Math.max(48, Math.min(Math.round(strip.height), 54)) };
+        }
+      }
+      if (!card) {
+        const y = slots.right.getBoundingClientRect().top;
+        const panel = rect(slots.right.querySelector('.panel'));
+        // A phone on its side gives that corner to the info sheet while one is open.
+        if (!(layout === 'landscape' && panel && panel.top < y + 60 && panel.right > frame.right - 70)) {
+          card = { x: frame.right - gap - 56, y, w: 56, h: 48 };
+          dock = true;
+        }
+      }
+      if (card) {
+        const cardRight = card.x + card.w;
+        const widest = Math.min(260, frame.width - 2 * gap);
+        const side = (right: boolean): { x: number; y: number; w: number; room: number } => {
+          const x0 = right ? frame.right - gap - widest : frame.left + gap;
+          const x1 = x0 + widest;
+          const over = (l: number, r: number): boolean => r > x0 && l < x1;
+          let y0 = frame.top;
+          for (const r of heads) if (over(r.left, r.right)) y0 = Math.max(y0, r.bottom);
+          if (over(card.x, cardRight)) y0 = Math.max(y0, card.y + card.h);
+          y0 += gap;
+          let floor = frame.bottom - gap;
+          for (const r of lowers) if (over(r.left, r.right) && r.bottom > y0) floor = Math.min(floor, r.top - gap);
+          const room = floor - y0;
+          // The widest photo whose panel fits the room, and never a thumbnail pretending to be a photo.
+          let w = widest;
+          while (w > 150 && cameraPanelHeight(w) > room) w -= 2;
+          return { x: right ? frame.right - gap - w : frame.left + gap, y: y0, w, room };
+        };
+        const right = side(true);
+        const pick = right.w >= 190 ? right : ((): typeof right => {
+          const left = side(false);
+          return left.w > right.w ? left : right;
+        })();
+        placement = {
+          form: 'compact',
+          x: Math.round(card.x - frame.left),
+          y: Math.round(card.y - frame.top),
+          w: Math.round(card.w),
+          h: Math.round(card.h),
+          thumbOnly: card.w < 150,
+          sheet: { x: Math.round(pick.x - frame.left), y: Math.round(pick.y - frame.top), w: Math.round(pick.w) },
+        };
+      }
+    }
+    this.camForm = placement.form;
+    this.camHeight = placement.form === 'full' ? placement.h : 0;
+    this.camDock = dock;
+    this.camera.place(placement);
+  }
+
+  /** For the browser checks: what the Patrol Camera is showing, in the words on screen. */
+  cameraInfo(): Record<string, unknown> | null {
+    const f = this.camFrame;
+    if (!f) return null;
+    return { subject: f.subject, state: f.state, mode: f.mode, caption: `${f.name} · ${f.status}`, why: f.why, file: f.shot.file, pin: this.director.pin, event: this.director.event?.key ?? null, form: this.camForm, open: this.camOpen, dock: this.camDock, ...this.camera.info };
   }
 
   /**
