@@ -448,8 +448,8 @@ export class WorldScene extends Phaser.Scene {
     for (let i = 0; i < GUEST_COUNT; i++) {
       this.guests.push({ chair: this.sprite('chair', 0, 0), gear: this.sprite('skis', 0, 0), body: this.sprite('skier-0-f', 0, 0), side: true, toe: true, edge: -1, track: [], broken: true });
     }
-    const budget = this.app.touch ? TRACKS.touch : TRACKS.desktop;
-    for (let i = 0; i < budget.spray; i++) this.spray.push({ img: this.sprite('puff', 0, 0).setVisible(false), vx: 0, vy: 0, age: 0, life: 0, size: 1 });
+    // The pool is the desktop size; a touchscreen uses only the first part of it.
+    for (let i = 0; i < TRACKS.desktop.spray; i++) this.spray.push({ img: this.sprite('puff', 0, 0).setVisible(false), vx: 0, vy: 0, age: 0, life: 0, size: 1 });
     for (let i = 0; i < 4; i++) this.clueSprites.push(this.sprite(i % 2 ? 'clue-pole' : 'clue-glove', 0, 0).setVisible(false));
     for (let i = 0; i < 40; i++) this.puffs.push(this.sprite('puff', 0, 0).setVisible(false));
     for (let i = 0; i < 46; i++) this.paws.push(this.sprite('paw', 0, 0, DEPTH.rope + 3).setVisible(false));
@@ -1208,7 +1208,7 @@ export class WorldScene extends Phaser.Scene {
       if (g.edge !== rider.edge) {
         rider.edge = g.edge;
         const onScreen = g.pos.x > view.x - 40 && g.pos.x < view.right + 40 && g.pos.y > view.y - 40 && g.pos.y < view.bottom + 40;
-        if (close && onScreen && !still && dt > 0) this.throwSnow(g, budget.perBite + (board ? 1 : 0));
+        if (close && onScreen && !still && dt > 0) this.throwSnow(g, budget.perBite + (board ? 1 : 0), budget.spray);
       }
     });
 
@@ -1225,19 +1225,38 @@ export class WorldScene extends Phaser.Scene {
     const track = rider.track;
     const last = track[track.length - 1];
     const gap = rider.broken || !last;
-    if (!gap && Math.hypot(g.pos.x - last.x, g.pos.y - last.y) < spacing) return;
+    const step = gap ? 0 : Math.hypot(g.pos.x - last.x, g.pos.y - last.y);
+    if (!gap && step < spacing) return;
     rider.broken = false;
+    // On a slow frame, or with the clock sped up, a rider covers several track points at once. The
+    // stretch in between is filled in along the arc their heading describes, so a carve stays a
+    // curve in the snow and never turns into a zigzag of straight chords.
+    const extra = gap ? 0 : Math.min(8, Math.ceil(step / spacing) - 1);
+    for (let i = 1; i <= extra; i++) {
+      const t = i / (extra + 1);
+      const h00 = 2 * t * t * t - 3 * t * t + 1;
+      const h10 = t * t * t - 2 * t * t + t;
+      const h01 = -2 * t * t * t + 3 * t * t;
+      const h11 = t * t * t - t * t;
+      // The heading at each end, as stored: the rider's right is (rx, ry), so forward is (ry, -rx).
+      const x = h00 * last.x + h10 * step * last.ry + h01 * g.pos.x + h11 * step * g.facing.x;
+      const y = h00 * last.y - h10 * step * last.rx + h01 * g.pos.y + h11 * step * g.facing.y;
+      const rx = last.rx + (-g.facing.y - last.rx) * t;
+      const ry = last.ry + (g.facing.x - last.ry) * t;
+      const len = Math.hypot(rx, ry) || 1;
+      track.push({ x, y, rx: rx / len, ry: ry / len, lean: last.lean + (g.lean - last.lean) * t, born: this.animT, gap: false });
+    }
     track.push({ x: g.pos.x, y: g.pos.y, rx: -g.facing.y, ry: g.facing.x, lean: g.lean, born: this.animT, gap });
     while (track.length > cap) track.shift();
   }
 
   /** A short puff off the outside of the turn as the new edge bites. */
-  private throwSnow(g: GuestState, count: number): void {
+  private throwSnow(g: GuestState, count: number, cap: number): void {
     const side = Math.sign(g.lean) || 1;
     const rx = -g.facing.y;
     const ry = g.facing.x;
     let made = 0;
-    for (const drop of this.spray) {
+    for (const drop of this.spray.slice(0, cap)) {
       if (made >= count) break;
       if (drop.life > 0) continue;
       const jitter = ((g.id * 7 + g.edge * 3 + made * 5) % 9) / 9 - 0.5;
