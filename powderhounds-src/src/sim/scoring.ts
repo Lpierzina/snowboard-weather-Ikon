@@ -135,14 +135,25 @@ function crewSafety(state: MissionState): ScoreCard {
 function rescue(state: MissionState): ScoreCard {
   const f = state.facts;
   const lines: ScoreLine[] = [];
+  const people = Math.max(1, f.peopleCount);
+  const extra = people - 1;
+  // With more than one person the clock runs to the last of them, and each extra search line earns its own allowance.
   const burial = (f.excavatedAt ?? 0) - (f.dispatchAt ?? 0);
   lines.push({
-    text: `Guest out of the snow ${clockText(burial)} after dispatch.`,
-    points: Math.round(15 + 45 * ramp(burial, 100, 300)),
+    text: people === 1 ? `Guest out of the snow ${clockText(burial)} after dispatch.` : `All ${people} out of the snow ${clockText(burial)} after dispatch.`,
+    points: Math.round(15 + 45 * ramp(burial, 100 + 70 * extra, 300 + 110 * extra)),
     max: 60,
   });
   let teamwork: ScoreLine;
-  if (f.moxieAlertAt !== null && f.strikeInsideAlert) {
+  if (people > 1) {
+    const byMoxie = f.rescues.filter((r) => r.locatedBy === 'moxie').length;
+    const resumed = f.moxieResumes > 0 ? ` She ranged out again on her own ${f.moxieResumes} time${f.moxieResumes === 1 ? '' : 's'}.` : '';
+    teamwork = {
+      text: `Moxie located ${byMoxie} of ${people}; the Echo Probe confirmed every one, ${f.pings} pings in all.${resumed}`,
+      points: Math.round(8 + (12 * byMoxie) / people),
+      max: 20,
+    };
+  } else if (f.moxieAlertAt !== null && f.strikeInsideAlert) {
     teamwork = { text: `Moxie alerted after ${f.moxieSends} send${f.moxieSends === 1 ? '' : 's'}; the Echo Probe confirmed inside her area in ${f.pings} ping${f.pings === 1 ? '' : 's'}.`, points: 20, max: 20 };
   } else if (f.moxieAlertAt !== null) {
     teamwork = { text: `Moxie alerted, but the strike came outside her area after ${f.pings} pings.`, points: 12, max: 20 };
@@ -150,9 +161,10 @@ function rescue(state: MissionState): ScoreCard {
     teamwork = { text: `Found by manual Echo Probe search alone: ${f.pings} pings. Slower, and it worked.`, points: 8, max: 20 };
   }
   lines.push(teamwork);
-  const settle = (f.stabilizedAt ?? 0) - (f.excavatedAt ?? 0);
+  const settled = f.rescues.filter((r) => r.stabilizedAt !== null);
+  const settle = settled.length > 0 ? settled.reduce((sum, r) => sum + ((r.stabilizedAt as number) - r.excavatedAt), 0) / settled.length : (f.stabilizedAt ?? 0) - (f.excavatedAt ?? 0);
   lines.push({
-    text: `Stabilised ${clockText(settle)} after excavation.`,
+    text: people === 1 ? `Stabilised ${clockText(settle)} after excavation.` : `Each stabilised ${clockText(settle)} after excavation, on average.`,
     points: Math.round(5 + 15 * ramp(settle, 10, 40)),
     max: 20,
   });
@@ -392,16 +404,20 @@ export function buildDebrief(state: MissionState): Debrief {
 
   const patient = state.patient;
   const how = f.evacMode === 'helicopter' ? 'flown out from Bench Landing Zone' : f.evacMode === 'snowcat' ? 'driven down by snowcat' : 'towed down by hand';
-  const headline = `${patient?.name ?? 'The guest'} was ${how}, ${patient?.condition.toLowerCase() ?? 'condition unknown'}, ${clockText(state.clock.incident ?? 0)} after dispatch.`;
+  const others = state.people.length - 1;
+  const party = others > 0 ? `All ${state.people.length} accounted for. ` : '';
+  const followUp = others > 0 ? ` The follow-up team sledded the other${others === 1 ? '' : 's'} down behind you.` : '';
+  const headline = `${party}${patient?.name ?? 'The guest'} was ${how}, ${patient?.condition.toLowerCase() ?? 'condition unknown'}, ${clockText(state.clock.incident ?? 0)} after dispatch.${followUp}`;
 
   const stats = [
     { label: 'Incident clock', value: clockText(state.clock.incident ?? 0) },
-    { label: 'Buried for', value: clockText((f.excavatedAt ?? 0) - (f.dispatchAt ?? 0)) },
+    { label: others > 0 ? 'Last one out after' : 'Buried for', value: clockText((f.excavatedAt ?? 0) - (f.dispatchAt ?? 0)) },
     { label: 'Packaged to delivered', value: clockText((f.deliveredAt ?? 0) - (f.stabilizedAt ?? 0)) },
     { label: 'Delivered', value: `${patient?.condition ?? 'n/a'} · ${f.evacMode === 'helicopter' ? 'air' : f.evacMode === 'snowcat' ? 'snowcat' : 'hand tow'}` },
     { label: 'Snowcat', value: f.catStaged ? 'Staged at Timberline Cache' : 'Left at Base Lodge' },
     { label: 'Helicopter', value: f.heliFlyable ? 'Flyable' : 'Grounded' },
   ];
+  if (others > 0) stats.unshift({ label: 'Rescued', value: `${state.people.filter((p) => p.status === 'rescued').length} of ${state.people.length}` });
 
   return {
     seed: state.seed,

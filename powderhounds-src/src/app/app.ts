@@ -8,6 +8,7 @@
 import { planDrive } from '../sim/autopilot';
 import type { Vec } from '../sim/geometry';
 import { closestPointOnPolyline, dist, length } from '../sim/geometry';
+import { fixtureSeed } from '../sim/fixtures';
 import { MissionSim, edgesUnderDebris } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
@@ -146,7 +147,8 @@ export class App {
 
   constructor() {
     const params = new URLSearchParams(window.location.search);
-    this.seed = (params.get('seed') ?? '').trim() || DEFAULT_SEED;
+    // ?fixture=one|two|three is shorthand for a seed known to draw that many buried people.
+    this.seed = (params.get('seed') ?? '').trim() || fixtureSeed(params.get('fixture')) || DEFAULT_SEED;
     const speed = Number(params.get('speed'));
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
     this.settings = loadSettings();
@@ -180,6 +182,7 @@ export class App {
     const url = new URL(window.location.href);
     if (this.seed === DEFAULT_SEED) url.searchParams.delete('seed');
     else url.searchParams.set('seed', this.seed);
+    url.searchParams.delete('fixture');
     window.history.replaceState(null, '', url);
   }
 
@@ -299,7 +302,7 @@ export class App {
         this.banner = { text: event.name, until: this.now + 2.6 };
         break;
       case 'moxie':
-        this.sound.play(({ send: 'whistle', recall: 'whistle', clue: 'whine', interest: 'whine', alert: 'bark', bark: 'bark', dig: 'dig', 'no-scent': 'whine', tired: 'whine', ready: 'click' } as const)[event.cue]);
+        this.sound.play(({ send: 'whistle', resume: 'bark', recall: 'whistle', clue: 'whine', interest: 'whine', alert: 'bark', bark: 'bark', dig: 'dig', 'no-scent': 'whine', tired: 'whine', ready: 'click' } as const)[event.cue]);
         break;
       case 'probe':
         this.sound.play(event.reading.band === 'strike' ? 'strike' : (`ping-${Math.max(0, Math.min(4, event.reading.bars))}` as SoundName));
@@ -317,6 +320,7 @@ export class App {
         this.sound.play('found');
         break;
       case 'delivered':
+      case 'rescued':
       case 'stabilize-step':
         this.sound.play('good');
         break;

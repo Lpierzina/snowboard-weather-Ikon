@@ -101,6 +101,42 @@ export function distanceToPolygonEdge(p: Vec, poly: readonly Vec[]): number {
   return best;
 }
 
+/**
+ * A polyline with each inside corner replaced by a short arc, so something following it
+ * turns through the bend instead of snapping round it. The arc never strays further from
+ * the corner than `radius`, which keeps the line inside the corridor the corner sits in.
+ */
+export function roundCorners(points: readonly Vec[], radius: number, steps = 5): Vec[] {
+  if (points.length < 3) return points.map((p) => ({ ...p }));
+  const out: Vec[] = [{ ...points[0] }];
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1];
+    const corner = points[i];
+    const next = points[i + 1];
+    const before = dist(prev, corner);
+    const after = dist(corner, next);
+    const r = Math.min(radius, before * 0.45, after * 0.45);
+    if (r < 1) {
+      out.push({ ...corner });
+      continue;
+    }
+    const a = lerp(corner, prev, r / before);
+    const b = lerp(corner, next, r / after);
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const u = 1 - t;
+      out.push({ x: u * u * a.x + 2 * u * t * corner.x + t * t * b.x, y: u * u * a.y + 2 * u * t * corner.y + t * t * b.y });
+    }
+  }
+  out.push({ ...points[points.length - 1] });
+  return out;
+}
+
+export function smoothstep(a: number, b: number, v: number): number {
+  const t = clamp((v - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 export function rotate(a: Vec, radians: number): Vec {
   const c = Math.cos(radians);
   const s = Math.sin(radians);

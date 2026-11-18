@@ -1,28 +1,80 @@
-// Guests: ambient skiers who ride the chair and choose a way down. They respect
-// closures, which is what makes a closure matter: a guest in a zone blocks
-// control work there, and an open zone that slides can catch them.
+// Guests: skiers and snowboarders who ride the chair and choose a way down. They
+// respect closures, which is what makes a closure matter: a guest in a zone
+// blocks control work there, and an open zone that slides can catch them.
+//
+// Each rider follows the centre line of a run and links turns across it. The
+// room for those turns is measured from the resort itself (route corridors,
+// zone outlines, rock, buildings and the cleared lanes through the glades), so
+// a carve never leaves the run, enters terrain the centre line is not in, or
+// passes through timber.
 
 import type { Vec } from './geometry';
-import { dist, normalize, pointAlong, pointInPolygon, polylineLength, sub } from './geometry';
+import { add, clamp, dist, normalize, pointAlong, pointInPolygon, polylineLength, roundCorners, scale, smoothstep, sub } from './geometry';
 import type { Itinerary, ManagedZoneId, ZoneId } from './resort';
-import { ITINERARIES, LIFT, NODES, ZONES } from './resort';
+import { ITINERARIES, LIFT, NODES, ZONES, inBuilding, inRock, openSnow, walkable, zoneAt } from './resort';
 import type { Rng } from './rng';
-import type { GuestState, ZoneState } from './types';
+import type { GuestState, RiderKind, ZoneState } from './types';
 
 export const GUEST_COUNT = 12;
 const LIFT_SPEED = 200;
+const QUEUE_SPEED = 70;
 const FIRST_CHAIR_DELAY = 4;
 const CHAIR_SPACING = 3.5;
 const WEIGHTS: Record<Itinerary['id'], number> = { homeward: 0.25, 'north-bowl': 0.3, 'kestrel-chutes': 0.25, 'spruce-glades': 0.2 };
 
+/** Both kinds are on the hill every shift, mixed through the lift queue. */
+const KINDS: readonly RiderKind[] = ['ski', 'board', 'ski', 'board', 'board', 'ski', 'ski', 'board', 'ski', 'board', 'board', 'ski'];
+
+/**
+ * How each kind turns. Skiers make tighter, quicker turns; snowboarders link
+ * wider heel-to-toe carves. Lengths are metres along the run for one full S.
+ */
+export const CARVE = {
+  ski: { wavelength: [235, 300], amplitude: [28, 40] },
+  board: { wavelength: [370, 470], amplitude: [50, 66] },
+  /** Riders keep this far from timber, rock and the edge of the run. */
+  clearance: 30,
+  /** The widest a line may swing from the centre of a run, however open the terrain. */
+  maxHalfWidth: 84,
+  /** Turns ease in and out over this distance at each end of a line, so joins are seamless. */
+  taper: 90,
+  /** Fraction of full lean at which the new edge bites and throws snow. */
+  biteAt: 0.34,
+  /** Radians per second a rider can swing their heading. Nobody turns on the spot. */
+  turnRate: 5.5,
+  /** Share of a bend's radius a rider may swing wide of the centre line, so a turn never whips round a corner. */
+  bendShare: 0.3,
+} as const;
+
+const SAMPLE = 10;
+
+/** A run's centre line, resampled, with the room for turns on either side of it. */
+export interface RiderLine {
+  points: Vec[];
+  tangents: Vec[];
+  /** Room toward the rider's left and right, in metres, already net of clearance. */
+  left: number[];
+  right: number[];
+  length: number;
+}
+
 export interface GuestBrain {
   path: readonly Vec[];
+  line: RiderLine | null;
   travelled: number;
   speed: number;
   itinerary: Itinerary;
   stage: 'lift' | 'approach' | 'descent' | 'bypass';
   boardAt: number;
   shakenFor: number;
+  /** Where in the S the rider is. One full turn pair per 2π. */
+  phase: number;
+  wavelength: number;
+  amplitude: number;
+  /** Which side of the run this rider favours, -1..1. */
+  bias: number;
+  /** Where the rider actually was when they picked up this line, relative to its start. Eased out over the first turn. */
+  join: Vec;
 }
 
 const LIFT_PATH: readonly Vec[] = [LIFT.base, LIFT.top];
@@ -32,19 +84,140 @@ function queueSpot(id: number): Vec {
   return { x: base.x - 46 + (id % 4) * 30, y: base.y + 34 + Math.floor(id / 4) * 26 };
 }
 
-export function createGuests(rng: Rng): { guests: GuestState[]; brains: GuestBrain[] } {
+function nearRock(p: Vec, margin: number): boolean {
+  return inRock(p) || inRock({ x: p.x + margin, y: p.y }) || inRock({ x: p.x - margin, y: p.y }) || inRock({ x: p.x, y: p.y + margin }) || inRock({ x: p.x, y: p.y - margin });
+}
+
+/** Whether a rider on a line through `zoneId` (or through no zone) may put a turn here. */
+export function rideable(p: Vec, zoneId: ZoneId | null): boolean {
+  if (!walkable(p) || inBuilding(p, CARVE.clearance) || nearRock(p, CARVE.clearance)) return false;
+  if ((zoneAt(p)?.id ?? null) !== zoneId) return false;
+  return openSnow(p, CARVE.clearance);
+}
+
+/** The room for turns may only open or close this many metres per sample, so a line narrows ahead of a pinch and never jumps. */
+const ROOM_GRADE = 3;
+
+function settle(values: number[]): number[] {
+  const out = [...values];
+  for (let i = 1; i < out.length; i++) out[i] = Math.min(out[i], out[i - 1] + ROOM_GRADE);
+  for (let i = out.length - 2; i >= 0; i--) out[i] = Math.min(out[i], out[i + 1] + ROOM_GRADE);
+  return out;
+}
+
+export function buildRiderLine(path: readonly Vec[]): RiderLine {
+  const rounded = roundCorners(path, 70, 6);
+  const length = polylineLength(rounded);
+  const points: Vec[] = [];
+  for (let s = 0; s < length; s += SAMPLE) points.push(pointAlong(rounded, s));
+  points.push({ ...rounded[rounded.length - 1] });
+  const tangents = points.map((_, i) => normalize(sub(points[Math.min(points.length - 1, i + 1)], points[Math.max(0, i - 1)])));
+
+  const left: number[] = [];
+  const right: number[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const zoneId = zoneAt(p)?.id ?? null;
+    const normal = { x: -tangents[i].y, y: tangents[i].x };
+    const room = (side: number): number => {
+      if (!rideable(p, zoneId)) return 0;
+      let reach = 0;
+      for (let d = 6; d <= CARVE.maxHalfWidth; d += 6) {
+        if (!rideable(add(p, scale(normal, side * d)), zoneId)) break;
+        reach = d;
+      }
+      return reach;
+    };
+    // On a bend the outside of a swing covers more ground than the centre line, so tight corners get narrow turns.
+    const a = tangents[Math.max(0, i - 1)];
+    const b = tangents[Math.min(points.length - 1, i + 1)];
+    const bend = Math.acos(clamp(a.x * b.x + a.y * b.y, -1, 1)) / (2 * SAMPLE);
+    const widest = bend > 1e-4 ? CARVE.bendShare / bend : CARVE.maxHalfWidth;
+    right.push(Math.min(room(1), widest));
+    left.push(Math.min(room(-1), widest));
+  }
+  return { points, tangents, left: settle(left), right: settle(right), length };
+}
+
+/**
+ * A closed gate turns a rider back the way they came. Rather than spin on the
+ * spot they hook round beside the rope, on whichever side is open and outside the zone.
+ */
+function withHook(approach: readonly Vec[], onward: readonly Vec[]): readonly Vec[] {
+  if (approach.length < 2 || onward.length < 2) return onward;
+  const gate = onward[0];
+  const incoming = normalize(sub(approach[approach.length - 1], approach[approach.length - 2]));
+  const outgoing = normalize(sub(onward[1], gate));
+  if (incoming.x * outgoing.x + incoming.y * outgoing.y > -0.1) return onward;
+  const side = { x: -incoming.y, y: incoming.x };
+  // As wide a turn as the cleared snow at the gate allows; a narrow spur gets a tight one.
+  for (const reach of [40, 28, 18]) {
+    for (const sign of [1, -1]) {
+      const p = add(add(gate, scale(side, sign * reach)), scale(incoming, 6));
+      if (walkable(p) && !inBuilding(p, 20) && zoneAt(p) === null && openSnow(p, 14)) return [gate, p, ...onward.slice(1)];
+    }
+  }
+  return onward;
+}
+
+const lines = new Map<string, RiderLine>();
+
+/** The line a rider follows for one stage of a lap. Built once per run and shared by every rider and every shift. */
+export function riderLine(itinerary: Itinerary, stage: 'approach' | 'descent' | 'bypass'): RiderLine {
+  const key = `${itinerary.id}/${stage}`;
+  let line = lines.get(key);
+  if (!line) {
+    const path = stage === 'bypass' ? withHook(itinerary.approach, itinerary.bypass) : itinerary[stage];
+    line = buildRiderLine(path);
+    lines.set(key, line);
+  }
+  return line;
+}
+
+interface LineSample {
+  point: Vec;
+  tangent: Vec;
+  left: number;
+  right: number;
+}
+
+function sampleLine(line: RiderLine, travelled: number): LineSample {
+  const last = line.points.length - 1;
+  const at = clamp(travelled / SAMPLE, 0, last);
+  const i = Math.min(last - 1, Math.floor(at));
+  const t = at - i;
+  // The final sample closes the line and may sit closer than a full step.
+  const j = i + 1;
+  const mix = (a: number, b: number): number => a + (b - a) * t;
+  return {
+    point: { x: mix(line.points[i].x, line.points[j].x), y: mix(line.points[i].y, line.points[j].y) },
+    tangent: normalize({ x: mix(line.tangents[i].x, line.tangents[j].x), y: mix(line.tangents[i].y, line.tangents[j].y) }),
+    left: mix(line.left[i], line.left[j]),
+    right: mix(line.right[i], line.right[j]),
+  };
+}
+
+export function createGuests(rng: Rng, riders: Rng): { guests: GuestState[]; brains: GuestBrain[] } {
   const guests: GuestState[] = [];
   const brains: GuestBrain[] = [];
   for (let i = 0; i < GUEST_COUNT; i++) {
-    guests.push({ id: i, pos: queueSpot(i), state: 'waiting', variant: i % 5, facing: { x: 0, y: -1 } });
+    const kind = KINDS[i % KINDS.length];
+    const style = CARVE[kind];
+    guests.push({ id: i, pos: queueSpot(i), state: 'waiting', variant: i % 5, facing: { x: 0, y: -1 }, kind, lean: 0, carve: 0, edge: 0 });
     brains.push({
       path: LIFT_PATH,
+      line: null,
       travelled: 0,
       speed: rng.range(150, 190),
       itinerary: ITINERARIES[0],
       stage: 'lift',
       boardAt: FIRST_CHAIR_DELAY + i * CHAIR_SPACING,
       shakenFor: 0,
+      join: { x: 0, y: 0 },
+      phase: riders.range(0, Math.PI * 2),
+      wavelength: riders.range(style.wavelength[0], style.wavelength[1]),
+      amplitude: riders.range(style.amplitude[0], style.amplitude[1]),
+      bias: riders.range(-0.45, 0.45),
     });
   }
   return { guests, brains };
@@ -61,6 +234,42 @@ function chooseItinerary(rng: Rng, zones: Record<ZoneId, ZoneState>, liftRunning
   return options[0];
 }
 
+/** Swing a heading toward where the rider is actually going, no faster than a body can turn. */
+function turnToward(facing: Vec, wanted: Vec, maxRadians: number): Vec {
+  const from = Math.atan2(facing.y, facing.x);
+  let delta = Math.atan2(wanted.y, wanted.x) - from;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  const angle = from + clamp(delta, -maxRadians, maxRadians);
+  return { x: Math.cos(angle), y: Math.sin(angle) };
+}
+
+function ride(g: GuestState, b: GuestBrain, line: RiderLine, dt: number): void {
+  // Quickest through the edge change, when the board or skis run flat; slowest at the apex of the turn.
+  const pace = b.speed * (1 + 0.1 * Math.cos(2 * b.phase));
+  const wasEngaged = Math.abs(Math.sin(b.phase)) >= CARVE.biteAt;
+  b.travelled += pace * dt;
+  b.phase += (Math.PI * 2 * pace * dt) / b.wavelength;
+
+  const at = sampleLine(line, b.travelled);
+  const room = Math.min(at.left, at.right);
+  const ease = smoothstep(0, CARVE.taper, b.travelled) * smoothstep(0, CARVE.taper, line.length - b.travelled);
+  const centre = b.bias * Math.max(0, room - 14);
+  const swing = Math.max(0, Math.min(b.amplitude, room - Math.abs(centre)));
+  const wave = Math.sin(b.phase);
+  const offset = (centre + swing * wave) * ease;
+
+  const before = g.pos;
+  const joining = 1 - smoothstep(0, CARVE.taper, b.travelled);
+  g.pos = add(add(at.point, scale({ x: -at.tangent.y, y: at.tangent.x }, offset)), scale(b.join, joining));
+  if (dist(before, g.pos) > 0.01) g.facing = turnToward(g.facing, sub(g.pos, before), CARVE.turnRate * dt);
+
+  // A rider at the outside of a turn is curving back toward the centre, so the lean is opposite the offset.
+  g.carve = clamp(swing / (b.amplitude * 0.6), 0, 1) * ease;
+  g.lean = -wave * g.carve;
+  if (!wasEngaged && Math.abs(wave) >= CARVE.biteAt && g.carve > 0.35) g.edge++;
+}
+
 export function stepGuests(
   guests: GuestState[],
   brains: GuestBrain[],
@@ -75,47 +284,73 @@ export function stepGuests(
     const b = brains[i];
 
     if (g.state === 'waiting' || g.state === 'held') {
+      g.lean = 0;
+      g.carve = 0;
       if (liftRunning && shiftClock >= b.boardAt) {
         g.state = 'lift';
         b.stage = 'lift';
         b.path = LIFT_PATH;
+        b.line = null;
         b.travelled = 0;
       } else {
         g.state = liftRunning ? 'waiting' : 'held';
-        g.pos = queueSpot(g.id);
+        // Glide the last few metres into the lift line rather than appearing in it.
+        const spot = queueSpot(g.id);
+        const gap = dist(g.pos, spot);
+        if (gap <= QUEUE_SPEED * dt) g.pos = spot;
+        else {
+          const toward = normalize(sub(spot, g.pos));
+          g.facing = turnToward(g.facing, toward, CARVE.turnRate * dt);
+          g.pos = add(g.pos, scale(toward, QUEUE_SPEED * dt));
+        }
       }
       continue;
     }
 
     if (g.state === 'shaken') {
+      g.lean = 0;
+      g.carve = 0;
       b.shakenFor -= dt;
       if (b.shakenFor <= 0) g.state = 'skiing';
       continue;
     }
 
-    const speed = b.stage === 'lift' ? LIFT_SPEED : b.speed;
-    b.travelled += speed * dt;
-    const before = g.pos;
-    g.pos = pointAlong(b.path, b.travelled);
-    if (dist(before, g.pos) > 0.01) g.facing = normalize(sub(g.pos, before));
-
-    if (b.travelled < polylineLength(b.path)) continue;
+    let finished: boolean;
+    if (b.line) {
+      ride(g, b, b.line, dt);
+      finished = b.travelled >= b.line.length;
+    } else {
+      b.travelled += LIFT_SPEED * dt;
+      const before = g.pos;
+      g.pos = pointAlong(b.path, b.travelled);
+      if (dist(before, g.pos) > 0.01) g.facing = normalize(sub(g.pos, before));
+      finished = b.travelled >= polylineLength(b.path);
+    }
+    if (!finished) continue;
 
     if (b.stage === 'lift') {
       b.itinerary = chooseItinerary(rng, zones, liftRunning);
       b.stage = 'approach';
+      b.line = riderLine(b.itinerary, 'approach');
       b.path = b.itinerary.approach;
       b.travelled = 0;
+      // Off the chair at the top station and onto the run: no jump to the head of the line.
+      b.join = sub(g.pos, b.line.points[0]);
       g.state = 'skiing';
+      g.facing = { ...b.line.tangents[0] };
     } else if (b.stage === 'approach' && b.itinerary.zoneId) {
       // The gate decision: a rope across the gate sends them round.
       const open = zones[b.itinerary.zoneId].status === 'open';
       b.stage = open ? 'descent' : 'bypass';
+      b.line = riderLine(b.itinerary, b.stage);
       b.path = open ? b.itinerary.descent : b.itinerary.bypass;
       b.travelled = 0;
+      b.join = sub(g.pos, b.line.points[0]);
     } else {
       g.state = liftRunning ? 'waiting' : 'held';
-      g.pos = queueSpot(g.id);
+      g.lean = 0;
+      g.carve = 0;
+      b.line = null;
       b.boardAt = shiftClock + 1.5 + (g.id % 4) * 0.8;
     }
   }
