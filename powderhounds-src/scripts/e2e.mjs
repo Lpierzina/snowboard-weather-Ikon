@@ -429,8 +429,20 @@ async function open(browser, origin, { seed, width, height, tag, check, touch, f
   const url = `${origin}/powderhounds/${params.size ? `?${params}` : ''}`;
   await page.goto(url);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
+  await startPatrol(page, check);
   const player = new Player(page, check, tag, touch);
   return { context, page, player, errors, failedRequests, url };
+}
+
+/** The opening screen comes before every shift. Press Start Patrol as a player would; the shift starts from the storm board as before. */
+async function startPatrol(page, check) {
+  const before = await page.evaluate(() => ({ title: window.__powderhounds.title, board: !!document.querySelector('.overlay--board'), s: window.__powderhounds.state }));
+  check.ok(before.title && !before.board && (await page.isVisible('#start-patrol')), 'The opening screen comes first, with Start Patrol and no storm board yet');
+  await page.click('#start-patrol');
+  await page.waitForSelector('.overlay--board');
+  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
+  const after = await page.evaluate(() => ({ title: window.__powderhounds.title, s: window.__powderhounds.state }));
+  check.ok(!after.title && after.s.phase === 'briefing' && after.s.clock.shift === 0 && after.s.briefing.budgetUsed === 0 && after.s.briefing.budgetTotal === before.s.briefing.budgetTotal, 'Start Patrol opens the briefing with the shift not started and no recon time used', `${after.s.briefing.budgetTotal - after.s.briefing.budgetUsed} of ${after.s.briefing.budgetTotal} min`);
 }
 
 // --- the shift, as a player plays it ---------------------------------------------
@@ -1132,12 +1144,13 @@ async function replayCheck(session, check, final) {
   await page.waitForSelector('.overlay--board');
   let s = await p.state();
   check.ok(s.phase === 'briefing' && s.seed === final.seed && s.clock.shift === 0 && s.patient === null, 'Play Again restarts the same seed from the briefing');
+  check.ok(!(await page.isVisible('#title')) && (await page.evaluate(() => window.__powderhounds.title)) === false, 'Play Again goes to the storm board, not back to the opening screen');
   check.ok(JSON.stringify(Object.values(s.zones).map((z) => z.readings.snowfallCm)) === firstReadings, 'Same seed: the storm board readings repeat exactly');
   // Refresh on the game route: assets load again and the seed in the URL is honoured.
   await page.reload();
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   s = await p.state();
-  check.ok(s.seed === final.seed && s.phase === 'briefing', 'Refresh at /powderhounds/ reloads the game on the same seed', page.url());
+  check.ok(s.seed === final.seed && s.phase === 'briefing' && (await page.isVisible('#start-patrol')), 'Refresh at /powderhounds/ reloads the game on the same seed, at the opening screen', page.url());
   return firstIncident;
 }
 

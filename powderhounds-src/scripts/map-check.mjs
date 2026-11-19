@@ -188,6 +188,9 @@ async function open(browser, origin, width, height, query = '') {
   await page.goto(`${origin}/powderhounds/${query}`);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   const session = new Session(page, errors);
+  // The opening screen first, then the storm board.
+  await page.click('#start-patrol');
+  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
   await page.click('[data-act="close-overlay"]');
   await session.setView('ops');
   return { context, session };
