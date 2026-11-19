@@ -71,6 +71,10 @@ python3 -m http.server 8080
 
 The built game is committed in `powderhounds/`, so the static site serves it with no build step. Its source is the Phaser + TypeScript + Vite project in `powderhounds-src/`.
 
+The game opens on a title screen, the "Moxie Leads Through the Storm" poster, with one button: **Start Patrol**. That opens the patrol briefing (the storm board), and **Open the operations map** goes on to the map as before. Nothing in the shift runs behind the title screen, so waiting on it costs no recon time, and it is shown once per page load: switching views, pausing and restarting a shift never bring it back. A `?seed=` link opens the title screen too, with that shift already selected in the briefing.
+
+On a desktop, a tablet or a phone on its side the whole poster is shown as one picture, with its own POWDERHOUNDS / FOLLOW HER LEAD. lettering, and any screen left over is filled with the poster's storm blues. An upright phone gets the character side of the poster instead, with the title and tagline as live text under it. If the poster cannot be loaded the title, tagline and button show on the dark background.
+
 | Input | Action |
 | --- | --- |
 | `W` `A` `S` `D` or arrows | Move. Vehicles stay on the route network |
@@ -130,9 +134,12 @@ npm run powderhounds:e2e       # plays eight full shifts in Chrome against the b
 npm run powderhounds:map-check # operations map framing, labels, clicks and field alignment, with screenshots
 npm run powderhounds:touch-check # plays both seeds on phone-sized screens with touch events only, with screenshots
 npm run powderhounds:camera-check # the Patrol Camera on both seeds: mouse, keyboard and touch, map and field view, missing photos
+npm run powderhounds:title-check # the opening screen: three links on desktop, upright phone and phone on its side, by tap, mouse and keyboard, with screenshots
 ```
 
 `touch-check` drives Chrome's touch emulation: real touch and pointer events, multi-touch included, but not a phone. It cannot show how the controls feel under a thumb, or what Safari on iOS does with its toolbars and edge swipes.
+
+The poster is `powderhounds-src/art/moxie-leads-through-the-storm.jpg`, kept exactly as supplied (`npm test` checks its hash). The game serves three WebP files derived from it in `powderhounds-src/src/assets/title/`: the whole poster (1024 x 576), the upright-phone crop (568 x 576, from x = 456, right of the lettering) and a 48 x 27 blur used while the poster loads and to extend it on screens of another shape. `npm --prefix powderhounds-src run title-art` writes them again with ffmpeg; the poster itself is never rewritten. The screen's markup is in `powderhounds-src/index.html` and its layout in `src/ui/title.css`, so it paints before the game script has run; `src/ui/title.ts` wires the button.
 
 Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies; `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. The mountain is painted at load by `src/game/art/` from the same world coordinates the rules use (`src/sim/resort.ts`); trails, zone outlines, status chips, markers and names are drawn live on top, so the painting never carries gameplay state. `?speed=` (0.25 to 8) scales the simulation clock for testing.
 
