@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { App } from './app/app';
 import { WorldScene } from './game/WorldScene';
 import { Hud } from './ui/hud';
+import { TitleScreen } from './ui/title';
 import './ui/hud.css';
 
 const boot = document.getElementById('boot');
@@ -16,6 +17,7 @@ function fail(message: string): void {
 try {
   const app = new App();
   const hud = new Hud(app, document.getElementById('hud') as HTMLElement);
+  const title = new TitleScreen(app, document.getElementById('title') as HTMLElement);
   const scene = new WorldScene(app);
 
   const game = new Phaser.Game({
@@ -33,7 +35,8 @@ try {
 
   // The scene steps the simulation in its update; the HUD reads the result afterwards, in the same frame.
   game.events.on(Phaser.Core.Events.POST_STEP, () => hud.render());
-  game.events.once(Phaser.Core.Events.POST_STEP, () => boot?.remove());
+  // The loading line goes and Start Patrol comes alive once there is a frame behind the opening screen.
+  game.events.once(Phaser.Core.Events.POST_STEP, () => title.ready());
 
   // A hidden tab stops rendering. Pause the shift rather than let a long frame skip ahead on return.
   document.addEventListener('visibilitychange', () => {
@@ -76,6 +79,10 @@ try {
     },
     get seed() {
       return app.seed;
+    },
+    /** True while the opening screen is up. */
+    get title() {
+      return app.title;
     },
     /** Which controls are showing, and where the HUD leaves the world clear. */
     get controls() {

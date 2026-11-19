@@ -682,7 +682,7 @@ export function stormBoard(app: App): string {
   return `<div class="overlay overlay--board" role="dialog" aria-modal="true" aria-labelledby="board-title">
     <div class="board">
       <p class="board__kicker">PowderHounds · Stormline Ridge Ski Patrol</p>
-      <h1 id="board-title">First Chair After the Storm</h1>
+      <h1 id="board-title" tabindex="-1">First Chair After the Storm</h1>
       <p class="board__lead">You are the patrol lead. One shift, about ten minutes: read the storm, set your terrain, then answer whatever the mountain does next. Your partner is <b>Moxie</b>, the rescue dog.</p>
       <div class="board__storm">
         <h2>${ICON.wind}Storm board · ${esc(sc.name)}</h2>

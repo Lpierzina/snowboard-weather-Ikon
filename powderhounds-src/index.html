@@ -7,12 +7,45 @@
     <meta name="theme-color" content="#0f1a2c" />
     <title>PowderHounds · First Chair After the Storm</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1a2c'/%3E%3Cg fill='%23ffb02e'%3E%3Cellipse cx='16' cy='20.5' rx='6' ry='4.8'/%3E%3Cellipse cx='7.5' cy='14' rx='2.4' ry='3'/%3E%3Cellipse cx='13' cy='8.8' rx='2.4' ry='3.2'/%3E%3Cellipse cx='19' cy='8.8' rx='2.4' ry='3.2'/%3E%3Cellipse cx='24.5' cy='14' rx='2.4' ry='3'/%3E%3C/g%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/ui/title.css" />
+    <noscript><style>#boot { display: none; }</style></noscript>
   </head>
   <body>
     <div id="game" aria-label="Stormline Ridge, drawn by the game"></div>
     <div id="hud" class="hud"></div>
-    <div id="boot" role="status">Loading PowderHounds…</div>
-    <noscript>PowderHounds needs JavaScript to run.</noscript>
+    <!-- The opening screen is plain markup laid out by CSS alone (src/ui/title.css), so the poster is up before the game script has run. -->
+    <div id="title" class="title">
+      <div class="title__stage">
+        <picture class="title__art">
+          <source media="(max-width: 600px) and (orientation: portrait)" srcset="/src/assets/title/moxie-leads-portrait.webp" width="568" height="576" />
+          <img
+            class="title__img"
+            src="/src/assets/title/moxie-leads.webp"
+            width="1024"
+            height="576"
+            alt="Moxie, a German shepherd rescue dog in an orange harness, noses through avalanche debris in a snowstorm. The patrol Lead, in a red jacket, follows behind her."
+            decoding="async"
+            fetchpriority="high"
+            draggable="false"
+          />
+        </picture>
+        <div class="title__copy">
+          <h1 id="title-name" class="title__name">
+            <span class="title__sr">PowderHounds</span>
+            <svg class="title__wordmark" viewBox="0 0 400 52" aria-hidden="true" focusable="false">
+              <text x="3" y="50" textLength="392" lengthAdjust="spacingAndGlyphs">POWDERHOUNDS</text>
+            </svg>
+          </h1>
+          <p class="title__tag">Follow Her Lead.</p>
+          <p class="title__line"><span>Take the first patrol shift after the storm.</span> <span>Search the mountain with Moxie.</span></p>
+          <div class="title__action">
+            <button type="button" id="start-patrol" class="title__start" disabled>Start Patrol</button>
+            <p id="boot" class="title__status" role="status">Loading PowderHounds…</p>
+            <noscript><p class="title__status is-error">PowderHounds needs JavaScript to run.</p></noscript>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
