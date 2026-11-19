@@ -12,6 +12,7 @@
     "powderhounds:map-check": "npm --prefix powderhounds-src run map-check",
     "powderhounds:touch-check": "npm --prefix powderhounds-src run touch-check",
     "powderhounds:camera-check": "npm --prefix powderhounds-src run camera-check",
+    "powderhounds:title-check": "npm --prefix powderhounds-src run title-check",
     "check": "node --check app.js && node --check powder-hound/app.js && node --check powder-hound/content.js && node --check powder-hound/slope-simulator.js && node --check weather-provider.js && node --check api/weather.js && node --check api/_lib/weather.js && node --check api/_lib/alerts.js && node --check api/alerts/subscribe.js && node --check api/alerts/confirm.js && node --check api/alerts/unsubscribe.js && node --check api/alerts/sms.js && node --check api/alerts/deliver.js"
   }
 }

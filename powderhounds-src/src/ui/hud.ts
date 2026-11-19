@@ -491,8 +491,12 @@ export class Hud {
     if (logOpen) this.radioSeen = lastRadio;
     const fresh = compactTouch && !logOpen && !hasPanel && !targeting && !this.trayOpen && lastRadio > this.radioSeen && app.now < this.radioFreshUntil;
 
+    // The opening screen covers everything. Until Start Patrol, nothing under it can be focused or read out.
+    if (this.root.inert !== app.title) this.root.inert = app.title;
+
     this.root.className = [
       'hud',
+      app.title ? 'hud--title' : '',
       narrow ? 'hud--narrow' : 'hud--wide',
       `hud--${layout}`,
       touch ? 'hud--touch' : 'hud--mouse',
@@ -543,7 +547,10 @@ export class Hud {
 
     let overlay = '';
     let key = '';
-    if (app.dialog) {
+    if (app.title) {
+      // The briefing is put on the page when the opening screen hands over to it, not before.
+      key = 'title';
+    } else if (app.dialog) {
       overlay = panels.dialogOverlay(app);
       key = `dialog:${app.dialog.title}`;
     } else if (app.overlay === 'stormboard') {
@@ -564,8 +571,16 @@ export class Hud {
     }
     morph(this.slots.overlay, overlay);
     if (key !== this.overlayKey) {
+      const fromTitle = this.overlayKey === 'title';
       this.overlayKey = key;
-      if (key) {
+      if (key === 'title') {
+        // Focus stays on Start Patrol.
+      } else if (fromTitle) {
+        // Start Patrol hands focus to the briefing, for fingers as well: to its heading, so a screen reader starts
+        // at the top of the storm board and an Enter still held down cannot press Open the operations map.
+        this.slots.overlay.querySelector<HTMLElement>('#board-title')?.focus({ preventScroll: true });
+        this.slots.overlay.querySelector('.board')?.scrollTo(0, 0);
+      } else if (key) {
         const first = this.slots.overlay.querySelector<HTMLElement>('.btn--primary');
         // A finger has no use for a focus ring, and focusing can scroll the sheet under it.
         if (!touch) first?.focus({ preventScroll: true });

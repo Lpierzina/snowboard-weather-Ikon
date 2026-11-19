@@ -645,6 +645,11 @@ async function open(browser, origin, { seed, width, height, tag, check, touch = 
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   const cdp = await context.newCDPSession(page);
   const player = new Player(page, cdp, check, tag);
+  // The opening screen first. Start Patrol is pressed with whatever this run plays with: a finger, or the mouse.
+  if (touch) await player.tap('#start-patrol', { reveal: false });
+  else await page.click('#start-patrol');
+  await page.waitForSelector('.overlay--board');
+  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
   return { context, page, cdp, player, errors, failedRequests, url };
 }
 

@@ -41,22 +41,6 @@ body {
   touch-action: none;
 }
 
-#boot {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font: 600 18px var(--title);
-  color: var(--snow-dim);
-  background: var(--ink);
-  z-index: 50;
-  padding: 24px;
-  text-align: center;
-}
-#boot.is-error {
-  color: var(--red);
-}
-
 kbd {
   display: inline-block;
   min-width: 1.5em;
@@ -112,6 +96,10 @@ ul {
 }
 .hud > div > * {
   pointer-events: auto;
+}
+/* Behind the opening screen (title.css): laid out and measured as usual, but not shown, focused or read out. */
+.hud--title {
+  visibility: hidden;
 }
 .hud-edges > *,
 .hud-toasts > * {
@@ -1715,6 +1703,10 @@ button:focus-visible {
 .debrief h1 {
   font: 700 34px/1.1 var(--title);
   color: #fff6e0;
+}
+/* Start Patrol puts focus here. It is a place to start reading from, not a control, so it draws no ring. */
+#board-title:focus {
+  outline: none;
 }
 .board__lead {
   font-size: 15px;

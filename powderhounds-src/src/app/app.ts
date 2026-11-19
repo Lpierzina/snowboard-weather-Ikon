@@ -83,6 +83,11 @@ export class App {
   seed: string;
   /** Debug time multiplier from ?speed=. 1 in normal play. */
   readonly speed: number;
+  /**
+   * The opening screen is up: the poster and Start Patrol, in front of the briefing. Once per page load. Restarting
+   * a shift, pausing or changing view never brings it back.
+   */
+  title = true;
   view: View = 'ops';
   selection: { zone: ZoneId | null; landmark: LandmarkId | null } = { zone: null, landmark: null };
   targeting: Targeting = null;
@@ -209,14 +214,26 @@ export class App {
     }
   }
 
+  /**
+   * Start Patrol on the opening screen: on to the briefing, which has been waiting underneath on the seed the address
+   * asked for. Nothing in the shift starts here. That is still Head out, from the operations map.
+   */
+  startPatrol(): void {
+    if (!this.title) return;
+    this.title = false;
+    this.sound.play('click');
+  }
+
   get modal(): boolean {
-    return this.dialog !== null || this.overlay !== null || this.sim.state.phase === 'debrief';
+    return this.title || this.dialog !== null || this.overlay !== null || this.sim.state.phase === 'debrief';
   }
 
   // --- frame -----------------------------------------------------------------
 
   frame(dt: number): void {
     this.now += dt;
+    // Nothing in the shift moves behind the opening screen.
+    if (this.title) return;
     const s = this.sim.state;
     // Whatever changed the view, opened an overlay or paused the shift, nothing stays held across it.
     const heldKey = `${this.view}|${this.modal}|${s.paused}`;
@@ -774,6 +791,8 @@ export class App {
 
   private onKeyDown(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // On the opening screen the keys belong to the page: Enter and Space press Start Patrol, and no game key does anything.
+    if (this.title) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();

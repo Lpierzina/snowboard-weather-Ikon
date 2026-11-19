@@ -463,7 +463,8 @@ async function open(browser, origin, { seed, width, height, touch = false, scale
     if (r.status() >= 400) failedRequests.push(`${r.status()} ${r.url()}`);
   });
   page.on('request', (r) => {
-    if (r.resourceType() === 'image' && /\.webp(\?|$)/.test(r.url())) photos.push(decodeURIComponent(r.url()).split('/').pop());
+    // The opening screen's poster is not one of the camera's photos.
+    if (r.resourceType() === 'image' && /\.webp(\?|$)/.test(r.url()) && !/moxie-leads/.test(r.url())) photos.push(decodeURIComponent(r.url()).split('/').pop());
   });
   if (blockPhotos) await page.route(/\.webp(\?|$)/, (route) => (route.request().resourceType() === 'image' ? route.abort() : route.continue()));
   await page.addInitScript(() => {
@@ -479,7 +480,12 @@ async function open(browser, origin, { seed, width, height, touch = false, scale
   await page.goto(`${origin}/powderhounds/${params.size ? `?${params}` : ''}`);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   const cdp = await context.newCDPSession(page);
-  return { context, page, player: new Player(page, cdp, touch), errors, failedRequests, photos };
+  const player = new Player(page, cdp, touch);
+  // The opening screen first, then the storm board every check below starts from.
+  await player.press('#start-patrol');
+  await page.waitForSelector('.overlay--board');
+  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
+  return { context, page, player, errors, failedRequests, photos };
 }
 
 const overlaps = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 1;

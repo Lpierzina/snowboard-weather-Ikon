@@ -13,7 +13,9 @@
     "e2e": "node scripts/e2e.mjs",
     "map-check": "node scripts/map-check.mjs",
     "touch-check": "node scripts/touch-check.mjs",
-    "camera-check": "node scripts/camera-check.mjs"
+    "camera-check": "node scripts/camera-check.mjs",
+    "title-check": "node scripts/title-check.mjs",
+    "title-art": "node scripts/title-art.mjs"
   },
   "dependencies": {
     "phaser": "^3.90.0"
