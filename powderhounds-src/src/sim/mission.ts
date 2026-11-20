@@ -74,6 +74,7 @@ import type {
   MissionState,
   MitigationRecord,
   Observation,
+  PatientState,
   Phase,
   RadioMessage,
   Result,
@@ -166,22 +167,22 @@ export class MissionSim {
   readonly scenario: Scenario;
 
   #hidden: Hidden;
-  private events: SimEvent[] = [];
-  private input: Vec = { x: 0, y: 0 };
-  private moxieBrain: MoxieBrain = newMoxieBrain();
-  private guestBrains: GuestBrain[];
-  private guestRng: Rng;
-  private nextId = 1;
-  private stormStage = 0;
-  private buildingAnnounced = false;
-  private wrapTimer = -1;
-  private wasRestricted: Partial<Record<ZoneId, boolean>> = {};
-  private landmarkSeen: Partial<Record<LandmarkId, number>> = {};
-  private debrisToastAt = -10;
-  private briefingOrder = 0;
-  private inDebrisBefore = false;
+  protected events: SimEvent[] = [];
+  protected input: Vec = { x: 0, y: 0 };
+  protected moxieBrain: MoxieBrain = newMoxieBrain();
+  protected guestBrains: GuestBrain[];
+  protected guestRng: Rng;
+  protected nextId = 1;
+  protected stormStage = 0;
+  protected buildingAnnounced = false;
+  protected wrapTimer = -1;
+  protected wasRestricted: Partial<Record<ZoneId, boolean>> = {};
+  protected landmarkSeen: Partial<Record<LandmarkId, number>> = {};
+  protected debrisToastAt = -10;
+  protected briefingOrder = 0;
+  protected inDebrisBefore = false;
   /** Set when a rescue leaves people still unlocated: Moxie goes back out as soon as she is able. */
-  private moxieResume = false;
+  protected moxieResume = false;
 
   constructor(seed: string) {
     this.scenario = createScenario(seed);
@@ -263,6 +264,7 @@ export class MissionSim {
     this.state = {
       seed,
       scenarioName: sc.name,
+      tour: null,
       phase: 'briefing',
       paused: false,
       clock: { shift: 0, incident: null, incidentRunning: false, openingRemaining: TUNING.openingSeconds, phaseElapsed: 0 },
@@ -346,11 +348,72 @@ export class MissionSim {
     };
   }
 
-  private emit(event: SimEvent): void {
+  /**
+   * People a subclass reports missing. They join whoever is already being looked for, so
+   * Moxie, the Echo Probe and the dig all work on them exactly as they do on a dispatch call.
+   */
+  protected addMissing(list: readonly Omit<BuriedTruth, 'id'>[]): number[] {
+    const h = this.#hidden;
+    h.incident ??= { people: [], clues: [] };
+    const ids: number[] = [];
+    for (const item of list) {
+      const id = h.incident.people.length;
+      h.incident.people.push({ id, name: item.name, buried: { ...item.buried }, scent: { ...item.scent }, alertPoint: { ...item.alertPoint } });
+      h.vitality[id] = VITALITY.start;
+      h.locatedAt[id] = null;
+      this.state.people.push({ id, name: null, status: 'unlocated', locatedBy: null, pos: null, condition: null, excavated: false });
+      ids.push(id);
+    }
+    this.state.facts.peopleCount = this.state.people.length;
+    return ids;
+  }
+
+  /** Where someone reported missing really is. For the rules only: nothing a view reads may be built from it. */
+  protected missingAt(personId: number): Vec | null {
+    return this.#hidden.incident?.people[personId]?.buried ?? null;
+  }
+
+  /** Close the search: nobody is being looked for any more. */
+  protected clearMissing(): void {
+    const h = this.#hidden;
+    const s = this.state;
+    h.incident = null;
+    h.vitality = [];
+    h.locatedAt = [];
+    h.strikeId = null;
+    h.lastProbeDistance = null;
+    s.people = [];
+    s.patient = null;
+    s.incident = null;
+    s.search.markers = [];
+    s.search.strike = null;
+    s.search.digProgress = 0;
+    s.search.lastReading = null;
+    s.search.spottedClues = [];
+    this.moxieResume = false;
+  }
+
+  /** Stop pointing the probe at the last strike, so the next ping starts fresh on whoever is nearest. */
+  protected forgetStrike(personId: number): void {
+    const s = this.state;
+    s.search.strike = null;
+    s.search.digProgress = 0;
+    s.search.lastReading = null;
+    s.search.markers = s.search.markers.filter((m) => !((m.kind === 'alert' || m.kind === 'strike') && m.personId === personId));
+    this.#hidden.strikeId = null;
+    this.#hidden.lastProbeDistance = null;
+  }
+
+  /** True while control work can be done. On a shift that is the opening window. */
+  protected controlWindow(): boolean {
+    return this.state.phase === 'opening';
+  }
+
+  protected emit(event: SimEvent): void {
     this.events.push(event);
   }
 
-  private say(from: string, text: string, tone: RadioMessage['tone'] = 'info'): void {
+  protected say(from: string, text: string, tone: RadioMessage['tone'] = 'info'): void {
     const message: RadioMessage = { id: this.nextId++, at: this.state?.clock.shift ?? 0, from, text, tone };
     if (this.state) {
       this.state.radio.push(message);
@@ -359,36 +422,40 @@ export class MissionSim {
     this.emit({ kind: 'radio', message });
   }
 
-  private toast(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
+  protected toast(text: string, tone: 'info' | 'warn' | 'good' = 'info'): void {
     this.emit({ kind: 'toast', text, tone });
   }
 
-  private log(tag: TimelineEntry['tag'], text: string): void {
+  protected log(tag: TimelineEntry['tag'], text: string): void {
     const s = this.state;
     const at = s.phase === 'briefing' ? -1000 + this.briefingOrder++ : s.clock.shift;
     s.timeline.push({ at, phase: s.phase, text, tag });
   }
 
-  private transition(to: Phase): void {
+  protected transitions(): Record<Phase, readonly Phase[]> {
+    return PHASE_TRANSITIONS;
+  }
+
+  protected transition(to: Phase): void {
     const s = this.state;
-    if (!PHASE_TRANSITIONS[s.phase].includes(to)) throw new Error(`Illegal phase transition ${s.phase} -> ${to}`);
+    if (!this.transitions()[s.phase].includes(to)) throw new Error(`Illegal phase transition ${s.phase} -> ${to}`);
     s.phase = to;
     s.clock.phaseElapsed = 0;
     this.emit({ kind: 'phase', phase: to });
   }
 
-  private instabilityOf(id: ZoneId): number {
+  protected instabilityOf(id: ZoneId): number {
     const t = this.#hidden.zones[id];
     const r = this.state.zones[id].readings;
     return instability(t.load, t.weakLayer, r.slope, r.tempTrend);
   }
 
-  private refreshEstimate(id: ZoneId): void {
+  protected refreshEstimate(id: ZoneId): void {
     const z = this.state.zones[id];
     z.estimate = estimateBand(z.readings, this.#hidden.zones[id], this.#hidden.knowledge[id]);
   }
 
-  private guard(): Result | null {
+  protected guard(): Result | null {
     if (this.state.paused) return no('Paused');
     if (this.state.phase === 'debrief') return no('The shift is over');
     return null;
@@ -456,7 +523,7 @@ export class MissionSim {
   // Briefing
   // -------------------------------------------------------------------------
 
-  private budgetLeft(): number {
+  protected budgetLeft(): number {
     return this.state.briefing.budgetTotal - this.state.briefing.budgetUsed;
   }
 
@@ -507,7 +574,7 @@ export class MissionSim {
   }
 
   /** Apply what a look at a zone teaches the crew. */
-  private observe(zoneId: ZoneId, source: 'field' | 'drone' | 'recheck'): void {
+  protected observe(zoneId: ZoneId, source: 'field' | 'drone' | 'recheck'): void {
     const s = this.state;
     const z = s.zones[zoneId];
     const truth = this.#hidden.zones[zoneId];
@@ -635,7 +702,7 @@ export class MissionSim {
     return OK;
   }
 
-  private crewInArc(zoneId: ManagedZoneId): string | null {
+  protected crewInArc(zoneId: ManagedZoneId): string | null {
     const s = this.state;
     const cp = controlPointOf(zoneId);
     const polygon = ZONES[zoneId].polygon;
@@ -645,10 +712,9 @@ export class MissionSim {
     return null;
   }
 
-  private checkMitigationCommon(zoneId: ZoneId): string | null {
+  protected checkMitigationCommon(zoneId: ZoneId): string | null {
     const s = this.state;
-    if (s.phase === 'briefing') return 'Control work starts once you head out';
-    if (s.phase !== 'opening') return 'Control work is suspended during the rescue';
+    if (!this.controlWindow()) return s.phase === 'briefing' ? 'Control work starts once you head out' : 'Control work is suspended during the rescue';
     if (ZONES[zoneId].kind === 'boundary') return 'Outside the operating area: never controlled';
     const z = s.zones[zoneId];
     if (z.status === 'open') return `Close ${ZONES[zoneId].name} first`;
@@ -689,8 +755,7 @@ export class MissionSim {
 
   checkCharge(): string | null {
     const s = this.state;
-    if (s.phase === 'briefing') return 'Control work starts once you head out';
-    if (s.phase !== 'opening') return 'Control work is suspended during the rescue';
+    if (!this.controlWindow()) return s.phase === 'briefing' ? 'Control work starts once you head out' : 'Control work is suspended during the rescue';
     if (s.charges <= 0) return 'No Patrol Charges left';
     if (s.player.mode === 'snowcat' || s.player.mode === 'towing') return 'Not while moving a patient';
     const zoneId = this.controlPointZoneNear(s.player.pos);
@@ -712,14 +777,14 @@ export class MissionSim {
     return OK;
   }
 
-  private noteBlocked(zoneId: ZoneId, tool: MitigationRecord['tool'], reason: string): void {
+  protected noteBlocked(zoneId: ZoneId, tool: MitigationRecord['tool'], reason: string): void {
     if (ZONES[zoneId].kind !== 'managed') return;
     if (!/guest|inside|Tomas/.test(reason)) return;
     this.state.facts.blockedAttempts.push({ zoneId: zoneId as ManagedZoneId, tool, at: this.state.clock.shift, reason });
     this.log('mitigation', `${tool === 'ridge-cannon' ? 'Ridge Cannon' : 'Patrol Charge'} held at ${ZONES[zoneId].name}: ${reason.toLowerCase()}.`);
   }
 
-  private mitigate(zoneId: ManagedZoneId, tool: MitigationRecord['tool']): void {
+  protected mitigate(zoneId: ManagedZoneId, tool: MitigationRecord['tool']): void {
     const s = this.state;
     const z = s.zones[zoneId];
     const toolName = tool === 'ridge-cannon' ? 'Ridge Cannon' : 'Patrol Charge';
@@ -743,7 +808,7 @@ export class MissionSim {
   }
 
   /** A slide runs in a zone. Updates the hidden snowpack and leaves debris. */
-  private release(zoneId: ZoneId, kind: 'controlled' | 'natural' | 'incident'): void {
+  protected release(zoneId: ZoneId, kind: 'controlled' | 'natural' | 'incident'): void {
     const s = this.state;
     s.slides.push({ id: this.nextId++, zoneId, kind, progress: 0, duration: TUNING.slideSeconds });
     if (!s.debris.some((d) => d.zoneId === zoneId)) {
@@ -770,7 +835,7 @@ export class MissionSim {
     return { zoneId, reason: null };
   }
 
-  private completeRecheck(zoneId: ManagedZoneId, by: 'lead' | 'tomas'): void {
+  protected completeRecheck(zoneId: ManagedZoneId, by: 'lead' | 'tomas'): void {
     const s = this.state;
     const z = s.zones[zoneId];
     this.observe(zoneId, 'recheck');
@@ -787,8 +852,7 @@ export class MissionSim {
   checkSendTomas(zoneId: ZoneId): string | null {
     const s = this.state;
     if (ZONES[zoneId].kind === 'boundary') return 'Nobody gets posted out of bounds';
-    if (s.phase === 'briefing') return 'Tomas rides up on first chair. Post him once you head out';
-    if (s.phase !== 'opening') return 'Tomas is committed to the rescue';
+    if (!this.controlWindow()) return s.phase === 'briefing' ? 'Tomas rides up on first chair. Post him once you head out' : 'Tomas is committed to the rescue';
     if (s.tomas.state === 'rechecking') return 'Tomas is mid-inspection';
     const cp = controlPointOf(zoneId as ManagedZoneId);
     if (s.tomas.state === 'posted' && dist(s.tomas.pos, cp.pos) < 40) return `Tomas is already at ${cp.name}`;
@@ -836,7 +900,7 @@ export class MissionSim {
   // Drone
   // -------------------------------------------------------------------------
 
-  private droneBusy(): string | null {
+  protected droneBusy(): string | null {
     const flight = this.state.drone.flight;
     if (!flight) return null;
     return flight.stage === 'landed' ? 'Drone just landed: swapping the battery' : 'Drone is already in the air';
@@ -878,7 +942,7 @@ export class MissionSim {
   }
 
   /** Put the drone in the air from its pad. Every launch, in every phase, comes through here. */
-  private startFlight(zoneId: ZoneId, purpose: DroneFlight['purpose']): void {
+  protected startFlight(zoneId: ZoneId, purpose: DroneFlight['purpose']): void {
     const s = this.state;
     s.drone.flight = planFlight(zoneId, purpose, purpose === 'debris' ? this.debrisSector() : null);
     s.drone.pos = { ...s.drone.flight.base };
@@ -891,7 +955,7 @@ export class MissionSim {
    * What a debris flight covers: the slide path from where the party was last seen
    * down through the search area. All of it is on the dispatch call already.
    */
-  private debrisSector(): { center: Vec; radius: number } | null {
+  protected debrisSector(): { center: Vec; radius: number } | null {
     const incident = this.state.incident;
     if (!incident) return null;
     const area = incident.searchArea;
@@ -900,7 +964,7 @@ export class MissionSim {
     return { center: { x: area.center.x, y: (top + bottom) / 2 }, radius: (bottom - top) / 2 };
   }
 
-  private stepDrone(dt: number): void {
+  protected stepDrone(dt: number): void {
     const s = this.state;
     const flight = s.drone.flight;
     if (!flight) return;
@@ -918,7 +982,7 @@ export class MissionSim {
    * What the camera picks up as it passes: things lying on the surface, and only
    * while they are under it. It never sees a buried person and never marks one.
    */
-  private droneLook(flight: DroneFlight): void {
+  protected droneLook(flight: DroneFlight): void {
     const s = this.state;
     const truth = this.#hidden.incident;
     if (flight.purpose !== 'debris' || s.phase !== 'incident' || !truth || s.people.every((p) => p.excavated)) return;
@@ -931,7 +995,7 @@ export class MissionSim {
   }
 
   /** The sweep is complete: file what it showed. The drone still has to fly home. */
-  private droneScanned(flight: DroneFlight): void {
+  protected droneScanned(flight: DroneFlight): void {
     const s = this.state;
     if (flight.purpose === 'debris') {
       if (s.phase !== 'incident') return;
@@ -952,7 +1016,7 @@ export class MissionSim {
   // -------------------------------------------------------------------------
 
   /** What Moxie can find right now: only people nobody has located yet. */
-  private moxieTruth(): MoxieTruth | null {
+  protected moxieTruth(): MoxieTruth | null {
     const s = this.state;
     const truth = this.#hidden.incident;
     if (s.phase !== 'incident' || !truth) return null;
@@ -960,12 +1024,12 @@ export class MissionSim {
     return targets.length > 0 ? { targets, clues: truth.clues } : null;
   }
 
-  private stillBuried(): BuriedTruth[] {
+  protected stillBuried(): BuriedTruth[] {
     const truth = this.#hidden.incident;
     return truth ? truth.people.filter((p) => !this.state.people[p.id].excavated) : [];
   }
 
-  private locate(personId: number, by: 'moxie' | 'probe'): void {
+  protected locate(personId: number, by: 'moxie' | 'probe'): void {
     const person = this.state.people[personId];
     if (!person || person.status !== 'unlocated') return;
     person.status = 'located';
@@ -1064,11 +1128,11 @@ export class MissionSim {
     return OK;
   }
 
-  private addMarker(kind: SearchMarkerKind, center: Vec, radius: number, label: string, flow?: Vec, personId?: number): void {
+  protected addMarker(kind: SearchMarkerKind, center: Vec, radius: number, label: string, flow?: Vec, personId?: number): void {
     this.state.search.markers.push({ id: this.nextId++, kind, center: { ...center }, radius, label, flow, personId, at: this.state.clock.shift });
   }
 
-  private clueNear(pos: Vec): { id: number; pos: Vec } | null {
+  protected clueNear(pos: Vec): { id: number; pos: Vec } | null {
     const s = this.state;
     const truth = this.#hidden.incident;
     if (!truth) return null;
@@ -1081,7 +1145,7 @@ export class MissionSim {
     return found ? { id: found.id, pos: found.pos } : null;
   }
 
-  private investigate(): Result {
+  protected investigate(): Result {
     const s = this.state;
     const truth = this.#hidden.incident as IncidentTruth;
     const near = this.clueNear(s.player.pos);
@@ -1098,7 +1162,7 @@ export class MissionSim {
     return OK;
   }
 
-  private dig(): Result {
+  protected dig(): Result {
     const s = this.state;
     if (s.search.digCooldown > 0) return OK;
     s.search.digCooldown = DIG.strokeCooldown;
@@ -1108,19 +1172,29 @@ export class MissionSim {
     return OK;
   }
 
-  private completeExcavation(): void {
+  protected completeExcavation(): void {
     const s = this.state;
     const id = this.#hidden.strikeId;
+    if (id === null || !s.search.strike) return;
+    const patient = this.raisePatient(id, s.search.strike);
+    if (!patient) return;
+    this.log('rescue', `${patient.name} excavated ${this.clockText(s.clock.incident ?? 0)} after dispatch. Condition: ${patient.condition}.`);
+    this.say('Dispatch', `${patient.name} is out of the snow. Condition ${patient.condition.toLowerCase()}. Stabilise before you move them.`, 'good');
+  }
+
+  /** Someone who was missing is now in the Lead's hands at `pos`: they become the patient. */
+  protected raisePatient(id: number, pos: Vec): PatientState | null {
+    const s = this.state;
     const truth = this.#hidden.incident;
-    if (s.patient || id === null || !truth) return;
+    if (s.patient || !truth || !truth.people[id]) return null;
     const buried = truth.people[id];
     const person = s.people[id];
-    if (person.excavated) return;
+    if (person.excavated) return null;
     const vitality = this.#hidden.vitality[id];
     s.patient = {
       personId: id,
       name: buried.name,
-      pos: { ...(s.search.strike as Vec) },
+      pos: { ...pos },
       vitality,
       condition: conditionOf(vitality),
       stabilizeStep: 0,
@@ -1152,8 +1226,7 @@ export class MissionSim {
       this.moxieBrain.alertId = null;
     }
     this.emit({ kind: 'found' });
-    this.log('rescue', `${buried.name} excavated ${this.clockText(s.clock.incident ?? 0)} after dispatch. Condition: ${s.patient.condition}.`);
-    this.say('Dispatch', `${buried.name} is out of the snow. Condition ${s.patient.condition.toLowerCase()}. Stabilise before you move them.`, 'good');
+    return s.patient;
   }
 
   /**
@@ -1161,7 +1234,7 @@ export class MissionSim {
    * She works from what the crew can already see, pocket by pocket, so she finds the
    * next scent the way she found the first: by crossing it.
    */
-  private stepMoxieResume(): void {
+  protected stepMoxieResume(): void {
     if (!this.moxieResume) return;
     const s = this.state;
     const m = s.moxie;
@@ -1190,7 +1263,7 @@ export class MissionSim {
     this.say('Moxie', 'Moxie is off again without being asked: nose down, casting across the debris for a new line.', 'dog');
   }
 
-  private clockText(seconds: number): string {
+  protected clockText(seconds: number): string {
     const total = Math.max(0, Math.round(seconds));
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
   }
@@ -1258,7 +1331,7 @@ export class MissionSim {
     return OK;
   }
 
-  private deliver(mode: EvacMode): void {
+  protected deliver(mode: EvacMode): void {
     const s = this.state;
     const patient = s.patient;
     if (!patient || s.facts.deliveredAt !== null) return;
@@ -1392,11 +1465,13 @@ export class MissionSim {
       case 'deliver-sled':
         this.deliver('sled');
         return OK;
+      default:
+        return no('Nothing to do here');
     }
   }
 
   /** Put the rider beside the machine rather than on top of it. */
-  private stepOffVehicle(): void {
+  protected stepOffVehicle(): void {
     const p = this.state.player;
     const side = { x: -p.facing.y, y: p.facing.x };
     for (const k of [34, -34]) {
@@ -1430,7 +1505,7 @@ export class MissionSim {
       const presets = MANAGED_ZONE_IDS.filter((id) => ZONES[id].cannonPreset);
       const reasons = presets.map((id) => this.checkCannon(id));
       if (reasons.some((r) => r === null)) return null;
-      if (s.phase !== 'opening') return reasons[0];
+      if (!this.controlWindow()) return reasons[0];
       if (s.cannonCooldown > 0) return `Cannon crew resetting: ${Math.ceil(s.cannonCooldown)} s`;
       const closed = presets.filter((id) => s.zones[id].status !== 'open');
       if (closed.length === 0) return 'Close a preset zone first: North Bowl or Kestrel Chutes';
@@ -1477,7 +1552,7 @@ export class MissionSim {
     }
   }
 
-  private tick(dt: number): void {
+  protected tick(dt: number): void {
     const s = this.state;
     s.clock.shift += dt;
     s.clock.phaseElapsed += dt;
@@ -1546,7 +1621,7 @@ export class MissionSim {
     }
   }
 
-  private stepPhase(dt: number): void {
+  protected stepPhase(dt: number): void {
     const s = this.state;
     const sc = this.scenario;
 
@@ -1576,22 +1651,26 @@ export class MissionSim {
       return;
     }
 
-    if (s.phase === 'incident') {
-      for (const person of this.stillBuried()) {
-        this.#hidden.vitality[person.id] = Math.max(VITALITY.floor, this.#hidden.vitality[person.id] - VITALITY.buriedPerSecond * dt);
-      }
-      // Helpers keep digging between the player's own strokes.
-      if (!s.patient && s.search.strike && s.search.digProgress > 0 && s.search.digProgress < 1) {
-        let help = 0;
-        if (s.tomas.state === 'on-scene' && dist(s.tomas.pos, s.search.strike) < DIG.helperRange) help += DIG.tomasPerSecond;
-        if ((s.moxie.state === 'alert' || s.moxie.state === 'heel') && dist(s.moxie.pos, s.search.strike) < DIG.helperRange) help += DIG.moxiePerSecond;
-        s.search.digProgress = Math.min(1, s.search.digProgress + help * dt);
-        if (s.search.digProgress >= 1) this.completeExcavation();
-      }
+    if (s.phase === 'incident') this.stepBuried(dt);
+  }
+
+  /** The clock on whoever is still under the snow, and the help the crew gives with the digging. */
+  protected stepBuried(dt: number): void {
+    const s = this.state;
+    for (const person of this.stillBuried()) {
+      this.#hidden.vitality[person.id] = Math.max(VITALITY.floor, this.#hidden.vitality[person.id] - VITALITY.buriedPerSecond * dt);
+    }
+    // Helpers keep digging between the player's own strokes.
+    if (!s.patient && s.search.strike && s.search.digProgress > 0 && s.search.digProgress < 1) {
+      let help = 0;
+      if (s.tomas.state === 'on-scene' && dist(s.tomas.pos, s.search.strike) < DIG.helperRange) help += DIG.tomasPerSecond;
+      if ((s.moxie.state === 'alert' || s.moxie.state === 'heel') && dist(s.moxie.pos, s.search.strike) < DIG.helperRange) help += DIG.moxiePerSecond;
+      s.search.digProgress = Math.min(1, s.search.digProgress + help * dt);
+      if (s.search.digProgress >= 1) this.completeExcavation();
     }
   }
 
-  private beginStorm(): void {
+  protected beginStorm(): void {
     const s = this.state;
     if (s.phase !== 'opening') return;
     this.transition('storm');
@@ -1611,7 +1690,7 @@ export class MissionSim {
     }
   }
 
-  private naturalReleases(): void {
+  protected naturalReleases(): void {
     const s = this.state;
     for (const id of MANAGED_ZONE_IDS) {
       const z = s.zones[id];
@@ -1644,7 +1723,7 @@ export class MissionSim {
     }
   }
 
-  private beginIncident(): void {
+  protected beginIncident(): void {
     const s = this.state;
     const plan = planIncident(s.seed, s.facts.intel);
     const count = plan.truth.people.length;
@@ -1680,7 +1759,7 @@ export class MissionSim {
     this.tomasRespond();
   }
 
-  private finish(): void {
+  protected finish(): void {
     const s = this.state;
     if (s.phase !== 'evacuation') return;
     this.transition('debrief');
@@ -1691,11 +1770,11 @@ export class MissionSim {
   // Movement
   // -------------------------------------------------------------------------
 
-  private inDenseDebris(p: Vec): boolean {
+  protected inDenseDebris(p: Vec): boolean {
     return this.state.debris.some((d) => d.coverage > 0.5 && pointInPolygon(p, d.polygon));
   }
 
-  private movePlayer(dt: number): void {
+  protected movePlayer(dt: number): void {
     const s = this.state;
     const p = s.player;
     let dir = normalize(this.input);
@@ -1767,7 +1846,7 @@ export class MissionSim {
     }
   }
 
-  private stepChannel(dt: number): void {
+  protected stepChannel(dt: number): void {
     const s = this.state;
     const c = s.player.channel;
     if (!c) return;
@@ -1795,17 +1874,18 @@ export class MissionSim {
     const total = s.people.length;
     const rescued = s.people.filter((p) => p.status === 'rescued').length;
     if (total > 1) this.emit({ kind: 'rescued', rescued, total });
+    this.afterStabilized(patient, rescued, total);
+  }
 
+  /** What happens to a patient once they are stable: sheltered while the search goes on, or packaged to move. */
+  protected afterStabilized(patient: PatientState, rescued: number, total: number): void {
+    const s = this.state;
+    const person = s.people[patient.personId];
     if (rescued < total) {
       // Not the last: they stay sheltered where they were dug out, and the search goes on.
       const left = total - rescued;
       s.patient = null;
-      s.search.strike = null;
-      s.search.digProgress = 0;
-      s.search.lastReading = null;
-      s.search.markers = s.search.markers.filter((m) => !((m.kind === 'alert' || m.kind === 'strike') && m.personId === person.id));
-      this.#hidden.strikeId = null;
-      this.#hidden.lastProbeDistance = null;
+      this.forgetStrike(person.id);
       this.log('rescue', `${patient.name} stabilised and sheltered at the dig site. ${rescued} of ${total} rescued.`);
       this.say('Dispatch', `${patient.name} is stable and sheltered${s.tomas.state === 'on-scene' ? ', and Tomas has eyes on them' : ''}. ${rescued} of ${total} rescued. ${left === 1 ? 'One person is' : `${COUNT_WORDS[left]} people are`} still under the snow: keep searching.`, 'good');
       this.toast(`${rescued} of ${total} rescued`, 'good');
@@ -1829,7 +1909,7 @@ export class MissionSim {
     );
   }
 
-  private stepPatient(dt: number): void {
+  protected stepPatient(dt: number): void {
     const s = this.state;
     const patient = s.patient;
     if (!patient || patient.carrier === 'delivered') return;
@@ -1848,7 +1928,7 @@ export class MissionSim {
   // Crew
   // -------------------------------------------------------------------------
 
-  private stepTomas(dt: number): void {
+  protected stepTomas(dt: number): void {
     const s = this.state;
     const t = s.tomas;
     if (t.state === 'traveling') {
@@ -1858,7 +1938,7 @@ export class MissionSim {
         t.status = cp ? `Posted at ${cp.name}` : 'Posted';
       }
     }
-    if (t.state === 'posted' && t.zoneId && s.phase === 'opening') {
+    if (t.state === 'posted' && t.zoneId && this.controlWindow()) {
       const z = s.zones[t.zoneId];
       const needs = z.status === 'needs-recheck' || (z.status === 'closed' && this.#hidden.knowledge[t.zoneId].weakLayer !== 'tested');
       if (needs && dist(t.pos, controlPointOf(t.zoneId).pos) < 40) {
@@ -1901,7 +1981,7 @@ export class MissionSim {
     }
   }
 
-  private tomasRespond(): void {
+  protected tomasRespond(): void {
     const s = this.state;
     const t = s.tomas;
     const nb = s.zones['north-bowl'];
@@ -1923,7 +2003,7 @@ export class MissionSim {
   // Slides
   // -------------------------------------------------------------------------
 
-  private stepSlides(dt: number): void {
+  protected stepSlides(dt: number): void {
     const s = this.state;
     for (const slide of s.slides) {
       slide.progress = Math.min(1, slide.progress + dt / slide.duration);
@@ -1937,7 +2017,7 @@ export class MissionSim {
   // Tracking
   // -------------------------------------------------------------------------
 
-  private trackRestricted(dt: number): void {
+  protected trackRestricted(dt: number): void {
     const s = this.state;
     for (const id of Object.keys(ZONES) as ZoneId[]) {
       const inside = this.isRestricted(id) && pointInPolygon(s.player.pos, ZONES[id].polygon);
@@ -1954,7 +2034,7 @@ export class MissionSim {
     }
   }
 
-  private trackLandmarks(): void {
+  protected trackLandmarks(): void {
     const s = this.state;
     const now = s.clock.shift;
     for (const id of Object.keys(LANDMARKS) as LandmarkId[]) {

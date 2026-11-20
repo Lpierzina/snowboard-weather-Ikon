@@ -167,6 +167,8 @@ const OBJECTIVE_PLACES: Record<Phase, readonly LandmarkId[]> = {
   incident: ['hourglass-toe', 'rope-gate'],
   evacuation: ['bowl-bench', 'bench-lz', 'aid-station'],
   debrief: [],
+  muster: ['summit-station'],
+  tour: ['base-lodge', 'aid-station'],
 };
 
 /** Trail names worth printing on the overview; the rest appear on zoom. */

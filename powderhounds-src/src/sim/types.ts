@@ -5,15 +5,34 @@ import type { Vec } from './geometry';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
 
-export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief';
+/**
+ * A patrol shift runs briefing, opening, storm, incident, evacuation, debrief.
+ * A guided tour runs briefing (the plan), muster, tour, and drops into incident
+ * and back out of it as often as the run needs, then debrief.
+ */
+export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief' | 'muster' | 'tour';
 
-/** Every legal phase change. Anything else is a bug. */
+/** Every legal phase change on a patrol shift. Anything else is a bug. */
 export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   briefing: ['opening'],
   opening: ['storm'],
   storm: ['incident'],
   incident: ['evacuation'],
   evacuation: ['debrief'],
+  debrief: [],
+  muster: [],
+  tour: [],
+};
+
+/** Every legal phase change on a guided tour. An incident can open and close more than once. */
+export const TOUR_TRANSITIONS: Record<Phase, readonly Phase[]> = {
+  briefing: ['muster'],
+  muster: ['tour'],
+  tour: ['incident', 'debrief'],
+  incident: ['tour'],
+  opening: [],
+  storm: [],
+  evacuation: [],
   debrief: [],
 };
 
@@ -71,7 +90,8 @@ export interface ZoneState {
   closedAt: number | null;
 }
 
-export type PlayerMode = 'foot' | 'snowmobile' | 'towing' | 'snowcat';
+/** `ski` is the Lead on a guided tour, riding at the front of the group. */
+export type PlayerMode = 'foot' | 'snowmobile' | 'towing' | 'snowcat' | 'ski';
 
 export interface Channel {
   kind: 'recheck' | 'stabilize';
@@ -187,7 +207,8 @@ export interface PatientState {
 export interface TomasState {
   pos: Vec;
   facing: Vec;
-  state: 'posted' | 'traveling' | 'rechecking' | 'responding' | 'on-scene';
+  /** `transport` is a tour state: he is towing a guest on the sled to the Base Aid Station or to the snowcat. */
+  state: 'posted' | 'traveling' | 'rechecking' | 'responding' | 'on-scene' | 'transport';
   /** Landmark he is posted at or heading for. */
   post: LandmarkId | NodeId;
   path: Vec[];
@@ -261,8 +282,11 @@ export type RiderKind = 'ski' | 'board';
 export interface GuestState {
   id: number;
   pos: Vec;
-  state: 'waiting' | 'lift' | 'skiing' | 'shaken' | 'held';
+  /** `away` is a tour state: nobody in the group can see this guest, so no view draws them. */
+  state: 'waiting' | 'lift' | 'skiing' | 'shaken' | 'held' | 'away';
   variant: number;
+  /** Which outfit to draw, when the guest has one of their own. Tour guests do. */
+  outfit?: number;
   facing: Vec;
   kind: RiderKind;
   /** -1..1: how hard the rider is leaning into the turn, positive toward their right. Zero at the edge change. */
@@ -339,7 +363,9 @@ export interface Interaction {
     | 'load-snowcat'
     | 'handoff-helicopter'
     | 'deliver-snowcat'
-    | 'deliver-sled';
+    | 'deliver-sled'
+    | 'rejoin'
+    | 'handover';
   label: string;
   ok: boolean;
   reason: string;
@@ -362,7 +388,10 @@ export type SimEvent =
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
   | { kind: 'weather'; weather: Weather }
   | { kind: 'delivered'; mode: EvacMode }
-  | { kind: 'restricted'; zoneId: ZoneId };
+  | { kind: 'restricted'; zoneId: ZoneId }
+  | { kind: 'tour'; cue: TourCue; guestId?: number };
+
+export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall';
 
 export type EvacMode = 'snowcat' | 'sled' | 'helicopter';
 
@@ -371,7 +400,7 @@ export interface TimelineEntry {
   at: number;
   phase: Phase;
   text: string;
-  tag: 'recon' | 'staging' | 'closure' | 'mitigation' | 'weather' | 'release' | 'dispatch' | 'response' | 'search' | 'rescue' | 'evac' | 'crew';
+  tag: 'recon' | 'staging' | 'closure' | 'mitigation' | 'weather' | 'release' | 'dispatch' | 'response' | 'search' | 'rescue' | 'evac' | 'crew' | 'tour';
 }
 
 /** Structured record of what actually happened. The debrief is built from this alone. */
@@ -465,7 +494,7 @@ export interface ScoreLine {
 }
 
 export interface ScoreCard {
-  key: 'preparedness' | 'decisions' | 'crew' | 'rescue' | 'delivery';
+  key: 'preparedness' | 'decisions' | 'crew' | 'rescue' | 'delivery' | 'plan' | 'pace' | 'group' | 'response' | 'headcount';
   label: string;
   score: number;
   lines: ScoreLine[];
@@ -482,11 +511,221 @@ export interface Debrief {
   connections: { cause: string; effect: string }[];
   suggestion: { title: string; text: string };
   stats: { label: string; value: string }[];
+  /** Present on a guided tour only. */
+  tour?: TourDebrief;
+}
+
+// ---------------------------------------------------------------------------
+// Guided tour
+// ---------------------------------------------------------------------------
+
+export type TourHazardKind = 'cliff' | 'rock' | 'no-entry';
+export type TourMarkerKind = 'waypoint' | 'regroup' | TourHazardKind;
+
+/** One point of the line the guests follow. A regroup point is also where they stop and wait. */
+export interface TourRoutePoint {
+  id: number;
+  pos: Vec;
+  regroup: boolean;
+  name: string;
+  /** The first and last points are the top of the lift and the lodge. They cannot be moved or removed. */
+  fixed: boolean;
+  /** The Lead has been here on this run. */
+  reached: boolean;
+}
+
+export interface TourHazard {
+  id: number;
+  kind: TourHazardKind;
+  pos: Vec;
+  name: string;
+}
+
+export interface TourRouteIssue {
+  /** Index of the route point this leg starts from. */
+  leg: number;
+  kind: 'closed' | 'boundary' | 'debris' | 'rock' | 'timber' | 'bounds';
+  at: Vec;
+  text: string;
+  /** The same problem without the leg it is on, so several legs with one cause read as one line. */
+  what: string;
+}
+
+export interface TourRouteCheck {
+  /** Every leg can be ridden: no rock, building, timber or edge of the map in the way. */
+  connected: boolean;
+  /** Connected, and nothing on it is closed or under debris. */
+  ok: boolean;
+  length: number;
+  issues: TourRouteIssue[];
+  /** The managed zones the line passes through, in order. */
+  zones: ManagedZoneId[];
+}
+
+export type TourGuestStatus = 'with-group' | 'separated' | 'located' | 'awaiting-rescue' | 'at-lodge' | 'handed-off';
+export type TourTrouble = 'drifting' | 'lagging' | 'stopped' | 'missed-turn' | 'refusing';
+export type TourIncidentKind = 'lost' | 'injury' | 'tree-well' | 'avalanche';
+
+/** One guest on the tour, by roster order. `id` is also their index in `MissionState.guests`. */
+export interface TourGuest {
+  id: number;
+  name: string;
+  kind: RiderKind;
+  outfit: number;
+  /** 0..1 each. Ability sets their pace, confidence how far they trust themselves off the line, follow how closely they stick to it. */
+  ability: number;
+  confidence: number;
+  follow: number;
+  /** One line the roster shows about how they ride. */
+  note: string;
+  /** Carried equipment, confirmed at the summit. Not a live position: nothing on any screen tracks a guest by it. */
+  beacon: boolean;
+  status: TourGuestStatus;
+  /** What is going wrong right now, while there is still time to do something about it. */
+  trouble: TourTrouble | null;
+  /** Where the group last had eyes on them, once they are separated. */
+  lastSeen: Vec | null;
+  /** What happened to them, once something has. */
+  incident: TourIncidentKind | null;
+  /** 0..1 */
+  mood: number;
+  /** One short line for the roster. */
+  line: string;
+}
+
+export interface TourWarning {
+  id: number;
+  guestId: number;
+  kind: TourTrouble;
+  text: string;
+  /** Tour-clock second it started. */
+  since: number;
+}
+
+export interface TourAlert {
+  at: number;
+  guestIds: number[];
+  /** What the Lead knows when the alert goes up: somebody is not there, or a slide took them. */
+  kind: 'missing' | 'avalanche';
+  text: string;
+  /** The Lead has told the rest of the group where to wait. */
+  held: boolean;
+  /** Where Hold / Regroup would gather them right now. */
+  holdName: string;
+}
+
+export interface TourIncidentRecord {
+  kind: TourIncidentKind;
+  guestIds: number[];
+  names: string[];
+  at: number;
+  /** Tour-clock second everyone in it was back with the group or handed over. Null while it is open. */
+  resolvedAt: number | null;
+  cause: string;
+  /** How each person was found. */
+  foundBy: ('moxie' | 'lead' | 'probe')[];
+  heldAt: string | null;
+  /** Seconds between Moxie's break and the group being told to hold. */
+  holdDelay: number | null;
+}
+
+export interface TourTransport {
+  guestIds: number[];
+  names: string[];
+  /** On the sled behind Tomas, in the snowcat with Ines, or done. */
+  carrier: 'sled' | 'snowcat' | 'delivered';
+  to: 'aid' | 'cat';
+  pos: Vec;
+  facing: Vec;
+  condition: Condition;
+  /** Outfit of the guest on the sled, for drawing. */
+  outfit: number;
+  startedAt: number;
+  deliveredAt: number | null;
+}
+
+export interface TourStats {
+  /** Metres the Lead has travelled since leading out. */
+  distance: number;
+  /** Regroup points where the whole group gathered before moving on. */
+  regroupsGathered: string[];
+  /** Regroup points the Lead rode past without the group gathering. */
+  regroupsSkipped: string[];
+  holds: number;
+  follows: number;
+  /** Seconds with somebody strung out well behind their place in the line. */
+  strungOutSeconds: number;
+  /** Seconds the group spent riding together in the chutes and the glades. */
+  flowSeconds: number;
+  /** Linked turns made in the chutes and the glades. */
+  powderTurns: number;
+  /** Seconds any of the group spent in closed terrain. */
+  closedSeconds: number;
+  warnings: number;
+  callBacks: number;
+  falls: number;
+  /** Seconds guests stood waiting during incidents. */
+  waitSeconds: number;
+  exit: 'cache-road' | 'homeward' | 'other' | null;
+  /** The route preset the plan started from, and whether it was changed. */
+  preset: string;
+  edited: boolean;
+  /** The plan as it stood when the Lead led out. Null until then. */
+  plan: {
+    length: number;
+    regroupPoints: string[];
+    notesMarked: number;
+    notesTotal: number;
+    zones: ManagedZoneId[];
+    /** Whether Kestrel Chutes had been rechecked and reopened. */
+    kestrelOpen: boolean;
+    kestrelControl: 'none' | 'recheck' | 'cannon-no-result' | 'cannon-release';
+  } | null;
+}
+
+export interface TourState {
+  stage: 'plan' | 'muster' | 'descent' | 'complete';
+  /** The fictional conditions board for the tour terrain. */
+  conditions: string[];
+  /** What the guide's notes say needs a marker, and whether a hazard marker is on it yet. */
+  guideNotes: { id: string; kind: TourHazardKind; text: string; covered: boolean }[];
+  route: TourRoutePoint[];
+  hazards: TourHazard[];
+  check: TourRouteCheck;
+  guests: TourGuest[];
+  beaconsChecked: boolean;
+  order: 'follow' | 'hold';
+  /** Where the group is gathering or gathered, when it has been told to. */
+  hold: { name: string; pos: Vec; gathered: number; of: number } | null;
+  /** Seconds since leading out. */
+  clock: number;
+  warnings: TourWarning[];
+  alert: TourAlert | null;
+  incidents: TourIncidentRecord[];
+  transport: TourTransport | null;
+  headcount: { total: number; withGroup: number; separated: number; awaitingRescue: number; atLodge: number; handedOff: number };
+  /** Metres from the Lead back to the last guest still with the group. */
+  spread: number;
+  /** True while the Lead is somewhere the group has been told not to go. */
+  offRoute: boolean;
+  stats: TourStats;
+}
+
+export interface TourDebrief {
+  title: string;
+  outcome: string;
+  headcount: { name: string; status: TourGuestStatus; how: string }[];
+  route: string[];
+  regroups: string[];
+  incidents: string[];
+  experience: string;
 }
 
 export interface MissionState {
   seed: string;
   scenarioName: string;
+  /** Null on a patrol shift. */
+  tour: TourState | null;
   phase: Phase;
   paused: boolean;
   clock: {

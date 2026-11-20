@@ -53,6 +53,8 @@ const ACTION: Record<Interaction['id'], ActionLabel> = {
   'handoff-helicopter': { title: 'Hand Off', note: 'Flight crew' },
   'deliver-snowcat': { title: 'Unload', note: 'Aid Station' },
   'deliver-sled': { title: 'Deliver', note: 'Aid Station' },
+  rejoin: { title: 'Bring Back', note: 'To the group' },
+  handover: { title: 'Hand Over', note: 'To Tomas' },
 };
 
 /** The action button says what it will do. With nothing in reach it says so instead of "Interact". */

@@ -28,6 +28,8 @@ const PHASE_NAME: Record<Phase, string> = {
   incident: 'Incident response',
   evacuation: 'Evacuation',
   debrief: 'Debrief',
+  muster: 'Meeting the group',
+  tour: 'Leading the tour',
 };
 
 const ABILITY_INFO: Record<AbilityId, { name: string; text: string }> = {
