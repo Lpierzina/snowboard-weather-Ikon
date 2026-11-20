@@ -2,10 +2,10 @@ import { describe, expect, test } from 'vitest';
 import { Autopilot } from '../src/sim/autopilot';
 import { dist, pointInPolygon } from '../src/sim/geometry';
 import { MissionSim } from '../src/sim/mission';
-import { NODES, ZONES } from '../src/sim/resort';
+import { LANDMARKS, NODES, ZONES } from '../src/sim/resort';
 import { ALTERNATE_SEED, DEFAULT_SEED, SCENARIOS, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_SEED, TOUR_TEN_SEED, scenarioKind, tourGroupSize } from '../src/sim/scenario';
 import { TourSim, isTour } from '../src/sim/tour';
-import { TOUR_FEATURES, TOUR_PRESETS, featureCovered, rideableSpot } from '../src/sim/tour-terrain';
+import { TOUR_FEATURES, TOUR_PRESETS, TOUR_START, featureCovered, rideableSpot } from '../src/sim/tour-terrain';
 import type { TourGuestStatus } from '../src/sim/types';
 import type { TourPlan, TourRun } from './tour';
 import { finishTour, gatherAndGo, moveUntil, musterTour, planTour, rejoinGroup, respondToAlert, rideLine, startTour, tourOf } from './tour';
@@ -85,7 +85,11 @@ describe('planning the tour', () => {
       for (const p of t.route) expect(rideableSpot(p.pos), `${preset.id}: ${p.name}`).toBe(true);
       // Summit Station, Spruce Glades, the Cache Road turn, Cache Road and Base Lodge are all on it.
       const near = (node: keyof typeof NODES): boolean => t.route.some((p) => dist(p.pos, NODES[node]) < 1);
-      expect(near('summit') && near('glades-gate') && near('cache-turn') && near('junction') && near('tower-three') && near('plaza'), preset.id).toBe(true);
+      expect(near('glades-gate') && near('cache-turn') && near('junction') && near('tower-three') && near('plaza'), preset.id).toBe(true);
+      // The line starts on the summit flat, a few turns from the top of the chair and clear of the station itself.
+      expect(t.route[0].name).toBe('Summit Station');
+      expect(dist(t.route[0].pos, TOUR_START)).toBeLessThan(1);
+      expect(dist(TOUR_START, NODES.summit)).toBeLessThan(200);
       expect(t.check.zones.includes('spruce-glades'), preset.id).toBe(true);
     }
     expect(sim.applyPreset('homeward').ok).toBe(true);
@@ -212,7 +216,8 @@ describe('meeting the group', () => {
     pilot.run(2);
 
     const lead = sim.state.player;
-    expect(dist(lead.pos, NODES.summit)).toBeLessThan(1);
+    expect(dist(lead.pos, TOUR_START)).toBeLessThan(1);
+    expect(dist(lead.pos, LANDMARKS['summit-station'].pos)).toBeLessThan(200);
     expect(lead.mode).toBe('ski');
     const along = (p: { x: number; y: number }): number => (p.x - lead.pos.x) * lead.facing.x + (p.y - lead.pos.y) * lead.facing.y;
     const behind = sim.state.guests.map((g) => along(g.pos));
@@ -239,7 +244,7 @@ describe('meeting the group', () => {
     pilot.run(4);
     sim.setMoveInput({ x: 0, y: 0 });
     expect(sim.state.phase).toBe('muster');
-    expect(dist(lead.pos, NODES.summit)).toBeLessThan(1);
+    expect(dist(lead.pos, TOUR_START)).toBeLessThan(1);
     sim.state.guests.forEach((g, i) => expect(dist(g.pos, spots[i])).toBeLessThan(0.01));
     expect(sim.leadOut().ok).toBe(true);
     expect(sim.state.phase).toBe('tour');
@@ -462,6 +467,9 @@ describe('a guest who misses the Cache Road turn', () => {
     expect(d.tour!.headcount.find((h) => h.name === guest.name)!.how).toMatch(/found and brought back/);
     const clean = playClean(TOUR_SEED).sim.state.debrief!;
     expect(d.total).toBeLessThan(clean.total);
+    // The best outcome is a clean run: bringing someone back is credited, and it is not that.
+    expect(clean.rank).toBe('Lead Guide');
+    expect(d.rank).not.toBe('Lead Guide');
   });
 });
 
@@ -569,10 +577,28 @@ describe('an avalanche with more than one guest caught', () => {
     expect(caught.every((g) => g.incident === 'avalanche')).toBe(true);
     expect(sim.state.phase).toBe('tour');
 
-    // The way out does not need anyone to enter closed terrain they are not already in.
+    // The way out does not cross the debris. Patrol flags the west chute and the marked line moves to it.
+    const debris = ZONES['kestrel-chutes'].debrisPolygon;
+    expect(t.check.ok).toBe(true);
+    expect(t.check.issues).toEqual([]);
+    expect(t.route.some((p) => p.name === 'Below the west chute' && p.regroup)).toBe(true);
+    expect(t.route.filter((p) => !p.reached).some((p) => pointInPolygon(p.pos, debris))).toBe(false);
+    expect(sim.state.radio.some((m) => m.from === 'Tomas' && /flagged the way out/.test(m.text))).toBe(true);
+    // The group was held on a regroup point of its own, above the debris, not sent down through it.
+    expect(t.incidents[0].heldAt).toMatch(/Kestrel Chutes/);
+    expect(pointInPolygon(t.hold!.pos, debris)).toBe(false);
+
     rejoinGroup(run);
+    let crossed = false;
+    const step = sim.step.bind(sim);
+    sim.step = (dt: number): void => {
+      step(dt);
+      if (sim.state.phase === 'tour' && sim.state.guests.some((g) => g.state !== 'away' && pointInPolygon(g.pos, debris))) crossed = true;
+    };
     rideLine(run);
     expect(finishTour(run, 600)).toBe(true);
+    expect(crossed).toBe(false);
+    expect(t.stats.closedSeconds).toBe(0);
     expect(caught.every((g) => g.status === 'handed-off')).toBe(true);
     expect(t.headcount.handedOff).toBe(caught.length);
     expect(t.headcount.atLodge).toBe(t.guests.length - caught.length);
@@ -580,6 +606,28 @@ describe('an avalanche with more than one guest caught', () => {
     expect(d.tour!.incidents[0]).toMatch(/released under the group/);
     expect(d.suggestion.title).toMatch(/Test Kestrel Chutes/);
     expect(['Tail Guide', 'Trainee Guide']).toContain(d.rank);
+  });
+
+  test('leaves a line that was already clear of the debris as the Lead marked it', { timeout: 60000 }, () => {
+    const run = fresh(TOUR_LOADED_SEED);
+    const { sim } = run;
+    const t = tourOf(sim);
+    planTour(run, { preset: 'west-chute', kestrel: 'recheck-only' });
+    musterTour(run);
+    sim.leadOut();
+    rideLine(run);
+    expect(sim.state.phase).toBe('incident');
+    expect(t.alert!.kind).toBe('avalanche');
+    const ahead = t.route.filter((p) => !p.reached).map((p) => p.name);
+    respondToAlert(run);
+    expect(t.check.ok).toBe(true);
+    expect(t.route.filter((p) => !p.reached).map((p) => p.name)).toEqual(ahead);
+    expect(sim.state.radio.some((m) => m.from === 'Tomas' && /Your marked line stays clear/.test(m.text))).toBe(true);
+    rejoinGroup(run);
+    rideLine(run);
+    expect(finishTour(run, 600)).toBe(true);
+    expect(t.stats.closedSeconds).toBe(0);
+    expect(t.headcount.atLodge + t.headcount.handedOff).toBe(t.guests.length);
   });
 
   test('never happens on a slope the cannon and the recheck cleared', { timeout: 30000 }, () => {
@@ -639,7 +687,7 @@ describe('closed terrain', () => {
     musterTour(run);
     expect(sim.leadOut().ok).toBe(true);
     const chute = TOUR_PRESETS[0].points;
-    for (const p of chute.slice(1, 5)) moveUntil(run, p.pos, 30, () => false);
+    for (const p of chute.slice(1, 4)) moveUntil(run, p.pos, 30, () => false);
     pilot.run(2);
     // Off the marked line: someone careful has stopped rather than guess, and Moxie is watching them.
     const stopped = t.guests.filter((g) => g.trouble === 'stopped');
@@ -649,7 +697,7 @@ describe('closed terrain', () => {
     // A call gets them moving, and the Lead goes under the rope.
     expect(sim.follow().ok).toBe(true);
     expect(t.guests.some((g) => g.trouble === 'stopped')).toBe(false);
-    for (const p of chute.slice(5, 7)) moveUntil(run, p.pos, 30, () => false);
+    for (const p of chute.slice(4, 6)) moveUntil(run, p.pos, 30, () => false);
     pilot.run(8);
     expect(sim.state.zones['kestrel-chutes'].status).toBe('closed');
     expect(t.stats.closedSeconds).toBeGreaterThan(1);

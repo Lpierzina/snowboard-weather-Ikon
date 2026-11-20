@@ -276,7 +276,8 @@ function experience(t: TourState): string {
   if (slide(t)) parts.push('They saw the slope go with their friends on it. Nobody will forget that.');
   else if (t.incidents.length > 0) parts.push(st.waitSeconds > 150 ? 'They also spent a long, cold wait on the hill while one of their own was brought back.' : 'They watched one of their own get brought back, and it stayed with them.');
   else if (st.callBacks > 0) parts.push('When someone started to wander, you had them back before it mattered.');
-  parts.push(mood > 0.75 ? 'They would book it again tomorrow.' : mood > 0.5 ? 'They went home content.' : 'They went home quiet.');
+  if (slide(t)) parts.push('They went home quiet.');
+  else parts.push(mood > 0.75 ? 'They would book it again tomorrow.' : mood > 0.5 ? 'They went home content.' : 'They went home quiet.');
   return parts.join(' ');
 }
 
@@ -332,7 +333,8 @@ export function buildTourDebrief(state: MissionState): Debrief {
   const scores = [planCard(t), paceCard(t), groupCard(t), responseCard(t), headcountCard(t)];
   // Every guest who came to harm costs the day outright, on top of what the cards say.
   const total = Math.max(0, Math.round(scores.reduce((sum, s) => sum + s.score * (WEIGHTS[s.key] ?? 0), 0)) - Math.min(18, 6 * harmed(t)));
-  const rank = total >= 92 ? 'Lead Guide' : total >= 78 ? 'Tour Guide' : total >= 60 ? 'Tail Guide' : 'Trainee Guide';
+  // The top rank is for a day when nobody left the group. Getting someone back is credited in the cards, not here.
+  const rank = total >= 92 && t.incidents.length === 0 ? 'Lead Guide' : total >= 78 ? 'Tour Guide' : total >= 60 ? 'Tail Guide' : 'Trainee Guide';
 
   const count = t.guests.length;
   const lodge = t.guests.filter((g) => g.status === 'at-lodge').length;

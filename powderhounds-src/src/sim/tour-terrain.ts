@@ -11,7 +11,8 @@ import type { ManagedZoneId, ZoneId } from './resort';
 import { KESTREL_RIBS, LANDMARKS, NODES, NODE_NAMES, PLAY_BOUNDS, TREELINE_BAND, inBuilding, inRock, openSnow, treelineY, zoneAt } from './resort';
 import type { DebrisField, TourHazardKind, TourRouteCheck, TourRouteIssue, ZoneStatus } from './types';
 
-export const TOUR_START = NODES.summit;
+/** The flat beside the top of the Stormline Chair, clear of the station roof and the lift line, where the group gathers. */
+export const TOUR_START: Vec = { x: 1985, y: 830 };
 export const TOUR_END = NODES.plaza;
 
 /** Riders give a rock rib this much room. */
@@ -36,7 +37,6 @@ export interface TourPreset {
 
 const APPROACH: RouteSeed[] = [
   { pos: TOUR_START, name: 'Summit Station' },
-  { pos: { x: 1900, y: 792 } },
   { pos: { x: 2010, y: 760 } },
   { pos: { x: 2086, y: 676 } },
   { pos: { x: 2118, y: 628 }, regroup: true, name: 'Kestrel entrance' },
@@ -113,6 +113,19 @@ export const TOUR_PRESETS: readonly TourPreset[] = [
 ];
 
 export const STARTER_PRESET: TourPreset['id'] = 'main-chute';
+
+/**
+ * The way out of Kestrel Chutes once its main runout has slid: over the top of the middle
+ * rib and down the west chute, which the debris does not reach. Patrol flags it after a slide
+ * so that nobody still on the slope has to cross the debris to get down.
+ */
+export const KESTREL_EXIT: readonly RouteSeed[] = [
+  { pos: { x: 2410, y: 860 } },
+  { pos: { x: 2350, y: 940 } },
+  { pos: { x: 2332, y: 1185 } },
+  { pos: { x: 2298, y: 1335 } },
+  { pos: { x: 2330, y: 1500 }, regroup: true, name: 'Below the west chute' },
+];
 
 /**
  * The places the guide's notes call out. `lure` is untracked snow that pulls a
@@ -216,6 +229,8 @@ export interface RouteCheckInput {
   points: readonly { pos: Vec; name: string }[];
   zones: Readonly<Record<ZoneId, { status: ZoneStatus }>>;
   debris: readonly DebrisField[];
+  /** A sector that has slid with the group in it. Leaving it by a line clear of the debris is the way out, not a closure broken. */
+  exitZone?: ZoneId | null;
 }
 
 function issueAt(p: Vec, input: RouteCheckInput): { kind: TourRouteIssue['kind']; what: string } | null {
@@ -227,7 +242,7 @@ function issueAt(p: Vec, input: RouteCheckInput): { kind: TourRouteIssue['kind']
   if (zone) {
     if (zone.kind === 'boundary') return { kind: 'boundary', what: `leaves the operating area into ${zone.name}` };
     const status = input.zones[zone.id].status;
-    if (status !== 'open') return { kind: 'closed', what: `enters ${zone.name}, which is ${STATUS_WORDS[status]}` };
+    if (status !== 'open' && zone.id !== input.exitZone) return { kind: 'closed', what: `enters ${zone.name}, which is ${STATUS_WORDS[status]}` };
   }
   if (input.debris.some((d) => d.coverage > 0.5 && pointInPolygon(p, d.polygon))) return { kind: 'debris', what: 'crosses avalanche debris' };
   return null;
