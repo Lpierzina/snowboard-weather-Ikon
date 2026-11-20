@@ -12,8 +12,9 @@ import { fixtureSeed } from '../sim/fixtures';
 import { MissionSim, edgesUnderDebris } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
-import { DEFAULT_SEED } from '../sim/scenario';
-import type { AbilityId, Result, SimEvent } from '../sim/types';
+import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
+import { TourSim, isTour } from '../sim/tour';
+import type { AbilityId, Result, SimEvent, TourCue, TourMarkerKind } from '../sim/types';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
 import type { CameraSubject } from './camera';
@@ -63,6 +64,29 @@ const MOVE_KEYS: Record<string, Vec> = {
   ArrowRight: { x: 1, y: 0 },
 };
 export const ABILITY_ORDER: readonly AbilityId[] = ['moxie-search', 'moxie-recall', 'probe', 'patrol-charge', 'ridge-cannon', 'drone', 'snowcat', 'helicopter'];
+
+/** One simulation class per kind of scenario, picked by the seed, so a seed link opens the scenario it names. */
+function createSim(seed: string): MissionSim {
+  return scenarioKind(seed) === 'tour' ? new TourSim(seed) : new MissionSim(seed);
+}
+
+const TOUR_SOUND: Partial<Record<TourCue, SoundName>> = {
+  muster: 'good',
+  beacons: 'good',
+  'lead-out': 'whistle',
+  hold: 'whistle',
+  follow: 'whistle',
+  gathered: 'good',
+  warning: 'whine',
+  'called-back': 'click',
+  missing: 'bark',
+  found: 'found',
+  rejoined: 'good',
+  handover: 'good',
+  handoff: 'good',
+  lodge: 'good',
+  fall: 'deny',
+};
 
 const query = (q: string): boolean => typeof window.matchMedia === 'function' && window.matchMedia(q).matches;
 
@@ -151,6 +175,10 @@ export class App {
    */
   camCue: { subject: CameraSubject; ability: AbilityId | null; serial: number } | null = null;
   lastTap: { pos: Vec; serial: number } | null = null;
+  /** Guided tour: the marker the next tap on the map places, the marker the next tap moves, and the marker that is selected. */
+  tourTool: TourMarkerKind | null = null;
+  tourMove: number | null = null;
+  tourMarker: number | null = null;
 
   private keys = new Set<string>();
   private nextToast = 1;
@@ -171,7 +199,7 @@ export class App {
     this.sound.enabled = this.settings.sound;
     this.touch = query('(pointer: coarse)') || (query('(hover: none)') && navigator.maxTouchPoints > 0);
     this.hybrid = query('(any-pointer: fine)');
-    this.sim = new MissionSim(this.seed);
+    this.sim = createSim(this.seed);
     this.sim.drainEvents();
     this.bindKeys();
     this.bindPointers();
@@ -181,8 +209,9 @@ export class App {
 
   restart(seed: string): void {
     this.seed = seed.trim() || DEFAULT_SEED;
-    this.sim = new MissionSim(this.seed);
+    this.sim = createSim(this.seed);
     this.sim.drainEvents();
+    this.clearTourTools();
     this.view = 'ops';
     this.selection = { zone: null, landmark: null };
     this.targeting = null;
@@ -224,6 +253,11 @@ export class App {
     this.sound.play('click');
   }
 
+  /** The guided tour, when that is the scenario being played. */
+  get tour(): TourSim | null {
+    return isTour(this.sim) ? this.sim : null;
+  }
+
   get modal(): boolean {
     return this.title || this.dialog !== null || this.overlay !== null || this.sim.state.phase === 'debrief';
   }
@@ -255,7 +289,11 @@ export class App {
     this.toasts = this.toasts.filter((t) => t.until > this.now);
     if (this.banner && this.banner.until < this.now) this.banner = null;
     if (this.targeting === 'moxie' && this.sim.checkMoxieSearch(null)) this.targeting = null;
-    if (s.phase === 'debrief') this.targeting = null;
+    if (s.phase === 'debrief') {
+      this.targeting = null;
+      this.clearTourTools();
+    }
+    if (this.tourMarker !== null && !this.tourMarkerInfo()) this.tourMarker = this.tourMove = null;
   }
 
   private moveVector(): Vec {
@@ -354,6 +392,13 @@ export class App {
       case 'stabilize-step':
         this.sound.play('good');
         break;
+      case 'tour': {
+        const sound = TOUR_SOUND[event.cue];
+        if (sound) this.sound.play(sound);
+        if (event.cue === 'missing') this.cue('moxie');
+        if (event.cue === 'handover') this.cue('tomas');
+        break;
+      }
       case 'vehicle':
         if (event.what === 'mount' || event.what === 'cat-loaded' || event.what === 'cat-called') this.sound.play('engine');
         if (event.what === 'heli-called' || event.what === 'heli-landed' || event.what === 'heli-departed') this.sound.play('rotor');
@@ -399,6 +444,8 @@ export class App {
     if (view !== this.view) this.releaseHeld();
     this.view = view;
     if (view === 'field' && this.targeting === 'cannon') this.targeting = null;
+    // Marker tools are for the map. The markers themselves stay where they are in both views.
+    if (view === 'field') this.tourTool = this.tourMove = null;
     this.sound.play('click');
   }
 
@@ -434,10 +481,12 @@ export class App {
 
   selectZone(zone: ZoneId | null): void {
     this.selection = { zone, landmark: null };
+    if (zone) this.tourMarker = this.tourMove = null;
   }
 
   selectLandmark(landmark: LandmarkId | null): void {
     this.selection = { zone: null, landmark };
+    if (landmark) this.tourMarker = this.tourMove = null;
   }
 
   // --- map and world clicks --------------------------------------------------
@@ -463,7 +512,9 @@ export class App {
       this.cannon(hit.zone);
       return;
     }
+    if (this.view === 'ops' && this.tourClick(pos)) return;
     if (this.view === 'ops') {
+      this.tourMarker = null;
       if (hit.landmark) this.selectLandmark(hit.landmark);
       else if (hit.zone) this.selectZone(hit.zone);
       else this.selection = { zone: null, landmark: null };
@@ -484,7 +535,8 @@ export class App {
   /** Head for a point. Vehicles follow the route network; on foot it is a straight line unless roads are asked for. */
   travelTo(target: Vec, preferRoads: boolean): boolean {
     const s = this.sim.state;
-    if (s.phase === 'briefing') return this.deny('Finish the briefing to head out');
+    if (s.phase === 'briefing') return this.deny(this.tour ? 'Meet the group at Summit Station first' : 'Finish the briefing to head out');
+    if (s.phase === 'muster') return this.deny('Lead out to start the descent');
     if (s.paused) return this.deny('Paused');
     const p = s.player;
     this.route = [];
@@ -545,6 +597,7 @@ export class App {
   /** Why Follow Route cannot start, or null. The same reasons the G key gives. */
   checkRide(): string | null {
     const s = this.sim.state;
+    if (this.tour) return this.checkRideLine();
     if (!s.waypoint) return 'Set a waypoint first';
     if (s.phase === 'briefing') return 'Finish the briefing to head out';
     if (s.paused) return 'Paused';
@@ -553,6 +606,10 @@ export class App {
 
   rideToWaypoint(): void {
     if (this.modal) return;
+    if (this.tour) {
+      this.rideLine();
+      return;
+    }
     const wp = this.sim.state.waypoint;
     if (!wp) {
       this.deny(this.touch ? 'Set a waypoint first: tap a zone or landmark on the map, then Set Waypoint' : 'Set a waypoint first: right-click the map, or use a zone or landmark panel');
@@ -564,6 +621,181 @@ export class App {
       this.toast(mode === 'snowmobile' || mode === 'snowcat' ? `Following the route toward ${wp.label}` : `Heading for ${wp.label}`, 'info');
       this.sound.play('click');
     }
+  }
+
+  // --- guided tour -----------------------------------------------------------
+
+  private clearTourTools(): void {
+    this.tourTool = null;
+    this.tourMove = null;
+    this.tourMarker = null;
+  }
+
+  /** The selected tour marker, as the panel shows it. */
+  tourMarkerInfo(): { id: number; type: 'route' | 'hazard'; name: string; regroup: boolean; fixed: boolean } | null {
+    const t = this.sim.state.tour;
+    if (!t || this.tourMarker === null) return null;
+    const point = t.route.find((p) => p.id === this.tourMarker);
+    if (point) return { id: point.id, type: 'route', name: point.name, regroup: point.regroup, fixed: point.fixed };
+    const hazard = t.hazards.find((h) => h.id === this.tourMarker);
+    return hazard ? { id: hazard.id, type: 'hazard', name: hazard.name, regroup: false, fixed: false } : null;
+  }
+
+  /**
+   * A tap on the operations map during a tour: it places the armed marker, drops the marker being moved, or selects
+   * the marker under it. Returns false when the tap was not about a marker, so the map handles it as usual.
+   */
+  private tourClick(pos: Vec): boolean {
+    const tour = this.tour;
+    if (!tour || this.sim.state.phase === 'debrief') return false;
+    if (this.tourMove !== null) {
+      if (this.attempt(tour.moveMarker(this.tourMove, pos))) this.tourMove = null;
+      return true;
+    }
+    if (this.tourTool !== null) {
+      this.attempt(tour.placeMarker(this.tourTool, pos));
+      return true;
+    }
+    const hit = tour.markerAt(pos, (this.touch ? 26 : 16) / Math.max(0.05, this.camera.zoom));
+    if (!hit) return false;
+    this.tourMarker = hit.id;
+    this.selection = { zone: null, landmark: null };
+    this.sound.play('click');
+    return true;
+  }
+
+  /** Arm a marker tool: every tap on the map places one until Done. Pressing the armed tool again puts it away. */
+  tourArm(kind: TourMarkerKind | null): void {
+    const tour = this.tour;
+    if (!tour) return;
+    const reason = kind === null ? null : tour.checkEdit();
+    if (reason) {
+      this.deny(reason);
+      return;
+    }
+    this.tourTool = kind === null || this.tourTool === kind ? null : kind;
+    this.tourMove = null;
+    if (this.tourTool) {
+      this.tourMarker = null;
+      this.selection = { zone: null, landmark: null };
+      this.targeting = null;
+      this.view = 'ops';
+    }
+    this.sound.play('click');
+  }
+
+  tourMarkerAction(action: string): void {
+    const tour = this.tour;
+    const id = this.tourMarker;
+    if (!tour || id === null) return;
+    switch (action) {
+      case 'move': {
+        if (this.tourMove === id) {
+          this.tourMove = null;
+          this.sound.play('click');
+          return;
+        }
+        const reason = tour.checkMoveMarker(id);
+        if (reason) {
+          this.deny(reason);
+          return;
+        }
+        this.tourMove = id;
+        this.tourTool = null;
+        this.sound.play('click');
+        return;
+      }
+      case 'remove':
+        if (this.attempt(tour.removeMarker(id))) this.tourMarker = this.tourMove = null;
+        return;
+      case 'regroup':
+        this.attempt(tour.toggleRegroup(id));
+        return;
+      default:
+        this.tourMarker = this.tourMove = null;
+        this.sound.play('click');
+    }
+  }
+
+  tourPreset(id: string): void {
+    const tour = this.tour;
+    if (!tour) return;
+    if (this.attempt(tour.applyPreset(id))) this.tourMarker = this.tourMove = null;
+  }
+
+  /** End the plan and ride up to the guests. The field view comes up on the group at the top of the lift. */
+  meetGroup(): void {
+    const tour = this.tour;
+    if (!tour) return;
+    if (this.attempt(tour.meetGroup(), null)) {
+      this.clearTourTools();
+      this.selection = { zone: null, landmark: null };
+      this.targeting = null;
+      this.view = 'field';
+    }
+  }
+
+  confirmBeacons(): void {
+    const tour = this.tour;
+    if (tour) this.attempt(tour.confirmBeacons(), null);
+  }
+
+  leadOut(): void {
+    const tour = this.tour;
+    if (!tour) return;
+    if (this.attempt(tour.leadOut(), null)) {
+      this.clearTourTools();
+      this.view = 'field';
+    }
+  }
+
+  holdGroup(): void {
+    const tour = this.tour;
+    if (!tour || this.modal) return;
+    this.attempt(tour.hold(), null);
+  }
+
+  followMe(): void {
+    const tour = this.tour;
+    if (!tour || this.modal) return;
+    this.attempt(tour.follow(), null);
+  }
+
+  /** The marked points still ahead of the Lead, as far as the next place the group gathers. */
+  private lineAhead(): Vec[] {
+    const t = this.sim.state.tour;
+    if (!t) return [];
+    const out: Vec[] = [];
+    for (const point of t.route) {
+      if (point.reached) continue;
+      out.push({ ...point.pos });
+      if (point.regroup) break;
+    }
+    return out;
+  }
+
+  private checkRideLine(): string | null {
+    const s = this.sim.state;
+    if (s.phase === 'briefing') return 'Meet the group at Summit Station first';
+    if (s.phase === 'muster') return 'Lead out to start the descent';
+    if (s.phase === 'incident') return 'Someone is missing: the line can wait';
+    if (s.paused) return 'Paused';
+    if (this.lineAhead().length === 0) return 'You are at the end of the marked line';
+    return null;
+  }
+
+  /** Ride the Line: follow the markers to the next regroup point. The steering stays the player's to take back. */
+  rideLine(): void {
+    const reason = this.checkRideLine();
+    if (reason) {
+      this.deny(reason);
+      return;
+    }
+    const line = this.lineAhead();
+    this.route = line.slice(1);
+    this.sim.setMoveTarget(line[0]);
+    this.riding = true;
+    this.sound.play('click');
   }
 
   stopTravel(): void {
@@ -797,7 +1029,7 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
-    if (MOVE_KEYS[e.code] || /^(Key[EMGFH]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
+    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRT]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
     if (MOVE_KEYS[e.code]) {
       e.preventDefault();
       this.keys.add(e.code);
@@ -812,6 +1044,9 @@ export class App {
       if (this.dialog) this.cancelDialog();
       else if (this.overlay === 'help' || this.overlay === 'settings') this.closeOverlay();
       else if (this.targeting) this.targeting = null;
+      else if (this.tourMove !== null) this.tourMove = null;
+      else if (this.tourTool !== null) this.tourTool = null;
+      else if (this.tourMarker !== null) this.tourMarker = null;
       else if (this.selection.zone || this.selection.landmark) this.selection = { zone: null, landmark: null };
       return;
     }
@@ -836,6 +1071,14 @@ export class App {
     }
     if (e.code === 'KeyF') {
       this.fitResort();
+      return;
+    }
+    if (e.code === 'KeyR' && this.tour) {
+      this.holdGroup();
+      return;
+    }
+    if (e.code === 'KeyT' && this.tour) {
+      this.followMe();
       return;
     }
     if (e.code === 'KeyH' || (e.code === 'Slash' && e.shiftKey)) {

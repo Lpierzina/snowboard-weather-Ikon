@@ -1747,7 +1747,7 @@ button:focus-visible {
 }
 .board__seeds {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 8px;
 }
 .seed {
@@ -2959,10 +2959,10 @@ button:focus-visible {
   bottom: 0;
 }
 /* During play the action button keeps its corner in both views, so the sheet stops above it. */
-.hud--touch.hud--landscape:not(.hud--briefing):not(.hud--debrief) .panel {
+.hud--touch.hud--landscape:not(.hud--briefing):not(.hud--muster):not(.hud--debrief) .panel {
   max-height: calc(100% - 84px);
 }
-.hud--touch.hud--landscape:not(.hud--briefing):not(.hud--debrief) .panel.is-min {
+.hud--touch.hud--landscape:not(.hud--briefing):not(.hud--muster):not(.hud--debrief) .panel.is-min {
   bottom: 84px;
 }
 .hud--touch.hud--landscape .stick {
@@ -3689,4 +3689,474 @@ button.member:hover,
 }
 .tray--info .tray__head > span {
   color: var(--amber);
+}
+
+/* --- guided tour ------------------------------------------------------------ */
+
+.portrait--group {
+  background-image: var(--portrait-group);
+  background-color: #2f5a52;
+}
+.member--group .member__body b {
+  color: var(--teal);
+}
+.member--group.member--alert .member__body b {
+  color: var(--red);
+}
+.pips--guests {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.member--group .bar {
+  height: 5px;
+  margin-top: 3px;
+}
+.clock--count b {
+  font-size: 18px;
+}
+
+/* The marker tools sit under the panel header, on screen whether the sheet is open or folded. */
+.panel__pin--tour {
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+}
+.panel.is-min .panel__pin--tour {
+  padding-top: 0;
+}
+.mtools {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.mtool {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  min-height: 48px;
+  padding: 4px 2px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 2px solid var(--line);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #2a4067, #1a2a45);
+  color: var(--snow);
+  font: 700 10.5px/1.1 var(--body);
+  text-align: center;
+}
+.mtool .ico {
+  width: 20px;
+  height: 20px;
+}
+.mtool:hover {
+  border-color: var(--amber);
+}
+.mtool:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+/* The line is teal; hazards are amber and red, and never drawn in the line's colour. */
+.mtool--waypoint .ico,
+.mtool--regroup .ico {
+  color: var(--teal);
+}
+.mtool--cliff .ico,
+.mtool--rock .ico {
+  color: var(--amber);
+}
+.mtool--no-entry .ico {
+  color: var(--red);
+}
+.mtool.is-on {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(255, 176, 46, 0.4);
+  background: linear-gradient(180deg, #4a3b22, #2b2416);
+}
+.mcard {
+  border: 2px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 8px;
+  background: rgba(15, 26, 44, 0.6);
+  display: grid;
+  gap: 6px;
+}
+.mcard__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+.mcard__head b {
+  flex: 1;
+  min-width: 0;
+}
+.mcard__head .ico {
+  width: 17px;
+  height: 17px;
+  color: var(--teal);
+}
+.mcard__row {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.mcard__row .btn {
+  flex: 1 1 auto;
+}
+.mcard--armed {
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  border-color: var(--amber);
+  background: rgba(255, 176, 46, 0.1);
+  font-size: 12.5px;
+  color: var(--snow-dim);
+}
+.mcard--armed > .ico {
+  width: 20px;
+  height: 20px;
+  color: var(--amber);
+}
+.mcard--armed b {
+  display: block;
+  color: var(--snow);
+  font-size: 13px;
+}
+.mcard--armed .btn {
+  flex: none;
+}
+
+.conditions,
+.notes,
+.tourlist {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 8px;
+  font-size: 12.5px;
+  color: var(--snow-dim);
+}
+.conditions li,
+.tourlist li {
+  position: relative;
+  padding-left: 14px;
+}
+.conditions li::before,
+.tourlist li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.55em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.note {
+  display: flex;
+  gap: 7px;
+}
+.note.done {
+  color: var(--snow);
+}
+.sectors {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.sector {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 6px 9px;
+  min-height: 44px;
+  border: 2px solid var(--line);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #2a4067, #1a2a45);
+}
+.sector:hover {
+  border-color: var(--amber);
+}
+.sector:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+.sector__name {
+  font: 700 13.5px var(--body);
+  color: var(--snow);
+}
+.sector small {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--snow-dim);
+}
+.rcheck {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 2px solid var(--teal);
+  border-radius: 9px;
+  background: rgba(55, 201, 182, 0.08);
+  display: grid;
+  gap: 5px;
+}
+.rcheck--closed,
+.rcheck--broken {
+  border-color: var(--red);
+  background: rgba(255, 107, 107, 0.09);
+}
+.rcheck__top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--snow-dim);
+}
+.rcheck__top b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.rcheck__top b .ico {
+  width: 13px;
+  height: 13px;
+  stroke-width: 3;
+}
+.rcheck__top b.ok {
+  color: var(--teal);
+}
+.rcheck__top b.no {
+  color: var(--red);
+}
+.rcheck__issues {
+  display: grid;
+  gap: 3px;
+  font-size: 12.5px;
+}
+.rcheck__issue {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  color: var(--snow);
+}
+.rcheck__issue .ico {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--red);
+}
+
+.roster {
+  display: grid;
+  gap: 4px;
+}
+.guest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 5px;
+  min-height: 40px;
+  border: 1px solid var(--line-soft);
+  border-left: 4px solid var(--teal);
+  border-radius: 8px;
+  background: rgba(15, 26, 44, 0.55);
+}
+.guest--warn {
+  border-left-color: var(--amber);
+}
+.guest--out {
+  border-left-color: var(--red);
+  background: rgba(255, 107, 107, 0.1);
+}
+.guest--care {
+  border-left-color: var(--amber);
+  background: rgba(255, 176, 46, 0.09);
+}
+.guest--home {
+  border-left-color: var(--blue);
+}
+.guest__dot {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #0a1220;
+  box-shadow: 0 0 0 1px var(--line);
+  display: grid;
+  place-items: center;
+  color: #0a1220;
+}
+.guest__dot .ico {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.6;
+}
+.guest__who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.guest__who b {
+  font-size: 13px;
+}
+.guest__who small {
+  font-size: 11.5px;
+  color: var(--snow-dim);
+}
+.guest__status {
+  flex: none;
+  max-width: 44%;
+  text-align: right;
+  font: 700 11px/1.2 var(--body);
+  color: var(--teal);
+}
+.guest__status--warn,
+.guest__status--care {
+  color: var(--amber);
+}
+.guest__status--out {
+  color: var(--red);
+}
+.guest__status--home {
+  color: var(--blue);
+}
+.guest__beacon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+}
+.guest__beacon .ico {
+  width: 16px;
+  height: 16px;
+}
+.guest__beacon.is-on {
+  color: var(--teal);
+}
+.guest .tick {
+  margin-top: 0;
+}
+.guest--home .tick,
+.guest--care .tick {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+.guest--out .tick {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+/* Hold / Regroup and Follow Me, above the ability bar. */
+.cmds {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+.cmd {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 5px 14px 5px 8px;
+  border: 2px solid #4c6797;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #2f4a78, #1d3050);
+  color: var(--snow);
+  font: 700 13.5px var(--body);
+  box-shadow: 0 6px 14px rgba(4, 8, 18, 0.45);
+}
+.cmd .ico {
+  width: 18px;
+  height: 18px;
+}
+.cmd:hover {
+  border-color: var(--amber);
+}
+.cmd:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+.cmd--locked {
+  border-style: dashed;
+  border-color: #3a4d72;
+  background: #131f33;
+  color: var(--muted);
+}
+.cmd--urgent {
+  border-color: var(--amber);
+  box-shadow:
+    0 0 0 3px rgba(255, 176, 46, 0.45),
+    0 6px 14px rgba(4, 8, 18, 0.45);
+}
+.qt--cmd {
+  border-color: #6f93cf;
+}
+.hintline--warn {
+  border-color: var(--amber);
+  color: var(--snow);
+  display: flex;
+  align-items: center;
+  max-width: min(560px, calc(100vw - 24px));
+}
+.hintline--warn .ico {
+  color: var(--amber);
+}
+.hintline--alert {
+  border-color: var(--red);
+  color: var(--snow);
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  max-width: min(600px, calc(100vw - 24px));
+  line-height: 1.35;
+}
+.hintline--alert .ico {
+  color: var(--red);
+}
+.hintline--alert kbd {
+  margin-left: 2px;
+}
+
+.debrief__again--three {
+  grid-template-columns: 2fr 1fr 1fr;
+}
+.debrief__tour {
+  display: grid;
+  gap: 8px;
+}
+.debrief__tour .roster {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+.debrief__words {
+  color: var(--snow-dim);
+  line-height: 1.5;
+}
+.debrief__tour .tourlist {
+  font-size: 13.5px;
+}
+
+.hud--narrow .panel--tour .step h3 small {
+  display: block;
+  margin-left: 0;
+}
+.hud--narrow .mtool {
+  min-height: 50px;
+}
+/* On a phone the alert sits in one compact block above the thumbs. */
+.hud--touch.hud--narrow .hintline--alert,
+.hud--touch.hud--narrow .hintline--warn {
+  font-size: 12px;
+  padding: 5px 9px;
 }
