@@ -8,6 +8,7 @@ import type { PointerKind } from '../app/gestures';
 import { SurfaceGestures } from '../app/gestures';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist, pointAlong, pointInPolygon, polygonBounds, polylineLength } from '../sim/geometry';
+import { tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
 import { TUNING } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
@@ -15,7 +16,7 @@ import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE
 import { stream } from '../sim/rng';
 import { GUEST_COUNT } from '../sim/guests';
 import { MOXIE } from '../sim/search';
-import type { GuestState, MissionState, Phase, SimEvent, ZoneStatus } from '../sim/types';
+import type { GuestState, MissionState, Phase, SimEvent, TourState, ZoneStatus } from '../sim/types';
 import type { Frame } from './art/atlas';
 import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
@@ -174,6 +175,9 @@ const OBJECTIVE_PLACES: Record<Phase, readonly LandmarkId[]> = {
 /** Trail names worth printing on the overview; the rest appear on zoom. */
 const MAIN_TRAILS: readonly string[] = ['Cache Road', 'Homeward', 'High Traverse'];
 
+/** Route markers that stand on a named place do not need the name twice. */
+const LANDMARK_NAMES = new Set<string>(Object.values(LANDMARKS).map((l) => l.name));
+
 const inWorld = (p: Vec): boolean => p.x >= 0 && p.x <= WORLD.width && p.y >= 0 && p.y <= WORLD.height;
 
 export class WorldScene extends Phaser.Scene {
@@ -258,6 +262,18 @@ export class WorldScene extends Phaser.Scene {
   private clueSprites: Img[] = [];
   private facingX = { player: 1, moxie: 1, tomas: -1, cat: 1, snowmobile: -1 };
 
+  /** Guided tour: the marked line, its markers, the Lead's skis and track, and what shows over a guest's head. */
+  private tourLine!: Phaser.GameObjects.Graphics;
+  private tourMarkers: Img[] = [];
+  private leadSkis!: Img;
+  private leadRider!: RiderView;
+  private leadLean = 0;
+  private leadHeading = 0;
+  private riderBubbles: Img[] = [];
+  private tourSled!: Img;
+  private cheerUntil = -1;
+  private barkUntil = -1;
+
   constructor(private readonly app: App) {
     super('world');
   }
@@ -290,6 +306,7 @@ export class WorldScene extends Phaser.Scene {
     this.trails = this.add.graphics().setDepth(DEPTH.trail);
     this.ropes = this.add.graphics().setDepth(DEPTH.rope);
     this.ops = this.add.graphics().setDepth(DEPTH.ops);
+    this.tourLine = this.add.graphics().setDepth(DEPTH.trail + 2);
     this.leaders = this.add.graphics().setDepth(DEPTH.leader);
     this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, pts: smoothPath(edge.points, 3) }));
 
@@ -449,7 +466,12 @@ export class WorldScene extends Phaser.Scene {
     this.strikeFlag = this.sprite('flag-strike', 0, 0);
     for (let i = 0; i < GUEST_COUNT; i++) {
       this.guests.push({ chair: this.sprite('chair', 0, 0), gear: this.sprite('skis', 0, 0), body: this.sprite('skier-0-f', 0, 0), side: true, toe: true, edge: -1, track: [], broken: true });
+      this.riderBubbles.push(this.sprite('bubble-warn', 0, 0, DEPTH.marker).setVisible(false));
     }
+    // The Lead on a tour rides skis and leaves a track like anyone else. The body is the player sprite itself.
+    this.leadSkis = this.sprite('skis', 0, 0).setVisible(false);
+    this.leadRider = { chair: this.sprite('chair', 0, 0).setVisible(false), gear: this.leadSkis, body: this.player, side: true, toe: true, edge: -1, track: [], broken: true };
+    this.tourSled = this.sprite('sled', 0, 0).setVisible(false);
     // The pool is the desktop size; a touchscreen uses only the first part of it.
     for (let i = 0; i < TRACKS.desktop.spray; i++) this.spray.push({ img: this.sprite('puff', 0, 0).setVisible(false), vx: 0, vy: 0, age: 0, life: 0, size: 1 });
     for (let i = 0; i < 4; i++) this.clueSprites.push(this.sprite(i % 2 ? 'clue-pole' : 'clue-glove', 0, 0).setVisible(false));
@@ -520,7 +542,7 @@ export class WorldScene extends Phaser.Scene {
       const text = this.makeText(name, 10.5, '#dbe7ff', 'italic bold');
       this.labels.push({ key: `trail:${name}`, text, pos: at.pos, offsetPx: 4, minZoom: main ? 0 : 0.3, field: false, landmark: null, zone: null, rank: main ? 7 : 7.4, required: false, icon: null, alternates: [] });
     }
-    for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen']) {
+    for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen', 'Group', 'Sled', 'tour-selected', 'tour-next']) {
       this.actorLabels.set(key, this.makeText(key, 11.5, '#ffe2a8'));
     }
   }
@@ -556,11 +578,17 @@ export class WorldScene extends Phaser.Scene {
     this.tweens.killAll();
     for (const p of this.puffs) p.setVisible(false);
     // Nothing a rider or the drone left behind carries into the new shift.
-    for (const rider of this.guests) {
+    for (const rider of [...this.guests, this.leadRider]) {
       rider.track = [];
       rider.broken = true;
       rider.edge = -1;
     }
+    this.cheerUntil = -1;
+    this.barkUntil = -1;
+    this.leadLean = 0;
+    this.tourLine.clear();
+    for (const img of this.tourMarkers) img.setVisible(false);
+    for (const img of this.riderBubbles) img.setVisible(false);
     for (const drop of this.spray) {
       drop.life = 0;
       drop.img.setVisible(false);
@@ -841,6 +869,7 @@ export class WorldScene extends Phaser.Scene {
     this.drawDecals(s);
     this.drawTrails(s);
     this.drawOps(s);
+    this.syncTour(s, frozen ? 0 : dt);
     this.updateLabels(s);
     this.updateWeather(s, frozen ? 0 : dt);
   }
@@ -886,7 +915,8 @@ export class WorldScene extends Phaser.Scene {
     if (app.touch && app.layout !== 'wide' && c.r - c.l >= 40 && c.b - c.t >= 40) {
       // Thumb controls: the patroller stands in the middle of the snow that is actually showing, between the
       // objective strip and the thumbs, and the camera may run past the edge of the world by as much as they cover.
-      const look = this.moxieLook(dt, s, { x: (c.r - c.l) / 2 / fz, y: (c.b - c.t) / 2 / fz });
+      const half = { x: (c.r - c.l) / 2 / fz, y: (c.b - c.t) / 2 / fz };
+      const look = s.tour && s.phase !== 'incident' ? this.groupLook(dt, s, half) : this.moxieLook(dt, s, half);
       const cx = p.x + look.x + (cam.width / 2 - (c.l + c.r) / 2) / fz;
       const cy = p.y + look.y + (cam.height / 2 - (c.t + c.b) / 2) / fz;
       fx = clamp(cx, Math.min(halfW - c.l / fz, WORLD.width / 2), Math.max(WORLD.width - halfW + (cam.width - c.r) / fz, WORLD.width / 2));
@@ -896,9 +926,10 @@ export class WorldScene extends Phaser.Scene {
       // edge of the world. Otherwise the patroller ends up underneath the ability bar at the base.
       const narrow = cam.width < 720;
       const over = { top: (narrow ? 190 : 90) / fz, bottom: (narrow ? 210 : 150) / fz };
-      fx = WORLD.width > halfW * 2 ? clamp(p.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
-      fy = WORLD.height > halfH * 2 ? clamp(p.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
-      this.look = { x: 0, y: 0 };
+      // On a tour the camera leans back toward the group, so the people following are in the picture with the Lead.
+      const lean = s.tour && s.phase !== 'incident' ? this.groupLook(dt, s, { x: Math.max(0, halfW - app.insets.left / fz - 80), y: Math.max(0, halfH - over.top - 60) }) : (this.look = { x: 0, y: 0 });
+      fx = WORLD.width > halfW * 2 ? clamp(p.x + lean.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
+      fy = WORLD.height > halfH * 2 ? clamp(p.y + lean.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
     }
     const shift = this.opsShift(this.opsZoom);
     const ox = this.opsCenter.x - shift.x;
@@ -926,6 +957,34 @@ export class WorldScene extends Phaser.Scene {
       want = { x: clamp((to.x - s.player.pos.x) / 2, -reach.x, reach.x), y: clamp((to.y - s.player.pos.y) / 2, -reach.y, reach.y) };
     }
     const k = 1 - Math.exp(-dt * 3.2);
+    this.look = { x: this.look.x + (want.x - this.look.x) * k, y: this.look.y + (want.y - this.look.y) * k };
+    return this.look;
+  }
+
+  /**
+   * On a tour the camera leans from the Lead toward the middle of the group behind, so the guests dropping in and
+   * the dog at the back are on screen. The Lead never leaves the clear part of the screen for it.
+   */
+  private groupLook(dt: number, s: MissionState, half: Vec): Vec {
+    const t = s.tour;
+    let want = { x: 0, y: 0 };
+    if (t && (s.phase === 'muster' || s.phase === 'tour')) {
+      let n = 0;
+      let cx = 0;
+      let cy = 0;
+      t.guests.forEach((g, i) => {
+        const gs = s.guests[i];
+        if (g.status !== 'with-group' || !gs || gs.state === 'away' || dist(gs.pos, s.player.pos) > 420) return;
+        cx += gs.pos.x;
+        cy += gs.pos.y;
+        n++;
+      });
+      if (n > 0) {
+        const reach = { x: half.x * 0.5, y: half.y * 0.5 };
+        want = { x: clamp((cx / n - s.player.pos.x) * 0.5, -reach.x, reach.x), y: clamp((cy / n - s.player.pos.y) * 0.5, -reach.y, reach.y) };
+      }
+    }
+    const k = this.app.settings.reducedMotion ? 1 : 1 - Math.exp(-dt * 2.4);
     this.look = { x: this.look.x + (want.x - this.look.x) * k, y: this.look.y + (want.y - this.look.y) * k };
     return this.look;
   }
@@ -971,16 +1030,21 @@ export class WorldScene extends Phaser.Scene {
     if (p.mode === 'snowmobile') {
       this.setFrame(this.player, 'snowmobile-ridden');
       this.place(this.player, p.pos, k, f.player < 0, p.moving ? Math.sin(this.animT * 30) * 0.8 : 0);
+    } else if (p.mode === 'ski') {
+      this.setFrame(this.player, `skier-lead-${p.facing.y < -0.4 ? 'b' : 'f'}`);
+      this.place(this.player, p.pos, k);
     } else {
       const frame = p.channel || digging ? 'lead-kneel' : `lead-${back ? 'b' : 'f'}-${p.moving ? step : 0}`;
       this.setFrame(this.player, frame);
       this.place(this.player, p.pos, k, f.player < 0);
     }
+    if (p.mode !== 'ski') this.player.setRotation(0);
     this.player.setVisible(p.mode !== 'snowcat');
     this.playerShadow.setVisible(p.mode !== 'snowcat').setPosition(p.pos.x + 4, p.pos.y + 1).setScale((p.mode === 'snowmobile' ? 1.5 : 0.8) * k * 0.5);
 
     if (Math.abs(s.snowmobile.facing.x) > 0.25) f.snowmobile = s.snowmobile.facing.x > 0 ? 1 : -1;
-    this.snowmobile.setVisible(p.mode !== 'snowmobile');
+    // A tour starts at the top of the lift on skis: the snowmobile stays in the shed.
+    this.snowmobile.setVisible(p.mode !== 'snowmobile' && !s.tour);
     this.place(this.snowmobile, s.snowmobile.pos, k, f.snowmobile < 0);
 
     // Moxie
@@ -1007,13 +1071,16 @@ export class WorldScene extends Phaser.Scene {
     this.setFrame(this.moxie, dogFrame);
     this.place(this.moxie, m.pos, k, f.moxie < 0);
     this.moxie.setVisible(!m.aboard);
+    // On a tour her alert is leaving the back of the group. It stays over her head until the Lead has answered it.
+    const tourAlert = tourAlerting(s);
+    if (tourAlert && !bubble) bubble = 'bubble-alert';
     this.moxieBubble.setVisible(!!bubble && !m.aboard);
     if (bubble) {
       this.setFrame(this.moxieBubble, bubble);
       const bob = this.app.settings.reducedMotion ? 0 : Math.sin(this.animT * 5) * 2;
       this.moxieBubble.setPosition(m.pos.x, m.pos.y - 40 * k + bob).setScale(k / SUPERSAMPLE);
     }
-    this.moxieBark.setVisible(barking && !m.aboard && (m.state === 'alert' || m.state === 'interest'));
+    this.moxieBark.setVisible(!m.aboard && ((barking && (m.state === 'alert' || m.state === 'interest')) || this.app.now < this.barkUntil));
     this.moxieBark.setPosition(m.pos.x + f.moxie * 26 * k, m.pos.y - 26 * k).setScale(k / SUPERSAMPLE);
 
     // Her track while she works, so the pattern she ran stays readable.
@@ -1033,7 +1100,7 @@ export class WorldScene extends Phaser.Scene {
     // Tomas
     const t = s.tomas;
     if (Math.abs(t.facing.x) > 0.25) f.tomas = t.facing.x > 0 ? 1 : -1;
-    const riding = t.state === 'traveling' || t.state === 'responding';
+    const riding = t.state === 'traveling' || t.state === 'responding' || t.state === 'transport';
     const working = t.state === 'rechecking' || (t.state === 'on-scene' && !!s.search.strike && !s.patient && dist(t.pos, s.search.strike) < 80);
     this.setFrame(this.tomas, riding ? 'snowmobile-tomas' : working ? 'tomas-kneel' : `tomas-f-${t.state === 'on-scene' && dist(t.pos, s.search.strike ?? s.player.pos) > 64 ? step : 0}`);
     this.place(this.tomas, t.pos, k, f.tomas < 0);
@@ -1120,7 +1187,7 @@ export class WorldScene extends Phaser.Scene {
     const onMap = this.app.camera.blend > 0.5;
     this.lastKnown.setDepth(onMap ? DEPTH.marker : DEPTH.rope + 2);
     if (onMap) {
-      for (const img of [this.snowmobile, this.cat, this.tomas, this.moxie, this.sled, this.patient, ...this.sheltered, this.strikeFlag, this.markPin, this.waypointFlag, this.player]) {
+      for (const img of [this.snowmobile, this.cat, this.tomas, this.moxie, this.sled, this.tourSled, this.patient, ...this.sheltered, this.strikeFlag, this.markPin, this.waypointFlag, this.player]) {
         img.setDepth(DEPTH.marker + 1 + img.y / 10000);
       }
     }
@@ -1144,8 +1211,18 @@ export class WorldScene extends Phaser.Scene {
     s.guests.forEach((g, i) => {
       const rider = this.guests[i];
       if (!rider) return;
-      const variant = g.variant % 4;
+      // Tour guests have an outfit each. The lift-line guests share the first four.
+      const variant = g.outfit !== undefined ? g.outfit % 10 : g.variant % 4;
       const board = g.kind === 'board';
+      const away = g.state === 'away';
+      rider.body.setVisible(!away);
+      rider.gear.setVisible(!away);
+      if (away) {
+        rider.chair.setVisible(false);
+        this.breakTrack(rider);
+        rider.edge = g.edge;
+        return;
+      }
       this.setFrame(rider.gear, board ? `deck-${variant}` : 'skis');
       rider.chair.setVisible(g.state === 'lift');
       if (g.state !== 'skiing') this.breakTrack(rider);
@@ -1214,8 +1291,55 @@ export class WorldScene extends Phaser.Scene {
       }
     });
 
+    for (let i = s.guests.length; i < this.guests.length; i++) {
+      const rider = this.guests[i];
+      rider.body.setVisible(false);
+      rider.gear.setVisible(false);
+      rider.chair.setVisible(false);
+    }
+    this.syncLeadSkis(s, dt, gk, budget, close && !still);
+
     this.stepSpray(dt);
     this.drawTracks(s, budget.life);
+  }
+
+  /** The Lead's skis, lean, track and spray on a tour, from the same path the guests follow. */
+  private syncLeadSkis(s: MissionState, dt: number, gk: number, budget: { spacing: number; points: number; perBite: number; spray: number }, spray: boolean): void {
+    const p = s.player;
+    const rider = this.leadRider;
+    const skiing = p.mode === 'ski';
+    this.leadSkis.setVisible(skiing);
+    if (!skiing) {
+      this.breakTrack(rider);
+      this.leadLean = 0;
+      return;
+    }
+    const heading = Math.atan2(p.facing.y, p.facing.x);
+    let turn = heading - this.leadHeading;
+    if (turn > Math.PI) turn -= Math.PI * 2;
+    if (turn < -Math.PI) turn += Math.PI * 2;
+    this.leadHeading = heading;
+    // Lean into the turn: how fast the heading is swinging, eased so a tap on a key does not twitch the figure.
+    const want = p.moving && dt > 0 ? clamp((turn / dt) * 0.42, -0.85, 0.85) : 0;
+    const before = this.leadLean;
+    this.leadLean += (want - this.leadLean) * (dt > 0 ? 1 - Math.exp(-dt * 7) : 0);
+    const k = this.actorScale();
+    this.player.setRotation(clamp(-p.facing.y * this.leadLean, -1, 1) * RIDER_TILT);
+    this.leadSkis
+      .setPosition(p.pos.x, p.pos.y)
+      .setScale(Math.max(k, gk) / SUPERSAMPLE)
+      .setRotation(heading)
+      .setDepth(this.player.depth - 0.0001);
+    if (!p.moving || s.phase === 'muster') {
+      this.breakTrack(rider);
+      return;
+    }
+    const pseudo: GuestState = { id: 99, pos: p.pos, state: 'skiing', variant: 0, facing: p.facing, kind: 'ski', lean: this.leadLean, carve: 0, edge: rider.edge };
+    this.layTrack(rider, pseudo, budget.spacing, budget.points);
+    if (Math.sign(before) !== Math.sign(this.leadLean) && Math.abs(this.leadLean) > 0.12 && spray && dt > 0) {
+      rider.edge++;
+      this.throwSnow({ ...pseudo, edge: rider.edge }, budget.perBite, budget.spray);
+    }
   }
 
   /** The rider left the snow (lift, queue, knocked down): the next track point starts a new line. */
@@ -1302,13 +1426,14 @@ export class WorldScene extends Phaser.Scene {
     const g = this.tracks;
     g.clear();
     const detail = this.detail;
-    for (const rider of this.guests) {
+    const riders = [...this.guests, this.leadRider];
+    for (const rider of riders) {
       while (rider.track.length > 0 && this.animT - rider.track[0].born > life) rider.track.shift();
     }
     if (detail <= 0.01) return;
     const view = this.cameras.main.worldView;
     const seen = (p: TrackPoint): boolean => p.x > view.x - 30 && p.x < view.right + 30 && p.y > view.y - 30 && p.y < view.bottom + 30;
-    this.guests.forEach((rider, i) => {
+    riders.forEach((rider, i) => {
       const board = s.guests[i]?.kind === 'board';
       const track = rider.track;
       for (let k = 1; k < track.length; k++) {
@@ -1880,6 +2005,177 @@ export class WorldScene extends Phaser.Scene {
     g.strokeCircle(p.x, p.y - 8 * px, (14 + pulse * 5) * px);
   }
 
+  // --- guided tour -----------------------------------------------------------
+
+  private groupCentre(s: MissionState, t: TourState): Vec | null {
+    let n = 0;
+    let x = 0;
+    let y = 0;
+    t.guests.forEach((g, i) => {
+      const gs = s.guests[i];
+      if (g.status !== 'with-group' || !gs || gs.state === 'away') return;
+      x += gs.pos.x;
+      y += gs.pos.y;
+      n++;
+    });
+    return n > 0 ? { x: x / n, y: y / n } : null;
+  }
+
+  /** Where each tour marker is drawn, in screen pixels, for the browser checks. */
+  tourMarkerInfo(): { id: number; kind: string; name: string; world: Vec; screen: Vec; visible: boolean }[] {
+    const t = this.app.sim.state.tour;
+    if (!t) return [];
+    const out: { id: number; kind: string; name: string; world: Vec; screen: Vec; visible: boolean }[] = [];
+    const add = (id: number, kind: string, name: string, index: number): void => {
+      const img = this.tourMarkers[index];
+      if (!img) return;
+      out.push({ id, kind, name, world: { x: img.x, y: img.y }, screen: this.worldToScreen({ x: img.x, y: img.y }), visible: img.visible });
+    };
+    t.route.forEach((p, i) => add(p.id, p.regroup ? 'regroup' : 'waypoint', p.name, i));
+    t.hazards.forEach((h, i) => add(h.id, h.kind, h.name, t.route.length + i));
+    return out;
+  }
+
+  /**
+   * The plan as the player marked it: the line, its waypoints and regroup points, and the hazard signs. One set of
+   * sprites at world positions, so the operations map and the field view cannot disagree about where a marker is.
+   */
+  private syncTour(s: MissionState, dt: number): void {
+    const g = this.tourLine;
+    g.clear();
+    const t = s.tour;
+    const hide = (from: number): void => {
+      for (let i = from; i < this.tourMarkers.length; i++) this.tourMarkers[i].setVisible(false);
+    };
+    if (!t) {
+      hide(0);
+      for (const img of this.riderBubbles) img.setVisible(false);
+      this.tourSled.setVisible(false);
+      return;
+    }
+    const zoom = this.cameras.main.zoom;
+    const px = 1 / zoom;
+    const map = this.app.camera.blend;
+    const onMap = map > 0.5;
+    const still = this.app.settings.reducedMotion;
+    const k = this.actorScale();
+    const done = s.phase === 'debrief';
+    // Signs keep a readable size on the map and their own size on the snow.
+    const sign = clamp(0.9 / zoom, 1, 7);
+    const dot = clamp(0.8 / zoom, 1, 6);
+
+    // The line. Legs the check has a problem with are red and broken, so the trouble is on the map and not only in a list.
+    const bad = new Set(t.check.issues.map((i) => i.leg));
+    const width = (onMap ? 3.6 : 4.2) * px;
+    for (let i = 0; i < t.route.length - 1; i++) {
+      const a = t.route[i];
+      const b = t.route[i + 1];
+      const ridden = b.reached;
+      if (bad.has(i)) {
+        g.lineStyle(width + 2.6 * px, hex(PAL.ink), 0.8);
+        g.lineBetween(a.pos.x, a.pos.y, b.pos.x, b.pos.y);
+        g.lineStyle(width, 0xffffff, 1);
+        g.lineBetween(a.pos.x, a.pos.y, b.pos.x, b.pos.y);
+        g.lineStyle(width, 0xe5484d, 1);
+        this.dashedLine(g, [a.pos, b.pos], 8 * px, 6 * px);
+      } else {
+        g.lineStyle(width + 2.6 * px, hex(PAL.ink), ridden ? 0.35 : 0.75);
+        g.lineBetween(a.pos.x, a.pos.y, b.pos.x, b.pos.y);
+        g.lineStyle(width, hex(PAL.teal), ridden ? 0.45 : 1);
+        g.lineBetween(a.pos.x, a.pos.y, b.pos.x, b.pos.y);
+      }
+    }
+
+    // Where the group has been told to gather.
+    if (t.hold && t.order === 'hold' && !done) {
+      const pulse = still ? 0.5 : (Math.sin(this.animT * 3.2) + 1) / 2;
+      g.lineStyle(3 * px, hex(PAL.ink), 0.6);
+      const radius = (30 + pulse * 6) * Math.max(1, sign * 0.6);
+      g.strokeCircle(t.hold.pos.x, t.hold.pos.y, radius);
+      g.lineStyle(1.8 * px, hex(PAL.teal), 1);
+      this.dashedCircle(g, t.hold.pos, radius, 12, still ? 0 : this.animT * 0.6);
+    }
+
+    // The selected marker, and the one being moved.
+    const selected = this.app.tourMarker;
+    const mark = selected === null ? null : (t.route.find((p) => p.id === selected) ?? t.hazards.find((h) => h.id === selected) ?? null);
+    if (mark && onMap) {
+      const moving = this.app.tourMove === selected;
+      g.lineStyle(5 * px, hex(PAL.ink), 0.7);
+      this.dashedCircle(g, mark.pos, 22 * px, 10, still ? 0 : this.animT);
+      g.lineStyle(2.6 * px, moving ? hex(PAL.amber) : 0xffffff, 1);
+      this.dashedCircle(g, mark.pos, 22 * px, 10, still ? 0 : this.animT);
+      const at = this.app.pointerWorld;
+      if (moving && at && !this.app.touch) {
+        g.lineStyle(1.6 * px, hex(PAL.amber), 0.9);
+        this.dashedLine(g, [mark.pos, at], 6 * px, 5 * px);
+      }
+    }
+
+    // Markers: one sprite each from a pool that grows with the plan.
+    let n = 0;
+    const next = (frame: string): Img => {
+      let img = this.tourMarkers[n];
+      if (!img) {
+        img = this.sprite(frame, 0, 0);
+        this.tourMarkers.push(img);
+      }
+      n++;
+      this.setFrame(img, frame);
+      return img.setVisible(true);
+    };
+    const depth = (y: number): number => (onMap ? DEPTH.marker + y / 10000 : y - 1);
+    const last = t.route.length - 1;
+    t.route.forEach((p, i) => {
+      const flag = p.regroup || i === 0 || i === last;
+      const img = next(flag ? 'tour-regroup' : 'tour-waypoint');
+      const scale = flag ? sign : dot;
+      img
+        .setPosition(p.pos.x, p.pos.y)
+        .setScale(scale / SUPERSAMPLE)
+        .setDepth(flag ? depth(p.pos.y) : onMap ? DEPTH.marker - 0.5 : DEPTH.trail + 3)
+        .setAlpha(p.reached && !done ? 0.55 : 1);
+    });
+    for (const h of t.hazards) {
+      next(`tour-${h.kind}`)
+        .setPosition(h.pos.x, h.pos.y)
+        .setScale(sign / SUPERSAMPLE)
+        .setDepth(depth(h.pos.y))
+        .setAlpha(1);
+    }
+    hide(n);
+
+    // What is on a guest's mind, over their head: trouble while there is still time, a grin when the group is in.
+    const cheering = this.app.now < this.cheerUntil;
+    const bob = still ? 0 : Math.sin(this.animT * 5) * 2;
+    this.riderBubbles.forEach((img, i) => {
+      const guest = t.guests[i];
+      const gs = s.guests[i];
+      const gone = !guest || !gs || gs.state === 'away' || done;
+      const trouble = !gone && guest.status === 'with-group' && guest.trouble !== null;
+      // One or two grins at a time, passed round the group: a reaction, not a fireworks display.
+      const happy = !gone && !trouble && cheering && guest.status === 'with-group' && guest.mood > 0.55 && (i + Math.floor(this.app.now * 1.5)) % 4 === 0;
+      const shown = (trouble || happy) && (this.detail > 0.3 || trouble);
+      img.setVisible(shown);
+      if (!shown || !gs) return;
+      this.setFrame(img, trouble ? 'bubble-warn' : 'bubble-grin');
+      const bk = Math.min(k, 2.4) * (trouble ? 1 : 0.62);
+      img.setPosition(gs.pos.x, gs.pos.y - (trouble ? 44 : 40) * Math.min(k, 2) + (trouble ? bob : 0)).setScale(bk / SUPERSAMPLE);
+    });
+
+    // Tomas's sled on its way to the aid station, on its rope.
+    const tr = t.transport;
+    const sledding = !!tr && tr.carrier === 'sled' && !done;
+    this.tourSled.setVisible(sledding);
+    if (tr && sledding) {
+      this.place(this.tourSled, tr.pos, k, tr.facing.x < 0);
+      if (onMap) this.tourSled.setDepth(DEPTH.marker + 1 + tr.pos.y / 10000);
+      g.lineStyle(3 * px, hex(PAL.ink), 0.9);
+      g.lineBetween(s.tomas.pos.x, s.tomas.pos.y - 10, tr.pos.x, tr.pos.y - 8);
+    }
+    void dt;
+  }
+
   /** Names of every label on screen, for the browser checks. */
   visibleLabels(): string[] {
     const out: string[] = [];
@@ -1996,6 +2292,22 @@ export class WorldScene extends Phaser.Scene {
     actor('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 58, 3, 4);
     actor('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
     actor('Tomas', dist(s.tomas.pos, s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
+    const tour = s.tour;
+    if (tour) {
+      const group = this.groupCentre(s, tour);
+      actor('Group', group && dist(group, s.player.pos) > apart ? group : null, 30, 3, 1.4);
+      actor('Sled', tour.transport?.carrier === 'sled' ? tour.transport.pos : null, 22, 3, 1.45);
+      // Two marker names at most: the one that is selected, and the next place the group gathers.
+      const selected = this.app.tourMarker === null ? null : (tour.route.find((p) => p.id === this.app.tourMarker) ?? tour.hazards.find((h) => h.id === this.app.tourMarker) ?? null);
+      const next = s.phase === 'debrief' ? null : (tour.route.find((p) => !p.reached && p.regroup && p.id !== selected?.id) ?? null);
+      const named = (key: string, marker: { name: string; pos: Vec } | null, priority: number): void => {
+        const text = this.actorLabels.get(key) as Phaser.GameObjects.Text;
+        if (marker && text.text !== marker.name) text.setText(marker.name);
+        actor(key, marker ? marker.pos : null, 0, 12, priority);
+      };
+      named('tour-selected', selected, 0.3);
+      named('tour-next', next && !LANDMARK_NAMES.has(next.name) ? next : null, 1.45);
+    }
 
     for (const marker of [this.waypointFlag, this.markPin]) {
       if (!marker.visible) continue;
@@ -2051,7 +2363,7 @@ export class WorldScene extends Phaser.Scene {
       text.setVisible(!!at);
       if (!at) continue;
       text.setPosition(worldX(at.x), worldY(at.y)).setScale(px);
-      this.labelBoxes.push({ id: `actor:${key}`, text: key, status: '', leader: false, x: at.x, y: at.y, w: at.w, h: at.h });
+      this.labelBoxes.push({ id: `actor:${key}`, text: text.text, status: '', leader: false, x: at.x, y: at.y, w: at.w, h: at.h });
     }
   }
 
@@ -2149,6 +2461,19 @@ export class WorldScene extends Phaser.Scene {
         // She is off again on her own: one ring where she leaves from, so the eye finds her.
         if (event.cue === 'resume') this.rings.push({ pos: { ...this.app.sim.state.moxie.pos }, born: this.app.now, life: 1.1, color: hex(PAL.amber), maxRadius: 90 });
         break;
+      case 'tour': {
+        const st = this.app.sim.state;
+        const who = event.guestId !== undefined ? st.guests[event.guestId] : null;
+        if (event.cue === 'hold' || event.cue === 'follow' || event.cue === 'lead-out') this.rings.push({ pos: { ...st.player.pos }, born: this.app.now, life: 0.9, color: hex(PAL.teal), maxRadius: 150 });
+        if (event.cue === 'gathered' && !this.app.settings.reducedMotion) this.cheerUntil = this.app.now + 2.4;
+        if (event.cue === 'missing') {
+          this.barkUntil = this.app.now + 1.6;
+          this.rings.push({ pos: { ...st.moxie.pos }, born: this.app.now, life: 1.2, color: 0xe5484d, maxRadius: 130 });
+        }
+        if (event.cue === 'fall' && who) this.burst(who.pos, 5, 60, 1.4);
+        if (event.cue === 'called-back' && who) this.rings.push({ pos: { ...who.pos }, born: this.app.now, life: 0.8, color: hex(PAL.teal), maxRadius: 60 });
+        break;
+      }
       case 'vehicle':
         if (event.what === 'heli-landed') this.burst(this.app.sim.state.heli.pos, 10, 170, 3);
         // Rotor wash on the pad as the drone lifts off and as it settles.
