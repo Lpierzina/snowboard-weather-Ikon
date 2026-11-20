@@ -4,7 +4,9 @@
 
 import type { Vec } from '../../sim/geometry';
 import { pointInPolygon } from '../../sim/geometry';
-import { LIFT, TREELINE_BAND, WORLD, ZONES, treelineY } from '../../sim/resort';
+import { KESTREL_RIBS, LIFT, TREELINE_BAND, WORLD, ZONES, treelineY } from '../../sim/resort';
+
+export { KESTREL_RIBS };
 import { fbm, smoothstep } from './noise';
 
 /** Decorative, unplayable terrain painted around the world rectangle, in world units. */
@@ -99,35 +101,6 @@ export function gullyFloor(y: number): { x: number; half: number } {
   return { x: gullyX(y), half: 46 + 82 * neck ** 1.15 };
 }
 
-/** Rock ribs between the Kestrel chutes, drawn down the fall line. Art only. */
-export const KESTREL_RIBS: readonly (readonly Vec[])[] = [
-  [
-    { x: 2262, y: 700 },
-    { x: 2292, y: 840 },
-    { x: 2312, y: 990 },
-    { x: 2300, y: 1150 },
-  ],
-  [
-    { x: 2405, y: 930 },
-    { x: 2414, y: 1090 },
-    { x: 2398, y: 1235 },
-  ],
-  [
-    { x: 2640, y: 575 },
-    { x: 2662, y: 760 },
-    { x: 2650, y: 930 },
-  ],
-  [
-    { x: 2742, y: 660 },
-    { x: 2764, y: 900 },
-    { x: 2748, y: 1110 },
-  ],
-  [
-    { x: 2852, y: 840 },
-    { x: 2868, y: 1080 },
-    { x: 2846, y: 1255 },
-  ],
-];
 
 function ribX(rib: readonly Vec[], y: number): number | null {
   if (y < rib[0].y - 60 || y > rib[rib.length - 1].y + 60) return null;
