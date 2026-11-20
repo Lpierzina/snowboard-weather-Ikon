@@ -5,8 +5,8 @@
 //   node scripts/title-check.mjs --only flow     one group (flow, sizes, loading, missing, motion, seeds)
 //   node scripts/title-check.mjs --url http://localhost:5199/powderhounds/   use a running server
 //
-// The three links (default, ?seed=CLEARING-0907, ?seed=STORMLINE-0412) are each opened on a desktop, an upright
-// phone and a phone on its side, and Start Patrol is pressed by tap, by mouse and from the keyboard.
+// The four links (default, ?seed=CLEARING-0907, ?seed=STORMLINE-0412, ?seed=KESTREL-TOUR-0601) are each opened on a
+// desktop, an upright phone and a phone on its side, and Start Patrol is pressed by tap, by mouse and from the keyboard.
 // Screenshots go to e2e-output/title-*.png.
 
 import { chromium } from 'playwright-core';
@@ -31,6 +31,10 @@ const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWe
 
 const DEFAULT_SEED = 'STORMLINE-0412';
 const ALTERNATE_SEED = 'CLEARING-0907';
+const TOUR_SEED = 'KESTREL-TOUR-0601';
+const SCENARIO_NAMES = { [DEFAULT_SEED]: 'Stormline', [ALTERNATE_SEED]: 'Clearing', [TOUR_SEED]: 'Kestrel to the Cache' };
+const PATROL_HEADING = /First Chair After the Storm/;
+const TOUR_HEADING = /Kestrel to the Cache/;
 const LINE = 'Take the first patrol shift after the storm. Search the mountain with Moxie.';
 
 // Where things are in the supplied 1024 x 576 poster, in its own pixels.
@@ -50,6 +54,7 @@ const LINKS = [
   { name: 'default link', query: '', seed: DEFAULT_SEED },
   { name: '?seed=CLEARING-0907', query: '?seed=CLEARING-0907', seed: ALTERNATE_SEED },
   { name: '?seed=STORMLINE-0412', query: '?seed=STORMLINE-0412', seed: DEFAULT_SEED },
+  { name: '?seed=KESTREL-TOUR-0601', query: '?seed=KESTREL-TOUR-0601', seed: TOUR_SEED },
 ];
 
 const DEVICES = [
@@ -459,8 +464,11 @@ async function flow(browser, origin, device, link, way, shots) {
     }));
     check.ok(after.board && !after.titleShown && !after.hudInert && !after.hudHidden && picker.inBoard && picker.dialog === 'dialog', `${label}: the briefing is the only screen up, the opening screen is gone, and focus is still inside the briefing`);
     const pressed = picker.seeds.filter((x) => x.pressed === 'true').map((x) => x.seed);
-    check.ok(picker.seeds.length === 2 && pressed.length === 1 && pressed[0] === link.seed && after.seed === link.seed && s2.seed === link.seed, `${label}: the briefing has ${link.seed === ALTERNATE_SEED ? 'Clearing' : 'Stormline'} ${link.seed} selected`, `picker ${pressed.join(',')}, game ${after.seed}`);
-    check.ok(/Open the operations map/.test(picker.open) && /First Chair After the Storm/.test(picker.heading), `${label}: the briefing still has its shift picker and Open the operations map`, picker.open);
+    const offered = picker.seeds.map((x) => x.seed).join(',');
+    check.ok(offered === [DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED].join(',') && pressed.length === 1 && pressed[0] === link.seed && after.seed === link.seed && s2.seed === link.seed, `${label}: the briefing offers Stormline, Clearing and Kestrel to the Cache, with ${SCENARIO_NAMES[link.seed]} ${link.seed} selected`, `picker ${pressed.join(',')} of ${offered}, game ${after.seed}`);
+    const tour = link.seed === TOUR_SEED;
+    check.ok(/Open the operations map/.test(picker.open) && (tour ? TOUR_HEADING : PATROL_HEADING).test(picker.heading), `${label}: the briefing ${tour ? 'is the guided tour, with' : 'still has'} its ${tour ? 'scenario' : 'shift'} picker and Open the operations map`, `${picker.heading} · ${picker.open}`);
+    check.ok(tour ? !!s2.tour && s2.tour.guests.length >= 5 && s2.tour.guests.length <= 10 && s2.guests.every((g) => g.state === 'away') && s2.phase === 'briefing' : !s2.tour, tour ? `${label}: the tour is dealt with its guests on the roster and nobody on the hill yet` : `${label}: a patrol shift has no tour in it`, tour ? `${s2.tour?.guests.length} guests` : '');
     check.ok(after.search === link.query, `${label}: the address is left as it was opened`, `"${after.search}"`);
     check.ok(s2.phase === 'briefing' && s2.clock.shift === 0 && s2.briefing.budgetUsed === 0 && s2.briefing.budgetTotal === s0.briefing.budgetTotal && s2.briefing.catDecision === null && !s2.drone.flight && s2.paused === false, `${label}: Start Patrol starts no countdown and deploys no one: ${s2.briefing.budgetTotal - s2.briefing.budgetUsed} of ${s2.briefing.budgetTotal} recon minutes, shift clock 0`);
     check.ok(JSON.stringify({ ...s2 }) === JSON.stringify({ ...s0 }), `${label}: the shift is exactly as it was dealt before the title was shown`);
@@ -506,6 +514,15 @@ async function flow(browser, origin, device, link, way, shots) {
     await page.waitForFunction((seed) => window.__powderhounds.seed === seed, otherSeed, { timeout: 5000 });
     x = await look(page);
     check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === (otherSeed === DEFAULT_SEED ? '' : `?seed=${otherSeed}`), `${label}: the shift picker still switches shift and rewrites the address, with no opening screen`, `${x.seed}, "${x.search}"`);
+
+    // And on to the third scenario and back from it, the same way.
+    const third = link.seed === TOUR_SEED ? ALTERNATE_SEED : TOUR_SEED;
+    await press(session, `.board__seeds [data-seed="${third}"]`);
+    await page.waitForFunction((seed) => window.__powderhounds.seed === seed && document.querySelector('.board__seeds:not(.board__seeds--qa) .seed[aria-pressed="true"]')?.getAttribute('data-seed') === seed, third, { timeout: 5000 });
+    x = await look(page);
+    const board = await page.evaluate(() => ({ heading: document.querySelector('#board-title')?.textContent ?? '', pressed: Array.from(document.querySelectorAll('.board__seeds:not(.board__seeds--qa) .seed[aria-pressed="true"]')).map((el) => el.getAttribute('data-seed')) }));
+    const s3 = JSON.parse(x.state);
+    check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === `?seed=${third}` && board.pressed.join(',') === third && (third === TOUR_SEED ? TOUR_HEADING.test(board.heading) && !!s3.tour : PATROL_HEADING.test(board.heading) && !s3.tour), `${label}: picking ${SCENARIO_NAMES[third]} in the briefing deals that scenario and rewrites the address`, `${board.heading}, "${x.search}"`);
   } catch (error) {
     check.ok(false, `${label}: ran to the end`, error.message.split('\n')[0]);
     await page.screenshot({ path: join(outDir, `title-failure-${device.tag}.png`) }).catch(() => {});
@@ -686,6 +703,9 @@ async function seeds(browser, origin) {
     { query: '?fixture=nope', seed: DEFAULT_SEED, why: 'an unknown fixture falls back to the default shift' },
     { query: '?seed=CLEARING-0907&fixture=two', seed: ALTERNATE_SEED, why: 'a seed wins over a fixture' },
     { query: '?seed=CLEARING-0907&speed=2', seed: ALTERNATE_SEED, why: 'other parameters are left alone' },
+    { query: '?seed=KESTREL-TOUR-0601', seed: TOUR_SEED, why: 'the guided tour link opens the tour' },
+    { query: '?seed=%20KESTREL-TOUR-0601%20', seed: TOUR_SEED, why: 'spaces around the tour seed are trimmed' },
+    { query: '?fixture=tour-five', seed: 'KESTREL-TOUR-FIVE', why: 'a tour fixture link opens its fixture' },
   ];
   for (const c of cases) {
     const session = await open(browser, origin, { width: 1280, height: 800, touch: false, query: c.query });
@@ -695,7 +715,7 @@ async function seeds(browser, origin) {
       await session.page.waitForSelector('.overlay--board', { timeout: 5000 });
       const after = await look(session.page);
       const pressed = await session.page.evaluate(() => Array.from(document.querySelectorAll('.board__seeds .seed[aria-pressed="true"]')).map((el) => el.getAttribute('data-seed')));
-      const known = [DEFAULT_SEED, ALTERNATE_SEED, 'RESCUE-TWO-07'].includes(c.seed);
+      const known = [DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED, 'RESCUE-TWO-07', 'KESTREL-TOUR-FIVE'].includes(c.seed);
       check.ok(before.titleOn === true && before.titleShown && !before.board && before.seed === c.seed && after.seed === c.seed && after.search === c.query && (known ? pressed.length === 1 && pressed[0] === c.seed : pressed.length === 0), `${c.query}: ${c.why}, behind the opening screen and after it`, `${after.seed}${pressed.length ? `, picker ${pressed[0]}` : ', no picker button pressed'}`);
     } catch (error) {
       check.ok(false, `${c.query}: ran to the end`, error.message.split('\n')[0]);
