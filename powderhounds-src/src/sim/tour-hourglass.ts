@@ -274,6 +274,8 @@ export const HOURGLASS_TOUR: TourDef = {
   tomasPost: 'bowl-bench',
   tomasStatus: 'At Bowl Bench with the sled',
   canCancel: true,
+  pace: true,
+  setPieces: true,
   roster: 'compact',
   exit: (visited) => (visited.has('glades-exit') ? 'glades-runout' : visited.has('homeward-low') ? 'homeward' : 'other'),
   booked: 'are booked on the Hourglass Traverse. Read the board, pick an entry or call it off, then meet them at Bowl Shoulder.',

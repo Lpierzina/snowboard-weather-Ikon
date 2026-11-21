@@ -120,6 +120,15 @@ export const TOUR = {
   wrapSeconds: 2.5,
   /** Riders on the move keep at least this much room between them. */
   elbowRoom: 9,
+  /** How far behind a rider who has stopped above something steep the next careful rider pulls up, in metres. */
+  queueGap: 34,
+  /** Narrower than this either side of the track, a waiting group stands in single file, in metres. */
+  abreast: 16,
+  /** Between people waiting in single file, and how far each stands off the track to one side or the other, in metres. */
+  fileGap: 15,
+  fileStagger: 4,
+  /** A line chosen at the top that leaves more nearly backward than this (a cosine) turns the waiting group round. */
+  aboutFace: 0.7,
   /** Slow the Pace: the Lead rides at this share of full speed. */
   slowPace: 0.68,
   /** A guide's note belongs to the line when the line passes this close to what it describes. */
@@ -269,6 +278,10 @@ export class TourSim extends MissionSim {
   private entered: { zone: ZoneId; ok: boolean } | null = null;
   /** Exposed pitches the careful riders have already stopped at, by rider. */
   private balked = new Set<string>();
+  /** Which exposed pitch a rider is standing above, for whoever pulls up behind them. */
+  private stoppedAbove = new Map<number, TourExposure>();
+  /** Which way the group is lined up at the top. */
+  private musterDir: Vec = { x: 1, y: 0 };
   private gateSaid = new Set<string>();
   private gatheredAt: Vec | null = null;
   /** What had been done to the control sector when the Lead reached the group. */
@@ -314,6 +327,7 @@ export class TourSim extends MissionSim {
       pace: 'normal',
       committed: false,
       parkedSled: null,
+      moment: null,
       hold: null,
       clock: 0,
       warnings: [],
@@ -482,6 +496,7 @@ export class TourSim extends MissionSim {
     this.loadPreset(preset.id);
     if (this.state.phase === 'muster') {
       this.t.route[0].reached = true;
+      this.faceLine();
       // Changing the line with the group standing there is a call worth remembering.
       if (before !== preset.name) this.decide('reroute', `Changed the line at ${this.def.startName} from ${before} to ${preset.name}.`);
     }
@@ -764,10 +779,7 @@ export class TourSim extends MissionSim {
     this.musterWork = { work: control.mitigations.length + s.facts.rechecks.filter((r) => r.zoneId === this.def.controlZone).length, status: control.status };
 
     const def = this.def;
-    const facing = normalize(def.musterFacing);
-    const side = { x: -facing.y, y: facing.x };
     s.player.pos = { ...def.start };
-    s.player.facing = facing;
     s.player.mode = 'ski';
     s.player.moveTarget = null;
     s.player.moving = false;
@@ -776,30 +788,67 @@ export class TourSim extends MissionSim {
 
     // Stronger riders stand nearer the front, so the slowest is the one Moxie has her eye on.
     this.places = t.guests.map((g) => g.id).sort((a, b) => this.riders[b].topSpeed - this.riders[a].topSpeed);
-    t.guests.forEach((g, i) => {
-      const r = this.riders[i];
-      const spot = musterSpot(this.places.indexOf(i), t.guests.length);
-      const row = spot.row;
-      r.restSide = spot.side;
-      r.mode = 'trail';
-      r.lateral = r.restSide * MUSTER.spread;
-      const gs = s.guests[i];
-      gs.pos = add(sub(def.start, scale(facing, MUSTER.first + row * MUSTER.row)), scale(side, r.lateral));
-      gs.facing = { ...facing };
-      gs.state = 'waiting';
-      g.line = `At ${def.startName}`;
-    });
-    const rows = musterRows(t.guests.length);
-    s.moxie.pos = sub(def.start, scale(facing, MUSTER.first + rows * MUSTER.row + 6));
-    s.moxie.facing = { ...facing };
-    s.moxie.state = 'heel';
-    s.moxie.cue = 'Sitting behind the last guest';
+    this.formUp(normalize(def.musterFacing));
+    this.faceLine(false);
 
     this.emit({ kind: 'tour', cue: 'muster' });
     this.say('Dispatch', `${def.musterArrive}: ${t.guests.length} guests. ${def.musterCall}`, 'info');
     this.say('Tomas', def.tomasMuster, 'info');
     for (const zone of def.backcountry) this.ropeLook(zone);
     return OK;
+  }
+
+  /** Where each guest and Moxie stand behind a Lead facing `facing` at the start. */
+  private musterSpots(facing: Vec): { guests: Vec[]; moxie: Vec } {
+    const t = this.t;
+    const start = this.def.start;
+    const side = { x: -facing.y, y: facing.x };
+    const guests = t.guests.map((_, i) => {
+      const spot = musterSpot(this.places.indexOf(i), t.guests.length);
+      return add(sub(start, scale(facing, MUSTER.first + spot.row * MUSTER.row)), scale(side, spot.side * MUSTER.spread));
+    });
+    return { guests, moxie: sub(start, scale(facing, MUSTER.first + musterRows(t.guests.length) * MUSTER.row + 6)) };
+  }
+
+  /** The group lined up behind the Lead, who faces the way the line leaves. */
+  private formUp(facing: Vec): void {
+    const s = this.state;
+    const t = this.t;
+    const spots = this.musterSpots(facing);
+    this.musterDir = facing;
+    s.player.facing = { ...facing };
+    t.guests.forEach((g, i) => {
+      const r = this.riders[i];
+      r.restSide = musterSpot(this.places.indexOf(i), t.guests.length).side;
+      r.mode = 'trail';
+      r.lateral = r.restSide * MUSTER.spread;
+      const gs = s.guests[i];
+      gs.pos = spots.guests[i];
+      gs.facing = { ...facing };
+      gs.state = 'waiting';
+      g.line = `At ${this.def.startName}`;
+    });
+    s.moxie.pos = spots.moxie;
+    s.moxie.facing = { ...facing };
+    s.moxie.state = 'heel';
+    s.moxie.cue = 'Sitting behind the last guest';
+  }
+
+  /**
+   * A new line chosen at the top may leave the other way. The group turns to face it, so nobody has to
+   * ride back through the people standing behind them. Only where there is snow to stand on that side.
+   */
+  private faceLine(say = true): void {
+    const next = this.t.route[1];
+    if (!next || dist(next.pos, this.def.start) < 1) return;
+    const leg = normalize(sub(next.pos, this.def.start));
+    // Only when the line leaves straight back through the group: a line that sets off across the slope is ridden round to.
+    if (leg.x * this.musterDir.x + leg.y * this.musterDir.y > -TOUR.aboutFace) return;
+    const facing = scale(this.musterDir, -1);
+    const spots = this.musterSpots(facing);
+    if (![...spots.guests, spots.moxie].every((p) => rideableSpot(p))) return;
+    this.formUp(facing);
+    if (say) this.toast('The group turns to face the new line', 'info');
   }
 
   /**
@@ -875,7 +924,7 @@ export class TourSim extends MissionSim {
     }
 
     // The line of people waiting behind the Lead becomes the first stretch of track.
-    const facing = normalize(def.musterFacing);
+    const facing = this.musterDir;
     const rows = musterRows(t.guests.length);
     const back = MUSTER.first + rows * MUSTER.row + 30;
     this.trail = [];
@@ -1079,6 +1128,7 @@ export class TourSim extends MissionSim {
   checkSlow(): string | null {
     const s = this.state;
     const t = this.t;
+    if (!this.def.pace) return 'This tour is ridden at one pace';
     if (s.phase === 'muster') return 'Lead out to start the descent';
     if (s.phase === 'incident') return 'Finish here first: the group is waiting for you';
     if (s.phase !== 'tour') return 'No group on the hill yet';
@@ -1378,7 +1428,7 @@ export class TourSim extends MissionSim {
     if (text) this.toast(text, 'good');
   }
 
-  private warn(g: TourGuest, kind: TourTrouble, text: string): void {
+  private warn(g: TourGuest, kind: TourTrouble, text: string, announce = true): void {
     const t = this.t;
     if (g.trouble === kind) return;
     g.trouble = kind;
@@ -1386,7 +1436,7 @@ export class TourSim extends MissionSim {
     t.warnings.push({ id: this.markerId++, guestId: g.id, kind, text, since: this.state.clock.shift });
     t.stats.warnings++;
     this.emit({ kind: 'tour', cue: 'warning', guestId: g.id });
-    this.toast(text, 'warn');
+    if (announce) this.toast(text, 'warn');
   }
 
   private stepRiders(dt: number): void {
@@ -1399,19 +1449,23 @@ export class TourSim extends MissionSim {
     // Where the riders in front have got to this step: nobody rides through somebody else.
     const taken: Vec[] = [];
 
+    // Where the terrain is no wider than a carve, a waiting group stands in single file up the fall line, not two abreast.
+    const room = holding && this.def.confine ? this.def.confine(this.trailAt(this.holdArc - 30).point) : null;
+    const file = room !== null && room < TOUR.abreast;
+
     line.forEach((i, k) => {
       const r = this.riders[i];
       const g = t.guests[i];
       const gs = s.guests[i];
       const slot = lead - (TOUR.firstGap + TOUR.gap * k);
-      const rest = this.holdArc - (30 + 18 * Math.floor(k / 2));
+      const rest = this.holdArc - (file ? 30 + TOUR.fileGap * k : 30 + 18 * Math.floor(k / 2));
       const desired = holding ? rest : slot;
       // Nobody rides over the person in front, but they do go round someone who has stopped.
       // Waiting, they stand two abreast.
       let ahead = Infinity;
       for (let j = k - 1; j >= 0; j--) {
         if (this.riders[line[j]].halt) continue;
-        ahead = this.riders[line[j]].arc - (holding && Math.floor(j / 2) === Math.floor(k / 2) ? 0 : 14);
+        ahead = this.riders[line[j]].arc - (holding && !file && Math.floor(j / 2) === Math.floor(k / 2) ? 0 : 14);
         break;
       }
       const want = Math.min(desired, ahead);
@@ -1431,7 +1485,7 @@ export class TourSim extends MissionSim {
       r.settled = holding && rest - r.arc < 10;
       if (r.settled) {
         gathered++;
-        r.restSide = (k % 2 === 0 ? -1 : 1) * 15;
+        r.restSide = (k % 2 === 0 ? -1 : 1) * (file ? TOUR.fileStagger : 15);
       }
 
       const at = this.trailAt(r.arc);
@@ -1503,6 +1557,7 @@ export class TourSim extends MissionSim {
     this.pushed = false;
     this.gatheredAt = { ...hold.pos };
     if (dist(hold.pos, this.def.turn.at) < 140) this.turnGathered = true;
+    if (s.phase === 'tour' && hold.name !== 'Base Lodge') t.moment = { kind: 'regroup', at: s.clock.shift, text: `Regrouped at ${hold.name}: ${hold.of} of ${hold.of} in` };
     if (this.gateId === null) return;
     const happiest = this.withGroup().sort((a, b) => t.guests[b].mood - t.guests[a].mood)[0];
     for (const i of this.withGroup()) t.guests[i].mood = clamp(t.guests[i].mood + 0.03, 0, 1);
@@ -1744,13 +1799,27 @@ export class TourSim extends MissionSim {
       const g = t.guests[i];
       const r = this.riders[i];
       if (g.confidence >= 0.4 || g.trouble !== null || r.halt) continue;
-      const e = this.exposureAt(s.guests[i].pos);
+      let e = this.exposureAt(s.guests[i].pos);
+      let first = true;
+      // Someone has already stopped above it: the next careful rider pulls up behind them, not beside them on the lip.
+      for (const j of line) {
+        const above = this.stoppedAbove.get(j);
+        const gap = this.riders[j].arc - r.arc;
+        if (j === i || !above || !this.riders[j].halt || t.guests[j].trouble !== 'hesitating') continue;
+        if (e?.id === above.id) first = false;
+        if (!e && gap > 0 && gap < TOUR.queueGap && !this.balked.has(`${i}:${above.id}`)) {
+          e = above;
+          first = false;
+        }
+      }
       if (!e || this.balked.has(`${i}:${e.id}`)) continue;
       this.balked.add(`${i}:${e.id}`);
       if (t.pace === 'slow' || (this.gatheredAt && dist(this.gatheredAt, e.pos) < TOUR.briefedRange)) continue;
       r.halt = true;
+      this.stoppedAbove.set(i, e);
       t.stats.hesitations++;
-      this.warn(g, 'hesitating', `${g.name} has stopped above ${e.name} and wants a word before going on`);
+      // One announcement for the place: the riders who pull up behind the first are on the roster and in the warning strip.
+      this.warn(g, 'hesitating', `${g.name} has stopped above ${e.name} and wants a word before going on`, first);
       g.line = `Stopped above ${e.name}`;
     }
     this.stepSlab();
@@ -1796,6 +1865,7 @@ export class TourSim extends MissionSim {
       const gate = gateAt(at, wild.id, gates);
       const ok = !!gate && gate.open;
       this.entered = { zone: wild.id, ok };
+      t.moment = { kind: 'drop-in', at: s.clock.shift, text: gate ? `Dropping into ${wild.name} by the ${gate.name}` : `Dropping into ${wild.name}` };
       if (!this.everEntered) {
         this.everEntered = true;
         t.stats.entry = { name: gate ? gate.name : 'the rope, away from a gate', open: ok };
@@ -2773,7 +2843,7 @@ export class TourSim extends MissionSim {
       const watched = t.warnings.length > 0 ? t.guests[t.warnings[0].guestId] : null;
       if (s.phase === 'muster') {
         const rows = musterRows(t.guests.length);
-        facing = normalize(this.def.musterFacing);
+        facing = this.musterDir;
         anchor = sub(s.player.pos, scale(facing, MUSTER.first + rows * MUSTER.row - 38));
         cue = 'Sitting behind the last guest';
       } else if (watched && m.state === 'heel') {
@@ -2869,6 +2939,8 @@ export class TourSim extends MissionSim {
       t.guests[i].status = 'at-lodge';
       t.guests[i].line = 'At Base Lodge';
       this.emit({ kind: 'tour', cue: 'lodge', guestId: i });
+      const home = t.guests.filter((g) => g.status === 'at-lodge').length;
+      t.moment = { kind: 'lodge', at: s.clock.shift, text: `${home} of ${t.guests.length} at Base Lodge` };
     }
     const accounted = t.guests.every((g) => g.status === 'at-lodge' || g.status === 'handed-off');
     if (accounted && this.wrapTimer < 0 && t.stage !== 'complete') {

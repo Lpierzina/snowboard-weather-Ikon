@@ -745,6 +745,8 @@ export interface TourState {
   committed: boolean;
   /** Where Tomas left the snowmobile when the tracks ran out and he went on foot. Null while he is on it. */
   parkedSled: { pos: Vec; name: string } | null;
+  /** The last thing the group did together, and when on the shift clock: for the Patrol Camera, which reads nothing else about it. */
+  moment: { kind: 'drop-in' | 'regroup' | 'lodge'; at: number; text: string } | null;
   /** Where the group is gathering or gathered, when it has been told to. */
   hold: { name: string; pos: Vec; gathered: number; of: number } | null;
   /** Seconds since leading out. */

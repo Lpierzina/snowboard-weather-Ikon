@@ -473,6 +473,10 @@ export interface TourDef {
   tomasStatus: string;
   /** The tour can be called off before the group drops in, and that is a result, not a failure. */
   canCancel: boolean;
+  /** The Lead has a third command, Slow the Pace, beside Hold / Regroup and Follow Me. */
+  pace: boolean;
+  /** The Patrol Camera cuts to the group when it drops in, regroups and reaches the lodge. */
+  setPieces: boolean;
   /** How the roster words a guest's state. */
   roster: 'full' | 'compact';
   exit: (visited: ReadonlySet<NodeId>) => TourStats['exit'];
@@ -545,6 +549,8 @@ export const KESTREL_TOUR: TourDef = {
   tomasPost: 'summit',
   tomasStatus: 'At Summit Station with the sled',
   canCancel: false,
+  pace: false,
+  setPieces: false,
   roster: 'full',
   exit: (visited) => (visited.has('tower-three') ? 'cache-road' : visited.has('homeward-low') ? 'homeward' : 'other'),
   booked: 'are booked on Kestrel to the Cache. Lay out your line, then meet them at Summit Station.',

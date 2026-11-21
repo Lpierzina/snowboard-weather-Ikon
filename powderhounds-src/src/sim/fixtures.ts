@@ -3,7 +3,7 @@
 // Nothing is forced: the count comes from the same seeded draw as any other
 // mission, and tests/encounter.spec.ts fails if one of them ever stops drawing it.
 
-import { TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_TEN_SEED } from './scenario';
+import { HOURGLASS_CLOSED_SEED, HOURGLASS_FIVE_SEED, HOURGLASS_LOADED_SEED, HOURGLASS_TEN_SEED, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_TEN_SEED } from './scenario';
 
 export const ENCOUNTER_FIXTURES = {
   one: 'RESCUE-ONE-01',
@@ -23,6 +23,10 @@ export const TOUR_FIXTURES = {
   'tour-five': TOUR_FIVE_SEED,
   'tour-ten': TOUR_TEN_SEED,
   'tour-loaded': TOUR_LOADED_SEED,
+  'hourglass-five': HOURGLASS_FIVE_SEED,
+  'hourglass-ten': HOURGLASS_TEN_SEED,
+  'hourglass-loaded': HOURGLASS_LOADED_SEED,
+  'hourglass-closed': HOURGLASS_CLOSED_SEED,
 } as const;
 
 /** The seed for `?fixture=two`, `?fixture=tour-ten` and friends, or null when the name is not a fixture. */
