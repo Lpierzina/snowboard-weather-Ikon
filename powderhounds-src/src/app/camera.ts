@@ -13,13 +13,17 @@ import { droneAirborne, droneStatus } from '../sim/drone';
 import { dist } from '../sim/geometry';
 import { LANDMARKS, ZONES } from '../sim/resort';
 import { bandWords } from '../sim/search';
+import { TOURS } from '../sim/tours';
 import type { AbilityId, AbilityStatus, MissionState } from '../sim/types';
 
-export type CameraSubject = 'lead' | 'moxie' | 'tomas' | 'ines' | 'helicopter' | 'drone' | 'cannon' | 'probe';
+/** The subjects with photographs. */
+export type PhotoSubject = 'lead' | 'moxie' | 'tomas' | 'ines' | 'helicopter' | 'drone' | 'cannon' | 'probe';
+/** `group` is the guests on a tour. Nobody photographed them: the camera shows the group's game icon and a caption. */
+export type CameraSubject = PhotoSubject | 'group';
 export type ShotState = 'standby' | 'active' | 'alert';
 
 export interface CameraShot {
-  /** File name under src/assets/camera. */
+  /** File name under src/assets/camera. Empty where there is no photograph: the HUD shows the subject's game icon instead. */
   file: string;
   /** What the photo shows, for a screen reader. */
   alt: string;
@@ -35,7 +39,7 @@ export interface CameraEntry {
 }
 
 /** Seconds, on the shift clock, that a one-off event stays "in action" on the camera. */
-export const CAMERA_HOLD = { blast: 6, ping: 4 } as const;
+export const CAMERA_HOLD = { blast: 6, ping: 4, moment: 7 } as const;
 
 /** Seconds of real time for the camera's own timers. */
 export const CAMERA_TIMING = {
@@ -51,9 +55,9 @@ export const CAMERA_TIMING = {
   done: 2.8,
 } as const;
 
-export const SUBJECT_ORDER: readonly CameraSubject[] = ['lead', 'moxie', 'tomas', 'ines', 'helicopter', 'drone', 'cannon', 'probe'];
+export const SUBJECT_ORDER: readonly PhotoSubject[] = ['lead', 'moxie', 'tomas', 'ines', 'helicopter', 'drone', 'cannon', 'probe'];
 
-export const ABILITY_SUBJECT: Record<AbilityId, CameraSubject> = {
+export const ABILITY_SUBJECT: Record<AbilityId, PhotoSubject> = {
   'moxie-search': 'moxie',
   'moxie-recall': 'moxie',
   probe: 'probe',
@@ -65,7 +69,7 @@ export const ABILITY_SUBJECT: Record<AbilityId, CameraSubject> = {
 };
 
 /** Roster cards that have a photo, by the key the crew strip gives them. */
-export const ROSTER_SUBJECT: Record<string, CameraSubject | undefined> = {
+export const ROSTER_SUBJECT: Record<string, PhotoSubject | undefined> = {
   lead: 'lead',
   moxie: 'moxie',
   tomas: 'tomas',
@@ -101,8 +105,9 @@ function leadLine(s: MissionState): string {
   const charge = recentBlast(s, 'patrol-charge');
   if (charge) return `Patrol Charge used on ${ZONES[charge.zoneId].name}`;
   if (s.phase === 'briefing') return s.tour ? 'At the Patrol Hut, planning the tour' : 'At the Patrol Hut for the briefing';
-  if (s.phase === 'muster') return 'At Summit Station, at the front of the group';
-  if (p.mode === 'ski') return 'On skis, leading the group';
+  const def = s.tour ? TOURS[s.tour.tourId] : null;
+  if (s.phase === 'muster') return def && def.backcountry.length > 0 ? `At ${def.startName}, reading the upper route` : `At ${def?.startName ?? 'the top'}, at the front of the group`;
+  if (p.mode === 'ski') return s.tour?.committed ? 'On skis, leading the group outside the resort' : 'On skis, leading the group';
   return p.mode === 'foot' ? 'On foot' : p.mode === 'snowmobile' ? 'On the snowmobile' : p.mode === 'towing' ? 'Towing the rescue sled' : 'Driving the snowcat';
 }
 
@@ -144,7 +149,7 @@ function probeLine(s: MissionState): string {
  * The shared mapping: every photo and caption, keyed by subject and action state. The HUD resolves
  * `file` to a built asset; a file that is missing falls back to the subject's game icon and this text.
  */
-export const CAMERA: Record<CameraSubject, CameraEntry> = {
+export const CAMERA: Record<PhotoSubject, CameraEntry> = {
   lead: {
     name: 'Lead',
     state: (s) => {
@@ -234,8 +239,46 @@ export const CAMERA: Record<CameraSubject, CameraEntry> = {
   },
 };
 
+/** What the group did together a moment ago, while it is still worth showing. */
+function recentMoment(s: MissionState): NonNullable<NonNullable<MissionState['tour']>['moment']> | null {
+  const t = s.tour;
+  if (!t?.moment || !TOURS[t.tourId].setPieces || (s.phase !== 'tour' && s.phase !== 'incident')) return null;
+  const age = s.clock.shift - t.moment.at;
+  return age >= 0 && age < CAMERA_HOLD.moment ? t.moment : null;
+}
+
+function groupLine(s: MissionState): string {
+  const t = s.tour;
+  if (!t) return 'No group on the hill';
+  const moment = recentMoment(s);
+  if (moment) return moment.text;
+  const def = TOURS[t.tourId];
+  if (s.phase === 'briefing') return `${t.guests.length} guests booked, waiting to hear the plan`;
+  if (s.phase === 'muster') return `${t.guests.length} guests at ${def.startName}`;
+  const h = t.headcount;
+  if (t.hold && t.order === 'hold') return `${t.hold.gathered} of ${t.hold.of} in at ${t.hold.name}`;
+  return h.withGroup > 0 ? `${h.withGroup} following${t.pace === 'slow' ? ' at a slow pace' : ''}` : `${h.atLodge + h.handedOff} of ${h.total} accounted for`;
+}
+
+/**
+ * The guests on a tour. There is no photograph of them in the set, so both shots are the group's
+ * game icon with a caption read from the tour: a missing photo is said to be missing, never stood in for.
+ */
+export const GROUP_CAMERA: CameraEntry = {
+  name: 'The group',
+  state: (s) => (recentMoment(s) ? 'active' : 'standby'),
+  shots: {
+    standby: { file: '', alt: 'The tour group, shown as its game icon: there is no photograph of the guests', caption: groupLine },
+    active: { file: '', alt: 'The tour group, shown as its game icon: there is no photograph of the guests', caption: groupLine },
+  },
+};
+
+export function cameraEntry(subject: CameraSubject): CameraEntry {
+  return subject === 'group' ? GROUP_CAMERA : CAMERA[subject];
+}
+
 export function shotFor(s: MissionState, subject: CameraSubject): { state: ShotState; shot: CameraShot } {
-  const entry = CAMERA[subject];
+  const entry = cameraEntry(subject);
   const state = entry.state(s);
   const shot = entry.shots[state];
   return shot ? { state, shot } : { state: 'active', shot: entry.shots.active };
@@ -267,6 +310,9 @@ export function cameraEvents(s: MissionState): CameraEvent[] {
   const tour = s.tour;
   if (tourAlerting(s)) add('tour-alert', 'moxie', 82, true);
   if (tour && s.tomas.state === 'transport') add('tomas-sled', 'tomas', 58, true);
+  // The group's set pieces: dropping in, gathering, reaching the lodge. Brief, and any rescue takes the camera from them.
+  const moment = recentMoment(s);
+  if (moment) add(`group-${moment.kind}`, 'group', 25);
   if (!s.moxie.aboard && (s.moxie.state === 'ranging' || s.moxie.state === 'clue' || s.moxie.state === 'interest')) add('moxie-search', 'moxie', 70, true);
   if (s.heli.state === 'inbound' || s.heli.state === 'departing') add('helicopter', 'helicopter', 60, true);
   if (s.cat.state === 'enroute') add('snowcat', 'ines', 55, true);
@@ -473,7 +519,7 @@ export class CameraDirector {
     const status = ability ? input.abilities().find((a) => a.id === ability) : undefined;
     return {
       subject,
-      name: CAMERA[subject].name,
+      name: cameraEntry(subject).name,
       state,
       shot,
       status: shot.caption(s),
