@@ -4055,6 +4055,45 @@ button.member:hover,
   color: var(--red);
 }
 
+/*
+ * The summit's two buttons, Check beacons and Lead Out. The sheet is a column flexbox that scrolls, and
+ * .btn's min-height stands in for a flex item's automatic one, so a roster taller than the sheet would
+ * squeeze each button down to that height and leave its second line across the border. They keep their
+ * own height here, and a grid puts the icon beside the label, with the hint and the reason on rows below.
+ */
+.panel--muster .panel__scroll > .btn {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  align-content: center;
+  gap: 3px 8px;
+  line-height: 1.25;
+}
+.panel--muster .panel__scroll > .btn .btn__label {
+  display: contents;
+}
+.panel--muster .panel__scroll > .btn .btn__label small {
+  grid-column: 2;
+  line-height: 1.3;
+}
+.panel--muster .panel__scroll > .btn .btn__why {
+  grid-column: 1 / -1;
+}
+/* Lead Out: the icon and the label are centred as a pair, between two equal margins. */
+.panel--muster .panel__scroll > .btn--primary {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, auto) minmax(0, 1fr);
+}
+.panel--muster .panel__scroll > .btn--primary > .ico {
+  grid-column: 2;
+}
+.panel--muster .panel__scroll > .btn--primary .btn__label small {
+  grid-column: 1 / -1;
+}
+.panel--muster .panel__scroll > .btn--primary .btn__why {
+  justify-content: center;
+}
+
 /* Hold / Regroup and Follow Me, above the ability bar. */
 .cmds {
   display: flex;
