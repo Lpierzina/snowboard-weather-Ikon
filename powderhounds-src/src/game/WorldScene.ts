@@ -48,7 +48,7 @@ const TRACKS = {
  * Spindrift across Hourglass Gully on the tour that goes there: wind-blown snow coming off the west wall.
  * A small fixed pool, smaller on a touchscreen, and none at all with reduced motion.
  */
-const DRIFT = { desktop: 16, touch: 7, tint: 0x8aa2da, alpha: 0.9 } as const;
+const DRIFT = { desktop: 16, touch: 7, tint: 0x8aa2da, alpha: 0.9, reach: 1.15 } as const;
 const GULLY_BOUNDS = polygonBounds(ZONES.hourglass.polygon);
 /** How far Moxie wades between the puffs she kicks up in deep snow. */
 const MOXIE_WADE = 26;
@@ -1417,8 +1417,13 @@ export class WorldScene extends Phaser.Scene {
 
   /** A cheap repeatable roll for where the next streak of spindrift starts. Decoration only: nothing in the game reads it. */
   /** For the browser checks: counts only. */
-  effectInfo(): { drift: number; spray: number; sledParked: boolean } {
-    return { drift: this.drift.filter((d) => d.life > 0).length, spray: this.spray.filter((p) => p.life > 0).length, sledParked: !!this.app.sim.state.tour?.parkedSled };
+  effectInfo(): { drift: number; driftStray: number; spray: number; sledParked: boolean } {
+    const live = this.drift.filter((d) => d.life > 0);
+    const stray = live.filter((d) => {
+      const floor = gullyFloor(d.img.y);
+      return d.img.y < GULLY_BOUNDS.minY - 60 || d.img.y > GULLY_BOUNDS.maxY + 60 || Math.abs(d.img.x - floor.x) > floor.half * 1.5;
+    });
+    return { drift: live.length, driftStray: stray.length, spray: this.spray.filter((p) => p.life > 0).length, sledParked: !!this.app.sim.state.tour?.parkedSled };
   }
 
   private roll(): number {
@@ -1453,13 +1458,15 @@ export class WorldScene extends Phaser.Scene {
       if (!blowing || i >= cap || this.roll() > dt * 1.6) return;
       const y = top + this.roll() * (bottom - top);
       const floor = gullyFloor(y);
-      d.life = 1.3 + this.roll() * 1.1;
+      const from = floor.x - floor.half * (1.25 - this.roll() * 0.9);
       d.age = 0;
       d.size = 0.7 + this.roll() * 0.6;
       d.vx = (64 + this.roll() * 60) * wind;
       d.vy = 10 + this.roll() * 22;
+      // A streak crosses the floor and dies at the far wall: the wind is funnelled by the gully, not loose on the mountain.
+      d.life = Math.min(1.3 + this.roll() * 1.1, (floor.x + floor.half * DRIFT.reach - from) / d.vx);
       d.img
-        .setPosition(floor.x - floor.half * (1.25 - this.roll() * 0.9), y)
+        .setPosition(from, y)
         .setRotation(Math.atan2(d.vy, d.vx))
         .setDepth(y + 2)
         .setAlpha(0)
