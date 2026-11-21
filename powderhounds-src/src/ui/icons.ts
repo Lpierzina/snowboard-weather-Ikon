@@ -39,6 +39,19 @@ export const ICON = {
   info: svg('<circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><path d="M12 7.2v.3"/>'),
   camera: svg('<path d="M4.5 7.5h3L9 5h6l1.5 2.5h3a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V9a1.5 1.5 0 0 1 1.5-1.5Z"/><circle cx="12" cy="13" r="3.6"/>'),
   sound: svg('<path d="M4 9.5v5h4l5 4v-13l-5 4Z"/><path d="M16.5 9a4.5 4.5 0 0 1 0 6"/>'),
+  hold: svg('<path d="M7.5 12V6.2a1.5 1.5 0 0 1 3 0V11"/><path d="M10.5 10.5V4.7a1.5 1.5 0 0 1 3 0v5.8"/><path d="M13.5 10.8V6a1.5 1.5 0 0 1 3 0v8"/><path d="M7.5 11.5 6 10.2a1.5 1.5 0 0 0-2.2 2l3.6 5.6A5.6 5.6 0 0 0 12.1 20.5H13a3.5 3.5 0 0 0 3.5-3.5V14"/>'),
+  follow: svg('<circle cx="7" cy="6.5" r="2.4"/><path d="M3 20v-4.5a4 4 0 0 1 8 0V20"/><path d="M13.5 12.5h7"/><path d="M17.5 9l3.5 3.5-3.5 3.5"/>'),
+  group: svg('<circle cx="8" cy="8" r="2.6"/><circle cx="16.5" cy="9" r="2.1"/><path d="M3 19.5v-2a5 5 0 0 1 10 0v2"/><path d="M14.5 14a4 4 0 0 1 6 3.5v2"/>'),
+  waypoint: svg('<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/>'),
+  regroup: svg('<path d="M6 21.5V3"/><path d="M6 3.5 19.5 8 6 12.5Z" fill="currentColor"/>'),
+  cliff: svg('<path d="M2.5 8.5h8v9h11"/><path d="M15.5 5v6.5"/><path d="M12.8 9.2l2.7 2.8 2.7-2.8"/>'),
+  rock: svg('<path d="M3 19.5 6 11l5.5-5 6 3.5 3.5 10Z"/><path d="M8 14l3.5-3 3 4"/>'),
+  'no-entry': svg('<circle cx="12" cy="12" r="9"/><path d="M7 12h10" stroke-width="3.2"/>'),
+  move: svg('<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'),
+  trash: svg('<path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 13h9l1-13"/>'),
+  beacon: svg('<rect x="7.5" y="9" width="9" height="12" rx="2"/><path d="M12 9V6"/><path d="M8.2 4.6a5.4 5.4 0 0 1 7.6 0"/><path d="M5.6 2.2a9 9 0 0 1 12.8 0"/><path d="M10.5 14h3"/>'),
+  ski: svg('<path d="M4 20.5 19 5.5"/><path d="M8.5 21.5 21 9"/><path d="M19 5.5l1.5-2M21 9l1.5-1.5"/>'),
+  board: svg('<rect x="9" y="2.5" width="6" height="19" rx="3"/><path d="M9.5 8.5h5M9.5 15.5h5"/>'),
 } as const;
 
 export type IconName = keyof typeof ICON;

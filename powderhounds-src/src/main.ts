@@ -95,6 +95,11 @@ try {
     get patrolCamera() {
       return hud.cameraInfo();
     },
+    /** Guided tour: which marker tool is armed or selected, and where each marker is drawn on screen. */
+    get tourTools() {
+      return { tool: app.tourTool, move: app.tourMove, marker: app.tourMarker };
+    },
+    tourMarkers: () => scene.tourMarkerInfo(),
     project: (world: { x: number; y: number }) => app.project(world),
     /** Names of the labels on screen. */
     labels: () => scene.visibleLabels(),

@@ -81,7 +81,7 @@ export function encounterCount(seed: string): EncounterCount {
   return roll < ENCOUNTER.odds[0] + ENCOUNTER.odds[1] ? 2 : 3;
 }
 
-const GUEST_NAMES = ['Dana Okafor', 'Jules Maret', 'Sam Lindqvist', 'Rowan Achterberg', 'Priya Venn'];
+export const GUEST_NAMES = ['Dana Okafor', 'Jules Maret', 'Sam Lindqvist', 'Rowan Achterberg', 'Priya Venn'];
 
 // --- Reachability -----------------------------------------------------------
 // The same rule the patroller moves by: anywhere `walkable`, starting from the

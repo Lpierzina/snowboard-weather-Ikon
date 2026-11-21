@@ -3,6 +3,8 @@
 // Nothing is forced: the count comes from the same seeded draw as any other
 // mission, and tests/encounter.spec.ts fails if one of them ever stops drawing it.
 
+import { TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_TEN_SEED } from './scenario';
+
 export const ENCOUNTER_FIXTURES = {
   one: 'RESCUE-ONE-01',
   two: 'RESCUE-TWO-07',
@@ -13,8 +15,20 @@ export type FixtureName = keyof typeof ENCOUNTER_FIXTURES;
 
 const ALIASES: Record<string, FixtureName> = { one: 'one', two: 'two', three: 'three', '1': 'one', '2': 'two', '3': 'three' };
 
-/** The seed for `?fixture=two` and friends, or null when the name is not a fixture. */
+/**
+ * Guided-tour seeds for testing by hand: the smallest group, the biggest, and a morning when Kestrel Chutes is
+ * loaded. As with the encounters nothing is forced, and tests/tour.spec.ts fails if one stops drawing what it says.
+ */
+export const TOUR_FIXTURES = {
+  'tour-five': TOUR_FIVE_SEED,
+  'tour-ten': TOUR_TEN_SEED,
+  'tour-loaded': TOUR_LOADED_SEED,
+} as const;
+
+/** The seed for `?fixture=two`, `?fixture=tour-ten` and friends, or null when the name is not a fixture. */
 export function fixtureSeed(name: string | null | undefined): string | null {
-  const key = ALIASES[(name ?? '').trim().toLowerCase()];
+  const raw = (name ?? '').trim().toLowerCase();
+  if (raw in TOUR_FIXTURES) return TOUR_FIXTURES[raw as keyof typeof TOUR_FIXTURES];
+  const key = ALIASES[raw];
   return key ? ENCOUNTER_FIXTURES[key] : null;
 }

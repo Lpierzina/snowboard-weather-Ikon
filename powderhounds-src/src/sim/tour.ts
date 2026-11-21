@@ -1,0 +1,2565 @@
+// The guided tour: "Kestrel to the Cache".
+//
+// The same mountain, crew and rules as a patrol shift, with a different job.
+// The Lead plans a line on the operations map, meets five to ten guests at
+// Summit Station, and rides it at the front with the guests following and
+// Moxie sweeping behind the last of them. The run ends on a headcount.
+//
+// TourSim is a MissionSim: the zones, the Ridge Cannon, Tomas, Moxie's search,
+// the Echo Probe, the dig and the stabilise steps are the base game's, run
+// unchanged. What this file adds is the plan, the group and what can go wrong
+// with it.
+//
+// Guests follow the Lead's own track, each a little behind the one in front,
+// linking turns either side of it. Where a guest really is once nobody can see
+// them is kept with the rest of the hidden truth in MissionSim; the public
+// guest list only ever carries where they were last seen.
+
+import type { Vec } from './geometry';
+import { add, clamp, closestPointOnPolyline, dist, length, lerp, normalize, pointInPolygon, scale, sub } from './geometry';
+import { GUEST_NAMES } from './dispatch';
+import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
+import { CARVE, countGuestsIn, turnToward } from './guests';
+import { MissionSim, TUNING } from './mission';
+import type { ManagedZoneId, NodeId, ZoneId } from './resort';
+import { GLADE_LANE, NODES, NODE_NAMES, ZONES, flowLineX, nearestNode, walkable, zoneAt } from './resort';
+import type { Rng } from './rng';
+import { stream } from './rng';
+import { findRoute, followPath, remainingPath } from './routes';
+import { tourGroupSize } from './scenario';
+import { MOXIE, resumeMoxie, stepMoxie } from './search';
+import { RELEASE_THRESHOLD, bandLabel } from './snowpack';
+import { buildTourDebrief } from './tour-scoring';
+import type { RouteSeed, TourFeature, TourPreset } from './tour-terrain';
+import { KESTREL_EXIT, STARTER_PRESET, TOUR_END, TOUR_FEATURES, TOUR_PRESETS, TOUR_START, checkRoute, featureCovered, inBounds, placeName, rideableSpot } from './tour-terrain';
+import type {
+  AbilityStatus,
+  DebrisField,
+  GuestState,
+  Interaction,
+  PatientState,
+  Phase,
+  Result,
+  RiderKind,
+  TourGuest,
+  TourGuestStatus,
+  TourHazardKind,
+  TourIncidentKind,
+  TourIncidentRecord,
+  TourMarkerKind,
+  TourState,
+  TourTrouble,
+} from './types';
+import { OK, TOUR_TRANSITIONS, no } from './types';
+
+export const TOUR = {
+  /** The Lead on skis: straight down the fall line, across it, and climbing back up it. */
+  leadDown: 110,
+  leadAcross: 90,
+  leadUp: 56,
+  /** The Lead on foot during a rescue. */
+  leadFoot: 104,
+  /** A guest's top speed is this plus `guestPerAbility` times their ability. */
+  guestBase: 88,
+  guestPerAbility: 62,
+  /** How far behind the Lead the first guest rides, and each guest behind the one in front. */
+  firstGap: 44,
+  gap: 24,
+  /** Metres between samples of the Lead's track. */
+  trailStep: 8,
+  /** The Lead has reached a marker when this close to it. */
+  reach: 60,
+  endReach: 110,
+  /** A guest is at the lodge when this close to it. */
+  lodgeRange: 170,
+  /** How far a shout carries. */
+  earshot: 450,
+  /** A guest riding flat out and still this far behind the rider in front is falling behind. */
+  lagWarn: 130,
+  lagClear: 70,
+  /** Seconds the gap has to keep growing before anyone says so. */
+  lagNotice: 1.2,
+  /** Seconds a guest can stay that far behind in the chutes or the glades before they come unstuck. */
+  lagFall: 5,
+  /** A fall this close to an unmarked rock is an injury, not a tumble. */
+  rockRange: 320,
+  /** How close a confident guest has to pass an untracked pocket to be tempted by it. */
+  lureRange: 210,
+  driftSpeed: 50,
+  /** A guest who misses the turn keeps going at this speed, and comes back up at `climbSpeed`. */
+  strayedSpeed: 45,
+  climbSpeed: 62,
+  /** How far down the lane a guest gets before they are out of sight. */
+  strayedDistance: 300,
+  /** Seconds before Moxie notices the group is one short. */
+  noticeSeconds: 2.2,
+  /** Seconds the guests wait for a word from the Lead before they stop on their own. */
+  holdGrace: 6,
+  /** The Lead can see a guest on the surface from this far, or from `sightAfterAlert` once Moxie has marked them. */
+  sight: 75,
+  sightAfterAlert: 100,
+  rejoinRange: 70,
+  handoverRange: 130,
+  /** Tomas with a loaded sled. */
+  sledSpeed: 76,
+  /** Ines driving up on a clear morning. */
+  catSpeed: 60,
+  /** How far off the marked line the Lead can ride before a cautious guest stops. */
+  corridor: 150,
+  wrapSeconds: 2.5,
+} as const;
+
+const NEW_NAMES = ['Mika Brandt', 'Teo Halloran', 'Noor Castellan', 'Wren Ishikawa', 'Beck Sorensen'];
+
+interface Trait {
+  ability: number;
+  confidence: number;
+  follow: number;
+}
+
+/** The first five are in every group, so every tour has someone to watch for each reason. */
+const ARCHETYPES: readonly Trait[] = [
+  { ability: 0.84, confidence: 0.88, follow: 0.34 },
+  { ability: 0.16, confidence: 0.36, follow: 0.86 },
+  { ability: 0.62, confidence: 0.55, follow: 0.82 },
+  { ability: 0.56, confidence: 0.66, follow: 0.24 },
+  { ability: 0.5, confidence: 0.2, follow: 0.92 },
+];
+
+function describe(t: Trait, kind: RiderKind): string {
+  const rides = kind === 'ski' ? 'skier' : 'snowboarder';
+  const level = t.ability > 0.72 ? `Strong ${rides}` : t.ability > 0.4 ? `Steady ${rides}` : `Careful ${rides}, slower than the rest`;
+  const habit =
+    t.follow < 0.4 && t.confidence > 0.7
+      ? 'Hunts for untracked snow off the line.'
+      : t.follow < 0.4
+        ? 'Loses the line when it turns.'
+        : t.confidence < 0.4
+          ? 'Stops when the way on is not clear.'
+          : t.ability < 0.4
+            ? 'Needs time to catch up.'
+            : 'Stays on your track.';
+  return `${level}. ${habit}`;
+}
+
+type RiderMode = 'trail' | 'free' | 'escort' | 'down' | 'gone' | 'out' | 'lodge';
+type FreeEnd = 'cliff' | 'strayed' | 'rejoin';
+
+/** What only the rules know about a guest. */
+interface Rider {
+  mode: RiderMode;
+  /** Metres along the Lead's track. */
+  arc: number;
+  speed: number;
+  topSpeed: number;
+  phase: number;
+  wavelength: number;
+  amplitude: number;
+  bias: number;
+  /** 0 standing, 1 carving. */
+  blend: number;
+  lateral: number;
+  /** Where they stand in the muster rows, across the line. */
+  restSide: number;
+  halt: boolean;
+  path: Vec[];
+  pathIndex: number;
+  pathSpeed: number;
+  pathEnd: FreeEnd;
+  /** Where they rejoin the track after coming back. */
+  rejoinArc: number;
+  timer: number;
+  lagTimer: number;
+  lagGrowing: number;
+  lastLag: number;
+  /** Index into the people being looked for, while they are one of them. */
+  personId: number | null;
+  truth: TourIncidentKind | null;
+  drifted: boolean;
+  turnChecked: boolean;
+  edgeSeen: number;
+  /** In their place where the group has been told to wait. */
+  settled: boolean;
+}
+
+interface Pending {
+  guestId: number;
+  kind: TourIncidentKind;
+  at: Vec;
+  lastSeen: Vec;
+  heading: Vec;
+  timer: number;
+  cause: string;
+}
+
+/** Standing at the summit the group has more elbow room than it keeps on the move. */
+const MUSTER = { first: 52, row: 36, spread: 1.4 };
+/** The group lines up behind the Lead across the summit flat, below the station, whichever way the line then goes. */
+const MUSTER_FACING: Vec = normalize({ x: 1, y: -0.3 });
+
+/** Two abreast, or three when the group is big, so the back row still stands on the summit flat. */
+function musterSpot(place: number, count: number): { row: number; side: number } {
+  const perRow = count > 6 ? 3 : 2;
+  const col = place % perRow;
+  return { row: Math.floor(place / perRow), side: perRow === 3 ? (col - 1) * 22 : (col === 0 ? -1 : 1) * 17 };
+}
+const musterRows = (count: number): number => Math.ceil(count / (count > 6 ? 3 : 2));
+
+export class TourSim extends MissionSim {
+  private riders: Rider[] = [];
+  private trail: Vec[] = [];
+  private arcs: number[] = [];
+  private holdArc = 0;
+  private gateId: number | null = null;
+  private gates = new Map<number, number>();
+  private markerId = 1;
+  private pending: Pending[] = [];
+  private headings = new Map<number, Vec>();
+  private checkAge = 0;
+  private alertOrigin: Vec | null = null;
+  private laneArc: number | null = null;
+  private laneDist = Infinity;
+  private tookCutoff = false;
+  private usedGates = new Set<number>();
+  /** The Lead has moved on from a regroup point before the group was in, and nobody has gathered since. */
+  private pushed = false;
+  private turnsSeen = 0;
+  private turnGathered = false;
+  private offRouteFor = 0;
+  private tourRng: Rng;
+  private carried: PatientState | null = null;
+  private catCarrying = false;
+  private tomasQueued: Vec | null = null;
+  private shortToastAt = -100;
+  private farToastAt = -100;
+  private open: TourIncidentRecord | null = null;
+  private passedTower = false;
+  private usedHomeward = false;
+  private slideDone = false;
+  private debrisToast = false;
+  private exitFlagged = false;
+  private exitSaid = false;
+  private refusedToast = false;
+  private inClosed = false;
+  private places: number[] = [];
+  private tail = 0;
+  private lastAlertAt = -1000;
+
+  constructor(seed: string) {
+    super(seed);
+    this.tourRng = stream(seed, 'tour');
+    const s = this.state;
+    s.zones['kestrel-chutes'].status = 'closed';
+    s.zones['north-bowl'].status = 'closed';
+    s.liftRunning = false;
+    s.guests.length = 0;
+
+    const made = this.makeGroup(seed);
+    for (const g of made) {
+      s.guests.push({ id: g.id, pos: { ...TOUR_START }, state: 'away', variant: g.outfit, outfit: g.outfit, facing: { x: 0, y: 1 }, kind: g.kind, lean: 0, carve: 0, edge: 0 });
+    }
+
+    s.tour = {
+      stage: 'plan',
+      conditions: [...this.scenario.stormBoard],
+      guideNotes: [],
+      route: [],
+      hazards: [],
+      check: { connected: false, ok: false, length: 0, issues: [], zones: [] },
+      guests: made,
+      beaconsChecked: false,
+      order: 'hold',
+      hold: null,
+      clock: 0,
+      warnings: [],
+      alert: null,
+      incidents: [],
+      transport: null,
+      headcount: { total: made.length, withGroup: made.length, separated: 0, awaitingRescue: 0, atLodge: 0, handedOff: 0 },
+      spread: 0,
+      offRoute: false,
+      stats: {
+        distance: 0,
+        regroupsGathered: [],
+        regroupsSkipped: [],
+        holds: 0,
+        follows: 0,
+        strungOutSeconds: 0,
+        flowSeconds: 0,
+        powderTurns: 0,
+        closedSeconds: 0,
+        warnings: 0,
+        callBacks: 0,
+        falls: 0,
+        waitSeconds: 0,
+        exit: null,
+        preset: '',
+        edited: false,
+        plan: null,
+      },
+    };
+    this.loadPreset(STARTER_PRESET);
+    s.tour.stats.edited = false;
+    s.tomas.status = 'At Summit Station with the sled';
+    this.say('Dispatch', `${made.length} guests are booked on Kestrel to the Cache. Lay out your line, then meet them at Summit Station.`, 'info');
+  }
+
+  private get t(): TourState {
+    return this.state.tour as TourState;
+  }
+
+  private makeGroup(seed: string): TourGuest[] {
+    const count = tourGroupSize(seed);
+    const rng = stream(seed, 'tour-roster');
+    const shuffle = <T>(items: T[]): T[] => {
+      for (let i = items.length - 1; i > 0; i--) {
+        const j = rng.int(0, i);
+        [items[i], items[j]] = [items[j], items[i]];
+      }
+      return items;
+    };
+    const names = shuffle([...GUEST_NAMES, ...NEW_NAMES]).slice(0, count);
+    const outfits = shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).slice(0, count);
+    const traits: Trait[] = [];
+    for (let i = 0; i < count; i++) {
+      const base = ARCHETYPES[i] ?? { ability: rng.range(0.4, 0.9), confidence: rng.range(0.42, 0.74), follow: rng.range(0.55, 0.9) };
+      const wobble = (): number => rng.range(-0.04, 0.04);
+      traits.push({ ability: clamp(base.ability + wobble(), 0.05, 0.98), confidence: clamp(base.confidence + wobble(), 0.05, 0.98), follow: clamp(base.follow + wobble(), 0.05, 0.98) });
+    }
+    shuffle(traits);
+    const firstBoard = rng.int(0, 1);
+    this.riders = [];
+    return names.map((name, i) => {
+      const kind: RiderKind = (i + firstBoard) % 2 === 0 ? 'ski' : 'board';
+      const trait = traits[i];
+      const turn = CARVE[kind];
+      this.riders.push({
+        mode: 'out',
+        arc: 0,
+        speed: 0,
+        topSpeed: TOUR.guestBase + TOUR.guestPerAbility * trait.ability,
+        phase: rng.range(0, Math.PI * 2),
+        wavelength: rng.range(turn.wavelength[0], turn.wavelength[1]) * 0.8,
+        amplitude: rng.range(turn.amplitude[0], turn.amplitude[1]) * 0.62,
+        bias: rng.range(-9, 9),
+        blend: 0,
+        lateral: 0,
+        restSide: 0,
+        halt: false,
+        path: [],
+        pathIndex: 0,
+        pathSpeed: 0,
+        pathEnd: 'rejoin',
+        rejoinArc: 0,
+        timer: 0,
+        lagTimer: 0,
+        lagGrowing: 0,
+        lastLag: 0,
+        personId: null,
+        truth: null,
+        drifted: false,
+        turnChecked: false,
+        edgeSeen: 0,
+        settled: false,
+      });
+      return {
+        id: i,
+        name,
+        kind,
+        outfit: outfits[i],
+        ability: trait.ability,
+        confidence: trait.confidence,
+        follow: trait.follow,
+        note: describe(trait, kind),
+        beacon: false,
+        status: 'with-group' as TourGuestStatus,
+        trouble: null,
+        lastSeen: null,
+        incident: null,
+        mood: 0.6,
+        line: 'Booked on the tour',
+      };
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // The plan: markers and the check on them
+  // -------------------------------------------------------------------------
+
+  checkEdit(): string | null {
+    if (this.state.phase === 'debrief') return 'The tour is over';
+    return null;
+  }
+
+  private loadPreset(id: TourPreset['id']): void {
+    const preset = TOUR_PRESETS.find((p) => p.id === id) as TourPreset;
+    const t = this.t;
+    const last = preset.points.length - 1;
+    t.route = preset.points.map((p: RouteSeed, i) => ({
+      id: this.markerId++,
+      pos: { ...p.pos },
+      regroup: !!p.regroup || i === last,
+      name: p.name ?? '',
+      fixed: i === 0 || i === last,
+      reached: false,
+    }));
+    t.hazards = preset.hazards.map((h) => ({ id: this.markerId++, kind: h.kind, pos: { ...h.pos }, name: h.name }));
+    t.stats.preset = preset.name;
+    t.stats.edited = false;
+    this.gates.clear();
+    this.rename();
+    this.refreshCheck();
+  }
+
+  applyPreset(id: string): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    if (this.state.phase !== 'briefing' && this.state.phase !== 'muster') return no('The group is already on the line. Move markers instead');
+    const preset = TOUR_PRESETS.find((p) => p.id === id);
+    if (!preset) return no('No such line');
+    this.loadPreset(preset.id);
+    if (this.state.phase === 'muster') this.t.route[0].reached = true;
+    return OK;
+  }
+
+  private edited(line = true): void {
+    if (line) this.t.stats.edited = true;
+    this.rename();
+    this.refreshCheck();
+  }
+
+  /**
+   * Regroup points are named for the place they stand, each name used once, because the
+   * group is told to wait "at" them. Plain waypoints are numbered along the line.
+   */
+  private rename(): void {
+    const route = this.t.route;
+    const named = (p: (typeof route)[number]): boolean => p.fixed || p.regroup;
+    const taken = new Set<string>();
+    for (const p of route) {
+      if (named(p) && !/^Waypoint \d+$/.test(p.name) && !taken.has(p.name)) taken.add(p.name);
+      else if (named(p)) p.name = '';
+    }
+    route.forEach((p, i) => {
+      if (!named(p)) {
+        p.name = `Waypoint ${i}`;
+        return;
+      }
+      if (p.name) return;
+      const base = placeName(p.pos);
+      let name = base;
+      for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+      taken.add(name);
+      p.name = name;
+    });
+  }
+
+  /** Add a point to the line, where it lengthens the line least. */
+  addRoutePoint(pos: Vec, regroup: boolean): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkEdit();
+    if (reason) return no(reason);
+    if (!rideableSpot(pos)) return no('Route markers go on open snow: not on rock, in timber or off the map');
+    const route = this.t.route;
+    let at = 1;
+    let best = Infinity;
+    for (let i = 0; i < route.length - 1; i++) {
+      const added = dist(route[i].pos, pos) + dist(pos, route[i + 1].pos) - dist(route[i].pos, route[i + 1].pos);
+      if (added < best) {
+        best = added;
+        at = i + 1;
+      }
+    }
+    route.splice(at, 0, { id: this.markerId++, pos: { ...pos }, regroup, name: '', fixed: false, reached: false });
+    this.edited();
+    return OK;
+  }
+
+  addHazard(kind: TourHazardKind, pos: Vec): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkEdit();
+    if (reason) return no(reason);
+    if (!inBounds(pos)) return no('Off the map');
+    const words: Record<TourHazardKind, string> = { cliff: 'Cliff', rock: 'Rock', 'no-entry': 'No entry' };
+    this.t.hazards.push({ id: this.markerId++, kind, pos: { ...pos }, name: `${words[kind]}: ${placeName(pos)}` });
+    this.edited(false);
+    return OK;
+  }
+
+  placeMarker(kind: TourMarkerKind, pos: Vec): Result {
+    return kind === 'waypoint' || kind === 'regroup' ? this.addRoutePoint(pos, kind === 'regroup') : this.addHazard(kind, pos);
+  }
+
+  /** The marker nearest a spot, if one is within reach of it. */
+  markerAt(pos: Vec, radius: number): { id: number; type: 'route' | 'hazard' } | null {
+    let best: { id: number; type: 'route' | 'hazard'; d: number } | null = null;
+    for (const p of this.t.route) {
+      const d = dist(p.pos, pos);
+      if (d <= radius && (!best || d < best.d)) best = { id: p.id, type: 'route', d };
+    }
+    for (const h of this.t.hazards) {
+      const d = dist(h.pos, pos);
+      if (d <= radius && (!best || d < best.d)) best = { id: h.id, type: 'hazard', d };
+    }
+    return best ? { id: best.id, type: best.type } : null;
+  }
+
+  checkMoveMarker(id: number): string | null {
+    const reason = this.checkEdit();
+    if (reason) return reason;
+    const point = this.t.route.find((p) => p.id === id);
+    if (point?.fixed) return `${point.name} is where the tour ${point === this.t.route[0] ? 'starts' : 'ends'}`;
+    if (!point && !this.t.hazards.some((h) => h.id === id)) return 'No such marker';
+    return null;
+  }
+
+  moveMarker(id: number, pos: Vec): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkMoveMarker(id);
+    if (reason) return no(reason);
+    const point = this.t.route.find((p) => p.id === id);
+    if (point) {
+      if (!rideableSpot(pos)) return no('Route markers go on open snow: not on rock, in timber or off the map');
+      point.pos = { ...pos };
+      point.name = '';
+      point.reached = false;
+      this.gates.delete(id);
+    } else {
+      const hazard = this.t.hazards.find((h) => h.id === id);
+      if (!hazard) return no('No such marker');
+      if (!inBounds(pos)) return no('Off the map');
+      hazard.pos = { ...pos };
+      hazard.name = `${hazard.name.split(':')[0]}: ${placeName(pos)}`;
+    }
+    this.edited(!!point);
+    return OK;
+  }
+
+  removeMarker(id: number): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkMoveMarker(id);
+    if (reason) return no(reason);
+    const t = this.t;
+    const onLine = t.route.some((p) => p.id === id);
+    t.route = t.route.filter((p) => p.id !== id);
+    t.hazards = t.hazards.filter((h) => h.id !== id);
+    this.gates.delete(id);
+    this.edited(onLine);
+    return OK;
+  }
+
+  toggleRegroup(id: number): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkEdit();
+    if (reason) return no(reason);
+    const point = this.t.route.find((p) => p.id === id);
+    if (!point) return no('Pick a route marker');
+    if (point.fixed) return no(point === this.t.route[0] ? 'The group gathers here before you lead out' : 'The tour always gathers at the lodge');
+    point.regroup = !point.regroup;
+    this.edited();
+    return OK;
+  }
+
+  private refreshCheck(): void {
+    const s = this.state;
+    const t = this.t;
+    t.check = checkRoute({ points: t.route, zones: s.zones, debris: s.debris, exitZone: this.slideDone ? 'kestrel-chutes' : null });
+    t.guideNotes = TOUR_FEATURES.map((f) => ({ id: f.id, kind: f.kind, text: f.note, covered: featureCovered(f, t.hazards) }));
+    this.checkAge = 0;
+  }
+
+  // -------------------------------------------------------------------------
+  // Control work before the group drops in
+  // -------------------------------------------------------------------------
+
+  protected override transitions(): Record<Phase, readonly Phase[]> {
+    return TOUR_TRANSITIONS;
+  }
+
+  /** Control work can go on until the Lead leads out: the group can be held at the summit for it. */
+  protected override controlWindow(): boolean {
+    return this.state.phase === 'briefing' || this.state.phase === 'muster';
+  }
+
+  private controlOver(): string | null {
+    return this.controlWindow() ? null : 'Control work is finished before the group drops in';
+  }
+
+  override checkHeadOut(): string | null {
+    return 'Meet the group at Summit Station instead';
+  }
+
+  override checkCannon(zoneId: ZoneId): string | null {
+    const over = this.controlOver();
+    if (over) return over;
+    if (zoneId === 'north-bowl') return "North Bowl is not on today's tour";
+    return super.checkCannon(zoneId);
+  }
+
+  override checkCharge(): string | null {
+    return 'Patrol Charges stay in the hut on a guided tour';
+  }
+
+  override checkSendTomas(zoneId: ZoneId): string | null {
+    const over = this.controlOver();
+    if (over) return 'Tomas stays on call for the group once you lead out';
+    return super.checkSendTomas(zoneId);
+  }
+
+  override checkClose(zoneId: ZoneId): string | null {
+    const over = this.controlOver();
+    if (over) return 'Terrain is set before the group drops in';
+    return super.checkClose(zoneId);
+  }
+
+  override checkReopen(zoneId: ZoneId): string | null {
+    const base = super.checkReopen(zoneId);
+    if (base) return base;
+    if (!this.controlWindow()) return 'Terrain is set before the group drops in';
+    if (zoneId === 'north-bowl') return "North Bowl stays closed: it is not on today's tour";
+    if (this.state.zones[zoneId].status === 'closed') return 'Needs a recheck before it can open to guests';
+    return null;
+  }
+
+  override checkDrone(zoneId: ZoneId | null): string | null {
+    if (this.state.phase !== 'briefing') return 'The drone stays on its pad while guests are on the hill';
+    return super.checkDrone(zoneId);
+  }
+
+  override checkCallHelicopter(): string | null {
+    return 'Not on a tour: Tomas takes patients down by sled';
+  }
+
+  override checkMoxieSearch(target: Vec | null): string | null {
+    const phase = this.state.phase;
+    if (phase === 'briefing') return 'Moxie works once the group is on the hill';
+    if (phase === 'muster' || phase === 'tour') return 'Moxie is sweeping behind the group';
+    return super.checkMoxieSearch(target);
+  }
+
+  override checkReport(): string | null {
+    return 'Nothing to report on a tour';
+  }
+
+  // -------------------------------------------------------------------------
+  // Summit
+  // -------------------------------------------------------------------------
+
+  checkMeetGroup(): string | null {
+    const s = this.state;
+    if (s.phase !== 'briefing') return 'The group is already with you';
+    if (!this.t.check.connected) return 'The marked line has a break in it. Fix it first';
+    return null;
+  }
+
+  /** End the plan: ride up and meet the guests at the top of the lift. */
+  meetGroup(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkMeetGroup();
+    if (reason) return no(reason);
+    const s = this.state;
+    const t = this.t;
+    if (s.briefing.catDecision === null) this.decideSnowcat(false);
+    this.log('tour', `Planned line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${Math.round(t.check.length)} m, ${t.route.filter((p) => p.regroup && !p.fixed).length} regroup points, ${t.hazards.length} hazard marker${t.hazards.length === 1 ? '' : 's'}.`);
+    this.transition('muster');
+    t.stage = 'muster';
+
+    const facing = MUSTER_FACING;
+    const side = { x: -facing.y, y: facing.x };
+    s.player.pos = { ...TOUR_START };
+    s.player.facing = facing;
+    s.player.mode = 'ski';
+    s.player.moveTarget = null;
+    s.player.moving = false;
+    s.waypoint = null;
+    t.route[0].reached = true;
+
+    // Stronger riders stand nearer the front, so the slowest is the one Moxie has her eye on.
+    this.places = t.guests.map((g) => g.id).sort((a, b) => this.riders[b].topSpeed - this.riders[a].topSpeed);
+    t.guests.forEach((g, i) => {
+      const r = this.riders[i];
+      const spot = musterSpot(this.places.indexOf(i), t.guests.length);
+      const row = spot.row;
+      r.restSide = spot.side;
+      r.mode = 'trail';
+      r.lateral = r.restSide * MUSTER.spread;
+      const gs = s.guests[i];
+      gs.pos = add(sub(TOUR_START, scale(facing, MUSTER.first + row * MUSTER.row)), scale(side, r.lateral));
+      gs.facing = { ...facing };
+      gs.state = 'waiting';
+      g.line = 'At Summit Station';
+    });
+    const rows = musterRows(t.guests.length);
+    s.moxie.pos = sub(TOUR_START, scale(facing, MUSTER.first + rows * MUSTER.row + 6));
+    s.moxie.facing = { ...facing };
+    s.moxie.state = 'heel';
+    s.moxie.cue = 'Sitting behind the last guest';
+
+    this.emit({ kind: 'tour', cue: 'muster' });
+    this.say('Dispatch', `Your group is off the chair at Summit Station: ${t.guests.length} guests. Check their beacons, then lead out when you are ready.`, 'info');
+    this.say('Tomas', 'I have the sled. I will stay on call for you all the way down.', 'info');
+    return OK;
+  }
+
+  checkBeacons(): string | null {
+    if (this.state.phase !== 'muster') return this.state.phase === 'briefing' ? 'Meet the group first' : 'Already checked at the summit';
+    if (this.t.beaconsChecked) return 'Every guest already has a working beacon';
+    return null;
+  }
+
+  confirmBeacons(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkBeacons();
+    if (reason) return no(reason);
+    const t = this.t;
+    for (const g of t.guests) g.beacon = true;
+    t.beaconsChecked = true;
+    this.emit({ kind: 'tour', cue: 'beacons' });
+    this.log('tour', `Beacon check at Summit Station: ${t.guests.length} of ${t.guests.length} guests carrying one.`);
+    this.toast(`Beacon check: ${t.guests.length} of ${t.guests.length} carrying`, 'good');
+    return OK;
+  }
+
+  checkLeadOut(): string | null {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase === 'briefing') return 'Meet the group at Summit Station first';
+    if (s.phase !== 'muster') return 'Already on the line';
+    if (!t.beaconsChecked) return 'Check every guest has a beacon first';
+    if (!t.check.connected) return 'The marked line has a break in it';
+    if (!t.check.ok) return `${t.check.issues[0].text}. Reroute, or hold here until it opens`;
+    return null;
+  }
+
+  leadOut(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkLeadOut();
+    if (reason) return no(reason);
+    const s = this.state;
+    const t = this.t;
+    const kestrel = s.zones['kestrel-chutes'];
+    const cannon = kestrel.mitigations.find((m) => m.tool === 'ridge-cannon');
+    t.stats.plan = {
+      length: t.check.length,
+      regroupPoints: t.route.filter((p) => p.regroup && !p.fixed).map((p) => p.name),
+      notesMarked: t.guideNotes.filter((n) => n.covered).length,
+      notesTotal: t.guideNotes.length,
+      zones: [...t.check.zones],
+      kestrelOpen: kestrel.status === 'open',
+      kestrelControl: cannon ? (cannon.released ? 'cannon-release' : 'cannon-no-result') : s.facts.rechecks.some((r) => r.zoneId === 'kestrel-chutes') ? 'recheck' : 'none',
+    };
+
+    // The line of people waiting behind the Lead becomes the first stretch of track.
+    const facing = MUSTER_FACING;
+    const rows = musterRows(t.guests.length);
+    const back = MUSTER.first + rows * MUSTER.row + 30;
+    this.trail = [];
+    this.arcs = [];
+    for (let d = back; d > 0; d -= TOUR.trailStep) this.pushTrail(sub(s.player.pos, scale(facing, d)));
+    this.pushTrail(s.player.pos);
+    t.guests.forEach((_, i) => {
+      this.riders[i].arc = back - (MUSTER.first + musterSpot(this.places.indexOf(i), t.guests.length).row * MUSTER.row);
+    });
+
+    this.transition('tour');
+    t.stage = 'descent';
+    t.order = 'follow';
+    t.hold = null;
+    this.emit({ kind: 'tour', cue: 'lead-out' });
+    this.log('tour', `Led out from Summit Station with ${t.guests.length} guests. Moxie sweeping.`);
+    this.say('Dispatch', 'Copy, tour is leading out. Moxie has the back of the group.', 'info');
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // Hold / Regroup and Follow Me
+  // -------------------------------------------------------------------------
+
+  private withGroup(): number[] {
+    const ids: number[] = [];
+    this.t.guests.forEach((g, i) => {
+      if (g.status === 'with-group' && this.riders[i].mode !== 'lodge') ids.push(i);
+    });
+    return ids;
+  }
+
+  /** Guests on the Lead's track, front first. */
+  private line(): number[] {
+    return this.withGroup()
+      .filter((i) => this.riders[i].mode === 'trail')
+      .sort((a, b) => this.riders[b].arc - this.riders[a].arc);
+  }
+
+  private get leadArc(): number {
+    const n = this.trail.length;
+    if (n === 0) return 0;
+    return this.arcs[n - 1] + dist(this.trail[n - 1], this.state.player.pos);
+  }
+
+  /** Where Hold / Regroup would gather the group right now. */
+  private holdTarget(): { name: string; arc: number; gate: number | null } {
+    const line = this.line();
+    const front = line.length > 0 ? this.riders[line[0]].arc : this.leadArc;
+    let best: { name: string; arc: number; gate: number } | null = null;
+    for (const p of this.t.route) {
+      const arc = this.gates.get(p.id);
+      if (!p.regroup || arc === undefined || arc < front - 6) continue;
+      if (!best || arc < best.arc) best = { name: p.name, arc, gate: p.id };
+    }
+    if (best) return best;
+    const lead = this.leadArc;
+    // Nothing marked ahead of them: they close up on the Lead if the Lead is near, or stop where they are.
+    if (lead - front < 160) return { name: 'on your position', arc: lead, gate: null };
+    return { name: 'where they stand', arc: front + 28, gate: null };
+  }
+
+  checkHold(): string | null {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase !== 'tour' && s.phase !== 'incident') return s.phase === 'muster' ? 'The group is already gathered here' : 'No group on the hill yet';
+    if (this.withGroup().length === 0) return 'Nobody left on the line to hold';
+    if (t.order === 'hold' && !this.calling()) return `Already holding ${this.holdWords()}`;
+    return null;
+  }
+
+  /** True when a shout would bring someone back who is in the middle of going wrong. */
+  private calling(): boolean {
+    return this.t.guests.some((g) => g.trouble === 'drifting' || g.trouble === 'missed-turn' || g.trouble === 'stopped' || g.trouble === 'refusing');
+  }
+
+  hold(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkHold();
+    if (reason) return no(reason);
+    const t = this.t;
+    const s = this.state;
+    this.callBack();
+    if (t.order !== 'hold') {
+      const target = this.holdTarget();
+      this.setHold(target.name, target.arc, target.gate);
+      t.stats.holds++;
+      this.emit({ kind: 'tour', cue: 'hold' });
+      this.toast(`Hold: the group gathers ${this.holdWords()}`, 'info');
+    }
+    if (t.alert && !t.alert.held) {
+      t.alert.held = true;
+      if (this.open) {
+        this.open.heldAt = t.hold?.name ?? null;
+        this.open.holdDelay = s.clock.shift - t.alert.at;
+      }
+      this.log('tour', `Group told to hold ${this.holdWords()} while you go back.`);
+    }
+    return OK;
+  }
+
+  private holdWords(): string {
+    const name = this.t.hold?.name ?? '';
+    return name.startsWith('where') || name.startsWith('on ') ? name : `at ${name}`;
+  }
+
+  private setHold(name: string, arc: number, gate: number | null): void {
+    const t = this.t;
+    t.order = 'hold';
+    this.holdArc = arc;
+    this.gateId = gate;
+    const at = this.trailAt(arc).point;
+    t.hold = { name, pos: at, gathered: 0, of: this.line().length };
+  }
+
+  checkFollow(): string | null {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase === 'muster') return 'Lead out to start the descent';
+    if (s.phase === 'incident') return 'Finish here first: the group is waiting for you';
+    if (s.phase !== 'tour') return 'No group on the hill yet';
+    const ids = this.withGroup();
+    if (ids.length === 0) return 'Nobody left on the line to call';
+    if (t.order === 'follow' && !this.calling()) return 'The group is already following you';
+    // Calling them from the debris would bring them down across it.
+    if (this.slideDone && t.order === 'hold' && !this.offDebris(s.player.pos)) return `Not from the debris: go back up to the group${t.hold ? ` ${this.holdWords()}` : ''} first`;
+    let nearest = Infinity;
+    for (const i of ids) nearest = Math.min(nearest, dist(s.guests[i].pos, s.player.pos));
+    if (nearest > TOUR.earshot) return `Too far: the group cannot hear you (${Math.round(nearest)} m)`;
+    return null;
+  }
+
+  follow(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkFollow();
+    if (reason) return no(reason);
+    const t = this.t;
+    this.callBack();
+    if (t.order === 'hold') {
+      const hold = t.hold;
+      if (hold && this.gateId !== null) {
+        const gathered = hold.gathered >= hold.of;
+        const list = gathered ? t.stats.regroupsGathered : t.stats.regroupsSkipped;
+        if (!t.stats.regroupsGathered.includes(hold.name) && !t.stats.regroupsSkipped.includes(hold.name)) list.push(hold.name);
+        if (!gathered) {
+          this.pushed = true;
+          this.log('tour', `Moved on from ${hold.name} with ${hold.of - hold.gathered} of the group still coming in.`);
+        }
+      }
+      if (this.gateId !== null) this.usedGates.add(this.gateId);
+      const from = this.holdArc;
+      this.reconnect();
+      // Anyone the Lead walked back joins the line right behind them.
+      let k = 0;
+      for (const i of this.withGroup()) {
+        const r = this.riders[i];
+        if (r.mode !== 'escort') continue;
+        r.mode = 'trail';
+        r.arc = Math.max(0, this.leadArc - 26 - 20 * k++);
+        r.speed = 0;
+        r.lateral = 0;
+      }
+      t.stats.follows++;
+      this.emit({ kind: 'tour', cue: 'follow' });
+      // If the Lead has already ridden past the next regroup point, that is as far as they come.
+      let next: { name: string; arc: number; id: number } | null = null;
+      for (const p of t.route) {
+        const arc = this.gates.get(p.id);
+        if (!p.regroup || arc === undefined || this.usedGates.has(p.id) || arc < from + 20) continue;
+        if (!next || arc < next.arc) next = { name: p.name, arc, id: p.id };
+      }
+      if (next) {
+        this.setHold(next.name, next.arc, next.id);
+        this.toast(`Follow Me: the group rides down to ${next.name}`, 'info');
+      } else {
+        t.order = 'follow';
+        t.hold = null;
+        this.gateId = null;
+      }
+    }
+    return OK;
+  }
+
+  /** A shout from the Lead: anyone drifting, stopped or heading the wrong way within earshot comes back. */
+  private callBack(): void {
+    const s = this.state;
+    const t = this.t;
+    for (const g of t.guests) {
+      const r = this.riders[g.id];
+      if (g.trouble !== 'drifting' && g.trouble !== 'missed-turn' && g.trouble !== 'stopped' && g.trouble !== 'refusing') continue;
+      if (dist(s.guests[g.id].pos, s.player.pos) > TOUR.earshot) {
+        this.toast(`${g.name} is too far away to hear you`, 'warn');
+        continue;
+      }
+      if (g.trouble === 'refusing') {
+        // They will come to the Lead, but only over open ground.
+        const zone = zoneAt(s.player.pos);
+        if ((zone && this.shut(zone.id)) || !this.rideableLine(s.guests[g.id].pos, s.player.pos)) {
+          this.toast(`${g.name} will not cross closed terrain to reach you`, 'warn');
+          continue;
+        }
+        r.halt = false;
+        r.mode = 'free';
+        r.path = [{ ...s.player.pos }];
+        r.pathIndex = 0;
+        r.pathSpeed = r.topSpeed;
+        r.pathEnd = 'rejoin';
+        r.rejoinArc = this.leadArc;
+      } else if (g.trouble === 'stopped') r.halt = false;
+      else {
+        const back = this.trailNear(s.guests[g.id].pos, r.rejoinArc);
+        r.path = [back.point];
+        r.pathIndex = 0;
+        r.pathSpeed = g.trouble === 'missed-turn' ? TOUR.climbSpeed : 90;
+        r.pathEnd = 'rejoin';
+        r.rejoinArc = back.arc;
+      }
+      this.clearTrouble(g, `${g.name} hears you and ${g.trouble === 'stopped' ? 'gets moving again' : g.trouble === 'refusing' ? 'comes round to you' : 'comes back to the line'}`);
+      t.stats.callBacks++;
+      g.mood = clamp(g.mood + 0.04, 0, 1);
+      this.emit({ kind: 'tour', cue: 'called-back', guestId: g.id });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // The Lead's track
+  // -------------------------------------------------------------------------
+
+  private pushTrail(p: Vec): void {
+    const n = this.trail.length;
+    this.arcs.push(n === 0 ? 0 : this.arcs[n - 1] + dist(this.trail[n - 1], p));
+    this.trail.push({ ...p });
+  }
+
+  private trailAt(arc: number): { point: Vec; tangent: Vec } {
+    const pts = this.trail;
+    const arcs = this.arcs;
+    const n = pts.length;
+    if (n === 0) return { point: { ...this.state.player.pos }, tangent: { ...this.state.player.facing } };
+    if (arc >= arcs[n - 1]) {
+      const lead = this.state.player.pos;
+      const span = dist(pts[n - 1], lead);
+      if (span < 0.5) return { point: { ...pts[n - 1] }, tangent: n > 1 ? normalize(sub(pts[n - 1], pts[n - 2])) : { ...this.state.player.facing } };
+      const k = clamp((arc - arcs[n - 1]) / span, 0, 1);
+      return { point: lerp(pts[n - 1], lead, k), tangent: normalize(sub(lead, pts[n - 1])) };
+    }
+    if (arc <= 0) return { point: { ...pts[0] }, tangent: n > 1 ? normalize(sub(pts[1], pts[0])) : { x: 0, y: 1 } };
+    let lo = 0;
+    let hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (arcs[mid] <= arc) lo = mid;
+      else hi = mid;
+    }
+    const span = arcs[hi] - arcs[lo];
+    return { point: lerp(pts[lo], pts[hi], span > 0 ? (arc - arcs[lo]) / span : 0), tangent: normalize(sub(pts[hi], pts[lo])) };
+  }
+
+  /** The point on the track nearest a position, at or after `fromArc`. */
+  private trailNear(pos: Vec, fromArc: number): { point: Vec; arc: number } {
+    let best = { point: this.trailAt(fromArc).point, arc: fromArc };
+    let bestD = dist(best.point, pos);
+    for (let i = 0; i < this.trail.length; i++) {
+      if (this.arcs[i] < fromArc) continue;
+      const d = dist(this.trail[i], pos);
+      if (d < bestD) {
+        bestD = d;
+        best = { point: { ...this.trail[i] }, arc: this.arcs[i] };
+      }
+    }
+    return best;
+  }
+
+  /** A straight line someone could ride: on snow all the way, and not into closed terrain they are not already standing in. */
+  /** Standing clear of the Kestrel debris, with room below. */
+  private offDebris(p: Vec): boolean {
+    const debris = ZONES['kestrel-chutes'].debrisPolygon;
+    return [p, { x: p.x, y: p.y + 50 }, { x: p.x - 40, y: p.y + 30 }, { x: p.x + 40, y: p.y + 30 }].every((q) => !pointInPolygon(q, debris));
+  }
+
+  /** Closed to the group. A sector that has slid under them is not: patrol flags the way out of it. */
+  private shut(id: ZoneId): boolean {
+    return this.isRestricted(id) && !(id === 'kestrel-chutes' && this.slideDone);
+  }
+
+  private rideableLine(a: Vec, b: Vec): boolean {
+    const here = zoneAt(a)?.id;
+    const steps = Math.max(1, Math.ceil(dist(a, b) / 18));
+    for (let k = 0; k <= steps; k++) {
+      const p = lerp(a, b, k / steps);
+      if (!rideableSpot(p)) return false;
+      const zone = zoneAt(p);
+      if (zone && zone.id !== here && this.shut(zone.id)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The group is about to move off from where it has been waiting. If the Lead has
+   * wandered since (up to a rescue and back, say), pull the track taut so the guests
+   * come to the Lead by the straightest rideable way rather than retracing every step.
+   */
+  private reconnect(): void {
+    const s = this.state;
+    const t = this.t;
+    const line = this.line();
+    const from = Math.max(this.holdArc, line.length > 0 ? this.riders[line[0]].arc : 0);
+    let cut = -1;
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      if (this.arcs[i] <= from) {
+        cut = i;
+        break;
+      }
+    }
+    if (cut < 0 || cut >= this.trail.length - 2) return;
+    const cutArc = this.arcs[cut];
+    const wandered = this.leadArc - cutArc;
+    if (wandered < dist(this.trail[cut], s.player.pos) * 1.2 + 30) return;
+
+    // Every third sample is plenty to steer by.
+    const tail: Vec[] = [this.trail[cut]];
+    for (let i = cut + 3; i < this.trail.length; i += 3) tail.push(this.trail[i]);
+    tail.push({ ...s.player.pos });
+    const kept: Vec[] = [];
+    let i = 0;
+    while (i < tail.length - 1) {
+      let j = tail.length - 1;
+      while (j > i + 1 && !this.rideableLine(tail[i], tail[j])) j--;
+      kept.push(tail[j]);
+      i = j;
+    }
+    this.trail.length = cut + 1;
+    this.arcs.length = cut + 1;
+    for (const p of kept.slice(0, -1)) this.pushTrail(p);
+
+    // Anyone already past the cut closes up behind the Lead.
+    const lead = this.leadArc;
+    let k = 0;
+    for (const id of this.withGroup()) {
+      const r = this.riders[id];
+      if (r.mode === 'trail' && r.arc > cutArc) r.arc = Math.max(cutArc, lead - 30 - 22 * k++);
+    }
+    // Regroup points the Lead passed while wandering sit where the new track passes them, if it does.
+    const pulled = [this.trail[cut], ...kept];
+    for (const p of t.route) {
+      const arc = this.gates.get(p.id);
+      if (arc === undefined || arc <= cutArc) continue;
+      const hit = closestPointOnPolyline(p.pos, pulled);
+      if (hit.distance <= TOUR.reach) this.gates.set(p.id, Math.min(lead, cutArc + hit.along));
+      else {
+        this.gates.delete(p.id);
+        p.reached = false;
+      }
+    }
+    if (this.laneArc !== null && this.laneArc > cutArc) {
+      const hit = closestPointOnPolyline(NODES['cache-turn'], pulled);
+      if (hit.distance < 100) this.laneArc = Math.min(lead, cutArc + hit.along);
+      else {
+        this.laneArc = null;
+        this.laneDist = Infinity;
+        this.tookCutoff = false;
+      }
+    }
+  }
+
+  private moveLead(dt: number): void {
+    const s = this.state;
+    const p = s.player;
+    let dir = normalize(this.input);
+    if (length(dir) < 0.01 && p.moveTarget) {
+      const gap = dist(p.pos, p.moveTarget);
+      if (gap < 8) p.moveTarget = null;
+      else dir = normalize(sub(p.moveTarget, p.pos));
+    }
+    p.moving = false;
+    if (s.phase === 'muster' || length(dir) < 0.01) return;
+    if (p.channel) {
+      p.channel = null;
+      this.toast('Interrupted', 'warn');
+    }
+    p.facing = dir;
+    const speed = p.mode === 'ski' ? (dir.y >= 0 ? TOUR.leadAcross + (TOUR.leadDown - TOUR.leadAcross) * dir.y : TOUR.leadAcross + (TOUR.leadUp - TOUR.leadAcross) * -dir.y) : TOUR.leadFoot;
+    const from = p.pos;
+    const full = add(from, scale(dir, speed * dt));
+    let next = from;
+    if (walkable(full)) next = full;
+    else if (walkable({ x: full.x, y: from.y })) next = { x: full.x, y: from.y };
+    else if (walkable({ x: from.x, y: full.y })) next = { x: from.x, y: full.y };
+    const moved = dist(from, next);
+    p.moving = moved > 0.01;
+    p.pos = next;
+    this.t.stats.distance += moved;
+    if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
+  }
+
+  /** Markers the Lead has just reached. A regroup point is where the guests behind will stop. */
+  private stepMarkers(): void {
+    const s = this.state;
+    const t = this.t;
+    const last = t.route.length - 1;
+    t.route.forEach((p, i) => {
+      if (p.reached) return;
+      if (dist(s.player.pos, p.pos) > (i === last ? TOUR.endReach : TOUR.reach)) return;
+      p.reached = true;
+      if (!p.regroup) return;
+      this.gates.set(p.id, this.leadArc);
+      if (s.phase !== 'tour' || t.order !== 'follow') return;
+      this.setHold(p.name, this.leadArc, p.id);
+      this.emit({ kind: 'tour', cue: 'hold' });
+      this.toast(i === last ? 'Base Lodge: the group comes in behind you' : `Regroup point: ${p.name}. The group gathers here`, 'info');
+    });
+
+    const turn = NODES['cache-turn'];
+    const toTurn = dist(s.player.pos, turn);
+    if (s.phase === 'tour' && !this.tookCutoff && toTurn < 100 && toTurn < this.laneDist) {
+      this.laneDist = toTurn;
+      this.laneArc = this.leadArc;
+    }
+    // Leaving the lane westward along the cutoff, rather than carrying on down it.
+    if (this.laneArc !== null && !this.tookCutoff && s.player.pos.x < turn.x - 45 && Math.abs(s.player.pos.y - 2482) < 95) this.tookCutoff = true;
+    if (dist(s.player.pos, NODES['tower-three']) < 130) this.passedTower = true;
+    if (dist(s.player.pos, NODES['homeward-low']) < 150) this.usedHomeward = true;
+
+    const off = closestPointOnPolyline(s.player.pos, t.route.map((p) => p.pos)).distance > TOUR.corridor;
+    t.offRoute = off && s.phase === 'tour';
+  }
+
+  // -------------------------------------------------------------------------
+  // The guests
+  // -------------------------------------------------------------------------
+
+  private clearTrouble(g: TourGuest, text?: string): void {
+    g.trouble = null;
+    this.t.warnings = this.t.warnings.filter((w) => w.guestId !== g.id);
+    if (text) this.toast(text, 'good');
+  }
+
+  private warn(g: TourGuest, kind: TourTrouble, text: string): void {
+    const t = this.t;
+    if (g.trouble === kind) return;
+    g.trouble = kind;
+    t.warnings = t.warnings.filter((w) => w.guestId !== g.id);
+    t.warnings.push({ id: this.markerId++, guestId: g.id, kind, text, since: this.state.clock.shift });
+    t.stats.warnings++;
+    this.emit({ kind: 'tour', cue: 'warning', guestId: g.id });
+    this.toast(text, 'warn');
+  }
+
+  private stepRiders(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    const line = this.line();
+    const lead = this.leadArc;
+    const holding = t.order === 'hold';
+    let gathered = 0;
+
+    line.forEach((i, k) => {
+      const r = this.riders[i];
+      const g = t.guests[i];
+      const gs = s.guests[i];
+      const slot = lead - (TOUR.firstGap + TOUR.gap * k);
+      const rest = this.holdArc - (30 + 18 * Math.floor(k / 2));
+      const desired = holding ? rest : slot;
+      // Nobody rides over the person in front, but they do go round someone who has stopped.
+      // Waiting, they stand two abreast.
+      let ahead = Infinity;
+      for (let j = k - 1; j >= 0; j--) {
+        if (this.riders[line[j]].halt) continue;
+        ahead = this.riders[line[j]].arc - (holding && Math.floor(j / 2) === Math.floor(k / 2) ? 0 : 14);
+        break;
+      }
+      const want = Math.min(desired, ahead);
+      const room = Math.max(0, want - r.arc);
+      const target = r.halt ? 0 : clamp(room * 5, 0, r.topSpeed);
+      r.speed += clamp(target - r.speed, -260 * dt, 150 * dt);
+      const ds = Math.min(r.speed * dt, room);
+      if (ds < r.speed * dt) r.speed = Math.max(0, ds / dt);
+      r.arc += ds;
+      r.phase += (Math.PI * 2 * ds) / r.wavelength;
+      r.blend = clamp(r.blend + (r.speed > 25 ? 1.3 : -1.3) * dt, 0, 1);
+      r.settled = holding && rest - r.arc < 10;
+      if (r.settled) {
+        gathered++;
+        r.restSide = (k % 2 === 0 ? -1 : 1) * 15;
+      }
+
+      const at = this.trailAt(r.arc);
+      const across = { x: -at.tangent.y, y: at.tangent.x };
+      const wave = Math.sin(r.phase);
+      let wanted = (r.bias + r.amplitude * wave) * r.blend + r.restSide * (1 - r.blend);
+      // Turns stay on rideable snow, and off the debris of a slide: a guest's own line never takes them where the Lead's did not go.
+      const fair = (offset: number): boolean => {
+        const spot = add(at.point, scale(across, offset));
+        return rideableSpot(spot) && !(this.slideDone && pointInPolygon(spot, ZONES['kestrel-chutes'].debrisPolygon));
+      };
+      if (!fair(wanted)) wanted = fair(wanted * 0.4) ? wanted * 0.4 : 0;
+      r.lateral += clamp(wanted - r.lateral, -70 * dt, 70 * dt);
+      const before = gs.pos;
+      gs.pos = add(at.point, scale(across, r.lateral));
+      const delta = sub(gs.pos, before);
+      if (length(delta) > 0.02) gs.facing = turnToward(gs.facing, delta, CARVE.turnRate * dt);
+      else if (r.speed < 2 && dist(s.player.pos, gs.pos) > 20) gs.facing = turnToward(gs.facing, sub(s.player.pos, gs.pos), 2 * dt);
+
+      const wasEngaged = Math.abs(Math.sin(r.phase - (Math.PI * 2 * ds) / r.wavelength)) >= CARVE.biteAt;
+      gs.carve = r.blend * clamp(Math.abs(wanted - r.bias * r.blend) / (r.amplitude * 0.6 + 0.01), 0.45, 1);
+      gs.lean = -wave * gs.carve;
+      if (!wasEngaged && Math.abs(wave) >= CARVE.biteAt && gs.carve > 0.35 && ds > 0) gs.edge++;
+      gs.state = r.speed > 6 ? 'skiing' : 'waiting';
+
+      // Falling behind is measured against the rider in front: the Lead, for whoever is first.
+      // Once the pace has been pushed past a regroup point it is measured against the Lead.
+      const front = k === 0 || this.pushed ? slot : this.riders[line[k - 1]].arc - TOUR.gap;
+      this.stepLag(g, r, gs, holding ? 0 : front - r.arc, dt);
+      if (!r.halt && g.trouble === null) g.line = holding ? (rest - r.arc < 10 ? `Waiting ${this.holdWords()}` : `Coming in ${this.holdWords()}`) : 'Riding your line';
+    });
+
+    if (t.hold) {
+      const was = t.hold.gathered;
+      t.hold.gathered = gathered;
+      t.hold.of = line.length;
+      if (gathered >= line.length && was < line.length && line.length > 0 && s.phase === 'tour') this.allIn();
+    }
+
+    t.spread = line.length > 0 ? Math.max(0, lead - this.riders[line[line.length - 1]].arc) : 0;
+    // Strung out is about the group itself: first guest to last, however far ahead the Lead is.
+    const tail = line.length > 1 ? this.riders[line[0]].arc - this.riders[line[line.length - 1]].arc : 0;
+    this.tail = tail;
+    if (s.phase === 'tour' && !holding && tail > TOUR.gap * line.length + 170) t.stats.strungOutSeconds += dt;
+  }
+
+  /** Everyone has come in at a regroup point. */
+  private allIn(): void {
+    const t = this.t;
+    const s = this.state;
+    const hold = t.hold;
+    if (!hold) return;
+    this.pushed = false;
+    if (dist(hold.pos, NODES['cache-turn']) < 140) this.turnGathered = true;
+    if (this.gateId === null) return;
+    const happiest = this.withGroup().sort((a, b) => t.guests[b].mood - t.guests[a].mood)[0];
+    for (const i of this.withGroup()) t.guests[i].mood = clamp(t.guests[i].mood + 0.03, 0, 1);
+    // A good pitch of powder behind them shows, quietly.
+    const fresh = t.stats.powderTurns - this.turnsSeen;
+    this.turnsSeen = t.stats.powderTurns;
+    const cheerful = fresh >= 6 && t.guests[happiest].mood > 0.6 && s.clock.shift - this.lastAlertAt > 60;
+    if (cheerful) this.emit({ kind: 'tour', cue: 'gathered', guestId: happiest });
+    if (s.phase !== 'tour' || hold.name === 'Base Lodge') return;
+    const said = cheerful ? ` ${t.guests[happiest].name.split(' ')[0]} is grinning.` : '';
+    this.toast(`Everyone is in at ${hold.name}.${said}`, 'good');
+  }
+
+  private stepLag(g: TourGuest, r: Rider, gs: GuestState, lag: number, dt: number): void {
+    const t = this.t;
+    const s = this.state;
+    if (s.phase !== 'tour' || r.halt) return;
+    // Someone closing a gap is catching up. Someone flat out with the gap still opening is not.
+    const growing = lag > r.lastLag - 0.02 && r.speed > r.topSpeed * 0.85;
+    r.lastLag = lag;
+    // On the cat road nobody is in trouble for taking their time; in the chutes and the trees they are.
+    const zone = zoneAt(gs.pos);
+    const behind = lag > TOUR.lagWarn && zone !== null;
+    r.lagGrowing = behind && growing ? r.lagGrowing + dt : behind ? r.lagGrowing : 0;
+    if (behind && r.lagGrowing > TOUR.lagNotice) {
+      g.mood = clamp(g.mood - 0.012 * dt, 0, 1);
+      if (g.trouble === null) {
+        this.warn(g, 'lagging', `${g.name} is falling behind`);
+        g.line = 'Falling behind';
+        r.lagTimer = 0;
+      }
+    }
+    if (g.trouble !== 'lagging') return;
+    if (lag < TOUR.lagClear) {
+      this.clearTrouble(g);
+      return;
+    }
+    if (!zone || zone.kind !== 'managed' || !growing) return;
+    r.lagTimer += dt;
+    if (r.lagTimer < TOUR.lagFall) return;
+    // Pushed past what they can ride.
+    const rock = TOUR_FEATURES.find((f) => f.kind === 'rock' && !featureCovered(f, t.hazards) && dist(f.pos, gs.pos) < TOUR.rockRange);
+    this.clearTrouble(g);
+    t.stats.falls++;
+    g.mood = clamp(g.mood - 0.2, 0, 1);
+    this.emit({ kind: 'tour', cue: 'fall', guestId: g.id });
+    if (rock) {
+      const back = this.trailAt(Math.max(0, r.arc - 60));
+      this.separate(g.id, 'injury', gs.pos, back.point, back.tangent, `${g.name} was rushing to catch up and hit ${rock.name}, which was not marked`);
+      return;
+    }
+    r.mode = 'down';
+    r.timer = 3.5;
+    r.speed = 0;
+    gs.state = 'shaken';
+    gs.lean = 0;
+    gs.carve = 0;
+    g.line = 'Picking themselves up';
+    this.log('tour', `${g.name} fell trying to catch up in ${zone.name}. Unhurt.`);
+    this.toast(`${g.name} takes a tumble trying to catch up. Unhurt`, 'warn');
+  }
+
+  /** Guests who are not on the Lead's track this tick. */
+  private stepOffLine(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    t.guests.forEach((g, i) => {
+      const r = this.riders[i];
+      const gs = s.guests[i];
+      if (r.mode === 'down') {
+        r.timer -= dt;
+        if (r.timer <= 0) r.mode = 'trail';
+        return;
+      }
+      if (r.mode === 'escort') {
+        const spot = sub(s.player.pos, scale(s.player.facing, 34));
+        const gap = dist(gs.pos, spot);
+        if (gap > 10) {
+          const dir = normalize(sub(spot, gs.pos));
+          gs.pos = add(gs.pos, scale(dir, Math.min(gap - 8, r.topSpeed * dt)));
+          gs.facing = turnToward(gs.facing, dir, CARVE.turnRate * dt);
+          gs.state = 'skiing';
+        } else gs.state = 'waiting';
+        gs.lean = 0;
+        gs.carve = 0;
+        return;
+      }
+      if (r.mode !== 'free') return;
+      const mover = { pos: gs.pos, facing: gs.facing, path: r.path, pathIndex: r.pathIndex };
+      const done = followPath(mover, r.pathSpeed, dt);
+      gs.pos = mover.pos;
+      gs.facing = mover.facing;
+      r.pathIndex = mover.pathIndex;
+      gs.state = 'skiing';
+      gs.carve = 0.5;
+      gs.lean = 0.5 * Math.sin(s.clock.shift * 3 + i);
+      if (!done) return;
+      if (r.pathEnd === 'rejoin') {
+        r.mode = 'trail';
+        r.arc = r.rejoinArc;
+        r.speed = 0;
+        r.lateral = 0;
+        g.line = 'Back on the line';
+        return;
+      }
+      const heading = this.headings.get(g.id) ?? { x: 0, y: 1 };
+      const seen = sub(gs.pos, scale(heading, r.pathEnd === 'cliff' ? 0 : 150));
+      if (r.pathEnd === 'cliff') {
+        const drop = add(gs.pos, { x: this.tourRng.range(4, 18), y: this.tourRng.range(72, 92) });
+        this.separate(g.id, 'injury', drop, seen, heading, `${g.name} left the line for untracked snow and went over a drop that was not marked`);
+      } else {
+        const marked = featureCovered(TOUR_FEATURES.find((f) => f.id === 'glade-wells') as TourFeature, t.hazards);
+        if (marked) this.separate(g.id, 'lost', add(gs.pos, { x: this.tourRng.range(-34, -18), y: this.tourRng.range(-8, 8) }), seen, heading, `${g.name} missed the Cache Road turn and kept going down the glade lane`);
+        else this.separate(g.id, 'tree-well', add(gs.pos, { x: this.tourRng.range(74, 90), y: this.tourRng.range(-22, -8) }), seen, heading, `${g.name} missed the Cache Road turn, went into the trees below it and fell into a tree well. Nothing marked that ground as no entry`);
+      }
+    });
+  }
+
+  /** What tempts, confuses or stops a guest, checked while they are still riding with the group. */
+  private stepTroubles(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase !== 'tour' || t.order !== 'follow') {
+      this.offRouteFor = 0;
+      return;
+    }
+    const line = this.line();
+
+    // A confident guest and an untracked pocket.
+    for (const f of TOUR_FEATURES) {
+      if (!f.lure || featureCovered(f, t.hazards)) continue;
+      const pick = line.filter((i) => !this.riders[i].drifted && t.guests[i].confidence > 0.6 && t.guests[i].follow < 0.5 && t.guests[i].trouble === null).sort((a, b) => t.guests[b].confidence - t.guests[b].follow - (t.guests[a].confidence - t.guests[a].follow))[0];
+      if (pick === undefined) continue;
+      const gs = s.guests[pick];
+      if (dist(gs.pos, f.lure) > TOUR.lureRange || gs.pos.y > f.lure.y - 20 || gs.pos.y < f.lure.y - 280) continue;
+      if (!this.rideableLine(gs.pos, f.lure)) continue;
+      const r = this.riders[pick];
+      const g = t.guests[pick];
+      r.drifted = true;
+      r.mode = 'free';
+      r.path = [f.lure, f.pos];
+      r.pathIndex = 0;
+      r.pathSpeed = TOUR.driftSpeed;
+      r.pathEnd = 'cliff';
+      r.rejoinArc = r.arc;
+      this.headings.set(g.id, normalize(sub(f.pos, f.lure)));
+      this.warn(g, 'drifting', `${g.name} is drifting off the line toward untracked snow`);
+      g.line = 'Drifting off the line';
+    }
+
+    // The Cache Road turn: the lane keeps going downhill, the tour does not.
+    if (this.laneArc !== null && this.tookCutoff) {
+      const candidates = line.filter((i) => !this.riders[i].turnChecked && this.riders[i].arc >= this.laneArc! - 4);
+      const loosest = this.withGroup().sort((a, b) => t.guests[a].follow - t.guests[b].follow)[0];
+      for (const i of candidates) {
+        const r = this.riders[i];
+        const g = t.guests[i];
+        r.turnChecked = true;
+        // Stopped and shown the turn, everybody makes it. Ridden through, the one who follows least well does not.
+        if (i !== loosest || this.turnGathered || g.trouble !== null || r.arc > this.laneArc! + 30) continue;
+        const gs = s.guests[i];
+        const down = closestPointOnPolyline(gs.pos, GLADE_LANE);
+        const path: Vec[] = [];
+        let travelled = 0;
+        let from = gs.pos;
+        for (let d = down.along + 40; travelled < TOUR.strayedDistance; d += 40) {
+          const p = this.lanePoint(d);
+          travelled += dist(from, p);
+          path.push(p);
+          from = p;
+        }
+        r.mode = 'free';
+        r.path = path;
+        r.pathIndex = 0;
+        r.pathSpeed = TOUR.strayedSpeed;
+        r.pathEnd = 'strayed';
+        r.rejoinArc = this.laneArc!;
+        this.headings.set(g.id, normalize(sub(path[path.length - 1], path[Math.max(0, path.length - 3)])));
+        this.warn(g, 'missed-turn', `${g.name} has missed the Cache Road turn and is still heading down the glade lane`);
+        g.line = 'Missed the Cache Road turn';
+      }
+    }
+
+    // Off the marked line: someone careful stops rather than guess.
+    this.offRouteFor = t.offRoute ? this.offRouteFor + dt : 0;
+    const zone = zoneAt(s.player.pos);
+    const closed = !!zone && this.shut(zone.id);
+    if (this.offRouteFor > 1.5 && !closed) {
+      const careful = line.filter((i) => t.guests[i].confidence < 0.4 && t.guests[i].trouble === null && !this.riders[i].halt).sort((a, b) => t.guests[a].confidence - t.guests[b].confidence)[0];
+      if (careful !== undefined) {
+        const g = t.guests[careful];
+        this.riders[careful].halt = true;
+        this.warn(g, 'stopped', `${g.name} has stopped: this is not the line you marked`);
+        g.line = 'Stopped: unsure of the way';
+      }
+    } else if (!t.offRoute) {
+      for (const g of t.guests) {
+        if (g.trouble !== 'stopped') continue;
+        this.riders[g.id].halt = false;
+        this.clearTrouble(g);
+      }
+    }
+
+    // Closed terrain: the careful half will not follow the Lead under a rope.
+    for (const i of line) {
+      const r = this.riders[i];
+      const g = t.guests[i];
+      const ahead = this.trailAt(r.arc + 26).point;
+      const into = zoneAt(ahead);
+      const barred = !!into && this.shut(into.id) && !pointInPolygon(s.guests[i].pos, into.polygon);
+      if (barred && g.confidence < 0.5 && g.trouble === null) {
+        r.halt = true;
+        g.trouble = 'refusing';
+        g.line = `Stopped at the rope: ${into.name} is closed`;
+        if (!this.refusedToast) {
+          this.refusedToast = true;
+          this.toast(`Some of the group have stopped at the rope: ${into.name} is closed and they will not follow you in`, 'warn');
+          this.log('tour', `The careful guests stopped at the rope of ${into.name} rather than follow.`);
+        }
+      }
+    }
+    this.stepSlab();
+  }
+
+  /**
+   * Time anyone on the tour spends in closed terrain. A slope that has just slid under them is not counted
+   * against them twice, but its debris is: the flagged exit goes round it and so does a guided group.
+   */
+  private stepClosed(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase !== 'tour') return;
+    const closedAt = (p: Vec): ZoneId | null => {
+      const z = zoneAt(p);
+      return z && this.shut(z.id) ? z.id : null;
+    };
+    const leadIn = closedAt(s.player.pos);
+    const guestsIn = this.line().some((i) => closedAt(s.guests[i].pos) !== null);
+    const onDebris = this.slideDone && this.line().some((i) => pointInPolygon(s.guests[i].pos, ZONES['kestrel-chutes'].debrisPolygon));
+    if (onDebris && !this.debrisToast) {
+      this.debrisToast = true;
+      this.log('tour', 'Led the group across the avalanche debris.');
+      this.toast('Keep the group off the debris: the flagged exit goes round it', 'warn');
+    }
+    if (leadIn === null && !guestsIn && !onDebris) {
+      this.inClosed = false;
+      return;
+    }
+    t.stats.closedSeconds += dt;
+    if (leadIn !== null && !this.inClosed) {
+      this.inClosed = true;
+      this.log('tour', `Led into ${ZONES[leadIn].name} while it was closed.`);
+      this.toast(`${ZONES[leadIn].name} is closed. A guided group does not go in`, 'warn');
+    }
+  }
+
+  private lanePoint(along: number): Vec {
+    let left = along;
+    for (let i = 0; i < GLADE_LANE.length - 1; i++) {
+      const span = dist(GLADE_LANE[i], GLADE_LANE[i + 1]);
+      if (left <= span) return lerp(GLADE_LANE[i], GLADE_LANE[i + 1], left / span);
+      left -= span;
+    }
+    return { ...GLADE_LANE[GLADE_LANE.length - 1] };
+  }
+
+  /** A loaded slope with people on it. Only ever Kestrel Chutes, and only if nothing was done about it. */
+  private stepSlab(): void {
+    const s = this.state;
+    const t = this.t;
+    const id: ManagedZoneId = 'kestrel-chutes';
+    if (this.slideDone || s.zones[id].released || this.instabilityOf(id) < RELEASE_THRESHOLD) return;
+    const polygon = ZONES[id].polygon;
+    const inside = this.line().filter((i) => pointInPolygon(s.guests[i].pos, polygon) && s.guests[i].pos.y > 880);
+    const leadIn = pointInPolygon(s.player.pos, polygon) && s.player.pos.y > 1080;
+    if (inside.length < 2 && !(inside.length === 1 && leadIn)) return;
+    this.slideDone = true;
+    const wasOpen = s.zones[id].status === 'open';
+    this.release(id, 'natural');
+    s.zones[id].status = 'closed';
+    s.zones[id].closedAt = s.clock.shift;
+    this.emit({ kind: 'zone-status', zoneId: id, status: 'closed' });
+    s.zones[id].observations.unshift({ source: 'result', text: 'Released under the group.', takenAt: s.clock.shift, stale: false });
+
+    const caught = inside.sort((a, b) => Math.abs(s.guests[a].pos.x - flowLineX(id, s.guests[a].pos.y)) - Math.abs(s.guests[b].pos.x - flowLineX(id, s.guests[b].pos.y))).slice(0, 3);
+    const spots: Vec[] = [
+      { x: 2470, y: 1215 },
+      { x: 2610, y: 1310 },
+      { x: 2442, y: 1368 },
+    ];
+    const cause = wasOpen ? 'Kestrel Chutes was opened to guests without control work and released under the group' : 'The group was led into Kestrel Chutes while it was closed and it released under them';
+    this.log('release', `Kestrel Chutes released with the group on it. ${caught.length} guest${caught.length === 1 ? '' : 's'} caught.`);
+    const found: Pending[] = caught.map((i, k) => ({
+      guestId: i,
+      kind: 'avalanche' as const,
+      at: add(spots[k], { x: this.tourRng.range(-8, 8), y: this.tourRng.range(-6, 6) }),
+      lastSeen: { ...s.guests[i].pos },
+      heading: { x: 0, y: 1 },
+      timer: 0,
+      cause,
+    }));
+    for (const item of found) this.vanish(item);
+    this.layExit();
+    for (const i of inside) {
+      if (caught.includes(i)) continue;
+      const r = this.riders[i];
+      r.mode = 'down';
+      r.timer = 4;
+      r.speed = 0;
+      s.guests[i].state = 'shaken';
+      t.guests[i].mood = clamp(t.guests[i].mood - 0.3, 0, 1);
+      t.guests[i].line = 'Knocked down at the edge of the slide';
+    }
+    this.raiseAlert(found, 'avalanche');
+  }
+
+  /**
+   * The slope has slid and what is left of the group is above the debris. Nobody is asked to ride through it:
+   * the group gets somewhere to stand, and the part of the line that ran into the debris is moved to the
+   * flagged exit down the west side.
+   */
+  private layExit(): void {
+    const s = this.state;
+    const t = this.t;
+    const zone = ZONES['kestrel-chutes'];
+    const debris = zone.debrisPolygon;
+    const clear = (p: Vec): boolean => this.offDebris(p);
+
+    // Somewhere to stand: where the Lead is, or as far back up their track as it takes to be clear of the debris.
+    const line = this.line();
+    const front = line.length > 0 ? this.riders[line[0]].arc : 0;
+    let stopArc = this.leadArc;
+    let stop = { ...s.player.pos };
+    for (let i = this.trail.length - 1; i >= 0 && !clear(stop) && this.arcs[i] >= front; i--) {
+      stopArc = this.arcs[i];
+      stop = { ...this.trail[i] };
+    }
+
+    // Keep what was ridden to get here. Everything marked below that, inside the sector, is under review.
+    let head = 0;
+    t.route.forEach((p, i) => {
+      if (p.reached && !(pointInPolygon(p.pos, zone.polygon) && p.pos.y > stop.y - 10)) head = i;
+    });
+    const end = t.route.length - 1;
+    const out = Math.min(end, Math.max(head + 1, t.route.findIndex((p, i) => i > head && !pointInPolygon(p.pos, zone.polygon))));
+    const low = Math.min(end, Math.max(out, t.route.findIndex((p, i) => i > head && p.pos.y > 1700)));
+    const stand = { id: this.markerId++, pos: stop, regroup: true, name: '', fixed: false, reached: true };
+    const make = (seed: RouteSeed): TourState['route'][number] => ({ id: this.markerId++, pos: { ...seed.pos }, regroup: !!seed.regroup, name: seed.name ?? '', fixed: false, reached: false });
+    const zones = { ...s.zones, [zone.id]: { status: 'closed' as const } };
+    const settled: DebrisField[] = [{ zoneId: zone.id, kind: 'natural', polygon: debris, coverage: 1 }];
+    const sound = (route: TourState['route']): boolean => checkRoute({ points: route, zones, debris: settled, exitZone: zone.id }).issues.every((issue) => issue.leg < head + 1);
+
+    // First choice is the line as marked, if it already stays off the debris. Then the shortest piece of the exit that does.
+    const options: TourState['route'][] = [[...t.route.slice(0, head + 1), stand, ...t.route.slice(head + 1)]];
+    for (const rejoin of [low, out]) {
+      for (let k = KESTREL_EXIT.length - 1; k >= 0; k--) {
+        const exit = KESTREL_EXIT.slice(k).filter((seed) => dist(seed.pos, t.route[rejoin].pos) > 40);
+        options.push([...t.route.slice(0, head + 1), stand, ...exit.map(make), ...t.route.slice(rejoin)]);
+      }
+    }
+    const chosen = options.find(sound);
+    const moved = !!chosen && chosen !== options[0];
+    const next = chosen ?? options[0];
+    for (const p of t.route) if (!next.includes(p)) this.gates.delete(p.id);
+    t.route = next;
+    this.gates.set(stand.id, stopArc);
+    this.rename();
+    this.refreshCheck();
+    this.exitFlagged = moved;
+  }
+
+  // -------------------------------------------------------------------------
+  // Someone is missing
+  // -------------------------------------------------------------------------
+
+  /** A guest drops out of sight. Nobody has noticed yet. */
+  private separate(guestId: number, kind: TourIncidentKind, at: Vec, lastSeen: Vec, heading: Vec, cause: string): void {
+    const item: Pending = { guestId, kind, at: { ...at }, lastSeen: { ...lastSeen }, heading: normalize(heading), timer: TOUR.noticeSeconds, cause };
+    this.vanish(item);
+    this.pending.push(item);
+  }
+
+  private vanish(item: Pending): void {
+    const s = this.state;
+    const g = this.t.guests[item.guestId];
+    const r = this.riders[item.guestId];
+    const gs = s.guests[item.guestId];
+    this.clearTrouble(g);
+    g.status = 'separated';
+    g.lastSeen = { ...item.lastSeen };
+    g.line = `Not with the group. Last seen: ${placeName(item.lastSeen)}`;
+    r.mode = 'gone';
+    r.truth = item.kind;
+    r.speed = 0;
+    r.halt = false;
+    gs.state = 'away';
+    gs.pos = { ...item.lastSeen };
+    gs.lean = 0;
+    gs.carve = 0;
+  }
+
+  private stepPending(dt: number): void {
+    if (this.pending.length === 0) return;
+    const due: Pending[] = [];
+    this.pending = this.pending.filter((item) => {
+      item.timer -= dt;
+      if (item.timer > 0) return true;
+      due.push(item);
+      return false;
+    });
+    if (due.length > 0) this.raiseAlert(due, 'missing');
+  }
+
+  /** Moxie breaks from the back of the group, or the slide is seen: the search is on. */
+  private raiseAlert(items: Pending[], kind: 'missing' | 'avalanche'): void {
+    const s = this.state;
+    const t = this.t;
+    const wobble = (): Vec => ({ x: this.tourRng.range(-16, 16), y: this.tourRng.range(-16, 16) });
+    const ids = this.addMissing(
+      items.map((item) => {
+        const off = this.tourRng.range(0, Math.PI * 2);
+        return {
+          name: t.guests[item.guestId].name,
+          buried: item.at,
+          scent: add(item.at, wobble()),
+          alertPoint: add(item.at, { x: Math.cos(off) * 38, y: Math.sin(off) * 38 }),
+        };
+      }),
+    );
+    items.forEach((item, k) => {
+      this.riders[item.guestId].personId = ids[k];
+      this.headings.set(item.guestId, item.heading);
+    });
+    const names = items.map((item) => t.guests[item.guestId].name);
+    const first = items[0];
+    const centre = kind === 'avalanche' ? { x: 2530, y: 1300 } : add(first.lastSeen, scale(first.heading, 150));
+    const radius = kind === 'avalanche' ? 210 : 250;
+    if (!s.incident) s.incident = { dispatchedAt: s.clock.shift, lastKnown: { ...first.lastSeen }, searchArea: { center: centre, radius }, intel: false, reachedSearchArea: false };
+    s.facts.dispatchAt = s.clock.shift;
+    s.facts.tomasArrivedAt = null;
+    s.clock.incident = 0;
+    s.clock.incidentRunning = true;
+    this.alertOrigin = { ...s.player.pos };
+    this.lastAlertAt = s.clock.shift;
+
+    const record: TourIncidentRecord = {
+      kind: first.kind,
+      guestIds: items.map((item) => item.guestId),
+      names,
+      at: s.clock.shift,
+      resolvedAt: null,
+      cause: first.cause,
+      foundBy: [],
+      heldAt: null,
+      holdDelay: null,
+    };
+    if (this.open) {
+      this.open.guestIds.push(...record.guestIds);
+      this.open.names.push(...names);
+    } else {
+      this.open = record;
+      t.incidents.push(record);
+    }
+
+    const who = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    const text = kind === 'avalanche' ? `Kestrel Chutes has released. ${who} ${names.length === 1 ? 'is' : 'are'} under the debris.` : `Moxie has broken from the back of the group. ${who} is not with it.`;
+    const already = t.order === 'hold';
+    if (t.alert) {
+      t.alert.guestIds.push(...record.guestIds);
+      t.alert.text = text;
+    } else {
+      t.alert = { at: s.clock.shift, guestIds: [...record.guestIds], kind, text, held: already, holdName: '' };
+      if (already && this.open) {
+        this.open.heldAt = t.hold?.name ?? null;
+        this.open.holdDelay = 0;
+      }
+    }
+
+    for (const i of this.withGroup()) t.guests[i].mood = clamp(t.guests[i].mood - (kind === 'avalanche' ? 0.3 : 0.1), 0, 1);
+    if (s.phase === 'tour') this.transition('incident');
+    s.player.mode = 'foot';
+    this.emit({ kind: 'tour', cue: 'missing', guestId: first.guestId });
+    this.log('dispatch', kind === 'avalanche' ? `Kestrel Chutes released under the group: ${who} buried.` : `Moxie broke formation: ${who} missing, last seen ${placeName(first.lastSeen)}.`);
+    if (kind === 'avalanche') {
+      this.say('Moxie', `Moxie has left the back of the group and is already on the debris, nose down. ${who} ${names.length === 1 ? 'is' : 'are'} not with it.`, 'dog');
+      this.say('Dispatch', `Slide in Kestrel Chutes with your group on it. ${who} ${names.length === 1 ? 'is' : 'are'} missing in the debris. Hold the rest of the group clear and search. Every guest is carrying a beacon: use the Echo Probe.`, 'warn');
+    } else {
+      this.say('Moxie', `Moxie has stopped sweeping and turned back uphill, nose down. The group is one short: ${who}, last seen ${placeName(first.lastSeen)}.`, 'dog');
+      this.say('Dispatch', `Copy, one guest unaccounted for. Hold the rest of the group somewhere they can wait, then go back. Moxie is already working.`, 'warn');
+    }
+    this.moxieResume = true;
+    this.stepSearchParty();
+    this.dispatchTomas(first.lastSeen);
+  }
+
+  /** Where Moxie should look next, from what everybody already knows: where someone was last seen and which way they were going. */
+  private pockets(): Vec[] {
+    const s = this.state;
+    const t = this.t;
+    const out: Vec[] = [];
+    const worked = s.search.markers.filter((m) => m.kind === 'cleared').map((m) => m.center);
+    const fresh = (p: Vec): boolean => !worked.some((w) => dist(w, p) < MOXIE.pocketWorked);
+    for (const g of t.guests) {
+      const r = this.riders[g.id];
+      if (r.personId === null || s.people[r.personId]?.status !== 'unlocated' || !g.lastSeen) continue;
+      if (r.truth === 'avalanche') {
+        const debris = ZONES['kestrel-chutes'].debrisPolygon;
+        for (const y of [1215, 1345]) {
+          const p = { x: flowLineX('kestrel-chutes', y) - 6, y };
+          if (pointInPolygon(p, debris) && fresh(p) && !out.some((o) => dist(o, p) < 40)) out.push(p);
+        }
+        continue;
+      }
+      const heading = this.headings.get(g.id) ?? { x: 0, y: 1 };
+      for (const d of [120, 300, 480]) {
+        const p = add(g.lastSeen, scale(heading, d));
+        if (fresh(p)) out.push(p);
+      }
+    }
+    const from = s.moxie.pos;
+    return out.sort((a, b) => dist(a, from) - dist(b, from));
+  }
+
+  /** Moxie ranges out on her own whenever there is still somebody to find and she is free to look. */
+  private stepSearchParty(): void {
+    if (!this.moxieResume) return;
+    const s = this.state;
+    const m = s.moxie;
+    const missing = s.people.filter((p) => p.status === 'unlocated').length;
+    if (s.phase !== 'incident' || missing === 0) {
+      this.moxieResume = false;
+      return;
+    }
+    if (s.patient && !s.patient.stabilized) return;
+    if (m.state === 'ranging' || m.state === 'clue' || m.state === 'interest' || m.state === 'alert') {
+      this.moxieResume = false;
+      return;
+    }
+    if (m.state === 'recovering' || m.stamina < MOXIE.minToSend) {
+      if (m.state === 'heel') m.cue = 'Catching her breath before she ranges again';
+      return;
+    }
+    this.moxieResume = false;
+    if (!resumeMoxie(m, this.moxieBrain, this.pockets())) {
+      this.say('Moxie', 'Moxie has worked everywhere she can think of. Send her somewhere new, or work it with the Echo Probe.', 'dog');
+      return;
+    }
+    m.cue = 'Off the back of the group, nose down';
+    s.facts.moxieResumes++;
+    this.emit({ kind: 'moxie', cue: 'resume' });
+  }
+
+  private guestOf(personId: number): TourGuest | null {
+    const i = this.riders.findIndex((r) => r.personId === personId);
+    return i >= 0 ? this.t.guests[i] : null;
+  }
+
+  private stepIncident(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase !== 'incident') return;
+    this.stepBuried(dt);
+
+    // The guests wait for a word. If none comes, they stop where they are and wonder.
+    const alert = t.alert;
+    if (alert) {
+      alert.holdName = this.holdTarget().name;
+      if (!alert.held && t.order === 'hold') alert.held = true;
+      const left = this.alertOrigin ? dist(this.alertOrigin, s.player.pos) : 0;
+      if (!alert.held && (s.clock.shift - alert.at > TOUR.holdGrace || left > 90)) {
+        const target = this.holdTarget();
+        this.setHold(target.name, target.arc, target.gate);
+        alert.held = true;
+        for (const i of this.withGroup()) t.guests[i].mood = clamp(t.guests[i].mood - 0.08, 0, 1);
+        this.log('tour', 'Nobody told the group where to wait. They stopped on their own.');
+        this.toast('The group has stopped on its own: nobody told them where to wait', 'warn');
+      }
+    }
+    for (const i of this.withGroup()) {
+      t.stats.waitSeconds += dt / Math.max(1, this.withGroup().length);
+      t.guests[i].mood = clamp(t.guests[i].mood - 0.0015 * dt, 0, 1);
+    }
+
+    // What the Lead can now see or has in hand.
+    for (const g of t.guests) {
+      const r = this.riders[g.id];
+      if (r.personId === null) continue;
+      const person = s.people[r.personId];
+      if (!person) continue;
+      if (g.status === 'separated' && person.status === 'located') {
+        g.status = 'located';
+        g.line = person.locatedBy === 'moxie' ? "Located: inside Moxie's alert area" : 'Located: Echo Probe strike';
+        if (this.open) this.open.foundBy.push(person.locatedBy ?? 'probe');
+      }
+      if (person.excavated && g.incident === null) {
+        g.incident = r.truth;
+        g.line = 'Out of the snow: needs stabilising';
+        this.emit({ kind: 'tour', cue: 'found', guestId: g.id });
+        continue;
+      }
+      if (person.excavated || (r.truth !== 'lost' && r.truth !== 'injury')) continue;
+      const at = this.missingAt(r.personId);
+      if (!at) continue;
+      const range = person.status === 'located' ? TOUR.sightAfterAlert : TOUR.sight;
+      if (dist(at, s.player.pos) > range) continue;
+      if (r.truth === 'lost') {
+        if (r.mode !== 'gone') continue;
+        if (g.status === 'separated' && this.open) this.open.foundBy.push('lead');
+        g.status = 'located';
+        g.incident = 'lost';
+        g.line = 'Found: cold, embarrassed, unhurt';
+        // On their feet in plain sight: nothing left for the probe or the dog to find.
+        person.excavated = true;
+        this.forgetStrike(r.personId);
+        r.mode = 'out';
+        const gs = s.guests[g.id];
+        gs.pos = { ...at };
+        gs.state = 'waiting';
+        gs.facing = normalize(sub(s.player.pos, at));
+        this.emit({ kind: 'tour', cue: 'found', guestId: g.id });
+        this.say('Dispatch', `You have eyes on ${g.name}: on their feet and waving. Bring them back to the group.`, 'good');
+      } else {
+        if (s.patient) continue;
+        if (g.status === 'separated' && this.open) this.open.foundBy.push('lead');
+        const patient = this.raisePatient(r.personId, at);
+        if (!patient) continue;
+        g.status = 'located';
+        g.incident = 'injury';
+        g.line = 'Hurt: needs stabilising';
+        this.forgetStrike(r.personId);
+        this.emit({ kind: 'tour', cue: 'found', guestId: g.id });
+        this.log('rescue', `Found ${g.name} hurt. Condition: ${patient.condition}.`);
+        this.say('Dispatch', `You have ${g.name}: down and hurt, condition ${patient.condition.toLowerCase()}. Stabilise before anyone moves them. Tomas is bringing the sled.`, 'warn');
+      }
+    }
+
+    this.stepSearchParty();
+    this.tryClose();
+  }
+
+  /** The search is over when everyone reported missing is back with the group or on Tomas's sled. */
+  private tryClose(): void {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase !== 'incident' || s.people.length === 0) return;
+    if (s.people.some((p) => p.status !== 'rescued') || s.patient) return;
+    if (t.guests.some((g) => g.status === 'awaiting-rescue' && !t.transport?.guestIds.includes(g.id))) return;
+    if (this.open) this.open.resolvedAt = s.clock.shift;
+    this.open = null;
+    this.clearMissing();
+    for (const r of this.riders) r.personId = null;
+    t.alert = null;
+    this.alertOrigin = null;
+    s.clock.incidentRunning = false;
+    s.moxie.state = 'heel';
+    s.moxie.target = null;
+    this.moxieBrain.auto = false;
+    this.moxieBrain.alertId = null;
+    this.transition('tour');
+    s.player.mode = 'ski';
+    if (s.tomas.state === 'responding' || s.tomas.state === 'on-scene') {
+      s.tomas.state = 'posted';
+      s.tomas.path = [];
+      s.tomas.status = `Standing by near ${placeName(s.tomas.pos)}`;
+    }
+    this.toast(this.withGroup().length > 0 ? 'Back to the group. Call Follow Me when you are ready to go on' : 'Everyone on the hill is accounted for', 'good');
+    if (this.slideDone && !this.exitSaid && this.withGroup().length > 0) {
+      this.exitSaid = true;
+      const way = this.exitFlagged ? 'I have flagged the way out: over the top of the rib and down the west chute. Your line is on it now' : 'Your marked line stays clear of it: carry on down that';
+      this.say('Tomas', `Kestrel Chutes stays closed behind the slide, and nobody crosses the debris. ${way}.`, 'info');
+      this.log('tour', this.exitFlagged ? 'Patrol flagged the exit from Kestrel Chutes down the west chute, clear of the debris.' : 'The marked line out of Kestrel Chutes was already clear of the debris.');
+    }
+  }
+
+  protected override afterStabilized(patient: PatientState, rescued: number, total: number): void {
+    const s = this.state;
+    const g = this.guestOf(patient.personId);
+    if (g) {
+      g.status = 'awaiting-rescue';
+      g.line = 'Stable: waiting for Tomas and the sled';
+    }
+    const others = s.people.filter((p) => p.status !== 'rescued');
+    if (others.length > 0) {
+      s.patient = null;
+      this.forgetStrike(patient.personId);
+      this.log('rescue', `${patient.name} stabilised and sheltered. ${rescued} of ${total} accounted for.`);
+      this.say('Dispatch', `${patient.name} is stable and sheltered. ${others.length === 1 ? 'One more is' : `${others.length} more are`} still out there: keep going.`, 'good');
+      this.toast(`${rescued} of ${total} found`, 'good');
+      this.moxieResume = s.people.some((p) => p.status === 'unlocated');
+      return;
+    }
+    const near = s.tomas.state === 'on-scene' && dist(s.tomas.pos, s.player.pos) < TOUR.handoverRange;
+    this.log('rescue', `${patient.name} stabilised. Waiting on Tomas for the sled.`);
+    this.say('Dispatch', `${patient.name} is stable.${total > 1 ? ' All accounted for.' : ''} ${near ? 'Tomas is with you: hand over and he will take the sled to the Base Aid Station.' : 'Tomas is on his way with the sled. Hand over when he reaches you.'}`, 'good');
+  }
+
+  // -------------------------------------------------------------------------
+  // Tomas, the sled and the snowcat
+  // -------------------------------------------------------------------------
+
+  private dispatchTomas(to: Vec): void {
+    const s = this.state;
+    const tm = s.tomas;
+    if (tm.state === 'transport') {
+      this.tomasQueued = { ...to };
+      return;
+    }
+    if (tm.state === 'responding' || tm.state === 'on-scene') return;
+    const goal = nearestNode(to, 'snowmobile');
+    const from = nearestNode(tm.pos, 'snowmobile');
+    const route = findRoute(from, goal, 'snowmobile');
+    s.facts.tomasFrom = NODE_NAMES[from];
+    tm.path = route ? route.points : [{ ...NODES[goal] }];
+    tm.pathIndex = 0;
+    tm.state = 'responding';
+    tm.zoneId = null;
+    tm.post = goal;
+    tm.status = `Responding from ${NODE_NAMES[from]} with the sled`;
+    this.say('Tomas', `Responding from ${NODE_NAMES[from]} with the sled.`, 'info');
+  }
+
+  private awaiting(): TourGuest[] {
+    const t = this.t;
+    return t.guests.filter((g) => g.status === 'awaiting-rescue' && !(t.transport && t.transport.carrier !== 'delivered' && t.transport.guestIds.includes(g.id)));
+  }
+
+  private handover(): Result {
+    const s = this.state;
+    const t = this.t;
+    const patient = s.patient;
+    const waiting = this.awaiting();
+    if (waiting.length === 0) return no('Nobody to hand over');
+    const lead = patient ? this.guestOf(patient.personId) : waiting[0];
+    const vitality = patient?.vitality ?? VITALITY.start * 0.7;
+    this.carried = { personId: -1, name: lead?.name ?? waiting[0].name, pos: { ...s.tomas.pos }, vitality, condition: conditionOf(vitality), stabilizeStep: TUNING.stabilizeSteps, stabilized: true, carrier: 'sled' };
+    const names = waiting.map((g) => g.name);
+    t.transport = {
+      guestIds: waiting.map((g) => g.id),
+      names,
+      carrier: 'sled',
+      to: 'aid',
+      pos: { ...(patient?.pos ?? s.tomas.pos) },
+      facing: { x: 0, y: 1 },
+      condition: this.carried.condition,
+      outfit: lead?.outfit ?? 0,
+      startedAt: s.clock.shift,
+      deliveredAt: null,
+    };
+    for (const g of waiting) g.line = 'On the sled with Tomas';
+    s.patient = null;
+    this.catCarrying = false;
+    this.planTransport();
+    this.emit({ kind: 'tour', cue: 'handover' });
+    const rest = names.length > 1 ? ` The follow-up team brings ${names.slice(1).join(' and ')} behind him.` : '';
+    this.log('evac', `${names[0]} handed over to Tomas for the Base Aid Station.${rest}`);
+    this.say('Tomas', `I have ${names[0].split(' ')[0]}. Taking the sled to the Base Aid Station. Go and look after your group.`, 'good');
+    this.tryClose();
+    return OK;
+  }
+
+  /** Tomas heads for the snowcat if Ines is bringing it, or all the way to the aid station if not. */
+  private planTransport(): void {
+    const s = this.state;
+    const t = this.t;
+    const tm = s.tomas;
+    if (!t.transport || t.transport.carrier !== 'sled') return;
+    const cat = s.cat;
+    const toCat = (cat.state === 'enroute' || cat.state === 'waiting') && !this.catCarrying;
+    const goal: NodeId = toCat ? cat.at : 'aid';
+    const from = nearestNode(tm.pos, 'snowmobile');
+    const route = findRoute(from, goal, 'snowmobile');
+    t.transport.to = toCat ? 'cat' : 'aid';
+    tm.path = route ? route.points : [{ ...NODES[goal] }];
+    tm.pathIndex = 0;
+    tm.state = 'transport';
+    tm.zoneId = null;
+    tm.post = goal;
+    tm.status = toCat ? `Sledding the patient to the snowcat at ${NODE_NAMES[goal]}` : 'Sledding the patient to the Base Aid Station';
+  }
+
+  private stepTransport(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    const tr = t.transport;
+    const tm = s.tomas;
+    const cat = s.cat;
+
+    // Ines driving up to the pickup, or down with a patient aboard.
+    if (cat.state === 'enroute') {
+      const arrived = followPath(cat, this.catCarrying ? EVAC.catDriveSpeed : TOUR.catSpeed, dt);
+      cat.remaining = remainingPath(cat);
+      if (this.catCarrying) {
+        cat.status = `Driving the patient down: ${Math.round(cat.remaining)} m to the Base Aid Station`;
+        if (arrived) {
+          cat.state = 'parked';
+          cat.at = 'aid';
+          cat.status = 'Snowcat at the Base Aid Station';
+          this.catCarrying = false;
+          this.delivered('snowcat');
+        }
+      } else {
+        cat.status = `Rolling: ${Math.round(cat.remaining)} m to ${NODE_NAMES[cat.at]}`;
+        if (arrived) {
+          cat.state = 'waiting';
+          cat.status = `Waiting at ${NODE_NAMES[cat.at]}`;
+          s.facts.cat.arrivedAt = s.clock.shift;
+          this.emit({ kind: 'vehicle', what: 'cat-arrived' });
+          this.say('Ines', `At ${NODE_NAMES[cat.at]}. Bring the sled to me.`, 'good');
+        }
+      }
+    }
+
+    if (!tr || tr.carrier === 'delivered' || !this.carried) return;
+    drainPatient(this.carried, s.weather, dt);
+    tr.condition = this.carried.condition;
+
+    if (tr.carrier === 'snowcat') {
+      tr.pos = { ...cat.pos };
+      tr.facing = { ...cat.facing };
+      return;
+    }
+    if (tm.state !== 'transport') return;
+    const arrived = followPath(tm, TOUR.sledSpeed, dt);
+    tr.pos = sub(tm.pos, scale(tm.facing, 40));
+    tr.facing = { ...tm.facing };
+    if (!arrived) return;
+    if (tr.to === 'aid') {
+      this.delivered('sled');
+      return;
+    }
+    if (cat.state !== 'waiting') {
+      tm.status = `At ${NODE_NAMES[cat.at]} with the sled, waiting for the snowcat`;
+      return;
+    }
+    // Into the cat: Ines drives, Tomas is free again.
+    const route = findRoute(cat.at, 'aid', 'snowcat');
+    tr.carrier = 'snowcat';
+    this.carried.carrier = 'snowcat';
+    this.catCarrying = true;
+    cat.path = route ? [...route.points.slice(1)] : [{ ...NODES.aid }];
+    cat.pathIndex = 0;
+    cat.state = 'enroute';
+    cat.remaining = route?.length ?? 0;
+    s.facts.cat.loadedAt = s.clock.shift;
+    s.facts.cat.loadedWhere = NODE_NAMES[cat.at];
+    cat.at = 'aid';
+    for (const id of tr.guestIds) t.guests[id].line = 'In the snowcat with Ines';
+    this.emit({ kind: 'vehicle', what: 'cat-loaded' });
+    this.log('evac', `Tomas loaded the patient into the snowcat at ${s.facts.cat.loadedWhere}.`);
+    this.say('Ines', 'Patient is aboard and warm. I am driving them down to the Base Aid Station.', 'good');
+    this.freeTomas(`Standing by at ${s.facts.cat.loadedWhere}`);
+  }
+
+  private freeTomas(status: string): void {
+    const tm = this.state.tomas;
+    tm.state = 'posted';
+    tm.path = [];
+    tm.status = status;
+    if (this.tomasQueued) {
+      const to = this.tomasQueued;
+      this.tomasQueued = null;
+      this.dispatchTomas(to);
+    }
+  }
+
+  private delivered(mode: 'sled' | 'snowcat'): void {
+    const s = this.state;
+    const t = this.t;
+    const tr = t.transport;
+    if (!tr || tr.carrier === 'delivered') return;
+    tr.carrier = 'delivered';
+    tr.deliveredAt = s.clock.shift;
+    tr.pos = { ...NODES.aid };
+    for (const id of tr.guestIds) {
+      t.guests[id].status = 'handed-off';
+      t.guests[id].line = 'Handed off at the Base Aid Station';
+      this.riders[id].mode = 'out';
+    }
+    s.facts.evacMode = mode;
+    s.facts.deliveredAt = s.clock.shift;
+    this.emit({ kind: 'delivered', mode });
+    this.emit({ kind: 'tour', cue: 'handoff' });
+    const who = tr.names.join(' and ');
+    this.log('evac', `${who} handed off at the Base Aid Station by ${mode === 'sled' ? 'Tomas and the sled' : 'snowcat'}. Condition: ${tr.condition}.`);
+    this.say(mode === 'sled' ? 'Tomas' : 'Ines', `${who} ${tr.names.length === 1 ? 'is' : 'are'} with the Base Aid Station. Condition ${tr.condition.toLowerCase()}. Handed off.`, 'good');
+    this.carried = null;
+    if (mode === 'sled') this.freeTomas('Standing by at the Base Aid Station');
+  }
+
+  override checkCallSnowcat(): string | null {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase === 'briefing' || s.phase === 'muster') return 'Ines holds the cat until there is a patient';
+    const cat = s.cat;
+    if (this.catCarrying) return 'Already driving a patient down';
+    if (cat.state === 'enroute') return `Already rolling: ${Math.round(cat.remaining)} m to go`;
+    if (cat.state === 'waiting') return `Already waiting at ${NODE_NAMES[cat.at]}`;
+    const moving = t.transport && t.transport.carrier === 'sled';
+    if (!s.patient && !s.search.strike && this.awaiting().length === 0 && !moving) {
+      return s.phase === 'incident' ? 'The snowcat rolls once a location is confirmed' : 'Ines holds the cat until there is a patient';
+    }
+    return null;
+  }
+
+  override callSnowcat(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkCallSnowcat();
+    if (reason) return no(reason);
+    const s = this.state;
+    const t = this.t;
+    const cat = s.cat;
+    const where = t.transport && t.transport.carrier === 'sled' ? s.tomas.pos : (s.patient?.pos ?? s.player.pos);
+    const pickup = nearestNode(where, 'snowcat');
+    const from = cat.at;
+    const route = findRoute(from, pickup, 'snowcat');
+    s.facts.cat.calledAt = s.clock.shift;
+    s.facts.cat.from = from;
+    s.facts.cat.routeLength = route?.length ?? 0;
+    cat.at = pickup;
+    this.emit({ kind: 'vehicle', what: 'cat-called' });
+    if (!route || route.length < 30) {
+      cat.state = 'waiting';
+      cat.status = `Waiting at ${NODE_NAMES[pickup]}`;
+      this.say('Ines', `Already at ${NODE_NAMES[pickup]}. Bring the sled to me.`, 'good');
+    } else {
+      cat.state = 'enroute';
+      cat.path = [...route.points.slice(1)];
+      cat.pathIndex = 0;
+      cat.remaining = route.length;
+      cat.status = `Rolling to ${NODE_NAMES[pickup]}`;
+      this.say('Ines', `Rolling from ${NODE_NAMES[from]}. ${Math.round(route.length)} m to ${NODE_NAMES[pickup]}.`, 'info');
+    }
+    this.log('evac', `Snowcat called to ${NODE_NAMES[pickup]} from ${NODE_NAMES[from]}.`);
+    this.planTransport();
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // The interact key
+  // -------------------------------------------------------------------------
+
+  private lostNear(): TourGuest | null {
+    const s = this.state;
+    for (const g of this.t.guests) {
+      if (g.status === 'located' && g.incident === 'lost' && dist(s.guests[g.id].pos, s.player.pos) < TOUR.rejoinRange) return g;
+    }
+    return null;
+  }
+
+  override currentInteraction(): Interaction | null {
+    const s = this.state;
+    if (s.phase === 'briefing' || s.phase === 'debrief' || s.phase === 'muster') return null;
+    if (s.phase === 'incident') {
+      const lost = this.lostNear();
+      if (lost) return { id: 'rejoin', label: `Bring ${lost.name} back to the group`, ok: true, reason: '' };
+      const waiting = this.awaiting();
+      const stable = !s.patient || s.patient.stabilized;
+      if (waiting.length > 0 && stable && !s.people.some((p) => p.status !== 'rescued')) {
+        const who = s.patient?.name ?? waiting[0].name;
+        const tm = s.tomas;
+        const label = `Hand ${who} over to Tomas`;
+        if (tm.state !== 'on-scene' || dist(tm.pos, s.player.pos) > TOUR.handoverRange) return { id: 'handover', label, ok: false, reason: tm.state === 'transport' ? 'Tomas is still on his last run' : 'Tomas is still on his way with the sled' };
+        if (s.patient && dist(s.patient.pos, s.player.pos) > TOUR.handoverRange) return { id: 'handover', label, ok: false, reason: `Stay with ${who}` };
+        return { id: 'handover', label, ok: true, reason: '' };
+      }
+    }
+    const base = super.currentInteraction();
+    return base && (base.id === 'mount' || base.id === 'dismount') ? null : base;
+  }
+
+  override interact(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const action = this.currentInteraction();
+    if (action?.ok && action.id === 'rejoin') return this.rejoin();
+    if (action?.ok && action.id === 'handover') return this.handover();
+    return super.interact();
+  }
+
+  private rejoin(): Result {
+    const s = this.state;
+    const g = this.lostNear();
+    if (!g) return no('Nobody here to bring back');
+    const r = this.riders[g.id];
+    g.status = 'with-group';
+    g.line = 'With you, heading back to the group';
+    g.mood = clamp(g.mood - 0.1, 0, 1);
+    r.mode = 'escort';
+    if (r.personId !== null) {
+      const person = s.people[r.personId];
+      person.status = 'rescued';
+      person.excavated = true;
+      this.forgetStrike(r.personId);
+    }
+    const stillOut = s.people.some((p) => p.status === 'unlocated');
+    if (s.moxie.state === 'alert' || (!stillOut && s.moxie.state !== 'recovering')) {
+      s.moxie.state = 'heel';
+      s.moxie.target = null;
+      this.moxieBrain.alertId = null;
+      this.moxieBrain.auto = false;
+    }
+    this.emit({ kind: 'tour', cue: 'rejoined', guestId: g.id });
+    this.log('rescue', `${g.name} found unhurt and brought back to the group.`);
+    this.say('Dispatch', `Copy, ${g.name} is back with you and unhurt.`, 'good');
+    this.moxieResume = stillOut;
+    this.tryClose();
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // HUD queries
+  // -------------------------------------------------------------------------
+
+  override abilities(droneTarget: ZoneId | null = null): AbilityStatus[] {
+    const list = super.abilities(droneTarget);
+    const cannon = list.find((a) => a.id === 'ridge-cannon');
+    if (cannon) {
+      const reason = this.checkCannon('kestrel-chutes');
+      cannon.ok = reason === null && !this.state.paused;
+      cannon.reason = this.state.paused ? 'Paused' : (reason ?? '');
+    }
+    return list;
+  }
+
+  // -------------------------------------------------------------------------
+  // Time
+  // -------------------------------------------------------------------------
+
+  override step(dt: number): void {
+    const s = this.state;
+    if (s.paused || s.phase === 'debrief') return;
+    let remaining = Math.min(dt, 0.5);
+    while (remaining > 1e-6) {
+      const slice = Math.min(remaining, TUNING.maxStep);
+      if (s.phase === 'briefing') this.plan(slice);
+      else this.tick(slice);
+      remaining -= slice;
+      if (this.state.phase === 'debrief') break;
+    }
+  }
+
+  /** The plan: no clock runs, but the cannon crew resets, Tomas travels and rechecks, and a slide runs out. */
+  private plan(dt: number): void {
+    const s = this.state;
+    s.cannonCooldown = Math.max(0, s.cannonCooldown - dt);
+    this.stepTomas(dt);
+    this.stepDrone(dt);
+    this.stepSlides(dt);
+    this.checkAge += dt;
+    if (this.checkAge > 0.4) this.refreshCheck();
+  }
+
+  protected override stepTomas(dt: number): void {
+    const tm = this.state.tomas;
+    if (tm.state === 'transport') return;
+    super.stepTomas(dt);
+    tm.status = tm.status.replace('On the debris, coming to you', 'On foot, coming to you with the sled').replace('With you on the debris', 'With you').replace('Sweeping the debris', 'With you');
+  }
+
+  protected override tick(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    s.clock.shift += dt;
+    s.clock.phaseElapsed += dt;
+    if (s.clock.incidentRunning && s.clock.incident !== null) s.clock.incident += dt;
+    s.cannonCooldown = Math.max(0, s.cannonCooldown - dt);
+    s.search.pingCooldown = Math.max(0, s.search.pingCooldown - dt);
+    s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
+
+    const descending = s.phase === 'tour' || s.phase === 'incident';
+    if (descending) {
+      t.clock += dt;
+      this.moveLead(dt);
+      this.stepChannel(dt);
+      this.stepMarkers();
+      this.stepRiders(dt);
+      this.stepOffLine(dt);
+      this.stepTroubles(dt);
+      this.stepPending(dt);
+      this.stepIncident(dt);
+      this.stepClosed(dt);
+      this.stepFlow(dt);
+    }
+    this.stepTomas(dt);
+    this.stepTransport(dt);
+    this.stepDrone(dt);
+    this.stepSlides(dt);
+    this.stepSweep(dt);
+    this.stepPatient(dt);
+    if (descending) this.stepArrivals();
+    for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
+    this.checkAge += dt;
+    if (this.checkAge > 0.4) this.refreshCheck();
+    this.refreshCounts();
+
+    if (this.wrapTimer >= 0) {
+      this.wrapTimer -= dt;
+      if (this.wrapTimer < 0) this.finishTour();
+    }
+  }
+
+  /** Moxie: behind the last guest when all is well, stopped and watching when someone is in trouble, searching when someone is gone. */
+  private stepSweep(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    const m = s.moxie;
+    let anchor = s.player.pos;
+    let facing = s.player.facing;
+    let cue: string | null = null;
+    if (s.phase !== 'incident') {
+      const line = this.line();
+      const rear = line.length > 0 ? line[line.length - 1] : -1;
+      const watched = t.warnings.length > 0 ? t.guests[t.warnings[0].guestId] : null;
+      if (s.phase === 'muster') {
+        const rows = musterRows(t.guests.length);
+        anchor = sub(s.player.pos, scale(MUSTER_FACING, MUSTER.first + rows * MUSTER.row - 38));
+        facing = MUSTER_FACING;
+        cue = 'Sitting behind the last guest';
+      } else if (watched && m.state === 'heel') {
+        // Hold her where she is, looking at whoever worries her.
+        const look = normalize(sub(s.guests[watched.id].pos, m.pos));
+        const side = { x: -look.y, y: look.x };
+        anchor = sub(add(m.pos, scale(look, 44)), scale(side, 26));
+        facing = look;
+        m.facing = look;
+        cue = `Stopped at the rear, watching ${watched.name.split(' ')[0]}`;
+      } else if (rear >= 0) {
+        anchor = s.guests[rear].pos;
+        facing = s.guests[rear].facing;
+        cue = 'Sweeping behind the last guest';
+      } else {
+        cue = 'With you';
+      }
+    }
+    stepMoxie(
+      m,
+      this.moxieBrain,
+      {
+        playerPos: anchor,
+        playerFacing: facing,
+        playerMode: 'foot',
+        catPos: s.cat.pos,
+        truth: this.moxieTruth(),
+        emit: (e) => this.emit(e),
+        say: (text) => this.say('Moxie', text.replace('Check it with the Echo Probe.', 'Go to her: someone is in there.'), 'dog'),
+        mark: (kind, center, radius, label, personId) => this.addMarker(kind, center, radius, label, undefined, personId),
+        onAlert: (personId) => {
+          this.locate(personId, 'moxie');
+          s.facts.moxieAlertAt ??= s.clock.shift;
+          const g = this.guestOf(personId);
+          this.log('search', `Moxie alerted ${this.clockText(s.clock.incident ?? 0)} after she broke formation${g ? `: ${g.name}` : ''}.`);
+        },
+        onInterest: () => {
+          s.facts.moxieInterests++;
+        },
+      },
+      dt,
+    );
+    if (cue && m.state === 'heel') m.cue = cue;
+  }
+
+  /** What a good run feels like: the group together, in the powder, linking turns. */
+  private stepFlow(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    if (s.phase !== 'tour') return;
+    const line = this.line();
+    let turns = 0;
+    let inPowder = 0;
+    for (const i of line) {
+      const gs = s.guests[i];
+      const r = this.riders[i];
+      const zone = zoneAt(gs.pos);
+      const powder = !!zone && zone.kind === 'managed' && s.zones[zone.id].status === 'open';
+      if (gs.edge !== r.edgeSeen) {
+        if (powder) turns += gs.edge - r.edgeSeen;
+        r.edgeSeen = gs.edge;
+      }
+      if (powder && gs.state === 'skiing') inPowder++;
+    }
+    t.stats.powderTurns += turns;
+    const together = this.tail < TOUR.gap * line.length + 110;
+    if (inPowder > 0 && together && t.order === 'follow' && t.warnings.length === 0) {
+      t.stats.flowSeconds += dt;
+      for (const i of line) t.guests[i].mood = clamp(t.guests[i].mood + 0.02 * dt, 0, 1);
+    }
+    if (t.order === 'hold' && t.hold && dist(s.player.pos, t.hold.pos) > 320 && s.player.moving && s.clock.shift - this.farToastAt > 14) {
+      this.farToastAt = s.clock.shift;
+      this.toast(`The group is waiting ${this.holdWords()}. Call Follow Me when you want them`, 'info');
+    }
+  }
+
+  private stepArrivals(): void {
+    const s = this.state;
+    const t = this.t;
+    const endId = t.route[t.route.length - 1].id;
+    for (const i of this.withGroup()) {
+      const r = this.riders[i];
+      const gs = s.guests[i];
+      if (r.mode !== 'trail' && r.mode !== 'escort') continue;
+      if (s.phase !== 'tour') continue;
+      const d = dist(gs.pos, TOUR_END);
+      const inAtLodge = this.gateId === endId && r.settled && d < TOUR.lodgeRange * 2;
+      if (!inAtLodge && (d > TOUR.lodgeRange || (r.speed > 12 && d > 110))) continue;
+      r.mode = 'lodge';
+      gs.state = 'waiting';
+      gs.lean = 0;
+      gs.carve = 0;
+      t.guests[i].status = 'at-lodge';
+      t.guests[i].line = 'At Base Lodge';
+      this.emit({ kind: 'tour', cue: 'lodge', guestId: i });
+    }
+    const accounted = t.guests.every((g) => g.status === 'at-lodge' || g.status === 'handed-off');
+    if (accounted && this.wrapTimer < 0 && t.stage !== 'complete') {
+      t.stage = 'complete';
+      t.stats.exit = this.passedTower ? 'cache-road' : this.usedHomeward ? 'homeward' : 'other';
+      this.wrapTimer = TOUR.wrapSeconds;
+      this.log('tour', `Headcount complete: ${t.guests.filter((g) => g.status === 'at-lodge').length} at Base Lodge, ${t.guests.filter((g) => g.status === 'handed-off').length} handed off at the Base Aid Station.`);
+      this.say('Dispatch', `Headcount is complete: all ${t.guests.length} accounted for. Good work, Lead.`, 'good');
+      return;
+    }
+    if (!accounted && s.phase === 'tour' && dist(s.player.pos, TOUR_END) < 150 && !s.player.moving && s.clock.shift - this.shortToastAt > 12) {
+      const out = t.guests.filter((g) => g.status !== 'at-lodge' && g.status !== 'handed-off');
+      const coming = out.filter((g) => g.status === 'with-group' && this.riders[g.id].speed > 12);
+      if (coming.length === out.length) return;
+      this.shortToastAt = s.clock.shift;
+      this.toast(`Headcount is short: ${out.length} of ${t.guests.length} not accounted for yet`, 'warn');
+    }
+  }
+
+  private refreshCounts(): void {
+    const t = this.t;
+    const h = t.headcount;
+    h.total = t.guests.length;
+    h.withGroup = t.guests.filter((g) => g.status === 'with-group').length;
+    h.separated = t.guests.filter((g) => g.status === 'separated' || g.status === 'located').length;
+    h.awaitingRescue = t.guests.filter((g) => g.status === 'awaiting-rescue').length;
+    h.atLodge = t.guests.filter((g) => g.status === 'at-lodge').length;
+    h.handedOff = t.guests.filter((g) => g.status === 'handed-off').length;
+  }
+
+  private finishTour(): void {
+    const s = this.state;
+    if (s.phase !== 'tour') {
+      this.wrapTimer = 0.5;
+      return;
+    }
+    this.transition('debrief');
+    s.debrief = buildTourDebrief(s);
+  }
+
+  /** One line on a zone's status for the conditions board. */
+  conditionLine(zoneId: ManagedZoneId): string {
+    const z = this.state.zones[zoneId];
+    const words = z.status === 'open' ? 'Open' : z.status === 'closed' ? 'Closed' : z.status === 'needs-recheck' ? 'Needs recheck' : 'Rechecked, not yet open';
+    return `${ZONES[zoneId].name}: ${words}. Estimate ${bandLabel(z.estimate)}.`;
+  }
+}
+
+/** The scenario a seed asks for. */
+export function isTour(sim: MissionSim): sim is TourSim {
+  return sim instanceof TourSim;
+}

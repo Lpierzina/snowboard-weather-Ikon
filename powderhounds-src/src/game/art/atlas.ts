@@ -449,7 +449,17 @@ const GUESTS: Person[] = [
   { jacket: '#3fae7a', jacketDark: '#2a7a55', pants: '#3a2f4a', helmet: '#e8eef6' },
   { jacket: '#e58fb1', jacketDark: '#b45f82', pants: '#27405c', helmet: '#5b6f96' },
   { jacket: '#e8c547', jacketDark: '#b3922a', pants: '#3b3b46', helmet: '#3f6ea8' },
+  // Tour guests each get an outfit of their own, so a group of ten can be told apart at a glance.
+  { jacket: '#ff9a3c', jacketDark: '#c96a14', pants: '#22324e', helmet: '#22324e' },
+  { jacket: '#7fd4f5', jacketDark: '#4a9fc4', pants: '#4a3a2c', helmet: '#e58fb1' },
+  { jacket: '#f2f4f8', jacketDark: '#b9c4d6', pants: '#8d3b4f', helmet: '#e5484d' },
+  { jacket: '#2f8f8a', jacketDark: '#1c5f5c', pants: '#2b2b38', helmet: '#ff9ec2' },
+  { jacket: '#b6d94c', jacketDark: '#7f9e2a', pants: '#2c3a55', helmet: '#2a3550' },
+  { jacket: '#7a5a3c', jacketDark: '#553c26', pants: '#39506e', helmet: '#49d6c4' },
 ];
+
+/** Jacket colours by outfit, for the roster in the HUD. */
+export const OUTFIT_JACKETS: readonly string[] = GUESTS.map((g) => g.jacket);
 
 for (const [name, who] of [
   ['lead', LEAD],
@@ -570,7 +580,7 @@ function boarderWide(c: Ctx, cx: number, base: number, o: Person): void {
   helmetHead(c, cx, top - 8, o, o.back ? 'back' : 'front');
 }
 
-const DECKS = ['#f2c14e', '#ff7a59', '#49d6c4', '#b08cf0'];
+const DECKS = ['#f2c14e', '#ff7a59', '#49d6c4', '#b08cf0', '#f2f4f8', '#e5484d', '#3fae7a', '#ffb02e', '#6db9ff', '#e58fb1'];
 
 GUESTS.forEach((g, i) => {
   def(`skier-${i}-f`, 48, 64, 0.5, 60 / 64, (c) => skier(c, 24, 60, g));
@@ -587,6 +597,10 @@ GUESTS.forEach((g, i) => {
     rr(c, 36, 3.5, 5, 13, 1.5, INK, 0);
   });
 });
+
+// The Lead on skis, at the front of a guided tour.
+def('skier-lead-f', 48, 64, 0.5, 60 / 64, (c) => skier(c, 24, 60, LEAD));
+def('skier-lead-b', 48, 64, 0.5, 60 / 64, (c) => skier(c, 24, 60, { ...LEAD, back: true }));
 
 // Two narrow skis, tips to the right, a boot's width apart.
 def('skis', 58, 20, 0.5, 0.5, (c) => {
@@ -941,6 +955,57 @@ def('last-known', 44, 44, 0.5, 0.5, (c) => {
   ell(c, 22, 22, 18, 18, 'rgba(246,249,255,0.9)', 3);
   seg(c, [13, 13, 31, 31], '#e5484d', 6);
   seg(c, [31, 13, 13, 31], '#e5484d', 6);
+});
+
+// --- tour markers -----------------------------------------------------------
+// The line is round and teal: a dot for a waypoint, a pennant for a regroup point.
+// Hazards are warning signs in amber and red, and never sit on the line's colours.
+
+def('tour-waypoint', 26, 26, 0.5, 0.5, (c) => {
+  ell(c, 13, 13, 9, 9, '#f6f9ff', 3);
+  ell(c, 13, 13, 4.6, 4.6, PAL.teal, 0);
+});
+def('tour-regroup', 44, 56, 14 / 44, 52 / 56, (c) => {
+  ell(c, 14, 52, 9, 3, 'rgba(46,74,128,0.4)', 0);
+  seg(c, [14, 52, 14, 6], INK, 4.6);
+  seg(c, [14, 52, 14, 6], '#f6f9ff', 2);
+  poly(c, [14, 6, 42, 14, 14, 24], PAL.teal, 2.6);
+  ell(c, 22.5, 14.6, 3.6, 3.6, '#f6f9ff', 1.6);
+});
+function warningSign(c: Ctx, fill: string): void {
+  ell(c, 22, 44, 12, 3.4, 'rgba(46,74,128,0.4)', 0);
+  seg(c, [22, 44, 22, 30], INK, 4.6);
+  poly(c, [22, 3, 41, 35, 3, 35], fill, 3);
+}
+def('tour-cliff', 44, 48, 0.5, 44 / 48, (c) => {
+  warningSign(c, PAL.amber);
+  seg(c, [12, 21, 21, 21, 21, 30, 31, 30], INK, 3);
+  seg(c, [28, 14, 28, 23], INK, 2.4);
+  poly(c, [24.5, 21, 31.5, 21, 28, 26], INK, 0);
+});
+def('tour-rock', 44, 48, 0.5, 44 / 48, (c) => {
+  warningSign(c, PAL.amber);
+  poly(c, [13, 31, 16, 22, 22, 17, 28, 21, 31, 31], '#5b6f96', 2.2);
+  seg(c, [18, 25, 22, 22, 25, 26], '#dfe9f7', 1.6);
+});
+def('tour-no-entry', 44, 48, 0.5, 44 / 48, (c) => {
+  ell(c, 22, 44, 12, 3.4, 'rgba(46,74,128,0.4)', 0);
+  seg(c, [22, 44, 22, 34], INK, 4.6);
+  ell(c, 22, 19, 16, 16, '#e5484d', 3);
+  rr(c, 11, 15.5, 22, 7, 2, '#ffffff', 0);
+});
+
+def('bubble-warn', 44, 50, 0.5, 48 / 50, (c) => bubble(c, PAL.amber, '!', INK));
+def('bubble-grin', 44, 50, 0.5, 48 / 50, (c) => {
+  bubble(c, '#f6f9ff', '', INK);
+  ell(c, 16, 17, 2.2, 2.6, INK, 0);
+  ell(c, 28, 17, 2.2, 2.6, INK, 0);
+  c.beginPath();
+  c.arc(22, 20, 8.5, Math.PI * 0.16, Math.PI * 0.84);
+  c.lineWidth = 2.6;
+  c.lineCap = 'round';
+  c.strokeStyle = INK;
+  c.stroke();
 });
 
 def('clue-glove', 34, 28, 0.5, 0.8, (c) => {

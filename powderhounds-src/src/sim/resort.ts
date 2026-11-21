@@ -349,6 +349,36 @@ export const ROCKS: readonly { id: string; name: string; polygon: readonly Vec[]
   },
 ];
 
+/** Rock ribs between the Kestrel chutes, running down the fall line. Too narrow to block a walker; riders give them room. */
+export const KESTREL_RIBS: readonly (readonly Vec[])[] = [
+  [
+    { x: 2262, y: 700 },
+    { x: 2292, y: 840 },
+    { x: 2312, y: 990 },
+    { x: 2300, y: 1150 },
+  ],
+  [
+    { x: 2405, y: 930 },
+    { x: 2414, y: 1090 },
+    { x: 2398, y: 1235 },
+  ],
+  [
+    { x: 2640, y: 575 },
+    { x: 2662, y: 760 },
+    { x: 2650, y: 930 },
+  ],
+  [
+    { x: 2742, y: 660 },
+    { x: 2764, y: 900 },
+    { x: 2748, y: 1110 },
+  ],
+  [
+    { x: 2852, y: 840 },
+    { x: 2868, y: 1080 },
+    { x: 2846, y: 1255 },
+  ],
+];
+
 export interface Building {
   id: LandmarkId;
   /** Collision footprint, centred on the landmark position. */
@@ -388,7 +418,8 @@ export type NodeId =
   | 'rope-gate'
   | 'hourglass-toe'
   | 'kestrel-exit'
-  | 'glades-exit';
+  | 'glades-exit'
+  | 'cache-turn';
 
 export const NODES: Record<NodeId, Vec> = {
   hut: { x: 985, y: 4418 },
@@ -411,6 +442,7 @@ export const NODES: Record<NodeId, Vec> = {
   'hourglass-toe': LANDMARKS['hourglass-toe'].pos,
   'kestrel-exit': { x: 2560, y: 1545 },
   'glades-exit': { x: 2500, y: 3482 },
+  'cache-turn': { x: 2533, y: 2470 },
 };
 
 /** Human names for route nodes, for radio calls and the debrief. */
@@ -435,6 +467,7 @@ export const NODE_NAMES: Record<NodeId, string> = {
   'hourglass-toe': 'Hourglass Toe',
   'kestrel-exit': 'Kestrel runout',
   'glades-exit': 'Glades runout',
+  'cache-turn': 'Cache Road turn',
 };
 
 /**
@@ -514,6 +547,8 @@ export const EDGES: readonly RouteEdge[] = [
   edge('glades-spur', 'Glades Spur', 'traverse', 'cache', 'glades-gate'),
   edge('kestrel-runout', 'Kestrel Runout', 'traverse', 'kestrel-exit', 'cache', [{ x: 2420, y: 1780 }]),
   edge('glades-runout', 'Glades Runout', 'traverse', 'glades-exit', 'homeward-low', [{ x: 2150, y: 3625 }]),
+  // The way out of the upper glades to the road: leaves the glade lane just below the gate and contours west.
+  edge('cache-cutoff', 'Cache Cutoff', 'traverse', 'cache-turn', 'junction', [{ x: 2300, y: 2490 }], 'spruce-glades'),
 ];
 
 /**

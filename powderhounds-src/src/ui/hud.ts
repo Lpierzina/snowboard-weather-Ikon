@@ -11,11 +11,12 @@ import { PAL } from '../game/art/palette';
 import { droneAirborne } from '../sim/drone';
 import type { LandmarkId, ZoneId } from '../sim/resort';
 import { EDGES, LANDMARKS, MANAGED_ZONE_IDS, WORLD, ZONES } from '../sim/resort';
-import type { AbilityId } from '../sim/types';
+import type { AbilityId, TourMarkerKind } from '../sim/types';
 import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { morph } from './morph';
 import * as panels from './panels';
+import { tourMusterPanel, tourPlanPanel, tourRosterPanel } from './tour-panels';
 
 const MINIMAP = { w: 150, h: 225 };
 /** A finger may slide this far on a button and still press it. */
@@ -39,6 +40,7 @@ const PORTRAITS: Record<string, { sprite: string; focusY: number }> = {
   patient: { sprite: 'guest-1-sit', focusY: 0.1 },
   drone: { sprite: 'drone', focusY: 0.5 },
   people: { sprite: 'sheltered', focusY: 0.5 },
+  group: { sprite: 'skier-4-f', focusY: 0.02 },
 };
 
 export class Hud {
@@ -403,6 +405,36 @@ export class Hud {
       case 'minimap':
         app.setView('ops');
         break;
+      case 'tour-tool':
+        app.tourArm(d.kind as TourMarkerKind);
+        break;
+      case 'tour-tool-done':
+        app.tourArm(null);
+        break;
+      case 'tour-marker':
+        app.tourMarkerAction(d.action ?? '');
+        break;
+      case 'tour-preset':
+        app.tourPreset(d.id ?? '');
+        break;
+      case 'tour-meet':
+        app.meetGroup();
+        break;
+      case 'tour-beacons':
+        app.confirmBeacons();
+        break;
+      case 'tour-lead-out':
+        app.leadOut();
+        break;
+      case 'tour-hold':
+        app.holdGroup();
+        break;
+      case 'tour-follow':
+        app.followMe();
+        break;
+      case 'select-zone':
+        app.selectZone(d.zone as ZoneId);
+        break;
       default:
         break;
     }
@@ -423,7 +455,9 @@ export class Hud {
     const narrow = layout !== 'wide';
     const compactTouch = touch && narrow;
     const ops = app.view === 'ops';
-    const briefing = s.phase === 'briefing';
+    // Planning: the briefing, and on a tour the stop at the summit. Nobody is on the move and the panel carries the steps.
+    const briefing = s.phase === 'briefing' || s.phase === 'muster';
+    const tour = app.tour !== null;
 
     if (app.generation !== this.generation) {
       this.generation = app.generation;
@@ -446,14 +480,27 @@ export class Hud {
     }
     let panel = '';
     let folded = false;
-    if (ops && app.overlay !== 'stormboard' && s.phase !== 'debrief') {
-      if (app.selection.zone) {
+    if (app.overlay !== 'stormboard' && s.phase !== 'debrief') {
+      // While a marker is being placed or moved on a narrow screen the sheet folds itself, so the map can be tapped.
+      const marking = app.tourTool !== null || app.tourMove !== null;
+      const tourFold = narrow && (this.briefingMin || marking);
+      if (ops && app.selection.zone) {
         folded = narrow && this.infoMin;
         panel = panels.zonePanel(app, app.selection.zone, folded);
-      } else if (app.selection.landmark) {
+      } else if (ops && app.selection.landmark) {
         folded = narrow && this.infoMin;
         panel = panels.landmarkPanel(app, app.selection.landmark, folded);
-      } else if (briefing) {
+      } else if (tour && s.phase === 'muster') {
+        // The roster is up in both views: the group is standing right there.
+        folded = tourFold;
+        panel = tourMusterPanel(app, folded);
+      } else if (ops && tour && s.phase === 'briefing') {
+        folded = tourFold;
+        panel = tourPlanPanel(app, folded);
+      } else if (ops && tour) {
+        folded = tourFold;
+        panel = tourRosterPanel(app, folded);
+      } else if (ops && briefing) {
         folded = narrow && this.briefingMin;
         panel = panels.briefingPanel(app, folded);
       }
@@ -462,6 +509,9 @@ export class Hud {
     const hasPanel = panel !== '' && !folded;
     // On a narrow screen the tracker folds back to its one-line objective whenever the phase changes.
     if (s.phase !== this.lastPhase) {
+      // The roster opens for the stop at the summit, and on a narrow screen folds away once the group is moving.
+      if (s.phase === 'muster') this.briefingMin = false;
+      if (s.phase === 'tour' && this.lastPhase === 'muster') this.briefingMin = narrow;
       this.lastPhase = s.phase;
       if (narrow) this.trackerOpen = false;
     }
@@ -884,7 +934,7 @@ export class Hud {
       insets.top = strips + 4 + (briefing ? 0 : 56);
       insets.bottom = height - frame.bottom + 66;
       const under = headline ? headline.bottom + 4 : strips + 4;
-      const floor = ops ? (panel ? panel.top : height - insets.bottom) : Math.min(deck?.top ?? height, stick?.top ?? height);
+      const floor = ops ? (panel ? panel.top : height - insets.bottom) : Math.min(panel?.top ?? height, deck?.top ?? height, stick?.top ?? height);
       app.clear = { l: frame.left, t: under, r: frame.right, b: floor - 4 };
       head(under);
       place(Math.max(under, (fresh?.bottom ?? 0) + 4) + 2, '');
@@ -900,7 +950,7 @@ export class Hud {
     const under = headline ? headline.bottom + 4 : insets.top;
     app.clear = ops
       ? { l: frame.left + 6, t: under, r: panel ? panel.left - 6 : frame.right - 6, b: frame.bottom - 6 }
-      : { l: stick ? stick.right + 4 : frame.left, t: under, r: deck ? deck.left - 4 : frame.right, b: frame.bottom - 6 };
+      : { l: stick ? stick.right + 4 : frame.left, t: under, r: panel ? panel.left - 6 : deck ? deck.left - 4 : frame.right, b: frame.bottom - 6 };
     // The sheet has the right-hand side when it is open, so messages move under the objective on the left.
     if (panel) place(under + 2, 'left');
     else place(Math.max(insets.top, (fresh?.bottom ?? 0) + 4) + 2, 'right');

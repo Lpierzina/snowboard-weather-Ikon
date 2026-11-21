@@ -53,6 +53,8 @@ const ACTION: Record<Interaction['id'], ActionLabel> = {
   'handoff-helicopter': { title: 'Hand Off', note: 'Flight crew' },
   'deliver-snowcat': { title: 'Unload', note: 'Aid Station' },
   'deliver-sled': { title: 'Deliver', note: 'Aid Station' },
+  rejoin: { title: 'Bring Back', note: 'To the group' },
+  handover: { title: 'Hand Over', note: 'To Tomas' },
 };
 
 /** The action button says what it will do. With nothing in reach it says so instead of "Interact". */
@@ -81,6 +83,12 @@ export const TOOL_SHORT: Record<AbilityId, string> = {
  * Everything else stays one tap away in the tools tray.
  */
 export function quickTools(s: MissionState, atControlPoint: boolean): AbilityId[] {
+  if (s.tour) {
+    // A tour keeps the two group commands beside the action button, so only what a rescue needs joins them.
+    if (s.phase !== 'incident') return [];
+    if (!s.patient && s.people.some((p) => p.status !== 'rescued')) return s.search.strike ? ['snowcat'] : ['moxie-search', 'probe'];
+    return s.tour.guests.some((g) => g.status === 'awaiting-rescue') && s.cat.state === 'parked' ? ['snowcat'] : [];
+  }
   if (s.phase === 'incident' && !s.patient) {
     // Searching: direct the dog and the probe. Once the spot is confirmed, the calls that get the patient out.
     return s.search.strike ? ['snowcat', 'helicopter'] : ['moxie-search', 'moxie-recall', 'probe'];

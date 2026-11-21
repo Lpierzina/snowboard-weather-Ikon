@@ -235,7 +235,7 @@ function chooseItinerary(rng: Rng, zones: Record<ZoneId, ZoneState>, liftRunning
 }
 
 /** Swing a heading toward where the rider is actually going, no faster than a body can turn. */
-function turnToward(facing: Vec, wanted: Vec, maxRadians: number): Vec {
+export function turnToward(facing: Vec, wanted: Vec, maxRadians: number): Vec {
   const from = Math.atan2(facing.y, facing.x);
   let delta = Math.atan2(wanted.y, wanted.x) - from;
   while (delta > Math.PI) delta -= Math.PI * 2;

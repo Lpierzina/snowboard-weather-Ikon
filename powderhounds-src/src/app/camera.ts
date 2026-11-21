@@ -100,18 +100,35 @@ function leadLine(s: MissionState): string {
   if (digging(s)) return `Digging: ${Math.round(s.search.digProgress * 100)}%`;
   const charge = recentBlast(s, 'patrol-charge');
   if (charge) return `Patrol Charge used on ${ZONES[charge.zoneId].name}`;
-  if (s.phase === 'briefing') return 'At the Patrol Hut for the briefing';
+  if (s.phase === 'briefing') return s.tour ? 'At the Patrol Hut, planning the tour' : 'At the Patrol Hut for the briefing';
+  if (s.phase === 'muster') return 'At Summit Station, at the front of the group';
+  if (p.mode === 'ski') return 'On skis, leading the group';
   return p.mode === 'foot' ? 'On foot' : p.mode === 'snowmobile' ? 'On the snowmobile' : p.mode === 'towing' ? 'Towing the rescue sled' : 'Driving the snowcat';
+}
+
+/** How long Moxie's alert holds the picture when the group was already stopped, in seconds. */
+const TOUR_ALERT_SECONDS = 7;
+
+/**
+ * On a tour Moxie's alert is the moment she leaves the back of the group. It lasts until the Lead has the
+ * group held, and never less than a few seconds, so it is seen even when the group was already standing still.
+ */
+export function tourAlerting(s: MissionState): boolean {
+  const alert = s.tour?.alert;
+  if (!alert || s.phase !== 'incident') return false;
+  return !alert.held || s.clock.shift - alert.at < TOUR_ALERT_SECONDS;
 }
 
 function moxieLine(s: MissionState): string {
   const m = s.moxie;
+  if (tourAlerting(s) && s.tour?.alert) return s.tour.alert.kind === 'missing' ? 'Alerting: someone is missing from the group' : 'Alerting: the group is not whole';
   if (m.state === 'recovering') return `Recovering: ${Math.ceil(m.recoverIn)} s`;
   if (m.aboard) return 'Riding with the patient';
   return m.cue;
 }
 
 function catLine(s: MissionState): string {
+  if (s.tour) return s.cat.status;
   return s.cat.state === 'enroute' ? `Climbing: ${Math.round(s.cat.remaining)} m to ${LANDMARKS['bowl-bench'].name}` : s.cat.status;
 }
 
@@ -146,6 +163,8 @@ export const CAMERA: Record<CameraSubject, CameraEntry> = {
     state: (s) => {
       const m = s.moxie;
       if (m.aboard) return 'standby';
+      // On a tour her alert is the moment she leaves the back of the group, before she has found anyone.
+      if (tourAlerting(s)) return 'alert';
       return m.state === 'alert' ? 'alert' : m.state === 'ranging' || m.state === 'clue' || m.state === 'interest' ? 'active' : 'standby';
     },
     shots: {
@@ -245,6 +264,9 @@ export function cameraEvents(s: MissionState): CameraEvent[] {
   const ping = recentPing(s);
   if (ping?.band === 'strike') add('strike', 'probe', 85, true);
   if (s.moxie.state === 'alert' && !s.moxie.aboard) add('moxie-alert', 'moxie', 80, true);
+  const tour = s.tour;
+  if (tourAlerting(s)) add('tour-alert', 'moxie', 82, true);
+  if (tour && s.tomas.state === 'transport') add('tomas-sled', 'tomas', 58, true);
   if (!s.moxie.aboard && (s.moxie.state === 'ranging' || s.moxie.state === 'clue' || s.moxie.state === 'interest')) add('moxie-search', 'moxie', 70, true);
   if (s.heli.state === 'inbound' || s.heli.state === 'departing') add('helicopter', 'helicopter', 60, true);
   if (s.cat.state === 'enroute') add('snowcat', 'ines', 55, true);

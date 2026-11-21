@@ -62,7 +62,7 @@ npm run check
 
 ## PowderHounds
 
-A playable ski-patrol game at `/powderhounds/`: one resort, one shift ("First Chair After the Storm"), from the storm briefing to the debrief in about ten minutes. Everything in it is fiction. It is not an avalanche forecasting, rescue, or training tool.
+A playable ski-patrol game at `/powderhounds/`: one resort and three scenarios on it. Two are patrol shifts ("First Chair After the Storm"), from the storm briefing to the debrief in about ten minutes. The third is a guided tour, "Kestrel to the Cache", where the player leads five to ten guests down the same mountain. Everything in it is fiction. It is not an avalanche forecasting, rescue, guiding, or training tool.
 
 ```sh
 python3 -m http.server 8080
@@ -110,14 +110,33 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 
 The controls follow whichever input was used last, so a touchscreen laptop can switch between the two at any time. A phone held upright gets a bottom sheet for the briefing and zone details that folds to one row; on its side the sheet takes the right-hand side. Setting a waypoint on open snow, away from any zone or landmark, is still a right-click or Shift-click.
 
-Two seeds are built in. Add `?seed=` to the URL or pick one on the storm board:
+Three scenarios are built in. Add `?seed=` to the URL or pick one on the storm board:
 
 - `STORMLINE-0412` (default): the weather closes in and the helicopter is grounded. Where the snowcat spent the morning decides the ground evacuation.
 - `CLEARING-0907`: the ceiling holds, so the airlift from Bench Landing Zone is available.
+- `KESTREL-TOUR-0601`: Kestrel to the Cache, the guided tour described below.
 
 Both of those bury one person. Any other seed draws one, two or three (75%, 22%, 3%) from a random stream of its own, so the terrain, weather and landmarks of a shared seed are the same whoever is under the snow. Dispatch says how many are missing and the objective counts them off (`1 of 2 rescued`). Moxie's alert marks a find; the dig and the stabilising are still the patroller's to do, and when someone is still missing she ranges out again on her own. The shift only moves on to the evacuation when everyone is accounted for.
 
 For testing, `?fixture=one`, `?fixture=two` and `?fixture=three` open a seed known to bury that many (`RESCUE-ONE-01`, `RESCUE-TWO-07`, `RESCUE-THREE-31`), and the storm board then offers all three.
+
+### Kestrel to the Cache
+
+An in-bounds guided backcountry tour on the same mountain with the same crew: Summit Station, Kestrel Chutes, Spruce Glades, Cache Road, Base Lodge. The player is the Lead, the guests follow, Moxie sweeps behind the last guest, and Tomas is on call with the sled. Any seed that starts `KESTREL-TOUR-` is a tour; `KESTREL-TOUR-0601` deals seven guests.
+
+**Plan.** The briefing opens the operations map on a tour plan: the in-game conditions for the two sectors on the route (a fictional game model), a starter line, and the guide's notes on three hazards. The line is a row of markers. Pick a marker tool (Waypoint, Regroup, Cliff, Rock, No entry) and click or tap the map to place one; select a marker to move it, switch it between waypoint and regroup point, or remove it. There are three starter lines (Main Chute, West Chute, and the Homeward bypass that skips the chutes). The route check walks the marked line over the same rock, timber, buildings, closures and debris the rest of the game uses, and names the leg and the reason when the line is broken or enters a closed sector. Markers are stored in world coordinates, so they stand in the same places in the field view.
+
+Kestrel Chutes starts the morning closed. The Ridge Cannon tests it, Tomas rechecks it from Kestrel Notch, and only then can it be reopened. A shot never opens a sector by itself, and no result removes a cliff, a rock rib or a tree well. With the sector still closed the Lead can reroute or hold the group at the summit; Lead Out stays locked, with the reason, until the marked line is open.
+
+**Summit.** Meet the Group at Summit puts the Lead, every guest and Moxie at Summit Station: Lead in front, guests behind, Moxie behind the last of them. The roster lists each guest by name, as skier or snowboarder, with a beacon check. A beacon is carried equipment, not a tracking dot: nothing in the game shows where a missing guest is. The descent starts when the player chooses Lead Out.
+
+**Leading.** Guests ride the Lead's own recent track, linking turns either side of it with the same carving the lift riders use, and stop at the next regroup point instead of chasing the Lead into the next sector. Two commands talk to the group, on the keyboard and as thumb buttons: **Hold / Regroup** (`R`) and **Follow Me** (`T`). `G`, or Ride, follows the marked line to the next regroup point; steering takes over at any time. Each guest has an ability, a confidence and a tendency to follow, dealt from the seed. A confident guest drifts toward an unmarked powder pocket, a cautious one stops where the line is unclear or at the rope of a closed sector, and a slower one falls behind if the pace is pushed. Each of those is shown first (a marker over the guest, a line on the HUD, Moxie stopping to watch) and Hold / Regroup calls the guest back. Left alone it can become a lost guest, a fall, a tree-well burial or, on a loaded slope opened without control work, an avalanche. A run on a marked, checked line with the regroup points used has no incident.
+
+**When the group is not whole.** Moxie breaks from the back of the group, goes to work, and says so on the radio and the Patrol Camera. Hold / Regroup gathers the rest of the group at a regroup point they can reach, and they wait there while the Lead goes back. A guest who is only lost is found and walked back. A guest who is hurt, in a tree well or under debris is found with the existing tools (Moxie's alert area, the Echo Probe, the dig, the stabilise steps), handed to Tomas, and taken by sled, or by Ines and the snowcat if called, to the Base Aid Station. An avalanche with more than one guest caught runs the multi-person rescue, with Moxie ranging out again while anyone is missing. Afterwards patrol flags a way out down the west chute that stays off the debris, and the marked line moves onto it, so finishing never needs closed terrain. The roster tracks each guest as with the group, separated, located, awaiting rescue, at the lodge, or handed off at the aid station.
+
+**Headcount.** The glades lane keeps running downhill past the Cache Road turn; a guest who misses it has to be called back or recovered. The tour ends only when every guest is at Base Lodge or handed off at the Base Aid Station. The debrief gives the count, the route and regroup choices, the incidents and a short guest experience summary. The top result is for a clean, well-paced powder run; getting someone back earns credit, and no incident does.
+
+`?fixture=tour-five`, `?fixture=tour-ten` and `?fixture=tour-loaded` open a group of five (`KESTREL-TOUR-FIVE`), a group of ten (`KESTREL-TOUR-TEN`) and a morning when Kestrel Chutes is loaded (`KESTREL-TOUR-LOADED`).
 
 Skiers and snowboarders ride the lift and carve the open runs: skiers on two skis in tighter turns, snowboarders side-on on one board in wider heel-to-toe arcs. They are the same guests the terrain rules count, so they stay on open runs and out of closed zones. The Drone action flies a real sortie from the pad beside the Patrol Hut: it climbs, flies to the zone, sweeps it, and comes back to land. What it sees is filed as the sweep passes over it, and the same flight shows in the field view, on the operations map, on the minimap and in the crew column. It never marks where anyone is buried.
 
@@ -134,14 +153,17 @@ npm run powderhounds:e2e       # plays eight full shifts in Chrome against the b
 npm run powderhounds:map-check # operations map framing, labels, clicks and field alignment, with screenshots
 npm run powderhounds:touch-check # plays both seeds on phone-sized screens with touch events only, with screenshots
 npm run powderhounds:camera-check # the Patrol Camera on both seeds: mouse, keyboard and touch, map and field view, missing photos
-npm run powderhounds:title-check # the opening screen: three links on desktop, upright phone and phone on its side, by tap, mouse and keyboard, with screenshots
+npm run powderhounds:title-check # the opening screen: four links on desktop, upright phone and phone on its side, by tap, mouse and keyboard, with screenshots
+npm run powderhounds:tour-check # plays Kestrel to the Cache nine ways on a desktop and a phone-sized touch screen, with screenshots
 ```
+
+`tour-check` plays whole tours through the page with real mouse, keyboard and touch events: a clean run on each kind of screen, a guest who misses the Cache Road turn (called back in one, lost and found in the other), a tree-well rescue by sled and by snowcat, an avalanche with two guests caught, and groups of five and ten. `--only clean,avalanche` runs some of them, `--speed` sets the simulation speed (3 by default), and `--captures <dir>` copies the named pictures there.
 
 `touch-check` drives Chrome's touch emulation: real touch and pointer events, multi-touch included, but not a phone. It cannot show how the controls feel under a thumb, or what Safari on iOS does with its toolbars and edge swipes.
 
 The poster is `powderhounds-src/art/moxie-leads-through-the-storm.jpg`, kept exactly as supplied (`npm test` checks its hash). The game serves three WebP files derived from it in `powderhounds-src/src/assets/title/`: the whole poster (1024 x 576), the upright-phone crop (568 x 576, from x = 456, right of the lettering) and a 48 x 27 blur used while the poster loads and to extend it on screens of another shape. `npm --prefix powderhounds-src run title-art` writes them again with ffmpeg; the poster itself is never rewritten. The screen's markup is in `powderhounds-src/index.html` and its layout in `src/ui/title.css`, so it paints before the game script has run; `src/ui/title.ts` wires the button.
 
-Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies; `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. The mountain is painted at load by `src/game/art/` from the same world coordinates the rules use (`src/sim/resort.ts`); trails, zone outlines, status chips, markers and names are drawn live on top, so the painting never carries gameplay state. `?speed=` (0.25 to 8) scales the simulation clock for testing.
+Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies (the tour is `tour.ts`, `tour-terrain.ts` and `tour-scoring.ts`, a subclass of the patrol shift that reuses its zones, crew, search and rescue steps); `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. The mountain is painted at load by `src/game/art/` from the same world coordinates the rules use (`src/sim/resort.ts`); trails, zone outlines, status chips, markers and names are drawn live on top, so the painting never carries gameplay state. `?speed=` (0.25 to 8) scales the simulation clock for testing.
 
 ## Static deployment
 
