@@ -45,6 +45,8 @@ export interface ConfirmDialog {
   body: string;
   confirm: string;
   run: () => void;
+  /** What the other button says, when "Cancel" would read as the action itself. */
+  dismiss?: string;
 }
 
 export interface MapHit {
@@ -76,6 +78,7 @@ const TOUR_SOUND: Partial<Record<TourCue, SoundName>> = {
   'lead-out': 'whistle',
   hold: 'whistle',
   follow: 'whistle',
+  slow: 'click',
   gathered: 'good',
   warning: 'whine',
   'called-back': 'click',
@@ -504,7 +507,7 @@ export class App {
     }
     if (this.targeting === 'cannon') {
       if (!hit.zone) {
-        this.deny('Pick one of the preset zones: North Bowl or Kestrel Chutes');
+        this.deny(`Pick ${this.tour ? `the preset zone: ${ZONES[this.tour.tourDef.controlZone].name}` : 'one of the preset zones: North Bowl or Kestrel Chutes'}`);
         return;
       }
       this.targeting = null;
@@ -535,7 +538,7 @@ export class App {
   /** Head for a point. Vehicles follow the route network; on foot it is a straight line unless roads are asked for. */
   travelTo(target: Vec, preferRoads: boolean): boolean {
     const s = this.sim.state;
-    if (s.phase === 'briefing') return this.deny(this.tour ? 'Meet the group at Summit Station first' : 'Finish the briefing to head out');
+    if (s.phase === 'briefing') return this.deny(this.tour ? `Meet the group at ${this.tour.tourDef.startName} first` : 'Finish the briefing to head out');
     if (s.phase === 'muster') return this.deny('Lead out to start the descent');
     if (s.paused) return this.deny('Paused');
     const p = s.player;
@@ -752,13 +755,59 @@ export class App {
   holdGroup(): void {
     const tour = this.tour;
     if (!tour || this.modal) return;
-    this.attempt(tour.hold(), null);
+    // A Lead who calls a halt stops too: the group gathers where the Lead is standing, not where the line would have taken them.
+    if (this.attempt(tour.hold(), null) && this.riding) this.stopTravel();
   }
 
   followMe(): void {
     const tour = this.tour;
     if (!tour || this.modal) return;
     this.attempt(tour.follow(), null);
+  }
+
+  slowPace(): void {
+    const tour = this.tour;
+    if (!tour || !tour.tourDef.pace || this.modal) return;
+    this.attempt(tour.slow(), null);
+  }
+
+  /** Hold at the top: the group stays where it is and the Lead goes back to the map to work the sector the line crosses. */
+  holdAtTop(): void {
+    const tour = this.tour;
+    if (!tour || this.modal || this.sim.state.phase !== 'muster') return;
+    const zone = tour.tourDef.controlZone;
+    this.clearTourTools();
+    this.targeting = null;
+    this.view = 'ops';
+    this.selection = { zone, landmark: null };
+    this.toast(`Holding at ${tour.tourDef.startName}. Work ${ZONES[zone].name} from here, or close this to go back to the group`, 'info');
+  }
+
+  /** Cancel the Traverse. It ends the tour, so it asks first. */
+  cancelTour(): void {
+    const tour = this.tour;
+    if (!tour || this.modal) return;
+    const reason = tour.checkCancel();
+    if (reason) {
+      this.deny(reason);
+      return;
+    }
+    const up = this.sim.state.phase === 'muster';
+    this.dialog = {
+      title: 'Cancel the Traverse',
+      body: up
+        ? `Call the tour off at ${tour.tourDef.startName}? The group goes down by the chair and every guest is accounted for at Base Lodge. If the day does not support the gully, this is the right call and the debrief says so.`
+        : 'Call the tour off before the group goes up? Every guest stays at Base Lodge and is accounted for there. If the day does not support the gully, this is the right call and the debrief says so.',
+      confirm: 'Cancel the Traverse',
+      dismiss: 'Keep the tour',
+      run: () => this.attempt(tour.cancelTour(), null),
+    };
+  }
+
+  alternateExit(): void {
+    const tour = this.tour;
+    if (!tour || this.modal) return;
+    this.attempt(tour.takeAlternate(), null);
   }
 
   /** The marked points still ahead of the Lead, as far as the next place the group gathers. */
@@ -776,7 +825,7 @@ export class App {
 
   private checkRideLine(): string | null {
     const s = this.sim.state;
-    if (s.phase === 'briefing') return 'Meet the group at Summit Station first';
+    if (s.phase === 'briefing') return `Meet the group at ${this.tour?.tourDef.startName ?? 'the top'} first`;
     if (s.phase === 'muster') return 'Lead out to start the descent';
     if (s.phase === 'incident') return 'Someone is missing: the line can wait';
     if (s.paused) return 'Paused';
@@ -1029,7 +1078,7 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
-    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRT]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
+    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRTY]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
     if (MOVE_KEYS[e.code]) {
       e.preventDefault();
       this.keys.add(e.code);
@@ -1079,6 +1128,10 @@ export class App {
     }
     if (e.code === 'KeyT' && this.tour) {
       this.followMe();
+      return;
+    }
+    if (e.code === 'KeyY' && this.tour) {
+      this.slowPace();
       return;
     }
     if (e.code === 'KeyH' || (e.code === 'Slash' && e.shiftKey)) {

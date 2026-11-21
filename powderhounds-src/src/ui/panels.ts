@@ -12,7 +12,7 @@ import { ENCOUNTER_FIXTURES } from '../sim/fixtures';
 import { STABILIZE_STEPS, TUNING, rescueProgress } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { LANDMARKS, MANAGED_ZONE_IDS, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
-import { ALTERNATE_SEED, DEFAULT_SEED, SCENARIOS, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_SEED, TOUR_TEN_SEED } from '../sim/scenario';
+import { ALTERNATE_SEED, DEFAULT_SEED, HOURGLASS_CLOSED_SEED, HOURGLASS_FIVE_SEED, HOURGLASS_LOADED_SEED, HOURGLASS_SEED, HOURGLASS_TEN_SEED, SCENARIOS, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_SEED, TOUR_TEN_SEED } from '../sim/scenario';
 import { clockText } from '../sim/scoring';
 import { MOXIE, bandWords } from '../sim/search';
 import { HAZARD_LABELS, bandLabel, loadLabel, slopeLabel, trendLabel } from '../sim/snowpack';
@@ -44,15 +44,37 @@ const ABILITY_INFO: Record<AbilityId, { name: string; text: string }> = {
   helicopter: { name: 'Helicopter', text: 'Fast evacuation from Bench Landing Zone, when the ceiling and the pad allow.' },
 };
 
-/** The same tools on a guided tour, where a few of them do a different job. */
-const TOUR_ABILITY_TEXT: Partial<Record<AbilityId, string>> = {
-  'moxie-search': 'Moxie sweeps behind the last guest and goes looking on her own when someone is missing. During a search, send her to a point you click. She narrows it to an area, never an exact spot.',
-  'patrol-charge': 'Not carried on a tour. Control work on Kestrel Chutes is the Ridge Cannon, from the plan.',
-  'ridge-cannon': 'Remote control work on Kestrel Chutes while it is closed and empty. The sector needs a recheck from Tomas afterwards, and it does not open itself.',
-  drone: 'A remote look at the selected zone while you plan. It stays on its pad once guests are on the hill.',
-  snowcat: 'Call Ines to the nearest road once someone is found. Tomas sleds the patient to her and she drives them to the Base Aid Station.',
-  helicopter: 'Not used on a tour: Tomas takes patients down by sled.',
-};
+/** The same tools on a guided tour, where a few of them do a different job. The control work is named for the tour's own sector. */
+function tourAbilityText(app: App, id: AbilityId): string | undefined {
+  const def = app.tour?.tourDef;
+  if (!def) return undefined;
+  const zone = ZONES[def.controlZone].name;
+  const beyond = def.backcountry.length > 0 ? ` It does not reach ${def.backcountry.map((z) => ZONES[z].name).join(' or ')}: nothing controls terrain outside the resort.` : '';
+  switch (id) {
+    case 'moxie-search':
+      return 'Moxie sweeps behind the last guest and goes looking on her own when someone is missing. During a search, send her to a point you click. She narrows it to an area, never an exact spot.';
+    case 'patrol-charge':
+      return `Not carried on a tour. Control work on ${zone} is the Ridge Cannon, from the plan.`;
+    case 'ridge-cannon':
+      return `Remote control work on ${zone} while it is closed and empty. The sector needs a recheck from Tomas afterwards, and it does not open itself.${beyond}`;
+    case 'drone':
+      return 'A remote look at the selected zone while you plan. It stays on its pad once guests are on the hill.';
+    case 'snowcat':
+      return def.backcountry.length > 0
+        ? 'Call Ines to the nearest road once someone is found. The cat keeps to the roads: Tomas brings the patient out to her and she drives them to the Base Aid Station.'
+        : 'Call Ines to the nearest road once someone is found. Tomas sleds the patient to her and she drives them to the Base Aid Station.';
+    case 'helicopter':
+      return 'Not used on a tour: Tomas takes patients down by sled.';
+    default:
+      return undefined;
+  }
+}
+
+/** The zones the cannon crew has a preset for today, as the targeting prompt names them. */
+function cannonTargets(app: App): string {
+  const def = app.tour?.tourDef;
+  return def ? ZONES[def.controlZone].name : 'North Bowl or Kestrel Chutes';
+}
 
 const STATUS_LABEL: Record<ZoneStatus, string> = {
   open: 'Open',
@@ -484,7 +506,7 @@ export function toolsTray(app: App, info = false): string {
 /** Targeting on a touchscreen: what the next tap will do, and a button that backs out of it. */
 export function targetBar(app: App): string {
   const moxie = app.targeting === 'moxie';
-  return `<div class="targetbar" role="status">${ICON[moxie ? 'moxie-search' : 'ridge-cannon']}<span><b>${moxie ? 'Moxie: Search' : 'Ridge Cannon'}</b>${moxie ? `Tap the snow within ${MOXIE.maxSendDistance} m of you. She works a pattern around that point` : 'Tap a preset zone on the map: North Bowl or Kestrel Chutes'}</span><button type="button" class="btn btn--cancel" data-act="cancel-target">${ICON.cross}<span class="btn__label">Cancel</span></button></div>`;
+  return `<div class="targetbar" role="status">${ICON[moxie ? 'moxie-search' : 'ridge-cannon']}<span><b>${moxie ? 'Moxie: Search' : 'Ridge Cannon'}</b>${moxie ? `Tap the snow within ${MOXIE.maxSendDistance} m of you. She works a pattern around that point` : `Tap a preset zone on the map: ${cannonTargets(app)}`}</span><button type="button" class="btn btn--cancel" data-act="cancel-target">${ICON.cross}<span class="btn__label">Cancel</span></button></div>`;
 }
 
 // --- ability bar -------------------------------------------------------------
@@ -495,7 +517,7 @@ export function abilityBar(app: App): string {
   const statuses = app.sim.abilities(droneTarget);
   const cell = (id: AbilityId, index: number): string => {
     const a = statuses.find((x) => x.id === id) as AbilityStatus;
-    const info = { name: ABILITY_INFO[id].name, text: (s.tour ? TOUR_ABILITY_TEXT[id] : undefined) ?? ABILITY_INFO[id].text };
+    const info = { name: ABILITY_INFO[id].name, text: tourAbilityText(app, id) ?? ABILITY_INFO[id].text };
     const targeting = (id === 'moxie-search' && app.targeting === 'moxie') || (id === 'ridge-cannon' && app.targeting === 'cannon');
     const cd = a.cooldown > 0 && a.cooldownTotal > 0 ? Math.min(1, a.cooldown / a.cooldownTotal) : 0;
     const state = a.ok ? 'Ready' : a.reason;
@@ -516,7 +538,7 @@ export function prompt(app: App): string {
   // On a touchscreen the target bar and the action button carry these, so the lines here are the readouts alone.
   const touch = app.touch;
   if (app.targeting === 'moxie' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['moxie-search']}Click where Moxie should search, within ${MOXIE.maxSendDistance} m of you. <kbd>Esc</kbd> cancels</div>`);
-  if (app.targeting === 'cannon' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['ridge-cannon']}Pick a preset zone on the map: North Bowl or Kestrel Chutes. <kbd>Esc</kbd> cancels</div>`);
+  if (app.targeting === 'cannon' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['ridge-cannon']}Pick a preset zone on the map: ${cannonTargets(app)}. <kbd>Esc</kbd> cancels</div>`);
   const notices = tourNotices(app);
   if (notices) parts.push(notices);
   if (app.route.length > 0 || (app.tour && app.riding)) parts.push(`<div class="hintline">${ICON.flag}${app.tour ? 'Riding the marked line' : 'Following the route'}. ${touch ? 'The stick takes over' : 'Any move key takes over'}</div>`);
@@ -578,7 +600,11 @@ export function radioFresh(app: App): string {
 
 export function toasts(app: App): string {
   const banner = app.banner && !app.modal ? `<div class="banner">${esc(app.banner.text)}</div>` : '';
-  return `${banner}<div class="toasts" role="status" aria-live="polite">${app.toasts.map((t) => `<div class="toast toast--${t.tone}" data-key="t${t.id}">${t.tone === 'warn' ? ICON.lock : t.tone === 'good' ? ICON.check : ''}${esc(t.text)}</div>`).join('')}</div>`;
+  // A guest in trouble has a line of their own above the controls for as long as it lasts: it is not said twice.
+  const tour = app.sim.state.tour;
+  const said = new Set(tour && (app.sim.state.phase === 'tour' || app.sim.state.phase === 'incident') ? tour.warnings.slice(0, 2).map((w) => w.text) : []);
+  const shown = app.toasts.filter((t) => !said.has(t.text));
+  return `${banner}<div class="toasts" role="status" aria-live="polite">${shown.map((t) => `<div class="toast toast--${t.tone}" data-key="t${t.id}">${t.tone === 'warn' ? ICON.lock : t.tone === 'good' ? ICON.check : ''}${esc(t.text)}</div>`).join('')}</div>`;
 }
 
 // --- selection panels --------------------------------------------------------
@@ -666,7 +692,10 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
     work.push(button('zone', 'Send the drone over the debris', { data: { ...zd, action: 'drone', cam: 'drone' }, icon: 'drone', hint: 'marks surface objects only', reason: sim.checkDrone(id) }));
   }
 
-  const note = boundary
+  const onTour = boundary && !!app.tour?.tourDef.backcountry.includes(id);
+  const note = onTour
+    ? '<p class="panel__note">Outside the resort. Never controlled and never swept, and the Ridge Cannon is not fired out here. The gates are the only ways in, and a gate posted closed stays closed. These readings are what can be seen from the ridge: nothing here says the gully is safe, and whether to go is the Lead\'s call.</p>'
+    : boundary
     ? '<p class="panel__note">Outside the operating area. Permanently closed, never controlled, and nobody is posted here.</p>'
     : s.tour
       ? `<p class="panel__note">${ICON['ridge-cannon']}The Ridge Cannon tests the snow and nothing else. A result does not move a cliff, a rock rib or a tree well, and the zone reads <b>Needs recheck</b> until Tomas has looked at it from <b>${esc(controlPointOf(id as ManagedZoneId).name)}</b>.</p>`
@@ -752,7 +781,14 @@ export function stormBoard(app: App): string {
         ${SCENARIOS.map((x) => seedButton(x.seed, x.label, x.blurb)).join('')}
       </div>
       ${
-        app.qa && tour
+        app.qa && app.tour?.tourDef.id === 'hourglass'
+          ? `<div class="board__seeds board__seeds--qa" role="group" aria-label="Test fixtures">
+        ${seedButton(HOURGLASS_FIVE_SEED, 'Fixture: five guests', 'The smallest group')}
+        ${seedButton(HOURGLASS_TEN_SEED, 'Fixture: ten guests', 'The largest group')}
+        ${seedButton(HOURGLASS_LOADED_SEED, 'Fixture: loaded gully', 'The day does not support it')}
+        ${seedButton(HOURGLASS_CLOSED_SEED, 'Fixture: gates closed', 'Both ways in are roped')}
+      </div>`
+          : app.qa && tour
           ? `<div class="board__seeds board__seeds--qa" role="group" aria-label="Test fixtures">
         ${seedButton(TOUR_FIVE_SEED, 'Fixture: five guests', 'The smallest group')}
         ${seedButton(TOUR_TEN_SEED, 'Fixture: ten guests', 'The largest group')}
@@ -862,14 +898,21 @@ const TOUR_TOUCH: [string, string][] = [
   ['Map: marker tools', 'Tap Waypoint, Regroup, Cliff, Rock or No entry, then tap the map. Tap a marker to move, switch or remove it. Nothing is dragged'],
 ];
 
+/** The third command, on a tour that has one. */
+const PACE_KEY: [string, string] = ['Y', 'Slow the Pace: you ease off, the back of the group closes up, and a rider who has stopped above something steep gets moving again'];
+const PACE_TOUCH: [string, string] = ['Slow', 'Beside Hold and Follow. Eases the pace so the back of the group closes up and a rider who has stopped gets moving again. Follow picks the pace back up'];
+
 export function helpOverlay(app: App): string {
   const table = (rows: [string, string][]): string => `<dl class="keys">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
   const tour = !!app.sim.state.tour;
-  const keys = tour ? [...TOUR_KEYS, ...CONTROLS.filter(([k]) => k !== 'G')] : CONTROLS;
-  const taps = tour ? [...TOUR_TOUCH, ...TOUCH_CONTROLS.filter(([k]) => k !== 'Follow Route')] : TOUCH_CONTROLS;
+  const pace = !!app.tour?.tourDef.pace;
+  const tourKeys = pace ? [...TOUR_KEYS.slice(0, 2), PACE_KEY, ...TOUR_KEYS.slice(2)] : TOUR_KEYS;
+  const tourTaps = pace ? [TOUR_TOUCH[0], PACE_TOUCH, ...TOUR_TOUCH.slice(1)] : TOUR_TOUCH;
+  const keys = tour ? [...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G')] : CONTROLS;
+  const taps = tour ? [...tourTaps, ...TOUCH_CONTROLS.filter(([k]) => k !== 'Follow Route')] : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
   const controls = app.touch ? `${table(taps)}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}` : table(keys);
-  const text = (id: AbilityId): string => (tour ? (TOUR_ABILITY_TEXT[id] ?? ABILITY_INFO[id].text) : ABILITY_INFO[id].text);
+  const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title"><div class="sheet">
     <h2 id="help-title">Controls</h2>
     ${controls}
@@ -910,7 +953,7 @@ export function dialogOverlay(app: App): string {
   if (!d) return '';
   return `<div class="overlay overlay--dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title"><div class="sheet sheet--narrow">
     <h2 id="dialog-title">${esc(d.title)}</h2><p>${esc(d.body)}</p>
-    <div class="sheet__row">${button('dialog-ok', d.confirm, { primary: true })}${button('dialog-cancel', 'Cancel')}</div>
+    <div class="sheet__row">${button('dialog-ok', d.confirm, { primary: true })}${button('dialog-cancel', d.dismiss ?? 'Cancel')}</div>
   </div></div>`;
 }
 
@@ -927,6 +970,7 @@ export function debriefOverlay(app: App): string {
   const tour = app.tour !== null;
   const other = app.seed === DEFAULT_SEED ? ALTERNATE_SEED : DEFAULT_SEED;
   const otherName = other === DEFAULT_SEED ? 'the default shift' : 'the alternate shift';
+  const otherTour = app.tour?.tourDef.id === 'hourglass' ? { seed: TOUR_SEED, title: 'Kestrel to the Cache' } : { seed: HOURGLASS_SEED, title: 'The Hourglass Traverse' };
   const cards = d.scores
     .map(
       (c) => `<section class="score"><header><h3>${esc(c.label)}</h3><b>${Math.round(c.score)}</b></header><span class="bar bar--amber" role="img" aria-label="${esc(c.label)} ${Math.round(c.score)} of 100"><i style="width:${Math.round(c.score)}%"></i></span>
@@ -939,8 +983,9 @@ export function debriefOverlay(app: App): string {
       <div><p class="board__kicker">Debrief · seed <code>${esc(d.seed)}</code></p><h1 id="debrief-title">${esc(d.headline)}</h1></div>
       <div class="debrief__total"><b>${Math.round(d.total)}</b><span>${esc(d.rank)}</span></div>
     </header>
-    <div class="debrief__again${tour ? '' : ' debrief__again--three'}">
+    <div class="debrief__again debrief__again--three">
       ${button('restart', 'Play Again', { primary: true, data: { seed: app.seed }, hint: `same seed: ${app.seed}` })}
+      ${tour ? button('restart', `Try ${otherTour.title}`, { data: { seed: otherTour.seed }, hint: otherTour.seed }) : ''}
       ${button('restart', `Try ${otherName}`, { data: { seed: other }, hint: other })}
       ${tour ? '' : button('restart', 'Try the guided tour', { data: { seed: TOUR_SEED }, hint: TOUR_SEED })}
     </div>

@@ -4163,3 +4163,87 @@ button.member:hover,
   font-size: 12px;
   padding: 5px 9px;
 }
+
+/* The Hourglass Traverse: access gates, the Lead's four calls and the compact roster. */
+.board__seeds:not(.board__seeds--qa) {
+  grid-template-columns: 1fr 1fr;
+}
+.hud--narrow .board__seeds:not(.board__seeds--qa) {
+  grid-template-columns: 1fr;
+}
+.gates {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.gate {
+  display: grid;
+  gap: 2px;
+  padding: 6px 9px;
+  border: 2px dashed var(--line);
+  border-radius: 9px;
+}
+.gate--closed {
+  border-color: var(--red);
+  background: rgba(240, 83, 63, 0.08);
+}
+.gate__name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.gate small {
+  font-size: 11.5px;
+  color: var(--snow-dim);
+  line-height: 1.4;
+}
+.calls {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.rsum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 7px;
+  padding: 0;
+  list-style: none;
+}
+.rsum__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  font: 700 11.5px var(--body);
+  color: var(--snow);
+}
+.rsum__item b {
+  font-size: 13.5px;
+  color: var(--teal);
+}
+.rsum__item--warn,
+.rsum__item--care {
+  border-color: var(--amber);
+}
+.rsum__item--warn b,
+.rsum__item--care b {
+  color: var(--amber);
+}
+.rsum__item--out {
+  border-color: var(--red);
+}
+.rsum__item--out b {
+  color: var(--red);
+}
+.rsum__item--home b {
+  color: var(--blue);
+}
+.hud--narrow .cmd {
+  padding: 5px 10px 5px 7px;
+  font-size: 12.5px;
+}

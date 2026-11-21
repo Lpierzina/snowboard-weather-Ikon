@@ -2,7 +2,7 @@
 // markup every frame and patches it in, and turns clicks into App calls.
 
 import type { App } from '../app/app';
-import type { CameraFrame, CameraPreview, CameraSubject } from '../app/camera';
+import type { CameraFrame, CameraPreview, CameraSubject, PhotoSubject } from '../app/camera';
 import { ABILITY_SUBJECT, CAMERA_TIMING, CameraDirector, SUBJECT_ORDER, shotFor } from '../app/camera';
 import type { Layout } from '../app/touch';
 import { layoutOf, stickVector } from '../app/touch';
@@ -322,7 +322,8 @@ export class Hud {
         if (this.camFrame) this.director.togglePin(this.camFrame.subject, camNow());
         break;
       case 'cam-next': {
-        const at = this.camFrame ? SUBJECT_ORDER.indexOf(this.camFrame.subject) : -1;
+        // The group has no photograph and is not in the set to step through: Next from it starts the set again.
+        const at = this.camFrame ? SUBJECT_ORDER.indexOf(this.camFrame.subject as PhotoSubject) : -1;
         this.director.note(SUBJECT_ORDER[(at + 1) % SUBJECT_ORDER.length], camNow(), null, CAMERA_TIMING.info);
         break;
       }
@@ -431,6 +432,18 @@ export class Hud {
         break;
       case 'tour-follow':
         app.followMe();
+        break;
+      case 'tour-slow':
+        app.slowPace();
+        break;
+      case 'tour-cancel':
+        app.cancelTour();
+        break;
+      case 'tour-alternate':
+        app.alternateExit();
+        break;
+      case 'tour-hold-top':
+        app.holdAtTop();
         break;
       case 'select-zone':
         app.selectZone(d.zone as ZoneId);
