@@ -203,7 +203,7 @@ export function respondToAlert(run: TourRun, options: { hold?: boolean; snowcat?
     if (!pilot.stabilize()) throw new Error(`stabilise never finished: ${sim.currentInteraction()?.id ?? 'nothing in reach'} ${sim.currentInteraction()?.reason ?? ''}`);
   }
 
-  if (t.guests.some((g) => g.status === 'awaiting-rescue')) {
+  if (t.guests.some((g) => g.status === 'awaiting-rescue' && !t.transport?.guestIds.includes(g.id))) {
     if (options.snowcat && sim.checkCallSnowcat() === null) must(sim.callSnowcat(), 'snowcat');
     if (!pilot.runUntil(() => sim.currentInteraction()?.id === 'handover' && !!sim.currentInteraction()?.ok, 400)) {
       throw new Error(`Tomas never arrived for the handover: ${s.tomas.status}`);
@@ -222,4 +222,28 @@ export function rejoinGroup(run: TourRun): void {
     moveUntil(run, t.hold.pos, 60, () => sim.checkFollow() === null, 240);
   }
   if (t.order === 'hold') must(sim.follow(), 'Follow Me');
+}
+
+/**
+ * Ride the whole marked line the way a careful Lead would: Slow the Pace once the group is out of bounds,
+ * a word for anyone who stops above a pitch, and every alert answered before the group moves on.
+ */
+export function guideDown(run: TourRun, plan: TourPlan = {}, options: { slow?: boolean; snowcat?: boolean; onAlert?: () => void } = {}): void {
+  const { sim } = run;
+  const t = tourOf(sim);
+  const slow = options.slow ?? true;
+  for (let n = 0; n < 40; n++) {
+    const word = (): boolean => t.guests.some((g) => g.trouble === 'hesitating') || (slow && t.committed && t.pace === 'normal');
+    if (rideLine(run, plan, word)) return;
+    if (sim.state.phase === 'incident') {
+      options.onAlert?.();
+      respondToAlert(run, { snowcat: options.snowcat });
+      rejoinGroup(run);
+      continue;
+    }
+    if (sim.state.phase !== 'tour') return;
+    if (slow && t.committed && t.pace === 'normal') must(sim.slow(), 'Slow the Pace');
+    else must(sim.follow(), 'Follow Me');
+  }
+  throw new Error('the group never reached the lodge');
 }
