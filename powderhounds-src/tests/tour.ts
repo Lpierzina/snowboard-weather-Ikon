@@ -6,16 +6,20 @@ import { Autopilot } from '../src/sim/autopilot';
 import type { Vec } from '../src/sim/geometry';
 import { dist } from '../src/sim/geometry';
 import { TourSim } from '../src/sim/tour';
-import { TOUR_FEATURES } from '../src/sim/tour-terrain';
 import type { TourHazardKind, TourState } from '../src/sim/types';
 
 export interface TourPlan {
   /** Which starter line to ride. Default: the one the briefing opens with. */
-  preset?: 'main-chute' | 'west-chute' | 'homeward';
-  /** Guide's-notes hazards to mark. Default: all of them. */
-  mark?: ('east-pocket' | 'chute-rib' | 'glade-wells')[];
-  /** Control work on Kestrel Chutes before meeting the group. Default: cannon, recheck, and reopen if it held. */
+  preset?: string;
+  /** Guide's-notes hazards to mark, by id. Default: every note the line has. */
+  mark?: string[];
+  /**
+   * Control work before meeting the group, on the sector the tour does it for: Kestrel Chutes on Kestrel to
+   * the Cache, North Bowl on the Hourglass Traverse. Default: cannon, recheck, and reopen if it held.
+   */
   kestrel?: 'cannon' | 'recheck-only' | 'leave-closed' | 'none';
+  /** Reopen the sector after the recheck even if the cannon released it. The line has to stay off the debris. */
+  reopenAfterRelease?: boolean;
   /** Wait for the whole group at each regroup point. Default true. */
   regroup?: boolean;
   /** Regroup points to ride straight through. */
@@ -36,21 +40,23 @@ const must = (result: { ok: boolean; reason?: string }, what: string): void => {
 /** Lay the plan out on the operations map. */
 export function planTour(run: TourRun, plan: TourPlan = {}): void {
   const { sim, pilot } = run;
+  const def = sim.tourDef;
   if (plan.preset) must(sim.applyPreset(plan.preset), 'preset');
-  for (const id of plan.mark ?? ['east-pocket', 'chute-rib', 'glade-wells']) {
-    const feature = TOUR_FEATURES.find((f) => f.id === id)!;
+  for (const id of plan.mark ?? tourOf(sim).guideNotes.map((n) => n.id)) {
+    const feature = def.features.find((f) => f.id === id)!;
     if (tourOf(sim).guideNotes.find((n) => n.id === id)?.covered) continue;
     must(sim.placeMarker(feature.kind as TourHazardKind, { x: feature.pos.x + 12, y: feature.pos.y - 10 }), `hazard marker ${id}`);
   }
+  const zone = def.controlZone;
   const kestrel = plan.kestrel ?? 'cannon';
   if (kestrel === 'cannon') {
-    must(sim.fireCannon('kestrel-chutes'), 'cannon');
+    must(sim.fireCannon(zone), 'cannon');
     pilot.run(8);
   }
   if (kestrel === 'cannon' || kestrel === 'recheck-only') {
-    must(sim.sendTomas('kestrel-chutes'), 'post Tomas');
-    if (!pilot.runUntil(() => sim.state.zones['kestrel-chutes'].status === 'rechecked', 400)) throw new Error('Tomas never rechecked Kestrel Chutes');
-    if (!sim.state.zones['kestrel-chutes'].released) must(sim.reopenZone('kestrel-chutes'), 'reopen');
+    must(sim.sendTomas(zone), 'post Tomas');
+    if (!pilot.runUntil(() => sim.state.zones[zone].status === 'rechecked', 600)) throw new Error(`Tomas never rechecked ${zone}`);
+    if (!sim.state.zones[zone].released || plan.reopenAfterRelease) must(sim.reopenZone(zone), 'reopen');
     pilot.run(1);
   }
 }

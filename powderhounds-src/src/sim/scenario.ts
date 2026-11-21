@@ -1,6 +1,7 @@
-// Seed to scenario. Three seeds are documented and supported in the menus: two
-// patrol shifts and one guided tour. Any other seed string still produces a
-// complete, deterministic shift, and any seed that starts KESTREL-TOUR a tour.
+// Seed to scenario. Four seeds are documented and supported in the menus: two
+// patrol shifts and two guided tours. Any other seed string still produces a
+// complete, deterministic shift, any seed that starts KESTREL-TOUR the Kestrel
+// tour, and any seed that starts HOURGLASS-TOUR the Hourglass Traverse.
 
 import type { ZoneId } from './resort';
 import { ZONES } from './resort';
@@ -20,12 +21,29 @@ export const TOUR_LOADED_SEED = 'KESTREL-TOUR-LOADED';
 export const TOUR_FIVE_SEED = 'KESTREL-TOUR-FIVE';
 export const TOUR_TEN_SEED = 'KESTREL-TOUR-TEN';
 
+/** The advanced tour: The Hourglass Traverse. Out of bounds through Hourglass Gully, back in through the timber. */
+export const HOURGLASS_SEED = 'HOURGLASS-TOUR-0801';
+/** A morning when the upper gully holds a wind slab and the board says so, for testing the turn-around by hand. */
+export const HOURGLASS_LOADED_SEED = 'HOURGLASS-TOUR-LOADED';
+/** A morning when both ways into the gully are posted closed: the right call is another way down, or none. */
+export const HOURGLASS_CLOSED_SEED = 'HOURGLASS-TOUR-CLOSED';
+export const HOURGLASS_FIVE_SEED = 'HOURGLASS-TOUR-FIVE';
+export const HOURGLASS_TEN_SEED = 'HOURGLASS-TOUR-TEN';
+
 const TOUR_PREFIX = 'KESTREL-TOUR';
+const HOURGLASS_PREFIX = 'HOURGLASS-TOUR';
 
 export type ScenarioKind = 'shift' | 'tour';
+/** Which guided tour a tour seed plays. Both run on the same rules; the definition in sim/tours.ts is what differs. */
+export type TourId = 'kestrel' | 'hourglass';
+
+export function tourIdOf(seed: string): TourId | null {
+  const key = seed.trim().toUpperCase();
+  return key.startsWith(HOURGLASS_PREFIX) ? 'hourglass' : key.startsWith(TOUR_PREFIX) ? 'kestrel' : null;
+}
 
 export function scenarioKind(seed: string): ScenarioKind {
-  return seed.trim().toUpperCase().startsWith(TOUR_PREFIX) ? 'tour' : 'shift';
+  return tourIdOf(seed) ? 'tour' : 'shift';
 }
 
 /** The scenarios the briefing offers, in the order it lists them. */
@@ -33,6 +51,7 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
   { seed: DEFAULT_SEED, kind: 'shift', title: 'Stormline', label: 'Default shift', blurb: 'Storm closing in' },
   { seed: ALTERNATE_SEED, kind: 'shift', title: 'Clearing', label: 'Alternate shift', blurb: 'Storm breaking' },
   { seed: TOUR_SEED, kind: 'tour', title: 'Kestrel to the Cache', label: 'Guided tour', blurb: 'Kestrel to the Cache' },
+  { seed: HOURGLASS_SEED, kind: 'tour', title: 'The Hourglass Traverse', label: 'Advanced tour', blurb: 'The Hourglass Traverse' },
 ];
 
 /** `tour` is the morning after: the storm has gone through and left its snow behind. */
@@ -45,7 +64,37 @@ export function tourGroupSize(seed: string): number {
   if (key === TOUR_FIVE_SEED) return 5;
   if (key === TOUR_TEN_SEED) return 10;
   if (key === TOUR_LOADED_SEED) return 6;
+  if (key === HOURGLASS_SEED) return 8;
+  if (key === HOURGLASS_FIVE_SEED) return 5;
+  if (key === HOURGLASS_TEN_SEED) return 10;
+  if (key === HOURGLASS_LOADED_SEED) return 6;
+  if (key === HOURGLASS_CLOSED_SEED) return 7;
   return stream(key, 'tour-group').int(5, 10);
+}
+
+/**
+ * What the seed decides about the Hourglass Traverse: whether each way into the gully is posted open, and
+ * whether the wind left a slab in the upper gully and in North Bowl. Authored for the named seeds, drawn for
+ * the rest. It is a fictional game condition, not a forecast.
+ */
+export interface HourglassConditions {
+  /** The Rope Gate is posted open. It still needs North Bowl open to reach it. */
+  ropeGate: boolean;
+  /** The upper entry on the ridge is posted open. */
+  upperEntry: boolean;
+  /** A wind slab sits in the upper gully. Nothing out there is ever controlled. */
+  loaded: boolean;
+  /** North Bowl holds a slab the Ridge Cannon will release. */
+  bowlLoaded: boolean;
+}
+
+export function hourglassConditions(seed: string): HourglassConditions {
+  const key = seed.trim().toUpperCase();
+  if (key === HOURGLASS_SEED || key === HOURGLASS_FIVE_SEED || key === HOURGLASS_TEN_SEED) return { ropeGate: true, upperEntry: true, loaded: false, bowlLoaded: false };
+  if (key === HOURGLASS_LOADED_SEED) return { ropeGate: true, upperEntry: true, loaded: true, bowlLoaded: true };
+  if (key === HOURGLASS_CLOSED_SEED) return { ropeGate: false, upperEntry: false, loaded: true, bowlLoaded: true };
+  const rng = stream(key, 'hourglass-conditions');
+  return { ropeGate: rng.chance(0.75), upperEntry: rng.chance(0.7), loaded: rng.chance(0.3), bowlLoaded: rng.chance(0.4) };
 }
 
 /** Whether the overnight wind left a slab in Kestrel Chutes that control work will release. */
@@ -69,6 +118,8 @@ export interface Scenario {
   weatherBuilding: Weather;
   weatherStorm: Weather;
   zones: Record<ZoneId, { truth: SnowpackTruth; readings: PublicReadings; archive: Observation[] }>;
+  /** The Hourglass Traverse only: how the two ways into the gully are posted this morning. */
+  access?: { ropeGate: boolean; upperEntry: boolean };
 }
 
 export function patternForSeed(seed: string): StormPattern {
@@ -88,7 +139,7 @@ const archive = (text: string, ageMinutesAtBriefing: number, stale: boolean): Ob
 
 export function createScenario(seed: string): Scenario {
   const pattern = patternForSeed(seed);
-  if (pattern === 'tour') return createTourScenario(seed);
+  if (pattern === 'tour') return tourIdOf(seed) === 'hourglass' ? createHourglassScenario(seed) : createTourScenario(seed);
   const rng = stream(seed, 'snowpack');
   const jitter = (): number => rng.range(-0.02, 0.02);
   const closing = pattern === 'closing';
@@ -231,5 +282,75 @@ function createTourScenario(seed: string): Scenario {
     weatherBuilding: clear,
     weatherStorm: clear,
     zones,
+  };
+}
+
+/**
+ * The morning of the Hourglass Traverse. Same clear, cold day after the storm. The seed decides how the two
+ * ways into the gully are posted and whether the wind left a slab out there, and the board says what the
+ * boundary patrol saw. Nothing on it says the gully is safe, because nothing out there is controlled.
+ */
+function createHourglassScenario(seed: string): Scenario {
+  const rng = stream(seed, 'snowpack');
+  const jitter = (): number => rng.range(-0.02, 0.02);
+  const c = hourglassConditions(seed);
+  const tempTrend: TempTrend = 'cooling';
+
+  const base: Record<ZoneId, { load: number; weak: number; estimate: number; snow: number }> = {
+    'north-bowl': c.bowlLoaded ? { load: 0.86, weak: 0.8, estimate: 0.75, snow: 44 } : { load: 0.36, weak: 0.3, estimate: 0.55, snow: 38 },
+    'kestrel-chutes': { load: 0.8, weak: 0.75, estimate: 0.8, snow: 40 },
+    'spruce-glades': { load: 0.3, weak: 0.3, estimate: 0.3, snow: 36 },
+    hourglass: c.loaded ? { load: 0.86, weak: 0.8, estimate: 0.8, snow: 46 } : { load: 0.34, weak: 0.3, estimate: 0.5, snow: 39 },
+  };
+
+  const notes: Record<ZoneId, Observation[]> = {
+    'north-bowl': [archive(c.bowlLoaded ? 'Ridge station: south-west gusts loaded the bowl all night.' : 'Ridge station: the bowl sat to windward most of the night. Fresh snow, little drifting.', 150, false)],
+    'kestrel-chutes': [archive("Ridge station: the chutes took the wind all night. Not on today's tour.", 150, false)],
+    'spruce-glades': [archive('Sweep log: soft and sheltered. Deep wells under the big spruce either side of the lane.', 17 * 60, false)],
+    hourglass: [
+      archive(
+        c.loaded
+          ? 'Boundary log, first light: fresh wind slab under the ridge in the upper gully, shooting cracks at the rope. Not controlled.'
+          : 'Boundary log, first light: new snow settled in the gully, little drifting, no cracking seen from the rope. One look. Not controlled.',
+        60,
+        false,
+      ),
+    ],
+  };
+
+  const zones = {} as Scenario['zones'];
+  for (const id of Object.keys(ZONES) as ZoneId[]) {
+    const b = base[id];
+    zones[id] = {
+      truth: { load: b.load + jitter(), weakLayer: b.weak + jitter() },
+      readings: { snowfallCm: b.snow + rng.int(-1, 1), loadEstimate: b.estimate, slope: ZONES[id].slope, tempTrend },
+      archive: notes[id],
+    };
+  }
+
+  const clear: Weather = { label: 'Clear and cold', windKmh: 16, ceiling: 'flyable', snowRate: 0.05, visibility: 1 };
+
+  return {
+    seed,
+    kind: 'tour',
+    pattern: 'tour',
+    name: 'The Hourglass Traverse',
+    stormBoard: [
+      `${base.hourglass.snow} cm of new snow up high and the wind has dropped. Clear and cold.`,
+      'North Bowl is closed until control work says otherwise. Spruce Glades is open. Kestrel Chutes stays closed today.',
+      'Hourglass Gully is outside the resort boundary: no control work and no patrol sweep. Nothing on this board says it is safe. Going in is your call, and so is turning the group round.',
+      `${c.ropeGate ? 'Rope Gate: posted open, once North Bowl is open to reach it.' : 'Rope Gate: posted CLOSED today. A closed gate stays closed.'} ${c.upperEntry ? 'Upper entry on the ridge: posted open.' : 'Upper entry on the ridge: posted CLOSED today.'}`,
+      c.loaded
+        ? 'Boundary patrol, first light: fresh wind slab under the ridge in the upper gully, with shooting cracks at the rope.'
+        : 'Boundary patrol, first light: new snow in the upper gully, little drifting, no cracking seen. That is one look from the rope.',
+      'Tomas is at Bowl Bench with the sled: he can ride to the Rope Gate and to Hourglass Toe, and no further. Ines and the snowcat keep to the cat tracks.',
+    ],
+    windFrom: 'South-west',
+    tempTrend,
+    weatherOpening: clear,
+    weatherBuilding: clear,
+    weatherStorm: clear,
+    zones,
+    access: { ropeGate: c.ropeGate, upperEntry: c.upperEntry },
   };
 }

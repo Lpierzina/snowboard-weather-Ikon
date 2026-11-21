@@ -25,8 +25,8 @@ function playClean(seed: string, plan: TourPlan = {}): TourRun {
 const statuses = (run: TourRun): TourGuestStatus[] => tourOf(run.sim).guests.map((g) => g.status);
 
 describe('scenario registry', () => {
-  test('the tour sits beside the two shifts, which are untouched', () => {
-    expect(SCENARIOS.map((s) => s.seed)).toEqual([DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED]);
+  test('the tour sits beside the two shifts, which are untouched, and ahead of the advanced tour', () => {
+    expect(SCENARIOS.map((s) => s.seed).slice(0, 3)).toEqual([DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED]);
     expect(DEFAULT_SEED).toBe('STORMLINE-0412');
     expect(ALTERNATE_SEED).toBe('CLEARING-0907');
     expect(TOUR_SEED).toBe('KESTREL-TOUR-0601');
