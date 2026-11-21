@@ -24,25 +24,26 @@ import { basename, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const repoRoot = resolve(here, '..', '..');
-const outDir = resolve(here, '..', 'e2e-output');
+export const repoRoot = resolve(here, '..', '..');
+export const outDir = resolve(here, '..', 'e2e-output');
 
 const args = process.argv.slice(2);
-const arg = (name, fallback) => {
+export const arg = (name, fallback) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : fallback;
 };
-const SPEED = Number(arg('speed', '3'));
+export const SPEED = Number(arg('speed', '3'));
 const ONLY = arg('only', null);
 const CAPTURES = arg('captures', null);
-const CHROME = process.env.CHROME ?? '/usr/local/bin/google-chrome';
+export const CHROME = process.env.CHROME ?? '/usr/local/bin/google-chrome';
 
 const TOUR_SEED = 'KESTREL-TOUR-0601';
+const HOURGLASS_SEED = 'HOURGLASS-TOUR-0801';
 const FIVE_SEED = 'KESTREL-TOUR-FIVE';
 const TEN_SEED = 'KESTREL-TOUR-TEN';
 const LOADED_SEED = 'KESTREL-TOUR-LOADED';
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
-const DISCLAIMER = /PowderHounds is a game\..*invented for play\..*not avalanche forecasting, training or safety guidance/;
+export const DISCLAIMER = /PowderHounds is a game\..*invented for play\..*not avalanche forecasting, training or safety guidance/;
 
 // Where the guide's notes say the hazards are. A marker within reach of one tells the group about it.
 const HAZARDS = {
@@ -54,8 +55,8 @@ const SUMMIT_STATION = { x: 1790, y: 800 };
 const BASE_LODGE = { x: 1450, y: 4500 };
 const AID = { x: 1880, y: 4392 };
 
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const inside = (q, polygon) => {
+export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+export const inside = (q, polygon) => {
   let hit = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const a = polygon[i];
@@ -64,10 +65,10 @@ const inside = (q, polygon) => {
   }
   return hit;
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.map': 'application/json' };
 
-async function serveRepo() {
+export async function serveRepo() {
   const server = createServer(async (req, res) => {
     try {
       const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -86,7 +87,7 @@ async function serveRepo() {
   return { server, origin: `http://127.0.0.1:${server.address().port}` };
 }
 
-class Check {
+export class Check {
   constructor(name) {
     this.name = name;
     this.results = [];
@@ -151,8 +152,9 @@ class Fingers {
 }
 
 /** One player: a mouse and a keyboard, or fingers. Everything it does goes through what is on screen. */
-class Player {
-  constructor(page, cdp, check, tag, touch) {
+export class Player {
+  constructor(page, cdp, check, tag, touch, prefix = 'tour') {
+    this.prefix = prefix;
     this.page = page;
     this.fingers = new Fingers(cdp);
     this.check = check;
@@ -177,7 +179,7 @@ class Player {
   }
   async shot(name, capture = null) {
     this.shots++;
-    const file = join(outDir, `tour-${this.tag}-${String(this.shots).padStart(2, '0')}-${name}.png`);
+    const file = join(outDir, `${this.prefix}-${this.tag}-${String(this.shots).padStart(2, '0')}-${name}.png`);
     await this.page.screenshot({ path: file });
     if (capture) this.captures.push({ file, as: capture });
     return file;
@@ -227,7 +229,15 @@ class Player {
       el?.scrollIntoView({ block: 'nearest' });
     }, selector);
     await sleep(60);
-    const b = await this.box(selector);
+    let b = await this.box(selector);
+    // A panel that scrolls smoothly is still moving: wait for the control to come to rest.
+    for (let i = 0; i < 12 && b; i++) {
+      await sleep(40);
+      const next = await this.box(selector);
+      const still = !!next && Math.abs(next.y - b.y) < 0.5 && Math.abs(next.x - b.x) < 0.5;
+      b = next;
+      if (still) break;
+    }
     if (!b) throw new Error(`Nothing to press: ${selector}`);
     const point = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     const hit = await this.page.evaluate(({ x, y, sel }) => !!document.elementFromPoint(x, y)?.closest(sel), { ...point, sel: selector });
@@ -513,7 +523,7 @@ class Player {
   }
 }
 
-async function open(browser, origin, { seed, fixture = null, width, height, tag, check, touch }) {
+export async function open(browser, origin, { seed, fixture = null, width, height, tag, check, touch, prefix = 'tour' }) {
   const context = await browser.newContext(touch ? { viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, userAgent: PHONE_UA } : { viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const errors = [];
@@ -545,7 +555,7 @@ async function open(browser, origin, { seed, fixture = null, width, height, tag,
   await page.goto(url);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   const cdp = await context.newCDPSession(page);
-  const player = new Player(page, cdp, check, tag, touch);
+  const player = new Player(page, cdp, check, tag, touch, prefix);
   // The opening screen is the same one every scenario starts from.
   const title = await page.evaluate(() => ({ up: window.__powderhounds.title, heading: document.querySelector('.title__tag')?.textContent ?? '' }));
   check.ok(title.up && /Follow Her Lead/i.test(title.heading.replace(/\s+/g, ' ')) && (await player.visible('#start-patrol')), 'The tour link opens on the Follow Her Lead screen, with Start Patrol');
@@ -570,7 +580,7 @@ async function board(p, check, plan) {
   check.ok(info.seed === plan.seed && s.tour && s.phase === 'briefing', `The link starts the guided tour on seed ${plan.seed}`, info.seed);
   check.ok(/Kestrel to the Cache/.test(b.title), 'The briefing is headed Kestrel to the Cache', b.title);
   const codes = b.seeds.map((x) => x.code);
-  check.ok(codes.includes('STORMLINE-0412') && codes.includes('CLEARING-0907') && codes.includes(TOUR_SEED) && b.seeds.length === 3, 'The scenario picker offers Stormline, Clearing and the tour, side by side', codes.join(', '));
+  check.ok(codes.includes('STORMLINE-0412') && codes.includes('CLEARING-0907') && codes.includes(TOUR_SEED) && codes.includes(HOURGLASS_SEED) && b.seeds.length === 4, 'The scenario picker offers Stormline, Clearing and both tours, side by side', codes.join(', '));
   const pressed = b.seeds.filter((x) => x.pressed);
   if (plan.seed === TOUR_SEED) check.ok(pressed.length === 1 && pressed[0].code === TOUR_SEED, 'The tour seed link preselects the tour in the briefing', pressed.map((x) => x.text).join(' | '));
   check.ok(s.tour.guests.length === plan.guests && new RegExp(`${plan.guests} guests`).test(b.text), `The briefing says how many guests are booked: ${plan.guests}`, `${s.tour.guests.length} in the group`);
@@ -585,12 +595,12 @@ async function board(p, check, plan) {
 }
 
 /** Arm a marker tool and place one marker with a click or a tap on the map. */
-async function place(p, tool, pos) {
+export async function place(p, tool, pos) {
   if ((await p.info()).tools.tool !== tool) await p.press(`.mtool--${tool}`);
   await p.pressMap(pos);
 }
 
-async function selectMarker(p, name) {
+export async function selectMarker(p, name) {
   const marker = (await p.markers()).find((m) => m.name === name);
   if (!marker) throw new Error(`No marker called ${name}`);
   await p.pressMap(marker.world);
@@ -843,7 +853,7 @@ async function muster(p, check, plan) {
  * Ride the marked line, waiting for the group at each regroup point. Stops early when an incident starts,
  * or when `until` says so. Returns what happened on the way.
  */
-async function ride(p, check, plan, { until = null, watch = null } = {}) {
+export async function ride(p, check, plan, { until = null, watch = null } = {}) {
   const seen = { regroups: [], carving: 0, turns: new Map(), minGap: Infinity, capture: false, early: null };
   const deadline = Date.now() + (900 * 1000) / Math.min(SPEED, 1);
   let riding = false;
@@ -906,7 +916,7 @@ async function ride(p, check, plan, { until = null, watch = null } = {}) {
  * Press a group command read off the screen a moment ago. If Moxie alerted in between, the command is no
  * longer offered: that is the game moving on, not a failure, and the ride loop sees the incident next time round.
  */
-async function stillLeading(p, press) {
+export async function stillLeading(p, press) {
   try {
     await press();
     return true;
@@ -960,7 +970,7 @@ async function finish(p, check, plan, expect, ridden) {
   return s;
 }
 
-async function closing(session, check, plan) {
+export async function closing(session, check, plan) {
   const { page, player: p, errors, failedRequests } = session;
   const inputs = await page.evaluate(() => window.__inputs);
   if (plan.touch) check.ok(inputs.keys === 0 && inputs.mouse === 0 && inputs.touch > 0, 'The whole tour was played by touch: no key and no mouse reached the page', `${inputs.touch} touches`);
@@ -1034,7 +1044,7 @@ async function untilAlert(p, check, plan) {
   return { result, warned };
 }
 
-async function alertChecks(p, check, s, kind, holdNow = false) {
+export async function alertChecks(p, check, s, kind, holdNow = false) {
   const page = p.page;
   const t = s.tour;
   const names = t.alert.guestIds.map((id) => t.guests[id].name);
@@ -1068,7 +1078,7 @@ async function holdGroup(p, check) {
   return s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
 }
 
-async function groupStayed(p, check, held) {
+export async function groupStayed(p, check, held) {
   const s = await p.state();
   const moved = held.map((h) => dist(s.guests[h.id].pos, h.pos));
   check.ok(moved.every((d) => d < 120), 'The guests waiting did not carry on downhill while the Lead was away', `most anyone moved: ${Math.round(Math.max(0, ...moved))} m`);
@@ -1135,7 +1145,7 @@ async function missedTurn(browser, origin, plan, check) {
 }
 
 /** Stabilise whoever is on the snow in front of the Lead: three presses, as on a patrol shift. */
-async function stabilise(p, s) {
+export async function stabilise(p, s) {
   const id = s.patient.personId;
   await p.moveTo(s.patient.pos, 26, 60, async () => /stabil/i.test((await p.action())?.label ?? ''));
   return p.until(
@@ -1149,7 +1159,7 @@ async function stabilise(p, s) {
 }
 
 /** Ines and the snowcat, called from the same tool as on a patrol shift. */
-async function callCat(p, check) {
+export async function callCat(p, check) {
   await p.tool('snowcat');
   const s = await p.until((x) => x.cat.state !== 'parked', { timeout: 10, label: 'snowcat called' });
   check.ok(/Ines|Rolling|Waiting|Driving/i.test(s.cat.status), 'Ines and the snowcat are on call for the transport, as on patrol', s.cat.status);
@@ -1422,7 +1432,10 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+// The harness above is shared with hourglass-check.mjs. The Kestrel scenarios only run when this file is the one started.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
