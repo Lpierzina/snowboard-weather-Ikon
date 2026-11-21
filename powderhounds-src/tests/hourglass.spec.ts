@@ -24,6 +24,9 @@ import {
   tourGroupSize,
   tourIdOf,
 } from '../src/sim/scenario';
+import { GROUP_CAMERA, cameraEvents, shotFor } from '../src/app/camera';
+import { COMPACT_WORDS, compactWord, rosterSummary, rosterTone, rosterWord } from '../src/app/roster';
+import { TOUR_FIXTURES, fixtureSeed } from '../src/sim/fixtures';
 import { TourSim, isTour } from '../src/sim/tour';
 import { HOURGLASS_TOUR } from '../src/sim/tour-hourglass';
 import { KESTREL_TOUR, rideableSpot } from '../src/sim/tour-terrain';
@@ -596,6 +599,147 @@ describe('Follow Me, Hold / Regroup and Slow the Pace', () => {
   });
 });
 
+describe('the roster, the narrow places and the camera', () => {
+  test('six words cover every state a guest can be in, and the summary leaves out the empty ones', () => {
+    const at = (status: string, trouble: string | null = null) => ({ status, trouble }) as Parameters<typeof compactWord>[0];
+    expect(compactWord(at('with-group'))).toBe('With group');
+    expect(compactWord(at('with-group', 'lagging'))).toBe('Falling behind');
+    expect(compactWord(at('with-group', 'hesitating'))).toBe('Falling behind');
+    expect(compactWord(at('separated'))).toBe('Separated');
+    expect(compactWord(at('located'))).toBe('Needs assistance');
+    expect(compactWord(at('awaiting-rescue'))).toBe('Needs assistance');
+    expect(compactWord(at('at-lodge'))).toBe('At lodge');
+    expect(compactWord(at('handed-off'))).toBe('At aid station');
+    expect(COMPACT_WORDS.length).toBe(6);
+    // Kestrel keeps the words it had.
+    expect(rosterWord(at('handed-off'), 'full')).toBe('Handed off · Aid Station');
+    expect(rosterWord(at('handed-off'), 'compact')).toBe('At aid station');
+    expect(rosterTone(at('separated'))).toBe('out');
+    expect(rosterTone(at('with-group', 'lagging'))).toBe('warn');
+    const summary = rosterSummary([at('with-group'), at('with-group'), at('with-group', 'tempted'), at('handed-off')]);
+    expect(summary.map((x) => `${x.count} ${x.word}`)).toEqual(['2 With group', '1 Falling behind', '1 At aid station']);
+  });
+
+  test('the fixtures open the mornings they name', () => {
+    expect(fixtureSeed('hourglass-five')).toBe(HOURGLASS_FIVE_SEED);
+    expect(fixtureSeed(' Hourglass-Ten ')).toBe(HOURGLASS_TEN_SEED);
+    expect(fixtureSeed('hourglass-loaded')).toBe(HOURGLASS_LOADED_SEED);
+    expect(fixtureSeed('hourglass-closed')).toBe(HOURGLASS_CLOSED_SEED);
+    expect(tourOf(new TourSim(TOUR_FIXTURES['hourglass-five'])).guests.length).toBe(5);
+    expect(tourOf(new TourSim(TOUR_FIXTURES['hourglass-ten'])).guests.length).toBe(10);
+    for (const seed of Object.values(TOUR_FIXTURES)) expect(isTour(new TourSim(seed))).toBe(true);
+    expect(tourFor(TOUR_FIXTURES['tour-ten']).id).toBe('kestrel');
+  });
+
+  test('Slow the Pace belongs to the Hourglass: Kestrel to the Cache is ridden as it always was', { timeout: 30000 }, () => {
+    expect(HOURGLASS_TOUR.pace).toBe(true);
+    expect(KESTREL_TOUR.pace).toBe(false);
+    const run = startTour(TOUR_SEED);
+    const t = tourOf(run.sim);
+    moveUntil(run, t.route[1].pos, 30, () => false);
+    expect(run.sim.checkSlow()).toMatch(/one pace/);
+    expect(run.sim.slow().ok).toBe(false);
+    expect(t.pace).toBe('normal');
+    expect(t.stats.slows).toBe(0);
+  });
+
+  test('careful riders who stop above the same pitch queue behind the first, and only the first is announced', { timeout: 60000 }, () => {
+    const plan: TourPlan = { preset: 'upper-entry', skip: ['Upper Hourglass entry'] };
+    const run = startTour(HOURGLASS_SEED, plan);
+    const { sim, pilot } = run;
+    const t = tourOf(sim);
+    sim.drainEvents();
+    rideLine(run, plan, () => t.guests.filter((g) => g.trouble === 'hesitating').length >= 2);
+    pilot.run(4);
+    const stopped = t.guests.filter((g) => g.trouble === 'hesitating');
+    expect(stopped.length).toBeGreaterThanOrEqual(2);
+    const said = sim.drainEvents().filter((e) => e.kind === 'toast' && /stopped above|will not ride|wants a word/i.test(e.text));
+    expect(said.length).toBeLessThan(stopped.length);
+    expect(said.length).toBeGreaterThan(0);
+    // One behind another on the snow, not shoulder to shoulder on a pitch a ski length wide.
+    const spots = stopped.map((g) => sim.state.guests[g.id].pos);
+    for (let i = 0; i < spots.length; i++) {
+      expect(rideableSpot(spots[i])).toBe(true);
+      for (let j = i + 1; j < spots.length; j++) expect(dist(spots[i], spots[j])).toBeGreaterThan(6);
+    }
+    // Every one of them still has a line on the Lead's list.
+    for (const g of stopped) expect(t.warnings.some((w) => w.guestId === g.id && w.kind === 'hesitating')).toBe(true);
+  });
+
+  test('a hold at the pinch stands the group in single file on the floor; where there is room they stand two abreast', { timeout: 60000 }, () => {
+    const standing = (run: TourRun): { along: number; across: number; closest: number } => {
+      const pts = run.sim.state.guests.map((g) => g.pos);
+      let closest = Infinity;
+      for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, dist(pts[i], pts[j]));
+      const xs = pts.map((p) => p.x);
+      const ys = pts.map((p) => p.y);
+      return { along: Math.max(...ys) - Math.min(...ys), across: Math.max(...xs) - Math.min(...xs), closest };
+    };
+    const holdAt = (y: number): TourRun => {
+      const plan: TourPlan = { preset: 'upper-entry' };
+      const run = startTour(HOURGLASS_SEED, plan);
+      const t = tourOf(run.sim);
+      rideLine(run, plan, () => t.committed);
+      expect(run.sim.slow().ok).toBe(true);
+      rideLine(run, plan, () => run.sim.state.player.pos.y > y);
+      expect(run.sim.hold().ok).toBe(true);
+      expect(run.pilot.runUntil(() => !!t.hold && t.hold.gathered === t.hold.of, 240)).toBe(true);
+      run.pilot.run(3);
+      for (const g of run.sim.state.guests) {
+        expect(inGully(g.pos)).toBe(true);
+        expect(rideableSpot(g.pos)).toBe(true);
+      }
+      return run;
+    };
+    // The floor at the pinch is the narrowest on the line: the gully runs straight down the hill here.
+    expect(gullyFloor(1300).half).toBeLessThan(gullyFloor(1000).half * 0.5);
+    const file = standing(holdAt(1345));
+    expect(file.across).toBeLessThan(14);
+    expect(file.closest).toBeGreaterThan(10);
+    expect(file.along).toBeGreaterThan(95);
+
+    const rows = standing(holdAt(1000));
+    expect(rows.across).toBeGreaterThan(22);
+    expect(rows.closest).toBeGreaterThan(4);
+    expect(rows.along).toBeLessThan(file.along * 0.75);
+  });
+
+  test('the group has its own camera, with no photograph claimed, at the moments the state says happened', { timeout: 60000 }, () => {
+    const plan: TourPlan = { preset: 'rope-gate' };
+    const run = startTour(HOURGLASS_SEED, plan);
+    const { sim, pilot } = run;
+    const t = tourOf(sim);
+    expect(GROUP_CAMERA.shots.active.file).toBe('');
+    expect(GROUP_CAMERA.shots.active.alt).toMatch(/no photograph/);
+    expect(cameraEvents(sim.state).some((e) => e.subject === 'group')).toBe(false);
+
+    const gate = t.route.find((p) => p.name === 'Rope Gate' && p.regroup)!;
+    rideLine(run, plan, () => gate.reached);
+    expect(pilot.runUntil(() => !!t.hold && t.hold.gathered === t.hold.of, 240)).toBe(true);
+    expect(t.moment).toMatchObject({ kind: 'regroup' });
+    const gathered = cameraEvents(sim.state).find((e) => e.subject === 'group')!;
+    expect(gathered.key).toBe('group-regroup');
+    expect(gathered.rescue).toBe(false);
+    expect(shotFor(sim.state, 'group').shot.caption(sim.state)).toBe(`Regrouped at Rope Gate: ${t.guests.length} of ${t.guests.length} in`);
+    // It is a moment, not a state: it passes.
+    pilot.run(9);
+    expect(cameraEvents(sim.state).some((e) => e.subject === 'group')).toBe(false);
+
+    expect(sim.follow().ok).toBe(true);
+    rideLine(run, plan, () => t.committed);
+    expect(t.moment).toMatchObject({ kind: 'drop-in' });
+    expect(cameraEvents(sim.state).find((e) => e.subject === 'group')!.key).toBe('group-drop-in');
+    expect(shotFor(sim.state, 'group').shot.caption(sim.state)).toMatch(/^Dropping into Hourglass Gully by the Rope Gate$/);
+
+    // Kestrel to the Cache gathers too, and the camera stays where it always was.
+    const kestrel = startTour(TOUR_SEED);
+    const k = tourOf(kestrel.sim);
+    rideLine(kestrel, {}, () => !!k.hold && k.hold.gathered === k.hold.of);
+    kestrel.pilot.runUntil(() => !!k.hold && k.hold.gathered === k.hold.of, 240);
+    expect(cameraEvents(kestrel.sim.state).some((e) => e.subject === 'group')).toBe(false);
+  });
+});
+
 describe('hazards the plan leaves unmarked', () => {
   test('a powder hound is tempted off the line toward untracked snow, and one call brings them back', { timeout: 60000 }, () => {
     const plan: TourPlan = { preset: 'upper-entry', mark: [] };
@@ -915,6 +1059,48 @@ describe('turning round is a result', () => {
     const inside = startTour(HOURGLASS_SEED, plan);
     rideLine(inside, plan, () => tourOf(inside.sim).committed);
     expect(inside.sim.checkAlternate()).toMatch(/been through the gate/);
+  });
+
+  test('rerouting at Bowl Shoulder turns the waiting group to face the new line, so nobody rides back through it', () => {
+    const run = fresh(HOURGLASS_CLOSED_SEED);
+    const { sim } = run;
+    const s = sim.state;
+    expect(sim.applyPreset('upper-entry').ok).toBe(true);
+    musterTour(run);
+    const start = HOURGLASS_TOUR.start;
+    const behind = (leg: Vec): number[] => [...s.guests.map((g) => g.pos), s.moxie.pos].map((p) => (p.x - start.x) * leg.x + (p.y - start.y) * leg.y);
+    // Lined up for the gully: the group stands east of the Lead, who faces west.
+    expect(s.player.facing.x).toBeLessThan(0);
+    expect(Math.max(...behind({ x: -1, y: 0 }))).toBeLessThan(-20);
+    expect(sim.applyPreset('ridge-homeward').ok).toBe(true);
+    // Homeward leaves to the east: now the Lead faces east and everyone, Moxie last, is to the west.
+    const leg = { x: s.tour!.route[1].pos.x - start.x, y: s.tour!.route[1].pos.y - start.y };
+    const n = Math.hypot(leg.x, leg.y);
+    const along = behind({ x: leg.x / n, y: leg.y / n });
+    expect(s.player.facing.x).toBeGreaterThan(0);
+    expect(Math.max(...along)).toBeLessThan(-20);
+    expect(along[along.length - 1]).toBeLessThan(Math.min(...along.slice(0, -1)));
+    for (const g of s.guests) expect(rideableSpot(g.pos)).toBe(true);
+    expect(sim.confirmBeacons().ok || s.tour!.beaconsChecked).toBe(true);
+    expect(sim.leadOut().ok).toBe(true);
+    // And they follow from there: the first stretch of track runs back through where they are standing.
+    run.pilot.run(1);
+    expect(s.phase).toBe('tour');
+    // Back to a line that leaves west, the group turns again.
+    const again = fresh(HOURGLASS_SEED);
+    expect(again.sim.applyPreset('ridge-homeward').ok).toBe(true);
+    musterTour(again);
+    expect(again.sim.state.player.facing.x).toBeGreaterThan(0);
+    expect(again.sim.applyPreset('upper-entry').ok).toBe(true);
+    expect(again.sim.state.player.facing.x).toBeLessThan(0);
+  });
+
+  test('Kestrel to the Cache is unchanged: its Homeward bypass sets off across the slope and the group stays where it stood', () => {
+    const run = fresh(TOUR_SEED);
+    musterTour(run);
+    const before = run.sim.state.guests.map((g) => ({ ...g.pos }));
+    expect(run.sim.applyPreset('homeward').ok).toBe(true);
+    run.sim.state.guests.forEach((g, i) => expect(dist(g.pos, before[i])).toBe(0));
   });
 
   test('control work done with the group standing at the top is recorded as a hold', () => {
