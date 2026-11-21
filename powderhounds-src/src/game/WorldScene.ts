@@ -11,7 +11,7 @@ import { clamp, dist, pointAlong, pointInPolygon, polygonBounds, polylineLength 
 import { tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
 import { TUNING } from '../sim/mission';
-import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
+import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, NODES, ROCKS, WORLD, ZONES, zoneAt } from '../sim/resort';
 import { stream } from '../sim/rng';
 import { GUEST_COUNT } from '../sim/guests';
@@ -217,7 +217,7 @@ export class WorldScene extends Phaser.Scene {
   /** Sprites that only matter up close: trees, rope posts, signs, chairs. They fade out toward the overview. */
   private fine: Img[] = [];
   private standouts: Standout[] = [];
-  private trailLines: { kind: 'groomed' | 'cat-track' | 'traverse'; pts: Vec[] }[] = [];
+  private trailLines: { kind: EdgeKind; pts: Vec[] }[] = [];
 
   private labels: Label[] = [];
   private zoneLabels = new Map<ZoneId, Label>();
@@ -1830,7 +1830,7 @@ export class WorldScene extends Phaser.Scene {
 
   /**
    * The trail network and the lift, drawn live from the route data under every sprite.
-   * Three line styles: a solid white run, an amber dashed cat track, a dotted patrol traverse.
+   * Four line styles: a solid white run, an amber dashed cat track, a dotted patrol traverse, a green dashed ski trail.
    */
   private drawTrails(s: MissionState): void {
     const g = this.trails;
@@ -1841,7 +1841,7 @@ export class WorldScene extends Phaser.Scene {
     g.setAlpha(e);
 
     for (const t of this.trailLines) {
-      if (t.kind === 'traverse') g.lineStyle(4 * px, 0xf4f8ff, 0.62);
+      if (t.kind === 'traverse' || t.kind === 'trail') g.lineStyle(4 * px, 0xf4f8ff, 0.62);
       else g.lineStyle(5.2 * px, 0x1c3560, 0.85);
       g.strokePoints(t.pts, false);
     }
@@ -1852,6 +1852,10 @@ export class WorldScene extends Phaser.Scene {
       } else if (t.kind === 'cat-track') {
         g.lineStyle(2.8 * px, hex(PAL.amber), 1);
         this.dashedLine(g, t.pts, 8 * px, 4.5 * px);
+      } else if (t.kind === 'trail') {
+        // A ski line through the trees: long green dashes, so it is never taken for a road a vehicle can use.
+        g.lineStyle(2.4 * px, 0x1f7a4d, 1);
+        this.dashedLine(g, t.pts, 6 * px, 3 * px);
       } else {
         g.lineStyle(2.2 * px, 0x21488a, 1);
         this.dashedLine(g, t.pts, 2 * px, 3.6 * px);

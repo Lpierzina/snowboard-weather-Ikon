@@ -1509,6 +1509,9 @@ button:focus-visible {
   background: repeating-linear-gradient(90deg, #21488a 0 3px, #f4f8ff 3px 6px);
   box-shadow: 0 0 0 1px #f4f8ff;
 }
+.lg--trail {
+  border-top: 4px dashed #2fa36b;
+}
 .lg--lift {
   position: relative;
   border-top: 3px solid #0f1a2c;

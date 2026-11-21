@@ -722,7 +722,7 @@ export function mapTools(app: App): string {
     <button type="button" class="tbtn tbtn--wide tbtn--fit" data-act="fit" aria-label="Fit Resort: show the whole mountain${touch ? '' : ' (F)'}"${touch ? '' : ' title="Fit Resort (F)"'}>${ICON.fit}<span>Fit<b> Resort</b></span></button>
   </div>
   <div class="legend" aria-label="Map legend">
-    <span><i class="lg lg--groomed"></i>Groomed run</span><span><i class="lg lg--cat"></i>Cat track</span><span><i class="lg lg--traverse"></i>Patrol traverse</span><span><i class="lg lg--lift"></i>Chairlift</span>
+    <span><i class="lg lg--groomed"></i>Groomed run</span><span><i class="lg lg--cat"></i>Cat track</span><span><i class="lg lg--traverse"></i>Patrol traverse</span><span><i class="lg lg--trail"></i>Ski trail</span><span><i class="lg lg--lift"></i>Chairlift</span>
     <span><i class="lg lg--open"></i>Open to guests</span><span><i class="lg lg--closed"></i>Closed</span><span><i class="lg lg--recheck"></i>Needs recheck</span><span><i class="lg lg--oob"></i>Out of bounds</span>
     <span class="legend__tip">Open is access, not a snowpack verdict. ${touch ? 'Tap a zone or landmark, then Set Waypoint · drag to move · pinch to zoom' : 'Click a zone or landmark · right-click sets a waypoint · drag and scroll to move'}</span>
   </div>`;
