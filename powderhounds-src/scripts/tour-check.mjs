@@ -892,16 +892,27 @@ async function ride(p, check, plan, { until = null, watch = null } = {}) {
           await sleep(200);
           continue;
         }
-        await p.follow();
+        await stillLeading(p, () => p.follow());
       }
     } else if (!info.controls.riding && !riding) {
       const box = p.touch ? await p.box('[data-act="ride"]') : { disabled: false };
-      if (box && !box.disabled) {
-        await p.go();
-        riding = true;
-      }
+      if (box && !box.disabled) riding = await stillLeading(p, () => p.go());
     } else riding = info.controls.riding;
     await sleep(110);
+  }
+}
+
+/**
+ * Press a group command read off the screen a moment ago. If Moxie alerted in between, the command is no
+ * longer offered: that is the game moving on, not a failure, and the ride loop sees the incident next time round.
+ */
+async function stillLeading(p, press) {
+  try {
+    await press();
+    return true;
+  } catch (error) {
+    if ((await p.state()).phase === 'tour') throw error;
+    return false;
   }
 }
 
@@ -1041,7 +1052,7 @@ async function alertChecks(p, check, s, kind, holdNow = false) {
   check.ok(missing.every((g, i) => g.state === 'away' && lastSeen[i] && dist(g.pos, lastSeen[i]) < 1), 'Nothing shows where the missing guest is: the game gives a last-seen place and no more');
   check.ok(t.alert.guestIds.every((id) => t.guests[id].status === 'separated') && t.headcount.separated === names.length, 'The roster marks them Separated', (await p.text('#tour-count')) ?? '');
   // Let the Patrol Camera finish its cut to Moxie before the picture is taken.
-  await sleep(700);
+  await sleep(350);
   await p.shot('moxie-alert', 'moxie-alert');
   return names;
 }

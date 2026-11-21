@@ -927,7 +927,8 @@ export class WorldScene extends Phaser.Scene {
       const narrow = cam.width < 720;
       const over = { top: (narrow ? 190 : 90) / fz, bottom: (narrow ? 210 : 150) / fz };
       // On a tour the camera leans back toward the group, so the people following are in the picture with the Lead.
-      const lean = s.tour && s.phase !== 'incident' ? this.groupLook(dt, s, { x: Math.max(0, halfW - app.insets.left / fz - 80), y: Math.max(0, halfH - over.top - 60) }) : (this.look = { x: 0, y: 0 });
+      const room = { x: Math.max(0, halfW - app.insets.left / fz - 80), y: Math.max(0, halfH - over.top - 60) };
+      const lean = !s.tour ? (this.look = { x: 0, y: 0 }) : s.phase !== 'incident' ? this.groupLook(dt, s, room) : this.alertLook(dt, s, room);
       fx = WORLD.width > halfW * 2 ? clamp(p.x + lean.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
       fy = WORLD.height > halfH * 2 ? clamp(p.y + lean.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
     }
@@ -957,6 +958,22 @@ export class WorldScene extends Phaser.Scene {
       want = { x: clamp((to.x - s.player.pos.x) / 2, -reach.x, reach.x), y: clamp((to.y - s.player.pos.y) / 2, -reach.y, reach.y) };
     }
     const k = 1 - Math.exp(-dt * 3.2);
+    this.look = { x: this.look.x + (want.x - this.look.x) * k, y: this.look.y + (want.y - this.look.y) * k };
+    return this.look;
+  }
+
+  /**
+   * While Moxie is alerting that the group is not whole, the camera leans toward her so the Lead sees her break
+   * from the back of the group. Then it settles back on the Lead, who has a search to run.
+   */
+  private alertLook(dt: number, s: MissionState, half: Vec): Vec {
+    const m = s.moxie;
+    let want = { x: 0, y: 0 };
+    if (tourAlerting(s) && !m.aboard) {
+      const reach = { x: half.x * 0.7, y: half.y * 0.7 };
+      want = { x: clamp((m.pos.x - s.player.pos.x) / 2, -reach.x, reach.x), y: clamp((m.pos.y - s.player.pos.y) / 2, -reach.y, reach.y) };
+    }
+    const k = this.app.settings.reducedMotion ? 1 : 1 - Math.exp(-dt * 2.4);
     this.look = { x: this.look.x + (want.x - this.look.x) * k, y: this.look.y + (want.y - this.look.y) * k };
     return this.look;
   }
