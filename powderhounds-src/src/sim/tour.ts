@@ -109,11 +109,17 @@ export const TOUR = {
   handoverRange: 130,
   /** Tomas with a loaded sled. */
   sledSpeed: 76,
+  /** Tomas pulling the rescue sled by hand over ground the snowmobile cannot ride. */
+  haulSpeed: 44,
+  /** Further than this from where the snowmobile stopped, Tomas is on foot. */
+  parkedReach: 150,
   /** Ines driving up on a clear morning. */
   catSpeed: 60,
   /** How far off the marked line the Lead can ride before a cautious guest stops. */
   corridor: 150,
   wrapSeconds: 2.5,
+  /** Riders on the move keep at least this much room between them. */
+  elbowRoom: 9,
   /** Slow the Pace: the Lead rides at this share of full speed. */
   slowPace: 0.68,
   /** A guide's note belongs to the line when the line passes this close to what it describes. */
@@ -265,7 +271,10 @@ export class TourSim extends MissionSim {
   private balked = new Set<string>();
   private gateSaid = new Set<string>();
   private gatheredAt: Vec | null = null;
+  /** What had been done to the control sector when the Lead reached the group. */
+  private musterWork: { work: number; status: ZoneStatus } | null = null;
   private everEntered = false;
+  private tracked = new Set<string>();
   private debrisToast = false;
   private exitFlagged = false;
   private exitSaid = false;
@@ -304,6 +313,7 @@ export class TourSim extends MissionSim {
       order: 'hold',
       pace: 'normal',
       committed: false,
+      parkedSled: null,
       hold: null,
       clock: 0,
       warnings: [],
@@ -678,6 +688,7 @@ export class TourSim extends MissionSim {
     const over = this.controlOver();
     if (over) return over;
     if (ZONES[zoneId].kind === 'managed' && this.def.offTour.includes(zoneId as ManagedZoneId)) return `${ZONES[zoneId].name} is not on today's tour`;
+    if (ZONES[zoneId].kind === 'boundary' && this.def.backcountry.includes(zoneId)) return `${ZONES[zoneId].name} is outside the resort: the cannon is not fired out there, and nothing else controls it`;
     return super.checkCannon(zoneId);
   }
 
@@ -749,6 +760,8 @@ export class TourSim extends MissionSim {
     this.log('tour', `Planned line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${Math.round(t.check.length)} m, ${t.route.filter((p) => p.regroup && !p.fixed).length} regroup points, ${t.hazards.length} hazard marker${t.hazards.length === 1 ? '' : 's'}.`);
     this.transition('muster');
     t.stage = 'muster';
+    const control = s.zones[this.def.controlZone];
+    this.musterWork = { work: control.mitigations.length + s.facts.rechecks.filter((r) => r.zoneId === this.def.controlZone).length, status: control.status };
 
     const def = this.def;
     const facing = normalize(def.musterFacing);
@@ -856,6 +869,7 @@ export class TourSim extends MissionSim {
       control: cannon ? (cannon.released ? 'cannon-release' : 'cannon-no-result') : s.facts.rechecks.some((r) => r.zoneId === def.controlZone) ? 'recheck' : 'none',
     };
     if (def.canCancel) {
+      this.noteHold();
       const out = t.check.backcountry.map((id) => ZONES[id].name);
       this.decide('proceed', out.length > 0 ? `Proceeded: led the group out on ${t.stats.preset}, into ${out.join(' and ')} by the ${t.check.entries.join(' and ')}.` : `Proceeded on ${t.stats.preset}, a line that stays inside the resort.`);
     }
@@ -880,6 +894,16 @@ export class TourSim extends MissionSim {
     this.log('tour', `Led out from ${def.startName} with ${t.guests.length} guests. Moxie sweeping.`);
     this.say('Dispatch', 'Copy, tour is leading out. Moxie has the back of the group.', 'info');
     return OK;
+  }
+
+  /** Control work done with the group standing at the top is a decision to hold, and goes on the record as one. */
+  private noteHold(): void {
+    const def = this.def;
+    const control = this.state.zones[def.controlZone];
+    if (this.musterWork === null || this.t.stats.decisions.some((d) => d.kind === 'hold')) return;
+    const work = control.mitigations.length + this.state.facts.rechecks.filter((r) => r.zoneId === def.controlZone).length;
+    if (work === this.musterWork.work && control.status === this.musterWork.status) return;
+    this.decide('hold', `Held the group at ${def.startName} for control work on ${ZONES[def.controlZone].name}. It is now ${STATUS_WORDS[control.status]}.`);
   }
 
   // -------------------------------------------------------------------------
@@ -988,7 +1012,7 @@ export class TourSim extends MissionSim {
     if (ids.length === 0) return 'Nobody left on the line to call';
     if (t.order === 'follow' && t.pace === 'normal' && !this.calling()) return 'The group is already following you';
     // Calling them from the debris would bring them down across it.
-    if (this.slideDone && t.order === 'hold' && !this.offDebris(s.player.pos)) return `Not from the debris: go back up to the group${t.hold ? ` ${this.holdWords()}` : ''} first`;
+    if (this.slideDone && t.order === 'hold' && !this.offDebris(s.player.pos) && !(t.hold && dist(s.player.pos, t.hold.pos) < TOUR.rejoinRange)) return `Not from the debris: go back up to the group${t.hold ? ` ${this.holdWords()}` : ''} first`;
     let nearest = Infinity;
     for (const i of ids) nearest = Math.min(nearest, dist(s.guests[i].pos, s.player.pos));
     if (nearest > TOUR.earshot) return `Too far: the group cannot hear you (${Math.round(nearest)} m)`;
@@ -1372,6 +1396,8 @@ export class TourSim extends MissionSim {
     const lead = this.leadArc;
     const holding = t.order === 'hold';
     let gathered = 0;
+    // Where the riders in front have got to this step: nobody rides through somebody else.
+    const taken: Vec[] = [];
 
     line.forEach((i, k) => {
       const r = this.riders[i];
@@ -1420,8 +1446,23 @@ export class TourSim extends MissionSim {
       };
       if (!fair(wanted)) wanted = fair(wanted * 0.4) ? wanted * 0.4 : 0;
       r.lateral += clamp(wanted - r.lateral, -70 * dt, 70 * dt);
+      // Coming across to a new line takes a moment: where the Lead's track bends past timber or rock, stay on the snow meanwhile.
+      if (!fair(r.lateral)) r.lateral = fair(r.lateral * 0.5) ? r.lateral * 0.5 : 0;
       const before = gs.pos;
       gs.pos = add(at.point, scale(across, r.lateral));
+      // Where the track doubles back or the group bunches coming in, give the rider in front room: move across, not through.
+      if (r.speed > 6) {
+        for (const other of taken) {
+          const gap = dist(gs.pos, other);
+          if (gap >= TOUR.elbowRoom) continue;
+          const side = (gs.pos.x - other.x) * across.x + (gs.pos.y - other.y) * across.y >= 0 ? 1 : -1;
+          const moved = r.lateral + side * (TOUR.elbowRoom - gap);
+          if (!fair(moved)) continue;
+          r.lateral = moved;
+          gs.pos = add(at.point, scale(across, r.lateral));
+        }
+      }
+      taken.push(gs.pos);
       const delta = sub(gs.pos, before);
       if (length(delta) > 0.02) gs.facing = turnToward(gs.facing, delta, CARVE.turnRate * dt);
       else if (r.speed < 2 && dist(s.player.pos, gs.pos) > 20) gs.facing = turnToward(gs.facing, sub(s.player.pos, gs.pos), 2 * dt);
@@ -1603,7 +1644,7 @@ export class TourSim extends MissionSim {
 
     // A confident guest and an untracked pocket.
     for (const f of this.def.features) {
-      if (!f.lure || featureCovered(f, t.hazards)) continue;
+      if (!f.lure || featureCovered(f, t.hazards) || this.tracked.has(f.id)) continue;
       const pick = line.filter((i) => !this.riders[i].drifted && t.guests[i].confidence > 0.6 && t.guests[i].follow < 0.5 && t.guests[i].trouble === null).sort((a, b) => t.guests[b].confidence - t.guests[b].follow - (t.guests[a].confidence - t.guests[a].follow))[0];
       if (pick === undefined) continue;
       const gs = s.guests[pick];
@@ -1618,6 +1659,7 @@ export class TourSim extends MissionSim {
       r.pathSpeed = TOUR.driftSpeed;
       r.pathEnd = 'cliff';
       r.lure = f;
+      if (this.def.oneTrackPerLure) this.tracked.add(f.id);
       r.rejoinArc = r.arc;
       this.headings.set(g.id, normalize(sub(f.pos, f.lure)));
       this.warn(g, 'drifting', `${g.name} is drifting off the line toward untracked snow`);
@@ -1837,13 +1879,18 @@ export class TourSim extends MissionSim {
     s.zones[id].observations.unshift({ source: 'result', text: 'Released under the group.', takenAt: s.clock.shift, stale: false });
 
     const caught = inside.sort((a, b) => Math.abs(s.guests[a].pos.x - flowLineX(id, s.guests[a].pos.y)) - Math.abs(s.guests[b].pos.x - flowLineX(id, s.guests[b].pos.y))).slice(0, slab.maxCaught);
-    const spots = slab.burials;
+    const free = [...slab.burials];
+    const rest = (i: number): Vec => {
+      let k = slab.carriedDown ? free.findIndex((spot) => spot.y > s.guests[i].pos.y + 40) : 0;
+      if (k < 0) k = free.length - 1;
+      return free.splice(k, 1)[0] ?? slab.burials[slab.burials.length - 1];
+    };
     const cause = wasOpen ? slab.causeOpen : slab.causeClosed;
     this.log('release', `${name} released with the group on it. ${caught.length} guest${caught.length === 1 ? '' : 's'} caught.`);
-    const found: Pending[] = caught.map((i, k) => ({
+    const found: Pending[] = caught.map((i) => ({
       guestId: i,
       kind: 'avalanche' as const,
-      at: add(spots[k], { x: this.tourRng.range(-8, 8), y: this.tourRng.range(-6, 6) }),
+      at: add(rest(i), { x: this.tourRng.range(-8, 8), y: this.tourRng.range(-6, 6) }),
       lastSeen: { ...s.guests[i].pos },
       heading: { x: 0, y: 1 },
       timer: 0,
@@ -1899,14 +1946,14 @@ export class TourSim extends MissionSim {
     const stand = { id: this.markerId++, pos: stop, regroup: true, name: '', fixed: false, reached: true };
     const make = (seed: RouteSeed): TourState['route'][number] => ({ id: this.markerId++, pos: { ...seed.pos }, regroup: !!seed.regroup, name: seed.name ?? '', fixed: false, reached: false });
     const zones = { ...s.zones, [zone.id]: { status: 'closed' as const } };
-    const settled: DebrisField[] = [{ zoneId: zone.id, kind: 'natural', polygon: debris, coverage: 1 }];
+    const settled: DebrisField[] = [...s.debris.filter((d) => d.zoneId !== zone.id), { zoneId: zone.id, kind: 'natural', polygon: debris, coverage: 1 }];
     const sound = (route: TourState['route']): boolean =>
       checkRoute({ points: route, zones, debris: settled, exitZones: slab.exitZones, start: this.def.start, end: this.def.end, backcountry: this.def.backcountry, gates: this.gateStates() }).issues.every((issue) => issue.leg < head + 1);
 
     // First choice is the line as marked, if it already stays off the debris. Then the shortest piece of the exit that does.
     const options: TourState['route'][] = [[...t.route.slice(0, head + 1), stand, ...t.route.slice(head + 1)]];
     for (const rejoin of below === null ? [low] : [low, out]) {
-      for (let k = slab.exit.length - 1; k >= 0; k--) {
+      for (let k = Math.min(slab.exitFrom, slab.exit.length - 1); k >= 0; k--) {
         const exit = slab.exit.slice(k).filter((seed) => dist(seed.pos, t.route[rejoin].pos) > 40);
         options.push([...t.route.slice(0, head + 1), stand, ...exit.map(make), ...t.route.slice(rejoin)]);
       }
@@ -2263,6 +2310,18 @@ export class TourSim extends MissionSim {
       return;
     }
     if (tm.state === 'responding' || tm.state === 'on-scene') return;
+    const parked = this.t.parkedSled;
+    if (parked && dist(tm.pos, parked.pos) > TOUR.parkedReach) {
+      // Already off the snowmobile and out on the hill: he walks.
+      s.facts.tomasFrom = placeName(tm.pos);
+      tm.path = [];
+      tm.state = 'on-scene';
+      tm.zoneId = null;
+      tm.status = 'On foot, coming to you';
+      this.say('Tomas', `On foot from ${placeName(tm.pos)}, coming to you. The snowmobile is still at ${parked.name}.`, 'info');
+      return;
+    }
+    this.t.parkedSled = null;
     const from = nearestNode(tm.pos, 'snowmobile');
     const ride = this.sledRoute(from, to);
     s.facts.tomasFrom = NODE_NAMES[from];
@@ -2320,6 +2379,7 @@ export class TourSim extends MissionSim {
       facing: { x: 0, y: 1 },
       condition: this.carried.condition,
       outfit: lead?.outfit ?? 0,
+      hauling: false,
       startedAt: s.clock.shift,
       deliveredAt: null,
     };
@@ -2330,7 +2390,8 @@ export class TourSim extends MissionSim {
     this.emit({ kind: 'tour', cue: 'handover' });
     const rest = names.length > 1 ? ` The follow-up team brings ${names.slice(1).join(' and ')} behind him.` : '';
     this.log('evac', `${names[0]} handed over to Tomas for the Base Aid Station.${rest}`);
-    this.say('Tomas', `I have ${names[0].split(' ')[0]}. Taking the sled to the Base Aid Station. Go and look after your group.`, 'good');
+    const way = t.transport.hauling && t.parkedSled ? `The snowmobile cannot get in here: I pull the sled out by hand to ${t.parkedSled.name}, then ride down to the Base Aid Station.` : 'Taking the sled to the Base Aid Station.';
+    this.say('Tomas', `I have ${names[0].split(' ')[0]}. ${way} Go and look after your group.`, 'good');
     this.tryClose();
     return OK;
   }
@@ -2341,6 +2402,18 @@ export class TourSim extends MissionSim {
     const t = this.t;
     const tm = s.tomas;
     if (!t.transport || t.transport.carrier !== 'sled') return;
+    const parked = t.parkedSled;
+    if (parked && dist(tm.pos, parked.pos) > TOUR.parkedReach) {
+      t.transport.hauling = true;
+      tm.path = [{ ...parked.pos }];
+      tm.pathIndex = 0;
+      tm.state = 'transport';
+      tm.zoneId = null;
+      tm.status = `Pulling the sled out by hand to the snowmobile at ${parked.name}`;
+      return;
+    }
+    t.transport.hauling = false;
+    t.parkedSled = null;
     const cat = s.cat;
     const toCat = (cat.state === 'enroute' || cat.state === 'waiting') && !this.catCarrying;
     const goal: NodeId = toCat ? cat.at : 'aid';
@@ -2397,10 +2470,16 @@ export class TourSim extends MissionSim {
       return;
     }
     if (tm.state !== 'transport') return;
-    const arrived = followPath(tm, TOUR.sledSpeed, dt);
+    const arrived = followPath(tm, tr.hauling ? TOUR.haulSpeed : TOUR.sledSpeed, dt);
     tr.pos = sub(tm.pos, scale(tm.facing, 40));
     tr.facing = { ...tm.facing };
     if (!arrived) return;
+    if (tr.hauling) {
+      // Back at the snowmobile: hitch the sled and ride.
+      t.parkedSled = null;
+      this.planTransport();
+      return;
+    }
     if (tr.to === 'aid') {
       this.delivered('sled');
       return;
@@ -2631,7 +2710,9 @@ export class TourSim extends MissionSim {
   protected override stepTomas(dt: number): void {
     const tm = this.state.tomas;
     if (tm.state === 'transport') return;
+    const was = tm.state;
     super.stepTomas(dt);
+    if (was === 'responding' && tm.state === 'on-scene') this.t.parkedSled = { pos: { ...tm.pos }, name: placeName(tm.pos) };
     tm.status = tm.status.replace('On the debris, coming to you', 'On foot, coming to you with the sled').replace('With you on the debris', 'With you').replace('Sweeping the debris', 'With you');
   }
 
@@ -2877,6 +2958,7 @@ export class TourSim extends MissionSim {
     const t = this.t;
     const def = this.def;
     const at = s.phase === 'briefing' ? 'plan' : 'muster';
+    if (at === 'muster') this.noteHold();
     t.stats.cancelled = at;
     this.decide('cancel', at === 'plan' ? `Cancelled the traverse from the Patrol Hut, before the group went up.` : `Cancelled the traverse at ${def.startName} with the group gathered, and sent them down by the chair.`);
     for (const g of t.guests) {

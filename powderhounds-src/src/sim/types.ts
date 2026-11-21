@@ -639,6 +639,8 @@ export interface TourTransport {
   names: string[];
   /** On the sled behind Tomas, in the snowcat with Ines, or done. */
   carrier: 'sled' | 'snowcat' | 'delivered';
+  /** Tomas is pulling the rescue sled by hand, out to where he left the snowmobile. */
+  hauling: boolean;
   to: 'aid' | 'cat';
   pos: Vec;
   facing: Vec;
@@ -741,6 +743,8 @@ export interface TourState {
   pace: 'normal' | 'slow';
   /** The group is inside out-of-bounds terrain: no alternate exit from here. */
   committed: boolean;
+  /** Where Tomas left the snowmobile when the tracks ran out and he went on foot. Null while he is on it. */
+  parkedSled: { pos: Vec; name: string } | null;
   /** Where the group is gathering or gathered, when it has been told to. */
   hold: { name: string; pos: Vec; gathered: number; of: number } | null;
   /** Seconds since leading out. */

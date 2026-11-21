@@ -598,6 +598,8 @@ export const GLADE_LANE_HALF_WIDTH = 70;
 export const GLADE_GATE_HALF_WIDTH = 46;
 /** The clearing around the gate itself, where a guest turned back by the rope swings round. */
 export const GLADE_GATE_CLEARING = 78;
+/** The clearing where the bottom of Hourglass Gully opens on to the Toe and its two trails. No timber is planted in it. */
+export const TOE_CLEARING = 90;
 /** Timber starts this far below Spruce Line; stunted trees and rock begin this far above it. */
 export const TREELINE_BAND = { below: 46, above: 30 } as const;
 
@@ -761,6 +763,7 @@ export function openSnow(p: Vec, margin = 0): boolean {
   if (routeClearance(p) >= margin) return true;
   // The glade lane is narrowest where it passes through the Spruce Line rows at the gate.
   if (Math.hypot(p.x - GLADE_LANE[0].x, p.y - GLADE_LANE[0].y) <= GLADE_GATE_CLEARING - margin) return true;
+  if (Math.hypot(p.x - LANDMARKS['hourglass-toe'].pos.x, p.y - LANDMARKS['hourglass-toe'].pos.y) <= TOE_CLEARING - margin) return true;
   const atRows = Math.abs(p.y - treelineY(p.x)) < TREELINE_BAND.below + 20;
   if (closestPointOnPolyline(p, GLADE_LANE).distance <= (atRows ? GLADE_GATE_HALF_WIDTH : GLADE_LANE_HALF_WIDTH) - margin) return true;
   const zone = zoneAt(p);

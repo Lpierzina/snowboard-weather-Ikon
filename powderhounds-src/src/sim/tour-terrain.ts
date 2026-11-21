@@ -404,11 +404,15 @@ export interface TourSlab {
   leadIn: (p: Vec) => boolean;
   maxCaught: number;
   burials: readonly Vec[];
+  /** Each rider comes to rest at the first burial spot below where they were caught, rather than in listed order. */
+  carriedDown: boolean;
   search: { centre: Vec; radius: number };
   /** Heights on the fall line Moxie works first. */
   moxieYs: readonly number[];
   /** The way out patrol flags afterwards, and the sectors it may cross without that counting as closed terrain. */
   exit: readonly RouteSeed[];
+  /** The furthest point along the flagged exit at which the group may be put on to it. */
+  exitFrom: number;
   exitZones: readonly ZoneId[];
   /** The flagged exit rejoins the marked line at the first marker below this height, or at the lodge when null. */
   rejoinBelowY: number | null;
@@ -445,6 +449,8 @@ export interface TourDef {
   features: readonly TourFeature[];
   /** Guide's notes count toward the plan only when the marked line passes within reach of them. */
   notesByLine: boolean;
+  /** An untracked pocket tempts one rider: once somebody has put a track in it, it is not untracked. */
+  oneTrackPerLure: boolean;
   closedAtStart: readonly ManagedZoneId[];
   /** The sectors the plan lists, in the order the line meets them. */
   sectors: readonly ZoneId[];
@@ -492,6 +498,7 @@ export const KESTREL_TOUR: TourDef = {
   starter: STARTER_PRESET,
   features: TOUR_FEATURES,
   notesByLine: false,
+  oneTrackPerLure: false,
   closedAtStart: ['kestrel-chutes', 'north-bowl'],
   sectors: ['kestrel-chutes', 'spruce-glades'],
   controlZone: 'kestrel-chutes',
@@ -521,6 +528,8 @@ export const KESTREL_TOUR: TourDef = {
       { x: 2442, y: 1368 },
     ],
     search: { centre: { x: 2530, y: 1300 }, radius: 210 },
+    carriedDown: false,
+    exitFrom: KESTREL_EXIT.length - 1,
     moxieYs: [1215, 1345],
     exit: KESTREL_EXIT,
     exitZones: ['kestrel-chutes'],

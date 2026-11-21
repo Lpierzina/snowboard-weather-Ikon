@@ -10,7 +10,7 @@
 // it is open to a guided group today.
 
 import type { Vec } from './geometry';
-import { pointInPolygon } from './geometry';
+import { dist, pointInPolygon } from './geometry';
 import { NODES, ZONES, gullyFloor } from './resort';
 import type { RouteSeed, TourDef, TourFeature, TourPreset } from './tour-terrain';
 
@@ -213,6 +213,7 @@ export const HOURGLASS_TOUR: TourDef = {
   starter: 'rope-gate',
   features: HOURGLASS_FEATURES,
   notesByLine: true,
+  oneTrackPerLure: true,
   closedAtStart: ['north-bowl', 'kestrel-chutes'],
   sectors: ['north-bowl', 'hourglass', 'spruce-glades'],
   controlZone: 'north-bowl',
@@ -236,15 +237,21 @@ export const HOURGLASS_TOUR: TourDef = {
   },
   slab: {
     zone: 'hourglass',
-    inStart: (p) => inGully(p) && p.y > 800 && p.y < 1150,
-    leadIn: (p) => inGully(p) && p.y > 980 && p.y < 1300,
+    // The start zone under the ridge, and the pinch it runs through: a slab up there does not need
+    // anyone standing on it to come down on whoever is below.
+    inStart: (p) => inGully(p) && p.y > 900 && p.y < 1500,
+    leadIn: (p) => inGully(p) && p.y > 1000 && p.y < 1580,
     maxCaught: 2,
     burials: [
       { x: 418, y: 1296 },
-      { x: 470, y: 1432 },
+      { x: 462, y: 1440 },
+      { x: 436, y: 1575 },
     ],
-    search: { centre: { x: 430, y: 1380 }, radius: 230 },
-    moxieYs: [1290, 1450],
+    carriedDown: true,
+    // Onto the flagged exit no later than the Rope Gate: it is the only other way out of the gully.
+    exitFrom: 2,
+    search: { centre: { x: 432, y: 1420 }, radius: 250 },
+    moxieYs: [1300, 1445, 1570],
     exit: [{ pos: { x: 560, y: 1130 } }, { pos: { x: 578, y: 1262 } }, { pos: NODES['rope-gate'], regroup: true, name: 'Rope Gate' }, ...BOWL_SKIRT, ...GLADES_TO_LODGE.slice(0, -1)],
     exitZones: ['hourglass', 'north-bowl'],
     rejoinBelowY: null,
@@ -258,8 +265,8 @@ export const HOURGLASS_TOUR: TourDef = {
     { id: 'pinch', name: 'the pinch', pos: { x: 414, y: 1300 }, radius: 90 },
     { id: 'gate-step', name: 'the step down from the Rope Gate', pos: { x: 552, y: 1358 }, radius: 70 },
   ],
-  // Half the floor at most: at the pinch that is barely a ski length either side of the Lead's track.
-  confine: (p) => (inGully(p) ? gullyFloor(p.y).half * 0.55 : null),
+  // A third of the floor at most: at the pinch that is barely a ski length either side of the Lead's track.
+  confine: (p) => (dist(p, NODES['hourglass-toe']) < 140 ? 16 : inGully(p) ? gullyFloor(p.y).half * 0.3 : null),
   alternates: [
     { id: 'bowl-exit', name: 'North Bowl and the High Traverse', points: [...BOWL_SKIRT, ...GLADES_TO_LODGE] },
     { id: 'ridge-homeward', name: 'Ridge Road and Homeward', points: RIDGE_HOME },
