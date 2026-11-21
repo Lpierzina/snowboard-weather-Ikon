@@ -189,8 +189,13 @@ async function planning(p, check, plan) {
     gates = await gatesOnScreen(p);
     check.ok(gates.every((g) => !g.open) && !s.tour.check.ok && s.tour.check.issues.some((i) => /posted closed/.test(i.text)), 'Marking the line does not open a closed gate: the route check still refuses it', s.tour.check.issues.find((i) => /posted closed/.test(i.text))?.text ?? '');
   }
-  const onMap = await p.markers();
+  // The markers are drawn on the next frame: on a slow machine, look again before deciding one is missing.
+  let onMap = await p.markers();
   const truth = [...s.tour.route.map((r) => r.pos), ...s.tour.hazards.map((h) => h.pos)];
+  for (let i = 0; i < 20 && onMap.length !== truth.length; i++) {
+    await sleep(100);
+    onMap = await p.markers();
+  }
   check.ok(onMap.length === truth.length && onMap.every((m, i) => dist(m.world, truth[i]) < 0.01), 'Every waypoint, regroup flag and hazard marker is drawn at its own world coordinates', `${onMap.length} markers`);
   await page.waitForFunction(() => !document.querySelector('.toast'), null, { timeout: 8000 }).catch(() => {});
   if (!p.touch) await page.mouse.move(8, 8);
