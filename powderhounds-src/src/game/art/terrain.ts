@@ -4,9 +4,9 @@
 
 import type { Vec } from '../../sim/geometry';
 import { pointInPolygon } from '../../sim/geometry';
-import { KESTREL_RIBS, LIFT, TREELINE_BAND, WORLD, ZONES, treelineY } from '../../sim/resort';
+import { HOURGLASS_CLIFFS, KESTREL_RIBS, LIFT, TREELINE_BAND, WORLD, ZONES, gullyFloor, treelineY } from '../../sim/resort';
 
-export { KESTREL_RIBS };
+export { HOURGLASS_CLIFFS, KESTREL_RIBS, gullyFloor };
 import { fbm, smoothstep } from './noise';
 
 /** Decorative, unplayable terrain painted around the world rectangle, in world units. */
@@ -82,25 +82,6 @@ export function crestY(x: number): number {
 function crestSmooth(x: number): number {
   return (crestBase(x - 220) + crestBase(x - 110) + crestBase(x) + crestBase(x + 110) + crestBase(x + 220)) / 5;
 }
-
-function gullyX(y: number): number {
-  const path = ZONES.hourglass.flowPath;
-  if (y <= path[0].y) return path[0].x;
-  for (let i = 0; i < path.length - 1; i++) {
-    if (y <= path[i + 1].y) {
-      const t = (y - path[i].y) / (path[i + 1].y - path[i].y);
-      return path[i].x + (path[i + 1].x - path[i].x) * t;
-    }
-  }
-  return path[path.length - 1].x;
-}
-
-/** The gully floor: centre line and half width, pinched where the Hourglass Wall closes in. */
-export function gullyFloor(y: number): { x: number; half: number } {
-  const neck = Math.min(1, Math.abs(y - 1330) / 430);
-  return { x: gullyX(y), half: 46 + 82 * neck ** 1.15 };
-}
-
 
 function ribX(rib: readonly Vec[], y: number): number | null {
   if (y < rib[0].y - 60 || y > rib[rib.length - 1].y + 60) return null;

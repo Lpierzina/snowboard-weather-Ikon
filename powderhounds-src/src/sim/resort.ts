@@ -349,6 +349,29 @@ export const ROCKS: readonly { id: string; name: string; polygon: readonly Vec[]
   },
 ];
 
+/**
+ * Cliff bands and rock shoulders on the banks of Hourglass Gully: the drop under the west pocket, and the
+ * two shoulders that squeeze the pinch. Like the Kestrel ribs they are too narrow to block a walker, and
+ * riders give them room.
+ */
+export const HOURGLASS_CLIFFS: readonly (readonly Vec[])[] = [
+  [
+    { x: 226, y: 1118 },
+    { x: 266, y: 1158 },
+    { x: 310, y: 1176 },
+  ],
+  [
+    { x: 338, y: 1288 },
+    { x: 347, y: 1345 },
+    { x: 336, y: 1402 },
+  ],
+  [
+    { x: 502, y: 1176 },
+    { x: 493, y: 1238 },
+    { x: 499, y: 1292 },
+  ],
+];
+
 /** Rock ribs between the Kestrel chutes, running down the fall line. Too narrow to block a walker; riders give them room. */
 export const KESTREL_RIBS: readonly (readonly Vec[])[] = [
   [
@@ -474,8 +497,9 @@ export const NODE_NAMES: Record<NodeId, string> = {
  * groomed   – corduroy. Snowcat, snowmobile, guests.
  * cat-track – packed road. Snowcat and snowmobile.
  * traverse  – narrow patrol track. Snowmobile only; the snowcat does not fit.
+ * trail     – a ski line through the timber. Riders only: no vehicle fits between the trees.
  */
-export type EdgeKind = 'groomed' | 'cat-track' | 'traverse';
+export type EdgeKind = 'groomed' | 'cat-track' | 'traverse' | 'trail';
 
 export interface RouteEdge {
   id: string;
@@ -549,13 +573,19 @@ export const EDGES: readonly RouteEdge[] = [
   edge('glades-runout', 'Glades Runout', 'traverse', 'glades-exit', 'homeward-low', [{ x: 2150, y: 3625 }]),
   // The way out of the upper glades to the road: leaves the glade lane just below the gate and contours west.
   edge('cache-cutoff', 'Cache Cutoff', 'traverse', 'cache-turn', 'junction', [{ x: 2300, y: 2490 }], 'spruce-glades'),
+  // Out of the bottom of Hourglass Gully: contours east through the spruce below the Spruce Line to the road at Tower Three.
+  edge('tower-trail', 'Tower Trail', 'trail', 'hourglass-toe', 'tower-three', [
+    { x: 800, y: 2338 },
+    { x: 1060, y: 2402 },
+    { x: 1360, y: 2462 },
+  ]),
 ];
 
 /**
  * How far either side of its centre line each kind of route is cut through the timber.
  * The painted mountain plants nothing inside it and riders never carve outside it.
  */
-export const RUN_HALF_WIDTH: Record<EdgeKind, number> = { groomed: 96, 'cat-track': 56, traverse: 34 };
+export const RUN_HALF_WIDTH: Record<EdgeKind, number> = { groomed: 96, 'cat-track': 56, traverse: 34, trail: 40 };
 /** The cut under the chairlift cable. */
 export const LIFT_HALF_WIDTH = 58;
 /**
@@ -568,12 +598,15 @@ export const GLADE_LANE_HALF_WIDTH = 70;
 export const GLADE_GATE_HALF_WIDTH = 46;
 /** The clearing around the gate itself, where a guest turned back by the rope swings round. */
 export const GLADE_GATE_CLEARING = 78;
+/** The clearing where the bottom of Hourglass Gully opens on to the Toe and its two trails. No timber is planted in it. */
+export const TOE_CLEARING = 90;
 /** Timber starts this far below Spruce Line; stunted trees and rock begin this far above it. */
 export const TREELINE_BAND = { below: 46, above: 30 } as const;
 
 export type TravelMode = 'snowmobile' | 'snowcat';
 
 export function edgeAllows(e: RouteEdge, mode: TravelMode): boolean {
+  if (e.kind === 'trail') return false;
   return mode === 'snowmobile' ? true : e.kind !== 'traverse';
 }
 
@@ -730,6 +763,7 @@ export function openSnow(p: Vec, margin = 0): boolean {
   if (routeClearance(p) >= margin) return true;
   // The glade lane is narrowest where it passes through the Spruce Line rows at the gate.
   if (Math.hypot(p.x - GLADE_LANE[0].x, p.y - GLADE_LANE[0].y) <= GLADE_GATE_CLEARING - margin) return true;
+  if (Math.hypot(p.x - LANDMARKS['hourglass-toe'].pos.x, p.y - LANDMARKS['hourglass-toe'].pos.y) <= TOE_CLEARING - margin) return true;
   const atRows = Math.abs(p.y - treelineY(p.x)) < TREELINE_BAND.below + 20;
   if (closestPointOnPolyline(p, GLADE_LANE).distance <= (atRows ? GLADE_GATE_HALF_WIDTH : GLADE_LANE_HALF_WIDTH) - margin) return true;
   const zone = zoneAt(p);
@@ -749,6 +783,15 @@ export function flowLineX(zoneId: ZoneId, y: number): number {
     if (y <= path[i + 1].y) return path[i].x + ((path[i + 1].x - path[i].x) * (y - path[i].y)) / (path[i + 1].y - path[i].y);
   }
   return path[path.length - 1].x;
+}
+
+/** Where the floor of Hourglass Gully pinches tightest, under the Hourglass Wall. */
+export const HOURGLASS_PINCH_Y = 1330;
+
+/** The gully floor: centre line and half width, pinched where the Hourglass Wall closes in. */
+export function gullyFloor(y: number): { x: number; half: number } {
+  const neck = Math.min(1, Math.abs(y - HOURGLASS_PINCH_Y) / 430);
+  return { x: flowLineX('hourglass', y), half: 46 + 82 * neck ** 1.15 };
 }
 
 export function controlPointOf(zoneId: ManagedZoneId): Landmark {

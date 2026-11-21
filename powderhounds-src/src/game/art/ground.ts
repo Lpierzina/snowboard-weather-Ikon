@@ -21,7 +21,7 @@ import { PAL } from './palette';
 import { closed, offsetPath, smoothPath } from './paths';
 import type { Prop } from './scenery';
 import { buildBackdropTrees } from './scenery';
-import { KESTREL_RIBS, SURROUND, crestY, elevation, gullyFloor } from './terrain';
+import { HOURGLASS_CLIFFS, KESTREL_RIBS, SURROUND, crestY, elevation, gullyFloor } from './terrain';
 
 /** World units per texel of each layer. */
 export const TEXEL = 2;
@@ -312,6 +312,34 @@ function paintGully(ctx: CanvasRenderingContext2D): void {
   for (const line of runnels) stroke(ctx, line, 5, 'rgba(120,134,204,0.3)');
 }
 
+/**
+ * Hourglass Gully's cliff bands and the two rock shoulders at the pinch: dark slate with a snow cap on the uphill
+ * side and a hard shadow below, so a drop reads as a drop from the map and from the snow.
+ */
+function paintCliffs(ctx: CanvasRenderingContext2D): void {
+  const rng = stream(ART, 'cliffs');
+  for (const band of HOURGLASS_CLIFFS) {
+    const pts = smoothPath(band, 3);
+    const upper: Vec[] = [];
+    const lower: Vec[] = [];
+    pts.forEach((p, i) => {
+      const end = i === 0 || i === pts.length - 1 ? 0.35 : 1;
+      upper.push({ x: p.x - rng.range(0, 3), y: p.y - (9 + rng.range(0, 4)) * end });
+      lower.push({ x: p.x + rng.range(0, 3), y: p.y + (13 + rng.range(0, 6)) * end });
+    });
+    stroke(ctx, offsetPath(pts, 0).map((p) => ({ x: p.x + 6, y: p.y + 30 })), 30, 'rgba(60,70,150,0.3)');
+    fill(ctx, [...upper, ...[...lower].reverse()], PAL.rockDark);
+    fill(ctx, [...upper, ...[...pts].reverse()], '#8a93ad');
+    trace(ctx, [...upper, ...[...lower].reverse()], true);
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = PAL.ink;
+    ctx.stroke();
+    stroke(ctx, upper.map((p) => ({ x: p.x, y: p.y - 3 })), 7, 'rgba(250,252,255,0.95)');
+    for (let i = 1; i < lower.length - 1; i += 2) stroke(ctx, [lower[i], { x: lower[i].x + rng.range(-3, 3), y: lower[i].y + rng.range(14, 24) }], 3, 'rgba(70,80,150,0.4)');
+  }
+}
+
 /** Kestrel Chutes: narrow slate ribs with the chutes left as clean snow between them. */
 function paintRibs(ctx: CanvasRenderingContext2D): void {
   const rng = stream(ART, 'ribs');
@@ -423,7 +451,7 @@ function crescent(mask: HTMLCanvasElement, dx: number, dy: number, color: string
 
 /** Corridors the routes and the lift cut through the timber, as [points, width] pairs. */
 function corridors(): { pts: Vec[]; width: number }[] {
-  const out = EDGES.map((e) => ({ pts: smoothPath(e.points, 3), width: e.kind === 'groomed' ? 150 : e.kind === 'cat-track' ? 84 : 44 }));
+  const out = EDGES.map((e) => ({ pts: smoothPath(e.points, 3), width: e.kind === 'groomed' ? 150 : e.kind === 'cat-track' ? 84 : e.kind === 'trail' ? 62 : 44 }));
   out.push({ pts: [LIFT.base, LIFT.top], width: 84 });
   return out;
 }
@@ -504,7 +532,7 @@ function paintTrails(ctx: CanvasRenderingContext2D): void {
   const layer = makeCanvas(ctx.canvas.width, ctx.canvas.height);
   const bed = layer.ctx;
   bed.scale(1 / TEXEL, 1 / TEXEL);
-  for (const { e, pts } of lines) stroke(bed, pts, e.kind === 'groomed' ? 172 : e.kind === 'cat-track' ? 92 : 44, '#f4f8ff');
+  for (const { e, pts } of lines) stroke(bed, pts, e.kind === 'groomed' ? 172 : e.kind === 'cat-track' ? 92 : e.kind === 'trail' ? 58 : 44, '#f4f8ff');
   for (const p of [LIFT.base, LIFT.top, NODES.cache]) {
     bed.fillStyle = '#f4f8ff';
     bed.beginPath();
@@ -528,6 +556,10 @@ function paintTrails(ctx: CanvasRenderingContext2D): void {
       }
       stroke(ctx, offsetPath(pts, 44), 4, 'rgba(120,138,208,0.4)');
       stroke(ctx, offsetPath(pts, -44), 4, 'rgba(255,255,255,0.7)');
+    } else if (e.kind === 'trail') {
+      // A ski line through the timber: soft snow with a few old tracks in it, and no machine ruts.
+      stroke(ctx, pts, 30, 'rgba(250,252,255,0.5)');
+      for (const o of [-9, 3, 11]) stroke(ctx, offsetPath(pts, o), 2.2, 'rgba(120,140,208,0.42)', [46, 18]);
     } else {
       stroke(ctx, pts, 12, 'rgba(108,128,200,0.45)');
       stroke(ctx, pts, 4, 'rgba(84,102,174,0.55)', [14, 12]);
@@ -772,6 +804,7 @@ function paintWorld(props: readonly Prop[]): { canvas: HTMLCanvasElement; relief
   paintRoad(ctx, 0, WORLD.width);
   paintTrails(ctx);
   paintRibs(ctx);
+  paintCliffs(ctx);
   paintPads(ctx);
   ROCKS.forEach((r) => paintRock(ctx, r.polygon, r.id));
   ctx.restore();

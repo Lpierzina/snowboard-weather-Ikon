@@ -16,6 +16,7 @@
     "camera-check": "node scripts/camera-check.mjs",
     "title-check": "node scripts/title-check.mjs",
     "tour-check": "node scripts/tour-check.mjs",
+    "hourglass-check": "node scripts/hourglass-check.mjs",
     "title-art": "node scripts/title-art.mjs"
   },
   "dependencies": {

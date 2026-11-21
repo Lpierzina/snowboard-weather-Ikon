@@ -32,9 +32,12 @@ const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWe
 const DEFAULT_SEED = 'STORMLINE-0412';
 const ALTERNATE_SEED = 'CLEARING-0907';
 const TOUR_SEED = 'KESTREL-TOUR-0601';
-const SCENARIO_NAMES = { [DEFAULT_SEED]: 'Stormline', [ALTERNATE_SEED]: 'Clearing', [TOUR_SEED]: 'Kestrel to the Cache' };
+const HOURGLASS_SEED = 'HOURGLASS-TOUR-0801';
+const SCENARIO_NAMES = { [DEFAULT_SEED]: 'Stormline', [ALTERNATE_SEED]: 'Clearing', [TOUR_SEED]: 'Kestrel to the Cache', [HOURGLASS_SEED]: 'The Hourglass Traverse' };
 const PATROL_HEADING = /First Chair After the Storm/;
 const TOUR_HEADING = /Kestrel to the Cache/;
+const HOURGLASS_HEADING = /The Hourglass Traverse/;
+const headingOf = (seed) => (seed === HOURGLASS_SEED ? HOURGLASS_HEADING : seed === TOUR_SEED ? TOUR_HEADING : PATROL_HEADING);
 const LINE = 'Take the first patrol shift after the storm. Search the mountain with Moxie.';
 
 // Where things are in the supplied 1024 x 576 poster, in its own pixels.
@@ -55,6 +58,7 @@ const LINKS = [
   { name: '?seed=CLEARING-0907', query: '?seed=CLEARING-0907', seed: ALTERNATE_SEED },
   { name: '?seed=STORMLINE-0412', query: '?seed=STORMLINE-0412', seed: DEFAULT_SEED },
   { name: '?seed=KESTREL-TOUR-0601', query: '?seed=KESTREL-TOUR-0601', seed: TOUR_SEED },
+  { name: '?seed=HOURGLASS-TOUR-0801', query: '?seed=HOURGLASS-TOUR-0801', seed: HOURGLASS_SEED },
 ];
 
 const DEVICES = [
@@ -465,9 +469,9 @@ async function flow(browser, origin, device, link, way, shots) {
     check.ok(after.board && !after.titleShown && !after.hudInert && !after.hudHidden && picker.inBoard && picker.dialog === 'dialog', `${label}: the briefing is the only screen up, the opening screen is gone, and focus is still inside the briefing`);
     const pressed = picker.seeds.filter((x) => x.pressed === 'true').map((x) => x.seed);
     const offered = picker.seeds.map((x) => x.seed).join(',');
-    check.ok(offered === [DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED].join(',') && pressed.length === 1 && pressed[0] === link.seed && after.seed === link.seed && s2.seed === link.seed, `${label}: the briefing offers Stormline, Clearing and Kestrel to the Cache, with ${SCENARIO_NAMES[link.seed]} ${link.seed} selected`, `picker ${pressed.join(',')} of ${offered}, game ${after.seed}`);
-    const tour = link.seed === TOUR_SEED;
-    check.ok(/Open the operations map/.test(picker.open) && (tour ? TOUR_HEADING : PATROL_HEADING).test(picker.heading), `${label}: the briefing ${tour ? 'is the guided tour, with' : 'still has'} its ${tour ? 'scenario' : 'shift'} picker and Open the operations map`, `${picker.heading} · ${picker.open}`);
+    check.ok(offered === [DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED, HOURGLASS_SEED].join(',') && pressed.length === 1 && pressed[0] === link.seed && after.seed === link.seed && s2.seed === link.seed, `${label}: the briefing offers Stormline, Clearing, Kestrel to the Cache and The Hourglass Traverse, with ${SCENARIO_NAMES[link.seed]} ${link.seed} selected`, `picker ${pressed.join(',')} of ${offered}, game ${after.seed}`);
+    const tour = link.seed === TOUR_SEED || link.seed === HOURGLASS_SEED;
+    check.ok(/Open the operations map/.test(picker.open) && headingOf(link.seed).test(picker.heading), `${label}: the briefing ${tour ? 'is the guided tour, with' : 'still has'} its ${tour ? 'scenario' : 'shift'} picker and Open the operations map`, `${picker.heading} · ${picker.open}`);
     check.ok(tour ? !!s2.tour && s2.tour.guests.length >= 5 && s2.tour.guests.length <= 10 && s2.guests.every((g) => g.state === 'away') && s2.phase === 'briefing' : !s2.tour, tour ? `${label}: the tour is dealt with its guests on the roster and nobody on the hill yet` : `${label}: a patrol shift has no tour in it`, tour ? `${s2.tour?.guests.length} guests` : '');
     check.ok(after.search === link.query, `${label}: the address is left as it was opened`, `"${after.search}"`);
     check.ok(s2.phase === 'briefing' && s2.clock.shift === 0 && s2.briefing.budgetUsed === 0 && s2.briefing.budgetTotal === s0.briefing.budgetTotal && s2.briefing.catDecision === null && !s2.drone.flight && s2.paused === false, `${label}: Start Patrol starts no countdown and deploys no one: ${s2.briefing.budgetTotal - s2.briefing.budgetUsed} of ${s2.briefing.budgetTotal} recon minutes, shift clock 0`);
@@ -706,6 +710,8 @@ async function seeds(browser, origin) {
     { query: '?seed=KESTREL-TOUR-0601', seed: TOUR_SEED, why: 'the guided tour link opens the tour' },
     { query: '?seed=%20KESTREL-TOUR-0601%20', seed: TOUR_SEED, why: 'spaces around the tour seed are trimmed' },
     { query: '?fixture=tour-five', seed: 'KESTREL-TOUR-FIVE', why: 'a tour fixture link opens its fixture' },
+    { query: '?seed=HOURGLASS-TOUR-0801', seed: HOURGLASS_SEED, why: 'the Hourglass Traverse link opens the advanced tour' },
+    { query: '?fixture=hourglass-loaded', seed: 'HOURGLASS-TOUR-LOADED', why: 'an Hourglass fixture link opens its fixture' },
   ];
   for (const c of cases) {
     const session = await open(browser, origin, { width: 1280, height: 800, touch: false, query: c.query });
@@ -715,7 +721,7 @@ async function seeds(browser, origin) {
       await session.page.waitForSelector('.overlay--board', { timeout: 5000 });
       const after = await look(session.page);
       const pressed = await session.page.evaluate(() => Array.from(document.querySelectorAll('.board__seeds .seed[aria-pressed="true"]')).map((el) => el.getAttribute('data-seed')));
-      const known = [DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED, 'RESCUE-TWO-07', 'KESTREL-TOUR-FIVE'].includes(c.seed);
+      const known = [DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED, HOURGLASS_SEED, 'RESCUE-TWO-07', 'KESTREL-TOUR-FIVE', 'HOURGLASS-TOUR-LOADED'].includes(c.seed);
       check.ok(before.titleOn === true && before.titleShown && !before.board && before.seed === c.seed && after.seed === c.seed && after.search === c.query && (known ? pressed.length === 1 && pressed[0] === c.seed : pressed.length === 0), `${c.query}: ${c.why}, behind the opening screen and after it`, `${after.seed}${pressed.length ? `, picker ${pressed[0]}` : ', no picker button pressed'}`);
     } catch (error) {
       check.ok(false, `${c.query}: ran to the end`, error.message.split('\n')[0]);

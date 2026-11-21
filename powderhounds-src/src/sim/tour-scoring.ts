@@ -6,11 +6,19 @@
 // only cost points: a rescue done well earns back part of what the incident
 // lost, never more than a run where nobody needed rescuing.
 
+// What is particular to one tour (which slope the terrain decision is about,
+// how its route reads, what its one turn is called) lives in a Voice below.
+// The cards, the weights and the ranks are the same for every tour.
+
+import { ZONES } from './resort';
 import { clockText } from './scoring';
+import type { TourDef } from './tour-terrain';
+import { KESTREL_TOUR } from './tour-terrain';
 import type { Debrief, MissionState, ScoreCard, ScoreLine, TourDebrief, TourGuest, TourIncidentRecord, TourState } from './types';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const ramp = (value: number, best: number, worst: number): number => clamp01((worst - value) / (worst - best));
+const cap = (text: string): string => (text ? text[0].toUpperCase() + text.slice(1) : text);
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 function card(key: ScoreCard['key'], label: string, lines: ScoreLine[]): ScoreCard {
@@ -30,14 +38,153 @@ function slide(t: TourState): TourIncidentRecord | undefined {
   return t.incidents.find((i) => i.kind === 'avalanche');
 }
 
-function planCard(t: TourState): ScoreCard {
+interface Option {
+  impact: number;
+  title: string;
+  text: string;
+}
+
+/** The parts of a debrief that read differently from one tour to the next. */
+interface Voice {
+  /** The plan card's first line when the group never led out. */
+  nowhere: string;
+  /** The terrain decision: what was done about the slope that mattered, and how much of the 30 points it earns. */
+  terrain(t: TourState): { text: string; share: number };
+  /** Where the powder was, for the flow line. */
+  powder: string;
+  /** A day with no powder that was the right call: the flow line is not held against it. */
+  excused(t: TourState): boolean;
+  /** Where the line went, after its name and before how it finished. */
+  went(t: TourState): string[];
+  finished(t: TourState): string;
+  /** The group rode past the tour's turn. */
+  passedTurn(t: TourState): boolean;
+  turnClue: string;
+  turnMissed: string;
+  control(t: TourState): { cause: string; effect: string }[];
+  suggestions(t: TourState): Option[];
+  another: Option;
+}
+
+function kestrelTerrain(t: TourState): { text: string; share: number } {
+  const plan = t.stats.plan;
+  const inKestrel = !!plan && plan.zones.includes('kestrel-chutes');
+  if (slide(t)) return { text: 'Kestrel Chutes released with the group on it. It had not been tested with the Ridge Cannon.', share: 0 };
+  if (!plan) return { text: 'No terrain decision was put to the test.', share: 0.5 };
+  if (inKestrel && plan.control === 'cannon-no-result') return { text: 'Kestrel Chutes: Ridge Cannon got no result, Tomas rechecked it, and it was opened for the group.', share: 1 };
+  if (inKestrel && plan.control === 'cannon-release') return { text: 'Kestrel Chutes: the Ridge Cannon released it, it was rechecked, and the line stayed clear of the debris.', share: 1 };
+  if (inKestrel) return { text: 'Kestrel Chutes was opened on a recheck alone. It held today, but nothing had tested it.', share: 0.7 };
+  if (plan.control === 'cannon-release') return { text: 'The Ridge Cannon released Kestrel Chutes, and you took the group another way.', share: 1 };
+  if (plan.control === 'none') return { text: 'Kestrel Chutes stayed closed and the group went round it. A valid call that cost the guests the chutes.', share: 0.75 };
+  return { text: 'Kestrel Chutes was worked on, then left out of the line. A valid call that cost the guests the chutes.', share: 0.8 };
+}
+
+const KESTREL_VOICE: Voice = {
+  nowhere: 'The group never left Summit Station.',
+  terrain: kestrelTerrain,
+  powder: 'through the chutes and the glades',
+  excused: () => false,
+  went: (t) => {
+    const plan = t.stats.plan;
+    if (!plan) return [];
+    return [plan.zones.includes('kestrel-chutes') ? 'Through Kestrel Chutes, then Spruce Glades.' : plan.zones.includes('spruce-glades') ? 'Round Kestrel Chutes on Homeward, then through Spruce Glades.' : 'Kept to groomed runs.'];
+  },
+  finished: (t) => (t.stats.exit === 'cache-road' ? 'Out of the glades at the Cache Road turn and down Cache Road to Base Lodge.' : t.stats.exit === 'homeward' ? 'Down Homeward to Base Lodge.' : 'Reached Base Lodge off the marked exit.'),
+  passedTurn: (t) => t.stats.exit === 'cache-road',
+  turnClue: 'Cache Road turn',
+  turnMissed: 'kept going down the glade lane',
+  control: (t) => {
+    const plan = t.stats.plan;
+    if (!plan) return [];
+    const released = slide(t);
+    if (released) return [{ cause: 'Plan: Kestrel Chutes was not tested with the Ridge Cannon.', effect: `It released under the group and buried ${released.names.join(' and ')}.` }];
+    if (plan.control === 'cannon-release') return [{ cause: 'Plan: you fired the Ridge Cannon into Kestrel Chutes.', effect: 'It released with nobody on it, and the group was routed clear of the debris.' }];
+    if (plan.control === 'cannon-no-result') return [{ cause: 'Plan: you fired the Ridge Cannon into Kestrel Chutes.', effect: 'No result: the slope was sound, and the recheck let you open it with a reason.' }];
+    return [];
+  },
+  suggestions: (t) => {
+    const out: Option[] = [];
+    const released = slide(t);
+    if (released) out.push({ impact: 100, title: 'Test Kestrel Chutes before anyone rides it', text: 'Fire the Ridge Cannon into Kestrel Chutes from the plan, then post Tomas at Kestrel Notch for the recheck. If it releases, take the West Chute or the Homeward bypass and leave the debris alone.' });
+    if (t.stats.plan && !t.stats.plan.zones.includes('kestrel-chutes') && !released) out.push({ impact: 30, title: 'Give the guests the chutes', text: 'Kestrel Chutes is what they booked. Test it with the Ridge Cannon, have Tomas recheck it, and open it if the result says you can.' });
+    return out;
+  },
+  another: { impact: 5, title: 'Try a different line', text: 'Play the same seed down the West Chute, or move a regroup point, and compare the debrief.' },
+};
+
+/** Whether the group went out of bounds at all, and whether it was entitled to. */
+const wentOut = (t: TourState): boolean => t.stats.entry !== null;
+
+function hourglassTerrain(t: TourState): { text: string; share: number } {
+  const st = t.stats;
+  const day = st.conditions;
+  const gully = ZONES.hourglass.name;
+  if (slide(t)) return { text: `${gully} released with the group in it. The board and the rope both showed the slab, and nothing out there can be tested.`, share: 0 };
+  if (st.entry && !st.entry.open) return { text: `The group was taken into ${gully} by ${st.entry.name === 'Rope Gate' || st.entry.name === 'upper entry' ? `the ${st.entry.name}, which was closed` : st.entry.name}. A closed gate stays closed, whatever is marked on the map.`, share: 0 };
+  if (!st.plan) return { text: 'No terrain decision was put to the test.', share: 0.5 };
+  if (st.entry && day && !day.supported) return { text: `The group rode ${gully} on a morning that did not support it: ${day.why}. It held. That was the slope, not the plan.`, share: 0.25 };
+  if (st.entry) return { text: `${gully} by the ${st.entry.name}: the gate was open and the signs were quiet. A fair call, on terrain nobody can call safe.`, share: 1 };
+  if (day && !day.supported) return { text: `The day did not support the traverse: ${day.why}. You kept the group inside the resort. That is the call the day asked for.`, share: 1 };
+  return { text: `You kept the group inside the resort on a day ${gully} might have gone. A cautious call, and a sound one: nobody is owed terrain outside the rope.`, share: 1 };
+}
+
+const HOURGLASS_VOICE: Voice = {
+  nowhere: 'The group never left Bowl Shoulder.',
+  terrain: hourglassTerrain,
+  powder: 'through the gully, the timber and the glades',
+  excused: (t) => !wentOut(t) && !!t.stats.conditions && !t.stats.conditions.supported,
+  went: (t) => {
+    const st = t.stats;
+    const out: string[] = [];
+    const turned = st.decisions.find((d) => d.kind === 'alternate');
+    if (st.entry) out.push(`Out of bounds into Hourglass Gully by the ${st.entry.name}${st.entry.open ? ', which was open' : ', which was closed'}. Back inside the resort at Hourglass Toe.`);
+    else if (turned) out.push('Turned round before the gate and stayed inside the resort.');
+    else if (st.plan && st.plan.backcountry.length === 0) out.push('An in-bounds line: the group never left the resort.');
+    return out;
+  },
+  finished: (t) =>
+    t.stats.exit === 'glades-runout'
+      ? `${wentOut(t) ? 'Tower Trail through the timber to Tower Three, the Cache Cutoff, then down' : 'Down'} the lane through Spruce Glades and out by the Glades Runout to Base Lodge.`
+      : t.stats.exit === 'homeward'
+        ? 'Down groomed Homeward to Base Lodge.'
+        : 'Reached Base Lodge off the marked exit.',
+  passedTurn: wentOut,
+  turnClue: 'turn at Hourglass Toe',
+  turnMissed: 'kept going down into the trees below it',
+  control: (t) => {
+    const st = t.stats;
+    const plan = st.plan;
+    const out: { cause: string; effect: string }[] = [];
+    const released = slide(t);
+    const day = st.conditions;
+    if (released) out.push({ cause: `Conditions: ${day ? cap(day.why) : 'Hourglass Gully held a slab'}.`, effect: `The group went in, and it released under them and buried ${released.names.join(' and ')}. No cannon reaches the gully: the only control out there is the decision to go.` });
+    else if (day && !day.supported && !wentOut(t)) out.push({ cause: `Conditions: ${cap(day.why)}.`, effect: 'You read it, and the group never went near it.' });
+    if (plan && plan.control === 'cannon-release') out.push({ cause: 'Plan: you fired the Ridge Cannon into North Bowl before anyone crossed it.', effect: 'It released with nobody on it. The cannon does nothing for the gully beyond the rope, and you did not treat it as if it had.' });
+    else if (plan && plan.control === 'cannon-no-result') out.push({ cause: 'Plan: you fired the Ridge Cannon into North Bowl before anyone crossed it.', effect: 'No result, and the recheck let you open the bowl with a reason. It says nothing about the gully.' });
+    if (st.slows > 0 && st.falls === 0) out.push({ cause: `Descent: you slowed the pace ${st.slows === 1 ? 'once' : `${st.slows} times`}.`, effect: 'Nobody was pushed past what they could ride.' });
+    return out;
+  },
+  suggestions: (t) => {
+    const st = t.stats;
+    const out: Option[] = [];
+    const day = st.conditions;
+    if (slide(t)) out.push({ impact: 100, title: 'Turn round when the rope tells you to', text: 'The board named a wind slab and Tomas saw cracks from the rope. Nothing out of bounds can be tested or cleared. Reroute to North Bowl and the glades, take the alternate exit before the gate, or cancel the traverse: each of those is a full day well led.' });
+    if (st.entry && !st.entry.open) out.push({ impact: 95, title: 'A closed gate stays closed', text: 'If the Rope Gate is shut because North Bowl is closed, do the control work first: Ridge Cannon, Tomas rechecks, reopen. If a gate is posted closed for the day, pick the other entry or an in-bounds line.' });
+    if (st.entry && day && !day.supported && !slide(t)) out.push({ impact: 90, title: 'Do not count on the slope holding', text: 'It held today. The signs said it might not. Play the seed again and reroute, and compare the debrief.' });
+    if (st.hesitations > 0) out.push({ impact: 45, title: 'Slow the Pace above the steep pitches', text: 'A careful rider stops above the roll-over and the pinch unless the group has just been gathered there or the pace is slow. Slow the Pace before the pitch and they ride it with you.' });
+    return out;
+  },
+  another: { impact: 5, title: 'Try the other entry', text: 'Play the same seed by the other gate, or on HOURGLASS-TOUR-LOADED, where the right call is not to go, and compare the debrief.' },
+};
+
+const VOICES: Record<TourDef['id'], Voice> = { kestrel: KESTREL_VOICE, hourglass: HOURGLASS_VOICE };
+
+function planCard(t: TourState, v: Voice): ScoreCard {
   const lines: ScoreLine[] = [];
   const plan = t.stats.plan;
   const regroups = plan?.regroupPoints.length ?? 0;
   lines.push({
-    text: plan
-      ? `Marked line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${Math.round(plan.length / 10) * 10} m with ${plural(regroups, 'regroup point')} before the lodge.`
-      : 'The group never left Summit Station.',
+    text: plan ? `Marked line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${Math.round(plan.length / 10) * 10} m with ${plural(regroups, 'regroup point')} before the lodge.` : v.nowhere,
     points: Math.round(30 * clamp01(regroups / 4)),
     max: 30,
   });
@@ -48,41 +195,12 @@ function planCard(t: TourState): ScoreCard {
     points: Math.round(40 * (total > 0 ? marked / total : 1)),
     max: 40,
   });
-
-  const inKestrel = !!plan && plan.zones.includes('kestrel-chutes');
-  const released = slide(t);
-  let text: string;
-  let share: number;
-  if (released) {
-    text = 'Kestrel Chutes released with the group on it. It had not been tested with the Ridge Cannon.';
-    share = 0;
-  } else if (!plan) {
-    text = 'No terrain decision was put to the test.';
-    share = 0.5;
-  } else if (inKestrel && plan.kestrelControl === 'cannon-no-result') {
-    text = 'Kestrel Chutes: Ridge Cannon got no result, Tomas rechecked it, and it was opened for the group.';
-    share = 1;
-  } else if (inKestrel && plan.kestrelControl === 'cannon-release') {
-    text = 'Kestrel Chutes: the Ridge Cannon released it, it was rechecked, and the line stayed clear of the debris.';
-    share = 1;
-  } else if (inKestrel) {
-    text = 'Kestrel Chutes was opened on a recheck alone. It held today, but nothing had tested it.';
-    share = 0.7;
-  } else if (plan.kestrelControl === 'cannon-release') {
-    text = 'The Ridge Cannon released Kestrel Chutes, and you took the group another way.';
-    share = 1;
-  } else if (plan.kestrelControl === 'none') {
-    text = 'Kestrel Chutes stayed closed and the group went round it. A valid call that cost the guests the chutes.';
-    share = 0.75;
-  } else {
-    text = 'Kestrel Chutes was worked on, then left out of the line. A valid call that cost the guests the chutes.';
-    share = 0.8;
-  }
+  const { text, share } = v.terrain(t);
   lines.push({ text, points: Math.round(30 * share), max: 30 });
   return card('plan', 'The plan', lines);
 }
 
-function paceCard(t: TourState): ScoreCard {
+function paceCard(t: TourState, v: Voice): ScoreCard {
   const lines: ScoreLine[] = [];
   const st = t.stats;
   const gathered = st.regroupsGathered.length;
@@ -103,12 +221,16 @@ function paceCard(t: TourState): ScoreCard {
     points: Math.round(30 * ramp(st.strungOutSeconds, 0, 40)),
     max: 30,
   });
+  // The powder line fills in a quarter of a minute of riding together, whichever line the powder was on:
+  // a bolder route is never worth more here than a careful one.
+  const excused = v.excused(t) && st.flowSeconds < 14;
   lines.push({
-    text:
-      st.powderTurns === 0
+    text: excused
+      ? 'The powder the group booked was not there to be had today, and you did not go looking for it where it was not.'
+      : st.powderTurns === 0
         ? 'The group never rode open powder together.'
-        : `The group rode together through the chutes and the glades for ${Math.round(st.flowSeconds)} s, linking ${plural(st.powderTurns, 'turn')} in the powder.`,
-    points: Math.round(30 * clamp01(st.flowSeconds / 14)),
+        : `The group rode together ${v.powder} for ${Math.round(st.flowSeconds)} s, linking ${plural(st.powderTurns, 'turn')} in the powder.`,
+    points: excused ? 30 : Math.round(30 * clamp01(st.flowSeconds / 14)),
     max: 30,
   });
   return card('pace', 'Pace and flow', lines);
@@ -243,16 +365,14 @@ function regroupLines(t: TourState): string[] {
   return out;
 }
 
-function routeLines(t: TourState): string[] {
+function routeLines(t: TourState, v: Voice): string[] {
   const st = t.stats;
   const plan = st.plan;
   const out: string[] = [];
   out.push(`${st.preset}${st.edited ? ', adjusted on the map' : ', as marked on the starter line'}.`);
-  if (plan) {
-    out.push(plan.zones.includes('kestrel-chutes') ? 'Through Kestrel Chutes, then Spruce Glades.' : plan.zones.includes('spruce-glades') ? 'Round Kestrel Chutes on Homeward, then through Spruce Glades.' : 'Kept to groomed runs.');
-    out.push(`Hazard markers placed: ${t.hazards.length}. Guide's notes covered: ${plan.notesMarked} of ${plan.notesTotal}.`);
-  }
-  out.push(st.exit === 'cache-road' ? 'Out of the glades at the Cache Road turn and down Cache Road to Base Lodge.' : st.exit === 'homeward' ? 'Down Homeward to Base Lodge.' : 'Reached Base Lodge off the marked exit.');
+  out.push(...v.went(t));
+  if (plan) out.push(`Hazard markers placed: ${t.hazards.length}. Guide's notes covered: ${plan.notesMarked} of ${plan.notesTotal}.`);
+  out.push(v.finished(t));
   return out;
 }
 
@@ -281,56 +401,156 @@ function experience(t: TourState): string {
   return parts.join(' ');
 }
 
-function connections(t: TourState): { cause: string; effect: string }[] {
+/** The incident a guide's note warned about, if it happened. */
+function noteHit(t: TourState, def: TourDef, noteId: string): TourIncidentRecord | undefined {
+  const clue = def.features.find((f) => f.id === noteId)?.plan?.clue;
+  return clue ? t.incidents.find((i) => i.cause.includes(clue)) : undefined;
+}
+
+function connections(t: TourState, def: TourDef, v: Voice): { cause: string; effect: string }[] {
   const out: { cause: string; effect: string }[] = [];
-  const plan = t.stats.plan;
   for (const note of t.guideNotes) {
-    const hit = t.incidents.find((i) => (note.id === 'east-pocket' && i.cause.includes('drop')) || (note.id === 'chute-rib' && i.cause.includes('rib')) || (note.id === 'glade-wells' && i.cause.includes('tree well')));
-    const what = note.id === 'east-pocket' ? 'the drop below the east pocket' : note.id === 'chute-rib' ? 'the rock rib in the main chute' : 'the tree wells below the Cache Road turn';
+    const hit = noteHit(t, def, note.id);
+    const what = def.features.find((f) => f.id === note.id)?.plan?.what ?? 'a hazard from the notes';
     if (note.covered) out.push({ cause: `Plan: you marked ${what}.`, effect: 'The group knew about it and nobody went near it.' });
     else if (hit) out.push({ cause: `Plan: ${what} was left unmarked.`, effect: `${hit.names[0]} found it the hard way.` });
     else out.push({ cause: `Plan: ${what} was left unmarked.`, effect: 'Nobody found it today. That was the group, not the plan.' });
   }
-  const missed = t.incidents.find((i) => i.cause.includes('Cache Road turn'));
-  if (t.stats.regroupsGathered.includes('Cache Road turn')) out.push({ cause: 'Descent: you stopped the group at the Cache Road turn.', effect: 'Everyone made the turn out of the glades.' });
-  else if (missed) out.push({ cause: 'Descent: the group was not gathered at the Cache Road turn.', effect: `${missed.names[0]} kept going down the glade lane.` });
-  else if (t.stats.exit === 'cache-road') out.push({ cause: 'Descent: you rode through the Cache Road turn without gathering the group.', effect: 'Everyone still made the turn, some of them only because you called.' });
-  if (plan) {
-    const released = slide(t);
-    if (released) out.push({ cause: 'Plan: Kestrel Chutes was not tested with the Ridge Cannon.', effect: `It released under the group and buried ${released.names.join(' and ')}.` });
-    else if (plan.kestrelControl === 'cannon-release') out.push({ cause: 'Plan: you fired the Ridge Cannon into Kestrel Chutes.', effect: 'It released with nobody on it, and the group was routed clear of the debris.' });
-    else if (plan.kestrelControl === 'cannon-no-result') out.push({ cause: 'Plan: you fired the Ridge Cannon into Kestrel Chutes.', effect: 'No result: the slope was sound, and the recheck let you open it with a reason.' });
-  }
+  const turn = def.turn.name;
+  const missed = t.incidents.find((i) => i.cause.includes(v.turnClue));
+  if (t.stats.regroupsGathered.includes(turn)) out.push({ cause: `Descent: you stopped the group at ${turn === 'Cache Road turn' ? 'the Cache Road turn' : turn}.`, effect: turn === 'Cache Road turn' ? 'Everyone made the turn out of the glades.' : 'Everyone made the turn east onto the Tower Trail.' });
+  else if (missed) out.push({ cause: `Descent: the group was not gathered at ${turn === 'Cache Road turn' ? 'the Cache Road turn' : turn}.`, effect: `${missed.names[0]} ${v.turnMissed}.` });
+  else if (v.passedTurn(t)) out.push({ cause: `Descent: you rode through ${turn === 'Cache Road turn' ? 'the Cache Road turn' : turn} without gathering the group.`, effect: 'Everyone still made the turn, some of them only because you called.' });
+  out.push(...v.control(t));
   return out;
 }
 
-function suggestion(t: TourState): { title: string; text: string } {
-  const options: { impact: number; title: string; text: string }[] = [];
+function suggestion(t: TourState, def: TourDef, v: Voice): { title: string; text: string } {
+  const options: Option[] = [];
   const st = t.stats;
-  const released = slide(t);
-  if (released) options.push({ impact: 100, title: 'Test Kestrel Chutes before anyone rides it', text: 'Fire the Ridge Cannon into Kestrel Chutes from the plan, then post Tomas at Kestrel Notch for the recheck. If it releases, take the West Chute or the Homeward bypass and leave the debris alone.' });
+  const turn = def.turn.name;
+  const stop = turn === 'Cache Road turn' ? 'the Cache Road turn' : turn;
+  // Tour-specific advice first, so that on equal impact it is the one that shows.
+  const own = v.suggestions(t);
+  options.push(...own.filter((o) => o.impact >= 90));
   for (const note of t.guideNotes) {
     if (note.covered) continue;
-    const hit = t.incidents.some((i) => (note.id === 'east-pocket' && i.cause.includes('drop')) || (note.id === 'chute-rib' && i.cause.includes('rib')) || (note.id === 'glade-wells' && i.cause.includes('tree well')));
-    options.push({ impact: hit ? 90 : 40, title: "Mark what the guide's notes describe", text: `${note.text} A hazard marker within reach of it tells the whole group, and the confident ones stop looking that way.` });
+    options.push({ impact: noteHit(t, def, note.id) ? 90 : 40, title: "Mark what the guide's notes describe", text: `${note.text} A hazard marker within reach of it tells the whole group, and the confident ones stop looking that way.` });
   }
-  if (t.incidents.some((i) => i.cause.includes('Cache Road turn')) || (st.exit === 'cache-road' && !st.regroupsGathered.includes('Cache Road turn'))) {
-    options.push({ impact: t.incidents.some((i) => i.cause.includes('Cache Road turn')) ? 85 : 35, title: 'Stop at the Cache Road turn', text: 'The glade lane keeps running downhill past the turn. Let the whole group gather at the turn before you call Follow Me, and nobody rides past it.' });
-  }
+  const missed = t.incidents.some((i) => i.cause.includes(v.turnClue));
+  if (missed || (v.passedTurn(t) && !st.regroupsGathered.includes(turn))) options.push({ impact: missed ? 85 : 35, title: `Stop at ${stop}`, text: def.turn.advice });
   if (st.falls > 0 || st.strungOutSeconds > 12) options.push({ impact: 60, title: 'Ride to the slowest guest', text: 'Stop at the regroup points and wait for the count to fill before moving on. A guest who has to rush to catch up is the one who falls.' });
   if (t.incidents.some((i) => i.heldAt === null)) options.push({ impact: 55, title: 'Hold the group before you go back', text: 'When Moxie alerts, press Hold / Regroup first. The group gathers at the nearest regroup point it can reach and waits there for you.' });
-  if (st.closedSeconds > 0.5) options.push({ impact: 70, title: 'Keep the group out of closed terrain', text: 'A rope is a rope for a guided group too. Reroute on the map, or hold at the summit until control work says the slope can open.' });
-  if (st.plan && !st.plan.zones.includes('kestrel-chutes') && !released) options.push({ impact: 30, title: 'Give the guests the chutes', text: 'Kestrel Chutes is what they booked. Test it with the Ridge Cannon, have Tomas recheck it, and open it if the result says you can.' });
-  options.push({ impact: 5, title: 'Try a different line', text: 'Play the same seed down the West Chute, or move a regroup point, and compare the debrief.' });
+  if (st.closedSeconds > 0.5) options.push({ impact: 70, title: 'Keep the group out of closed terrain', text: `A rope is a rope for a guided group too. Reroute on the map, or hold at ${def.startShort} until control work says the slope can open.` });
+  options.push(...own.filter((o) => o.impact < 90));
+  options.push(v.another);
   options.sort((a, b) => b.impact - a.impact);
   return { title: options[0].title, text: options[0].text };
 }
 
+/** Who came for whom, how they got there and where the patient ended up. */
+function rescueLines(state: MissionState, t: TourState): string[] {
+  if (t.incidents.length === 0) return ['Nobody needed finding or rescuing.'];
+  const out: string[] = [];
+  const f = state.facts;
+  for (const i of t.incidents) {
+    const by = i.foundBy.includes('moxie') ? 'Moxie alerted and you went to her' : i.foundBy.includes('probe') ? 'located with the Echo Probe' : i.foundBy.includes('lead') ? 'you found them by eye' : 'found';
+    const took = i.resolvedAt !== null ? `, ${clockText(i.resolvedAt - i.at)} from the alert` : '';
+    out.push(`${i.names.join(' and ')}: ${INCIDENT_WORDS[i.kind]}. ${by[0].toUpperCase()}${by.slice(1)}${took}.`);
+  }
+  const back = t.guests.filter((g) => g.incident === 'lost' && g.status !== 'handed-off');
+  if (back.length > 0) out.push(`${back.map((g) => g.name).join(' and ')} walked back to the group with you, unhurt.`);
+  const tr = t.transport;
+  if (tr) {
+    if (f.tomasFrom) out.push(`Tomas came from ${f.tomasFrom} with the sled${f.tomasArrivedAt !== null && f.dispatchAt !== null ? ` and reached you ${clockText(f.tomasArrivedAt - f.dispatchAt)} after the alert` : ''}. The sled rides the patrol tracks and no further: from the end of them he was on foot.`);
+    const who = tr.names.join(' and ');
+    out.push(
+      f.evacMode === 'snowcat'
+        ? `${who} went by sled to ${f.cat.loadedWhere ?? 'the snowcat'}, where the cat track ends, then down in the snowcat with Ines to the Base Aid Station. Condition at handoff: ${tr.condition.toLowerCase()}.`
+        : tr.carrier === 'delivered'
+          ? `${who} went down on the sled with Tomas to the Base Aid Station. Condition at handoff: ${tr.condition.toLowerCase()}.`
+          : `${who} is on the way down with Tomas.`,
+    );
+  }
+  return out;
+}
+
+/** The calls that shaped the day, and what the day turned out to be. */
+function decisionLines(t: TourState): string[] {
+  const st = t.stats;
+  const out = st.decisions.map((d) => d.text);
+  if (st.holds + st.follows + st.slows > 0) out.push(`On the hill: Hold / Regroup ${plural(st.holds, 'time')}, Follow Me ${plural(st.follows, 'time')}, Slow the Pace ${plural(st.slows, 'time')}.`);
+  const day = st.conditions;
+  if (day) out.push(`The day, as it turned out: ${day.why}.`);
+  return out;
+}
+
+/** A tour called off before anyone dropped in. Nobody is hurt, nobody is lost, and that is the result. */
+function cancelledDebrief(state: MissionState, t: TourState, def: TourDef): Debrief {
+  const count = t.guests.length;
+  const day = t.stats.conditions;
+  const supported = !!day && day.supported;
+  const where = t.stats.cancelled === 'plan' ? 'from the Patrol Hut, before the group went up' : `at ${def.startName}, with the group standing there`;
+  const plan = card('plan', 'The call', [
+    {
+      text: supported
+        ? `You called ${def.name} off ${where}. The signs were quiet and a gate was open, so it might have gone. Nobody can say it would have, and nobody is owed terrain outside the rope: a cautious call, and a sound one.`
+        : `You called ${def.name} off ${where}. ${day ? `${cap(day.why)}.` : ''} That is the call the day asked for.`,
+      points: supported ? 70 : 100,
+      max: 100,
+    },
+  ]);
+  const group = card('group', 'Group care', [
+    { text: 'Nobody on the tour was hurt.', points: 40, max: 40 },
+    { text: 'The group stayed out of closed terrain.', points: 30, max: 30 },
+    { text: supported ? 'The guests did not get the descent they booked, and they were told why.' : 'The guests did not get the descent they booked. They saw the board, and they understood.', points: supported ? 20 : 26, max: 30 },
+  ]);
+  const headcount = card('headcount', 'Headcount', [{ text: `${count} of ${count} accounted for at Base Lodge.`, points: 100, max: 100 }]);
+  const scores = [plan, group, headcount];
+  const weight = scores.reduce((sum, c) => sum + (WEIGHTS[c.key] ?? 0), 0);
+  const total = Math.round(scores.reduce((sum, c) => sum + c.score * (WEIGHTS[c.key] ?? 0), 0) / weight);
+  const rank = total >= 92 ? 'Lead Guide' : total >= 78 ? 'Tour Guide' : 'Tail Guide';
+  const outcome = supported ? `Traverse cancelled: all ${count} guests accounted for at Base Lodge.` : `Traverse cancelled, and rightly: all ${count} guests accounted for at Base Lodge.`;
+  const tour: TourDebrief = {
+    title: state.scenarioName,
+    outcome,
+    headcount: t.guests.map((g) => ({ name: g.name, status: g.status, how: 'Accounted for at Base Lodge: the traverse was called off' })),
+    route: [`${def.name} was not ridden.`, t.stats.cancelled === 'plan' ? 'The group stayed at Base Lodge.' : `The group went back along Ridge Road from ${def.startName} and came down by the chair.`],
+    regroups: ['No regroup points were ridden.'],
+    incidents: [],
+    experience: supported ? 'No gully today. They were disappointed, they were told why, and all of them are at the lodge to be disappointed.' : 'No gully today. They read the board with you, and most of them were relieved. They will be back on a day that offers it.',
+    rescues: ['Nobody needed finding or rescuing.'],
+    decisions: decisionLines(t),
+  };
+  return {
+    seed: state.seed,
+    scores,
+    total,
+    rank,
+    headline: outcome,
+    timeline: [...state.timeline].sort((a, b) => a.at - b.at),
+    connections: day ? [{ cause: `Conditions: ${cap(day.why)}.`, effect: supported ? 'You chose not to go. Nothing was risked, and a day that might have gone was given up.' : 'You read it and did not go. Nobody was put on that slope.' }] : [],
+    suggestion: supported
+      ? { title: 'Take a look from the rope', text: 'On a quiet morning with a gate open, try leading out by the Rope Gate with regroup points marked, and take the alternate exit before the gate if what you see there changes your mind.' }
+      : { title: 'Offer the group another way down', text: 'Calling it off was right. Next time try Reroute instead: open North Bowl with the Ridge Cannon and a recheck, and take the group down the bowl and through Spruce Glades, inside the resort.' },
+    stats: [
+      { label: 'Headcount', value: `${count} of ${count}` },
+      { label: 'At Base Lodge', value: String(count) },
+      { label: 'Base Aid Station', value: '0' },
+      { label: 'Decision', value: 'Cancelled' },
+      { label: 'Incidents', value: 'None' },
+    ],
+    tour,
+  };
+}
+
 const WEIGHTS: Record<string, number> = { plan: 0.2, pace: 0.2, group: 0.25, response: 0.15, headcount: 0.2 };
 
-export function buildTourDebrief(state: MissionState): Debrief {
+export function buildTourDebrief(state: MissionState, def: TourDef = KESTREL_TOUR): Debrief {
   const t = state.tour as TourState;
-  const scores = [planCard(t), paceCard(t), groupCard(t), responseCard(t), headcountCard(t)];
+  const v = VOICES[def.id];
+  if (t.stats.cancelled) return cancelledDebrief(state, t, def);
+  const scores = [planCard(t, v), paceCard(t, v), groupCard(t), responseCard(t), headcountCard(t)];
   // Every guest who came to harm costs the day outright, on top of what the cards say.
   const total = Math.max(0, Math.round(scores.reduce((sum, s) => sum + s.score * (WEIGHTS[s.key] ?? 0), 0)) - Math.min(18, 6 * harmed(t)));
   // The top rank is for a day when nobody left the group. Getting someone back is credited in the cards, not here.
@@ -350,11 +570,15 @@ export function buildTourDebrief(state: MissionState): Debrief {
     title: state.scenarioName,
     outcome,
     headcount: t.guests.map((g) => ({ name: g.name, status: g.status, how: howHome(g) })),
-    route: routeLines(t),
+    route: routeLines(t, v),
     regroups: regroupLines(t),
     incidents: incidentLines(t),
     experience: experience(t),
   };
+  if (def.canCancel) {
+    tour.rescues = rescueLines(state, t);
+    tour.decisions = decisionLines(t);
+  }
 
   const stats = [
     { label: 'Headcount', value: `${lodge + handed} of ${count}` },
@@ -372,8 +596,8 @@ export function buildTourDebrief(state: MissionState): Debrief {
     rank,
     headline: outcome,
     timeline: [...state.timeline].sort((a, b) => a.at - b.at),
-    connections: connections(t),
-    suggestion: suggestion(t),
+    connections: connections(t, def, v),
+    suggestion: suggestion(t, def, v),
     stats,
     tour,
   };

@@ -7,9 +7,10 @@
 
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, lerp, pointInPolygon } from './geometry';
-import type { ManagedZoneId, ZoneId } from './resort';
-import { KESTREL_RIBS, LANDMARKS, NODES, NODE_NAMES, PLAY_BOUNDS, TREELINE_BAND, inBuilding, inRock, openSnow, treelineY, zoneAt } from './resort';
-import type { DebrisField, TourHazardKind, TourRouteCheck, TourRouteIssue, ZoneStatus } from './types';
+import type { ManagedZoneId, NodeId, ZoneId } from './resort';
+import { GLADE_LANE, HOURGLASS_CLIFFS, KESTREL_RIBS, LANDMARKS, NODES, NODE_NAMES, PLAY_BOUNDS, TREELINE_BAND, ZONES, inBuilding, inRock, openSnow, treelineY, zoneAt } from './resort';
+import type { TourId } from './scenario';
+import type { DebrisField, TourHazardKind, TourIncidentKind, TourRouteCheck, TourRouteIssue, TourStats, ZoneStatus } from './types';
 
 /** The flat beside the top of the Stormline Chair, clear of the station roof and the lift line, where the group gathers. */
 export const TOUR_START: Vec = { x: 1985, y: 830 };
@@ -28,7 +29,7 @@ export interface RouteSeed {
 }
 
 export interface TourPreset {
-  id: 'main-chute' | 'west-chute' | 'homeward';
+  id: string;
   name: string;
   blurb: string;
   points: readonly RouteSeed[];
@@ -112,7 +113,7 @@ export const TOUR_PRESETS: readonly TourPreset[] = [
   },
 ];
 
-export const STARTER_PRESET: TourPreset['id'] = 'main-chute';
+export const STARTER_PRESET = 'main-chute';
 
 /**
  * The way out of Kestrel Chutes once its main runout has slid: over the top of the middle
@@ -133,12 +134,18 @@ export const KESTREL_EXIT: readonly RouteSeed[] = [
  * A hazard marker within `MARKER_COVER` metres of `pos` tells the group about it.
  */
 export interface TourFeature {
-  id: 'east-pocket' | 'chute-rib' | 'glade-wells';
+  id: string;
   kind: TourHazardKind;
   name: string;
   note: string;
   pos: Vec;
   lure: Vec | null;
+  /** What becomes of a rider who follows the lure all the way. A drop hurts them unless the tour says otherwise. */
+  outcome?: Exclude<TourIncidentKind, 'avalanche'>;
+  /** How the debrief words it, after the rider's name. */
+  cause?: string;
+  /** The debrief's name for it in a sentence about the plan, and the word in an incident's cause that points back at it. */
+  plan?: { what: string; clue: string };
 }
 
 export const TOUR_FEATURES: readonly TourFeature[] = [
@@ -149,6 +156,7 @@ export const TOUR_FEATURES: readonly TourFeature[] = [
     note: 'Kestrel: untracked pocket skier\'s left of the main chute ends in a drop. Mark the cliff.',
     pos: { x: 2720, y: 1120 },
     lure: { x: 2700, y: 1000 },
+    plan: { what: 'the drop below the east pocket', clue: 'drop' },
   },
   {
     id: 'chute-rib',
@@ -157,6 +165,7 @@ export const TOUR_FEATURES: readonly TourFeature[] = [
     note: 'Kestrel: thin cover over the rib on the west side of the main chute. Mark the rock.',
     pos: { x: 2414, y: 1090 },
     lure: null,
+    plan: { what: 'the rock rib in the main chute', clue: 'rib' },
   },
   {
     id: 'glade-wells',
@@ -165,6 +174,7 @@ export const TOUR_FEATURES: readonly TourFeature[] = [
     note: 'Spruce Glades: the lane keeps going below the Cache Road turn into deep tree wells. Mark it no entry.',
     pos: { x: 2600, y: 2700 },
     lure: null,
+    plan: { what: 'the tree wells below the Cache Road turn', clue: 'tree well' },
   },
 ];
 
@@ -174,8 +184,9 @@ export function featureCovered(feature: TourFeature, hazards: readonly { pos: Ve
   return hazards.some((h) => dist(h.pos, feature.pos) <= MARKER_COVER);
 }
 
+/** Close to a rock rib in the chutes or a cliff band in the gully. */
 export function nearRib(p: Vec, clearance = RIB_CLEARANCE): boolean {
-  return KESTREL_RIBS.some((rib) => closestPointOnPolyline(p, rib).distance < clearance);
+  return KESTREL_RIBS.some((rib) => closestPointOnPolyline(p, rib).distance < clearance) || HOURGLASS_CLIFFS.some((band) => closestPointOnPolyline(p, band).distance < clearance);
 }
 
 /** Below the treeline and off every cut run and lane: standing timber. */
@@ -204,6 +215,7 @@ const NAMED_PLACES: readonly { name: string; pos: Vec }[] = [
   ...(Object.keys(NODE_NAMES) as (keyof typeof NODE_NAMES)[]).map((id) => ({ name: NODE_NAMES[id], pos: NODES[id] })),
   { name: 'Ridge Cannon', pos: LANDMARKS['ridge-cannon'].pos },
   { name: 'Kestrel entrance', pos: { x: 2118, y: 628 } },
+  { name: 'Upper Hourglass entry', pos: { x: 600, y: 652 } },
 ];
 
 /** A short name for a spot on the map, from the nearest thing a guest could be told to look for. */
@@ -225,24 +237,69 @@ export function placeName(p: Vec): string {
   return 'Below the Spruce Line';
 }
 
+/** A way out of bounds as the check sees it right now. */
+export interface GateState {
+  id: string;
+  name: string;
+  zone: ZoneId;
+  pos: Vec;
+  radius: number;
+  open: boolean;
+  /** Why it is shut, in words that follow "which is". */
+  why: string;
+}
+
 export interface RouteCheckInput {
   points: readonly { pos: Vec; name: string }[];
   zones: Readonly<Record<ZoneId, { status: ZoneStatus }>>;
   debris: readonly DebrisField[];
   /** A sector that has slid with the group in it. Leaving it by a line clear of the debris is the way out, not a closure broken. */
   exitZone?: ZoneId | null;
+  /** The same, for a slide whose flagged way out crosses more than one sector. */
+  exitZones?: readonly ZoneId[];
+  /** Where the line has to start and end. Summit Station and Base Lodge unless the tour says otherwise. */
+  start?: Vec;
+  end?: Vec;
+  /** Out-of-bounds zones this tour may enter, and the gates it may enter them by. */
+  backcountry?: readonly ZoneId[];
+  gates?: readonly GateState[];
 }
 
-function issueAt(p: Vec, input: RouteCheckInput): { kind: TourRouteIssue['kind']; what: string } | null {
+type Found = { kind: TourRouteIssue['kind']; what: string };
+
+function exits(input: RouteCheckInput, id: ZoneId): boolean {
+  return id === input.exitZone || !!input.exitZones?.includes(id);
+}
+
+/** The gate a line is using when it crosses into out-of-bounds terrain at `p`, if it is at one. */
+export function gateAt(p: Vec, zone: ZoneId, gates: readonly GateState[]): GateState | null {
+  let best: GateState | null = null;
+  for (const g of gates) {
+    if (g.zone !== zone) continue;
+    const d = dist(p, g.pos);
+    if (d <= g.radius && (!best || d < dist(p, best.pos))) best = g;
+  }
+  return best;
+}
+
+/**
+ * `entry` is how the line got into the out-of-bounds zone it is in, decided where it crossed the boundary: null
+ * when it came in by an open gate, otherwise what is wrong with the way it came in.
+ */
+function issueAt(p: Vec, input: RouteCheckInput, entry: Found | null): Found | null {
   if (!inBounds(p)) return { kind: 'bounds', what: 'runs off the edge of the resort' };
   if (inRock(p) || nearRib(p)) return { kind: 'rock', what: 'runs onto rock' };
   if (inBuilding(p)) return { kind: 'rock', what: 'runs into a building' };
   if (inTimber(p)) return { kind: 'timber', what: 'leaves the cut runs into standing timber' };
   const zone = zoneAt(p);
   if (zone) {
-    if (zone.kind === 'boundary') return { kind: 'boundary', what: `leaves the operating area into ${zone.name}` };
-    const status = input.zones[zone.id].status;
-    if (status !== 'open' && zone.id !== input.exitZone) return { kind: 'closed', what: `enters ${zone.name}, which is ${STATUS_WORDS[status]}` };
+    if (zone.kind === 'boundary') {
+      if (!input.backcountry?.includes(zone.id)) return { kind: 'boundary', what: `leaves the operating area into ${zone.name}` };
+      if (entry && !exits(input, zone.id)) return entry;
+    } else {
+      const status = input.zones[zone.id].status;
+      if (status !== 'open' && !exits(input, zone.id)) return { kind: 'closed', what: `enters ${zone.name}, which is ${STATUS_WORDS[status]}` };
+    }
   }
   if (input.debris.some((d) => d.coverage > 0.5 && pointInPolygon(p, d.polygon))) return { kind: 'debris', what: 'crosses avalanche debris' };
   return null;
@@ -252,15 +309,21 @@ const BLOCKING: readonly TourRouteIssue['kind'][] = ['bounds', 'rock', 'timber']
 
 /**
  * Walk the marked line and report what is wrong with it. `connected` means every
- * leg is rideable ground from the summit to the lodge; `ok` means it also stays
- * out of closed terrain and off debris.
+ * leg is rideable ground from the start to the lodge; `ok` means it also stays
+ * out of closed terrain and off debris, and goes out of bounds only by an open gate.
  */
 export function checkRoute(input: RouteCheckInput): TourRouteCheck {
   const pts = input.points;
   const issues: TourRouteIssue[] = [];
   const zones: ManagedZoneId[] = [];
+  const backcountry: ZoneId[] = [];
+  const entries: string[] = [];
+  const gates = input.gates ?? [];
   let length = 0;
-  const anchored = pts.length >= 2 && dist(pts[0].pos, TOUR_START) < 1 && dist(pts[pts.length - 1].pos, TOUR_END) < 1;
+  const anchored = pts.length >= 2 && dist(pts[0].pos, input.start ?? TOUR_START) < 1 && dist(pts[pts.length - 1].pos, input.end ?? TOUR_END) < 1;
+  let within: ZoneId | null = null;
+  let entry: Found | null = null;
+  let first = true;
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i].pos;
     const b = pts[i + 1].pos;
@@ -272,7 +335,21 @@ export function checkRoute(input: RouteCheckInput): TourRouteCheck {
       const p = lerp(a, b, k / steps);
       const zone = zoneAt(p);
       if (zone && zone.kind === 'managed' && zones[zones.length - 1] !== zone.id) zones.push(zone.id as ManagedZoneId);
-      const found = issueAt(p, input);
+      const wild = zone && zone.kind === 'boundary' && input.backcountry?.includes(zone.id) ? zone : null;
+      if (wild && within !== wild.id) {
+        if (!backcountry.includes(wild.id)) backcountry.push(wild.id);
+        const gate = gateAt(p, wild.id, gates);
+        // A line that starts inside is already in: how it got there is behind it.
+        if (first) entry = null;
+        else if (!gate) entry = { kind: 'boundary', what: `leaves the operating area into ${wild.name} away from an access gate` };
+        else {
+          if (!entries.includes(gate.name)) entries.push(gate.name);
+          entry = gate.open ? null : { kind: 'closed', what: `enters ${wild.name} by the ${gate.name}, which is ${gate.why}` };
+        }
+      }
+      within = wild ? wild.id : null;
+      first = false;
+      const found = issueAt(p, input, entry);
       if (!found) continue;
       // The first thing that makes the leg unrideable outranks a closure further along it.
       if (!worst || (BLOCKING.includes(found.kind) && !BLOCKING.includes(worst.kind))) worst = { ...found, at: p };
@@ -280,5 +357,204 @@ export function checkRoute(input: RouteCheckInput): TourRouteCheck {
     if (worst) issues.push({ leg: i, kind: worst.kind, at: worst.at, text: `${pts[i].name} to ${pts[i + 1].name} ${worst.what}`, what: `The line ${worst.what}` });
   }
   const connected = anchored && !issues.some((issue) => BLOCKING.includes(issue.kind));
-  return { connected, ok: connected && issues.length === 0, length, issues, zones };
+  return { connected, ok: connected && issues.length === 0, length, issues, zones, backcountry, entries };
 }
+
+// ---------------------------------------------------------------------------
+// A tour, as data
+// ---------------------------------------------------------------------------
+
+/** A way out of bounds: where it is, what it leads into and what has to be true for it to be open. */
+export interface TourGate {
+  id: string;
+  name: string;
+  zone: ZoneId;
+  pos: Vec;
+  radius: number;
+  /** A managed sector the group has to cross to reach it. Shut while that sector is. */
+  needs: ManagedZoneId | null;
+  /** Which of the morning's postings decides it. */
+  posted: 'ropeGate' | 'upperEntry';
+}
+
+/** The one turn on the line where the fall line keeps going and the tour does not. */
+export interface TourTurn {
+  name: string;
+  at: Vec;
+  /** The Lead has left the turn the way the tour goes. */
+  taken: (p: Vec) => boolean;
+  /** The way a rider who misses it carries on. */
+  stray: readonly Vec[];
+  /** The guide's note about what lies that way. */
+  wells: string;
+  warn: string;
+  line: string;
+  /** Found by a marker: lost and unhurt. Otherwise in a tree well. Offsets are from where they stop. */
+  lost: { cause: string; dx: readonly [number, number]; dy: readonly [number, number] };
+  well: { cause: string; dx: readonly [number, number]; dy: readonly [number, number] };
+  /** The debrief's advice when someone rides past it. */
+  advice: string;
+}
+
+/** The one slope on the tour that can release under the group, and what follows if it does. */
+export interface TourSlab {
+  zone: ZoneId;
+  /** A guest this far into the start zone counts toward the load, and the Lead likewise. */
+  inStart: (p: Vec) => boolean;
+  leadIn: (p: Vec) => boolean;
+  maxCaught: number;
+  burials: readonly Vec[];
+  /** Each rider comes to rest at the first burial spot below where they were caught, rather than in listed order. */
+  carriedDown: boolean;
+  search: { centre: Vec; radius: number };
+  /** Heights on the fall line Moxie works first. */
+  moxieYs: readonly number[];
+  /** The way out patrol flags afterwards, and the sectors it may cross without that counting as closed terrain. */
+  exit: readonly RouteSeed[];
+  /** The furthest point along the flagged exit at which the group may be put on to it. */
+  exitFrom: number;
+  exitZones: readonly ZoneId[];
+  /** The flagged exit rejoins the marked line at the first marker below this height, or at the lodge when null. */
+  rejoinBelowY: number | null;
+  causeOpen: string;
+  causeClosed: string;
+  exitSay: string;
+  exitLog: string;
+}
+
+/** A pitch where a careful rider stops for a word before going on. */
+export interface TourExposure {
+  id: string;
+  name: string;
+  pos: Vec;
+  radius: number;
+}
+
+/**
+ * Everything that makes one guided tour different from another. TourSim plays any of these by the same rules:
+ * the group, the commands, Moxie's sweep, the incidents and the rescue are shared.
+ */
+export interface TourDef {
+  id: TourId;
+  name: string;
+  start: Vec;
+  startName: string;
+  /** "the summit", "the shoulder": where the group gathers, in a short phrase. */
+  startShort: string;
+  /** The group lines up behind the Lead facing this way. */
+  musterFacing: Vec;
+  end: Vec;
+  presets: readonly TourPreset[];
+  starter: string;
+  features: readonly TourFeature[];
+  /** Guide's notes count toward the plan only when the marked line passes within reach of them. */
+  notesByLine: boolean;
+  /** An untracked pocket tempts one rider: once somebody has put a track in it, it is not untracked. */
+  oneTrackPerLure: boolean;
+  closedAtStart: readonly ManagedZoneId[];
+  /** The sectors the plan lists, in the order the line meets them. */
+  sectors: readonly ZoneId[];
+  /** The sector today's control work is for. */
+  controlZone: ManagedZoneId;
+  /** Managed sectors that stay shut whatever is done. */
+  offTour: readonly ManagedZoneId[];
+  /** Out-of-bounds zones the tour may enter by a gate. */
+  backcountry: readonly ZoneId[];
+  gates: readonly TourGate[];
+  turn: TourTurn;
+  slab: TourSlab;
+  exposures: readonly TourExposure[];
+  /** The room a rider has either side of the Lead's track here, when the terrain is tighter than a carve. */
+  confine: ((p: Vec) => number | null) | null;
+  /** In-bounds ways down the Lead can switch to on the hill, each ending at the lodge. */
+  alternates: readonly { id: string; name: string; points: readonly RouteSeed[] }[];
+  /** Where Tomas waits with the sled. Summit Station unless the tour moves him. */
+  tomasPost: NodeId;
+  tomasStatus: string;
+  /** The tour can be called off before the group drops in, and that is a result, not a failure. */
+  canCancel: boolean;
+  /** The Lead has a third command, Slow the Pace, beside Hold / Regroup and Follow Me. */
+  pace: boolean;
+  /** The Patrol Camera cuts to the group when it drops in, regroups and reaches the lodge. */
+  setPieces: boolean;
+  /** How the roster words a guest's state. */
+  roster: 'full' | 'compact';
+  exit: (visited: ReadonlySet<NodeId>) => TourStats['exit'];
+  /** One line about the plan for the first radio call, after the guest count. */
+  booked: string;
+  /** Dispatch when the group has gathered: where they are, then what to do next. */
+  musterArrive: string;
+  musterCall: string;
+  tomasMuster: string;
+}
+
+const KESTREL_POLYGON = ZONES['kestrel-chutes'].polygon;
+
+export const KESTREL_TOUR: TourDef = {
+  id: 'kestrel',
+  name: 'Kestrel to the Cache',
+  start: TOUR_START,
+  startName: 'Summit Station',
+  startShort: 'the summit',
+  musterFacing: { x: 1, y: -0.3 },
+  end: TOUR_END,
+  presets: TOUR_PRESETS,
+  starter: STARTER_PRESET,
+  features: TOUR_FEATURES,
+  notesByLine: false,
+  oneTrackPerLure: false,
+  closedAtStart: ['kestrel-chutes', 'north-bowl'],
+  sectors: ['kestrel-chutes', 'spruce-glades'],
+  controlZone: 'kestrel-chutes',
+  offTour: ['north-bowl'],
+  backcountry: [],
+  gates: [],
+  turn: {
+    name: 'Cache Road turn',
+    at: NODES['cache-turn'],
+    taken: (p) => p.x < NODES['cache-turn'].x - 45 && Math.abs(p.y - 2482) < 95,
+    stray: GLADE_LANE,
+    wells: 'glade-wells',
+    warn: 'has missed the Cache Road turn and is still heading down the glade lane',
+    line: 'Missed the Cache Road turn',
+    lost: { cause: 'missed the Cache Road turn and kept going down the glade lane', dx: [-34, -18], dy: [-8, 8] },
+    well: { cause: 'missed the Cache Road turn, went into the trees below it and fell into a tree well. Nothing marked that ground as no entry', dx: [74, 90], dy: [-22, -8] },
+    advice: 'The glade lane keeps running downhill past the turn. Let the whole group gather at the turn before you call Follow Me, and nobody rides past it.',
+  },
+  slab: {
+    zone: 'kestrel-chutes',
+    inStart: (p) => pointInPolygon(p, KESTREL_POLYGON) && p.y > 880,
+    leadIn: (p) => pointInPolygon(p, KESTREL_POLYGON) && p.y > 1080,
+    maxCaught: 3,
+    burials: [
+      { x: 2470, y: 1215 },
+      { x: 2610, y: 1310 },
+      { x: 2442, y: 1368 },
+    ],
+    search: { centre: { x: 2530, y: 1300 }, radius: 210 },
+    carriedDown: false,
+    exitFrom: KESTREL_EXIT.length - 1,
+    moxieYs: [1215, 1345],
+    exit: KESTREL_EXIT,
+    exitZones: ['kestrel-chutes'],
+    rejoinBelowY: 1700,
+    causeOpen: 'Kestrel Chutes was opened to guests without control work and released under the group',
+    causeClosed: 'The group was led into Kestrel Chutes while it was closed and it released under them',
+    exitSay: 'I have flagged the way out: over the top of the rib and down the west chute. Your line is on it now',
+    exitLog: 'Patrol flagged the exit from Kestrel Chutes down the west chute, clear of the debris.',
+  },
+  exposures: [],
+  confine: null,
+  alternates: [],
+  tomasPost: 'summit',
+  tomasStatus: 'At Summit Station with the sled',
+  canCancel: false,
+  pace: false,
+  setPieces: false,
+  roster: 'full',
+  exit: (visited) => (visited.has('tower-three') ? 'cache-road' : visited.has('homeward-low') ? 'homeward' : 'other'),
+  booked: 'are booked on Kestrel to the Cache. Lay out your line, then meet them at Summit Station.',
+  musterArrive: 'Your group is off the chair at Summit Station',
+  musterCall: 'Check their beacons, then lead out when you are ready.',
+  tomasMuster: 'I have the sled. I will stay on call for you all the way down.',
+};

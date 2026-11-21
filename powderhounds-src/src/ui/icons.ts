@@ -51,6 +51,7 @@ export const ICON = {
   trash: svg('<path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 13h9l1-13"/>'),
   beacon: svg('<rect x="7.5" y="9" width="9" height="12" rx="2"/><path d="M12 9V6"/><path d="M8.2 4.6a5.4 5.4 0 0 1 7.6 0"/><path d="M5.6 2.2a9 9 0 0 1 12.8 0"/><path d="M10.5 14h3"/>'),
   ski: svg('<path d="M4 20.5 19 5.5"/><path d="M8.5 21.5 21 9"/><path d="M19 5.5l1.5-2M21 9l1.5-1.5"/>'),
+  slow: svg('<path d="M3.5 17a8.5 8.5 0 0 1 17 0"/><path d="M12 17 7.5 11"/><circle cx="12" cy="17" r="1.4" fill="currentColor"/><path d="M3.5 20.5h17"/>'),
   board: svg('<rect x="9" y="2.5" width="6" height="19" rx="3"/><path d="M9.5 8.5h5M9.5 15.5h5"/>'),
 } as const;
 

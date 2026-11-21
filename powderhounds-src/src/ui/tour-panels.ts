@@ -3,27 +3,61 @@
 // panels.ts, everything here reads shared state and returns a string.
 
 import type { App } from '../app/app';
+import type { RosterStyle } from '../app/roster';
+import { rosterSummary, rosterTone, rosterWord } from '../app/roster';
 import { OUTFIT_JACKETS } from '../game/art/atlas';
 import { dist } from '../sim/geometry';
-import type { ManagedZoneId } from '../sim/resort';
 import { ZONES } from '../sim/resort';
-import { TOUR_PRESETS } from '../sim/tour-terrain';
+import type { TourId } from '../sim/scenario';
+import type { TourDef } from '../sim/tour-terrain';
 import type { TourGuest, TourGuestStatus, TourMarkerKind, TourState } from '../sim/types';
 import type { IconName } from './icons';
 import { ICON } from './icons';
 import { esc } from './morph';
 import { bar, button, panelToggle, statusChip } from './panels';
 
-const TOUR_ZONES: readonly ManagedZoneId[] = ['kestrel-chutes', 'spruce-glades'];
+/**
+ * What the HUD says about each tour that the simulation has no reason to know: the pitch on the
+ * briefing board and the handful of sentences that name the tour's own places. Everything else
+ * on these panels is read from the tour's definition and its state.
+ */
+interface TourCopy {
+  /** The paragraph under the title on the briefing board. */
+  lead: (guests: number) => string;
+  /** How the line runs, above the starter lines in the plan. */
+  line: string;
+  /** What the control work is for, under the sector list. */
+  control: (tap: string) => string;
+  meet: string;
+  /** Short words for the top of the tour: "at the summit". */
+  top: string;
+  snowcat: string;
+}
 
-const STATUS_WORDS: Record<TourGuestStatus, string> = {
-  'with-group': 'With the group',
-  separated: 'Separated',
-  located: 'Located',
-  'awaiting-rescue': 'Awaiting rescue',
-  'at-lodge': 'At Base Lodge',
-  'handed-off': 'Handed off · Aid Station',
+const COPY: Record<TourId, TourCopy> = {
+  kestrel: {
+    lead: (n) =>
+      `An in-bounds guided backcountry tour. <b>${n} guests</b> follow the line you mark from Summit Station through Kestrel Chutes and Spruce Glades, out along Cache Road to Base Lodge. You lead, <b>Moxie</b> sweeps behind the last guest, and <b>Tomas</b> is on call with the sled. It ends with a headcount, not a stopwatch.`,
+    line: 'Summit Station → Kestrel Chutes → Spruce Glades → Cache Road → Base Lodge. Start from a line below, then move its markers.',
+    control: (tap) => `${tap} a sector for its readings. <b>Ridge Cannon</b> tests a closed slope, <b>Post Tomas</b> rechecks it, and only then can it reopen. A result never clears a cliff, a rib or the trees.`,
+    meet: 'Meet the Group at Summit',
+    top: 'at the summit',
+    snowcat: 'Tomas brings the sled to anyone who is hurt. Ines can stage the snowcat at <b>Timberline Cache</b> to shorten the ride to the Base Aid Station.',
+  },
+  hourglass: {
+    lead: (n) =>
+      `Fresh snow has transformed the upper mountain. Your <b>${n} guests</b> want a descent through Hourglass Gully and the sheltered glades below. You are the Lead: choose your entry, read the conditions, mark the route, and guide them through the most demanding terrain on the mountain. <b>Moxie</b> brings up the rear. <b>Tomas</b> is on call with the sled, and <b>Ines</b> can bring the snowcat where a cat road goes. The gully is <b>outside the resort</b>: nobody controls it, nobody sweeps it, and nothing on this board says it is safe. Whether to go is your call, and turning round is a result. The goal is a powder day with everyone accounted for at Base Lodge.`,
+    line: '<b>Route A:</b> Bowl Shoulder → North Bowl → Rope Gate → Hourglass Gully. <b>Route B:</b> Bowl Shoulder → Upper Hourglass → Hourglass Toe. From the Toe both go by the Tower Trail to Tower Three, the Cache Cutoff, Spruce Glades and the Glades Runout to Base Lodge. The other two lines stay inside the resort.',
+    control: (tap) => `${tap} a sector for its readings. The <b>Ridge Cannon</b> and <b>Post Tomas</b> can test and reopen <b>North Bowl</b>, which Route A crosses. Neither reaches the gully: out there the only control is the decision to go. A gate posted closed stays closed.`,
+    meet: 'Meet the Group at Bowl Shoulder',
+    top: 'at the shoulder',
+    snowcat: 'Tomas rides the sled as far as the tracks go and walks from there. Ines can stage the snowcat at <b>Timberline Cache</b>: the cat keeps to the roads, and Tomas brings a patient out to her.',
+  },
 };
+
+const defOf = (app: App): TourDef | null => app.tour?.tourDef ?? null;
+const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+const copyOf = (def: TourDef): TourCopy => COPY[def.id];
 
 export const MARKER_TOOLS: readonly { kind: TourMarkerKind; label: string; icon: IconName; note: string }[] = [
   { kind: 'waypoint', label: 'Waypoint', icon: 'waypoint', note: 'A point on the line the group follows' },
@@ -50,11 +84,11 @@ export function headcountWords(t: TourState): string {
 
 // --- shared pieces -------------------------------------------------------------
 
-function guestRow(g: TourGuest, t: TourState, muster: boolean): string {
-  const tone = g.status === 'separated' ? 'out' : g.status === 'located' || g.status === 'awaiting-rescue' ? 'care' : g.status === 'with-group' ? (g.trouble ? 'warn' : 'ok') : 'home';
+function guestRow(g: TourGuest, t: TourState, muster: boolean, style: RosterStyle): string {
+  const tone = rosterTone(g);
   const beacon = muster
     ? `<span class="guest__beacon${g.beacon && t.beaconsChecked ? ' is-on' : ''}" role="img" aria-label="${g.beacon && t.beaconsChecked ? 'Beacon checked' : 'Beacon not checked yet'}">${ICON.beacon}${t.beaconsChecked ? ICON.check : ''}</span>`
-    : `<span class="guest__status guest__status--${tone}">${STATUS_WORDS[g.status]}</span>`;
+    : `<span class="guest__status guest__status--${tone}">${rosterWord(g, style)}</span>`;
   return `<li class="guest guest--${tone}" data-key="g${g.id}">
     <span class="guest__dot" style="background:${OUTFIT_JACKETS[g.outfit % OUTFIT_JACKETS.length]}">${ICON[g.kind === 'ski' ? 'ski' : 'board']}</span>
     <span class="guest__who"><b>${esc(g.name)}</b><small>${g.kind === 'ski' ? 'Skier' : 'Snowboarder'} · ${esc(muster ? g.note : g.line)}</small></span>
@@ -64,7 +98,15 @@ function guestRow(g: TourGuest, t: TourState, muster: boolean): string {
 
 function roster(app: App, muster: boolean): string {
   const t = tourOf(app);
-  return `<ol class="roster${muster ? ' roster--muster' : ''}" aria-label="Guests">${t.guests.map((g) => guestRow(g, t, muster)).join('')}</ol>`;
+  const style = defOf(app)?.roster ?? 'full';
+  // The compact roster leads with the count in each state, so the list below it only has to be read when something is wrong.
+  const summary =
+    style === 'compact' && !muster
+      ? `<ul class="rsum" id="roster-summary" aria-label="Group progress">${rosterSummary(t.guests)
+          .map((x) => `<li class="rsum__item rsum__item--${x.tone}" data-key="rs-${x.word}"><b>${x.count}</b>${x.word}</li>`)
+          .join('')}</ul>`
+      : '';
+  return `${summary}<ol class="roster${muster ? ' roster--muster' : ''}${style === 'compact' ? ' roster--compact' : ''}" aria-label="Guests">${t.guests.map((g) => guestRow(g, t, muster, style)).join('')}</ol>`;
 }
 
 /**
@@ -118,7 +160,9 @@ function routeCheck(app: App): string {
 
 function presets(app: App): string {
   const t = tourOf(app);
-  return `<div class="choice" role="group" aria-label="Starter lines">${TOUR_PRESETS.map((p) =>
+  const def = defOf(app);
+  if (!def) return '';
+  return `<div class="choice" role="group" aria-label="Starter lines">${def.presets.map((p) =>
     button('tour-preset', p.name, { data: { id: p.id }, hint: p.blurb, selected: t.stats.preset === p.name && !t.stats.edited, icon: 'flag' }),
   ).join('')}</div>`;
 }
@@ -126,9 +170,24 @@ function presets(app: App): string {
 function sectors(app: App): string {
   const tour = app.tour;
   if (!tour) return '';
-  return `<ul class="sectors">${TOUR_ZONES.map(
-    (id) => `<li><button type="button" class="sector" data-act="select-zone" data-zone="${id}" aria-label="${esc(ZONES[id].name)}: open its readings and control work"><span class="sector__name">${esc(ZONES[id].name)}</span>${statusChip(app, id)}<small>${esc(tour.conditionLine(id).split('. ').slice(1).join('. '))}</small></button></li>`,
-  ).join('')}</ul>`;
+  return `<ul class="sectors">${tour.tourDef.sectors
+    .map(
+      (id) =>
+        `<li><button type="button" class="sector" data-act="select-zone" data-zone="${id}" aria-label="${esc(ZONES[id].name)}: open its readings${ZONES[id].kind === 'boundary' ? '' : ' and control work'}"><span class="sector__name">${esc(ZONES[id].name)}</span>${statusChip(app, id)}<small>${esc(sentence(tour.conditionLine(id).split(/[.:] /).slice(1).join('. ')))}</small></button></li>`,
+    )
+    .join('')}</ul>`;
+}
+
+/** The ways out of bounds and whether each is open this morning. Nothing here is a button: a gate is read, not operated. */
+function gates(app: App): string {
+  const t = tourOf(app);
+  if (t.access.length === 0) return '';
+  return `<ul class="gates" id="tour-gates" aria-label="Access gates">${t.access
+    .map(
+      (a) =>
+        `<li class="gate gate--${a.open ? 'open' : 'closed'}" data-key="gate-${a.id}" data-gate="${a.id}" data-open="${a.open}"><span class="gate__name"><b>${esc(a.name)}</b><span class="chip chip--${a.open ? 'open' : 'closed'}">${ICON[a.open ? 'ring' : 'cross']}${a.open ? 'Gate open' : 'Gate closed'}</span></span><small>${esc(a.note)}</small></li>`,
+    )
+    .join('')}</ul>`;
 }
 
 // --- the plan ------------------------------------------------------------------
@@ -138,17 +197,21 @@ export function tourPlanPanel(app: App, min = false): string {
   if (!tour) return '';
   const s = app.sim.state;
   const t = tourOf(app);
+  const def = tour.tourDef;
+  const copy = copyOf(def);
+  const tap = app.touch ? 'Tap' : 'Click';
   const step = (n: number, done: boolean, title: string, body: string): string => `<li class="step${done ? ' done' : ''}"><span class="step__n">${done ? ICON.check : n}</span><div><h3>${title}</h3>${body}</div></li>`;
   const marked = t.guideNotes.filter((n) => n.covered).length;
   const decision = s.briefing.catDecision;
-  const next = !t.check.connected ? 'Next: fix the break in the line' : !t.check.ok ? 'Next: reroute, or open the closed sector' : marked < t.guideNotes.length ? "Next: mark the hazards in the guide's notes" : 'Ready: meet the group';
+  const next = !t.check.connected ? 'Next: fix the break in the line' : !t.check.ok ? (def.canCancel ? 'Next: reroute, hold for control work, or cancel' : 'Next: reroute, or open the closed sector') : marked < t.guideNotes.length ? "Next: mark the hazards in the guide's notes" : 'Ready: meet the group';
+  const read = def.sectors.every((id) => ZONES[id].kind === 'boundary' || s.zones[id].status === 'open' || !t.check.zones.some((z) => z === id));
   return `<aside class="panel panel--briefing panel--tour${min ? ' is-min' : ''}" aria-label="Tour plan">
     <header class="panel__head"><div><h2>Tour plan · Patrol Hut</h2><span class="chip">${min ? esc(next) : esc(s.scenarioName)}</span></div><div class="panel__btns">${panelToggle(min)}</div></header>
     ${markerPin(app)}
     ${min ? '' : `<div class="panel__scroll">
       <ol class="steps">
-        ${step(1, TOUR_ZONES.every((id) => s.zones[id].status === 'open' || !t.check.zones.includes(id)), 'Read the conditions <small>fictional game model</small>', `<ul class="conditions">${t.conditions.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>${sectors(app)}<p>${app.touch ? 'Tap' : 'Click'} a sector for its readings. <b>Ridge Cannon</b> tests a closed slope, <b>Post Tomas</b> rechecks it, and only then can it reopen. A result never clears a cliff, a rib or the trees.</p>`)}
-        ${step(2, t.check.ok, 'Lay out the line', `<p>Summit Station → Kestrel Chutes → Spruce Glades → Cache Road → Base Lodge. Start from a line below, then move its markers.</p>${presets(app)}${routeCheck(app)}`)}
+        ${step(1, read, 'Read the conditions <small>fictional game model</small>', `<ul class="conditions">${t.conditions.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>${sectors(app)}${gates(app)}<p>${copy.control(tap)}</p>`)}
+        ${step(2, t.check.ok, def.gates.length > 0 ? 'Choose an entry and lay out the line' : 'Lay out the line', `<p>${copy.line}</p>${presets(app)}${routeCheck(app)}`)}
         ${step(
           3,
           marked === t.guideNotes.length,
@@ -159,15 +222,16 @@ export function tourPlanPanel(app: App, min = false): string {
           4,
           decision !== null,
           'Where does the snowcat wait? <small>optional</small>',
-          `<p>Tomas brings the sled to anyone who is hurt. Ines can stage the snowcat at <b>Timberline Cache</b> to shorten the ride to the Base Aid Station.</p>
+          `<p>${copy.snowcat}</p>
           <div class="choice" role="group" aria-label="Snowcat staging">
             ${button('stage', 'Stage at Timberline Cache', { data: { staged: '1', cam: 'ines' }, selected: decision === 'staged', reason: app.sim.checkSnowcatDecision(true), icon: 'snowcat' })}
             ${button('stage', 'Leave at Base Lodge', { data: { staged: '0', cam: 'ines' }, selected: decision === 'base', reason: app.sim.checkSnowcatDecision(false), icon: 'snowcat' })}
           </div>`,
         )}
       </ol>
-      ${button('tour-meet', 'Meet the Group at Summit', { primary: true, icon: 'group', reason: tour.checkMeetGroup() })}
-      ${t.check.connected && !t.check.ok ? '<p class="panel__note">You can meet the group with a closed sector on the line, but you cannot lead out until you reroute or it opens.</p>' : ''}
+      ${button('tour-meet', copy.meet, { primary: true, icon: 'group', reason: tour.checkMeetGroup() })}
+      ${t.check.connected && !t.check.ok ? `<p class="panel__note">You can meet the group with a closed ${def.gates.length > 0 ? 'sector or gate' : 'sector'} on the line, but you cannot lead out until you reroute or it opens.</p>` : ''}
+      ${def.canCancel ? `${button('tour-cancel', 'Cancel the Traverse', { icon: 'cross', reason: tour.checkCancel(), hint: 'call it off from here: everyone stays at Base Lodge' })}<p class="panel__note">If the conditions do not support the tour, calling it off or taking a line inside the resort is a sound result, and the debrief treats it as one.</p>` : ''}
       <p class="panel__note">${app.touch ? 'Tap <b>Field</b>, top right,' : 'Press <kbd>M</kbd>'} to see the same markers on the mountain. They are in the same places in both views.</p>
     </div>`}
   </aside>`;
@@ -179,20 +243,37 @@ export function tourMusterPanel(app: App, min = false): string {
   const tour = app.tour;
   if (!tour) return '';
   const t = tourOf(app);
+  const def = tour.tourDef;
+  const copy = copyOf(def);
   const count = t.guests.length;
   const leadOut = tour.checkLeadOut();
   const blocked = t.beaconsChecked && !t.check.ok;
-  const next = !t.beaconsChecked ? 'Next: check beacons' : leadOut ? 'Held at the summit' : 'Ready: lead out';
+  const next = !t.beaconsChecked ? 'Next: check beacons' : leadOut ? `Held ${copy.top}` : def.canCancel ? 'Your call: proceed, reroute, hold or cancel' : 'Ready: lead out';
+  const closed = `<div class="rcheck rcheck--closed" role="status"><div class="rcheck__top"><span>The marked line is not open</span><b class="no">${ICON.cross}Hold</b></div><p class="panel__note">${esc(t.check.issues[0]?.text ?? '')}. Reroute below, or hold the group here and finish the control work on the map.</p></div>`;
+  // The advanced tour puts the decision in front of the Lead whether or not the line is open: four calls, each a button or a list.
+  const calls = def.canCancel
+    ? `<h3>Your call <small>nothing past the rope is controlled or swept</small></h3>
+      ${gates(app)}
+      ${blocked ? closed : ''}
+      <div class="calls" role="group" aria-label="Your call">
+        ${button('tour-lead-out', 'Proceed', { primary: true, icon: 'follow', reason: leadOut, hint: leadOut ? undefined : `lead out on ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}` })}
+        ${button('tour-hold-top', 'Hold', { icon: 'hold', hint: `keep the group here and work ${ZONES[def.controlZone].name} from the map` })}
+        ${button('tour-cancel', 'Cancel the Traverse', { icon: 'cross', reason: tour.checkCancel(), hint: 'everyone goes down by the chair' })}
+      </div>
+      <h3>Reroute <small>another line from here</small></h3>
+      ${presets(app)}
+      <p class="panel__note">Calling it off or taking a line inside the resort is a sound result when the day does not support the gully, and the debrief treats it as one. A closed gate stays closed: marking a line through it does not open it.</p>`
+    : `${blocked ? `${closed}${presets(app)}` : ''}
+      ${button('tour-lead-out', 'Lead Out', { primary: true, icon: 'follow', reason: leadOut, hint: leadOut ? undefined : 'the group drops in behind you' })}`;
   return `<aside class="panel panel--briefing panel--tour panel--muster${min ? ' is-min' : ''}" aria-label="Your group">
-    <header class="panel__head"><div><h2>Summit Station · your group</h2><span class="chip">${min ? esc(next) : `${count} guests · Moxie sweeping`}</span></div><div class="panel__btns">${panelToggle(min)}</div></header>
+    <header class="panel__head"><div><h2>${esc(def.startName)} · your group</h2><span class="chip">${min ? esc(next) : `${count} guests · Moxie sweeping`}</span></div><div class="panel__btns">${panelToggle(min)}</div></header>
     ${markerPin(app)}
     ${min ? '' : `<div class="panel__scroll">
       <p class="panel__note">You are in front, the guests are lined up behind you, and <b>Moxie</b> sits behind the last guest. Nobody moves until you lead out.</p>
       ${roster(app, true)}
-      ${button('tour-beacons', t.beaconsChecked ? `Beacons: ${count} of ${count} carrying` : 'Check beacons', { icon: 'beacon', selected: t.beaconsChecked, reason: t.beaconsChecked ? null : tour.checkBeacons(), hint: t.beaconsChecked ? 'confirmed at the summit' : 'every guest, before anyone drops in' })}
+      ${button('tour-beacons', t.beaconsChecked ? `Beacons: ${count} of ${count} carrying` : def.canCancel ? 'Check beacons and kit' : 'Check beacons', { icon: 'beacon', selected: t.beaconsChecked, reason: t.beaconsChecked ? null : tour.checkBeacons(), hint: t.beaconsChecked ? `confirmed ${copy.top}` : 'every guest, before anyone drops in' })}
       <p class="panel__note">A beacon is carried equipment. It is what the Echo Probe listens for if someone is buried. It does not show where a guest is.</p>
-      ${blocked ? `<div class="rcheck rcheck--closed" role="status"><div class="rcheck__top"><span>The marked line is not open</span><b class="no">${ICON.cross}Hold</b></div><p class="panel__note">${esc(t.check.issues[0]?.text ?? '')}. Reroute below, or hold the group here and finish the control work on the map.</p></div>${presets(app)}` : ''}
-      ${button('tour-lead-out', 'Lead Out', { primary: true, icon: 'follow', reason: leadOut, hint: leadOut ? undefined : 'the group drops in behind you' })}
+      ${calls}
     </div>`}
   </aside>`;
 }
@@ -208,14 +289,15 @@ export function tourRosterPanel(app: App, min = false): string {
     ${markerPin(app)}
     ${min ? '' : `<div class="panel__scroll">
       ${roster(app, false)}
-      <div class="panel__actions">${button('tour-hold', 'Hold / Regroup', { icon: 'hold', small: true, reason: tour.checkHold() })}${button('tour-follow', 'Follow Me', { icon: 'follow', small: true, reason: tour.checkFollow() })}</div>
+      <div class="panel__actions">${button('tour-hold', 'Hold / Regroup', { icon: 'hold', small: true, reason: tour.checkHold() })}${button('tour-follow', 'Follow Me', { icon: 'follow', small: true, reason: tour.checkFollow() })}${tour.tourDef.pace ? button('tour-slow', 'Slow the Pace', { icon: 'slow', small: true, reason: tour.checkSlow() }) : ''}</div>
+      ${tour.tourDef.alternates.length > 0 ? `<h3>Alternate exit <small>turn round before the gate</small></h3>${button('tour-alternate', 'Take the Alternate Exit', { icon: 'flag', small: true, reason: tour.checkAlternate(), hint: 'moves the rest of the line inside the resort' })}` : ''}
       <h3>Marked line <small>move a marker if the plan has changed</small></h3>
       ${routeCheck(app)}
     </div>`}
   </aside>`;
 }
 
-/** Hold / Regroup and Follow Me for a keyboard: two buttons above the ability bar, each with its key. */
+/** The group commands for a keyboard: buttons above the ability bar, each with its key. */
 export function tourCommands(app: App): string {
   const tour = app.tour;
   const s = app.sim.state;
@@ -226,10 +308,11 @@ export function tourCommands(app: App): string {
   const hold = tour.checkHold();
   const follow = tour.checkFollow();
   const gathered = !!t.hold && t.order === 'hold' && t.hold.gathered >= t.hold.of && s.phase === 'tour';
-  return `<div class="cmds" role="group" aria-label="Group commands">${cmd('tour-hold', 'R', 'Hold / Regroup', 'hold', hold, !!t.alert && !t.alert.held)}${cmd('tour-follow', 'T', 'Follow Me', 'follow', follow, gathered && !follow)}</div>`;
+  const slow = tour.tourDef.pace ? cmd('tour-slow', 'Y', 'Slow the Pace', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
+  return `<div class="cmds" role="group" aria-label="Group commands">${cmd('tour-hold', 'R', 'Hold / Regroup', 'hold', hold, !!t.alert && !t.alert.held)}${cmd('tour-follow', 'T', 'Follow Me', 'follow', follow, gathered && !follow)}${slow}</div>`;
 }
 
-/** The same two commands as thumb buttons, beside the action button. */
+/** The same commands as thumb buttons, beside the action button. */
 export function tourDeckCommands(app: App): string {
   const tour = app.tour;
   const s = app.sim.state;
@@ -243,7 +326,8 @@ export function tourDeckCommands(app: App): string {
   const holdButton = qt('tour-hold', 'Hold / Regroup', 'Hold', 'hold', hold, !!t.alert && !t.alert.held);
   // While someone is missing the search tools need the room, and Follow Me has to wait in any case.
   if (s.phase === 'incident') return t.alert && !t.alert.held ? holdButton : '';
-  return `${holdButton}${qt('tour-follow', 'Follow Me', 'Follow', 'follow', follow, gathered && !follow)}`;
+  const slow = tour.tourDef.pace ? qt('tour-slow', 'Slow the Pace', 'Slow', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
+  return `${holdButton}${qt('tour-follow', 'Follow Me', 'Follow', 'follow', follow, gathered && !follow)}${slow}`;
 }
 
 /** What needs the Lead's attention right now: a missing guest first, then anyone starting to go wrong. */
@@ -261,6 +345,7 @@ export function tourNotices(app: App): string {
     out.push(`<div class="hintline hintline--warn" role="status" data-key="tw${w.id}">${ICON.group}<span>${esc(w.text)}</span></div>`);
   }
   if (t.offRoute && !t.alert) out.push(`<div class="hintline hintline--warn" role="status" data-key="tour-off">${ICON.flag}<span>You are off the marked line. The group follows your track, not the markers.</span></div>`);
+  if (t.pace === 'slow' && s.phase === 'tour' && !t.alert && t.warnings.length === 0) out.push(`<div class="hintline" role="status" data-key="tour-pace">${ICON.slow}<span>Slow pace. <b>Follow Me</b>${app.touch ? '' : ' <kbd>T</kbd>'} picks it back up.</span></div>`);
   return out.join('');
 }
 
@@ -280,9 +365,19 @@ export function tourClock(app: App): string {
 }
 
 export function tourSectorLine(app: App): string {
-  const z = app.sim.state.zones['kestrel-chutes'];
+  const def = defOf(app);
+  const t = app.sim.state.tour;
+  if (!def || !t) return '';
+  // A tour that can leave the resort shows the gate its line goes by. Otherwise it is the sector the control work is for.
+  if (def.gates.length > 0) {
+    if (t.committed) return `<span class="heli heli--standby" id="tour-sector">${ICON.query}Out of bounds: no patrol sweep</span>`;
+    const gate = t.access.find((a) => t.check.entries.some((name) => name.toLowerCase() === a.name.toLowerCase()));
+    if (!gate) return `<span class="heli heli--flyable" id="tour-sector">${ICON.check}Line stays in bounds</span>`;
+    return `<span class="heli heli--${gate.open ? 'flyable' : 'grounded'}" id="tour-sector">${ICON[gate.open ? 'check' : 'cross']}${esc(gate.name)} ${gate.open ? 'open' : 'closed'}</span>`;
+  }
+  const z = app.sim.state.zones[def.controlZone];
   const words = z.status === 'open' ? 'open' : z.status === 'closed' ? 'closed' : z.status === 'needs-recheck' ? 'needs recheck' : 'rechecked, closed';
-  return `<span class="heli heli--${z.status === 'open' ? 'flyable' : z.status === 'closed' ? 'grounded' : 'standby'}">${ICON[z.status === 'open' ? 'check' : z.status === 'closed' ? 'cross' : 'query']}Kestrel Chutes ${words}</span>`;
+  return `<span class="heli heli--${z.status === 'open' ? 'flyable' : z.status === 'closed' ? 'grounded' : 'standby'}">${ICON[z.status === 'open' ? 'check' : z.status === 'closed' ? 'cross' : 'query']}${esc(ZONES[def.controlZone].name)} ${words}</span>`;
 }
 
 /** The group's card in the crew strip: one pip per guest. */
@@ -293,15 +388,16 @@ export function tourGroupCard(app: App): { line: string; extra: string; cls: str
   const pips = t.guests
     .map((g) => `<i class="${g.status === 'separated' ? '' : g.status === 'located' || g.status === 'awaiting-rescue' ? 'half' : 'on'}"></i>`)
     .join('');
+  const top = defOf(app)?.startName ?? 'the top';
   const line =
     s.phase === 'muster'
       ? t.beaconsChecked
-        ? 'Ready at Summit Station'
-        : 'Waiting at Summit Station'
+        ? `Ready at ${top}`
+        : `Waiting at ${top}`
       : t.hold && t.order === 'hold'
         ? `${t.hold.gathered >= t.hold.of ? 'Gathered' : `${t.hold.gathered} of ${t.hold.of} in`}: ${t.hold.name}`
         : t.headcount.withGroup > 0
-          ? `Following · strung out ${Math.round(t.spread / 10) * 10} m`
+          ? `${t.pace === 'slow' ? 'Following at a slow pace' : 'Following'} · strung out ${Math.round(t.spread / 10) * 10} m`
           : 'Nobody on the line';
   return {
     name: `Group · ${headcountWords(t)}`,
@@ -334,7 +430,16 @@ export function tourObjectives(app: App): { title: string; items: TourObjective[
     else if (hold) items.push({ done: gathered, text: gathered ? `Everyone is in at ${hold.name}` : `Wait for the group: ${hold.gathered} of ${hold.of} in at ${hold.name}` });
     if (hold) items.push({ done: false, text: how('Call them on: Follow Me (T)', 'Call them on: tap Follow') });
     if (next) items.push({ done: false, text: `${how('Ride the marked line (G)', 'Ride the Line')} to ${next.name}: ${Math.round(dist(next.pos, s.player.pos) / 10) * 10} m` });
-    for (const w of t.warnings) items.push({ done: false, text: `${w.text}. ${how('Hold / Regroup (R) calls them back', 'Tap Hold to call them back')}` });
+    // Riders who have stopped above the same pitch are one thing to deal with, and one line.
+    const stopped = t.warnings.filter((w) => w.kind === 'hesitating');
+    if (stopped.length > 1) {
+      items.push({ done: false, text: `${stopped.length} riders have stopped above the steep pitch and want a word. ${how('Slow the Pace (Y) or Follow Me (T) gets them moving', 'Tap Slow or Follow to get them moving')}` });
+    }
+    for (const w of t.warnings) {
+      if (w.kind === 'hesitating' && stopped.length > 1) continue;
+      const fix = w.kind === 'hesitating' ? how('Slow the Pace (Y) or Follow Me (T) gets them moving', 'Tap Slow or Follow to get them moving') : how('Hold / Regroup (R) calls them back', 'Tap Hold to call them back');
+      items.push({ done: false, text: `${w.text}. ${fix}` });
+    }
     items.push({ done: home === t.headcount.total, text: `Headcount at Base Lodge: ${home} of ${t.headcount.total} accounted for` });
     const title = hold ? (gathered ? `Group gathered: ${hold.name}` : `Regrouping: ${hold.name}`) : next ? `Leading the group to ${next.name}` : 'Bring everyone in to Base Lodge';
     return { title, items, extra: '' };
@@ -358,7 +463,7 @@ export function tourObjectives(app: App): { title: string; items: TourObjective[
       items.push({ done: false, text: action?.id === 'handover' && !action.ok ? `Wait for Tomas: ${action.reason}` : how('Hand over to Tomas (E). He takes them to the Base Aid Station', 'Hand Over to Tomas. He takes them to the Base Aid Station') });
     }
     items.push({ done: false, text: 'Then go back to the group and call Follow Me', optional: true });
-    return { title: alert?.kind === 'avalanche' ? `Slide in Kestrel Chutes: ${names || 'guests'} missing` : `Missing from the group: ${names || 'a guest'}`, items, extra: '' };
+    return { title: alert?.kind === 'avalanche' ? `Slide in ${ZONES[tour.tourDef.slab.zone].name}: ${names || 'guests'} missing` : `Missing from the group: ${names || 'a guest'}`, items, extra: '' };
   }
   return null;
 }
@@ -368,27 +473,46 @@ export function tourObjectives(app: App): { title: string; items: TourObjective[
 /** The top of the briefing for a tour seed: the same board, with the tour's own heading and summary. */
 export function tourBoardIntro(app: App): string {
   const t = tourOf(app);
-  return `<h1 id="board-title" tabindex="-1">Kestrel to the Cache</h1>
-      <p class="board__lead">An in-bounds guided backcountry tour. <b>${t.guests.length} guests</b> follow the line you mark from Summit Station through Kestrel Chutes and Spruce Glades, out along Cache Road to Base Lodge. You lead, <b>Moxie</b> sweeps behind the last guest, and <b>Tomas</b> is on call with the sled. It ends with a headcount, not a stopwatch.</p>`;
+  const def = defOf(app);
+  if (!def) return '';
+  return `<h1 id="board-title" tabindex="-1">${esc(def.name)}</h1>
+      <p class="board__lead">${copyOf(def).lead(t.guests.length)}</p>`;
 }
 
 export function tourBoardControls(app: App): string {
+  const pace = !!defOf(app)?.pace;
   return app.touch
-    ? '<p class="board__controls"><b>Map</b> to mark the line: pick a marker, tap the mountain · left thumb on the stick to lead · <b>Hold</b> and <b>Follow</b> beside the action button talk to the group · <b>Tools</b> holds every ability</p>'
-    : '<p class="board__controls"><kbd>WASD</kbd>/<kbd>arrows</kbd> lead · <kbd>R</kbd> Hold / Regroup · <kbd>T</kbd> Follow Me · <kbd>G</kbd> ride the marked line · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>Space</kbd> pause</p>';
+    ? `<p class="board__controls"><b>Map</b> to mark the line: pick a marker, tap the mountain · left thumb on the stick to lead · ${pace ? '<b>Hold</b>, <b>Follow</b> and <b>Slow</b>' : '<b>Hold</b> and <b>Follow</b>'} beside the action button talk to the group · <b>Tools</b> holds every ability</p>`
+    : `<p class="board__controls"><kbd>WASD</kbd>/<kbd>arrows</kbd> lead · <kbd>R</kbd> Hold / Regroup · <kbd>T</kbd> Follow Me · ${pace ? '<kbd>Y</kbd> Slow the Pace · ' : ''}<kbd>G</kbd> ride the marked line · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>Space</kbd> pause</p>`;
 }
 
 export function tourDebriefSection(app: App): string {
   const d = app.sim.state.debrief?.tour;
   if (!d) return '';
+  const style = defOf(app)?.roster ?? 'full';
   const list = (items: string[]): string => `<ul class="tourlist">${items.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>`;
   const tone = (status: TourGuestStatus): string => (status === 'at-lodge' ? 'home' : status === 'handed-off' ? 'care' : 'out');
+  const headcount = `<ol class="roster roster--debrief" id="debrief-headcount">${d.headcount.map((g) => `<li class="guest guest--${tone(g.status)}"><span class="tick">${g.status === 'at-lodge' || g.status === 'handed-off' ? ICON.check : ICON.cross}</span><span class="guest__who"><b>${esc(g.name)}</b><small>${esc(g.how)}</small></span><span class="guest__status guest__status--${tone(g.status)}">${rosterWord({ status: g.status, trouble: null }, style)}</span></li>`).join('')}</ol>`;
+  const none = '<p class="debrief__words">None. Nobody left the group and nobody was hurt.</p>';
+  // The advanced tour reports the decisions as well as the descent, each under its own heading.
+  if (d.decisions && d.rescues) {
+    return `<section class="debrief__tour" id="debrief-tour">
+    <h2>Guests accounted for</h2>
+    ${headcount}
+    <h2>Leadership decisions</h2>${list(d.decisions)}
+    <h2>Route chosen</h2>${d.route.length ? list(d.route) : '<p class="debrief__words">No route was ridden.</p>'}
+    <h2>Regroup decisions</h2>${d.regroups.length ? list(d.regroups) : '<p class="debrief__words">The group was never on the hill to regroup.</p>'}
+    <h2>Separation incidents</h2>${d.incidents.length ? list(d.incidents) : none}
+    <h2>Rescue outcomes</h2>${list(d.rescues)}
+    <h2>Guest experience</h2><p class="debrief__words">${esc(d.experience)}</p>
+  </section>`;
+  }
   return `<section class="debrief__tour">
     <h2>Headcount</h2>
-    <ol class="roster roster--debrief" id="debrief-headcount">${d.headcount.map((g) => `<li class="guest guest--${tone(g.status)}"><span class="tick">${g.status === 'at-lodge' || g.status === 'handed-off' ? ICON.check : ICON.cross}</span><span class="guest__who"><b>${esc(g.name)}</b><small>${esc(g.how)}</small></span><span class="guest__status guest__status--${tone(g.status)}">${STATUS_WORDS[g.status]}</span></li>`).join('')}</ol>
+    ${headcount}
     <h2>Guest experience</h2><p class="debrief__words">${esc(d.experience)}</p>
     <h2>Route and regroup choices</h2>${list([...d.route, ...d.regroups])}
-    <h2>Incidents</h2>${d.incidents.length ? list(d.incidents) : '<p class="debrief__words">None. Nobody left the group and nobody was hurt.</p>'}
+    <h2>Incidents</h2>${d.incidents.length ? list(d.incidents) : none}
   </section>`;
 }
 

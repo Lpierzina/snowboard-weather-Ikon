@@ -15,7 +15,7 @@ import { ICON } from './icons';
 const FILES = import.meta.glob<string>('../assets/camera/*.webp', { eager: true, query: '?url', import: 'default' });
 
 export function shotUrl(file: string): string | null {
-  return FILES[`../assets/camera/${file}`] ?? null;
+  return file === '' ? null : (FILES[`../assets/camera/${file}`] ?? null);
 }
 
 /** The existing game icon for each subject: a roster portrait where there is one, a tool icon where there is not. */
@@ -28,6 +28,7 @@ const FALLBACK: Record<CameraSubject, { portrait?: string; icon?: IconName }> = 
   drone: { portrait: 'drone' },
   cannon: { icon: 'ridge-cannon' },
   probe: { icon: 'probe' },
+  group: { icon: 'group' },
 };
 
 /** Height of the compact card, and of the caption row under a photo. Both match hud.css. */

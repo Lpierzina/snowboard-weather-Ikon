@@ -26,8 +26,9 @@ export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
 
 /** Every legal phase change on a guided tour. An incident can open and close more than once. */
 export const TOUR_TRANSITIONS: Record<Phase, readonly Phase[]> = {
-  briefing: ['muster'],
-  muster: ['tour'],
+  // Straight to the debrief from the plan or the top is a tour called off before anyone dropped in.
+  briefing: ['muster', 'debrief'],
+  muster: ['tour', 'debrief'],
   tour: ['incident', 'debrief'],
   incident: ['tour'],
   opening: [],
@@ -391,7 +392,7 @@ export type SimEvent =
   | { kind: 'restricted'; zoneId: ZoneId }
   | { kind: 'tour'; cue: TourCue; guestId?: number };
 
-export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall';
+export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'slow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall';
 
 export type EvacMode = 'snowcat' | 'sled' | 'helicopter';
 
@@ -560,10 +561,14 @@ export interface TourRouteCheck {
   issues: TourRouteIssue[];
   /** The managed zones the line passes through, in order. */
   zones: ManagedZoneId[];
+  /** Out-of-bounds zones the line enters, and the access gates it goes in by. Empty on an in-bounds line. */
+  backcountry: ZoneId[];
+  entries: string[];
 }
 
 export type TourGuestStatus = 'with-group' | 'separated' | 'located' | 'awaiting-rescue' | 'at-lodge' | 'handed-off';
-export type TourTrouble = 'drifting' | 'lagging' | 'stopped' | 'missed-turn' | 'refusing';
+/** `hesitating` is a careful rider stopped above an exposed pitch, waiting for a word from the Lead. */
+export type TourTrouble = 'drifting' | 'lagging' | 'stopped' | 'missed-turn' | 'refusing' | 'hesitating';
 export type TourIncidentKind = 'lost' | 'injury' | 'tree-well' | 'avalanche';
 
 /** One guest on the tour, by roster order. `id` is also their index in `MissionState.guests`. */
@@ -634,6 +639,8 @@ export interface TourTransport {
   names: string[];
   /** On the sled behind Tomas, in the snowcat with Ines, or done. */
   carrier: 'sled' | 'snowcat' | 'delivered';
+  /** Tomas is pulling the rescue sled by hand, out to where he left the snowmobile. */
+  hauling: boolean;
   to: 'aid' | 'cat';
   pos: Vec;
   facing: Vec;
@@ -666,7 +673,19 @@ export interface TourStats {
   falls: number;
   /** Seconds guests stood waiting during incidents. */
   waitSeconds: number;
-  exit: 'cache-road' | 'homeward' | 'other' | null;
+  exit: 'cache-road' | 'homeward' | 'glades-runout' | 'other' | null;
+  /** Times the Lead called Slow the Pace. */
+  slows: number;
+  /** Times a careful rider stopped above an exposed pitch and had to be talked down it. */
+  hesitations: number;
+  /** The calls the Lead made that shaped the day, in order: proceed, reroute, hold, alternate exit, cancel. */
+  decisions: TourDecision[];
+  /** The access gate the group went out of bounds by, and whether it was posted open. Null on an in-bounds day. */
+  entry: { name: string; open: boolean } | null;
+  /** Where the traverse was called off, when it was. */
+  cancelled: 'plan' | 'muster' | null;
+  /** What the fictional conditions were, for the debrief to weigh the calls against. Filled when the tour ends. */
+  conditions: { supported: boolean; why: string } | null;
   /** The route preset the plan started from, and whether it was changed. */
   preset: string;
   edited: boolean;
@@ -677,13 +696,36 @@ export interface TourStats {
     notesMarked: number;
     notesTotal: number;
     zones: ManagedZoneId[];
-    /** Whether Kestrel Chutes had been rechecked and reopened. */
-    kestrelOpen: boolean;
-    kestrelControl: 'none' | 'recheck' | 'cannon-no-result' | 'cannon-release';
+    /** Out-of-bounds zones on the line, and the gates it went in by. */
+    backcountry: ZoneId[];
+    entries: string[];
+    /** The sector today's control work is for: Kestrel Chutes on Kestrel to the Cache, North Bowl on the Hourglass Traverse. */
+    controlZone: ManagedZoneId;
+    /** Whether it had been rechecked and reopened. */
+    controlOpen: boolean;
+    control: 'none' | 'recheck' | 'cannon-no-result' | 'cannon-release';
   } | null;
 }
 
+export interface TourDecision {
+  kind: 'proceed' | 'reroute' | 'hold' | 'alternate' | 'cancel';
+  text: string;
+  /** Tour-clock second, or -1 before leading out. */
+  at: number;
+}
+
+/** A way out of bounds, and how it stands right now. */
+export interface TourAccess {
+  id: string;
+  name: string;
+  open: boolean;
+  /** Why it is closed, or what it leads to. */
+  note: string;
+}
+
 export interface TourState {
+  /** Which tour this is. The definition it names lives in sim/tours.ts. */
+  tourId: 'kestrel' | 'hourglass';
   stage: 'plan' | 'muster' | 'descent' | 'complete';
   /** The fictional conditions board for the tour terrain. */
   conditions: string[];
@@ -694,7 +736,17 @@ export interface TourState {
   check: TourRouteCheck;
   guests: TourGuest[];
   beaconsChecked: boolean;
+  /** The access gates on this tour and whether each is open. Empty when the tour stays in bounds. */
+  access: TourAccess[];
   order: 'follow' | 'hold';
+  /** `slow` after Slow the Pace: the Lead rides slower and nobody is pushed. Follow Me puts it back. */
+  pace: 'normal' | 'slow';
+  /** The group is inside out-of-bounds terrain: no alternate exit from here. */
+  committed: boolean;
+  /** Where Tomas left the snowmobile when the tracks ran out and he went on foot. Null while he is on it. */
+  parkedSled: { pos: Vec; name: string } | null;
+  /** The last thing the group did together, and when on the shift clock: for the Patrol Camera, which reads nothing else about it. */
+  moment: { kind: 'drop-in' | 'regroup' | 'lodge'; at: number; text: string } | null;
   /** Where the group is gathering or gathered, when it has been told to. */
   hold: { name: string; pos: Vec; gathered: number; of: number } | null;
   /** Seconds since leading out. */
@@ -719,6 +771,9 @@ export interface TourDebrief {
   regroups: string[];
   incidents: string[];
   experience: string;
+  /** The Hourglass Traverse adds these two sections. */
+  rescues?: string[];
+  decisions?: string[];
 }
 
 export interface MissionState {
