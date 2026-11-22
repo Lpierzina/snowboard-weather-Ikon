@@ -11,7 +11,7 @@ import type { HazardBand, PublicReadings } from './snowpack';
  * A guided tour runs briefing (the plan), muster, tour, and drops into incident
  * and back out of it as often as the run needs, then debrief.
  */
-export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief' | 'muster' | 'tour';
+export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief' | 'muster' | 'tour' | 'practice';
 
 /** Every legal phase change on a patrol shift. Anything else is a bug. */
 export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
@@ -23,6 +23,7 @@ export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   debrief: [],
   muster: [],
   tour: [],
+  practice: [],
 };
 
 /** Every legal phase change on a guided tour. An incident can open and close more than once. */
@@ -36,6 +37,7 @@ export const TOUR_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   storm: [],
   evacuation: [],
   debrief: [],
+  practice: [],
 };
 
 export type Result = { ok: true } | { ok: false; reason: string };
@@ -783,11 +785,52 @@ export interface TourDebrief {
   decisions?: string[];
 }
 
+/** The places the Riding Playground sets the rider down. */
+export type StationId = 'groomed' | 'turns' | 'stop' | 'powder' | 'deep' | 'wind' | 'trees' | 'rocks';
+
+/** One gate of the linked-turns course: two poles the rider goes between. */
+export interface PracticeGate {
+  left: Vec;
+  right: Vec;
+  state: 'ahead' | 'cleared' | 'missed';
+}
+
+/** The Riding Playground: where the rider was set down, the course, and what the last few seconds measured. */
+export interface PlaygroundState {
+  station: StationId;
+  gates: PracticeGate[];
+  course: {
+    state: 'ready' | 'running' | 'done';
+    /** Seconds on the course so far, or for the finished run. */
+    time: number;
+    cleared: number;
+    missed: number;
+    best: number | null;
+  };
+  /** The stopping area below the course: the line across the run, and how far past it the rider came to rest. */
+  stop: { a: Vec; b: Vec; length: number; state: 'ready' | 'stopping' | 'stopped'; from: number; distance: number | null };
+  /** Whether guests are riding the lift and the runs, for traffic to ride among. */
+  traffic: boolean;
+  readout: {
+    topSpeed: number;
+    /** The tightest turn held since the rider was set down, in metres, and the one being made now. */
+    tightest: number | null;
+    radius: number | null;
+    /** The last hard stop: the speed it started from and the distance it took. */
+    brakeFrom: number | null;
+    brakeDistance: number | null;
+    /** Seconds from standing to nine tenths of cruising speed, the last time the rider set off. */
+    toSpeed: number | null;
+  };
+}
+
 export interface MissionState {
   seed: string;
   scenarioName: string;
   /** Null on a patrol shift. */
   tour: TourState | null;
+  /** Null everywhere but the Riding Playground. */
+  playground: PlaygroundState | null;
   phase: Phase;
   paused: boolean;
   clock: {

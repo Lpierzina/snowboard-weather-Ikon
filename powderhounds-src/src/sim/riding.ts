@@ -116,6 +116,40 @@ export const RIDE: Record<RiderKind, RideTuning> = {
   },
 };
 
+/** The table as shipped, so the Riding Playground can change a number and put it back. */
+const RIDE_DEFAULTS: Record<RiderKind, RideTuning> = { ski: { ...RIDE.ski }, board: { ...RIDE.board } };
+
+/** The numbers the Riding Playground offers for tuning, with how far one press moves each and where it stops. */
+export const TUNABLE: readonly { key: keyof RideTuning; label: string; unit: string; step: number; min: number; max: number }[] = [
+  { key: 'down', label: 'Top speed', unit: 'm/s', step: 5, min: 60, max: 180 },
+  { key: 'push', label: 'Acceleration', unit: 'm/s²', step: 4, min: 12, max: 90 },
+  { key: 'gravity', label: 'Pull of the hill', unit: 'm/s²', step: 8, min: 0, max: 200 },
+  { key: 'brake', label: 'Braking', unit: 'm/s²', step: 20, min: 80, max: 520 },
+  { key: 'settle', label: 'Glide to a stop', unit: 'm/s²', step: 10, min: 40, max: 300 },
+  { key: 'radius', label: 'Turn radius', unit: 'm', step: 2, min: 8, max: 80 },
+  { key: 'radiusPerSpeed', label: 'Radius per m/s', unit: 'm', step: 0.02, min: 0.05, max: 0.6 },
+  { key: 'response', label: 'Edge response', unit: '/s', step: 0.5, min: 2, max: 16 },
+  { key: 'leanAt', label: 'Pull for full lean', unit: 'm/s²', step: 15, min: 90, max: 520 },
+];
+
+/** Move one number of one column by one press, up or down. Returns the value it now has. */
+export function tuneRide(kind: RiderKind, key: keyof RideTuning, direction: -1 | 1): number {
+  const spec = TUNABLE.find((t) => t.key === key);
+  if (!spec) return RIDE[kind][key];
+  const next = clamp(RIDE[kind][key] + direction * spec.step, spec.min, spec.max);
+  RIDE[kind][key] = Math.round(next * 1000) / 1000;
+  return RIDE[kind][key];
+}
+
+/** Put every number back to the shipped table. Every scenario starts by calling this. */
+export function resetRideTuning(): void {
+  for (const kind of ['ski', 'board'] as const) Object.assign(RIDE[kind], RIDE_DEFAULTS[kind]);
+}
+
+export function rideTuned(): boolean {
+  return (['ski', 'board'] as const).some((kind) => TUNABLE.some((t) => RIDE[kind][t.key] !== RIDE_DEFAULTS[kind][t.key]));
+}
+
 /** Tunable, and the same for both: edges, hits and the sustained-turn check. */
 export const RIDE_RULES = {
   /** Lean at which an edge counts as biting, and the lean it has to drop under before the next one can. */

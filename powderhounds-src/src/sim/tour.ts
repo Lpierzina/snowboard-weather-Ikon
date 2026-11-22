@@ -26,14 +26,13 @@ import { GUEST_NAMES } from './dispatch';
 import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
 import { MissionSim, TUNING } from './mission';
-import type { HitKind } from './obstacles';
 import { OBSTACLE, moveThrough } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
 import { EDGES, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, zoneAt } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { RideState } from './riding';
-import { haltRide, headingVec, stepRide } from './riding';
+import { haltRide } from './riding';
 import { findRoute, followPath, remainingPath } from './routes';
 import { tourGroupSize } from './scenario';
 import { MOXIE, resumeMoxie, stepMoxie } from './search';
@@ -143,8 +142,6 @@ export const TOUR = {
 
 const STATUS_WORDS: Record<ZoneStatus, string> = { open: 'open', closed: 'closed', 'needs-recheck': 'waiting on a recheck', rechecked: 'rechecked and not yet reopened' };
 
-const HIT_WORDS: Record<HitKind, string> = { tree: 'a tree', bush: 'a stunted spruce', boulder: 'a boulder', rock: 'the rock', cliff: 'the rock', building: 'a wall', edge: 'the boundary' };
-
 /** Places the debrief names the way down by, and how near the Lead has to pass to have used them. */
 const PASSED: readonly (readonly [NodeId, number])[] = [
   ['tower-three', 130],
@@ -250,7 +247,6 @@ const musterRows = (count: number): number => Math.ceil(count / (count > 6 ? 3 :
 
 export class TourSim extends MissionSim {
   /** Bumps the Lead's ride has already been heard for. */
-  private bumpsSeen = 0;
   private riders: Rider[] = [];
   private trail: Vec[] = [];
   private arcs: number[] = [];
@@ -1387,19 +1383,7 @@ export class TourSim extends MissionSim {
       p.channel = null;
       this.toast('Interrupted', 'warn');
     }
-    const pace = s.phase === 'tour' && this.t.pace === 'slow' ? TOUR.slowPace : 1;
-    const out = stepRide(ride, { steer, brake: this.brake, target: steering ? null : p.moveTarget, through: this.through, pace }, this.snow, dt);
-    if (out.arrived) p.moveTarget = null;
-    if (out.tumbled) {
-      this.emit({ kind: 'ride', cue: 'tumble', at: { ...ride.pos } });
-      this.toast(`You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Unhurt: take it slower through here`, 'warn');
-    } else if (out.hit && ride.bumps !== this.bumpsSeen && out.hit.kind !== 'edge') {
-      this.emit({ kind: 'ride', cue: 'bump', at: { ...ride.pos } });
-    }
-    this.bumpsSeen = ride.bumps;
-    p.pos = { ...ride.pos };
-    p.facing = headingVec(ride);
-    p.moving = ride.speed > 1.5;
+    const out = this.ridePlayer(dt, s.phase === 'tour' && this.t.pace === 'slow' ? TOUR.slowPace : 1);
     this.t.stats.distance += out.moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
   }

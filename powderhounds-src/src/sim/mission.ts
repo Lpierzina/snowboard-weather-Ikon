@@ -46,8 +46,10 @@ import {
 } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
+import type { HitKind } from './obstacles';
 import { OBSTACLE, moveThrough } from './obstacles';
-import { newRide } from './riding';
+import type { RideResult, RideState } from './riding';
+import { headingVec, newRide, stepRide } from './riding';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
@@ -166,6 +168,8 @@ const START = {
   moxie: { x: 978, y: 4470 },
 };
 
+const HIT_WORDS: Record<HitKind, string> = { tree: 'a tree', bush: 'a stunted spruce', boulder: 'a boulder', rock: 'the rock', cliff: 'the rock', building: 'a wall', edge: 'the boundary' };
+
 export class MissionSim {
   readonly state: MissionState;
   readonly scenario: Scenario;
@@ -176,6 +180,7 @@ export class MissionSim {
   /** Held brake, and whether the click-to-move destination is one to ride through or to stop on. */
   protected brake = false;
   protected through = false;
+  private bumpsSeen = 0;
   /** The snow for this shift: the surface under any point, and where it has been ridden. */
   readonly snow: SnowField;
   protected moxieBrain: MoxieBrain = newMoxieBrain();
@@ -275,6 +280,7 @@ export class MissionSim {
       seed,
       scenarioName: sc.name,
       tour: null,
+      playground: null,
       phase: 'briefing',
       paused: false,
       clock: { shift: 0, incident: null, incidentRunning: false, openingRemaining: TUNING.openingSeconds, phaseElapsed: 0 },
@@ -536,6 +542,33 @@ export class MissionSim {
 
   protected dismount(): void {
     this.state.player.ride = null;
+  }
+
+  /**
+   * One step of the player's ride: what is being steered, the brake, a spot to ride to, and whatever is in the way.
+   * `pace` is a share of cruising speed, for a Lead holding the group's pace down.
+   */
+  protected ridePlayer(dt: number, pace = 1): RideResult {
+    const p = this.state.player;
+    if (!p.ride) this.mount();
+    const ride = p.ride as RideState;
+    // Anything that put the player somewhere else did it by moving `pos`; the ride follows.
+    ride.pos = { ...p.pos };
+    const steer = { x: this.input.x, y: this.input.y };
+    const steering = length(steer) >= 0.01;
+    const out = stepRide(ride, { steer, brake: this.brake, target: steering ? null : p.moveTarget, through: this.through, pace }, this.snow, dt);
+    if (out.arrived) p.moveTarget = null;
+    if (out.tumbled) {
+      this.emit({ kind: 'ride', cue: 'tumble', at: { ...ride.pos } });
+      this.toast(`You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Unhurt: take it slower through here`, 'warn');
+    } else if (out.hit && ride.bumps !== this.bumpsSeen && out.hit.kind !== 'edge') {
+      this.emit({ kind: 'ride', cue: 'bump', at: { ...ride.pos } });
+    }
+    this.bumpsSeen = ride.bumps;
+    p.pos = { ...ride.pos };
+    p.facing = headingVec(ride);
+    p.moving = ride.speed > 1.5;
+    return out;
   }
 
   // -------------------------------------------------------------------------

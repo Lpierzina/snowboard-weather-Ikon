@@ -116,6 +116,23 @@ function cellAt(p: Vec): readonly Obstacle[] {
   return grid.get(key(Math.floor(p.x / OBSTACLE.cell), Math.floor(p.y / OBSTACLE.cell))) ?? [];
 }
 
+/** Every trunk, bush and boulder standing inside a box, each once. For views: what is around a rider. */
+export function obstaclesIn(minX: number, minY: number, maxX: number, maxY: number): Obstacle[] {
+  if (!props) build();
+  const found: Obstacle[] = [];
+  const c = OBSTACLE.cell;
+  for (let cy = Math.floor(minY / c); cy <= Math.floor(maxY / c); cy++) {
+    for (let cx = Math.floor(minX / c); cx <= Math.floor(maxX / c); cx++) {
+      for (const o of grid.get(key(cx, cy)) ?? []) {
+        if (o.pos.x < minX || o.pos.x > maxX || o.pos.y < minY || o.pos.y > maxY) continue;
+        // An obstacle is filed under every cell it reaches into; count it in the one its centre is in.
+        if (Math.floor(o.pos.x / c) === cx && Math.floor(o.pos.y / c) === cy) found.push(o);
+      }
+    }
+  }
+  return found;
+}
+
 /** The nearest trunk, bush or boulder within `reach` of a point, measured to its surface. */
 export function nearestObstacle(p: Vec, reach: number): { obstacle: Obstacle; gap: number } | null {
   if (!props) build();
