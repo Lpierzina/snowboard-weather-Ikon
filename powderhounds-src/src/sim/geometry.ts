@@ -142,3 +142,34 @@ export function rotate(a: Vec, radians: number): Vec {
   const s = Math.sin(radians);
   return { x: a.x * c - a.y * s, y: a.x * s + a.y * c };
 }
+
+/** A polyline shifted sideways by `offset` world units. */
+export function offsetPath(points: readonly Vec[], offset: number): Vec[] {
+  return points.map((p, i) => {
+    const a = points[Math.max(0, i - 1)];
+    const b = points[Math.min(points.length - 1, i + 1)];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: p.x - (dy / len) * offset, y: p.y + (dx / len) * offset };
+  });
+}
+
+/** Points every `spacing` units along a polyline, with the local direction. */
+export function samplePath(points: readonly Vec[], spacing: number, start = 0): { pos: Vec; dir: Vec }[] {
+  const out: { pos: Vec; dir: Vec }[] = [];
+  let carry = start;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-6) continue;
+    const dir = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    while (carry <= len) {
+      out.push({ pos: { x: a.x + dir.x * carry, y: a.y + dir.y * carry }, dir });
+      carry += spacing;
+    }
+    carry -= len;
+  }
+  return out;
+}
