@@ -46,9 +46,12 @@ import {
 } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
+import { OBSTACLE, moveThrough } from './obstacles';
+import { newRide } from './riding';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
+import { SnowField, conditionsOf } from './snow';
 import type { MoxieBrain, MoxieTruth } from './search';
 import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
 import type { Knowledge, SnowpackTruth } from './snowpack';
@@ -76,6 +79,7 @@ import type {
   Observation,
   PatientState,
   Phase,
+  RiderKind,
   RadioMessage,
   Result,
   SearchMarkerKind,
@@ -169,6 +173,11 @@ export class MissionSim {
   #hidden: Hidden;
   protected events: SimEvent[] = [];
   protected input: Vec = { x: 0, y: 0 };
+  /** Held brake, and whether the click-to-move destination is one to ride through or to stop on. */
+  protected brake = false;
+  protected through = false;
+  /** The snow for this shift: the surface under any point, and where it has been ridden. */
+  readonly snow: SnowField;
   protected moxieBrain: MoxieBrain = newMoxieBrain();
   protected guestBrains: GuestBrain[];
   protected guestRng: Rng;
@@ -261,6 +270,7 @@ export class MissionSim {
       pausedCount: 0,
     };
 
+    this.snow = new SnowField(conditionsOf(sc, sc.weatherOpening.windKmh));
     this.state = {
       seed,
       scenarioName: sc.name,
@@ -273,7 +283,7 @@ export class MissionSim {
       zones,
       mark: null,
       waypoint: null,
-      player: { pos: { ...START.player }, facing: { x: 0, y: -1 }, mode: 'foot', moving: false, channel: null, moveTarget: null },
+      player: { pos: { ...START.player }, facing: { x: 0, y: -1 }, mode: 'foot', moving: false, channel: null, moveTarget: null, gear: 'ski', ride: null },
       snowmobile: { pos: { ...START.snowmobile }, facing: { x: -0.4, y: -0.9 } },
       moxie: {
         pos: { ...START.moxie },
@@ -481,13 +491,51 @@ export class MissionSim {
     if (length(v) > 0.01) this.state.player.moveTarget = null;
   }
 
-  /** Click-to-move destination, or null to stop. */
-  setMoveTarget(target: Vec | null): Result {
+  /**
+   * Click-to-move destination, or null to stop. `through` says more of the route follows: someone riding
+   * carries their speed past this point and does not pull up on it.
+   */
+  setMoveTarget(target: Vec | null, through = false): Result {
     const blocked = this.guard();
     if (blocked) return blocked;
     if (this.state.phase === 'briefing') return no('Finish the briefing to head out');
     this.state.player.moveTarget = target ? { ...target } : null;
+    this.through = target !== null && through;
     return OK;
+  }
+
+  /** The brake, held or let go. It only means anything on skis or a board. */
+  setBrake(on: boolean): void {
+    this.brake = on;
+  }
+
+  /** Why the player cannot change what they ride right now, or null. */
+  checkGear(): string | null {
+    const ride = this.state.player.ride;
+    if (ride && ride.speed > 6) return 'Stop before you change over';
+    if (ride && ride.down > 0) return 'Get up first';
+    return null;
+  }
+
+  /** Skis or a snowboard. Changes how the player rides from the next turn on. */
+  setGear(kind: RiderKind): Result {
+    const why = this.checkGear();
+    if (why) return no(why);
+    const p = this.state.player;
+    p.gear = kind;
+    if (p.ride) p.ride.kind = kind;
+    return OK;
+  }
+
+  /** Put the player on what they ride, standing still where they are. */
+  protected mount(): void {
+    const p = this.state.player;
+    p.ride = newRide(p.gear, p.pos, p.facing);
+    p.ride.surface = this.snow.surfaceAt(p.pos);
+  }
+
+  protected dismount(): void {
+    this.state.player.ride = null;
   }
 
   // -------------------------------------------------------------------------
@@ -1630,6 +1678,7 @@ export class MissionSim {
       if (!this.buildingAnnounced && s.clock.openingRemaining < TUNING.openingSeconds * 0.45) {
         this.buildingAnnounced = true;
         s.weather = { ...sc.weatherBuilding };
+        this.snow.setWind(s.weather.windKmh);
         this.emit({ kind: 'weather', weather: s.weather });
         this.say('Dispatch', sc.pattern === 'closing' ? 'Wind is building and the ceiling is coming down. Storm pulse is close.' : 'Breaks in the cloud to the north. One more pulse to come through.', 'warn');
       }
@@ -1676,6 +1725,7 @@ export class MissionSim {
     this.transition('storm');
     this.stormStage = 0;
     s.weather = { ...this.scenario.weatherStorm };
+    this.snow.setWind(s.weather.windKmh);
     s.liftRunning = false;
     this.emit({ kind: 'weather', weather: s.weather });
     stepHelicopter(s.heli, s.weather, 0);
@@ -1820,11 +1870,8 @@ export class MissionSim {
       let speed: number;
       if (p.mode === 'towing') speed = packed && !debris ? EVAC.towSpeedPacked : EVAC.towSpeedDeep;
       else speed = debris ? TUNING.speedFootDebris : packed ? TUNING.speedFootPacked : TUNING.speedFoot;
-      const stepVec = scale(dir, speed * dt);
-      const full = add(from, stepVec);
-      if (walkable(full)) next = full;
-      else if (walkable({ x: full.x, y: from.y })) next = { x: full.x, y: from.y };
-      else if (walkable({ x: from.x, y: full.y })) next = { x: from.x, y: full.y };
+      // On foot a patroller walks round a trunk or a boulder, and climbs over the low rock a rider has to go round.
+      next = moveThrough(from, add(from, scale(dir, speed * dt)), OBSTACLE.rider, false).pos;
       if (p.mode === 'towing') s.facts.towDistance += dist(from, next);
     }
 

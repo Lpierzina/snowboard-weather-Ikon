@@ -1,6 +1,7 @@
 // Shared simulation state. Plain data only: this is what the Phaser view and
 // the HTML HUD read. Nothing in here may hold the buried guest's position.
 
+import type { RideState } from './riding';
 import type { Vec } from './geometry';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
@@ -110,6 +111,10 @@ export interface PlayerState {
   channel: Channel | null;
   /** Click-to-move destination. */
   moveTarget: Vec | null;
+  /** What the player rides when they ride: skis or a snowboard. */
+  gear: RiderKind;
+  /** The ride itself while the player is on skis or a board: speed, lean, edge, the snow underfoot. Null on foot or in a vehicle. */
+  ride: RideState | null;
 }
 
 export type MoxieState = 'heel' | 'ranging' | 'clue' | 'alert' | 'interest' | 'returning' | 'recovering';
@@ -388,6 +393,8 @@ export type SimEvent =
   | { kind: 'rescued'; rescued: number; total: number }
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
   | { kind: 'weather'; weather: Weather }
+  /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
+  | { kind: 'ride'; cue: 'bump' | 'tumble'; at: Vec }
   | { kind: 'delivered'; mode: EvacMode }
   | { kind: 'restricted'; zoneId: ZoneId }
   | { kind: 'tour'; cue: TourCue; guestId?: number };

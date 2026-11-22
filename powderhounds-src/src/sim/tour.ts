@@ -26,10 +26,14 @@ import { GUEST_NAMES } from './dispatch';
 import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
 import { MissionSim, TUNING } from './mission';
+import type { HitKind } from './obstacles';
+import { OBSTACLE, moveThrough } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
-import { EDGES, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, walkable, zoneAt } from './resort';
+import { EDGES, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, zoneAt } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
+import type { RideState } from './riding';
+import { haltRide, headingVec, stepRide } from './riding';
 import { findRoute, followPath, remainingPath } from './routes';
 import { tourGroupSize } from './scenario';
 import { MOXIE, resumeMoxie, stepMoxie } from './search';
@@ -139,6 +143,8 @@ export const TOUR = {
 
 const STATUS_WORDS: Record<ZoneStatus, string> = { open: 'open', closed: 'closed', 'needs-recheck': 'waiting on a recheck', rechecked: 'rechecked and not yet reopened' };
 
+const HIT_WORDS: Record<HitKind, string> = { tree: 'a tree', bush: 'a stunted spruce', boulder: 'a boulder', rock: 'the rock', cliff: 'the rock', building: 'a wall', edge: 'the boundary' };
+
 /** Places the debrief names the way down by, and how near the Lead has to pass to have used them. */
 const PASSED: readonly (readonly [NodeId, number])[] = [
   ['tower-three', 130],
@@ -243,6 +249,8 @@ function musterSpot(place: number, count: number): { row: number; side: number }
 const musterRows = (count: number): number => Math.ceil(count / (count > 6 ? 3 : 2));
 
 export class TourSim extends MissionSim {
+  /** Bumps the Lead's ride has already been heard for. */
+  private bumpsSeen = 0;
   private riders: Rider[] = [];
   private trail: Vec[] = [];
   private arcs: number[] = [];
@@ -781,6 +789,7 @@ export class TourSim extends MissionSim {
     const def = this.def;
     s.player.pos = { ...def.start };
     s.player.mode = 'ski';
+    this.mount();
     s.player.moveTarget = null;
     s.player.moving = false;
     s.waypoint = null;
@@ -1359,6 +1368,46 @@ export class TourSim extends MissionSim {
   private moveLead(dt: number): void {
     const s = this.state;
     const p = s.player;
+    if (p.mode !== 'ski') {
+      this.walkLead(dt);
+      return;
+    }
+    if (!p.ride) this.mount();
+    const ride = p.ride as RideState;
+    // Anything that put the Lead somewhere else did it by moving `pos`; the ride follows.
+    ride.pos = { ...p.pos };
+    const steer = { x: this.input.x, y: this.input.y };
+    const steering = length(steer) >= 0.01;
+    if (s.phase === 'muster') {
+      p.moving = false;
+      haltRide(ride);
+      return;
+    }
+    if ((steering || p.moveTarget) && p.channel) {
+      p.channel = null;
+      this.toast('Interrupted', 'warn');
+    }
+    const pace = s.phase === 'tour' && this.t.pace === 'slow' ? TOUR.slowPace : 1;
+    const out = stepRide(ride, { steer, brake: this.brake, target: steering ? null : p.moveTarget, through: this.through, pace }, this.snow, dt);
+    if (out.arrived) p.moveTarget = null;
+    if (out.tumbled) {
+      this.emit({ kind: 'ride', cue: 'tumble', at: { ...ride.pos } });
+      this.toast(`You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Unhurt: take it slower through here`, 'warn');
+    } else if (out.hit && ride.bumps !== this.bumpsSeen && out.hit.kind !== 'edge') {
+      this.emit({ kind: 'ride', cue: 'bump', at: { ...ride.pos } });
+    }
+    this.bumpsSeen = ride.bumps;
+    p.pos = { ...ride.pos };
+    p.facing = headingVec(ride);
+    p.moving = ride.speed > 1.5;
+    this.t.stats.distance += out.moved;
+    if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
+  }
+
+  /** The Lead on foot, during a rescue: the same walk as on a patrol shift, round the trees and the boulders. */
+  private walkLead(dt: number): void {
+    const s = this.state;
+    const p = s.player;
     let dir = normalize(this.input);
     if (length(dir) < 0.01 && p.moveTarget) {
       const gap = dist(p.pos, p.moveTarget);
@@ -1372,14 +1421,8 @@ export class TourSim extends MissionSim {
       this.toast('Interrupted', 'warn');
     }
     p.facing = dir;
-    const full = p.mode === 'ski' ? (dir.y >= 0 ? TOUR.leadAcross + (TOUR.leadDown - TOUR.leadAcross) * dir.y : TOUR.leadAcross + (TOUR.leadUp - TOUR.leadAcross) * -dir.y) : TOUR.leadFoot;
-    const speed = p.mode === 'ski' && s.phase === 'tour' && this.t.pace === 'slow' ? full * TOUR.slowPace : full;
     const from = p.pos;
-    const to = add(from, scale(dir, speed * dt));
-    let next = from;
-    if (walkable(to)) next = to;
-    else if (walkable({ x: to.x, y: from.y })) next = { x: to.x, y: from.y };
-    else if (walkable({ x: from.x, y: to.y })) next = { x: from.x, y: to.y };
+    const next = moveThrough(from, add(from, scale(dir, TOUR.leadFoot * dt)), OBSTACLE.rider, false).pos;
     const moved = dist(from, next);
     p.moving = moved > 0.01;
     p.pos = next;
@@ -2151,6 +2194,7 @@ export class TourSim extends MissionSim {
     for (const i of this.withGroup()) t.guests[i].mood = clamp(t.guests[i].mood - (kind === 'avalanche' ? 0.3 : 0.1), 0, 1);
     if (s.phase === 'tour') this.transition('incident');
     s.player.mode = 'foot';
+    this.dismount();
     this.emit({ kind: 'tour', cue: 'missing', guestId: first.guestId });
     this.log('dispatch', kind === 'avalanche' ? `${slabName} released under the group: ${who} buried.` : `Moxie broke formation: ${who} missing, last seen ${placeName(first.lastSeen)}.`);
     if (kind === 'avalanche') {
@@ -2330,6 +2374,7 @@ export class TourSim extends MissionSim {
     this.moxieBrain.alertId = null;
     this.transition('tour');
     s.player.mode = 'ski';
+    this.mount();
     if (s.tomas.state === 'responding' || s.tomas.state === 'on-scene') {
       s.tomas.state = 'posted';
       s.tomas.path = [];
