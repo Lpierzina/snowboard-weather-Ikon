@@ -15,6 +15,7 @@ import type { IconName } from './icons';
 import { ICON } from './icons';
 import { esc } from './morph';
 import { bar, button, panelToggle, statusChip } from './panels';
+import { gearSwitch } from './playground-panels';
 
 /**
  * What the HUD says about each tour that the simulation has no reason to know: the pitch on the
@@ -270,6 +271,8 @@ export function tourMusterPanel(app: App, min = false): string {
     ${markerPin(app)}
     ${min ? '' : `<div class="panel__scroll">
       <p class="panel__note">You are in front, the guests are lined up behind you, and <b>Moxie</b> sits behind the last guest. Nobody moves until you lead out.</p>
+      <h3>You ride <small>${app.sim.state.player.gear === 'board' ? 'wide arcs, deep lean, floats in powder' : 'quick linked turns, tight between trees'}</small></h3>
+      ${gearSwitch(app)}
       ${roster(app, true)}
       ${button('tour-beacons', t.beaconsChecked ? `Beacons: ${count} of ${count} carrying` : def.canCancel ? 'Check beacons and kit' : 'Check beacons', { icon: 'beacon', selected: t.beaconsChecked, reason: t.beaconsChecked ? null : tour.checkBeacons(), hint: t.beaconsChecked ? `confirmed ${copy.top}` : 'every guest, before anyone drops in' })}
       <p class="panel__note">A beacon is carried equipment. It is what the Echo Probe listens for if someone is buried. It does not show where a guest is.</p>
@@ -482,8 +485,8 @@ export function tourBoardIntro(app: App): string {
 export function tourBoardControls(app: App): string {
   const pace = !!defOf(app)?.pace;
   return app.touch
-    ? `<p class="board__controls"><b>Map</b> to mark the line: pick a marker, tap the mountain · left thumb on the stick to lead · ${pace ? '<b>Hold</b>, <b>Follow</b> and <b>Slow</b>' : '<b>Hold</b> and <b>Follow</b>'} beside the action button talk to the group · <b>Tools</b> holds every ability</p>`
-    : `<p class="board__controls"><kbd>WASD</kbd>/<kbd>arrows</kbd> lead · <kbd>R</kbd> Hold / Regroup · <kbd>T</kbd> Follow Me · ${pace ? '<kbd>Y</kbd> Slow the Pace · ' : ''}<kbd>G</kbd> ride the marked line · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>Space</kbd> pause</p>`;
+    ? `<p class="board__controls"><b>Map</b> to mark the line: pick a marker, tap the mountain · left thumb on the stick to steer, <b>Brake</b> to stop · ${pace ? '<b>Hold</b>, <b>Follow</b> and <b>Slow</b>' : '<b>Hold</b> and <b>Follow</b>'} beside the action button talk to the group · <b>Tools</b> holds every ability</p>`
+    : `<p class="board__controls"><kbd>WASD</kbd>/<kbd>arrows</kbd> steer · <kbd>B</kbd> brake · <kbd>R</kbd> Hold / Regroup · <kbd>T</kbd> Follow Me · ${pace ? '<kbd>Y</kbd> Slow the Pace · ' : ''}<kbd>G</kbd> ride the marked line · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>Space</kbd> pause</p>`;
 }
 
 export function tourDebriefSection(app: App): string {

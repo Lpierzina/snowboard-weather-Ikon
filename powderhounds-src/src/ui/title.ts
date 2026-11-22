@@ -37,6 +37,13 @@ export class TitleScreen {
   /** The game underneath has drawn its first frame, so there is a briefing to hand over to. */
   ready(): void {
     this.root.querySelector('#boot')?.remove();
+    // The Riding Playground opens straight onto the snow: no poster, nothing to start.
+    if (!this.app.title) {
+      this.root.inert = true;
+      this.root.setAttribute('aria-hidden', 'true');
+      this.root.hidden = true;
+      return;
+    }
     const button = this.button;
     if (!button) return;
     button.disabled = false;

@@ -4286,3 +4286,231 @@ button.member:hover,
   padding: 5px 10px 5px 7px;
   font-size: 12.5px;
 }
+
+/* --- riding ------------------------------------------------------------------ */
+
+.rideline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 4px 14px 5px;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  background: rgba(15, 26, 44, 0.86);
+  color: var(--snow-dim);
+  font-size: 12.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.rideline .ico {
+  width: 15px;
+  height: 15px;
+  align-self: center;
+  color: var(--blue);
+}
+.rideline b {
+  min-width: 1.6em;
+  text-align: right;
+  font: 700 17px/1 var(--title);
+  color: var(--snow);
+  font-variant-numeric: tabular-nums;
+}
+.rideline small {
+  margin-left: -4px;
+  color: var(--muted);
+}
+.rideline__snow {
+  padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--snow);
+  font-weight: 700;
+}
+.rideline__snow--deep,
+.rideline__snow--powder {
+  color: var(--blue);
+}
+.rideline__snow--wind-packed {
+  color: var(--amber);
+}
+.rideline__terrain {
+  padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--amber);
+  font-weight: 700;
+}
+.rideline__terrain--cliff-edge,
+.rideline__terrain--impassable {
+  color: var(--red);
+}
+.rideline__turn {
+  padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+  min-width: 11.5em;
+}
+.rideline--down {
+  border-color: var(--amber);
+}
+.hud--narrow .rideline__turn {
+  display: none;
+}
+
+.gear {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.qt--brake {
+  border-color: #c98a2a;
+  background: radial-gradient(circle at 50% 30%, #7a5320, #2b2416 75%);
+}
+.action--brake {
+  border-color: #ffd98a;
+  background: linear-gradient(180deg, #ffc24f, #e08e12);
+  color: #2a1a00;
+}
+.action--brake.is-held {
+  filter: brightness(0.86);
+  transform: translateY(1px);
+}
+
+/* --- riding playground --------------------------------------------------------- */
+
+.pgstations {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.pgstation {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: var(--ink-2);
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.pgstation:hover {
+  border-color: var(--blue);
+}
+.pgstation:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+.pgstation.is-on {
+  border-color: var(--amber);
+  background: linear-gradient(180deg, #4a3b22, #2b2416);
+}
+.pgread {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.pgread > div {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  gap: 8px;
+}
+.pgread dt {
+  color: var(--muted);
+}
+.pgread dd {
+  margin: 0;
+  color: var(--snow);
+  font-weight: 700;
+}
+.pgread dd small {
+  margin-left: 6px;
+  color: var(--snow-dim);
+  font-weight: 500;
+}
+.pgcourse {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 2px solid var(--line);
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--snow-dim);
+}
+.pgcourse > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.pgcourse b {
+  color: var(--snow);
+}
+.pgcourse small {
+  color: var(--teal);
+  font-weight: 700;
+}
+.pggates {
+  display: inline-flex;
+  gap: 3px;
+}
+.pggate {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+}
+.pggate--cleared {
+  border-color: var(--teal);
+  background: var(--teal);
+}
+.pggate--missed {
+  border-color: var(--red);
+  background: var(--red);
+}
+.pgtune {
+  display: grid;
+  gap: 4px;
+}
+.pgtune__row {
+  display: grid;
+  grid-template-columns: 1fr 28px 46px 28px 34px;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.pgtune__row b {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pgtune__row small {
+  color: var(--muted);
+}
+.pgtune__row .tbtn {
+  min-width: 28px;
+  width: 28px;
+  height: 26px;
+}
+.pgperf {
+  font: 600 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.sheet__note {
+  font-size: 13px;
+}
+.hud--touch .pgstation {
+  min-height: 42px;
+}
+.hud--touch .pgtune__row {
+  grid-template-columns: 1fr 40px 46px 40px 34px;
+}
+.hud--touch .pgtune__row .tbtn {
+  min-width: 40px;
+  width: 40px;
+  height: 36px;
+}
