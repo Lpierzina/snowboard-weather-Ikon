@@ -13,6 +13,7 @@
 import type { Vec } from './geometry';
 import { add, dist, normalize, pointInPolygon, scale, sub } from './geometry';
 import type { SurfaceClue } from './dispatch';
+import { moveThrough } from './obstacles';
 import { ZONES, flowLineX } from './resort';
 import type { MoxieView, PlayerMode, ProbeBand, ProbeReading, SearchMarker, SearchMarkerKind, SimEvent } from './types';
 
@@ -35,6 +36,12 @@ export const MOXIE = {
   pocketWorked: 110,
   maxSendDistance: 650,
   speedHeel: 195,
+  /** At heel she eases in: a trot at `heelTrot` when she is nearly there, faster by `heelGain` for each metre further off than `heelNear`. */
+  heelTrot: 30,
+  heelNear: 20,
+  heelGain: 5,
+  /** Coming to heel she goes round trunks and boulders the way a rider does. Her width, in metres. */
+  girth: 3.5,
   speedHeelVehicle: 345,
   speedRanging: 200,
   speedWorking: 135,
@@ -162,12 +169,14 @@ export function quarteringPattern(from: Vec, target: Vec): Vec[] {
   });
 }
 
-function stepToward(m: MoxieView, target: Vec, speed: number, dt: number): boolean {
+function stepToward(m: MoxieView, target: Vec, speed: number, dt: number, solid = false): boolean {
   const d = dist(m.pos, target);
   if (d < 0.5) return true;
   const stepLength = Math.min(d, speed * dt);
   m.facing = normalize(sub(target, m.pos));
-  m.pos = add(m.pos, scale(m.facing, stepLength));
+  const next = add(m.pos, scale(m.facing, stepLength));
+  // Working a search she goes where her nose takes her. Coming to heel she keeps to the ground everyone else is on.
+  m.pos = solid ? moveThrough(m.pos, next, MOXIE.girth, false).pos : next;
   m.moving = stepLength > 0.05;
   return d - stepLength < 0.5;
 }
@@ -269,7 +278,7 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
         const gap = dist(m.pos, slot);
         if (gap > 26) {
           const top = ctx.playerMode === 'snowmobile' ? MOXIE.speedHeelVehicle : MOXIE.speedHeel;
-          stepToward(m, slot, Math.min(top, Math.max(70, gap * 4)), dt);
+          stepToward(m, slot, Math.min(top, Math.max(MOXIE.heelTrot, (gap - MOXIE.heelNear) * MOXIE.heelGain)), dt, true);
         }
       }
       if (m.state === 'recovering') {
@@ -411,7 +420,7 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
     }
 
     case 'returning': {
-      if (ctx.playerMode === 'snowcat' || stepToward(m, ctx.playerPos, MOXIE.speedReturning, dt) || dist(m.pos, ctx.playerPos) < 60) {
+      if (ctx.playerMode === 'snowcat' || stepToward(m, ctx.playerPos, MOXIE.speedReturning, dt, true) || dist(m.pos, ctx.playerPos) < 60) {
         if (m.stamina < MOXIE.minToSend) {
           m.state = 'recovering';
           m.cue = 'Recovering: lying down, catching her breath';
