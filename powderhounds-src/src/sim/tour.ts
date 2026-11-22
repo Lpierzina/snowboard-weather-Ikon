@@ -26,13 +26,14 @@ import { GUEST_NAMES } from './dispatch';
 import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
 import { MissionSim, TUNING } from './mission';
-import { OBSTACLE, moveThrough } from './obstacles';
+import { OBSTACLE, moveThrough, nearestObstacle } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
 import { EDGES, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, zoneAt } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { RideState } from './riding';
-import { haltRide } from './riding';
+import { haltRide, paceFactor } from './riding';
+import { slopeAt } from './relief';
 import { findRoute, followPath, remainingPath } from './routes';
 import { tourGroupSize } from './scenario';
 import { MOXIE, resumeMoxie, stepMoxie } from './search';
@@ -72,6 +73,30 @@ export const TOUR = {
   /** A guest's top speed is this plus `guestPerAbility` times their ability. */
   guestBase: 88,
   guestPerAbility: 62,
+  /**
+   * How each guest rides the same line differently. Every pair is the value for a guest with nothing of the trait
+   * and the value for one with all of it; all of it tunable.
+   */
+  style: {
+    /** By ability: how quickly they pick the pace up, in metres a second squared. */
+    accel: [118, 182],
+    /** By ability: beginners make longer, slower turns; strong riders shorter, harder ones. */
+    wavelength: [1.2, 0.9],
+    /** By ability: how far over they tip at the bottom of a turn. */
+    depth: [0.58, 1.08],
+    /** By ability and confidence together: how much of soft snow's drag they shrug off. A board adds `boardFloat`. */
+    comfort: [0.15, 0.95],
+    boardFloat: 0.12,
+    /** By ability: how wide a berth they give trunks and boulders, in metres. Unsure riders add up to `shy` more. */
+    margin: [15, 4],
+    shy: 7,
+    /** By confidence: how far further back than their place in the line they like to ride. */
+    spacing: [12, 0],
+    /** By confidence: how much of their swing they give up on a steep pitch. */
+    steepHold: [0.45, 0],
+    /** The ground changes a guest's pace by no more than this either way. */
+    ground: [0.9, 1.05],
+  },
   /** How far behind the Lead the first guest rides, and each guest behind the one in front. */
   firstGap: 44,
   gap: 24,
@@ -192,6 +217,14 @@ interface Rider {
   arc: number;
   speed: number;
   topSpeed: number;
+  /** How this guest rides: see `TOUR.style`. `cap` is the pace the ground allows them right now. */
+  accel: number;
+  depth: number;
+  comfort: number;
+  margin: number;
+  spacing: number;
+  steepHold: number;
+  cap: number;
   phase: number;
   wavelength: number;
   amplitude: number;
@@ -406,6 +439,8 @@ export class TourSim extends MissionSim {
     }
     shuffle(traits);
     const firstBoard = rng.int(0, 1);
+    const style = TOUR.style;
+    const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
     this.riders = [];
     return names.map((name, i) => {
       const kind: RiderKind = (i + firstBoard) % 2 === 0 ? 'ski' : 'board';
@@ -416,8 +451,15 @@ export class TourSim extends MissionSim {
         arc: 0,
         speed: 0,
         topSpeed: TOUR.guestBase + TOUR.guestPerAbility * trait.ability,
+        accel: mix(style.accel[0], style.accel[1], trait.ability),
+        depth: mix(style.depth[0], style.depth[1], trait.ability),
+        comfort: clamp(mix(style.comfort[0], style.comfort[1], trait.ability * (0.55 + 0.45 * trait.confidence)) + (kind === 'board' ? style.boardFloat : 0), 0, 1),
+        margin: mix(style.margin[0], style.margin[1], trait.ability) + style.shy * (1 - trait.confidence),
+        spacing: mix(style.spacing[0], style.spacing[1], trait.confidence),
+        steepHold: mix(style.steepHold[0], style.steepHold[1], trait.confidence),
+        cap: TOUR.guestBase + TOUR.guestPerAbility * trait.ability,
         phase: rng.range(0, Math.PI * 2),
-        wavelength: rng.range(turn.wavelength[0], turn.wavelength[1]) * 0.8,
+        wavelength: rng.range(turn.wavelength[0], turn.wavelength[1]) * 0.8 * mix(style.wavelength[0], style.wavelength[1], trait.ability),
         amplitude: rng.range(turn.amplitude[0], turn.amplitude[1]) * 0.62,
         bias: rng.range(-9, 9),
         blend: 0,
@@ -1484,7 +1526,7 @@ export class TourSim extends MissionSim {
       const r = this.riders[i];
       const g = t.guests[i];
       const gs = s.guests[i];
-      const slot = lead - (TOUR.firstGap + TOUR.gap * k);
+      const slot = lead - (TOUR.firstGap + TOUR.gap * k + r.spacing);
       const rest = this.holdArc - (file ? 30 + TOUR.fileGap * k : 30 + 18 * Math.floor(k / 2));
       const desired = holding ? rest : slot;
       // Nobody rides over the person in front, but they do go round someone who has stopped.
@@ -1499,8 +1541,13 @@ export class TourSim extends MissionSim {
       const room = Math.max(0, want - r.arc);
       // A steady rider takes an exposed pitch slower than open snow. A strong one does not.
       const careful = g.ability < 0.72 && this.exposureAt(gs.pos) !== null ? 0.74 : 1;
-      const target = r.halt ? 0 : clamp(room * 5, 0, r.topSpeed * careful);
-      r.speed += clamp(target - r.speed, -260 * dt, 150 * dt);
+      // The ground does the rest: deep snow slows a rider who is not at home in it, a steep pitch runs faster.
+      const slope = slopeAt(gs.pos);
+      const downhill = gs.facing.x * slope.fall.x + gs.facing.y * slope.fall.y;
+      const ground = clamp(paceFactor(g.kind, downhill, slope.pitch, this.snow.surfaceAt(gs.pos), r.comfort), TOUR.style.ground[0], TOUR.style.ground[1]);
+      r.cap = r.topSpeed * careful * ground;
+      const target = r.halt ? 0 : clamp(room * 5, 0, r.cap);
+      r.speed += clamp(target - r.speed, -260 * dt, r.accel * dt);
       const ds = Math.min(r.speed * dt, room);
       if (ds < r.speed * dt) r.speed = Math.max(0, ds / dt);
       r.arc += ds;
@@ -1518,12 +1565,14 @@ export class TourSim extends MissionSim {
       const at = this.trailAt(r.arc);
       const across = { x: -at.tangent.y, y: at.tangent.x };
       const wave = Math.sin(r.phase);
-      let wanted = (r.bias + r.amplitude * wave) * r.blend + r.restSide * (1 - r.blend);
+      // An unsure rider reins their turns in where it gets steep; a confident one keeps swinging.
+      const steep = 1 - r.steepHold * clamp((slope.pitch - 0.55) / 0.35, 0, 1);
+      let wanted = (r.bias + r.amplitude * steep * wave) * r.blend + r.restSide * (1 - r.blend);
       if (width !== null) wanted = clamp(wanted, -width, width);
       // Turns stay on rideable snow, and off the debris of a slide: a guest's own line never takes them where the Lead's did not go.
       const fair = (offset: number): boolean => {
         const spot = add(at.point, scale(across, offset));
-        return rideableSpot(spot) && !(this.slideDone && pointInPolygon(spot, this.slabDebris));
+        return rideableSpot(spot) && !(this.slideDone && pointInPolygon(spot, this.slabDebris)) && nearestObstacle(spot, r.margin) === null;
       };
       if (!fair(wanted)) wanted = fair(wanted * 0.4) ? wanted * 0.4 : 0;
       r.lateral += clamp(wanted - r.lateral, -70 * dt, 70 * dt);
@@ -1550,7 +1599,7 @@ export class TourSim extends MissionSim {
 
       const wasEngaged = Math.abs(Math.sin(r.phase - (Math.PI * 2 * ds) / (r.wavelength * tight))) >= CARVE.biteAt;
       gs.carve = r.blend * clamp(Math.abs(wanted - r.bias * r.blend) / (r.amplitude * 0.6 + 0.01), 0.45, 1);
-      gs.lean = -wave * gs.carve;
+      gs.lean = clamp(-wave * gs.carve * r.depth * steep, -1, 1);
       if (!wasEngaged && Math.abs(wave) >= CARVE.biteAt && gs.carve > 0.35 && ds > 0) gs.edge++;
       gs.state = r.speed > 6 ? 'skiing' : 'waiting';
 
@@ -1603,7 +1652,7 @@ export class TourSim extends MissionSim {
     const s = this.state;
     if (s.phase !== 'tour' || r.halt) return;
     // Someone closing a gap is catching up. Someone flat out with the gap still opening is not.
-    const growing = lag > r.lastLag - 0.02 && r.speed > r.topSpeed * 0.85;
+    const growing = lag > r.lastLag - 0.02 && r.speed > r.cap * 0.85;
     r.lastLag = lag;
     // On the cat road nobody is in trouble for taking their time; in the chutes and the trees they are.
     const zone = zoneAt(gs.pos);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clearAt, terrainAt } from '../src/sim/obstacles';
+import { clearAt, nearestObstacle, terrainAt } from '../src/sim/obstacles';
 import { PLAYGROUND, PlaygroundSim, STATIONS } from '../src/sim/playground';
 import { slopeAt } from '../src/sim/relief';
 import { RIDE, resetRideTuning, rideTuned, tuneRide } from '../src/sim/riding';
@@ -129,6 +129,31 @@ describe('riding playground', () => {
     const m = sim.state.moxie.pos;
     const p = sim.state.player.pos;
     expect(Math.hypot(m.x - p.x, m.y - p.y)).toBeLessThan(120);
+  });
+
+  it('Moxie goes round the trees the rider weaves through, and slows to a stop beside them', () => {
+    const sim = new PlaygroundSim(PLAYGROUND_SEED);
+    sim.goStation('trees');
+    let inTrunk = 0;
+    let fastest = 0;
+    let before = { ...sim.state.moxie.pos };
+    const target = { x: 2420, y: 3180 };
+    sim.setMoveTarget(target);
+    run(sim, 14, () => {
+      const m = sim.state.moxie.pos;
+      if (nearestObstacle(m, 0)) inTrunk++;
+      fastest = Math.max(fastest, Math.hypot(m.x - before.x, m.y - before.y) * 30);
+      before = { ...m };
+    });
+    expect(inTrunk).toBe(0);
+    expect(fastest).toBeGreaterThan(40);
+    // Stopped with the rider, not still running and not snapped onto them.
+    const m = sim.state.moxie;
+    const p = sim.state.player.pos;
+    expect(sim.state.player.ride?.speed).toBeLessThan(2);
+    expect(m.moving).toBe(false);
+    expect(Math.hypot(m.pos.x - p.x, m.pos.y - p.y)).toBeGreaterThan(8);
+    expect(Math.hypot(m.pos.x - p.x, m.pos.y - p.y)).toBeLessThan(90);
   });
 
   it('puts guests on the hill only when asked', () => {
