@@ -284,11 +284,16 @@ async function slow(p) {
 
 /** How fast the Lead is riding the marked line, in metres a game second. */
 async function leadSpeed(p) {
-  const a = await p.state();
-  await p.simWait(1.6);
-  const b = await p.state();
-  const dt = b.clock.shift - a.clock.shift;
-  return dt > 0 ? dist(a.player.pos, b.player.pos) / dt : 0;
+  // The Lead carries momentum: read the pace once it has stopped changing, and well before the next regroup point.
+  const speed = async () => (await p.state()).player.ride?.speed ?? 0;
+  let last = await speed();
+  for (let i = 0; i < 8; i++) {
+    await p.simWait(0.5);
+    const now = await speed();
+    if (now > 5 && Math.abs(now - last) < Math.max(1, last * 0.03)) return now;
+    last = now;
+  }
+  return last;
 }
 
 /** The compact roster on the map: six plain words, counted, and a row for every guest. */
