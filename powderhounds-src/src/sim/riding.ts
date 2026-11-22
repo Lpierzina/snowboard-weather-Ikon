@@ -1,0 +1,522 @@
+// How a rider comes down the hill: momentum, a turn that takes time to make, an
+// edge that bites, and snow and slope that change all three. Skis and a board
+// read different columns of the same table, so they ride differently by the
+// numbers and not by the sprite.
+//
+// Every number here is a tunable gameplay parameter. None of it claims to be
+// physics, and none of it reads a clock: the same inputs give the same run.
+
+import type { Vec } from './geometry';
+import { clamp, smoothstep } from './geometry';
+import type { Hit } from './obstacles';
+import { OBSTACLE, clearAt, moveThrough, nearestObstacle, wayAround } from './obstacles';
+import { slopeAt } from './relief';
+import type { SnowField, Surface, SurfaceFeel } from './snow';
+import { SNOW } from './snow';
+import type { RiderKind } from './types';
+
+export interface RideTuning {
+  /** Cruising speed straight down an ordinary pitch, across it, and climbing back up it, in metres a second. */
+  down: number;
+  across: number;
+  up: number;
+  /** What the rider's own push adds each second, and what the hill adds per unit of pitch when pointed down it. */
+  push: number;
+  gravity: number;
+  /** Climbing is this share of the push. */
+  climb: number;
+  /** How much a steeper or flatter pitch than `REFERENCE_PITCH` changes the cruising speed down the fall line. */
+  pitchGain: number;
+  /** Extra glide in deep powder: a board floats where skis sink. */
+  float: number;
+  /** Speed lost each second: carrying too much for the line, letting the run go, and braking hard. */
+  drag: number;
+  settle: number;
+  brake: number;
+  /** Turn radius, in metres: this at a standstill plus `radiusPerSpeed` for every metre a second. */
+  radius: number;
+  radiusPerSpeed: number;
+  /** Below `pivotBelow` the rider can step round on the spot at `pivotRate` radians a second; by `pivotAbove` they have to carve. */
+  pivotRate: number;
+  pivotBelow: number;
+  pivotAbove: number;
+  /** How quickly the turn answers the input, per second. Low is a slow, committed roll from edge to edge. */
+  response: number;
+  /** How hard the rider steers for a given angle off their line. */
+  steerGain: number;
+  /** Sideways pull, in metres a second squared, that puts the rider at full lean; and how fast the lean follows. */
+  leanAt: number;
+  leanRate: number;
+  /** Asked to turn further than `skidFrom` radians at speed, the rider throws the skis or the board sideways. */
+  skidFrom: number;
+  skidTurn: number;
+  /** Following a line on its own: how far each side of it the rider swings, in radians, and how long each pair of turns is. */
+  weave: number;
+  weaveLength: number;
+}
+
+/** The pitch the cruising speeds are quoted at. */
+export const REFERENCE_PITCH = 0.45;
+
+/** Tunable. The two columns are the whole difference between skiing and snowboarding in the rules. */
+export const RIDE: Record<RiderKind, RideTuning> = {
+  // Skis: quick edge to edge, tight radius, speed checked by turning.
+  ski: {
+    down: 110,
+    across: 90,
+    up: 56,
+    push: 38,
+    gravity: 96,
+    climb: 0.62,
+    pitchGain: 0.22,
+    float: 0,
+    drag: 42,
+    settle: 150,
+    brake: 300,
+    radius: 22,
+    radiusPerSpeed: 0.17,
+    pivotRate: 8.5,
+    pivotBelow: 16,
+    pivotAbove: 54,
+    response: 10,
+    steerGain: 5.5,
+    leanAt: 330,
+    leanRate: 9,
+    skidFrom: 1.75,
+    skidTurn: 1.7,
+    weave: 0.4,
+    weaveLength: 150,
+  },
+  // A board: slower to roll over, a much wider arc, deeper lean, and it floats in deep snow.
+  board: {
+    down: 112,
+    across: 86,
+    up: 50,
+    push: 32,
+    gravity: 104,
+    climb: 0.5,
+    pitchGain: 0.24,
+    float: 0.07,
+    drag: 34,
+    settle: 130,
+    brake: 260,
+    radius: 38,
+    radiusPerSpeed: 0.27,
+    pivotRate: 6.5,
+    pivotBelow: 14,
+    pivotAbove: 48,
+    response: 5,
+    steerGain: 4.5,
+    leanAt: 185,
+    leanRate: 5.5,
+    skidFrom: 1.9,
+    skidTurn: 1.5,
+    weave: 0.56,
+    weaveLength: 240,
+  },
+};
+
+/** The table as shipped, so the Riding Playground can change a number and put it back. */
+const RIDE_DEFAULTS: Record<RiderKind, RideTuning> = { ski: { ...RIDE.ski }, board: { ...RIDE.board } };
+
+/** The numbers the Riding Playground offers for tuning, with how far one press moves each and where it stops. */
+export const TUNABLE: readonly { key: keyof RideTuning; label: string; unit: string; step: number; min: number; max: number }[] = [
+  { key: 'down', label: 'Top speed', unit: 'm/s', step: 5, min: 60, max: 180 },
+  { key: 'push', label: 'Acceleration', unit: 'm/s²', step: 4, min: 12, max: 90 },
+  { key: 'gravity', label: 'Pull of the hill', unit: 'm/s²', step: 8, min: 0, max: 200 },
+  { key: 'brake', label: 'Braking', unit: 'm/s²', step: 20, min: 80, max: 520 },
+  { key: 'settle', label: 'Glide to a stop', unit: 'm/s²', step: 10, min: 40, max: 300 },
+  { key: 'radius', label: 'Turn radius', unit: 'm', step: 2, min: 8, max: 80 },
+  { key: 'radiusPerSpeed', label: 'Radius per m/s', unit: 'm', step: 0.02, min: 0.05, max: 0.6 },
+  { key: 'response', label: 'Edge response', unit: '/s', step: 0.5, min: 2, max: 16 },
+  { key: 'leanAt', label: 'Pull for full lean', unit: 'm/s²', step: 15, min: 90, max: 520 },
+];
+
+/** Move one number of one column by one press, up or down. Returns the value it now has. */
+export function tuneRide(kind: RiderKind, key: keyof RideTuning, direction: -1 | 1): number {
+  const spec = TUNABLE.find((t) => t.key === key);
+  if (!spec) return RIDE[kind][key];
+  const next = clamp(RIDE[kind][key] + direction * spec.step, spec.min, spec.max);
+  RIDE[kind][key] = Math.round(next * 1000) / 1000;
+  return RIDE[kind][key];
+}
+
+/** Put every number back to the shipped table. Every scenario starts by calling this. */
+export function resetRideTuning(): void {
+  for (const kind of ['ski', 'board'] as const) Object.assign(RIDE[kind], RIDE_DEFAULTS[kind]);
+}
+
+export function rideTuned(): boolean {
+  return (['ski', 'board'] as const).some((kind) => TUNABLE.some((t) => RIDE[kind][t.key] !== RIDE_DEFAULTS[kind][t.key]));
+}
+
+/** Tunable, and the same for both: edges, hits and the sustained-turn check. */
+export const RIDE_RULES = {
+  /** Lean at which an edge counts as biting, and the lean it has to drop under before the next one can. */
+  biteAt: 0.34,
+  rearmAt: 0.16,
+  /** How long after an edge lets go the next turn still counts as linked to it, in seconds. */
+  linkWindow: 0.45,
+  /** Holding a turn the rider cannot make sheds speed until they can: off the line by more than `strainFrom` radians, fully by `strainTo`. */
+  strainFrom: 0.55,
+  strainTo: 1.45,
+  strainRate: 2.6,
+  strainScrub: 0.86,
+  /** A touch of analog stick is a gentle turn at part speed. */
+  analogFloor: 0.45,
+  /** Going into something this fast, square on, puts the rider on the snow for `tumbleTime` seconds. Slower or glancing is a bump. */
+  tumbleAt: 72,
+  tumbleTime: 1.25,
+  /** Going into something at least this fast is a bump worth hearing; and the share of speed a scrape takes on top of what the hit stops. */
+  bumpAt: 14,
+  bumpScrub: 0.5,
+  /** Seconds clear of everything before the next touch counts as a new bump. */
+  touchGap: 0.3,
+  /** Riding to a spot, the rider starts braking early enough to stop on it; passing through one counts from this far. */
+  arriveBrake: 150,
+  arriveAt: 8,
+  passAt: 26,
+  /** The rider only swings off a line on their own when it is this far to its end, pointed this much downhill, and moving. */
+  weaveFrom: 70,
+  weaveDownhill: 0.35,
+  /** Riding to a spot with trunks this close ahead, a rider holds to this speed: under what a trunk would punish. */
+  tightLook: 34,
+  tightSpeed: 62,
+  /** Largest slice the ride is stepped in, in seconds. */
+  step: 1 / 120,
+} as const;
+
+/** Where a turn has got to. `brake` is a skidded stop, not part of the cycle. */
+export type TurnPhase = 'glide' | 'initiate' | 'engage' | 'carve' | 'release' | 'transition' | 'brake';
+
+export interface RideState {
+  kind: RiderKind;
+  pos: Vec;
+  /** Radians, world axes: 0 is east, a quarter turn is straight down the map. */
+  heading: number;
+  speed: number;
+  /** Radians a second, positive toward the rider's right. */
+  turnRate: number;
+  /** -1..1: how far over the rider is, positive toward their right. */
+  lean: number;
+  phase: TurnPhase;
+  /** Seconds since the phase changed. */
+  phaseTime: number;
+  /** Which edge is in the snow: -1 left, 1 right, 0 flat. */
+  side: -1 | 0 | 1;
+  /** Counts up each time a new edge bites. */
+  edge: number;
+  /** 0..1: how hard the turn is, from lean and speed together. Drives spray and trench depth. */
+  intensity: number;
+  /** 0..1: how hard the rider is skidding to slow down. */
+  braking: number;
+  /** The snow and the pitch under the rider. */
+  surface: Surface;
+  pitch: number;
+  /** Seconds left sitting in the snow after a hard hit. */
+  down: number;
+  /** Counts bumps and tumbles, with what was last hit. `touching` is the seconds until a touch counts as a new one. */
+  bumps: number;
+  touching: number;
+  tumbles: number;
+  lastHit: Hit | null;
+  /** The last tree or boulder brushed past, and a count, so a view can shake it once. */
+  brushed: number | null;
+  brushes: number;
+  /** Metres ridden, and the low-passed angle between where the rider is pointed and where they are asked to go. */
+  odometer: number;
+  strain: number;
+  /** Seconds since the last edge let go; and whether the next bite is armed. */
+  sinceRelease: number;
+  armed: boolean;
+}
+
+export interface RideInput {
+  /** Where the rider is asked to go, in world axes. Longer than 1 is treated as 1; shorter is a lighter touch. */
+  steer: Vec;
+  brake: boolean;
+  /** A spot to ride to when nothing is being steered, and whether it is passed through or stopped on. */
+  target: Vec | null;
+  through: boolean;
+  /** A share of cruising speed, for a Lead holding the pace down. */
+  pace: number;
+}
+
+export interface RideResult {
+  moved: number;
+  /** The last thing hit this step, if anything. */
+  hit: Hit | null;
+  tumbled: boolean;
+  /** The target was reached and should be dropped. */
+  arrived: boolean;
+}
+
+export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 }): RideState {
+  return {
+    kind,
+    pos: { ...pos },
+    heading: Math.atan2(facing.y, facing.x),
+    speed: 0,
+    turnRate: 0,
+    lean: 0,
+    phase: 'glide',
+    phaseTime: 0,
+    side: 0,
+    edge: 0,
+    intensity: 0,
+    braking: 0,
+    surface: 'groomed',
+    pitch: 0,
+    down: 0,
+    bumps: 0,
+    touching: 0,
+    tumbles: 0,
+    lastHit: null,
+    brushed: null,
+    brushes: 0,
+    odometer: 0,
+    strain: 0,
+    sinceRelease: 9,
+    armed: true,
+  };
+}
+
+export const headingVec = (r: RideState): Vec => ({ x: Math.cos(r.heading), y: Math.sin(r.heading) });
+
+function wrap(a: number): number {
+  let v = a;
+  while (v > Math.PI) v -= Math.PI * 2;
+  while (v < -Math.PI) v += Math.PI * 2;
+  return v;
+}
+
+/** The tightest turn a rider can hold at a speed on a surface, in radians a second. */
+export function turnLimit(kind: RiderKind, speed: number, feel: SurfaceFeel = SNOW.groomed): number {
+  const T = RIDE[kind];
+  const slow = 1 - smoothstep(T.pivotBelow, T.pivotAbove, speed);
+  const carve = speed / (T.radius + T.radiusPerSpeed * speed);
+  return (T.pivotRate * slow + carve * (1 - slow)) * feel.grip;
+}
+
+/**
+ * Cruising speed for a heading: `downhill` is 1 pointed straight down the fall line, 0 across it, -1 back up it.
+ * Shared by the Lead's ride and by every guest's pace, so the group and its leader speed up and slow down together.
+ */
+export function cruiseSpeed(kind: RiderKind, downhill: number, pitch: number, feel: SurfaceFeel, surface: Surface): number {
+  const T = RIDE[kind];
+  const base = downhill >= 0 ? T.across + (T.down - T.across) * downhill : T.across + (T.up - T.across) * -downhill;
+  const steep = clamp((pitch - REFERENCE_PITCH) / REFERENCE_PITCH, -1, 1.2);
+  return base * (1 + steep * T.pitchGain * Math.max(0, downhill)) * (feel.glide + (surface === 'deep' ? T.float : 0));
+}
+
+/**
+ * How a guest's own top speed changes with the ground: the same pitch and snow terms as `cruiseSpeed`, as a factor
+ * around 1. `comfort` is 0..1: how much of soft snow's drag a rider shrugs off.
+ */
+export function paceFactor(kind: RiderKind, downhill: number, pitch: number, surface: Surface, comfort: number): number {
+  const T = RIDE[kind];
+  const feel = SNOW[surface];
+  const steep = clamp((pitch - REFERENCE_PITCH) / REFERENCE_PITCH, -1, 1.2);
+  const glide = feel.glide + (surface === 'deep' ? T.float : 0);
+  const soft = glide < 1 ? 1 - (1 - glide) * (1.6 - 1.2 * clamp(comfort, 0, 1)) : glide;
+  return (1 + steep * T.pitchGain * Math.max(0, downhill)) * soft;
+}
+
+function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, out: RideResult): void {
+  const T = RIDE[r.kind];
+  const slope = slopeAt(r.pos);
+  const surface = snow.surfaceAt(r.pos);
+  const feel = SNOW[surface];
+  r.surface = surface;
+  r.pitch = slope.pitch;
+  r.phaseTime += dt;
+  r.sinceRelease += dt;
+
+  if (r.down > 0) {
+    r.down = Math.max(0, r.down - dt);
+    r.speed = Math.max(0, r.speed - T.brake * dt);
+    r.turnRate = 0;
+    r.lean += (0 - r.lean) * (1 - Math.exp(-8 * dt));
+    r.intensity = 0;
+    r.braking = 0;
+    r.side = 0;
+    return;
+  }
+
+  // What is being asked: a direction, how firmly, and whether to stop.
+  let wx = input.steer.x;
+  let wy = input.steer.y;
+  let touch = Math.min(1, Math.hypot(wx, wy));
+  let limit = Infinity;
+  if (touch < 0.01 && input.target) {
+    const dx = input.target.x - r.pos.x;
+    const dy = input.target.y - r.pos.y;
+    const gap = Math.hypot(dx, dy);
+    if (gap < (input.through ? RIDE_RULES.passAt : RIDE_RULES.arriveAt)) {
+      out.arrived = true;
+    } else {
+      // Riding to a spot, the rider looks where they are going: round the end of a rib, to one side of a trunk.
+      const aim = wayAround(r.pos, input.target);
+      const reach = Math.hypot(aim.x - r.pos.x, aim.y - r.pos.y) || 1;
+      wx = (aim.x - r.pos.x) / reach;
+      wy = (aim.y - r.pos.y) / reach;
+      touch = 1;
+      if (!input.through) limit = Math.sqrt(2 * RIDE_RULES.arriveBrake * Math.max(0, gap - RIDE_RULES.arriveAt * 0.5)) + 6;
+      // With trunks or boulders close ahead a rider checks their speed and makes short turns between them.
+      const ahead = RIDE_RULES.tightLook;
+      if (r.speed > RIDE_RULES.tightSpeed * 0.5 && nearestObstacle({ x: r.pos.x + wx * ahead, y: r.pos.y + wy * ahead }, ahead)) limit = Math.min(limit, RIDE_RULES.tightSpeed);
+      // Nobody rides a marked line ruler-straight: with room and a hill under them, a rider links turns down it.
+      const along = wx * slope.fall.x + wy * slope.fall.y;
+      if (gap > RIDE_RULES.weaveFrom && along > RIDE_RULES.weaveDownhill && r.speed > T.pivotAbove * 0.6) {
+        const fade = smoothstep(RIDE_RULES.weaveFrom, RIDE_RULES.weaveFrom + 90, gap) * smoothstep(RIDE_RULES.weaveDownhill, 0.75, along);
+        const swing = T.weave * fade * Math.sin((r.odometer / T.weaveLength) * Math.PI * 2);
+        const c = Math.cos(swing);
+        const s = Math.sin(swing);
+        const sx = wx * c - wy * s;
+        const sy = wx * s + wy * c;
+        const probe = T.weaveLength * 0.22;
+        if (clearAt({ x: r.pos.x + sx * probe, y: r.pos.y + sy * probe }, OBSTACLE.rider + 2)) {
+          wx = sx;
+          wy = sy;
+        }
+      }
+    }
+  }
+  const steering = touch >= 0.01;
+  const braking = input.brake;
+
+  // Turning. The rider steers toward the line asked for, no faster than the edge will hold at this speed.
+  const off = steering ? wrap(Math.atan2(wy, wx) - r.heading) : 0;
+  const skid = steering && Math.abs(off) > T.skidFrom && r.speed > T.pivotBelow;
+  const firm = RIDE_RULES.analogFloor + (1 - RIDE_RULES.analogFloor) * touch;
+  const most = turnLimit(r.kind, r.speed, feel) * (skid ? T.skidTurn : 1);
+  const wanted = steering && !braking ? clamp(off * T.steerGain, -most, most) * firm : 0;
+  // Stepping round on the spot answers at once; a carve rolls on to its edge at the rider's own rate.
+  const slow = 1 - smoothstep(T.pivotBelow, T.pivotAbove, r.speed);
+  const answer = T.response + (30 - T.response) * slow;
+  r.turnRate += (wanted - r.turnRate) * (1 - Math.exp(-answer * dt));
+  let turn = r.turnRate * dt;
+  if (steering && Math.abs(turn) > Math.abs(off) && turn * off > 0) {
+    turn = off;
+    r.turnRate = off / dt;
+  }
+  r.heading = wrap(r.heading + turn);
+  r.strain += ((steering ? Math.abs(off) : 0) - r.strain) * (1 - Math.exp(-RIDE_RULES.strainRate * dt));
+
+  // Speed. The hill pulls a rider pointed down it; pointing across it or up it, or soft snow, gives the speed back.
+  const hx = Math.cos(r.heading);
+  const hy = Math.sin(r.heading);
+  const downhill = hx * slope.fall.x + hy * slope.fall.y;
+  let cruise = steering && !braking ? cruiseSpeed(r.kind, downhill, slope.pitch, feel, surface) * input.pace * firm : 0;
+  cruise *= 1 - RIDE_RULES.strainScrub * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
+  cruise = Math.min(cruise, limit);
+  if (r.speed < cruise) {
+    const pull = T.push * (downhill < 0 ? 1 + (T.climb - 1) * -downhill : 1) + T.gravity * slope.pitch * Math.max(0, downhill);
+    r.speed = Math.min(cruise, r.speed + pull * dt);
+  } else if (r.speed > cruise) {
+    // Letting the run go on a steep pitch still slides further than on the flat.
+    const ease = 1 - 0.35 * slope.pitch * Math.max(0, downhill);
+    const checking = limit < Infinity || input.pace < 1;
+    const shed = braking ? T.brake * Math.sqrt(feel.drag) : skid ? T.brake * 0.7 : !steering ? T.settle * feel.drag * ease : checking ? RIDE_RULES.arriveBrake * 1.25 : T.drag * feel.drag;
+    r.speed = Math.max(cruise, r.speed - shed * dt);
+  }
+  r.braking += ((braking || skid ? clamp(r.speed / 60, 0, 1) : 0) - r.braking) * (1 - Math.exp(-12 * dt));
+
+  // Lean follows the sideways pull of the turn.
+  const pullSide = clamp((r.turnRate * r.speed) / T.leanAt, -1, 1);
+  r.lean += (pullSide - r.lean) * (1 - Math.exp(-T.leanRate * dt));
+  const lean = Math.abs(r.lean);
+  const rising = Math.abs(pullSide) > lean + 0.03 && pullSide * r.lean >= 0;
+  const falling = Math.abs(pullSide) < lean - 0.03 || pullSide * r.lean < 0;
+  const side: -1 | 0 | 1 = lean < 0.1 ? 0 : r.lean > 0 ? 1 : -1;
+  if (side === 0 && r.side !== 0) r.sinceRelease = 0;
+  r.side = side;
+  if (lean < RIDE_RULES.rearmAt) r.armed = true;
+  if (r.armed && lean >= RIDE_RULES.biteAt && r.speed > 12) {
+    r.armed = false;
+    r.edge++;
+  }
+  let phase: TurnPhase;
+  if ((braking || skid) && r.speed > 10) phase = 'brake';
+  else if (side === 0) phase = r.sinceRelease < RIDE_RULES.linkWindow && r.speed > 20 ? 'transition' : 'glide';
+  else if (rising) phase = lean < 0.3 ? 'initiate' : lean < 0.58 ? 'engage' : 'carve';
+  else if (falling) phase = 'release';
+  else phase = lean < 0.3 ? 'initiate' : 'carve';
+  if (phase !== r.phase) {
+    r.phase = phase;
+    r.phaseTime = 0;
+  }
+  r.intensity = clamp(lean * (0.35 + 0.65 * clamp(r.speed / T.down, 0, 1.2)), 0, 1);
+
+  // Moving, and whatever is in the way.
+  const stride = r.speed * dt;
+  if (stride <= 1e-6) return;
+  const from = r.pos;
+  const res = moveThrough(from, { x: from.x + hx * stride, y: from.y + hy * stride }, OBSTACLE.rider, true);
+  if (res.hit) {
+    const n = res.hit.normal;
+    const square = Math.max(0, -(hx * n.x + hy * n.y));
+    const impact = r.speed * square;
+    r.lastHit = res.hit;
+    out.hit = res.hit;
+    // Sliding along something is one touch, however long it lasts.
+    if (r.touching <= 0 && impact > RIDE_RULES.bumpAt) r.bumps++;
+    r.touching = RIDE_RULES.touchGap;
+    if (impact > RIDE_RULES.tumbleAt && res.hit.kind !== 'edge') {
+      r.down = RIDE_RULES.tumbleTime;
+      r.tumbles++;
+      r.speed = 0;
+      out.tumbled = true;
+    } else {
+      // What was going into it is lost; what was going along it is kept, less a little for the scrape.
+      r.speed *= Math.sqrt(Math.max(0, 1 - square * square)) * (1 - RIDE_RULES.bumpScrub * square * square);
+      // Glance off along whatever was hit, so the rider slides past it and does not grind against it.
+      const tx = hx - (hx * n.x + hy * n.y) * n.x;
+      const ty = hy - (hx * n.x + hy * n.y) * n.y;
+      if (Math.hypot(tx, ty) > 0.15 && square < 0.9) {
+        const along = Math.atan2(ty, tx);
+        r.heading = wrap(r.heading + wrap(along - r.heading) * Math.min(1, 14 * dt + square * 0.5));
+      }
+    }
+  }
+  else r.touching = Math.max(0, r.touching - dt);
+  const moved = Math.hypot(res.pos.x - from.x, res.pos.y - from.y);
+  snow.ride(from, res.pos);
+  r.pos = res.pos;
+  r.odometer += moved;
+  out.moved += moved;
+
+  if (r.speed > 24) {
+    const near = nearestObstacle(r.pos, OBSTACLE.brush);
+    const prop = near && near.obstacle.kind !== 'boulder' ? near.obstacle.prop : null;
+    if (prop !== null && prop !== r.brushed) r.brushes++;
+    r.brushed = prop;
+  } else {
+    r.brushed = null;
+  }
+}
+
+/**
+ * Advance a ride by `dt` seconds. Stepped in slices no longer than `RIDE_RULES.step`, so the run is the same
+ * whether the frame that asked for it was long or short.
+ */
+export function stepRide(r: RideState, input: RideInput, snow: SnowField, dt: number): RideResult {
+  const out: RideResult = { moved: 0, hit: null, tumbled: false, arrived: false };
+  if (dt <= 0) return out;
+  const n = Math.max(1, Math.ceil(dt / RIDE_RULES.step - 1e-9));
+  const h = dt / n;
+  for (let i = 0; i < n; i++) substep(r, input, snow, h, out);
+  return out;
+}
+
+/** Stop a rider where they stand: for a hand-over to walking, or a gathered group. */
+export function haltRide(r: RideState): void {
+  r.speed = 0;
+  r.turnRate = 0;
+  r.lean = 0;
+  r.intensity = 0;
+  r.braking = 0;
+  r.side = 0;
+  r.strain = 0;
+  r.phase = 'glide';
+}

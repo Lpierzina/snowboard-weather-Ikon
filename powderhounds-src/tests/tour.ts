@@ -5,6 +5,7 @@
 import { Autopilot } from '../src/sim/autopilot';
 import type { Vec } from '../src/sim/geometry';
 import { dist } from '../src/sim/geometry';
+import { wayAround } from '../src/sim/obstacles';
 import { TourSim } from '../src/sim/tour';
 import type { TourHazardKind, TourState } from '../src/sim/types';
 
@@ -115,7 +116,9 @@ export function moveUntil(run: TourRun, target: Vec, tolerance: number, stop: ()
     stalled = gap > lastGap - 0.01 ? stalled + 1 : 0;
     lastGap = gap;
     if (stalled > 90) break;
-    sim.setMoveInput({ x: target.x - pos.x, y: target.y - pos.y });
+    // On skis the scripted Lead looks where it is going, as a player does: round the end of a rib, to one side of a trunk.
+    const aim = sim.state.player.mode === 'ski' ? wayAround(pos, target) : target;
+    sim.setMoveInput({ x: aim.x - pos.x, y: aim.y - pos.y });
     pilot.run(pilot.dt);
   }
   sim.setMoveInput({ x: 0, y: 0 });

@@ -121,12 +121,18 @@ function litWindow(c: Ctx, x: number, y: number, w: number, h: number, mullions 
 
 // --- trees and rock ---------------------------------------------------------
 
+/** How much bare trunk shows under a tree's lowest branches, in sprite pixels. */
+const TRUNK = 4;
+
 function spruce(c: Ctx, cx: number, base: number, tiers: number, width: number, rise: number, dark: string, mid: string, snow: number): void {
-  rr(c, cx - 3.5, base - 14, 7, 14, 1.5, PAL.trunk, 2);
+  // The well the trunk stands in, then the trunk itself, clear of the lowest branches.
+  ell(c, cx + 1, base, 10, 3.6, 'rgba(52,74,140,0.42)', 0);
+  rr(c, cx - 4, base - TRUNK - 9, 8, TRUNK + 9, 1.5, PAL.trunk, 2);
+  rr(c, cx + 0.5, base - TRUNK - 8, 2.5, TRUNK + 7, 1, 'rgba(0,0,0,0.28)', 0);
   for (let i = 0; i < tiers; i++) {
     const t = i / tiers;
     const hw = width * (1 - t * 0.74);
-    const yb = base - 8 - i * rise;
+    const yb = base - 8 - TRUNK - i * rise;
     const yt = yb - rise * 1.75;
     const droop = 5;
     poly(c, [cx, yt, cx + hw, yb, cx + hw * 0.52, yb - droop, cx + hw * 0.18, yb + 2, cx - hw * 0.2, yb - droop + 1, cx - hw * 0.55, yb + 2, cx - hw, yb - 1], dark, 2.5);
@@ -140,7 +146,7 @@ function spruce(c: Ctx, cx: number, base: number, tiers: number, width: number, 
 }
 
 def('spruce-0', 64, 112, 0.5, 0.95, (c) => spruce(c, 32, 106, 4, 27, 19, PAL.spruceDark, PAL.spruce, 0.62));
-def('spruce-1', 64, 112, 0.5, 0.95, (c) => spruce(c, 32, 106, 5, 23, 16.5, PAL.spruceDark, PAL.spruceLight, 0.5));
+def('spruce-1', 64, 112, 0.5, 0.95, (c) => spruce(c, 32, 106, 5, 23, 16, PAL.spruceDark, PAL.spruceLight, 0.5));
 def('spruce-2', 64, 112, 0.5, 0.95, (c) => spruce(c, 32, 106, 3, 29, 22, PAL.spruce, PAL.spruceLight, 0.7));
 def('old-spruce', 60, 156, 0.5, 0.96, (c) => spruce(c, 30, 150, 7, 22, 17.5, PAL.spruceOld, '#17333a', 0.78));
 
@@ -166,6 +172,10 @@ for (const v of [0, 1]) {
       poly(c, [28, 20, 36, 8, 52, 16, 44, 20, 36, 15], PAL.snowLit, 0);
       poly(c, [4, 42, 14, 24, 28, 20, 36, 8, 52, 16, 64, 42], null, 2.5);
     }
+    // Half buried: snow drifted up against the foot of it, deeper on the windward side.
+    poly(c, [0, 48, 0, 41, 9, 35, 20, 37, 30, 41, 42, 39, 54, 36.5, 63, 39, 68, 43, 68, 48], PAL.snowLit, 0);
+    poly(c, [30, 41, 42, 39, 54, 36.5, 63, 39, 68, 43, 68, 48, 34, 48], PAL.snowShade, 0);
+    seg(c, [0, 41, 9, 35, 20, 37, 30, 41, 42, 39, 54, 36.5, 63, 39, 68, 43], 'rgba(70,96,160,0.55)', 1.4);
   });
 }
 
@@ -602,13 +612,41 @@ GUESTS.forEach((g, i) => {
 def('skier-lead-f', 48, 64, 0.5, 60 / 64, (c) => skier(c, 24, 60, LEAD));
 def('skier-lead-b', 48, 64, 0.5, 60 / 64, (c) => skier(c, 24, 60, { ...LEAD, back: true }));
 
-// Two narrow skis, tips to the right, a boot's width apart.
+// The Lead on a snowboard, for a tour led on one.
+def('boarder-lead-toe', 48, 64, 0.5, 60 / 64, (c) => boarderSide(c, 22, 60, LEAD, 'toe'));
+def('boarder-lead-heel', 48, 64, 0.5, 60 / 64, (c) => boarderSide(c, 22, 60, LEAD, 'heel'));
+def('boarder-lead-f', 52, 64, 0.5, 60 / 64, (c) => boarderWide(c, 26, 60, LEAD));
+def('boarder-lead-b', 52, 64, 0.5, 60 / 64, (c) => boarderWide(c, 26, 60, { ...LEAD, back: true }));
+def('deck-lead', 58, 20, 0.5, 0.5, (c) => {
+  rr(c, 3, 4, 52, 12, 6, PAL.patrolRed, 2.6);
+  rr(c, 25, 4, 8, 12, 0, '#f2f4f8', 0);
+  rr(c, 27.6, 6, 2.8, 8, 0, PAL.patrolRed, 0);
+  rr(c, 25.6, 8.6, 6.8, 2.8, 0, PAL.patrolRed, 0);
+  rr(c, 3, 4, 52, 12, 6, null, 2.6);
+  rr(c, 15, 3.5, 5, 13, 1.5, INK, 0);
+  rr(c, 38, 3.5, 5, 13, 1.5, INK, 0);
+});
+
+// Two narrow skis, tips to the right, a boot's width apart: what hangs under a chair.
 def('skis', 58, 20, 0.5, 0.5, (c) => {
   for (const y of [5, 15]) {
     seg(c, [5, y, 50, y, 54, y - 1.6], INK, 5.4);
     seg(c, [5, y, 50, y, 54, y - 1.6], '#f1f5fb', 2.6);
     rr(c, 24, y - 2.2, 9, 4.4, 1.5, INK, 0);
   }
+});
+
+// One ski, tip to the right. On the snow a skier's two skis are placed apart, so each can lead, tip and edge on its own.
+def('ski', 58, 10, 0.5, 0.5, (c) => {
+  seg(c, [5, 5, 50, 5, 54, 3.4], INK, 5.4);
+  seg(c, [5, 5, 50, 5, 54, 3.4], '#f1f5fb', 2.6);
+  rr(c, 24, 2.8, 9, 4.4, 1.5, INK, 0);
+});
+
+// A clump of snow coming off a branch.
+def('clump', 16, 16, 0.5, 0.5, (c) => {
+  ell(c, 8, 8, 6, 5, '#ffffff', 0);
+  ell(c, 9.5, 9.5, 4, 3, PAL.snowShade, 0);
 });
 
 // Someone dug out, stabilised and left sheltered for the follow-up team: a bivvy bag with a marker wand.
@@ -1068,6 +1106,24 @@ def('puff', 40, 40, 0.5, 0.5, (c) => {
   g.addColorStop(1, 'rgba(220,232,250,0)');
   c.fillStyle = g;
   c.fillRect(0, 0, 40, 40);
+});
+
+// Snow thrown off an edge. It has to read against snow, so the cloud is white at the heart with a cool shaded rim.
+def('plume', 64, 64, 0.5, 0.5, (c) => {
+  // The shaded side sits down-sun of the lit heart, the way every shadow on the mountain falls.
+  const shade = c.createRadialGradient(36, 38, 5, 36, 38, 26);
+  shade.addColorStop(0, 'rgba(86,118,196,0.62)');
+  shade.addColorStop(0.6, 'rgba(104,134,206,0.4)');
+  shade.addColorStop(1, 'rgba(124,152,216,0)');
+  c.fillStyle = shade;
+  c.fillRect(0, 0, 64, 64);
+  const lit = c.createRadialGradient(28, 27, 2, 29, 28, 21);
+  lit.addColorStop(0, 'rgba(255,255,255,1)');
+  lit.addColorStop(0.62, 'rgba(255,255,255,0.96)');
+  lit.addColorStop(0.86, 'rgba(246,250,255,0.5)');
+  lit.addColorStop(1, 'rgba(240,246,255,0)');
+  c.fillStyle = lit;
+  c.fillRect(0, 0, 64, 64);
 });
 
 def('flake', 8, 8, 0.5, 0.5, (c) => {

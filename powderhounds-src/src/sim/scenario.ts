@@ -30,10 +30,14 @@ export const HOURGLASS_CLOSED_SEED = 'HOURGLASS-TOUR-CLOSED';
 export const HOURGLASS_FIVE_SEED = 'HOURGLASS-TOUR-FIVE';
 export const HOURGLASS_TEN_SEED = 'HOURGLASS-TOUR-TEN';
 
+/** The Riding Playground: no shift, no group, no incident. A place to ride and tune the riding. */
+export const PLAYGROUND_SEED = 'RIDING-PLAYGROUND';
+
 const TOUR_PREFIX = 'KESTREL-TOUR';
 const HOURGLASS_PREFIX = 'HOURGLASS-TOUR';
+const PLAYGROUND_PREFIX = 'RIDING-PLAYGROUND';
 
-export type ScenarioKind = 'shift' | 'tour';
+export type ScenarioKind = 'shift' | 'tour' | 'playground';
 /** Which guided tour a tour seed plays. Both run on the same rules; the definition in sim/tours.ts is what differs. */
 export type TourId = 'kestrel' | 'hourglass';
 
@@ -43,6 +47,7 @@ export function tourIdOf(seed: string): TourId | null {
 }
 
 export function scenarioKind(seed: string): ScenarioKind {
+  if (seed.trim().toUpperCase().startsWith(PLAYGROUND_PREFIX)) return 'playground';
   return tourIdOf(seed) ? 'tour' : 'shift';
 }
 
@@ -123,7 +128,7 @@ export interface Scenario {
 }
 
 export function patternForSeed(seed: string): StormPattern {
-  if (scenarioKind(seed) === 'tour') return 'tour';
+  if (scenarioKind(seed) !== 'shift') return 'tour';
   if (seed === DEFAULT_SEED) return 'closing';
   if (seed === ALTERNATE_SEED) return 'clearing';
   return stream(seed, 'pattern').chance(0.5) ? 'closing' : 'clearing';
@@ -139,6 +144,7 @@ const archive = (text: string, ageMinutesAtBriefing: number, stale: boolean): Ob
 
 export function createScenario(seed: string): Scenario {
   const pattern = patternForSeed(seed);
+  if (scenarioKind(seed) === 'playground') return createPlaygroundScenario(seed);
   if (pattern === 'tour') return tourIdOf(seed) === 'hourglass' ? createHourglassScenario(seed) : createTourScenario(seed);
   const rng = stream(seed, 'snowpack');
   const jitter = (): number => rng.range(-0.02, 0.02);
@@ -222,6 +228,44 @@ export function createScenario(seed: string): Scenario {
     weatherOpening,
     weatherBuilding,
     weatherStorm,
+    zones,
+  };
+}
+
+/**
+ * The Riding Playground: the tour morning with the snow arranged so every kind of surface is somewhere on the
+ * mountain. The bowl is loaded deep, the chutes are scoured to wind-pack, the glades hold a lighter fall of fresh
+ * powder, and the runs are groomed. Invented for trying the riding out; nothing here is a forecast.
+ */
+function createPlaygroundScenario(seed: string): Scenario {
+  const tempTrend: TempTrend = 'cooling';
+  const base: Record<ZoneId, { load: number; weak: number; estimate: number; snow: number }> = {
+    'north-bowl': { load: 0.3, weak: 0.2, estimate: 0.8, snow: 46 },
+    'kestrel-chutes': { load: 0.2, weak: 0.2, estimate: 0.3, snow: 18 },
+    'spruce-glades': { load: 0.2, weak: 0.2, estimate: 0.3, snow: 28 },
+    hourglass: { load: 0.3, weak: 0.2, estimate: 0.75, snow: 44 },
+  };
+  const zones = {} as Scenario['zones'];
+  for (const id of Object.keys(ZONES) as ZoneId[]) {
+    const b = base[id];
+    zones[id] = {
+      truth: { load: b.load, weakLayer: b.weak },
+      readings: { snowfallCm: b.snow, loadEstimate: b.estimate, slope: ZONES[id].slope, tempTrend },
+      archive: [archive('Riding Playground: practice snow. Nothing here is a forecast.', 60, false)],
+    };
+  }
+  const clear: Weather = { label: 'Clear and cold', windKmh: 12, ceiling: 'flyable', snowRate: 0.03, visibility: 1 };
+  return {
+    seed,
+    kind: 'playground',
+    pattern: 'tour',
+    name: 'Riding Playground',
+    stormBoard: ['Riding Playground: the mountain to yourself. Groomed runs, fresh and deep powder, wind-pack, trees and rocks.'],
+    windFrom: 'South-west',
+    tempTrend,
+    weatherOpening: clear,
+    weatherBuilding: clear,
+    weatherStorm: clear,
     zones,
   };
 }

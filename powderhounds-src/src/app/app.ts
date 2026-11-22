@@ -12,14 +12,18 @@ import { fixtureSeed } from '../sim/fixtures';
 import { MissionSim, edgesUnderDebris } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
+import { PlaygroundSim, STATIONS } from '../sim/playground';
+import type { RideTuning } from '../sim/riding';
+import { resetRideTuning, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
-import type { AbilityId, Result, SimEvent, TourCue, TourMarkerKind } from '../sim/types';
+import type { AbilityId, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
 import type { CameraSubject } from './camera';
 import { ABILITY_SUBJECT } from './camera';
 import type { Layout } from './touch';
+import { padSteer } from './touch';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
@@ -29,6 +33,10 @@ export interface Settings {
   sound: boolean;
   reducedMotion: boolean;
   shake: 'off' | 'subtle';
+  /** The field camera on a rider: looking ahead and pulling back with speed, or fixed on the Lead as it always was. */
+  camera: 'cinematic' | 'classic';
+  /** What the player rides on a tour and in the playground. */
+  gear: RiderKind;
   hintSeen: boolean;
   touchHintSeen: boolean;
 }
@@ -55,6 +63,8 @@ export interface MapHit {
 }
 
 const SETTINGS_KEY = 'powderhounds.settings.v1';
+/** Held to brake on skis or a board. Nothing else in the game uses it. */
+export const BRAKE_KEY = 'KeyB';
 const MOVE_KEYS: Record<string, Vec> = {
   KeyW: { x: 0, y: -1 },
   ArrowUp: { x: 0, y: -1 },
@@ -68,8 +78,13 @@ const MOVE_KEYS: Record<string, Vec> = {
 export const ABILITY_ORDER: readonly AbilityId[] = ['moxie-search', 'moxie-recall', 'probe', 'patrol-charge', 'ridge-cannon', 'drone', 'snowcat', 'helicopter'];
 
 /** One simulation class per kind of scenario, picked by the seed, so a seed link opens the scenario it names. */
-function createSim(seed: string): MissionSim {
-  return scenarioKind(seed) === 'tour' ? new TourSim(seed) : new MissionSim(seed);
+function createSim(seed: string, gear: RiderKind): MissionSim {
+  const kind = scenarioKind(seed);
+  // Numbers tuned in the playground stay in the playground.
+  if (kind !== 'playground') resetRideTuning();
+  const sim = kind === 'playground' ? new PlaygroundSim(seed) : kind === 'tour' ? new TourSim(seed) : new MissionSim(seed);
+  if (kind !== 'shift' && gear === 'board') sim.setGear('board');
+  return sim;
 }
 
 const TOUR_SOUND: Partial<Record<TourCue, SoundName>> = {
@@ -95,7 +110,7 @@ const query = (q: string): boolean => typeof window.matchMedia === 'function' &&
 
 function loadSettings(): Settings {
   const prefersReduced = query('(prefers-reduced-motion: reduce)');
-  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', hintSeen: false, touchHintSeen: false };
+  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', camera: 'cinematic', gear: 'ski', hintSeen: false, touchHintSeen: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Settings>) };
@@ -158,6 +173,8 @@ export class App {
    * touchscreen gets the controls for the hand that is actually on it.
    */
   touch: boolean;
+  /** From ?fx=full or ?fx=low: hold the thrown snow at one level and do not adapt it to the frame rate. For tuning and screenshots. */
+  readonly effects: 'auto' | 'full' | 'low';
   /** Opened with ?fixture=: the storm board also offers the one-, two- and three-person test shifts. */
   readonly qa: boolean;
   /** True when a mouse or trackpad is also attached, so the help can list both sets of controls. */
@@ -166,6 +183,12 @@ export class App {
   layout: Layout = 'wide';
   /** Direction held on the thumbstick. Added to the movement keys, so the two never fight. */
   stick: Vec = { x: 0, y: 0 };
+  /** A game controller's left stick and brake, read every frame. Added to the keys and the thumbstick. */
+  readonly pad = { x: 0, y: 0, brake: false, connected: false };
+  /** True while the on-screen brake is held down. */
+  holdBrake = false;
+  /** What the scene measured last frame, for the playground's readout. View-only. */
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0 };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -198,12 +221,15 @@ export class App {
     this.qa = params.has('fixture');
     const speed = Number(params.get('speed'));
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
+    const fx = params.get('fx');
+    this.effects = fx === 'full' || fx === 'low' ? fx : 'auto';
     this.settings = loadSettings();
     this.sound.enabled = this.settings.sound;
     this.touch = query('(pointer: coarse)') || (query('(hover: none)') && navigator.maxTouchPoints > 0);
     this.hybrid = query('(any-pointer: fine)');
-    this.sim = createSim(this.seed);
+    this.sim = createSim(this.seed, this.settings.gear);
     this.sim.drainEvents();
+    this.enterPlayground();
     this.bindKeys();
     this.bindPointers();
   }
@@ -212,7 +238,7 @@ export class App {
 
   restart(seed: string): void {
     this.seed = seed.trim() || DEFAULT_SEED;
-    this.sim = createSim(this.seed);
+    this.sim = createSim(this.seed, this.settings.gear);
     this.sim.drainEvents();
     this.clearTourTools();
     this.view = 'ops';
@@ -220,6 +246,7 @@ export class App {
     this.targeting = null;
     this.dialog = null;
     this.overlay = 'stormboard';
+    this.enterPlayground();
     this.toasts = [];
     this.banner = null;
     this.route = [];
@@ -256,6 +283,56 @@ export class App {
     this.sound.play('click');
   }
 
+  /** The Riding Playground has no opening screen and no briefing: straight onto the snow, in the field view. */
+  private enterPlayground(): void {
+    if (!this.playground) return;
+    this.title = false;
+    this.overlay = null;
+    this.view = 'field';
+  }
+
+  /** The Riding Playground, when that is what is open. */
+  get playground(): PlaygroundSim | null {
+    return this.sim instanceof PlaygroundSim ? this.sim : null;
+  }
+
+  // --- riding ----------------------------------------------------------------
+
+  /** Skis or a snowboard, on a tour and in the playground. Remembered for next time. */
+  setGear(kind: RiderKind): void {
+    if (this.sim.state.player.gear === kind) return;
+    if (!this.attempt(this.sim.setGear(kind))) return;
+    this.saveSettings({ gear: kind });
+    this.toast(kind === 'board' ? 'On the snowboard: wider arcs, deeper lean' : 'On skis: quick turns, tight lines', 'info');
+  }
+
+  goStation(id: StationId): void {
+    const pg = this.playground;
+    if (!pg || this.modal) return;
+    this.stopTravel();
+    if (this.attempt(pg.goStation(id))) this.view = 'field';
+  }
+
+  tuneRide(key: keyof RideTuning, direction: -1 | 1): void {
+    if (!this.playground) return;
+    tuneRide(this.sim.state.player.gear, key, direction);
+    this.sound.play('click');
+  }
+
+  resetTuning(): void {
+    if (!this.playground) return;
+    resetRideTuning();
+    this.toast('Tuning back to the shipped numbers', 'info');
+    this.sound.play('click');
+  }
+
+  toggleTraffic(): void {
+    const pg = this.playground;
+    if (!pg) return;
+    pg.setTraffic(!pg.state.playground?.traffic);
+    this.sound.play('click');
+  }
+
   /** The guided tour, when that is the scenario being played. */
   get tour(): TourSim | null {
     return isTour(this.sim) ? this.sim : null;
@@ -278,12 +355,14 @@ export class App {
       this.heldKey = heldKey;
       this.releaseHeld();
     }
+    this.pollPad();
     const move = this.modal ? { x: 0, y: 0 } : this.moveVector();
     if (length(move) > 0) {
       this.route = [];
       this.riding = false;
     }
     this.sim.setMoveInput(move);
+    this.sim.setBrake(!this.modal && (this.keys.has(BRAKE_KEY) || this.pad.brake || this.holdBrake));
     this.feedRoute(dt);
     if (this.riding && this.route.length === 0 && s.player.moveTarget === null) this.riding = false;
     if (!this.modal && (this.keys.has('KeyE') || this.holdInteract) && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
@@ -300,7 +379,7 @@ export class App {
   }
 
   private moveVector(): Vec {
-    const v = { x: this.stick.x, y: this.stick.y };
+    const v = { x: this.stick.x + this.pad.x, y: this.stick.y + this.pad.y };
     for (const code of this.keys) {
       const d = MOVE_KEYS[code];
       if (d) {
@@ -309,6 +388,31 @@ export class App {
       }
     }
     return v;
+  }
+
+  /**
+   * A game controller, when one is plugged in: the left stick steers, as far over as it is pushed, the d-pad
+   * steers like the arrow keys, and A, B or either trigger brakes. Everything else stays on the keys and the HUD.
+   */
+  private pollPad(): void {
+    const pad = this.pad;
+    pad.x = pad.y = 0;
+    pad.brake = false;
+    pad.connected = false;
+    const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+    for (const gp of pads) {
+      if (!gp || !gp.connected) continue;
+      pad.connected = true;
+      const steer = padSteer(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
+      const pressed = (i: number): boolean => (gp.buttons[i]?.pressed ?? false) || (gp.buttons[i]?.value ?? 0) > 0.35;
+      const dx = (pressed(15) ? 1 : 0) - (pressed(14) ? 1 : 0);
+      const dy = (pressed(13) ? 1 : 0) - (pressed(12) ? 1 : 0);
+      pad.x += steer.x + dx;
+      pad.y += steer.y + dy;
+      if (pressed(0) || pressed(1) || pressed(6) || pressed(7)) pad.brake = true;
+    }
+    // A controller in the hand is not a finger on the glass: the thumbstick and the touch hints step aside.
+    if ((pad.x !== 0 || pad.y !== 0 || pad.brake) && this.touch && this.now - this.lastTouchAt > 0.8) this.setTouch(false);
   }
 
   // --- held input ------------------------------------------------------------
@@ -325,6 +429,7 @@ export class App {
   releaseHeld(): void {
     this.stick = { x: 0, y: 0 };
     this.holdInteract = false;
+    this.holdBrake = false;
     for (const hook of this.releaseHooks) hook();
   }
 
@@ -343,7 +448,8 @@ export class App {
     if (this.sim.state.paused) return;
     if (p.moveTarget === null) {
       const next = this.route.shift() as Vec;
-      this.sim.setMoveTarget(next);
+      // More of the route to come: someone riding carries their speed through this point.
+      this.sim.setMoveTarget(next, this.route.length > 0);
       this.stall = 0;
       return;
     }
@@ -389,6 +495,9 @@ export class App {
         break;
       case 'found':
         this.sound.play('found');
+        break;
+      case 'ride':
+        this.sound.play(event.cue);
         break;
       case 'delivered':
       case 'rescued':
@@ -571,7 +680,7 @@ export class App {
     }
     if (!best || best.length === 0) return this.deny('No route there');
     this.route = best.slice(1);
-    this.sim.setMoveTarget(best[0]);
+    this.sim.setMoveTarget(best[0], this.route.length > 0);
     return true;
   }
 
@@ -842,7 +951,7 @@ export class App {
     }
     const line = this.lineAhead();
     this.route = line.slice(1);
-    this.sim.setMoveTarget(line[0]);
+    this.sim.setMoveTarget(line[0], this.route.length > 0);
     this.riding = true;
     this.sound.play('click');
   }
@@ -856,7 +965,7 @@ export class App {
   // --- commands --------------------------------------------------------------
 
   interact(): void {
-    if (this.modal) return;
+    if (this.modal || this.playground) return;
     this.stopTravel();
     const before = this.sim.state.player.mode;
     this.attempt(this.sim.interact(), null);
@@ -881,7 +990,7 @@ export class App {
   }
 
   useAbility(id: AbilityId): void {
-    if (this.modal) return;
+    if (this.modal || this.playground) return;
     // A tool that is about to be refused brings its reason to the camera with it; one that works needs none.
     const refused = this.sim.abilities().some((a) => a.id === id && !a.ok);
     this.cue(ABILITY_SUBJECT[id], refused ? id : null);
@@ -1078,8 +1187,8 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
-    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRTY]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
-    if (MOVE_KEYS[e.code]) {
+    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRTYBC]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
+    if (MOVE_KEYS[e.code] || e.code === BRAKE_KEY) {
       e.preventDefault();
       this.keys.add(e.code);
       return;
@@ -1122,6 +1231,14 @@ export class App {
       this.fitResort();
       return;
     }
+    if (e.code === 'KeyC' && (this.playground || this.tour) && !this.modal) {
+      this.setGear(this.sim.state.player.gear === 'ski' ? 'board' : 'ski');
+      return;
+    }
+    if (e.code === 'KeyR' && this.playground) {
+      this.goStation(this.sim.state.playground?.station ?? 'groomed');
+      return;
+    }
     if (e.code === 'KeyR' && this.tour) {
       this.holdGroup();
       return;
@@ -1140,6 +1257,10 @@ export class App {
       return;
     }
     const digit = /^(Digit|Numpad)([1-8])$/.exec(e.code);
+    if (digit && this.playground) {
+      this.goStation(STATIONS[Number(digit[2]) - 1].id);
+      return;
+    }
     if (digit) this.useAbility(ABILITY_ORDER[Number(digit[2]) - 1]);
   }
 }

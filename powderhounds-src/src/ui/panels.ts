@@ -12,7 +12,8 @@ import { ENCOUNTER_FIXTURES } from '../sim/fixtures';
 import { STABILIZE_STEPS, TUNING, rescueProgress } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { LANDMARKS, MANAGED_ZONE_IDS, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
-import { ALTERNATE_SEED, DEFAULT_SEED, HOURGLASS_CLOSED_SEED, HOURGLASS_FIVE_SEED, HOURGLASS_LOADED_SEED, HOURGLASS_SEED, HOURGLASS_TEN_SEED, SCENARIOS, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_SEED, TOUR_TEN_SEED } from '../sim/scenario';
+import { SNOW } from '../sim/snow';
+import { ALTERNATE_SEED, DEFAULT_SEED, PLAYGROUND_SEED, HOURGLASS_CLOSED_SEED, HOURGLASS_FIVE_SEED, HOURGLASS_LOADED_SEED, HOURGLASS_SEED, HOURGLASS_TEN_SEED, SCENARIOS, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_SEED, TOUR_TEN_SEED } from '../sim/scenario';
 import { clockText } from '../sim/scoring';
 import { MOXIE, bandWords } from '../sim/search';
 import { HAZARD_LABELS, bandLabel, loadLabel, slopeLabel, trendLabel } from '../sim/snowpack';
@@ -31,6 +32,7 @@ const PHASE_NAME: Record<Phase, string> = {
   debrief: 'Debrief',
   muster: 'Meeting the group',
   tour: 'Leading the tour',
+  practice: 'Riding Playground',
 };
 
 const ABILITY_INFO: Record<AbilityId, { name: string; text: string }> = {
@@ -132,7 +134,10 @@ export function whereAmI(s: MissionState): string {
 export function statusBar(app: App): string {
   const s = app.sim.state;
   let clock: string;
-  if (s.tour) {
+  if (s.playground) {
+    const c = s.playground.course;
+    clock = `<div class="clock${c.state === 'running' ? ' is-running' : ''}" role="timer" aria-label="Course clock">${ICON.clock}<span>${c.state === 'ready' ? (c.best !== null ? 'Best run' : 'Linked turns') : c.state === 'running' ? 'On the course' : 'Last run'}</span><b id="course-clock">${c.state === 'ready' ? (c.best !== null ? `${c.best.toFixed(1)} s` : 'ready') : `${c.time.toFixed(1)} s`}</b></div>`;
+  } else if (s.tour) {
     clock = tourClock(app);
   } else if (s.phase === 'briefing') {
     clock = `<div class="clock">${ICON.clock}<span>Recon time left</span><b>${s.briefing.budgetTotal - s.briefing.budgetUsed} min</b></div>`;
@@ -149,7 +154,7 @@ export function statusBar(app: App): string {
   return `<div class="status">
     <div class="status__phase"><b>${PHASE_NAME[s.phase]}</b><span id="where">${esc(whereAmI(s))}</span></div>
     ${clock}
-    <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
+    <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
   </div>`;
 }
 
@@ -478,8 +483,10 @@ export function deck(app: App, trayOpen: boolean): string {
     const label = actionLabel(action, s);
     main = `<button type="button" class="action${action.ok ? '' : ' action--locked'}${action.id === 'dig' ? ' action--hold' : ''}" data-act="interact" data-id="${action.id}" aria-label="${esc(action.label)}${action.ok ? '' : `. ${esc(action.reason)}`}"${action.ok ? '' : ' aria-disabled="true"'}><b>${esc(label.title)}</b><small>${action.ok ? esc(label.note) : `${ICON.lock}${esc(action.reason)}`}</small></button>`;
   }
+  // On skis or a board the brake is a thumb button of its own, held like the B key.
+  const brake = field && s.player.ride && (s.phase === 'tour' || s.phase === 'incident') ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
   return `<div class="deck" role="toolbar" aria-label="Actions and tools">
-    ${tools.length || commands ? `<div class="deck__quick">${commands}${tools.map(quick).join('')}</div>` : ''}
+    ${tools.length || commands || brake ? `<div class="deck__quick">${brake}${commands}${tools.map(quick).join('')}</div>` : ''}
     <div class="deck__main"><button type="button" class="qt qt--tools${trayOpen ? ' is-on' : ''}" data-act="tray-toggle" aria-expanded="${trayOpen}" aria-label="${trayOpen ? 'Close the tools tray' : 'Tools: every ability'}">${ICON.tools}<span class="qt__name">Tools</span></button>${main}</div>
   </div>`;
 }
@@ -885,6 +892,27 @@ const TOUCH_CONTROLS: [string, string][] = [
 ];
 
 /** What a guided tour adds, listed ahead of the patrol controls it shares. */
+/** Riding on skis or a board: the same rows on a tour and in the playground. */
+const RIDE_KEYS: [string, string][] = [
+  ['W A S D / arrows', 'Steer. You ride on momentum: point down the hill to pick up speed, across it to check it. Let go and you glide to a stop'],
+  ['B', 'Brake: hold to throw the skis or the board sideways and stop'],
+  ['C', 'Change between skis and a snowboard. You have to be stopped'],
+  ['Controller', 'Left stick steers, as far over as you push it. A, B or a trigger brakes'],
+];
+
+const RIDE_TOUCH: [string, string][] = [
+  ['Stick, lower left', 'Steer. A light push is a gentle turn. Let go and you glide to a stop'],
+  ['Brake', 'Hold to stop'],
+];
+
+const PLAYGROUND_KEYS: [string, string][] = [
+  ['1 – 8', 'Be set down at a station: groomed run, linked turns, stopping area, fresh powder, deep powder, wind-pack, trees, rocks'],
+  ['R', 'Back to the top of this station'],
+  ['Click', 'Ride to that spot'],
+  ['M', 'Operations map / field view'],
+  ['Space', 'Pause'],
+];
+
 const TOUR_KEYS: [string, string][] = [
   ['R', 'Hold / Regroup: the group gathers at the next regroup point, and anyone wandering is called back'],
   ['T', 'Follow Me: the group rides on behind you'],
@@ -908,11 +936,24 @@ export function helpOverlay(app: App): string {
   const pace = !!app.tour?.tourDef.pace;
   const tourKeys = pace ? [...TOUR_KEYS.slice(0, 2), PACE_KEY, ...TOUR_KEYS.slice(2)] : TOUR_KEYS;
   const tourTaps = pace ? [TOUR_TOUCH[0], PACE_TOUCH, ...TOUR_TOUCH.slice(1)] : TOUR_TOUCH;
-  const keys = tour ? [...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G')] : CONTROLS;
-  const taps = tour ? [...tourTaps, ...TOUCH_CONTROLS.filter(([k]) => k !== 'Follow Route')] : TOUCH_CONTROLS;
+  const playground = app.playground !== null;
+  const keys = playground ? [...RIDE_KEYS, ...PLAYGROUND_KEYS] : tour ? [...RIDE_KEYS, ...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G' && k !== 'W A S D / arrows')] : CONTROLS;
+  const taps = playground
+    ? [...RIDE_TOUCH, ['Skis / Board', 'Beside the brake. Changes what you ride. You have to be stopped'] as [string, string], ['Stations', 'Open the sheet and tap a station to be set down there'] as [string, string]]
+    : tour
+      ? [...RIDE_TOUCH, ...tourTaps, ...TOUCH_CONTROLS.filter(([k]) => k !== 'Follow Route' && k !== 'Stick, lower left')]
+      : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
   const controls = app.touch ? `${table(taps)}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}` : table(keys);
   const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
+  if (playground) {
+    return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title"><div class="sheet">
+    <h2 id="help-title">Riding Playground</h2>
+    ${controls}
+    <p class="sheet__note">Skis make quick, linked turns and hold a tight line between trees. A snowboard rolls slowly from edge to edge, carves a wider arc with a deeper lean, and floats in deep powder. Every number is a game number and can be changed under Tuning.</p>
+    ${button('close-overlay', 'Back to the snow', { primary: true })}
+  </div></div>`;
+  }
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title"><div class="sheet">
     <h2 id="help-title">Controls</h2>
     ${controls}
@@ -922,6 +963,8 @@ export function helpOverlay(app: App): string {
       ${ABILITY_ORDER.filter((id) => id !== 'moxie-recall').map((id) => `<div><dt>${ABILITY_INFO[id].name}</dt><dd>${text(id)}</dd></div>`).join('')}
     </dl>
     ${button('close-overlay', tour ? 'Back to the tour' : 'Back to the shift', { primary: true })}
+    <p class="sheet__note">Want to just ride? The <b>Riding Playground</b> is a practice slope on this mountain: groomed runs, powder, trees and rocks, on skis or a snowboard, with no shift to run.</p>
+    ${button('restart', 'Open the Riding Playground', { small: true, icon: 'ski', data: { seed: PLAYGROUND_SEED } })}
   </div></div>`;
 }
 
@@ -934,6 +977,7 @@ export function settingsOverlay(app: App): string {
     ${toggle('sound', st.sound, 'Sound', 'Every sound cue also has a visible cue')}
     ${toggle('reducedMotion', st.reducedMotion, 'Reduced motion', 'Instant view changes, less snow, no shake')}
     ${toggle('shake', st.shake === 'subtle', 'Camera shake', st.shake === 'subtle' ? 'Subtle' : 'Off')}
+    ${toggle('camera', st.camera === 'cinematic' && !st.reducedMotion, 'Riding camera', st.reducedMotion ? 'Off with reduced motion: the classic view, fixed on you' : st.camera === 'cinematic' ? 'Looks ahead of you and eases back with speed' : 'Classic: fixed on you, one zoom')}
     ${button('close-overlay', 'Done', { primary: true })}
   </div></div>`;
 }
@@ -942,9 +986,9 @@ export function pauseOverlay(app: App): string {
   const s = app.sim.state;
   return `<div class="overlay overlay--pause" role="dialog" aria-modal="true" aria-labelledby="pause-title"><div class="sheet sheet--narrow">
     <h2 id="pause-title">${ICON.pause}Paused</h2>
-    <p>The shift clock, the weather, Moxie, the snowcat and every cooldown are stopped.${s.clock.incident !== null ? ` Incident clock holds at <b>${clockText(s.clock.incident)}</b>.` : ''}</p>
+    <p>${app.playground ? 'The playground is stopped where you left it.' : `The shift clock, the weather, Moxie, the snowcat and every cooldown are stopped.${s.clock.incident !== null ? ` Incident clock holds at <b>${clockText(s.clock.incident)}</b>.` : ''}`}</p>
     ${button('pause', 'Resume', { primary: true, icon: 'play', hint: app.touch ? undefined : 'Space' })}
-    <div class="sheet__row">${button('help', 'Controls', { small: true, icon: 'help' })}${button('settings', 'Settings', { small: true, icon: 'gear' })}${button('restart', 'Restart shift', { small: true, data: { seed: app.seed } })}</div>
+    <div class="sheet__row">${button('help', 'Controls', { small: true, icon: 'help' })}${button('settings', 'Settings', { small: true, icon: 'gear' })}${app.playground ? button('restart', 'Back to patrol', { small: true, data: { seed: DEFAULT_SEED } }) : button('restart', 'Restart shift', { small: true, data: { seed: app.seed } })}</div>
   </div></div>`;
 }
 
@@ -959,7 +1003,13 @@ export function dialogOverlay(app: App): string {
 
 export function hintCard(app: App): string {
   if (app.touch) {
+    if (app.sim.state.player.ride) {
+      return `<div class="hint hint--touch" role="note"><b>Riding</b><span>Left thumb on the stick to steer: point down the hill for speed, across it to slow. Let go to glide to a stop, or hold <em>Brake</em>.</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
+    }
     return `<div class="hint hint--touch" role="note"><b>Touch controls</b><span>Left thumb on the stick to move. The big button is named for what it does. <em>Tools</em> has every ability, <em>Map</em> has the route.</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
+  }
+  if (app.sim.state.player.ride) {
+    return `<div class="hint" role="note"><b>Riding</b><span><kbd>WASD</kbd> steer · <kbd>B</kbd> brake · let go to glide to a stop · <kbd>M</kbd> map · <kbd>Space</kbd> pause · <kbd>H</kbd> every control</span><button type="button" class="link" data-act="hint-ok">Got it</button></div>`;
   }
   return `<div class="hint" role="note"><b>Controls</b><span><kbd>WASD</kbd> move · <kbd>E</kbd> interact · <kbd>1</kbd>–<kbd>8</kbd> abilities · <kbd>M</kbd> map · <kbd>G</kbd> follow route · <kbd>Space</kbd> pause</span><button type="button" class="link" data-act="hint-ok">Got it</button></div>`;
 }

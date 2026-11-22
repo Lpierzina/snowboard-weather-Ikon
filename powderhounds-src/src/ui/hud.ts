@@ -11,11 +11,13 @@ import { PAL } from '../game/art/palette';
 import { droneAirborne } from '../sim/drone';
 import type { LandmarkId, ZoneId } from '../sim/resort';
 import { EDGES, LANDMARKS, MANAGED_ZONE_IDS, WORLD, ZONES } from '../sim/resort';
-import type { AbilityId, TourMarkerKind } from '../sim/types';
+import type { RideTuning } from '../sim/riding';
+import type { AbilityId, StationId, TourMarkerKind } from '../sim/types';
 import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { morph } from './morph';
 import * as panels from './panels';
+import { playgroundDeck, playgroundPanel, rideLine } from './playground-panels';
 import { tourMusterPanel, tourPlanPanel, tourRosterPanel } from './tour-panels';
 
 const MINIMAP = { w: 150, h: 225 };
@@ -89,6 +91,10 @@ export class Hud {
   private camTapSeen = 0;
   /** Touch: the next tool pressed in the tray shows its photo and is not used. */
   private trayInfo = false;
+  /** The pointer that holds the brake button. */
+  private brakePointer: number | null = null;
+  /** Riding Playground: the tuning numbers are showing. */
+  private tuneOpen = false;
 
   constructor(
     private readonly app: App,
@@ -167,6 +173,10 @@ export class Hud {
         this.holdPointer = e.pointerId;
         app.holdInteract = true;
       }
+      if (el.dataset.act === 'brake') {
+        this.brakePointer = e.pointerId;
+        app.holdBrake = true;
+      }
       // Fingers press on the way up, each tracked on its own, so one thumb can use a tool while the other
       // holds the stick. The browser only promises a click to the first finger down.
       if (e.pointerType !== 'mouse') this.presses.set(e.pointerId, { el, x: e.clientX, y: e.clientY });
@@ -179,6 +189,10 @@ export class Hud {
       if (e.pointerId === this.holdPointer) {
         this.holdPointer = null;
         app.holdInteract = false;
+      }
+      if (e.pointerId === this.brakePointer) {
+        this.brakePointer = null;
+        app.holdBrake = false;
       }
       const press = this.presses.get(e.pointerId);
       this.presses.delete(e.pointerId);
@@ -264,6 +278,7 @@ export class Hud {
   private release(): void {
     this.releaseStick();
     this.holdPointer = null;
+    this.brakePointer = null;
     this.presses.clear();
   }
 
@@ -375,6 +390,7 @@ export class Hud {
         if (d.key === 'sound') app.saveSettings({ sound: on });
         else if (d.key === 'reducedMotion') app.saveSettings({ reducedMotion: on, ...(on ? { shake: 'off' as const } : {}) });
         else if (d.key === 'shake') app.saveSettings({ shake: on ? 'subtle' : 'off' });
+        else if (d.key === 'camera') app.saveSettings({ camera: on ? 'cinematic' : 'classic' });
         break;
       }
       case 'hint-ok':
@@ -445,6 +461,28 @@ export class Hud {
       case 'tour-hold-top':
         app.holdAtTop();
         break;
+      case 'gear':
+        app.setGear(d.kind === 'board' ? 'board' : 'ski');
+        break;
+      case 'pg-station':
+        app.goStation(d.id as StationId);
+        if (app.layout !== 'wide') this.briefingMin = true;
+        break;
+      case 'pg-tune':
+        app.tuneRide(d.key as keyof RideTuning, Number(d.dir) < 0 ? -1 : 1);
+        break;
+      case 'pg-tune-reset':
+        app.resetTuning();
+        break;
+      case 'pg-tune-toggle':
+        this.tuneOpen = !this.tuneOpen;
+        break;
+      case 'pg-traffic':
+        app.toggleTraffic();
+        break;
+      case 'brake':
+        // Held, not pressed: pointerdown and the lift carry it.
+        break;
       case 'select-zone':
         app.selectZone(d.zone as ZoneId);
         break;
@@ -471,10 +509,12 @@ export class Hud {
     // Planning: the briefing, and on a tour the stop at the summit. Nobody is on the move and the panel carries the steps.
     const briefing = s.phase === 'briefing' || s.phase === 'muster';
     const tour = app.tour !== null;
+    const playground = app.playground !== null;
 
     if (app.generation !== this.generation) {
       this.generation = app.generation;
-      this.briefingMin = false;
+      // On a small screen the playground starts with its sheet folded: the snow first, the stations a tap away.
+      this.briefingMin = playground && narrow;
       this.trayOpen = false;
       this.radioOpen = false;
       this.radioSeen = this.radioHeard = s.radio[s.radio.length - 1]?.id ?? 0;
@@ -503,6 +543,9 @@ export class Hud {
       } else if (ops && app.selection.landmark) {
         folded = narrow && this.infoMin;
         panel = panels.landmarkPanel(app, app.selection.landmark, folded);
+      } else if (playground) {
+        folded = narrow && this.briefingMin;
+        panel = playgroundPanel(app, folded, this.tuneOpen);
       } else if (tour && s.phase === 'muster') {
         // The roster is up in both views: the group is standing right there.
         folded = tourFold;
@@ -572,18 +615,19 @@ export class Hud {
       this.camDock ? 'hud--cam-dock' : '',
       app.settings.reducedMotion ? 'hud--still' : '',
       s.paused ? 'hud--paused' : '',
+      playground ? 'hud--playground' : '',
     ]
       .filter(Boolean)
       .join(' ');
 
     morph(this.slots.top, panels.statusBar(app) + panels.topButtons(app, { open: logOpen, unread: lastRadio > this.radioSeen }));
     // On a phone the portraits are too small to press; everywhere else a crew card pins its photo.
-    morph(this.slots.left, panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
+    morph(this.slots.left, playground ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
 
-    const showTracker = !briefing && s.phase !== 'debrief';
+    const showTracker = !briefing && !playground && s.phase !== 'debrief';
     const showMinimap = !ops && !narrow && !briefing;
     const head = targeting && !app.modal ? panels.targetBar(app) : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel)) : '';
-    const strip = compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
+    const strip = playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
     morph(
       this.slots.right,
       `${head}${strip}${showMinimap ? `<button type="button" class="minimap" data-act="minimap" data-static aria-label="Open the operations map${touch ? '' : ' (M)'}"></button>` : ''}${panel}`,
@@ -599,13 +643,13 @@ export class Hud {
 
     const hintSeen = touch ? app.settings.touchHintSeen : app.settings.hintSeen;
     const hint = !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
-    morph(this.slots.bottom, `${hint}${panels.prompt(app)}${touch ? '' : panels.abilityBar(app)}`);
+    morph(this.slots.bottom, `${hint}${rideLine(app)}${panels.prompt(app)}${touch || playground ? '' : panels.abilityBar(app)}`);
     const mapTools = app.modal ? '' : panels.mapTools(app);
-    morph(this.slots.radio, narrow ? (logOpen ? panels.radioLog(app) : '') : mapTools + panels.radio(app, this.radioOpen));
+    morph(this.slots.radio, narrow ? (logOpen ? panels.radioLog(app) : '') : mapTools + (playground ? '' : panels.radio(app, this.radioOpen)));
     morph(this.slots.toasts, panels.toasts(app));
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
     morph(this.slots.maptools, narrow ? mapTools : '');
-    morph(this.slots.deck, deckOn ? panels.deck(app, this.trayOpen) : '');
+    morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : panels.deck(app, this.trayOpen)) : '');
     morph(this.slots.tray, deckOn && this.trayOpen ? panels.toolsTray(app, this.trayInfo) : '');
 
     let overlay = '';
@@ -759,7 +803,9 @@ export class Hud {
     let placement = none;
     let dock = false;
 
-    if (layout === 'wide') {
+    if (this.app.playground) {
+      // Nobody to photograph: the playground has no crew strip and no Patrol Camera.
+    } else if (layout === 'wide') {
       const column = slots.left.getBoundingClientRect();
       if (party && column.width > 0) {
         const y0 = party.bottom + gap;

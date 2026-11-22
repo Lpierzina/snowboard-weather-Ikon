@@ -403,6 +403,9 @@ function paintWindScour(ctx: CanvasRenderingContext2D): void {
 // --- forest -----------------------------------------------------------------
 
 /** Cool shade under the timber and a shadow for each tree, so stands sit on the snow in the field view. */
+/** Cast shadows: which way they fall on the ground, in radians, and how long against the height of what casts them. */
+export const SHADOW = { angle: 0.5, length: 0.78 } as const;
+
 function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[]): void {
   const k = 1 / 16;
   const soft = makeCanvas(WORLD.width * k, WORLD.height * k);
@@ -418,12 +421,43 @@ function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[])
   ctx.drawImage(soft.canvas, 0, 0, WORLD.width, WORLD.height);
   ctx.restore();
 
+  // Low sun from the upper left: every tree and boulder lays a long shadow down and across the slope.
+  const sx = Math.cos(SHADOW.angle);
+  const sy = Math.sin(SHADOW.angle);
+  ctx.fillStyle = 'rgba(46,62,138,0.3)';
   for (const prop of props) {
-    if (prop.kind === 'rock') continue;
-    const r = prop.kind === 'krummholz' ? 15 : prop.kind === 'old-spruce' ? 30 : 26 * prop.scale;
+    if (prop.kind === 'rock' || prop.kind === 'krummholz') {
+      const r = prop.kind === 'rock' ? 26 * prop.scale : 15;
+      ctx.beginPath();
+      ctx.ellipse(prop.pos.x + sx * r * 0.8, prop.pos.y + 2 + sy * r * 0.8, r * 1.5, r * 0.55, SHADOW.angle, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    // A spruce throws the shape of a spruce: broad at the foot, stepped in at each tier, to a point.
+    const tall = (prop.kind === 'old-spruce' ? 132 : 96) * prop.scale * SHADOW.length;
+    const wide = (prop.kind === 'old-spruce' ? 19 : 22) * prop.scale;
+    const x = prop.pos.x;
+    const y = prop.pos.y + 1;
+    const tiers = prop.kind === 'old-spruce' ? 5 : 3;
     ctx.beginPath();
-    ctx.ellipse(prop.pos.x + r * 0.55, prop.pos.y + 3, r * 1.15, r * 0.5, 0.12, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(46,62,138,0.34)';
+    ctx.moveTo(x - sy * 3, y + sx * 3);
+    for (let i = 0; i < tiers; i++) {
+      const a = 0.1 + (0.9 * i) / tiers;
+      const b = 0.1 + (0.9 * (i + 0.92)) / tiers;
+      const w = wide * (1 - (i / tiers) * 0.72);
+      ctx.lineTo(x + sx * tall * a - sy * w, y + sy * tall * a + sx * w);
+      ctx.lineTo(x + sx * tall * b - sy * w * 0.42, y + sy * tall * b + sx * w * 0.42);
+    }
+    ctx.lineTo(x + sx * tall, y + sy * tall);
+    for (let i = tiers - 1; i >= 0; i--) {
+      const a = 0.1 + (0.9 * i) / tiers;
+      const b = 0.1 + (0.9 * (i + 0.92)) / tiers;
+      const w = wide * (1 - (i / tiers) * 0.72);
+      ctx.lineTo(x + sx * tall * b + sy * w * 0.42, y + sy * tall * b - sx * w * 0.42);
+      ctx.lineTo(x + sx * tall * a + sy * w, y + sy * tall * a - sx * w);
+    }
+    ctx.lineTo(x + sy * 3, y - sx * 3);
+    ctx.closePath();
     ctx.fill();
   }
 }

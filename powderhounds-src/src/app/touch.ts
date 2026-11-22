@@ -99,3 +99,18 @@ export function quickTools(s: MissionState, atControlPoint: boolean): AbilityId[
   if (s.phase === 'opening' && atControlPoint) return ['patrol-charge'];
   return [];
 }
+
+/** A controller stick inside this share of its travel is at rest: worn sticks never sit at exactly zero. */
+export const PAD_DEAD = 0.2;
+
+/**
+ * A game controller's stick as a steering input: nothing inside the dead zone, then a direction with a length from
+ * 0 to 1 that grows with how far the stick is pushed. The length is what makes it analog: a light push is a gentle
+ * turn at part speed.
+ */
+export function padSteer(x: number, y: number): { x: number; y: number } {
+  const len = Math.hypot(x, y);
+  if (!Number.isFinite(len) || len < PAD_DEAD) return { x: 0, y: 0 };
+  const push = Math.min(1, (len - PAD_DEAD) / (1 - PAD_DEAD));
+  return { x: (x / len) * push, y: (y / len) * push };
+}

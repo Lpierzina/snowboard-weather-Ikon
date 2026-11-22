@@ -21,7 +21,9 @@ export type SoundName =
   | 'engine'
   | 'rotor'
   | 'whistle'
-  | 'alarm';
+  | 'alarm'
+  | 'bump'
+  | 'tumble';
 
 export class Sound {
   enabled = true;
@@ -158,6 +160,14 @@ export class Sound {
       case 'whistle':
         this.tone(1500, 2100, 0.14, 'sine', 0.22);
         this.tone(2100, 1600, 0.2, 'sine', 0.22, 0.14);
+        break;
+      case 'bump':
+        this.tone(170, 90, 0.09, 'sine', 0.4);
+        this.hiss(0.08, 900, 300, 0.25);
+        break;
+      case 'tumble':
+        this.tone(150, 60, 0.2, 'sine', 0.6);
+        this.hiss(0.34, 1400, 300, 0.5, 0.04, 0.5);
         break;
       case 'alarm':
         this.tone(740, 740, 0.16, 'square', 0.16);
