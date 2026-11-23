@@ -173,6 +173,62 @@ describe('the group on a climb', () => {
   });
 });
 
+describe('a climb that tops out by a regroup point', () => {
+  it('gathers the group once, at the regroup point, and the point is counted', { timeout: 60000 }, () => {
+    // Cache Road rises to Tower Three: the Lead walks up to it with the group still on the climb behind.
+    const run = startTour(TOUR_SEED);
+    const { sim } = run;
+    const t = tourOf(sim);
+    const tower = t.route.find((p) => p.name === 'Tower Three')!;
+    const after = t.route.find((p) => p.name === 'Lower Cache Road')!;
+    const crestHolds: { near: number }[] = [];
+    let was = false;
+    rideLine(run, {}, () => {
+      if (t.crest && !was) {
+        const next = t.route.find((p) => !p.reached);
+        crestHolds.push({ near: next && next.regroup ? dist(sim.state.player.pos, next.pos) : Infinity });
+      }
+      was = t.crest;
+      return after.reached;
+    });
+    expect(tower.reached).toBe(true);
+    expect(t.stats.regroupsGathered).toContain('Tower Three');
+    expect(t.stats.regroupsSkipped).not.toContain('Tower Three');
+    // No gathering at the top of a climb with the marked place for it a short ride on.
+    for (const h of crestHolds) expect(h.near).toBeGreaterThanOrEqual(TOUR.crestSkip);
+  });
+
+  it('a group already gathering for the Lead at the top of a climb gathers at a regroup point reached meanwhile', () => {
+    const run = startTour(TOUR_SEED);
+    const { sim, pilot } = run;
+    const t = tourOf(sim);
+    const entrance = t.route.findIndex((p) => p.name === 'Kestrel entrance');
+    // A hold made on the Lead's behalf, as at the top of a climb, with the Lead walking on up the marked line.
+    expect(sim.hold().ok).toBe(true);
+    expect(t.hold?.name).not.toBe('Kestrel entrance');
+    let named = '';
+    for (let i = 1; i <= entrance && named === ''; i++) {
+      const point = t.route[i];
+      for (let n = 0; n < 120 / pilot.dt && !point.reached; n++) {
+        const pos = sim.state.player.pos;
+        sim.strideToward(point.pos, false);
+        t.crest = true;
+        sim.setMoveInput({ x: point.pos.x - pos.x, y: point.pos.y - pos.y });
+        pilot.run(pilot.dt);
+        if (t.route[entrance].reached) {
+          named = t.hold?.name ?? '';
+          break;
+        }
+      }
+    }
+    sim.setMoveInput({ x: 0, y: 0 });
+    expect(t.route[entrance].reached).toBe(true);
+    expect(t.order).toBe('hold');
+    expect(named).toBe('Kestrel entrance');
+    expect(t.crest).toBe(false);
+  });
+});
+
 describe('route guidance', () => {
   it('names the next marker, and says when it is uphill or behind', { timeout: 30000 }, () => {
     const run = startTour(TOUR_SEED);

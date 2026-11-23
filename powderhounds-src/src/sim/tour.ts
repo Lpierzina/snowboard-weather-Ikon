@@ -112,6 +112,8 @@ export const TOUR = {
    */
   /** How far past the top of a climb a line followed for the Lead walks on, so the group gathers on the way down and not on the bootpack. */
   crestRoom: 96,
+  /** With a regroup point this close ahead, the group is gathered there and not at the top of the climb as well. */
+  crestSkip: 220,
   /** Seconds the group has to be strung out before it starts to count. */
   strungGrace: 3,
   passWidth: 120,
@@ -1457,8 +1459,14 @@ export class TourSim extends MissionSim {
       if (this.leadArc - this.crestFrom < TOUR.crestRoom) return false;
     } else this.crestFrom = null;
     const changed = super.strideToward(toward);
-    if (changed && leading && t.order === 'follow' && t.climbing > 0 && this.checkHold() === null && this.hold().ok) t.crest = true;
+    if (changed && leading && t.order === 'follow' && t.climbing > 0 && !this.regroupAhead() && this.checkHold() === null && this.hold().ok) t.crest = true;
     return changed;
+  }
+
+  /** True when the next marker is a regroup point a short ride ahead: the group gathers there anyway. */
+  private regroupAhead(): boolean {
+    const next = this.t.route.find((p) => !p.reached);
+    return !!next && next.regroup && dist(this.state.player.pos, next.pos) < TOUR.crestSkip;
   }
 
   /** The group gathered at the top of a climb is called on as soon as everyone is up. Returns true while the Lead should wait. */
@@ -1564,7 +1572,8 @@ export class TourSim extends MissionSim {
       p.reached = true;
       if (!p.regroup) return;
       this.gates.set(p.id, this.leadArc);
-      if (s.phase !== 'tour' || t.order !== 'follow') return;
+      // A group already gathering at the top of a climb on the Lead's behalf gathers here instead: it is the marked place for it.
+      if (s.phase !== 'tour' || (t.order !== 'follow' && !t.crest)) return;
       this.setHold(p.name, this.leadArc, p.id);
       this.emit({ kind: 'tour', cue: 'hold' });
       this.toast(i === last ? 'Base Lodge: the group comes in behind you' : `Regroup point: ${p.name}. The group gathers here`, 'info');
