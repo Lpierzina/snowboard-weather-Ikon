@@ -843,6 +843,8 @@ async function muster(p, check, plan) {
   await p.press('[data-act="tour-lead-out"]');
   s = await p.until((x) => x.phase === 'tour', { timeout: 5, label: 'lead out' });
   check.ok(s.tour.order === 'follow' && s.tour.headcount.withGroup === plan.guests, 'Lead Out starts the descent, and only then', (await p.text('#tour-count')) ?? '');
+  // The riding HUD comes up with the descent, on the next frame drawn: the commands, and the riding controls card the first time.
+  await page.waitForSelector('[data-act="tour-hold"]', { state: 'visible', timeout: 5000 }).catch(() => {});
   await p.dismissHint();
   const cmds = await Promise.all([p.box('[data-act="tour-hold"]'), p.box('[data-act="tour-follow"]')]);
   check.ok(cmds.every(Boolean) && /Hold/.test(cmds[0].text + cmds[0].label) && /Follow/.test(cmds[1].text + cmds[1].label), `Hold / Regroup and Follow Me are on screen as ${p.touch ? 'two buttons beside the action button' : 'two buttons with their keys, R and T'}`);
@@ -892,6 +894,11 @@ export async function ride(p, check, plan, { until = null, watch = null } = {}) 
       }
     }
     const h = t.hold;
+    // A line followed for the Lead gathers the group at the top of a climb and calls them on by itself: not a regroup point, and not this loop's to end.
+    if (t.crest) {
+      await sleep(110);
+      continue;
+    }
     if (t.order === 'hold' && h) {
       riding = false;
       if (h.gathered >= h.of) {
@@ -1137,16 +1144,24 @@ async function holdGroup(p, check) {
   let s = await p.state();
   if (!s.tour.alert.held) await p.hold();
   s = await p.until((x) => x.tour.alert?.held && x.tour.order === 'hold', { timeout: 10, label: 'group held' });
-  check.ok(!!s.tour.hold && s.tour.route.some((r) => r.regroup && r.reached && dist(r.pos, s.tour.hold.pos) < 200), 'Hold / Regroup holds the rest of the group at a regroup point they can reach', s.tour.hold?.name ?? '');
+  // A regroup point the Lead has already been through, or, on a stretch with none in reach (the slow traverse up Cache Road), on the Lead.
+  const hold = s.tour.hold;
+  const atPoint = !!hold && s.tour.route.some((r) => r.regroup && r.reached && dist(r.pos, hold.pos) < 200);
+  const onLead = !!hold && /^(on your position|where they stand)$/.test(hold.name) && s.tour.guests.filter((g) => g.status === 'with-group').every((g) => dist(s.guests[g.id].pos, hold.pos) < 420);
+  check.ok(atPoint || onLead, 'Hold / Regroup holds the rest of the group somewhere they can reach: a regroup point, or where the Lead called it', hold?.name ?? '');
   await p.simWait(3);
   s = await p.state();
-  return s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
+  const held = s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
+  held.at = hold ? { ...hold.pos } : null;
+  return held;
 }
 
 export async function groupStayed(p, check, held) {
   const s = await p.state();
   const moved = held.map((h) => dist(s.guests[h.id].pos, h.pos));
-  check.ok(moved.every((d) => d < 120), 'The guests waiting did not carry on downhill while the Lead was away', `most anyone moved: ${Math.round(Math.max(0, ...moved))} m`);
+  // Anyone who was still walking in to the place they were told to wait has finished doing that, and no more.
+  const there = held.map((h) => (held.at ? dist(s.guests[h.id].pos, held.at) : Infinity));
+  check.ok(moved.every((d, i) => d < 120 || there[i] < 190), 'The guests waiting did not carry on downhill while the Lead was away', `most anyone moved: ${Math.round(Math.max(0, ...moved))} m${held.at ? `, furthest from the hold: ${Math.round(Math.max(0, ...there))} m` : ''}`);
 }
 
 /** Back to the waiting group, and on. */
@@ -1158,7 +1173,8 @@ async function backToGroup(p, check) {
   }
   await p.follow();
   s = await p.until((x) => x.phase === 'tour' && (x.tour.order === 'follow' || x.tour.hold?.gathered >= x.tour.hold?.of), { timeout: 30, label: 'the group moving again' });
-  check.ok(s.phase === 'tour' && s.player.mode === 'ski', 'Back with the group, Follow Me takes the tour on down an open line');
+  // Walked back up to them, the Lead may still be carrying their skis: riding the line clips back in where the hill runs down.
+  check.ok(s.phase === 'tour' && (s.player.mode === 'ski' || !!s.player.hike), 'Back with the group, Follow Me takes the tour on down an open line', s.player.hike ? 'on foot, skis carried' : s.player.mode);
   await p.dismissHint();
 }
 
