@@ -10,7 +10,7 @@ import { OBSTACLE, allObstacles, clearAt, inWall, moveThrough, nearestClear, nea
 import { slopeAt } from '../src/sim/relief';
 import { KESTREL_RIBS, NODES, PLAY_BOUNDS, ROCKS, ZONES, walkable } from '../src/sim/resort';
 import type { RideInput, RideState, TurnPhase } from '../src/sim/riding';
-import { RIDE, RIDE_RULES, cruiseSpeed, newRide, paceFactor, stepRide, turnLimit } from '../src/sim/riding';
+import { HIKE, RIDE, RIDE_RULES, climbLimit, cruiseSpeed, hikeEffort, hikeSpeed, newRide, paceFactor, pushOf, rideAccel, stepRide, turnLimit } from '../src/sim/riding';
 import { ALTERNATE_SEED, DEFAULT_SEED, HOURGLASS_SEED, TOUR_SEED, createScenario } from '../src/sim/scenario';
 import { buildScenery } from '../src/sim/scenery';
 import type { Surface } from '../src/sim/snow';
@@ -157,7 +157,7 @@ describe('momentum', () => {
     expect(r.pos.y).toBeGreaterThan(HOMEWARD.y + 150);
   });
 
-  test.each(KINDS)('%s: the hill pulls: quicker off the mark pointed down it than across it, and slowest climbing', (kind) => {
+  test.each(KINDS)('%s: the hill pulls: quicker off the mark pointed down it than across it, and not at all pointed up it', (kind) => {
     const snow = field();
     const after = (steer: Vec): number => {
       const r = newRide(kind, HOMEWARD, steer);
@@ -169,8 +169,9 @@ describe('momentum', () => {
     const across = after({ x: -fall.y, y: fall.x });
     const up = after({ x: -fall.x, y: -fall.y });
     expect(down).toBeGreaterThan(across * 1.4);
-    expect(across).toBeGreaterThan(up * 1.2);
-    expect(up).toBeGreaterThan(5);
+    expect(across).toBeGreaterThan(up + 4);
+    // Straight back up an ordinary pitch from a standstill: no key held gets anybody moving.
+    expect(up).toBe(0);
   });
 
   test.each(KINDS)('%s: cruising speed rises with the pitch and falls in soft snow', (kind) => {
@@ -212,6 +213,195 @@ describe('momentum', () => {
   });
 });
 
+describe('uphill, across and on the flat', () => {
+  const fallAt = (p: Vec): Vec => slopeAt(p).fall;
+  /** Hold a line relative to the fall line under the rider: 1 straight down it, 0 across it, -1 straight back up it. */
+  const line = (r: RideState, downhill: number): RideInput => {
+    const f = fallAt(r.pos);
+    const side = Math.sqrt(1 - downhill * downhill);
+    return hold({ x: f.x * downhill - f.y * side, y: f.y * downhill + f.x * side });
+  };
+  /** A rider already moving on a heading, as if they had carried the speed in from above. */
+  const moving = (kind: RiderKind, downhill: number, speed: number, at: Vec = HOMEWARD): RideState => {
+    const r = newRide(kind, at);
+    const input = line(r, downhill);
+    r.heading = Math.atan2(input.steer.y, input.steer.x);
+    r.speed = speed;
+    return r;
+  };
+
+  test.each(KINDS)('%s: momentum carries a rider a little way up the hill, and then it is gone', (kind) => {
+    const snow = field();
+    const r = moving(kind, -1, 90);
+    const from = { ...r.pos };
+    const speeds: number[] = [];
+    let seconds = 0;
+    while (seconds < 12) {
+      stepRide(r, line(r, -1), snow, DT);
+      speeds.push(r.speed);
+      seconds += DT;
+    }
+    // Speed only ever falls: holding the key adds nothing on a climb.
+    for (let i = 1; i < speeds.length; i++) expect(speeds[i]).toBeLessThanOrEqual(speeds[i - 1] + 1e-9);
+    // It was carried uphill, by tens of metres and not by hundreds.
+    const climbed = from.y - r.pos.y;
+    expect(climbed).toBeGreaterThan(20);
+    expect(climbed).toBeLessThan(110);
+    // And there the rider stands, however long the key is held, and the ride says so.
+    expect(r.speed).toBe(0);
+    expect(r.stalled).toBeGreaterThan(5);
+    const stood = { ...r.pos };
+    run(r, line(r, -1), 5, snow);
+    expect(dist(stood, r.pos)).toBeLessThan(0.01);
+  });
+
+  test.each(KINDS)('%s: the faster the rider arrives, the further up it carries them: speed is spent, not capped', (kind) => {
+    const snow = field();
+    const carry = (speed: number): number => {
+      const r = moving(kind, -1, speed);
+      const from = { ...r.pos };
+      run(r, hold({ x: Math.cos(r.heading), y: Math.sin(r.heading) }), 8, snow);
+      return dist(from, r.pos);
+    };
+    const slow = carry(40);
+    const quick = carry(80);
+    const fast = carry(120);
+    expect(quick).toBeGreaterThan(slow * 1.8);
+    expect(fast).toBeGreaterThan(quick * 1.25);
+    // A steeper climb takes the same speed sooner.
+    const steep = moving(kind, -1, 80, { x: 1000, y: 700 });
+    const from = { ...steep.pos };
+    run(steep, hold({ x: Math.cos(steep.heading), y: Math.sin(steep.heading) }), 8, snow);
+    expect(slopeAt(from).pitch).toBeGreaterThan(slopeAt(HOMEWARD).pitch + 0.3);
+    expect(dist(from, steep.pos)).toBeLessThan(quick * 0.75);
+  });
+
+  test.each(KINDS)('%s: the pull of the hill is its gradient along the heading, whichever way the screen points', (kind) => {
+    for (const grade of [0.6, 0.3, 0.1]) {
+      // Same heading turned to face down the hill and up it: equal and opposite pull, the same resistance.
+      const down = rideAccel(kind, 50, grade, 'tracked', 0, false);
+      const up = rideAccel(kind, 50, -grade, 'tracked', 0, false);
+      expect(down - up).toBeCloseTo(2 * RIDE[kind].gravity * grade, 6);
+      expect(up).toBeLessThan(0);
+    }
+    // Across the hill and on the flat there is no pull at all, only what the snow takes.
+    expect(rideAccel(kind, 50, 0, 'tracked', 0, false)).toBeLessThan(0);
+    expect(rideAccel(kind, 50, 0, 'deep', 0, false)).toBeLessThan(rideAccel(kind, 50, 0, 'tracked', 0, false) - 2);
+    // Drag grows with speed, and a hard carve scrubs a little more.
+    expect(rideAccel(kind, 100, 0.45, 'tracked', 0, false)).toBeLessThan(rideAccel(kind, 50, 0.45, 'tracked', 0, false));
+    expect(rideAccel(kind, 100, 0.45, 'tracked', 1, false)).toBeLessThan(rideAccel(kind, 100, 0.45, 'tracked', 0, false) - 4);
+    // The balance on the reference pitch is the quoted top speed.
+    expect(Math.abs(rideAccel(kind, RIDE[kind].down, 0.45, 'tracked', 0, false))).toBeLessThan(1.2);
+    // The fall line here leans off the screen's vertical, and the ride follows the fall line.
+    const leaning = { x: 2300, y: 650 };
+    const fall = fallAt(leaning);
+    expect(Math.abs(fall.x)).toBeGreaterThan(0.4);
+    const snow = field();
+    const r = newRide(kind, leaning, fall);
+    run(r, hold(fall), 1, snow);
+    const straightDownTheScreen = newRide(kind, leaning, { x: 0, y: 1 });
+    run(straightDownTheScreen, hold({ x: 0, y: 1 }), 1, snow);
+    expect(r.speed).toBeGreaterThan(straightDownTheScreen.speed);
+  });
+
+  test.each(KINDS)('%s: a traverse loses speed, and deep snow takes it sooner', (kind) => {
+    const after = (seed: string, at: Vec): { speed: number; surface: Surface } => {
+      const snow = field(seed);
+      const r = moving(kind, 0, 100, at);
+      for (let i = 0; i < Math.round(3 / DT); i++) stepRide(r, line(r, 0), snow, DT);
+      return { speed: r.speed, surface: r.surface };
+    };
+    const groomed = after(TOUR_SEED, HOMEWARD);
+    expect(['groomed', 'tracked']).toContain(groomed.surface);
+    expect(groomed.speed).toBeLessThan(70);
+    expect(groomed.speed).toBeGreaterThan(20);
+    const deep = after(TOUR_SEED, { x: 900, y: 3000 });
+    expect(deep.surface).toBe('deep');
+    expect(deep.speed).toBeLessThan(groomed.speed - 6);
+  });
+
+  test.each(KINDS)('%s: on the flat a rider coasts, slows, and is down to their own push', (kind) => {
+    const snow = field();
+    const flat = { x: 1100, y: 4390 };
+    expect(slopeAt(flat).pitch).toBeLessThan(0.05);
+    const r = newRide(kind, flat, { x: 1, y: -0.18 });
+    r.speed = 90;
+    const steer = hold({ x: 1, y: -0.18 });
+    const speeds: number[] = [];
+    run(r, steer, 6, snow, (now) => speeds.push(now.speed));
+    // Coasting: still well under way after a second, and slower every moment until the push is all that is left.
+    expect(speeds[Math.round(1 / DT)]).toBeGreaterThan(55);
+    // (The ground is not quite level, so the steady skate at the end wanders by a hair.)
+    for (let i = 1; i < speeds.length; i++) expect(speeds[i]).toBeLessThanOrEqual(speeds[i - 1] + 0.05);
+    expect(r.speed).toBeLessThan(RIDE[kind].pushTo);
+  });
+
+  test('skis skate the flat and hold a gentle climb; a board does neither', () => {
+    // On the flat a skier's push is worth a steady skate. A board scoots, far slower.
+    const steady = (kind: RiderKind, grade: number): number => {
+      let v = 0;
+      for (let i = 0; i < 4000; i++) v = Math.max(0, v + rideAccel(kind, v, grade, 'groomed') / 100);
+      return v;
+    };
+    expect(steady('ski', 0)).toBeGreaterThan(25);
+    expect(steady('ski', 0)).toBeLessThan(RIDE.ski.pushTo);
+    expect(steady('board', 0)).toBeLessThan(steady('ski', 0) * 0.55);
+    // A gentle uphill grade: skis shuffle up it slowly, a board stands still.
+    expect(steady('ski', -0.04)).toBeGreaterThan(8);
+    expect(steady('ski', -0.04)).toBeLessThan(steady('ski', 0) * 0.8);
+    expect(steady('board', -0.04)).toBe(0);
+    // A real climb: nobody. That is what walking is for.
+    for (const kind of KINDS) {
+      expect(steady(kind, -0.2)).toBe(0);
+      expect(steady(kind, -0.45)).toBe(0);
+      expect(pushOf(kind, 0, -RIDE[kind].climbGrade)).toBe(0);
+      expect(pushOf(kind, RIDE[kind].pushTo, 0)).toBe(0);
+    }
+    expect(climbLimit('ski')).toBeGreaterThan(0.05);
+    expect(climbLimit('ski')).toBeLessThan(0.15);
+    expect(climbLimit('board')).toBeLessThan(0.02);
+    // Skis hold a traverse better than a board: more left after the same glide across the hill.
+    const snow = field();
+    const across = (kind: RiderKind): number => {
+      const r = moving(kind, 0, 100);
+      for (let i = 0; i < Math.round(6 / DT); i++) stepRide(r, line(r, 0), snow, DT);
+      return r.speed;
+    };
+    expect(across('ski')).toBeGreaterThan(across('board') + 8);
+    // Pointed down the hill a board keeps what it has at least as well as skis.
+    expect(RIDE.board.down).toBeGreaterThanOrEqual(RIDE.ski.down);
+  });
+
+  test.each(KINDS)('%s: a climb ridden in coarse frames and in fine ones stops in the same place', (kind) => {
+    const climb = (dt: number): RideState => {
+      const snow = field();
+      const r = moving(kind, -0.8, 100);
+      const steer = hold({ x: Math.cos(r.heading), y: Math.sin(r.heading) });
+      for (let i = 0; i < Math.round(5 / dt); i++) stepRide(r, steer, snow, dt);
+      return r;
+    };
+    const coarse = climb(1 / 20);
+    const fine = climb(1 / 144);
+    expect(coarse.speed).toBe(0);
+    expect(fine.speed).toBe(0);
+    expect(dist(coarse.pos, fine.pos)).toBeLessThan(2);
+  });
+
+  test('walking is slow on the flat, a crawl on a steep climb, and never quick', () => {
+    expect(hikeSpeed(0, 'groomed')).toBe(HIKE.flat);
+    expect(HIKE.flat).toBeLessThan(RIDE.ski.down * 0.4);
+    expect(hikeSpeed(-0.45, 'groomed')).toBeLessThan(HIKE.flat * 0.5);
+    expect(hikeSpeed(-1, 'groomed')).toBeLessThan(hikeSpeed(-0.45, 'groomed') * 0.7);
+    expect(hikeSpeed(-1, 'groomed')).toBeGreaterThan(5);
+    expect(hikeSpeed(-0.45, 'deep')).toBeLessThan(hikeSpeed(-0.45, 'groomed'));
+    // Downhill on foot is no faster than the flat.
+    expect(hikeSpeed(0.45, 'groomed')).toBeLessThanOrEqual(HIKE.flat);
+    expect(hikeEffort(-0.6, 'groomed')).toBe(1);
+    expect(hikeEffort(0, 'groomed')).toBe(0);
+    expect(hikeEffort(-0.2, 'deep')).toBeGreaterThan(hikeEffort(-0.2, 'groomed'));
+  });
+});
+
 describe('turning', () => {
   test.each(KINDS)('%s: a turn takes room, and more of it the faster the rider is going', (kind) => {
     expect(RIDE[kind].down / turnLimit(kind, RIDE[kind].down)).toBeGreaterThan((RIDE[kind].down * 0.55) / turnLimit(kind, RIDE[kind].down * 0.55));
@@ -250,7 +440,7 @@ describe('turning', () => {
     expect(RIDE.board.response).toBeLessThan(RIDE.ski.response);
     // Deep lean: at the same sideways pull a board is further over.
     expect(RIDE.board.leanAt).toBeLessThan(RIDE.ski.leanAt);
-    expect(board.lean).toBeGreaterThan(0.8);
+    expect(board.lean).toBeGreaterThan(0.7);
   });
 
   test.each(KINDS)('%s: linked turns go through the whole cycle, in order, edge after edge', (kind) => {
@@ -321,14 +511,21 @@ describe('turning', () => {
   test.each(KINDS)('%s: a point held under the nose is reached, not orbited', (kind) => {
     const snow = field();
     const r = atSpeed(kind, snow);
-    // Beside the rider and a little behind: inside the circle they would carve at this speed.
-    const target = { x: r.pos.x - 30, y: r.pos.y - 5 };
+    // Close beside the rider: inside the circle they would carve at this speed.
+    const target = { x: r.pos.x - 30, y: r.pos.y + 4 };
     let reached = false;
+    let turned = 0;
     for (let i = 0; i < 240 && !reached; i++) {
+      const before = r.heading;
       stepRide(r, hold({ x: target.x - r.pos.x, y: target.y - r.pos.y }), snow, DT);
+      turned += Math.abs(Math.atan2(Math.sin(r.heading - before), Math.cos(r.heading - before)));
       reached = dist(r.pos, target) < 14;
     }
-    expect(reached).toBe(true);
+    // Skis come round and step back up to it. A board that overshoots has no way back up the hill: it pulls up
+    // just below the point, out of momentum, and the rest is on foot. Neither circles it.
+    if (kind === 'ski') expect(reached).toBe(true);
+    else expect(reached || (r.speed < 1 && r.stalled > 0.5 && dist(r.pos, target) < 60)).toBe(true);
+    expect(turned).toBeLessThan(Math.PI * 1.5);
   });
 
   test.each(KINDS)('%s: a light touch on an analog stick is a gentler turn at part speed', (kind) => {
@@ -373,6 +570,34 @@ describe('riding to a spot', () => {
     const slow = newRide(kind, HOMEWARD);
     for (let i = 0; i < 180; i++) stepRide(slow, { steer: { x: 0, y: 0 }, brake: false, target, through: true, pace: 0.68 }, snow, DT);
     expect(slow.pos.y).toBeLessThan(r.pos.y - 60);
+  });
+
+  test.each(KINDS)('%s: holding the pace down slows a rider on a gentle run as on a steep one, where the hill gives less than a cruise', (kind) => {
+    const snow = field();
+    // Five seconds straight down the fall line from all over the mountain, at full pace and held down, sorted by how steep it is there.
+    const byPitch = new Map<number, number[]>();
+    for (let y = 300; y <= 4400; y += 110) {
+      for (let x = 300; x <= 4200; x += 110) {
+        const ridden = (pace: number): RideState => {
+          const r = newRide(kind, { x, y });
+          for (let i = 0; i < 150; i++) stepRide(r, { steer: slopeAt(r.pos).fall, brake: false, target: null, through: false, pace }, snow, DT);
+          return r;
+        };
+        const full = ridden(1);
+        const eased = ridden(0.68);
+        if (full.bumps > 0 || eased.bumps > 0 || full.speed < 20) continue;
+        const band = Math.round(slopeAt(full.pos).pitch * 10) / 10;
+        if (band < 0.1) continue;
+        byPitch.set(band, [...(byPitch.get(band) ?? []), eased.speed / full.speed]);
+      }
+    }
+    expect([...byPitch.keys()].filter((band) => band <= 0.3).length).toBeGreaterThanOrEqual(3);
+    for (const [band, shares] of byPitch) {
+      const mean = shares.reduce((sum, v) => sum + v, 0) / shares.length;
+      expect(mean, `pitch ${band}`).toBeLessThan(0.8);
+      expect(mean, `pitch ${band}`).toBeGreaterThan(0.55);
+      expect(Math.max(...shares), `pitch ${band}`).toBeLessThan(0.92);
+    }
   });
 });
 
@@ -442,7 +667,9 @@ describe('trees, rocks and walls', () => {
   test.each(KINDS)('%s: straight into a trunk at speed is a tumble, then back on the snow; nobody ends up inside it', (kind) => {
     const snow = field();
     const tree = openTree();
-    const r = newRide(kind, { x: tree.pos.x, y: tree.pos.y - 150 });
+    // Arriving at speed: deep snow on an easy pitch would not get anyone this fast from a standing start.
+    const r = newRide(kind, { x: tree.pos.x, y: tree.pos.y - 80 });
+    r.speed = RIDE[kind].down;
     let tumbled = false;
     let hit = false;
     for (let i = 0; i < 150; i++) {

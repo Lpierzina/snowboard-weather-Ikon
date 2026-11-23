@@ -84,9 +84,9 @@ try {
     get title() {
       return app.title;
     },
-    /** Which controls are showing, and where the HUD leaves the world clear. */
+    /** Which controls are showing, where the HUD leaves the world clear, and what the Riding HUD is doing. */
     get controls() {
-      return { touch: app.touch, layout: app.layout, clear: { ...app.clear }, stick: { ...app.stick }, hold: app.holdInteract, targeting: app.targeting, riding: app.riding, selection: { ...app.selection } };
+      return { touch: app.touch, layout: app.layout, clear: { ...app.clear }, play: { ...app.play }, rideHud: { ...app.rideHud }, stick: { ...app.stick }, hold: app.holdInteract, targeting: app.targeting, riding: app.riding, selection: { ...app.selection } };
     },
     get renderer() {
       return game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas';

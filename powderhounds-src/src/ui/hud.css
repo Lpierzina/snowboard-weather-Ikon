@@ -4514,3 +4514,589 @@ button.member:hover,
   width: 40px;
   height: 36px;
 }
+
+/* --- Riding HUD ----------------------------------------------------------------
+ *
+ * While someone rides, the middle and the lower middle of the screen belong to the snow ahead of them. Everything
+ * else lives round the edge: mission status top centre, Map / Pause / Help / Settings top right with the objective and
+ * the small map under them, the crew down the left, the ride readout bottom left, and the group commands with the
+ * eight abilities bottom right. Once the rider is under way (`hud--focus`) whatever is not needed to ride steps back;
+ * a pointer resting on a panel, keyboard focus, a controller button or the U key brings it all up again.
+ */
+
+.hud-ride {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: min(372px, calc(100% - 20px));
+  pointer-events: none;
+  z-index: 4;
+}
+.hud-ride:empty,
+.hud-dock:empty {
+  display: none;
+}
+/* A tablet keeps the thumbstick in the corner: the readout sits beside it. */
+.hud--touch.hud--wide .hud-ride {
+  left: 176px;
+  bottom: 14px;
+}
+.ridepanel {
+  display: grid;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 10px 9px;
+  border: 2px solid rgba(86, 114, 162, 0.7);
+  border-radius: 12px;
+  background: rgba(12, 21, 37, 0.58);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  box-shadow: 0 6px 18px rgba(4, 8, 18, 0.32);
+}
+.ridepanel__read {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.ridepanel__speed {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex: none;
+}
+.ridepanel__speed .ico {
+  align-self: center;
+  width: 20px;
+  height: 20px;
+  color: var(--blue);
+}
+.ridepanel__speed b {
+  min-width: 1.35em;
+  text-align: right;
+  font: 700 32px/1 var(--title);
+  color: var(--snow);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(4, 8, 18, 0.7);
+}
+.ridepanel__speed small {
+  font-size: 12px;
+  color: var(--snow-dim);
+}
+.ridepanel__facts {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(4, 8, 18, 0.7);
+}
+.ridepanel__facts > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ridepanel__facts .rideline__snow,
+.ridepanel__facts .rideline__terrain {
+  padding-left: 0;
+  border-left: 0;
+}
+.rideline__terrain--rideable,
+.rideline__terrain--flat,
+.rideline__terrain--traverse {
+  color: var(--snow-dim);
+}
+.rideline__terrain--uphill {
+  color: var(--amber);
+}
+.ridepanel__state {
+  font-weight: 700;
+  color: var(--snow);
+}
+.ridepanel--accel .ridepanel__state,
+.ridepanel--carve .ridepanel__state {
+  color: var(--teal);
+}
+.ridepanel--brake .ridepanel__state,
+.ridepanel--climb .ridepanel__state,
+.ridepanel--hike .ridepanel__state,
+.ridepanel--down .ridepanel__state {
+  color: var(--amber);
+}
+.ridepanel--stalled .ridepanel__state {
+  color: var(--red);
+}
+.ridepanel--stalled,
+.ridepanel--down {
+  border-color: var(--amber);
+}
+.ridepanel__auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--snow-dim);
+}
+.ridepanel__auto .ico {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--amber);
+}
+.ridepanel__btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-left: 0;
+  transition: opacity 0.25s ease;
+}
+.rbtn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 3px 9px 3px 5px;
+  border: 2px solid #4c6797;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(47, 74, 120, 0.92), rgba(29, 48, 80, 0.92));
+  color: var(--snow);
+  font: 700 12.5px var(--body);
+  white-space: nowrap;
+}
+.rbtn .ico {
+  width: 16px;
+  height: 16px;
+}
+.rbtn:hover {
+  border-color: var(--amber);
+}
+.rbtn:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+.rbtn--locked {
+  border-style: dashed;
+  border-color: #3a4d72;
+  background: rgba(19, 31, 51, 0.85);
+  color: var(--muted);
+}
+.rbtn.is-on {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.rbtn.is-urgent {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(255, 176, 46, 0.45);
+}
+.hud--touch .rbtn {
+  min-height: 48px;
+  padding: 3px 14px 3px 10px;
+}
+
+/* The riding controls card: up for a few seconds the first time, then behind the Controls button. */
+.hint--ride {
+  display: block;
+  width: 100%;
+  max-width: none;
+  padding: 8px 12px 10px;
+}
+.hint__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hint__rows {
+  display: grid;
+  gap: 5px;
+  margin-top: 5px;
+}
+.hint__rows li {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--snow-dim);
+}
+.hint__keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 2px;
+}
+.hud--touch .hint--ride {
+  display: flex;
+}
+
+/* Group commands and the eight abilities, bottom right: inside the objective column, inside the viewport. */
+.hud-dock {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  max-width: min(312px, calc(100% - 20px));
+  pointer-events: none;
+  z-index: 4;
+  transition: opacity 0.25s ease;
+}
+.dock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  pointer-events: none !important;
+}
+.dock > * {
+  pointer-events: auto;
+}
+.dock .cmds {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dock .cmd {
+  min-height: 36px;
+  padding: 4px 11px 4px 7px;
+  font-size: 12.5px;
+}
+.dock .abilities {
+  display: grid;
+  grid-template-columns: repeat(4, 50px);
+  gap: 5px;
+  padding: 6px;
+}
+.dock .ab {
+  width: 50px;
+  height: 50px;
+}
+.dock .ab > .ico {
+  width: 28px;
+  height: 28px;
+}
+/* A tip opens up and to the left of its button, so it never leaves the screen. */
+.dock .ab .ab__tip,
+.dock .ab:nth-child(-n + 2) .ab__tip,
+.dock .ab:nth-last-child(-n + 2) .ab__tip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.dock .ab:nth-child(-n + 4) .ab__tip {
+  bottom: calc(100% + 10px);
+}
+.dock__more {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 4px 9px 4px 10px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: rgba(15, 26, 44, 0.82);
+  color: var(--snow-dim);
+  font: 700 12.5px var(--body);
+}
+.dock__more .ico {
+  width: 16px;
+  height: 16px;
+}
+.dock__more:hover {
+  border-color: var(--amber);
+  color: var(--snow);
+}
+.dock__more:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* With the dock in the corner the objective column stops above it, and the small map gives way first. */
+.hud--dock .hud-right {
+  bottom: 228px;
+}
+.hud--dock .hud-bottom {
+  bottom: 14px;
+}
+@media (max-height: 740px) {
+  .hud--dock .minimap {
+    width: 104px !important;
+    height: 154px;
+  }
+  .hud--dock .minimap__canvas {
+    width: 100px;
+    height: 150px;
+  }
+}
+@media (max-height: 640px) {
+  .hud--dock .minimap {
+    display: none;
+  }
+}
+
+/* With a mouse the radio sits on top of the ride readout. `--ride-h` is set by the HUD. */
+.hud--mouse.hud--wide.hud--rider .hud-radio {
+  bottom: calc(18px + var(--ride-h, 0px));
+}
+.hud--mouse.hud--wide.hud--rider .radio__list {
+  max-height: min(40vh, calc(100vh - 560px));
+}
+.hud--wide .hud-radio > .radio-fresh {
+  width: 100%;
+}
+
+/* What needs saying, under the status bar on a wide screen: never over the snow ahead, never stepped back. */
+.notices {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.notices .hintline {
+  max-width: min(560px, 100%);
+  border-radius: 14px;
+  text-align: left;
+}
+.hintline--nav kbd {
+  margin: 0 1px;
+}
+.hintline--warn > span,
+.hintline--alert > span {
+  min-width: 0;
+}
+
+/* --- stepped back for the ride --- */
+
+.hud-left,
+.hud-camera,
+.hud-right,
+.hud-radio,
+.topbtns,
+.status {
+  transition: opacity 0.25s ease;
+}
+.hud--still .hud-left,
+.hud--still .hud-camera,
+.hud--still .hud-right,
+.hud--still .hud-radio,
+.hud--still .hud-dock,
+.hud--still .topbtns,
+.hud--still .status,
+.hud--still .ridepanel__btns {
+  transition: none;
+}
+.hud--focus .hud-left {
+  opacity: 0.58;
+}
+.hud--focus .hud-camera {
+  opacity: 0.5;
+}
+.hud--focus .hud-right {
+  opacity: 0.72;
+}
+.hud--focus .hud-radio {
+  opacity: 0.8;
+}
+.hud--focus .topbtns {
+  opacity: 0.72;
+}
+.hud--focus .hud-dock {
+  opacity: 0.86;
+}
+.hud--focus .ridepanel__btns {
+  opacity: 0.62;
+}
+/* The crew column keeps the Lead, the group and Moxie; the status bar closes up. */
+.hud--focus.hud--wide .member[data-key='tomas'],
+.hud--focus.hud--wide .member[data-key='ines'],
+.hud--focus.hud--wide .member[data-key='flight'] {
+  display: none;
+}
+.hud--focus.hud--wide .member {
+  min-height: 42px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.hud--focus.hud--wide .portrait {
+  width: 34px;
+  height: 34px;
+}
+.hud--focus.hud--wide .status {
+  padding: 3px 12px;
+  gap: 12px;
+  opacity: 0.92;
+}
+.hud--focus.hud--wide .status__phase b {
+  font-size: 13.5px;
+}
+.hud--focus.hud--wide .clock b {
+  font-size: 17px;
+}
+.hud--focus.hud--wide .clock .ico {
+  width: 18px;
+  height: 18px;
+}
+.hud--focus.hud--wide .minimap {
+  width: 104px !important;
+  height: 154px;
+}
+.hud--focus.hud--wide .minimap__canvas {
+  width: 100px;
+  height: 150px;
+}
+.hud--focus.hud--wide .tracker__wp {
+  margin-top: 5px;
+  padding-top: 5px;
+}
+
+/* --- the one-line readout, on a phone --- */
+
+.rideline__read {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.rideline--stalled,
+.rideline--hike {
+  border-color: var(--amber);
+}
+.rideline--touch {
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: normal;
+}
+.rideline--touch .rideline__read {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 1px;
+  max-width: 262px;
+  padding: 4px 12px 5px;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  background: rgba(15, 26, 44, 0.8);
+  white-space: nowrap;
+}
+.rideline--touch.rideline--stalled .rideline__read,
+.rideline--touch.rideline--hike .rideline__read,
+.rideline--touch.rideline--down .rideline__read {
+  border-color: var(--amber);
+}
+.hud--narrow .rideline--touch .rideline__turn {
+  display: inline;
+  min-width: 0;
+}
+.rideline__btn {
+  all: unset;
+  box-sizing: border-box;
+  flex: none;
+  pointer-events: auto;
+  cursor: pointer;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  background: rgba(15, 26, 44, 0.8);
+  color: var(--snow);
+}
+.rideline__btn .ico {
+  width: 22px;
+  height: 22px;
+  color: var(--snow);
+}
+.rideline__btn.is-on {
+  border-color: var(--amber);
+}
+.rideline__btn.is-on .ico {
+  color: var(--amber);
+}
+.qt--hike {
+  border-color: #6f93cf;
+}
+
+/* A phone has no room to shrink panels into: stepped back, the strips across the top go quiet. */
+.hud--focus.hud--narrow .hud-left {
+  opacity: 0.45;
+}
+.hud--focus.hud--narrow .hud-camera {
+  opacity: 0.35;
+}
+.hud--focus.hud--narrow .hud-right {
+  opacity: 0.78;
+}
+.hud--focus.hud--narrow .topbtns {
+  opacity: 0.8;
+}
+
+/* A tablet has Hike and Brake under the right thumb already: its readout is one short row beside the stick. */
+.hud--touch .ridepanel {
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 12px;
+  width: auto;
+  max-width: 100%;
+}
+.hud--touch .ridepanel__auto,
+.hud--touch .ridepanel [data-act='hike'] {
+  display: none;
+}
+.hud--touch .ridepanel__btns {
+  flex-wrap: nowrap;
+}
+.hud--touch .ridepanel .rbtn {
+  width: 48px;
+  height: 48px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+}
+.hud--touch .ridepanel .rbtn span {
+  display: none;
+}
+.hud--touch .ridepanel .rbtn .ico {
+  width: 22px;
+  height: 22px;
+}
+
+/* A phone on its side: the readout sits against the stick, and its two buttons above the stick, so the snow below the rider stays clear. */
+.hud--touch.hud--landscape.hud--field.hud--rider .hud-bottom {
+  left: 156px;
+  transform: none;
+  align-items: flex-start;
+  max-width: calc(100% - 156px - 276px);
+}
+.hud--touch.hud--landscape.hud--field.hud--rider .prompts {
+  align-items: flex-start;
+}
+.hud--touch.hud--landscape.hud--field .rideline--touch .rideline__btn {
+  position: absolute;
+  left: -148px;
+  bottom: 150px;
+}
+.hud--touch.hud--landscape.hud--field .rideline--touch .rideline__btn + .rideline__btn {
+  left: -96px;
+}
+/* On a phone on its side the riding controls card takes the room beside the objective, not the objective's own. */
+.hud--touch.hud--landscape .hud-right > .hint--ride {
+  left: calc(min(330px, 44%) + 8px);
+  right: 0;
+  top: 0;
+  width: auto;
+}

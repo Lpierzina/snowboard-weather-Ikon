@@ -417,7 +417,8 @@ async function rejoin(p, check) {
   s = await p.state();
   if (s.tour.order === 'hold') await p.follow();
   s = await p.until((x) => x.phase !== 'tour' || x.tour.order === 'follow' || x.tour.hold?.gathered >= x.tour.hold?.of, { timeout: 40, label: 'the group moving again' });
-  check.ok(s.phase === 'tour' && s.player.mode === 'ski', 'Back with the group, Follow Me takes the tour on');
+  // Walked back up to them, the Lead may still be carrying their skis: riding the line clips back in where the hill runs down.
+  check.ok(s.phase === 'tour' && (s.player.mode === 'ski' || !!s.player.hike), 'Back with the group, Follow Me takes the tour on', s.player.hike ? 'on foot, skis carried' : s.player.mode);
   await p.dismissHint();
 }
 
@@ -435,6 +436,7 @@ async function respond(p, check, plan, s, watchCrew) {
   await p.simWait(3);
   s = await p.state();
   const held = s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
+  held.hold = s.tour.hold ? { ...s.tour.hold.pos } : null;
   const guest = s.tour.guests[s.tour.alert.guestIds[0]];
   // From the moment of the alert: she can have them located before the group has finished stopping.
   const statuses = [first.tour.guests[guest.id].status];
@@ -583,7 +585,12 @@ async function clean(browser, origin, plan, check) {
       let now = await p.state();
       const hint = (await p.texts('.hintline')).join(' | ');
       check.ok(now.tour.pace === 'slow' && now.tour.order === 'follow' && /Slow pace/.test(hint), 'Slow the Pace: the group keeps following, at a slow pace, and the HUD says so in a line', hint);
-      const eased = await leadSpeed(p);
+      // On the same stretch of snow, in the moments after: further down, the hill itself changes what any pace comes to.
+      let eased = now.player.ride?.speed ?? full;
+      for (let i = 0; i < 5; i++) {
+        await p.simWait(0.4);
+        eased = Math.min(eased, (await p.state()).player.ride?.speed ?? eased);
+      }
       check.ok(eased > 5 && eased < full * 0.85, 'The descent really is slower', `the Lead eases to ${Math.round((eased / full) * 100)}% of full pace`);
       await p.follow();
       now = await p.until((x) => x.tour.pace === 'normal', { timeout: 5, label: 'full pace' });

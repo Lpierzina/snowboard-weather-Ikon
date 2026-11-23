@@ -399,6 +399,7 @@ export class Player {
     const id = await this.fingers.down(c.x, c.y);
     let last = Infinity;
     let stuck = 0;
+    let hiked = false;
     try {
       for (;;) {
         const s = await this.state();
@@ -407,6 +408,18 @@ export class Player {
         if (Date.now() > deadline) return false;
         stuck = gap > last - 0.5 ? stuck + 1 : 0;
         last = gap;
+        // Out of momentum on a hill that will not ride: off the skis and walk it, with the other thumb, as the readout says to.
+        if (stuck > 8 && !hiked && s.player.mode === 'ski' && (s.player.ride?.speed ?? 0) < 6) {
+          const hike = await this.box('[data-act="hike"]');
+          if (hike && !hike.disabled) {
+            await this.fingers.tap(hike.x + hike.w / 2, hike.y + hike.h / 2);
+            await sleep(120);
+            hiked = true;
+            stuck = 0;
+            last = Infinity;
+            continue;
+          }
+        }
         if (stuck > 30) return false;
         const reach = c.r * 0.8;
         await this.fingers.move(id, c.x + ((target.x - s.player.pos.x) / gap) * reach, c.y + ((target.y - s.player.pos.y) / gap) * reach);
@@ -843,6 +856,8 @@ async function muster(p, check, plan) {
   await p.press('[data-act="tour-lead-out"]');
   s = await p.until((x) => x.phase === 'tour', { timeout: 5, label: 'lead out' });
   check.ok(s.tour.order === 'follow' && s.tour.headcount.withGroup === plan.guests, 'Lead Out starts the descent, and only then', (await p.text('#tour-count')) ?? '');
+  // The riding HUD comes up with the descent, on the next frame drawn: the commands, and the riding controls card the first time.
+  await page.waitForSelector('[data-act="tour-hold"]', { state: 'visible', timeout: 5000 }).catch(() => {});
   await p.dismissHint();
   const cmds = await Promise.all([p.box('[data-act="tour-hold"]'), p.box('[data-act="tour-follow"]')]);
   check.ok(cmds.every(Boolean) && /Hold/.test(cmds[0].text + cmds[0].label) && /Follow/.test(cmds[1].text + cmds[1].label), `Hold / Regroup and Follow Me are on screen as ${p.touch ? 'two buttons beside the action button' : 'two buttons with their keys, R and T'}`);
@@ -877,6 +892,11 @@ export async function ride(p, check, plan, { until = null, watch = null } = {}) 
     // Room between riders is judged on the first open descent, between the first two regroup points, with everyone under way.
     if (seen.regroups.length === 1 && t.order === 'follow' && moving.length === with_.length) for (let i = 0; i < moving.length; i++) for (let j = i + 1; j < moving.length; j++) seen.minGap = Math.min(seen.minGap, dist(moving[i].pos, moving[j].pos));
     if (watch) await watch(s, seen);
+    // Once, with the Lead under way and nothing asking for attention: what the Riding HUD leaves of the screen.
+    if (!seen.hud && s.player.mode === 'ski' && (s.player.ride?.speed ?? 0) > 55 && t.order === 'follow' && !t.alert && t.warnings.length === 0 && info.view === 'field') {
+      seen.hud = true;
+      await ridingHud(p, check);
+    }
     // The group dropping in behind the Lead, in the chute.
     if (plan.captureDropIn && !seen.capture && s.player.pos.y > 760 && s.player.pos.y < 1250 && s.player.pos.x > 2330 && moving.length >= Math.min(4, with_.length)) {
       const lead = s.player;
@@ -887,6 +907,11 @@ export async function ride(p, check, plan, { until = null, watch = null } = {}) 
       }
     }
     const h = t.hold;
+    // A line followed for the Lead gathers the group at the top of a climb and calls them on by itself: not a regroup point, and not this loop's to end.
+    if (t.crest) {
+      await sleep(110);
+      continue;
+    }
     if (t.order === 'hold' && h) {
       riding = false;
       if (h.gathered >= h.of) {
@@ -909,6 +934,66 @@ export async function ride(p, check, plan, { until = null, watch = null } = {}) 
       if (box && !box.disabled) riding = await stillLeading(p, () => p.go());
     } else riding = info.controls.riding;
     await sleep(110);
+  }
+}
+
+/**
+ * The Riding HUD, with the Lead riding at speed: the readout and the group commands are on screen, every control is
+ * inside the window, and nothing but snow is below the rider.
+ */
+async function ridingHud(p, check) {
+  const s = await p.state();
+  const me = await p.project(s.player.pos);
+  const info = await p.info();
+  const hud = await p.page.evaluate(() => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const shown = (el) => {
+      const r = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return r.width >= 1 && r.height >= 1 && style.visibility !== 'hidden' && style.display !== 'none' ? r : null;
+    };
+    const name = (el) => el.className.toString().split(' ')[0] || el.tagName.toLowerCase();
+    // The middle third of the window, from just under the rider's line to the bottom edge.
+    const box = { l: w * 0.32, r: w * 0.68, t: h * 0.45, b: h };
+    const over = [];
+    const outside = [];
+    for (const el of document.querySelectorAll('#hud > div > *')) {
+      // Passing messages and the arrows that point at markers are not panels.
+      if (el.closest('.hud-edges, .hud-toasts, .hud-overlay')) continue;
+      const r = shown(el);
+      if (!r) continue;
+      if (r.left < box.r && r.right > box.l && r.top < box.b && r.bottom > box.t) over.push(name(el));
+      if (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1) outside.push(name(el));
+    }
+    const text = (sel) => {
+      const el = document.querySelector(sel);
+      return el && shown(el) ? (el.textContent ?? '').replace(/\s+/g, ' ').trim() : '';
+    };
+    const has = (sel) => Array.from(document.querySelectorAll(sel)).some((el) => shown(el));
+    return {
+      over,
+      outside,
+      read: { speed: text('#ride-speed'), snow: text('#ride-surface'), ground: text('#ride-terrain'), doing: text('#ride-turn') },
+      commands: has('[data-act="tour-hold"]') && has('[data-act="tour-follow"]'),
+      abilities: has('.abilities .ab') || has('[data-act="hud-show"]') || has('.qt--tools'),
+      controls: has('[data-act="ride-controls"]'),
+      all: has('[data-act="hud-toggle"]') || has('[data-act="hud-show"]'),
+      top: has('.status') && has('.topbtns [data-act="view"]') && has('.topbtns [data-act="pause"]'),
+    };
+  });
+  const r = hud.read;
+  check.ok(/^\d+$/.test(r.speed) && r.snow !== '' && r.ground !== '' && r.doing !== '', 'Riding: the readout gives the speed, the snow, the ground and what the rider is doing', `${r.speed} km/h · ${r.snow} · ${r.ground} · ${r.doing}`);
+  check.ok(hud.top && hud.commands && hud.abilities, 'Riding: mission status, Map, Pause, the group commands and a way to every ability are on screen');
+  check.ok(hud.controls && hud.all, 'Riding: the riding controls and the whole HUD are one press away');
+  check.ok(hud.outside.length === 0, 'Riding: no HUD control reaches past the edge of the window', hud.outside.join(', '));
+  check.ok(await p.onCanvas(me), 'Riding: the Lead is not under the HUD', `at ${Math.round(me.x)},${Math.round(me.y)}`);
+  if (!p.touch) {
+    const play = info.controls.play;
+    check.ok(hud.over.length === 0, 'Riding: nothing is docked over the snow below the rider, in the lower middle of the screen', hud.over.join(', '));
+    // Whichever way downhill points on screen, the snow the Lead is about to ride is in view and not under a panel.
+    const ahead = await p.project({ x: s.player.pos.x + s.player.facing.x * 240, y: s.player.pos.y + s.player.facing.y * 240 });
+    check.ok(me.x > play.l && me.x < play.r && me.y > play.t && me.y < play.b && (await p.onCanvas(ahead)), 'Riding: the Lead is in the clear playfield, with the snow 240 m ahead of them in view', `Lead at ${Math.round(me.x)},${Math.round(me.y)}, ahead ${Math.round(ahead.x)},${Math.round(ahead.y)}, playfield ${Math.round(play.l)},${Math.round(play.t)} to ${Math.round(play.r)},${Math.round(play.b)}`);
   }
 }
 
@@ -1072,16 +1157,24 @@ async function holdGroup(p, check) {
   let s = await p.state();
   if (!s.tour.alert.held) await p.hold();
   s = await p.until((x) => x.tour.alert?.held && x.tour.order === 'hold', { timeout: 10, label: 'group held' });
-  check.ok(!!s.tour.hold && s.tour.route.some((r) => r.regroup && r.reached && dist(r.pos, s.tour.hold.pos) < 200), 'Hold / Regroup holds the rest of the group at a regroup point they can reach', s.tour.hold?.name ?? '');
+  // A regroup point the Lead has already been through, or, on a stretch with none in reach (the slow traverse up Cache Road), on the Lead.
+  const hold = s.tour.hold;
+  const atPoint = !!hold && s.tour.route.some((r) => r.regroup && r.reached && dist(r.pos, hold.pos) < 200);
+  const onLead = !!hold && /^(on your position|where they stand)$/.test(hold.name) && s.tour.guests.filter((g) => g.status === 'with-group').every((g) => dist(s.guests[g.id].pos, hold.pos) < 420);
+  check.ok(atPoint || onLead, 'Hold / Regroup holds the rest of the group somewhere they can reach: a regroup point, or where the Lead called it', hold?.name ?? '');
   await p.simWait(3);
   s = await p.state();
-  return s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
+  const held = s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
+  held.hold = hold ? { ...hold.pos } : null;
+  return held;
 }
 
 export async function groupStayed(p, check, held) {
   const s = await p.state();
   const moved = held.map((h) => dist(s.guests[h.id].pos, h.pos));
-  check.ok(moved.every((d) => d < 120), 'The guests waiting did not carry on downhill while the Lead was away', `most anyone moved: ${Math.round(Math.max(0, ...moved))} m`);
+  // Anyone who was still walking in to the place they were told to wait has finished doing that, and no more.
+  const there = held.map((h) => (held.hold ? dist(s.guests[h.id].pos, held.hold) : Infinity));
+  check.ok(moved.every((d, i) => d < 120 || there[i] < 190), 'The guests waiting did not carry on downhill while the Lead was away', `most anyone moved: ${Math.round(Math.max(0, ...moved))} m${held.hold ? `, furthest from the hold: ${Math.round(Math.max(0, ...there))} m` : ''}`);
 }
 
 /** Back to the waiting group, and on. */
@@ -1093,7 +1186,8 @@ async function backToGroup(p, check) {
   }
   await p.follow();
   s = await p.until((x) => x.phase === 'tour' && (x.tour.order === 'follow' || x.tour.hold?.gathered >= x.tour.hold?.of), { timeout: 30, label: 'the group moving again' });
-  check.ok(s.phase === 'tour' && s.player.mode === 'ski', 'Back with the group, Follow Me takes the tour on down an open line');
+  // Walked back up to them, the Lead may still be carrying their skis: riding the line clips back in where the hill runs down.
+  check.ok(s.phase === 'tour' && (s.player.mode === 'ski' || !!s.player.hike), 'Back with the group, Follow Me takes the tour on down an open line', s.player.hike ? 'on foot, skis carried' : s.player.mode);
   await p.dismissHint();
 }
 

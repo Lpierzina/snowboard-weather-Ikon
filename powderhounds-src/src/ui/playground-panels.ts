@@ -31,19 +31,149 @@ export function gearSwitch(app: App, small = true): string {
   return `<div class="gear" role="group" aria-label="What you ride">${one('ski')}${one('board')}</div>`;
 }
 
-/** One line under the action prompts while the player rides: speed, the snow underfoot, the ground, and the turn. */
-export function rideLine(app: App): string {
+/** Whether the Riding HUD has anything to show: on skis or a board, or walking with them carried, out on the snow. */
+export function riderOut(app: App): boolean {
   const s = app.sim.state;
-  const ride = s.player.ride;
-  if (!ride || app.view !== 'field' || s.phase === 'muster' || s.phase === 'briefing') return '';
-  const terrain = terrainAt(ride.pos);
-  const down = ride.down > 0;
-  const turn = down ? 'Down: getting up' : carveWords(ride.phase, ride.side);
-  return `<div class="rideline${down ? ' rideline--down' : ''}" role="status" aria-label="Ride">
-    ${ICON[ride.kind]}<b id="ride-speed">${kmh(ride.speed)}</b><small>km/h</small>
-    <span id="ride-surface" class="rideline__snow rideline__snow--${ride.surface}">${esc(SNOW[ride.surface].label)}</span>
-    ${terrain !== 'rideable' ? `<span class="rideline__terrain rideline__terrain--${terrain}">${esc(TERRAIN_WORDS[terrain])}</span>` : ''}
-    <span class="rideline__turn" id="ride-turn">${esc(turn)}</span>
+  const p = s.player;
+  if (app.view !== 'field' || s.phase === 'muster' || s.phase === 'briefing' || s.phase === 'debrief') return false;
+  return p.hike !== null || (p.mode === 'ski' && p.ride !== null);
+}
+
+/** What the rider is doing right now, in a word or two: the riding state on the Riding HUD. */
+export function rideState(app: App): { text: string; cls: string } {
+  const p = app.sim.state.player;
+  const hike = p.hike;
+  if (hike) {
+    if (hike.speed < 1) return { text: 'On foot', cls: 'hike' };
+    if (hike.grade < -0.08) return { text: hike.effort >= 0.75 ? 'Hiking: steep climb' : 'Hiking uphill', cls: 'hike' };
+    return { text: hike.surface === 'deep' || hike.surface === 'powder' ? 'Wading on foot' : 'Walking', cls: 'hike' };
+  }
+  const ride = p.ride;
+  if (!ride) return { text: '', cls: '' };
+  if (ride.down > 0) return { text: 'Down: getting up', cls: 'down' };
+  if (ride.speed < 3) return ride.stalled > 0 && ride.grade < -0.01 ? { text: 'Stopped: out of momentum', cls: 'stalled' } : { text: 'Stopped', cls: 'stopped' };
+  if (ride.phase === 'brake' || ride.braking > 0.25) return { text: 'Braking', cls: 'brake' };
+  const accel = app.rideHud.accel;
+  if (ride.grade < -0.02 && accel < -1.5) return { text: 'Uphill: losing speed', cls: 'climb' };
+  if (ride.phase === 'carve' || ride.phase === 'engage') return { text: `Carving ${ride.side < 0 ? 'left' : 'right'}`, cls: 'carve' };
+  if (accel > 5) return { text: 'Accelerating', cls: 'accel' };
+  if (accel < -6 && ride.grade < 0.05) return { text: 'Slowing', cls: 'climb' };
+  return { text: 'Gliding', cls: 'glide' };
+}
+
+/** The ground underfoot, in words: what kind of terrain it is, or how the slope lies along the way the rider is pointed. */
+export function groundWords(app: App): { text: string; cls: string } {
+  const p = app.sim.state.player;
+  const terrain = terrainAt(p.pos);
+  if (terrain !== 'rideable') return { text: TERRAIN_WORDS[terrain], cls: terrain };
+  const pitch = p.ride?.pitch ?? Math.abs(p.hike?.grade ?? 0);
+  const grade = p.ride?.grade ?? p.hike?.grade ?? 0;
+  if (pitch < 0.06) return { text: 'Flat', cls: 'flat' };
+  if (grade < -0.03) return { text: 'Uphill', cls: 'uphill' };
+  if (Math.abs(grade) < pitch * 0.35) return { text: 'Traverse', cls: 'traverse' };
+  return { text: pitch < 0.22 ? 'Gentle slope' : pitch < 0.45 ? 'Moderate slope' : 'Steep slope', cls: 'rideable' };
+}
+
+/** The Walk / Hike switch: step out and carry the skis or the board, or clip back in. The V key and this button are the same thing. */
+function hikeButton(app: App, cls: string): string {
+  const p = app.sim.state.player;
+  const walking = p.hike !== null;
+  const why = app.checkHike();
+  const ride = p.ride;
+  // Worth pointing at: out of momentum with the hill against them, or on foot with the hill ahead ready to carry them.
+  const urgent = walking ? p.hike !== null && p.hike.grade > 0.1 && p.hike.speed > 1 : !!ride && ride.stalled >= RIDE_RULES.stallFor && ride.grade < -0.01;
+  const label = walking ? 'Clip In' : 'Walk / Hike';
+  const about = walking ? `Clip back in to your ${p.gear === 'board' ? 'board' : 'skis'}` : `Walk / Hike: carry your ${p.gear === 'board' ? 'board' : 'skis'} and walk, uphill included`;
+  return `<button type="button" class="${cls}${why ? ` ${cls.split(' ')[0]}--locked` : ''}${urgent ? ' is-urgent' : ''}${walking ? ' is-on' : ''}" data-act="hike" data-key="hike" aria-pressed="${walking}" aria-label="${esc(about)}${app.touch ? '' : ' (V)'}${why ? `. ${esc(why)}` : ''}"${why ? ' aria-disabled="true"' : ''}>${app.touch ? '' : '<kbd>V</kbd>'}${ICON[walking ? p.gear : 'hike']}<span>${label}</span></button>`;
+}
+
+/** The thumb version, beside the brake. */
+export function hikeDeckButton(app: App): string {
+  const p = app.sim.state.player;
+  const walking = p.hike !== null;
+  const why = app.checkHike();
+  const ride = p.ride;
+  const urgent = walking ? p.hike !== null && p.hike.grade > 0.1 && p.hike.speed > 1 : !!ride && ride.stalled >= RIDE_RULES.stallFor && ride.grade < -0.01;
+  return `<button type="button" class="qt qt--hike${why ? ' qt--locked' : ''}${urgent ? ' qt--targeting' : ''}${walking ? ' is-on' : ''}" data-act="hike" data-key="hike" aria-pressed="${walking}" aria-label="${walking ? 'Clip back in' : 'Walk / Hike: carry your gear and walk'}. ${esc(why ?? 'Ready')}"${why ? ' aria-disabled="true"' : ''}>${ICON[walking ? p.gear : 'hike']}<span class="qt__name">${walking ? 'Clip In' : 'Hike'}</span></button>`;
+}
+
+/** Speed, snow, ground and riding state, as the spans both forms of the readout share. */
+function rideFacts(app: App): { speed: number; icon: string; surface: string; snow: string; ground: { text: string; cls: string }; state: { text: string; cls: string } } {
+  const p = app.sim.state.player;
+  const surface = p.hike?.surface ?? p.ride?.surface ?? 'groomed';
+  return { speed: kmh(p.hike ? p.hike.speed : (p.ride?.speed ?? 0)), icon: ICON[p.hike ? 'hike' : p.gear], surface, snow: SNOW[surface].label, ground: groundWords(app), state: rideState(app) };
+}
+
+/**
+ * The Riding HUD's own panel, bottom left: speed, the snow underfoot, the ground, and what the rider is doing. Below
+ * the readout: Walk / Hike, the riding controls, and the switch that keeps the whole HUD up. See-through, so the
+ * snow behind it still reads.
+ */
+export function ridePanel(app: App, tutorialOpen: boolean): string {
+  if (!riderOut(app)) return '';
+  const f = rideFacts(app);
+  const auto = app.settings.rideHud;
+  const following = app.riding || app.route.length > 0;
+  return `<section class="ridepanel ridepanel--${f.state.cls}" aria-label="Riding">
+    <div class="ridepanel__read" role="status" aria-label="Ride">
+      <div class="ridepanel__speed">${f.icon}<b id="ride-speed">${f.speed}</b><small>km/h</small></div>
+      <div class="ridepanel__facts">
+        <span id="ride-surface" class="rideline__snow rideline__snow--${f.surface}">${esc(f.snow)}</span>
+        <span id="ride-terrain" class="rideline__terrain rideline__terrain--${f.ground.cls}">${esc(f.ground.text)}</span>
+        <span id="ride-turn" class="ridepanel__state">${esc(f.state.text)}</span>
+      </div>
+    </div>
+    ${following ? `<div class="ridepanel__auto" data-key="auto">${ICON.flag}<span>${app.tour ? 'Riding the marked line' : 'Riding to that spot'}. ${app.touch ? 'The stick takes over' : 'Any move key takes over'}</span></div>` : ''}
+    <div class="ridepanel__btns">
+      ${hikeButton(app, 'rbtn')}
+      <button type="button" class="rbtn rbtn--icon${tutorialOpen ? ' is-on' : ''}" data-act="ride-controls" data-key="controls" aria-expanded="${tutorialOpen}" aria-label="Riding controls${app.touch ? '' : ' (H for every control)'}">${ICON.help}<span>Controls</span></button>
+      <button type="button" class="rbtn rbtn--icon${auto ? '' : ' is-on'}" data-act="hud-toggle" data-key="hud" aria-pressed="${!auto}" aria-label="${auto ? 'Riding HUD: panels step back while you ride. Press to keep the whole HUD up' : 'Full HUD: every panel stays up. Press to let them step back while you ride'}${app.touch ? '' : ' (U)'}">${app.touch ? ICON.eye : '<kbd>U</kbd>'}<span>${auto ? 'HUD: Auto' : 'HUD: Full'}</span></button>
+    </div>
+  </section>`;
+}
+
+/**
+ * The same readout as one line, for the thumb layouts, where the corners belong to the stick and the buttons: speed,
+ * snow, ground and state, and two small buttons for the riding controls and the whole HUD.
+ */
+export function rideLine(app: App, tutorialOpen = false): string {
+  if (!riderOut(app)) return '';
+  const f = rideFacts(app);
+  const auto = app.settings.rideHud;
+  const following = app.riding || app.route.length > 0;
+  const state = following && f.state.cls !== 'down' && f.state.cls !== 'stalled' && f.state.cls !== 'hike' ? 'Riding the line' : f.state.text;
+  const buttons = app.touch
+    ? `<button type="button" class="rideline__btn${tutorialOpen ? ' is-on' : ''}" data-act="ride-controls" data-key="controls" aria-expanded="${tutorialOpen}" aria-label="Riding controls">${ICON.help}</button><button type="button" class="rideline__btn${auto ? '' : ' is-on'}" data-act="hud-toggle" data-key="hud" aria-pressed="${!auto}" aria-label="${auto ? 'Riding HUD: panels step back while you ride. Tap to keep the whole HUD up' : 'Full HUD: every panel stays up. Tap to let them step back while you ride'}">${ICON.eye}</button>`
+    : '';
+  return `<div class="rideline rideline--${f.state.cls}${app.touch ? ' rideline--touch' : ''}" aria-label="Ride">
+    <span class="rideline__read" role="status">${f.icon}<b id="ride-speed">${f.speed}</b><small>km/h</small>
+    <span id="ride-surface" class="rideline__snow rideline__snow--${f.surface}">${esc(f.snow)}</span>
+    <span id="ride-terrain" class="rideline__terrain rideline__terrain--${f.ground.cls}">${esc(f.ground.text)}</span>
+    <span class="rideline__turn" id="ride-turn">${esc(state)}</span></span>${buttons}
+  </div>`;
+}
+
+/**
+ * The riding controls, as a card. It shows itself for a few seconds the first time someone rides, then folds into the
+ * Controls button; Got it is remembered, and the button brings the card back whenever it is wanted.
+ */
+export function rideTutorial(app: App): string {
+  const tour = app.tour !== null;
+  if (app.touch) {
+    return `<div class="hint hint--touch hint--ride" role="note" data-key="ride-tutorial"><b>Riding</b><span>Left thumb on the stick to steer: point down the hill for speed, across it to slow. Let go to glide to a stop, or hold <em>Brake</em>. Uphill you run out of speed: stop, then <em>Hike</em> walks you up and <em>Clip In</em> puts you back on the snow.${tour ? ' <em>Ride</em> follows the marked line for you.' : ''}</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
+  }
+  const row = (keys: string, text: string): string => `<li><span class="hint__keys">${keys}</span><span>${text}</span></li>`;
+  return `<div class="hint hint--ride" role="note" data-key="ride-tutorial">
+    <div class="hint__head"><b>Riding</b><button type="button" class="link" data-act="hint-ok">Got it</button></div>
+    <ul class="hint__rows">
+      ${row('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Steer. Downhill for speed, across to slow')}
+      ${row('<kbd>B</kbd>', 'Brake. Let go to glide to a stop')}
+      ${row('<kbd>V</kbd>', 'Walk / Hike when the hill takes your speed')}
+      ${tour ? row('<kbd>G</kbd>', 'Ride the marked line') : ''}
+      ${tour ? row('<kbd>R</kbd><kbd>T</kbd>', 'Hold / Regroup, Follow Me') : ''}
+      ${row('<kbd>U</kbd>', 'Whole HUD, or let it step back')}
+      ${row('<kbd>M</kbd><kbd>Space</kbd><kbd>H</kbd>', 'Map, pause, every control')}
+    </ul>
   </div>`;
 }
 
@@ -152,7 +282,11 @@ export function playgroundDeck(app: App): string {
   const gear = app.sim.state.player.gear;
   const other: RiderKind = gear === 'ski' ? 'board' : 'ski';
   const why = app.sim.checkGear();
+  const p = app.sim.state.player;
+  const ride = p.mode === 'ski' ? p.ride : null;
+  const hike = riderOut(app) && (p.hike || (ride && ride.speed <= RIDE_RULES.hikeBelow && !app.holdBrake)) ? hikeDeckButton(app) : '';
   return `<div class="deck" role="toolbar" aria-label="Riding">
+    ${hike ? `<div class="deck__quick">${hike}</div>` : ''}
     <div class="deck__main">
       <button type="button" class="qt${why ? ' qt--locked' : ''}" data-act="gear" data-kind="${other}" data-key="gear" aria-label="Change to ${GEAR_NAME[other].toLowerCase()}${why ? `. ${esc(why)}` : ''}"${why ? ' aria-disabled="true"' : ''}>${ICON[other]}<span class="qt__name">${other === 'ski' ? 'Skis' : 'Board'}</span></button>
       ${brakeButton(app)}

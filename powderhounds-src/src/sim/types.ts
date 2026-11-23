@@ -5,6 +5,7 @@ import type { RideState } from './riding';
 import type { Vec } from './geometry';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
+import type { Surface } from './snow';
 
 /**
  * A patrol shift runs briefing, opening, storm, incident, evacuation, debrief.
@@ -117,6 +118,23 @@ export interface PlayerState {
   gear: RiderKind;
   /** The ride itself while the player is on skis or a board: speed, lean, edge, the snow underfoot. Null on foot or in a vehicle. */
   ride: RideState | null;
+  /**
+   * Walking with the skis or the board carried, by choice: the way back up to a missed marker or a guest above.
+   * `mode` is `foot` while this is set. Null when riding, in a vehicle, or on foot for any other reason.
+   */
+  hike: HikeState | null;
+}
+
+/** What a walk is like right now, for the readout and the figure. */
+export interface HikeState {
+  /** Metres a second being made, and the most this ground allows. */
+  speed: number;
+  pace: number;
+  /** The grade along the heading: negative is uphill. */
+  grade: number;
+  /** 0..1: how hard going it is. */
+  effort: number;
+  surface: Surface;
 }
 
 export type MoxieState = 'heel' | 'ranging' | 'clue' | 'alert' | 'interest' | 'returning' | 'recovering';
@@ -303,6 +321,8 @@ export interface GuestState {
   carve: number;
   /** Counts up each time a new edge bites, so a view can throw snow exactly once per turn. */
   edge: number;
+  /** On foot with their skis or board carried: the track ahead climbs, and nobody slides uphill. */
+  hiking?: boolean;
 }
 
 export interface SlideState {
@@ -396,7 +416,7 @@ export type SimEvent =
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
-  | { kind: 'ride'; cue: 'bump' | 'tumble'; at: Vec }
+  | { kind: 'ride'; cue: 'bump' | 'tumble' | 'hike' | 'clip-in'; at: Vec }
   | { kind: 'delivered'; mode: EvacMode }
   | { kind: 'restricted'; zoneId: ZoneId }
   | { kind: 'tour'; cue: TourCue; guestId?: number };
@@ -769,7 +789,41 @@ export interface TourState {
   spread: number;
   /** True while the Lead is somewhere the group has been told not to go. */
   offRoute: boolean;
+  /** Where the marked line goes from here, for the markers on the snow and the navigation readout. Null off the descent. */
+  nav: TourNav | null;
+  /** Guests with the group who are walking with their gear carried right now, and who are riding again but still closing the gap the walk opened. */
+  climbing: number;
+  closingUp: number;
+  /**
+   * True while the group is being gathered at the top of a climb by a line followed on the Lead's behalf: the Lead
+   * waits there for everyone to walk up, and goes on as soon as they have.
+   */
+  crest: boolean;
   stats: TourStats;
+}
+
+/** The Lead and the marked line: the next marker, how to get to it, and what to do when it has been ridden past. */
+export interface TourNav {
+  /** The next marker on the line: its id in `route`, its name, and how far it is. */
+  nextId: number;
+  name: string;
+  regroup: boolean;
+  pos: Vec;
+  distance: number;
+  /** The grade from the Lead straight to it: negative means it is uphill of them. */
+  grade: number;
+  /** The marker is above the Lead: nothing rides back up to it. */
+  uphill: boolean;
+  /** It is behind the way the Lead is pointed. */
+  behind: boolean;
+  /** Metres off the marked line: 0 on it. `warn` from where it is worth saying, well before a cautious guest stops. */
+  off: number;
+  warn: boolean;
+  /**
+   * With the marker uphill: the nearest place further down the marked line the Lead can ride to from here, on open
+   * snow all the way and through no closed terrain. Null when there is none, and walking back up is the way.
+   */
+  rejoin: { pos: Vec; name: string; distance: number } | null;
 }
 
 export interface TourDebrief {

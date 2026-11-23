@@ -21,6 +21,8 @@ import type { AbilityId, AbilityStatus, MissionState, Observation, PersonState, 
 import type { IconName } from './icons';
 import { ICON } from './icons';
 import { esc } from './morph';
+import { RIDE_RULES } from '../sim/riding';
+import { hikeDeckButton, riderOut } from './playground-panels';
 import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, tourDebriefSection, tourDeckCommands, tourGroupCard, tourNotices, tourObjectives, tourSectorLine } from './tour-panels';
 
 const PHASE_NAME: Record<Phase, string> = {
@@ -246,7 +248,9 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
       : p.mode === 'foot'
         ? tour && s.phase === 'briefing'
           ? 'Planning the tour at the Patrol Hut'
-          : 'On foot'
+          : p.hike
+            ? `${p.hike.grade < -0.08 && p.hike.speed > 1 ? 'Hiking up' : 'On foot'}, ${p.gear === 'board' ? 'board' : 'skis'} carried`
+            : 'On foot'
         : p.mode === 'snowmobile'
           ? 'On the snowmobile'
           : p.mode === 'towing'
@@ -484,9 +488,13 @@ export function deck(app: App, trayOpen: boolean): string {
     main = `<button type="button" class="action${action.ok ? '' : ' action--locked'}${action.id === 'dig' ? ' action--hold' : ''}" data-act="interact" data-id="${action.id}" aria-label="${esc(action.label)}${action.ok ? '' : `. ${esc(action.reason)}`}"${action.ok ? '' : ' aria-disabled="true"'}><b>${esc(label.title)}</b><small>${action.ok ? esc(label.note) : `${ICON.lock}${esc(action.reason)}`}</small></button>`;
   }
   // On skis or a board the brake is a thumb button of its own, held like the B key.
-  const brake = field && s.player.ride && (s.phase === 'tour' || s.phase === 'incident') ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
+  const ride = s.player.mode === 'ski' ? s.player.ride : null;
+  // Under way there is something to brake. At a standstill the same thumb gets Walk / Hike instead.
+  const moving = !!ride && (ride.speed > RIDE_RULES.hikeBelow || app.holdBrake);
+  const brake = field && ride && moving && (s.phase === 'tour' || s.phase === 'incident') ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
+  const hike = riderOut(app) && (s.player.hike || (ride && !moving)) ? hikeDeckButton(app) : '';
   return `<div class="deck" role="toolbar" aria-label="Actions and tools">
-    ${tools.length || commands || brake ? `<div class="deck__quick">${brake}${commands}${tools.map(quick).join('')}</div>` : ''}
+    ${tools.length || commands || brake || hike ? `<div class="deck__quick">${brake}${hike}${commands}${tools.map(quick).join('')}</div>` : ''}
     <div class="deck__main"><button type="button" class="qt qt--tools${trayOpen ? ' is-on' : ''}" data-act="tray-toggle" aria-expanded="${trayOpen}" aria-label="${trayOpen ? 'Close the tools tray' : 'Tools: every ability'}">${ICON.tools}<span class="qt__name">Tools</span></button>${main}</div>
   </div>`;
 }
@@ -539,16 +547,53 @@ export function abilityBar(app: App): string {
   return `<div class="abilities" role="toolbar" aria-label="Abilities">${ABILITY_ORDER.map(cell).join('')}</div>`;
 }
 
-export function prompt(app: App): string {
+/**
+ * What needs saying about the way on: a guest in trouble, the marked line left behind, a route being followed, a
+ * rider out of momentum. Lines of words, never buttons. On a wide screen in the field they sit under the status bar,
+ * out of the way of the snow ahead; elsewhere they head the prompts.
+ */
+export function notices(app: App): string {
+  const s = app.sim.state;
+  const parts: string[] = [];
+  const touch = app.touch;
+  const rider = riderOut(app);
+  const tour = tourNotices(app);
+  if (tour) parts.push(tour);
+  // The Riding HUD's own readout says a line is being followed; everyone else is told here.
+  if (!rider && (app.route.length > 0 || (app.tour && app.riding))) parts.push(`<div class="hintline">${ICON.flag}${app.tour ? 'Riding the marked line' : 'Following the route'}. ${touch ? 'The stick takes over' : 'Any move key takes over'}</div>`);
+  const ride = s.player.mode === 'ski' ? s.player.ride : null;
+  if (rider && ride && ride.down <= 0 && ride.stalled >= RIDE_RULES.stallFor && ride.grade < -0.01) {
+    parts.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="stalled">${ICON.hike}<span>Out of momentum: the hill is against you. <b>${touch ? 'Hike' : 'Walk / Hike'}</b>${touch ? '' : ' <kbd>V</kbd>'} to carry on up on foot, or turn back down the hill.</span></div>`);
+  }
+  return parts.join('');
+}
+
+/** `lines` puts the notices at the head of the prompts; `commands` adds the group commands for a keyboard. */
+/**
+ * Field view on a wide screen: the group commands and the eight abilities, docked in the bottom right corner so the
+ * snow ahead of a rider stays clear. `folded` is the Riding HUD stepped back: the commands stay, the abilities wait
+ * behind one button that brings everything back.
+ */
+export function dock(app: App, folded: boolean): string {
+  const commands = tourCommands(app);
+  const more = `<button type="button" class="dock__more" data-act="hud-show" data-key="more" aria-label="Show all controls: the abilities and every panel (U keeps them up)">${ICON.tools}<span>Abilities and panels</span><kbd>U</kbd></button>`;
+  return `<div class="dock${folded ? ' dock--folded' : ''}${commands ? ' dock--cmds' : ''}">
+    ${commands}
+    ${folded ? more : abilityBar(app)}
+  </div>`;
+}
+
+export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}): string {
   const s = app.sim.state;
   const parts: string[] = [];
   // On a touchscreen the target bar and the action button carry these, so the lines here are the readouts alone.
   const touch = app.touch;
   if (app.targeting === 'moxie' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['moxie-search']}Click where Moxie should search, within ${MOXIE.maxSendDistance} m of you. <kbd>Esc</kbd> cancels</div>`);
   if (app.targeting === 'cannon' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['ridge-cannon']}Pick a preset zone on the map: ${cannonTargets(app)}. <kbd>Esc</kbd> cancels</div>`);
-  const notices = tourNotices(app);
-  if (notices) parts.push(notices);
-  if (app.route.length > 0 || (app.tour && app.riding)) parts.push(`<div class="hintline">${ICON.flag}${app.tour ? 'Riding the marked line' : 'Following the route'}. ${touch ? 'The stick takes over' : 'Any move key takes over'}</div>`);
+  if (o.lines ?? true) {
+    const lines = notices(app);
+    if (lines) parts.push(lines);
+  }
 
   const reading = s.search.lastReading;
   if (s.phase === 'incident' && !s.patient && reading) {
@@ -570,7 +615,7 @@ export function prompt(app: App): string {
     const label = action.id === 'dig' ? 'Dig (hold)' : action.label;
     parts.push(`<button type="button" class="prompt${action.ok ? '' : ' prompt--locked'}" data-act="interact"${action.ok ? '' : ' aria-disabled="true"'}><kbd>E</kbd><span>${esc(label)}</span>${action.ok ? '' : `<em>${ICON.lock}${esc(action.reason)}</em>`}</button>`);
   }
-  if (!touch) {
+  if (!touch && (o.commands ?? true)) {
     const commands = tourCommands(app);
     if (commands) parts.push(commands);
   }
@@ -896,13 +941,17 @@ const TOUCH_CONTROLS: [string, string][] = [
 const RIDE_KEYS: [string, string][] = [
   ['W A S D / arrows', 'Steer. You ride on momentum: point down the hill to pick up speed, across it to check it. Let go and you glide to a stop'],
   ['B', 'Brake: hold to throw the skis or the board sideways and stop'],
+  ['V', 'Walk / Hike: step out and carry your skis or board. Uphill the hill takes your speed until you stop; this is the way on up, slowly, and the way back to a marker you rode past. V again clips you back in. You have to be stopped'],
   ['C', 'Change between skis and a snowboard. You have to be stopped'],
-  ['Controller', 'Left stick steers, as far over as you push it. A, B or a trigger brakes'],
+  ['U', 'Riding HUD: let the panels step back while you ride, or keep the whole HUD up. Resting the pointer on a panel brings it back'],
+  ['Controller', 'Left stick steers, as far over as you push it. A, B or a trigger brakes. X is Walk / Hike. Y keeps the whole HUD up or lets it step back; the right stick brings it up for a moment'],
 ];
 
 const RIDE_TOUCH: [string, string][] = [
   ['Stick, lower left', 'Steer. A light push is a gentle turn. Let go and you glide to a stop'],
   ['Brake', 'Hold to stop'],
+  ['Hike · Clip In', 'Beside the brake once you have stopped. Hike carries your skis or board and walks you uphill, slowly. Clip In puts you back on the snow'],
+  ['? and the eye', 'On the ride readout. ? shows the riding controls again. The eye keeps every panel up, or lets them step back while you ride'],
 ];
 
 const PLAYGROUND_KEYS: [string, string][] = [
@@ -978,6 +1027,7 @@ export function settingsOverlay(app: App): string {
     ${toggle('reducedMotion', st.reducedMotion, 'Reduced motion', 'Instant view changes, less snow, no shake')}
     ${toggle('shake', st.shake === 'subtle', 'Camera shake', st.shake === 'subtle' ? 'Subtle' : 'Off')}
     ${toggle('camera', st.camera === 'cinematic' && !st.reducedMotion, 'Riding camera', st.reducedMotion ? 'Off with reduced motion: the classic view, fixed on you' : st.camera === 'cinematic' ? 'Looks ahead of you and eases back with speed' : 'Classic: fixed on you, one zoom')}
+    ${toggle('rideHud', st.rideHud, 'Riding HUD', st.rideHud ? 'Panels step back while you ride. Hover, focus or U brings them up' : 'Off: every panel stays up while you ride')}
     ${button('close-overlay', 'Done', { primary: true })}
   </div></div>`;
 }
@@ -1061,7 +1111,9 @@ export function edgeMarkers(app: App, width: number, height: number): string {
     const next = t.route.find((p) => !p.reached);
     const hold = t.order === 'hold' ? t.hold : null;
     if (hold && dist(hold.pos, s.player.pos) > 160) targets.push({ key: 'grp', label: 'Your group', pos: hold.pos, cls: 'cat' });
-    else if (next) targets.push({ key: 'nxt', label: next.name, pos: next.pos, cls: 'wp' });
+    else if (next) targets.push({ key: 'nxt', label: t.nav?.uphill && t.nav.distance > 60 ? `${next.name} · uphill` : next.name, pos: next.pos, cls: 'wp' });
+    // A marker left above, with a place further down the line that can be ridden to instead.
+    if (!hold && t.nav?.uphill && t.nav.rejoin) targets.push({ key: 'rjn', label: `Rejoin at ${t.nav.rejoin.name}`, pos: t.nav.rejoin.pos, cls: 'cat' });
   }
   if (t?.transport && t.transport.carrier === 'sled' && s.phase !== 'debrief') targets.push({ key: 'sled', label: 'Tomas and the sled', pos: t.transport.pos, cls: 'aid' });
   if (s.incident && !s.patient && !s.incident.reachedSearchArea) targets.push({ key: 'sa', label: 'Search area', pos: s.incident.searchArea.center, cls: 'alert' });
@@ -1074,7 +1126,16 @@ export function edgeMarkers(app: App, width: number, height: number): string {
   // The clear part of the screen, inside the HUD panels.
   const narrow = width < 720;
   const c = app.markers;
-  const box = app.touch && app.layout !== 'wide' ? { l: c.l + 34, r: c.r - 34, t: c.t + 22, b: c.b - 44 } : narrow ? { l: 34, r: width - 34, t: 210, b: height - 270 } : { l: 356, r: width - 336, t: 104, b: height - 196 };
+  const f = app.play;
+  const field = app.view === 'field' && app.layout === 'wide' && f.r - f.l > 240 && f.b - f.t > 200;
+  const box =
+    app.touch && app.layout !== 'wide'
+      ? { l: c.l + 34, r: c.r - 34, t: c.t + 22, b: c.b - 44 }
+      : narrow
+        ? { l: 34, r: width - 34, t: 210, b: height - 270 }
+        : field
+          ? { l: f.l + 46, r: f.r - 46, t: f.t + 44, b: f.b - 52 }
+          : { l: 356, r: width - 336, t: 104, b: height - 196 };
   const out: string[] = [];
   const centre = app.project(s.player.pos);
   for (const t of targets) {

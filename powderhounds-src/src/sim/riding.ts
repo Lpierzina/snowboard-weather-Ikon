@@ -3,8 +3,14 @@
 // read different columns of the same table, so they ride differently by the
 // numbers and not by the sprite.
 //
-// Every number here is a tunable gameplay parameter. None of it claims to be
-// physics, and none of it reads a clock: the same inputs give the same run.
+// Speed is a balance of forces along the rider's heading: the hill's pull down
+// its own gradient, the snow's friction, drag that grows with speed, the scrub
+// of a hard carve, and a small push of the rider's own that only works at low
+// speed. Pointed uphill the pull is against the rider, so momentum is spent and
+// nothing gives it back: the way up is on foot (see `hikeSpeed`).
+//
+// Every number here is a tunable gameplay parameter, and none of it reads a
+// clock: the same inputs give the same run at any frame rate.
 
 import type { Vec } from './geometry';
 import { clamp, smoothstep } from './geometry';
@@ -16,16 +22,26 @@ import { SNOW } from './snow';
 import type { RiderKind } from './types';
 
 export interface RideTuning {
-  /** Cruising speed straight down an ordinary pitch, across it, and climbing back up it, in metres a second. */
+  /**
+   * Terminal speed straight down an ordinary pitch, where the hill's pull and the drag balance, and the speed a rider
+   * holds themselves to across the hill, in metres a second.
+   */
   down: number;
   across: number;
-  up: number;
-  /** What the rider's own push adds each second, and what the hill adds per unit of pitch when pointed down it. */
+  /**
+   * The rider's own push from a standstill, in metres a second squared: skating and poling on skis, a scoot on a
+   * board. It fades to nothing by `pushTo` metres a second, and by an uphill grade of `climbGrade`.
+   */
   push: number;
+  pushTo: number;
+  climbGrade: number;
+  /** What the hill adds, or takes, per unit of pitch along the rider's heading, in metres a second squared. */
   gravity: number;
-  /** Climbing is this share of the push. */
-  climb: number;
-  /** How much a steeper or flatter pitch than `REFERENCE_PITCH` changes the cruising speed down the fall line. */
+  /** What sliding on snow costs at any speed, in metres a second squared. Soft snow multiplies it. */
+  friction: number;
+  /** What a hard carve scrubs at full lean and full speed, in metres a second squared. */
+  carve: number;
+  /** How much a steeper or flatter pitch than `REFERENCE_PITCH` changes the speed a rider holds down the fall line. */
   pitchGain: number;
   /** Extra glide in deep powder: a board floats where skis sink. */
   float: number;
@@ -60,14 +76,17 @@ export const REFERENCE_PITCH = 0.45;
 
 /** Tunable. The two columns are the whole difference between skiing and snowboarding in the rules. */
 export const RIDE: Record<RiderKind, RideTuning> = {
-  // Skis: quick edge to edge, tight radius, speed checked by turning.
+  // Skis: quick edge to edge, tight radius, speed checked by turning. They hold a traverse, skate the flat and can
+  // shuffle up a gentle grade.
   ski: {
     down: 110,
     across: 90,
-    up: 56,
-    push: 38,
-    gravity: 96,
-    climb: 0.62,
+    push: 34,
+    pushTo: 46,
+    climbGrade: 0.16,
+    gravity: 120,
+    friction: 6,
+    carve: 12,
     pitchGain: 0.22,
     float: 0,
     drag: 42,
@@ -87,14 +106,17 @@ export const RIDE: Record<RiderKind, RideTuning> = {
     weave: 0.4,
     weaveLength: 150,
   },
-  // A board: slower to roll over, a much wider arc, deeper lean, and it floats in deep snow.
+  // A board: slower to roll over, a much wider arc, deeper lean, and it floats in deep snow. It keeps its speed well
+  // pointed down the hill, has next to no push of its own, and none at all uphill.
   board: {
     down: 112,
     across: 86,
-    up: 50,
-    push: 32,
-    gravity: 104,
-    climb: 0.5,
+    push: 20,
+    pushTo: 22,
+    climbGrade: 0.02,
+    gravity: 128,
+    friction: 7,
+    carve: 9,
     pitchGain: 0.24,
     float: 0.07,
     drag: 34,
@@ -122,8 +144,9 @@ const RIDE_DEFAULTS: Record<RiderKind, RideTuning> = { ski: { ...RIDE.ski }, boa
 /** The numbers the Riding Playground offers for tuning, with how far one press moves each and where it stops. */
 export const TUNABLE: readonly { key: keyof RideTuning; label: string; unit: string; step: number; min: number; max: number }[] = [
   { key: 'down', label: 'Top speed', unit: 'm/s', step: 5, min: 60, max: 180 },
-  { key: 'push', label: 'Acceleration', unit: 'm/s²', step: 4, min: 12, max: 90 },
-  { key: 'gravity', label: 'Pull of the hill', unit: 'm/s²', step: 8, min: 0, max: 200 },
+  { key: 'push', label: 'Push from a standstill', unit: 'm/s²', step: 4, min: 0, max: 90 },
+  { key: 'gravity', label: 'Pull of the hill', unit: 'm/s²', step: 8, min: 24, max: 200 },
+  { key: 'friction', label: 'Snow friction', unit: 'm/s²', step: 1, min: 1, max: 20 },
   { key: 'brake', label: 'Braking', unit: 'm/s²', step: 20, min: 80, max: 520 },
   { key: 'settle', label: 'Glide to a stop', unit: 'm/s²', step: 10, min: 40, max: 300 },
   { key: 'radius', label: 'Turn radius', unit: 'm', step: 2, min: 8, max: 80 },
@@ -182,6 +205,21 @@ export const RIDE_RULES = {
   /** Riding to a spot with trunks this close ahead, a rider holds to this speed: under what a trunk would punish. */
   tightLook: 34,
   tightSpeed: 62,
+  /** Under this speed with nothing left to push with, a rider asking to go on is out of momentum. */
+  stallBelow: 4,
+  /** Stepping out to walk needs the rider nearly stopped. */
+  hikeBelow: 14,
+  /**
+   * A line followed on the rider's behalf changes to walking after this long out of momentum, or as soon as what
+   * they carried in is spent on ground that is quicker walked.
+   */
+  stallFor: 0.35,
+  /**
+   * Ground that would carry a rider at less than `walkBelow` of a walk's pace is quicker on foot; ground that
+   * carries them at `rideAbove` of it or better is worth clipping back in for. Between the two, nobody changes over.
+   */
+  walkBelow: 0.62,
+  rideAbove: 0.92,
   /** Largest slice the ride is stepped in, in seconds. */
   step: 1 / 120,
 } as const;
@@ -210,9 +248,12 @@ export interface RideState {
   intensity: number;
   /** 0..1: how hard the rider is skidding to slow down. */
   braking: number;
-  /** The snow and the pitch under the rider. */
+  /** The snow and the pitch under the rider, and the grade along their heading: positive downhill, negative uphill. */
   surface: Surface;
   pitch: number;
+  grade: number;
+  /** Seconds the rider has been asking to go on with no momentum left and no push that will take them there. */
+  stalled: number;
   /** Seconds left sitting in the snow after a hard hit. */
   down: number;
   /** Counts bumps and tumbles, with what was last hit. `touching` is the seconds until a touch counts as a new one. */
@@ -267,6 +308,8 @@ export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 })
     braking: 0,
     surface: 'groomed',
     pitch: 0,
+    grade: 0,
+    stalled: 0,
     down: 0,
     bumps: 0,
     touching: 0,
@@ -299,14 +342,110 @@ export function turnLimit(kind: RiderKind, speed: number, feel: SurfaceFeel = SN
 }
 
 /**
- * Cruising speed for a heading: `downhill` is 1 pointed straight down the fall line, 0 across it, -1 back up it.
- * Shared by the Lead's ride and by every guest's pace, so the group and its leader speed up and slow down together.
+ * The speed a rider holds themselves to on a heading: `downhill` is 1 pointed straight down the fall line, 0 across
+ * it. It is a ceiling the rider keeps under by checking their speed, never a speed they are given: what they actually
+ * carry comes from `rideAccel`, and pointed back up the hill that is less every moment.
  */
 export function cruiseSpeed(kind: RiderKind, downhill: number, pitch: number, feel: SurfaceFeel, surface: Surface): number {
   const T = RIDE[kind];
-  const base = downhill >= 0 ? T.across + (T.down - T.across) * downhill : T.across + (T.up - T.across) * -downhill;
+  const base = T.across + (T.down - T.across) * Math.max(0, downhill);
   const steep = clamp((pitch - REFERENCE_PITCH) / REFERENCE_PITCH, -1, 1.2);
   return base * (1 + steep * T.pitchGain * Math.max(0, downhill)) * (feel.glide + (surface === 'deep' ? T.float : 0));
+}
+
+/** Drag per (metre a second) squared: set so the hill's pull and the drag balance at `down` on the reference pitch. */
+function dragOf(T: RideTuning, top: number = T.down): number {
+  return Math.max(1, T.gravity * REFERENCE_PITCH - T.friction) / (top * top);
+}
+
+/** What sliding costs on a surface. A board's float takes some of the weight out of deep snow. */
+function frictionOf(T: RideTuning, feel: SurfaceFeel, surface: Surface): number {
+  return T.friction * feel.drag * (surface === 'deep' ? 1 - 2 * T.float : 1);
+}
+
+/** The rider's own push at a speed and an uphill grade: all of it standing still on the flat, none of it at speed or on a climb. */
+export function pushOf(kind: RiderKind, speed: number, grade: number): number {
+  const T = RIDE[kind];
+  const climb = Math.max(0, -grade);
+  return T.push * clamp(1 - speed / T.pushTo, 0, 1) * clamp(1 - climb / T.climbGrade, 0, 1);
+}
+
+/**
+ * Metres a second squared along a rider's heading, before anything they do about it. `grade` is the pitch times how
+ * far the heading points down the fall line: positive downhill, negative uphill, 0 across the hill or on the flat.
+ * `lean` is 0..1, how hard they are carving. `top` stands in for `down` for a guest with their own top speed.
+ *
+ * Gravity along the heading, less friction, less drag that grows with the square of speed, less the scrub of a
+ * carve. With `pushing`, the rider's own push is added. Nothing here caps the speed: uphill, the sum is negative.
+ */
+export function rideAccel(kind: RiderKind, speed: number, grade: number, surface: Surface, lean = 0, pushing = true, top?: number): number {
+  const T = RIDE[kind];
+  const feel = SNOW[surface];
+  const glide = feel.glide + (surface === 'deep' ? T.float : 0);
+  const reach = top ?? T.down;
+  const drag = (dragOf(T, reach) * speed * speed) / (glide * glide);
+  const scrub = T.carve * lean * lean * clamp(speed / reach, 0, 1.2);
+  const resist = frictionOf(T, feel, surface) + drag + scrub;
+  const drive = T.gravity * grade + (pushing ? pushOf(kind, speed, grade) : 0);
+  // Standing still, friction holds a rider against any pull it is a match for, and nobody slides backwards.
+  if (speed <= 0.01) return Math.max(0, drive - frictionOf(T, feel, surface));
+  const a = drive - resist;
+  return a;
+}
+
+/**
+ * The speed a rider settles at on a grade if they simply hold their line: where `rideAccel` comes to nothing. 0 where
+ * the ground will not carry them at all. `top` as in `rideAccel`.
+ */
+export function steadySpeed(kind: RiderKind, grade: number, surface: Surface, top?: number): number {
+  const T = RIDE[kind];
+  const feel = SNOW[surface];
+  const glide = feel.glide + (surface === 'deep' ? T.float : 0);
+  const a = dragOf(T, top ?? T.down) / (glide * glide);
+  const pull = T.gravity * grade - frictionOf(T, feel, surface);
+  const push = T.push * clamp(1 - Math.max(0, -grade) / T.climbGrade, 0, 1);
+  // Past `pushTo` only the hill is left.
+  const coasting = pull > 0 ? Math.sqrt(pull / a) : 0;
+  if (coasting >= T.pushTo) return coasting;
+  if (pull + push <= 0) return 0;
+  const b = push / T.pushTo;
+  return Math.min(T.pushTo, (-b + Math.sqrt(b * b + 4 * a * (pull + push))) / (2 * a));
+}
+
+/** The steepest uphill grade a rider can still creep up under their own push, as a pitch along the heading. 0 for none. */
+export function climbLimit(kind: RiderKind): number {
+  const T = RIDE[kind];
+  // push * (1 - g / climbGrade) = gravity * g + friction
+  const g = (T.push - T.friction) / (T.gravity + T.push / T.climbGrade);
+  return Math.max(0, g);
+}
+
+/** Tunable. Walking in boots, carrying the skis or the board: slow on the flat, slower the steeper it climbs. */
+export const HIKE = {
+  /** Metres a second on flat, firm snow. */
+  flat: 36,
+  /** How quickly a climb slows the walk, and a descent on foot: speed is `flat / (1 + k * grade)`. */
+  climb: 3.2,
+  descend: 0.9,
+  /** Soft snow is slower going on foot. */
+  surface: { groomed: 1, tracked: 0.96, 'wind-packed': 0.94, powder: 0.84, deep: 0.7 } as Record<Surface, number>,
+  /** Effort, 0..1: full at this uphill grade. */
+  hardAt: 0.6,
+} as const;
+
+/**
+ * Walking speed for a heading. `grade` as in `rideAccel`: negative is uphill. Much slower than riding, and it never
+ * gets faster for holding a key: on a steep climb it is a crawl.
+ */
+export function hikeSpeed(grade: number, surface: Surface): number {
+  const k = grade < 0 ? HIKE.climb * -grade : HIKE.descend * grade;
+  return (HIKE.flat * HIKE.surface[surface]) / (1 + k);
+}
+
+/** 0..1: how hard a walk up this grade is, for a readout. */
+export function hikeEffort(grade: number, surface: Surface): number {
+  const soft = 1 - HIKE.surface[surface];
+  return clamp(Math.max(0, -grade) / HIKE.hardAt + soft, 0, 1);
 }
 
 /**
@@ -340,6 +479,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     r.intensity = 0;
     r.braking = 0;
     r.side = 0;
+    r.stalled = 0;
     return;
   }
 
@@ -403,23 +543,42 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   r.heading = wrap(r.heading + turn);
   r.strain += ((steering ? Math.abs(off) : 0) - r.strain) * (1 - Math.exp(-RIDE_RULES.strainRate * dt));
 
-  // Speed. The hill pulls a rider pointed down it; pointing across it or up it, or soft snow, gives the speed back.
+  // Speed. The hill pulls along the heading: with the rider pointed down it, against them pointed up it. Friction and
+  // drag take a share whatever the heading, a hard carve scrubs a little more, and the rider's own push only counts
+  // from a crawl on easy ground. Nothing gives speed to a rider pointed uphill, so momentum runs out there.
   const hx = Math.cos(r.heading);
   const hy = Math.sin(r.heading);
   const downhill = hx * slope.fall.x + hy * slope.fall.y;
-  let cruise = steering && !braking ? cruiseSpeed(r.kind, downhill, slope.pitch, feel, surface) * input.pace * firm : 0;
-  cruise *= 1 - RIDE_RULES.strainScrub * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
-  cruise = Math.min(cruise, limit);
-  if (r.speed < cruise) {
-    const pull = T.push * (downhill < 0 ? 1 + (T.climb - 1) * -downhill : 1) + T.gravity * slope.pitch * Math.max(0, downhill);
-    r.speed = Math.min(cruise, r.speed + pull * dt);
-  } else if (r.speed > cruise) {
-    // Letting the run go on a steep pitch still slides further than on the flat.
+  const grade = slope.pitch * downhill;
+  r.grade = grade;
+  let hold = steering && !braking ? cruiseSpeed(r.kind, downhill, slope.pitch, feel, surface) * input.pace * firm : 0;
+  // Holding the pace down means down from what this ground gives, not from a speed it never would: easing off shows
+  // on a gentle run as it does on a steep one.
+  if (input.pace < 1 && hold > 0 && grade > 0) hold = Math.min(hold, Math.max(steadySpeed(r.kind, grade, surface), T.pushTo) * input.pace * firm);
+  hold *= 1 - RIDE_RULES.strainScrub * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
+  hold = Math.min(hold, limit);
+  const before = r.speed;
+  if (!steering || braking) {
+    // Stopping on purpose: the rider's own edges do the work, and a climb helps. Letting the run go on a steep
+    // pitch still slides further than on the flat.
     const ease = 1 - 0.35 * slope.pitch * Math.max(0, downhill);
-    const checking = limit < Infinity || input.pace < 1;
-    const shed = braking ? T.brake * Math.sqrt(feel.drag) : skid ? T.brake * 0.7 : !steering ? T.settle * feel.drag * ease : checking ? RIDE_RULES.arriveBrake * 1.25 : T.drag * feel.drag;
-    r.speed = Math.max(cruise, r.speed - shed * dt);
+    const shed = braking ? T.brake * Math.sqrt(feel.drag) : T.settle * feel.drag * ease;
+    r.speed = Math.max(0, r.speed - (shed + T.gravity * Math.max(0, -grade)) * dt);
+  } else {
+    let v = r.speed + rideAccel(r.kind, r.speed, grade, surface, Math.abs(r.lean)) * dt;
+    if (r.speed > hold) {
+      // Carrying more than the rider wants for this line: they check it, and never gain on it.
+      const checking = limit < Infinity || input.pace < 1;
+      const shed = skid ? T.brake * 0.7 : checking ? RIDE_RULES.arriveBrake * 1.25 : T.drag * feel.drag;
+      v = Math.min(v, Math.max(hold, r.speed - shed * dt));
+    } else {
+      v = Math.min(v, hold);
+    }
+    r.speed = Math.max(0, v);
   }
+  // Asking for speed the ground will not give: pointed up or across, losing speed or stood still with no push left.
+  const spent = steering && !braking && r.speed < RIDE_RULES.stallBelow && r.speed <= before + 1e-9 && pushOf(r.kind, r.speed, grade) + T.gravity * grade < frictionOf(T, feel, surface) + 0.5;
+  r.stalled = spent ? r.stalled + dt : 0;
   r.braking += ((braking || skid ? clamp(r.speed / 60, 0, 1) : 0) - r.braking) * (1 - Math.exp(-12 * dt));
 
   // Lean follows the sideways pull of the turn.
@@ -518,5 +677,6 @@ export function haltRide(r: RideState): void {
   r.braking = 0;
   r.side = 0;
   r.strain = 0;
+  r.stalled = 0;
   r.phase = 'glide';
 }

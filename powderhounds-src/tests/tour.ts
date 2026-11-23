@@ -6,6 +6,7 @@ import { Autopilot } from '../src/sim/autopilot';
 import type { Vec } from '../src/sim/geometry';
 import { dist } from '../src/sim/geometry';
 import { wayAround } from '../src/sim/obstacles';
+import { elevation } from '../src/sim/relief';
 import { TourSim } from '../src/sim/tour';
 import type { TourHazardKind, TourState } from '../src/sim/types';
 
@@ -90,9 +91,11 @@ export function rideLine(run: TourRun, plan: TourPlan = {}, until?: () => boolea
     const point = t.route[i];
     if (point.reached) continue;
     const last = i === t.route.length - 1;
-    const arrived = moveUntil(run, point.pos, last ? 60 : 30, () => sim.state.phase !== 'tour' || !!until?.());
+    // A marker is passed by riding by it: the Lead does not climb back to touch one it carried a little speed past.
+    const below = (): boolean => !last && point.reached && elevation(sim.state.player.pos.x, sim.state.player.pos.y) < elevation(point.pos.x, point.pos.y) - 2;
+    const arrived = moveUntil(run, point.pos, last ? 60 : 30, () => sim.state.phase !== 'tour' || !!until?.() || below(), 240, wait);
     if (sim.state.phase !== 'tour' || until?.()) return false;
-    if (!arrived) throw new Error(`could not reach ${point.name} from ${Math.round(sim.state.player.pos.x)},${Math.round(sim.state.player.pos.y)}`);
+    if (!arrived && !point.reached) throw new Error(`could not reach ${point.name} from ${Math.round(sim.state.player.pos.x)},${Math.round(sim.state.player.pos.y)}`);
     if (last) break;
     if (t.order === 'hold') {
       if (wait && !plan.skip?.includes(point.name)) gatherAndGo(run);
@@ -104,7 +107,7 @@ export function rideLine(run: TourRun, plan: TourPlan = {}, until?: () => boolea
 }
 
 /** Hold a movement input toward a point until close, or until `stop` says so. */
-export function moveUntil(run: TourRun, target: Vec, tolerance: number, stop: () => boolean, maxSeconds = 240): boolean {
+export function moveUntil(run: TourRun, target: Vec, tolerance: number, stop: () => boolean, maxSeconds = 240, gather = true): boolean {
   const { sim, pilot } = run;
   let stalled = 0;
   let lastGap = Infinity;
@@ -117,7 +120,17 @@ export function moveUntil(run: TourRun, target: Vec, tolerance: number, stop: ()
     lastGap = gap;
     if (stalled > 90) break;
     // On skis the scripted Lead looks where it is going, as a player does: round the end of a rib, to one side of a trunk.
-    const aim = sim.state.player.mode === 'ski' ? wayAround(pos, target) : target;
+    const aim = sim.state.player.mode === 'ski' || sim.state.player.hike ? wayAround(pos, target) : target;
+    // And does what a player does where the line climbs: out of momentum, step out and walk it; back on the snow
+    // where it points downhill again.
+    sim.strideToward(aim, gather);
+    // At the top of a climb with the group still walking up it, wait for them.
+    if (sim.crestWait()) {
+      sim.setMoveInput({ x: 0, y: 0 });
+      pilot.run(pilot.dt);
+      lastGap = Infinity;
+      continue;
+    }
     sim.setMoveInput({ x: aim.x - pos.x, y: aim.y - pos.y });
     pilot.run(pilot.dt);
   }
@@ -221,7 +234,8 @@ export function rejoinGroup(run: TourRun): void {
   const { sim } = run;
   const t = tourOf(sim);
   if (t.hold && sim.checkFollow() !== null) {
-    walkBackTo(run, t.hold.pos, 120);
+    // All the way back to where they are standing: the line on from there is the marked one.
+    walkBackTo(run, t.hold.pos, 60);
     moveUntil(run, t.hold.pos, 60, () => sim.checkFollow() === null, 240);
   }
   if (t.order === 'hold') must(sim.follow(), 'Follow Me');
