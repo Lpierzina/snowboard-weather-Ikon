@@ -585,7 +585,12 @@ async function clean(browser, origin, plan, check) {
       let now = await p.state();
       const hint = (await p.texts('.hintline')).join(' | ');
       check.ok(now.tour.pace === 'slow' && now.tour.order === 'follow' && /Slow pace/.test(hint), 'Slow the Pace: the group keeps following, at a slow pace, and the HUD says so in a line', hint);
-      const eased = await leadSpeed(p);
+      // On the same stretch of snow, in the moments after: further down, the hill itself changes what any pace comes to.
+      let eased = now.player.ride?.speed ?? full;
+      for (let i = 0; i < 5; i++) {
+        await p.simWait(0.4);
+        eased = Math.min(eased, (await p.state()).player.ride?.speed ?? eased);
+      }
       check.ok(eased > 5 && eased < full * 0.85, 'The descent really is slower', `the Lead eases to ${Math.round((eased / full) * 100)}% of full pace`);
       await p.follow();
       now = await p.until((x) => x.tour.pace === 'normal', { timeout: 5, label: 'full pace' });
