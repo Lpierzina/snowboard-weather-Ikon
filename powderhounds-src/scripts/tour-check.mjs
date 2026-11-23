@@ -1165,7 +1165,7 @@ async function holdGroup(p, check) {
   await p.simWait(3);
   s = await p.state();
   const held = s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
-  held.at = hold ? { ...hold.pos } : null;
+  held.hold = hold ? { ...hold.pos } : null;
   return held;
 }
 
@@ -1173,8 +1173,8 @@ export async function groupStayed(p, check, held) {
   const s = await p.state();
   const moved = held.map((h) => dist(s.guests[h.id].pos, h.pos));
   // Anyone who was still walking in to the place they were told to wait has finished doing that, and no more.
-  const there = held.map((h) => (held.at ? dist(s.guests[h.id].pos, held.at) : Infinity));
-  check.ok(moved.every((d, i) => d < 120 || there[i] < 190), 'The guests waiting did not carry on downhill while the Lead was away', `most anyone moved: ${Math.round(Math.max(0, ...moved))} m${held.at ? `, furthest from the hold: ${Math.round(Math.max(0, ...there))} m` : ''}`);
+  const there = held.map((h) => (held.hold ? dist(s.guests[h.id].pos, held.hold) : Infinity));
+  check.ok(moved.every((d, i) => d < 120 || there[i] < 190), 'The guests waiting did not carry on downhill while the Lead was away', `most anyone moved: ${Math.round(Math.max(0, ...moved))} m${held.hold ? `, furthest from the hold: ${Math.round(Math.max(0, ...there))} m` : ''}`);
 }
 
 /** Back to the waiting group, and on. */

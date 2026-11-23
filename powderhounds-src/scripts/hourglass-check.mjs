@@ -417,7 +417,8 @@ async function rejoin(p, check) {
   s = await p.state();
   if (s.tour.order === 'hold') await p.follow();
   s = await p.until((x) => x.phase !== 'tour' || x.tour.order === 'follow' || x.tour.hold?.gathered >= x.tour.hold?.of, { timeout: 40, label: 'the group moving again' });
-  check.ok(s.phase === 'tour' && s.player.mode === 'ski', 'Back with the group, Follow Me takes the tour on');
+  // Walked back up to them, the Lead may still be carrying their skis: riding the line clips back in where the hill runs down.
+  check.ok(s.phase === 'tour' && (s.player.mode === 'ski' || !!s.player.hike), 'Back with the group, Follow Me takes the tour on', s.player.hike ? 'on foot, skis carried' : s.player.mode);
   await p.dismissHint();
 }
 
@@ -435,6 +436,7 @@ async function respond(p, check, plan, s, watchCrew) {
   await p.simWait(3);
   s = await p.state();
   const held = s.tour.guests.filter((g) => g.status === 'with-group').map((g) => ({ id: g.id, pos: { ...s.guests[g.id].pos } }));
+  held.hold = s.tour.hold ? { ...s.tour.hold.pos } : null;
   const guest = s.tour.guests[s.tour.alert.guestIds[0]];
   // From the moment of the alert: she can have them located before the group has finished stopping.
   const statuses = [first.tour.guests[guest.id].status];
