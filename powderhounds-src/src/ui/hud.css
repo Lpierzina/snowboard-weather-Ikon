@@ -4532,7 +4532,7 @@ button.member:hover,
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  width: min(376px, calc(100% - 20px));
+  width: min(372px, calc(100% - 20px));
   pointer-events: none;
   z-index: 4;
 }
@@ -4743,7 +4743,7 @@ button.member:hover,
   position: absolute;
   right: 10px;
   bottom: 10px;
-  max-width: min(300px, calc(100% - 20px));
+  max-width: min(312px, calc(100% - 20px));
   pointer-events: none;
   z-index: 4;
   transition: opacity 0.25s ease;

@@ -349,17 +349,19 @@ export function tourNotices(app: App): string {
   }
   // The marked line and the Lead: a marker left above, and the way back to it; or a line being drifted away from.
   const nav = t.nav;
-  if (nav && s.phase === 'tour' && !t.alert && !(t.hold && t.order === 'hold')) {
+  if (nav && s.phase === 'tour' && !t.alert) {
     const key = app.touch ? '' : ' <kbd>V</kbd>';
     if (nav.uphill && nav.distance > 60) {
       const back = s.player.hike ? 'Keep walking up to it' : `<b>${app.touch ? 'Hike' : 'Walk / Hike'}</b>${key} takes you ${nav.behind ? 'back ' : ''}up to it`;
       const on = nav.rejoin
         ? ` Or ride on: the line can be picked up again at <b>${esc(nav.rejoin.name)}</b>, ${Math.round(nav.rejoin.distance / 10) * 10} m on.`
         : nav.regroup
-          ? ' The group gathers there, so it cannot be ridden round.'
+          ? t.hold && t.order === 'hold' && t.hold.name === nav.name
+            ? ' The group is waiting there.'
+            : ' The group gathers there, so it cannot be ridden round.'
           : '';
       out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-nav">${ICON.flag}<span><b>${esc(nav.name)}</b> is ${Math.round(nav.distance / 10) * 10} m ${nav.behind ? 'back up the hill' : 'up the hill from here'}. ${back}.${on}</span></div>`);
-    } else if (nav.warn && !t.offRoute) {
+    } else if (nav.warn && !t.offRoute && !(t.hold && t.order === 'hold')) {
       out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-leaving">${ICON.flag}<span>You are leaving the marked line: ${Math.round(nav.off / 10) * 10} m off it. <b>${esc(nav.name)}</b> is ${nav.behind ? 'behind you' : 'ahead'}, ${Math.round(nav.distance / 10) * 10} m.</span></div>`);
     }
   }

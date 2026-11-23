@@ -720,7 +720,7 @@ export class Hud {
     app.rideHud.focus = focus;
     const wide = layout === 'wide';
     // Field view on a wide screen with a mouse: the group commands and the abilities dock in the bottom right corner.
-    const dockOn = wide && !touch && !ops && !playground && !briefing && !hasPanel && s.phase !== 'debrief';
+    const dockOn = wide && !touch && !ops && !playground && !hasPanel && s.phase !== 'debrief';
     // Field view on a wide screen: what needs saying goes under the status bar, not over the snow ahead.
     const linesTop = wide && !ops;
 

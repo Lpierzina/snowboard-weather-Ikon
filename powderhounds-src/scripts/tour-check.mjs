@@ -877,6 +877,11 @@ export async function ride(p, check, plan, { until = null, watch = null } = {}) 
     // Room between riders is judged on the first open descent, between the first two regroup points, with everyone under way.
     if (seen.regroups.length === 1 && t.order === 'follow' && moving.length === with_.length) for (let i = 0; i < moving.length; i++) for (let j = i + 1; j < moving.length; j++) seen.minGap = Math.min(seen.minGap, dist(moving[i].pos, moving[j].pos));
     if (watch) await watch(s, seen);
+    // Once, with the Lead under way and nothing asking for attention: what the Riding HUD leaves of the screen.
+    if (!seen.hud && s.player.mode === 'ski' && (s.player.ride?.speed ?? 0) > 55 && t.order === 'follow' && !t.alert && t.warnings.length === 0 && info.view === 'field') {
+      seen.hud = true;
+      await ridingHud(p, check);
+    }
     // The group dropping in behind the Lead, in the chute.
     if (plan.captureDropIn && !seen.capture && s.player.pos.y > 760 && s.player.pos.y < 1250 && s.player.pos.x > 2330 && moving.length >= Math.min(4, with_.length)) {
       const lead = s.player;
@@ -909,6 +914,66 @@ export async function ride(p, check, plan, { until = null, watch = null } = {}) 
       if (box && !box.disabled) riding = await stillLeading(p, () => p.go());
     } else riding = info.controls.riding;
     await sleep(110);
+  }
+}
+
+/**
+ * The Riding HUD, with the Lead riding at speed: the readout and the group commands are on screen, every control is
+ * inside the window, and nothing but snow is below the rider.
+ */
+async function ridingHud(p, check) {
+  const s = await p.state();
+  const me = await p.project(s.player.pos);
+  const info = await p.info();
+  const hud = await p.page.evaluate(() => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const shown = (el) => {
+      const r = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return r.width >= 1 && r.height >= 1 && style.visibility !== 'hidden' && style.display !== 'none' ? r : null;
+    };
+    const name = (el) => el.className.toString().split(' ')[0] || el.tagName.toLowerCase();
+    // The middle third of the window, from just under the rider's line to the bottom edge.
+    const box = { l: w * 0.32, r: w * 0.68, t: h * 0.45, b: h };
+    const over = [];
+    const outside = [];
+    for (const el of document.querySelectorAll('#hud > div > *')) {
+      // Passing messages and the arrows that point at markers are not panels.
+      if (el.closest('.hud-edges, .hud-toasts, .hud-overlay')) continue;
+      const r = shown(el);
+      if (!r) continue;
+      if (r.left < box.r && r.right > box.l && r.top < box.b && r.bottom > box.t) over.push(name(el));
+      if (r.left < -1 || r.top < -1 || r.right > w + 1 || r.bottom > h + 1) outside.push(name(el));
+    }
+    const text = (sel) => {
+      const el = document.querySelector(sel);
+      return el && shown(el) ? (el.textContent ?? '').replace(/\s+/g, ' ').trim() : '';
+    };
+    const has = (sel) => Array.from(document.querySelectorAll(sel)).some((el) => shown(el));
+    return {
+      over,
+      outside,
+      read: { speed: text('#ride-speed'), snow: text('#ride-surface'), ground: text('#ride-terrain'), doing: text('#ride-turn') },
+      commands: has('[data-act="tour-hold"]') && has('[data-act="tour-follow"]'),
+      abilities: has('.abilities .ab') || has('[data-act="hud-show"]') || has('.qt--tools'),
+      controls: has('[data-act="ride-controls"]'),
+      all: has('[data-act="hud-toggle"]') || has('[data-act="hud-show"]'),
+      top: has('.status') && has('.topbtns [data-act="view"]') && has('.topbtns [data-act="pause"]'),
+    };
+  });
+  const r = hud.read;
+  check.ok(/^\d+$/.test(r.speed) && r.snow !== '' && r.ground !== '' && r.doing !== '', 'Riding: the readout gives the speed, the snow, the ground and what the rider is doing', `${r.speed} km/h · ${r.snow} · ${r.ground} · ${r.doing}`);
+  check.ok(hud.top && hud.commands && hud.abilities, 'Riding: mission status, Map, Pause, the group commands and a way to every ability are on screen');
+  check.ok(hud.controls && hud.all, 'Riding: the riding controls and the whole HUD are one press away');
+  check.ok(hud.outside.length === 0, 'Riding: no HUD control reaches past the edge of the window', hud.outside.join(', '));
+  check.ok(await p.onCanvas(me), 'Riding: the Lead is not under the HUD', `at ${Math.round(me.x)},${Math.round(me.y)}`);
+  if (!p.touch) {
+    const play = info.controls.play;
+    check.ok(hud.over.length === 0, 'Riding: nothing is docked over the snow below the rider, in the lower middle of the screen', hud.over.join(', '));
+    // Whichever way downhill points on screen, the snow the Lead is about to ride is in view and not under a panel.
+    const ahead = await p.project({ x: s.player.pos.x + s.player.facing.x * 240, y: s.player.pos.y + s.player.facing.y * 240 });
+    check.ok(me.x > play.l && me.x < play.r && me.y > play.t && me.y < play.b && (await p.onCanvas(ahead)), 'Riding: the Lead is in the clear playfield, with the snow 240 m ahead of them in view', `Lead at ${Math.round(me.x)},${Math.round(me.y)}, ahead ${Math.round(ahead.x)},${Math.round(ahead.y)}, playfield ${Math.round(play.l)},${Math.round(play.t)} to ${Math.round(play.r)},${Math.round(play.b)}`);
   }
 }
 

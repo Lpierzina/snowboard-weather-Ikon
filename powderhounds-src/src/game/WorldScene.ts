@@ -1882,23 +1882,23 @@ export class WorldScene extends Phaser.Scene {
     }
     const side = facing.x >= 0 ? -1 : 1;
     const away = facing.y < -0.4;
-    const gs = (gearScale * 0.86) / SUPERSAMPLE;
-    const at = { x: pos.x + side * 6.5 * bodyScale, y: pos.y - 19 * bodyScale - Math.abs(beat) * 1.8 * bodyScale };
+    const gs = gearScale / SUPERSAMPLE;
+    const at = { x: pos.x + side * 7 * bodyScale, y: pos.y - 22 * bodyScale - Math.abs(beat) * 1.8 * bodyScale };
     // Carried on the back going away up the hill, in front of the shoulder coming toward the camera.
     const depth = rider.body.depth + (away ? 0.0001 : -0.0001);
     const lean = -Math.PI / 2 + side * 0.24 + beat * 0.04;
     rider.gear.setVisible(true);
     if (kind === 'board') {
       this.setFrame(rider.gear, `deck-${variant}`);
-      rider.gear.setPosition(at.x, at.y).setScale(gs, gs * 0.6).setRotation(lean).setDepth(depth);
+      rider.gear.setPosition(at.x, at.y).setScale(gs * 0.9, gs * 0.7).setRotation(lean).setDepth(depth);
       rider.gear2.setVisible(false);
       return;
     }
     this.setFrame(rider.gear, 'ski');
     this.setFrame(rider.gear2, 'ski');
     rider.gear2.setVisible(true);
-    rider.gear.setPosition(at.x, at.y).setScale(gs, gs * 0.7).setRotation(lean).setDepth(depth);
-    rider.gear2.setPosition(at.x + side * 1.6 * bodyScale, at.y + 1.2 * bodyScale).setScale(gs, gs * 0.7).setRotation(lean + side * 0.07).setDepth(depth);
+    rider.gear.setPosition(at.x, at.y).setScale(gs, gs * 0.95).setRotation(lean).setDepth(depth);
+    rider.gear2.setPosition(at.x + side * 2.2 * bodyScale, at.y + 1.2 * bodyScale).setScale(gs, gs * 0.95).setRotation(lean + side * 0.09).setDepth(depth);
   }
 
   /** The Lead on a tour: the body, the skis or the board, the track and the plume, all from the ride the rules step. */
