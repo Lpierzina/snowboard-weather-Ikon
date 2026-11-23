@@ -2132,6 +2132,13 @@ export class WorldScene extends Phaser.Scene {
       d.vy = 10 + this.roll() * 22;
       // A streak crosses the floor and dies at the far wall: the wind is funnelled by the gully, not loose on the mountain.
       d.life = Math.min(1.3 + this.roll() * 1.1, (floor.x + floor.half * DRIFT.reach - from) / d.vx);
+      // The floor bends and narrows on the way down: a streak that would end outside the gully it started in is cut short.
+      for (let k = 0; k < 6; k++) {
+        const endY = y + d.vy * d.life;
+        const end = gullyFloor(endY);
+        if (endY <= GULLY_BOUNDS.maxY + 40 && Math.abs(from + d.vx * d.life - end.x) <= end.half * 1.35) break;
+        d.life *= 0.8;
+      }
       d.img
         .setPosition(from, y)
         .setRotation(Math.atan2(d.vy, d.vx))
