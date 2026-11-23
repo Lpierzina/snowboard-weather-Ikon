@@ -4797,6 +4797,7 @@ button.member:hover,
   all: unset;
   box-sizing: border-box;
   cursor: pointer;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;

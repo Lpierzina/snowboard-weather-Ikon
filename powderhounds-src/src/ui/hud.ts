@@ -50,6 +50,8 @@ const PORTRAITS: Record<string, { sprite: string; focusY: number }> = {
  * world units a second (24 is about 11 km/h on the readout); times are in seconds.
  */
 const RIDE_HUD = { fast: 24, slow: 9, settle: 0.35, linger: 0.9, tutorial: 12 } as const;
+/** Milliseconds after the folded dock opens during which a press on an ability there is taken to have been meant for the button that was in its place. */
+const DOCK_GUARD_MS = 450;
 
 export class Hud {
   private readonly root: HTMLElement;
@@ -114,6 +116,10 @@ export class Hud {
   private mouseAt: { x: number; y: number } | null = null;
   private hoverCheckedAt = 0;
   private hudFocus = false;
+  /** Set when the folded dock was opened from the keyboard: the first ability takes the focus once it is drawn. */
+  private dockFocus = false;
+  private dockFolded = false;
+  private dockOpenedAt = -Infinity;
   private riderWas = false;
   private tutorialAuto = false;
   private tutorialUntil = 0;
@@ -276,7 +282,8 @@ export class Hud {
   }
 
   private onPanel(node: EventTarget | null): boolean {
-    return node instanceof Element && !node.closest('.stick, .hud-edges, .hud-toasts, .hud-overlay') && node.closest('.hud > div > *') !== null;
+    // The button that brings the whole HUD back does so when pressed, not when passed over: the abilities open where it was.
+    return node instanceof Element && !node.closest('.stick, .hud-edges, .hud-toasts, .hud-overlay, .dock__more') && node.closest('.hud > div > *') !== null;
   }
 
   /** The thumbstick feeds the same movement input as the keys. It lets go the moment its finger does. */
@@ -355,6 +362,8 @@ export class Hud {
         break;
       case 'ability': {
         const id = d.id as AbilityId;
+        // The abilities have only just opened where the button for them was: a press on its way to that button is not one for a tool.
+        if (el.closest('.dock') && performance.now() - this.dockOpenedAt < DOCK_GUARD_MS) break;
         if (this.trayInfo && el.closest('.tray')) {
           this.trayInfo = false;
           this.trayOpen = false;
@@ -467,6 +476,8 @@ export class Hud {
         break;
       case 'hud-show':
         app.wakeHud(8);
+        // Pressed from the keyboard, focus goes on to the abilities it opens.
+        this.dockFocus = el.matches(':focus-visible');
         break;
       case 'ride':
         app.rideToWaypoint();
@@ -778,7 +789,14 @@ export class Hud {
     const tutorial = tutorialOpen ? rideTutorial(app) : '';
     // A wide screen has a corner for the ride readout. A narrow one keeps it as a single line above the thumbs.
     morph(this.slots.ride, wide && rider ? `${tutorial}${ridePanel(app, tutorialOpen)}` : '');
-    morph(this.slots.dock, dockOn ? panels.dock(app, focus && !app.sim.abilities(app.selection.zone ?? s.mark).some((a) => a.active)) : '');
+    const dockShut = dockOn && focus && !app.sim.abilities(app.selection.zone ?? s.mark).some((a) => a.active);
+    if (this.dockFolded && dockOn && !dockShut) this.dockOpenedAt = performance.now();
+    this.dockFolded = dockShut;
+    morph(this.slots.dock, dockOn ? panels.dock(app, dockShut) : '');
+    if (this.dockFocus) {
+      this.dockFocus = false;
+      this.slots.dock.querySelector<HTMLElement>('.ab')?.focus({ preventScroll: true });
+    }
     morph(
       this.slots.bottom,
       `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
