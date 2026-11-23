@@ -497,7 +497,7 @@ export class App {
         this.sound.play('found');
         break;
       case 'ride':
-        this.sound.play(event.cue);
+        this.sound.play(event.cue === 'hike' || event.cue === 'clip-in' ? 'click' : event.cue);
         break;
       case 'delivered':
       case 'rescued':

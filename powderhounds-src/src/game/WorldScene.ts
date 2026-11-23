@@ -3225,7 +3225,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'ride':
         // Into a tree, a boulder or the rock: snow off whatever was hit, and a jolt for a real fall.
-        if (this.app.settings.reducedMotion) break;
+        if (this.app.settings.reducedMotion || event.cue === 'hike' || event.cue === 'clip-in') break;
         this.burst(event.at, event.cue === 'tumble' ? 6 : 2, event.cue === 'tumble' ? 54 : 26, event.cue === 'tumble' ? 1.5 : 0.9);
         if (event.cue === 'tumble') this.shake(0.003, 180);
         break;

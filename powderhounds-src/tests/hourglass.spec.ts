@@ -27,7 +27,8 @@ import {
 import { GROUP_CAMERA, cameraEvents, shotFor } from '../src/app/camera';
 import { COMPACT_WORDS, compactWord, rosterSummary, rosterTone, rosterWord } from '../src/app/roster';
 import { TOUR_FIXTURES, fixtureSeed } from '../src/sim/fixtures';
-import { TourSim, isTour } from '../src/sim/tour';
+import { elevation } from '../src/sim/relief';
+import { TOUR, TourSim, isTour } from '../src/sim/tour';
 import { HOURGLASS_TOUR } from '../src/sim/tour-hourglass';
 import { KESTREL_TOUR, rideableSpot } from '../src/sim/tour-terrain';
 import { TOURS, tourFor } from '../src/sim/tours';
@@ -484,7 +485,8 @@ describe('Follow Me, Hold / Regroup and Slow the Pace', () => {
     const { sim, pilot } = run;
     const t = tourOf(sim);
     moveUntil(run, t.route[1].pos, 30, () => false);
-    const target = t.route[2].pos;
+    // Down the bowl toward the first regroup point: room to get up to speed, and to be slowed.
+    const target = t.route[3].pos;
     const ridden = (seconds: number): number => {
       const from = { ...sim.state.player.pos };
       const steps = Math.round(seconds / pilot.dt);
@@ -495,8 +497,17 @@ describe('Follow Me, Hold / Regroup and Slow the Pace', () => {
       }
       return dist(from, sim.state.player.pos);
     };
+    // The way to the first marker climbs a little and is walked: clip in where it tips over.
+    for (let i = 0; i < 600 && sim.state.player.hike; i++) {
+      sim.strideToward(target, false);
+      const pos = sim.state.player.pos;
+      sim.setMoveInput({ x: target.x - pos.x, y: target.y - pos.y });
+      pilot.run(pilot.dt);
+    }
+    expect(sim.state.player.hike).toBeNull();
     expect(sim.checkFollow()).toMatch(/already following/);
-    ridden(0.4);
+    // Up to speed first: the hill takes a moment to get a rider there.
+    ridden(2.4);
     const normal = ridden(0.4);
     expect(sim.checkSlow()).toBeNull();
     expect(sim.slow().ok).toBe(true);
@@ -504,7 +515,7 @@ describe('Follow Me, Hold / Regroup and Slow the Pace', () => {
     expect(t.order).toBe('follow');
     expect(t.stats.slows).toBe(1);
     expect(sim.checkSlow()).toMatch(/already/i);
-    ridden(0.3);
+    ridden(0.6);
     const slow = ridden(0.4);
     expect(slow).toBeLessThan(normal * 0.8);
     expect(slow).toBeGreaterThan(normal * 0.5);
@@ -514,8 +525,9 @@ describe('Follow Me, Hold / Regroup and Slow the Pace', () => {
     expect(sim.checkFollow()).toBeNull();
     expect(sim.follow().ok).toBe(true);
     expect(t.pace).toBe('normal');
-    ridden(0.3);
-    expect(ridden(0.4)).toBeGreaterThan(slow * 1.2);
+    // The hill gives the speed back at its own rate: quicker again within the second, not at once.
+    ridden(0.8);
+    expect(ridden(0.4)).toBeGreaterThan(slow * 1.1);
     sim.setMoveInput({ x: 0, y: 0 });
   });
 
@@ -575,6 +587,16 @@ describe('Follow Me, Hold / Regroup and Slow the Pace', () => {
     for (const g of stopped) expect(g.ability).toBeLessThan(0.72);
     expect(t.warnings.some((w) => w.kind === 'hesitating')).toBe(true);
     expect(t.stats.hesitations).toBeGreaterThan(0);
+    // The Lead went on without gathering the group, and the careful rider is out of earshot up the gully: there is no
+    // riding back up to them. Step out, walk up until a shout carries, and say the word.
+    const above = sim.state.guests[stopped[0].id].pos;
+    if (dist(sim.state.player.pos, above) > TOUR.earshot) {
+      const from = elevation(sim.state.player.pos.x, sim.state.player.pos.y);
+      moveUntil(run, above, TOUR.earshot - 40, () => false, 400);
+      expect(elevation(sim.state.player.pos.x, sim.state.player.pos.y)).toBeGreaterThan(from);
+      expect(sim.state.player.hike).not.toBeNull();
+    }
+    expect(dist(sim.state.player.pos, above)).toBeLessThan(TOUR.earshot);
     expect(sim.checkFollow()).toBeNull();
     expect(sim.follow().ok).toBe(true);
     pilot.run(0.2);

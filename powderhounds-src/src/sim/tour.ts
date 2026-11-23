@@ -32,8 +32,8 @@ import { EDGES, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, zo
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { RideState } from './riding';
-import { haltRide, paceFactor } from './riding';
-import { slopeAt } from './relief';
+import { RIDE_RULES, haltRide, hikeSpeed, paceFactor, rideAccel, steadySpeed } from './riding';
+import { elevation, slopeAt } from './relief';
 import { findRoute, followPath, remainingPath } from './routes';
 import { tourGroupSize } from './scenario';
 import { MOXIE, resumeMoxie, stepMoxie } from './search';
@@ -57,6 +57,7 @@ import type {
   TourIncidentKind,
   TourIncidentRecord,
   TourMarkerKind,
+  TourNav,
   TourState,
   TourTrouble,
   ZoneStatus,
@@ -105,6 +106,19 @@ export const TOUR = {
   /** The Lead has reached a marker when this close to it. */
   reach: 60,
   endReach: 110,
+  /**
+   * Nobody has to touch a marker. Riding past one counts: beside or beyond it along the marked line, within
+   * `passWidth` of the line for a plain marker and `passRegroup` for a place the group gathers.
+   */
+  /** How far past the top of a climb a line followed for the Lead walks on, so the group gathers on the way down and not on the bootpack. */
+  crestRoom: 96,
+  /** Seconds the group has to be strung out before it starts to count. */
+  strungGrace: 3,
+  passWidth: 120,
+  passRegroup: 90,
+  passBeyond: 12,
+  /** Off the line by this much is worth a word to the Lead: well inside `corridor`, where a cautious guest stops. */
+  offWarn: 95,
   /** A guest is at the lodge when this close to it. */
   lodgeRange: 170,
   /** How far a shout carries. */
@@ -121,9 +135,16 @@ export const TOUR = {
   /** How close a confident guest has to pass an untracked pocket to be tempted by it. */
   lureRange: 210,
   driftSpeed: 50,
-  /** A guest who misses the turn keeps going at this speed, and comes back up at `climbSpeed`. */
+  /** A guest who misses the turn keeps going at this speed, and comes back up on foot at no more than `climbSpeed`. */
   strayedSpeed: 45,
   climbSpeed: 62,
+  /**
+   * Guests on foot, where the track climbs or runs too level to slide: a share of a walk's pace by ability, how
+   * quickly they get into stride, and the pull of the hill at which they have all of their own acceleration back.
+   * Off the track, anyone heading up a grade steeper than `slideGrade` walks, at `recover` times a walk's pace:
+   * boots, a broken trail, and somebody waiting.
+   */
+  hike: { pace: [0.92, 1.12], accel: 60, fullPull: 26, recover: 1.5, slideGrade: 0.03 },
   /** How far down the lane a guest gets before they are out of sight. */
   strayedDistance: 300,
   /** Seconds before Moxie notices the group is one short. */
@@ -255,6 +276,10 @@ interface Rider {
   edgeSeen: number;
   /** In their place where the group has been told to wait. */
   settled: boolean;
+  /** On foot with their gear carried, where the Lead's track climbs or runs too level to slide. */
+  hiking: boolean;
+  /** Metres of gap that opened while they were on foot, and are theirs to close without being called slow. */
+  allow: number;
 }
 
 interface Pending {
@@ -300,6 +325,10 @@ export class TourSim extends MissionSim {
   private turnsSeen = 0;
   private turnGathered = false;
   private offRouteFor = 0;
+  private crestFrom: number | null = null;
+  private strungFor = 0;
+  private navAge = 0;
+  private navRejoin: { pos: Vec; name: string } | null = null;
   private tourRng: Rng;
   private carried: PatientState | null = null;
   private catCarrying = false;
@@ -374,6 +403,10 @@ export class TourSim extends MissionSim {
       headcount: { total: made.length, withGroup: made.length, separated: 0, awaitingRescue: 0, atLodge: 0, handedOff: 0 },
       spread: 0,
       offRoute: false,
+      nav: null,
+      climbing: 0,
+      closingUp: 0,
+      crest: false,
       stats: {
         distance: 0,
         regroupsGathered: [],
@@ -482,6 +515,8 @@ export class TourSim extends MissionSim {
         turnChecked: false,
         edgeSeen: 0,
         settled: false,
+        hiking: false,
+        allow: 0,
       });
       return {
         id: i,
@@ -1091,6 +1126,7 @@ export class TourSim extends MissionSim {
 
   private setHold(name: string, arc: number, gate: number | null): void {
     const t = this.t;
+    t.crest = false;
     t.order = 'hold';
     this.holdArc = arc;
     this.gateId = gate;
@@ -1127,6 +1163,7 @@ export class TourSim extends MissionSim {
       this.emit({ kind: 'tour', cue: 'follow' });
       this.toast('Follow Me: back to full pace', 'info');
     }
+    t.crest = false;
     if (t.order === 'hold') {
       const hold = t.hold;
       if (hold && this.gateId !== null) {
@@ -1403,6 +1440,41 @@ export class TourSim extends MissionSim {
     }
   }
 
+  /**
+   * A line followed on the Lead's behalf walks the climbs and rides the rest. Coming off a climb with guests still
+   * walking up it, the Lead gathers them at the top before dropping in: nobody leaves their group on a bootpack.
+   */
+  override strideToward(toward: Vec, gather = true): boolean {
+    const walking = this.state.player.hike !== null;
+    const t = this.t;
+    // Over the top with guests still on the climb: walk on far enough for the whole group to stand on the way down.
+    // Only on the marked line: off it, or under a rope, the careful ones are not called on.
+    const zone = zoneAt(this.state.player.pos);
+    const fair = !t.offRoute && !(zone && this.shut(zone.id, this.state.player.pos));
+    const leading = gather && fair && walking && this.state.phase === 'tour' && t.order === 'follow' && t.climbing > 0;
+    if (leading && this.wouldRide(toward)) {
+      this.crestFrom ??= this.leadArc;
+      if (this.leadArc - this.crestFrom < TOUR.crestRoom) return false;
+    } else this.crestFrom = null;
+    const changed = super.strideToward(toward);
+    if (changed && leading && t.order === 'follow' && t.climbing > 0 && this.checkHold() === null && this.hold().ok) t.crest = true;
+    return changed;
+  }
+
+  /** The group gathered at the top of a climb is called on as soon as everyone is up. Returns true while the Lead should wait. */
+  crestWait(): boolean {
+    const t = this.t;
+    if (!t.crest) return false;
+    if (this.state.phase !== 'tour' || t.order !== 'hold' || !t.hold) {
+      t.crest = false;
+      return false;
+    }
+    if (t.hold.gathered < t.hold.of) return true;
+    if (this.checkFollow() === null) this.follow();
+    t.crest = false;
+    return false;
+  }
+
   private moveLead(dt: number): void {
     const s = this.state;
     const p = s.player;
@@ -1430,10 +1502,22 @@ export class TourSim extends MissionSim {
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
   }
 
-  /** The Lead on foot, during a rescue: the same walk as on a patrol shift, round the trees and the boulders. */
+  /**
+   * The Lead on foot. During a rescue it is the same walk as on a patrol shift, round the trees and the boulders.
+   * By choice, with the skis or the board carried, it is a hike: slow, and slower the steeper it climbs.
+   */
   private walkLead(dt: number): void {
     const s = this.state;
     const p = s.player;
+    if (p.hike) {
+      if (s.phase === 'muster') {
+        p.moving = false;
+        return;
+      }
+      this.t.stats.distance += this.hikePlayer(dt);
+      if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
+      return;
+    }
     let dir = normalize(this.input);
     if (length(dir) < 0.01 && p.moveTarget) {
       const gap = dist(p.pos, p.moveTarget);
@@ -1461,9 +1545,22 @@ export class TourSim extends MissionSim {
     const s = this.state;
     const t = this.t;
     const last = t.route.length - 1;
+    const pts = t.route.map((p) => p.pos);
+    const here = closestPointOnPolyline(s.player.pos, pts);
+    // The stretch being ridden: from the last marker reached as far as the place the group next gathers, and the leg after it.
+    let alongAt = 0;
+    const along = pts.map((p, i) => (i === 0 ? 0 : (alongAt += dist(pts[i - 1], p))));
+    const gather = t.route.findIndex((p) => !p.reached && p.regroup);
+    const after = gather < 0 ? last : t.route.findIndex((p, i) => i > gather && p.regroup);
+    const leg = along[after < 0 ? last : after] + TOUR.passBeyond;
+    const further = t.route.reduce((best, p, i) => (p.reached ? i : best), 0);
     t.route.forEach((p, i) => {
       if (p.reached) return;
-      if (dist(s.player.pos, p.pos) > (i === last ? TOUR.endReach : TOUR.reach)) return;
+      const touched = dist(s.player.pos, p.pos) <= (i === last ? TOUR.endReach : TOUR.reach);
+      // Ridden past, not over: beside or beyond it along the line. A plain marker with a later one already reached is behind the Lead too.
+      const beyond = here.along >= along[i] + (p.regroup ? TOUR.passBeyond : 0) && here.along <= leg;
+      const passed = i !== last && s.phase === 'tour' && (gather < 0 || i <= gather) && ((beyond && here.distance <= (p.regroup ? TOUR.passRegroup : TOUR.passWidth)) || (!p.regroup && i < further));
+      if (!touched && !passed) return;
       p.reached = true;
       if (!p.regroup) return;
       this.gates.set(p.id, this.leadArc);
@@ -1483,8 +1580,74 @@ export class TourSim extends MissionSim {
     if (this.laneArc !== null && !this.tookTurn && turn.taken(s.player.pos)) this.tookTurn = true;
     for (const [id, range] of PASSED) if (dist(s.player.pos, NODES[id]) < range) this.visited.add(id);
 
-    const off = closestPointOnPolyline(s.player.pos, t.route.map((p) => p.pos)).distance > TOUR.corridor;
-    t.offRoute = off && s.phase === 'tour';
+    t.offRoute = here.distance > TOUR.corridor && s.phase === 'tour';
+    this.stepNav(here.distance);
+  }
+
+  /**
+   * Where the line goes from here. When the next marker is above the Lead, nothing rides back up to it: either there
+   * is a place further down the same line they can ride to, on open snow and through nothing closed, or it is a walk.
+   */
+  private stepNav(off: number): void {
+    const s = this.state;
+    const t = this.t;
+    const next = s.phase === 'tour' ? t.route.find((p) => !p.reached) : undefined;
+    if (!next) {
+      t.nav = null;
+      return;
+    }
+    const p = s.player;
+    const gap = dist(p.pos, next.pos);
+    const dir = gap > 1 ? scale(sub(next.pos, p.pos), 1 / gap) : p.facing;
+    const grade = this.gradeAlong(p.pos, dir);
+    const reach = next === t.route[t.route.length - 1] ? TOUR.endReach : TOUR.reach;
+    // Uphill is measured over the whole way there, not just the snow under the Lead's feet.
+    const climb = gap > reach && grade < -0.02 && this.gradeAlong(lerp(p.pos, next.pos, 0.5), dir) < 0 && elevation(next.pos.x, next.pos.y) > elevation(p.pos.x, p.pos.y) + 6;
+    const behind = gap > reach && dir.x * p.facing.x + dir.y * p.facing.y < -0.2;
+    const nav: TourNav = {
+      nextId: next.id,
+      name: next.name || (next.regroup ? 'Regroup point' : 'Next marker'),
+      regroup: next.regroup,
+      pos: { ...next.pos },
+      distance: gap,
+      grade,
+      uphill: climb,
+      behind,
+      off,
+      warn: off > TOUR.offWarn,
+      rejoin: null,
+    };
+    // Looked for a few times a second, and only while there is something to recover from.
+    this.navAge = climb ? this.navAge + 1 : 0;
+    if (climb && !next.regroup) {
+      if (this.navAge % 12 === 1 || !this.navRejoin) this.navRejoin = this.rejoinBelow(t.route.indexOf(next));
+      nav.rejoin = this.navRejoin ? { ...this.navRejoin, distance: dist(p.pos, this.navRejoin.pos) } : null;
+    } else this.navRejoin = null;
+    t.nav = nav;
+  }
+
+  /** The first place on the marked line, past marker `from` and no further than the next regroup point, that the Lead could ride down to from here. */
+  private rejoinBelow(from: number): { pos: Vec; name: string } | null {
+    const t = this.t;
+    const at = this.state.player.pos;
+    const up = elevation(at.x, at.y);
+    for (let i = from; i < t.route.length - 1; i++) {
+      const a = t.route[i].pos;
+      const b = t.route[i + 1].pos;
+      const steps = Math.max(1, Math.ceil(dist(a, b) / 40));
+      for (let k = i === from ? 1 : 0; k <= steps; k++) {
+        const spot = lerp(a, b, k / steps);
+        const gap = dist(at, spot);
+        if (gap < 30 || gap > 700) continue;
+        // Far enough below to slide to, all the way.
+        if ((up - elevation(spot.x, spot.y)) / gap < 0.06) continue;
+        if (!this.rideableLine(at, spot)) continue;
+        const to = t.route[i + 1];
+        return { pos: spot, name: to.name || (to.regroup ? 'the next regroup point' : 'the marked line') };
+      }
+      if (t.route[i + 1].regroup) break;
+    }
+    return null;
   }
 
   // -------------------------------------------------------------------------
@@ -1543,11 +1706,31 @@ export class TourSim extends MissionSim {
       const careful = g.ability < 0.72 && this.exposureAt(gs.pos) !== null ? 0.74 : 1;
       // The ground does the rest: deep snow slows a rider who is not at home in it, a steep pitch runs faster.
       const slope = slopeAt(gs.pos);
-      const downhill = gs.facing.x * slope.fall.x + gs.facing.y * slope.fall.y;
-      const ground = clamp(paceFactor(g.kind, downhill, slope.pitch, this.snow.surfaceAt(gs.pos), r.comfort), TOUR.style.ground[0], TOUR.style.ground[1]);
+      const surface = this.snow.surfaceAt(gs.pos);
+      // The hill is read along the track they are about to ride, not along the way they happen to be facing.
+      const way = this.trailAt(r.arc + 6).tangent;
+      const downhill = way.x * slope.fall.x + way.y * slope.fall.y;
+      const grade = slope.pitch * downhill;
+      const ground = clamp(paceFactor(g.kind, Math.max(0, downhill), slope.pitch, surface, r.comfort), TOUR.style.ground[0], TOUR.style.ground[1]);
       r.cap = r.topSpeed * careful * ground;
       const target = r.halt ? 0 : clamp(room * 5, 0, r.cap);
-      r.speed += clamp(target - r.speed, -260 * dt, r.accel * dt);
+      // The same forces as the Lead's ride. Where the track runs level or climbs, the hill gives a guest nothing: what
+      // they carried in is spent, and after that they walk it with their gear, at a walk's pace. Nobody slides uphill.
+      const walk = hikeSpeed(grade, surface) * (TOUR.hike.pace[0] + (TOUR.hike.pace[1] - TOUR.hike.pace[0]) * g.ability);
+      // Ground that would carry them slower than they walk is walked; once walking, they stay on foot until it is worth clipping in.
+      const carries = steadySpeed(g.kind, grade, surface, r.topSpeed);
+      const onFoot = carries < walk * (r.hiking ? RIDE_RULES.rideAbove : RIDE_RULES.walkBelow);
+      const pull = rideAccel(g.kind, r.speed, grade, surface, 0, true, r.topSpeed);
+      if (onFoot && r.speed <= walk + 0.5) {
+        r.speed += clamp(Math.min(target, walk) - r.speed, -260 * dt, TOUR.hike.accel * dt);
+        r.hiking = true;
+      } else {
+        // Losing speed to the hill is not a choice; gaining it needs the hill's help.
+        if (pull < 0) r.speed = Math.max(onFoot ? Math.min(walk, r.speed) : 0, r.speed + pull * dt);
+        const gain = pull > 0 ? r.accel * clamp(pull / TOUR.hike.fullPull, 0, 1) : 0;
+        r.speed += clamp(target - r.speed, -260 * dt, gain * dt);
+        r.hiking = false;
+      }
       const ds = Math.min(r.speed * dt, room);
       if (ds < r.speed * dt) r.speed = Math.max(0, ds / dt);
       r.arc += ds;
@@ -1555,7 +1738,7 @@ export class TourSim extends MissionSim {
       const width = this.def.confine ? this.def.confine(this.trailAt(r.arc).point) : null;
       const tight = width !== null && width < r.amplitude ? Math.max(0.55, width / r.amplitude) : 1;
       r.phase += (Math.PI * 2 * ds) / (r.wavelength * tight);
-      r.blend = clamp(r.blend + (r.speed > 25 ? 1.3 : -1.3) * dt, 0, 1);
+      r.blend = clamp(r.blend + (r.speed > 25 && !r.hiking ? 1.3 : -1.3) * dt, 0, 1);
       r.settled = holding && rest - r.arc < 10;
       if (r.settled) {
         gathered++;
@@ -1602,12 +1785,17 @@ export class TourSim extends MissionSim {
       gs.lean = clamp(-wave * gs.carve * r.depth * steep, -1, 1);
       if (!wasEngaged && Math.abs(wave) >= CARVE.biteAt && gs.carve > 0.35 && ds > 0) gs.edge++;
       gs.state = r.speed > 6 ? 'skiing' : 'waiting';
+      gs.hiking = r.hiking;
+      if (gs.hiking) {
+        gs.lean = 0;
+        gs.carve = 0;
+      }
 
       // Falling behind is measured against the rider in front: the Lead, for whoever is first.
       // Once the pace has been pushed past a regroup point it is measured against the Lead.
       const front = k === 0 || this.pushed ? slot : this.riders[line[k - 1]].arc - TOUR.gap;
       this.stepLag(g, r, gs, holding ? 0 : front - r.arc, dt);
-      if (!r.halt && g.trouble === null) g.line = holding ? (rest - r.arc < 10 ? `Waiting ${this.holdWords()}` : `Coming in ${this.holdWords()}`) : 'Riding your line';
+      if (!r.halt && g.trouble === null) g.line = holding ? (rest - r.arc < 10 ? `Waiting ${this.holdWords()}` : `Coming in ${this.holdWords()}`) : gs.hiking && r.speed > 1 ? 'Walking up your track' : 'Riding your line';
     });
 
     if (t.hold) {
@@ -1621,7 +1809,13 @@ export class TourSim extends MissionSim {
     // Strung out is about the group itself: first guest to last, however far ahead the Lead is.
     const tail = line.length > 1 ? this.riders[line[0]].arc - this.riders[line[line.length - 1]].arc : 0;
     this.tail = tail;
-    if (s.phase === 'tour' && !holding && tail > TOUR.gap * line.length + 170) t.stats.strungOutSeconds += dt;
+    // Who is on foot, and who is still closing the gap a climb opened: neither is a group strung out by the pace.
+    t.climbing = line.filter((i) => this.riders[i].hiking && this.riders[i].speed > 1).length;
+    t.closingUp = line.filter((i) => !this.riders[i].hiking && this.riders[i].allow > TOUR.gap).length;
+    // A gap that opens where gentle ground tips over into a pitch closes again by itself: it counts once it has lasted.
+    const strung = s.phase === 'tour' && !holding && t.climbing === 0 && t.closingUp === 0 && tail > TOUR.gap * line.length + 170;
+    this.strungFor = strung ? this.strungFor + dt : 0;
+    if (this.strungFor > TOUR.strungGrace) t.stats.strungOutSeconds += dt;
   }
 
   /** Everyone has come in at a regroup point. */
@@ -1651,8 +1845,12 @@ export class TourSim extends MissionSim {
     const t = this.t;
     const s = this.state;
     if (s.phase !== 'tour' || r.halt) return;
-    // Someone closing a gap is catching up. Someone flat out with the gap still opening is not.
-    const growing = lag > r.lastLag - 0.02 && r.speed > r.cap * 0.85;
+    // Someone closing a gap is catching up. Someone flat out with the gap still opening is not. Someone walking a
+    // climb with their skis on their shoulder is not being pushed past what they can ride.
+    // What opened up while they were on foot is not held against them: only what opens up after it.
+    r.allow = r.hiking ? Math.max(r.allow, lag) : Math.min(r.allow, Math.max(0, lag));
+    lag -= r.allow;
+    const growing = lag > r.lastLag - 0.02 && r.speed > r.cap * 0.85 && !r.hiking;
     r.lastLag = lag;
     // On the cat road nobody is in trouble for taking their time; in the chutes and the trees they are.
     const zone = zoneAt(gs.pos);
@@ -1707,32 +1905,47 @@ export class TourSim extends MissionSim {
       const gs = s.guests[i];
       if (r.mode === 'down') {
         r.timer -= dt;
+        gs.hiking = false;
         if (r.timer <= 0) r.mode = 'trail';
         return;
       }
+      // Off the track a guest slides where the ground falls away in front of them and walks where it does not:
+      // back up to the line, or up to the Lead, in their boots and at a walk's pace.
+      const afoot = (toward: Vec, speed: number): number => {
+        const gap = dist(gs.pos, toward);
+        const grade = gap > 1 ? this.gradeAlong(gs.pos, scale(sub(toward, gs.pos), 1 / gap)) : 0;
+        const climbing = grade < -TOUR.hike.slideGrade;
+        gs.hiking = climbing;
+        return climbing ? Math.min(speed, hikeSpeed(grade, this.snow.surfaceAt(gs.pos)) * TOUR.hike.recover) : speed;
+      };
       if (r.mode === 'escort') {
         const spot = sub(s.player.pos, scale(s.player.facing, 34));
         const gap = dist(gs.pos, spot);
         if (gap > 10) {
           const dir = normalize(sub(spot, gs.pos));
-          gs.pos = add(gs.pos, scale(dir, Math.min(gap - 8, r.topSpeed * dt)));
+          gs.pos = add(gs.pos, scale(dir, Math.min(gap - 8, afoot(spot, r.topSpeed) * dt)));
           gs.facing = turnToward(gs.facing, dir, CARVE.turnRate * dt);
           gs.state = 'skiing';
-        } else gs.state = 'waiting';
+        } else {
+          gs.state = 'waiting';
+          gs.hiking = false;
+        }
         gs.lean = 0;
         gs.carve = 0;
         return;
       }
       if (r.mode !== 'free') return;
       const mover = { pos: gs.pos, facing: gs.facing, path: r.path, pathIndex: r.pathIndex };
-      const done = followPath(mover, r.pathSpeed, dt);
+      const done = followPath(mover, afoot(r.path[Math.min(r.pathIndex, r.path.length - 1)] ?? gs.pos, r.pathSpeed), dt);
       gs.pos = mover.pos;
       gs.facing = mover.facing;
       r.pathIndex = mover.pathIndex;
       gs.state = 'skiing';
-      gs.carve = 0.5;
-      gs.lean = 0.5 * Math.sin(s.clock.shift * 3 + i);
+      gs.carve = gs.hiking ? 0 : 0.5;
+      gs.lean = gs.hiking ? 0 : 0.5 * Math.sin(s.clock.shift * 3 + i);
+      if (gs.hiking && g.trouble === null) g.line = 'Walking back up to the line';
       if (!done) return;
+      gs.hiking = false;
       if (r.pathEnd === 'rejoin') {
         r.mode = 'trail';
         r.arc = r.rejoinArc;
@@ -2227,6 +2440,7 @@ export class TourSim extends MissionSim {
     for (const i of this.withGroup()) t.guests[i].mood = clamp(t.guests[i].mood - (kind === 'avalanche' ? 0.3 : 0.1), 0, 1);
     if (s.phase === 'tour') this.transition('incident');
     s.player.mode = 'foot';
+    s.player.hike = null;
     this.dismount();
     this.emit({ kind: 'tour', cue: 'missing', guestId: first.guestId });
     this.log('dispatch', kind === 'avalanche' ? `${slabName} released under the group: ${who} buried.` : `Moxie broke formation: ${who} missing, last seen ${placeName(first.lastSeen)}.`);

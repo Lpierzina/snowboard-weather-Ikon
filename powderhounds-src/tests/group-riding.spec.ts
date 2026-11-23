@@ -41,7 +41,9 @@ function watch(seed: string): { guests: ReturnType<typeof tourOf>['guests']; see
       for (let k = Math.max(0, trail.length - 900); k < trail.length; k += 3) off = Math.min(off, Math.hypot(trail[k].x - g.pos.x, trail[k].y - g.pos.y));
       if (Number.isFinite(off)) note.offLine = Math.max(note.offLine, off);
     });
-    if (t.order === 'follow') worstSpread = Math.max(worstSpread, t.spread);
+    // Guests walk where the ground will not carry them and close the distance once they are riding again: the
+    // spread that counts is the one they ride at.
+    if (t.order === 'follow' && t.climbing === 0 && t.closingUp === 0) worstSpread = Math.max(worstSpread, t.spread);
     return false;
   });
   return { guests: t.guests, seen, worstSpread, phase: sim.state.phase };

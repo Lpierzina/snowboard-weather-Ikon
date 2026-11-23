@@ -166,6 +166,7 @@ export class PlaygroundSim extends MissionSim {
     p.moveTarget = null;
     p.channel = null;
     p.moving = false;
+    p.mode = 'ski';
     this.mount();
     if (p.ride) haltRide(p.ride);
     s.moxie.pos = nearestClear(sub(at, scale(fall, PLAYGROUND.moxieBehind)));
@@ -219,7 +220,9 @@ export class PlaygroundSim extends MissionSim {
     s.clock.shift += dt;
     s.clock.phaseElapsed += dt;
 
-    this.ridePlayer(dt);
+    // Walk / Hike: the skis or the board carried, for getting back up to a gate or the top of a pitch.
+    if (s.player.hike) this.hikePlayer(dt);
+    else this.ridePlayer(dt);
     this.measure(dt);
 
     if (this.pg.traffic) stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, dt);

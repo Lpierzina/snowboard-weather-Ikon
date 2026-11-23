@@ -10,7 +10,7 @@
 // the incident clock all advance from the same `dt`.
 
 import type { Vec } from './geometry';
-import { add, dist, length, normalize, pointInPolygon, scale, sub } from './geometry';
+import { add, clamp, dist, length, normalize, pointInPolygon, scale, sub } from './geometry';
 import type { BuriedTruth, IncidentTruth } from './dispatch';
 import { classifyEntry, dispatchCall, planIncident } from './dispatch';
 import { droneAirborne, newDrone, planFlight, stepDroneFlight } from './drone';
@@ -47,9 +47,10 @@ import {
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { HitKind } from './obstacles';
-import { OBSTACLE, moveThrough } from './obstacles';
+import { OBSTACLE, moveThrough, wayAround } from './obstacles';
 import type { RideResult, RideState } from './riding';
-import { headingVec, newRide, stepRide } from './riding';
+import { slopeAt } from './relief';
+import { RIDE_RULES, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide } from './riding';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
@@ -289,7 +290,7 @@ export class MissionSim {
       zones,
       mark: null,
       waypoint: null,
-      player: { pos: { ...START.player }, facing: { x: 0, y: -1 }, mode: 'foot', moving: false, channel: null, moveTarget: null, gear: 'ski', ride: null },
+      player: { pos: { ...START.player }, facing: { x: 0, y: -1 }, mode: 'foot', moving: false, channel: null, moveTarget: null, gear: 'ski', ride: null, hike: null },
       snowmobile: { pos: { ...START.snowmobile }, facing: { x: -0.4, y: -0.9 } },
       moxie: {
         pos: { ...START.moxie },
@@ -538,10 +539,146 @@ export class MissionSim {
     const p = this.state.player;
     p.ride = newRide(p.gear, p.pos, p.facing);
     p.ride.surface = this.snow.surfaceAt(p.pos);
+    p.hike = null;
   }
 
   protected dismount(): void {
     this.state.player.ride = null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Walk / Hike: skis or board off and carried
+  // -------------------------------------------------------------------------
+
+  /** Whether stepping out of the skis or off the board is something this player can do at all right now. */
+  canHike(): boolean {
+    const p = this.state.player;
+    return p.hike !== null || (p.mode === 'ski' && p.ride !== null);
+  }
+
+  /** Why the player cannot change between riding and walking right now, or null. Clipping back in is always allowed. */
+  checkHike(): string | null {
+    const p = this.state.player;
+    if (p.hike) return null;
+    if (p.mode !== 'ski' || !p.ride) return 'You are not on skis or a board';
+    if (p.ride.down > 0) return 'Get up first';
+    if (p.ride.speed > RIDE_RULES.hikeBelow) return 'Stop before you step out';
+    return null;
+  }
+
+  /**
+   * Walk / Hike on, or off. On: skis or board come off and are carried, and the player walks, slowly, wherever they
+   * point, uphill included. Off: back on the snow where they stand, at a standstill.
+   */
+  setHiking(on: boolean): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const p = this.state.player;
+    if (on === (p.hike !== null)) return OK;
+    const why = this.checkHike();
+    if (why) return no(why);
+    if (on) {
+      const grade = this.gradeAlong(p.pos, p.facing);
+      const surface = this.snow.surfaceAt(p.pos);
+      this.dismount();
+      p.mode = 'foot';
+      p.hike = { speed: 0, pace: hikeSpeed(grade, surface), grade, effort: hikeEffort(grade, surface), surface };
+      p.moving = false;
+      this.emit({ kind: 'ride', cue: 'hike', at: { ...p.pos } });
+    } else {
+      p.mode = 'ski';
+      this.mount();
+      p.moving = false;
+      this.emit({ kind: 'ride', cue: 'clip-in', at: { ...p.pos } });
+    }
+    return OK;
+  }
+
+  toggleHiking(): Result {
+    return this.setHiking(this.state.player.hike === null);
+  }
+
+  /** The grade along a heading at a place: the pitch times how far the heading points down the fall line. Negative is uphill. */
+  protected gradeAlong(pos: Vec, dir: Vec): number {
+    const slope = slopeAt(pos);
+    return slope.pitch * (dir.x * slope.fall.x + dir.y * slope.fall.y);
+  }
+
+  /**
+   * For a line being followed on the player's behalf (Ride the Line, or a place picked on the snow): walk the legs
+   * that will not ride and ride the ones that will. `toward` is where the line goes next. Returns true if it changed over.
+   */
+  strideToward(toward: Vec, _gather = true): boolean {
+    const p = this.state.player;
+    // The way there is the way round whatever stands between: a rib of rock is walked round, not through.
+    const aim = wayAround(p.pos, toward);
+    const gap = dist(p.pos, aim);
+    if (gap < 1) return false;
+    const dir = scale(sub(aim, p.pos), 1 / gap);
+    const grade = this.gradeAlong(p.pos, dir);
+    const surface = this.snow.surfaceAt(p.pos);
+    const walk = hikeSpeed(grade, surface);
+    if (p.hike) return this.wouldRide(toward) && this.setHiking(false).ok;
+    const ride = p.ride;
+    if (!ride || p.mode !== 'ski' || ride.down > 0) return false;
+    // Out of momentum; or down to less than a walk on ground that is quicker walked.
+    const spent = ride.stalled >= RIDE_RULES.stallFor;
+    const slower = ride.speed < walk * RIDE_RULES.walkBelow && steadySpeed(p.gear, grade, surface) < walk * RIDE_RULES.walkBelow;
+    if (!spent && !slower) return false;
+    return this.setHiking(true).ok;
+  }
+
+  /** Walking toward `toward`: true once the way on would carry a rider about as fast as they walk, and keeps doing so. */
+  protected wouldRide(toward: Vec): boolean {
+    const p = this.state.player;
+    const aim = wayAround(p.pos, toward);
+    const gap = dist(p.pos, aim);
+    if (gap < 1) return false;
+    const dir = scale(sub(aim, p.pos), 1 / gap);
+    const grade = this.gradeAlong(p.pos, dir);
+    const surface = this.snow.surfaceAt(p.pos);
+    const ahead = this.gradeAlong(add(p.pos, scale(dir, Math.min(gap, 60))), dir);
+    return steadySpeed(p.gear, Math.min(grade, ahead), surface) >= hikeSpeed(grade, surface) * RIDE_RULES.rideAbove;
+  }
+
+  /** One step on foot with the gear carried. Returns the metres made. */
+  protected hikePlayer(dt: number): number {
+    const p = this.state.player;
+    const hike = p.hike;
+    if (!hike) return 0;
+    let dir = normalize(this.input);
+    if (length(dir) < 0.01 && p.moveTarget) {
+      const gap = dist(p.pos, p.moveTarget);
+      if (gap < (this.through ? RIDE_RULES.passAt : RIDE_RULES.arriveAt)) p.moveTarget = null;
+      else dir = normalize(sub(wayAround(p.pos, p.moveTarget), p.pos));
+    }
+    hike.surface = this.snow.surfaceAt(p.pos);
+    p.moving = false;
+    if (length(dir) < 0.01) {
+      hike.speed = 0;
+      hike.grade = this.gradeAlong(p.pos, p.facing);
+      hike.pace = hikeSpeed(hike.grade, hike.surface);
+      hike.effort = 0;
+      return 0;
+    }
+    if (p.channel) {
+      p.channel = null;
+      this.toast('Interrupted', 'warn');
+    }
+    p.facing = dir;
+    hike.grade = this.gradeAlong(p.pos, dir);
+    hike.pace = hikeSpeed(hike.grade, hike.surface);
+    hike.effort = hikeEffort(hike.grade, hike.surface);
+    // A light touch on a stick is a slower walk. Nothing makes it a faster one.
+    const touch = clamp(length(this.input) < 0.01 ? 1 : length(this.input), RIDE_RULES.analogFloor, 1);
+    const from = p.pos;
+    // The rock that stops a rider stops someone carrying their skis: a hike goes round a cliff band, not up it.
+    const next = moveThrough(from, add(from, scale(dir, hike.pace * touch * dt)), OBSTACLE.rider, true).pos;
+    const moved = dist(from, next);
+    hike.speed = dt > 0 ? moved / dt : 0;
+    p.moving = moved > 0.01;
+    p.pos = next;
+    return moved;
   }
 
   /**

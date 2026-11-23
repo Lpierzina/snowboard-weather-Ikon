@@ -297,7 +297,8 @@ describe('a clean run', () => {
     let closest = Infinity;
     let samples = 0;
     const until = (): boolean => {
-      const riding = sim.state.guests.filter((g) => g.state === 'skiing');
+      // Riding, not walking the climb to the entrance with their gear on a shoulder.
+      const riding = sim.state.guests.filter((g) => g.state === 'skiing' && !g.hiking);
       for (const g of riding) if (Math.abs(g.lean) > 0.3) leaned++;
       samples += riding.length;
       for (let i = 0; i < riding.length; i++) for (let j = i + 1; j < riding.length; j++) closest = Math.min(closest, dist(riding[i].pos, riding[j].pos));
@@ -509,7 +510,8 @@ describe('a tree-well rescue', () => {
 
     // The rest of the group stayed where they were told to wait.
     const now = sim.state.guests.filter((g) => g.state !== 'away' && g.id !== guest.id);
-    now.forEach((g, i) => expect(dist(g.pos, held[i])).toBeLessThan(90));
+    // The file was walking the cat road, a little longer than it rides: closing up on the Lead is as far as anyone moved.
+    now.forEach((g, i) => expect(dist(g.pos, held[i])).toBeLessThan(140));
 
     rejoinGroup(run);
     expect(rideLine(run)).toBe(true);
@@ -698,6 +700,8 @@ describe('closed terrain', () => {
     expect(sim.follow().ok).toBe(true);
     expect(t.guests.some((g) => g.trouble === 'stopped')).toBe(false);
     for (const p of chute.slice(4, 6)) moveUntil(run, p.pos, 30, () => false);
+    // The way to the rope climbs, and the guests walk it: give the careful ones time to get there and stop.
+    for (let i = 0; i < 60 && t.guests.some((g) => g.confidence < 0.5 && g.trouble === null); i++) pilot.run(1);
     pilot.run(8);
     expect(sim.state.zones['kestrel-chutes'].status).toBe('closed');
     expect(t.stats.closedSeconds).toBeGreaterThan(1);
