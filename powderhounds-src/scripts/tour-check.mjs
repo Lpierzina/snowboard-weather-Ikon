@@ -399,6 +399,7 @@ export class Player {
     const id = await this.fingers.down(c.x, c.y);
     let last = Infinity;
     let stuck = 0;
+    let hiked = false;
     try {
       for (;;) {
         const s = await this.state();
@@ -407,6 +408,18 @@ export class Player {
         if (Date.now() > deadline) return false;
         stuck = gap > last - 0.5 ? stuck + 1 : 0;
         last = gap;
+        // Out of momentum on a hill that will not ride: off the skis and walk it, with the other thumb, as the readout says to.
+        if (stuck > 8 && !hiked && s.player.mode === 'ski' && (s.player.ride?.speed ?? 0) < 6) {
+          const hike = await this.box('[data-act="hike"]');
+          if (hike && !hike.disabled) {
+            await this.fingers.tap(hike.x + hike.w / 2, hike.y + hike.h / 2);
+            await sleep(120);
+            hiked = true;
+            stuck = 0;
+            last = Infinity;
+            continue;
+          }
+        }
         if (stuck > 30) return false;
         const reach = c.r * 0.8;
         await this.fingers.move(id, c.x + ((target.x - s.player.pos.x) / gap) * reach, c.y + ((target.y - s.player.pos.y) / gap) * reach);
