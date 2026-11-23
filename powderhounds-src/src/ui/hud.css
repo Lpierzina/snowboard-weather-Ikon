@@ -5092,3 +5092,10 @@ button.member:hover,
 .hud--touch.hud--landscape.hud--field .rideline--touch .rideline__btn + .rideline__btn {
   left: -96px;
 }
+/* On a phone on its side the riding controls card takes the room beside the objective, not the objective's own. */
+.hud--touch.hud--landscape .hud-right > .hint--ride {
+  left: calc(min(330px, 44%) + 8px);
+  right: 0;
+  top: 0;
+  width: auto;
+}
