@@ -17,7 +17,7 @@ import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { morph } from './morph';
 import * as panels from './panels';
-import { playgroundDeck, playgroundPanel, rideLine } from './playground-panels';
+import { playgroundDeck, playgroundPanel, rideLine, ridePanel, rideTutorial, riderOut } from './playground-panels';
 import { tourMusterPanel, tourPlanPanel, tourRosterPanel } from './tour-panels';
 
 const MINIMAP = { w: 150, h: 225 };
@@ -44,6 +44,12 @@ const PORTRAITS: Record<string, { sprite: string; focusY: number }> = {
   people: { sprite: 'sheltered', focusY: 0.5 },
   group: { sprite: 'skier-4-f', focusY: 0.02 },
 };
+
+/**
+ * The Riding HUD steps back once the rider is under way and comes back when they have all but stopped. Speeds are in
+ * world units a second (24 is about 11 km/h on the readout); times are in seconds.
+ */
+const RIDE_HUD = { fast: 24, slow: 9, settle: 0.35, linger: 0.9, tutorial: 12 } as const;
 
 export class Hud {
   private readonly root: HTMLElement;
@@ -95,6 +101,22 @@ export class Hud {
   private brakePointer: number | null = null;
   /** Riding Playground: the tuning numbers are showing. */
   private tuneOpen = false;
+  /**
+   * The Riding HUD. `cruising` is the rider under way, with a moment's grace either side so a hockey stop or a slow
+   * corner does not flick the panels up and down. The pointer resting on a panel, or the keyboard focus inside one,
+   * holds everything up. The riding controls card shows itself once, for a few seconds, the first time someone rides.
+   */
+  private cruising = false;
+  private rideFast = 0;
+  private rideSlow = 0;
+  private renderedAt = 0;
+  private hudHover = false;
+  private mouseAt: { x: number; y: number } | null = null;
+  private hoverCheckedAt = 0;
+  private hudFocus = false;
+  private riderWas = false;
+  private tutorialAuto = false;
+  private tutorialUntil = 0;
 
   constructor(
     private readonly app: App,
@@ -102,7 +124,7 @@ export class Hud {
   ) {
     this.root = root;
     this.trackerOpen = layoutOf(window.innerWidth, window.innerHeight, app.touch) === 'wide';
-    for (const name of ['top', 'left', 'camera', 'right', 'bottom', 'radio', 'toasts', 'edges', 'maptools', 'deck', 'tray', 'overlay']) {
+    for (const name of ['top', 'left', 'camera', 'right', 'bottom', 'ride', 'dock', 'radio', 'toasts', 'edges', 'maptools', 'deck', 'tray', 'overlay']) {
       const el = document.createElement('div');
       el.className = `hud-${name}`;
       root.appendChild(el);
@@ -215,19 +237,46 @@ export class Hud {
       const el = node instanceof Element ? node.closest<HTMLElement>('[data-cam]') : null;
       return el ? { el, subject: el.dataset.cam as CameraSubject, ability: (el.dataset.camAbility as AbilityId | undefined) ?? null } : null;
     };
+    // The Riding HUD comes back up while a mouse rests on any panel, and while the keyboard focus is inside one.
+    const onPanel = (node: EventTarget | null): boolean => this.onPanel(node);
     root.addEventListener('pointerover', (e) => {
-      if (e.pointerType === 'mouse') this.camHover = camOf(e.target);
+      if (e.pointerType !== 'mouse') return;
+      this.camHover = camOf(e.target);
+      this.hudHover = onPanel(e.target);
     });
     root.addEventListener('pointerout', (e) => {
-      if (e.pointerType === 'mouse') this.camHover = camOf(e.relatedTarget);
+      if (e.pointerType !== 'mouse') return;
+      this.camHover = camOf(e.relatedTarget);
+      this.hudHover = onPanel(e.relatedTarget);
+    });
+    // A panel that is taken away from under the mouse never says the mouse left it: where the mouse is gets remembered.
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerType !== 'mouse') return;
+        this.mouseAt = { x: e.clientX, y: e.clientY };
+        this.hudHover = onPanel(e.target);
+      },
+      { passive: true },
+    );
+    document.documentElement.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      this.mouseAt = null;
+      this.hudHover = false;
     });
     root.addEventListener('focusin', (e) => {
       const hit = camOf(e.target);
       this.camFocus = hit && hit.el.matches(':focus-visible') ? hit : null;
+      this.hudFocus = e.target instanceof Element && e.target.matches(':focus-visible') && onPanel(e.target);
     });
     root.addEventListener('focusout', () => {
       this.camFocus = null;
+      this.hudFocus = false;
     });
+  }
+
+  private onPanel(node: EventTarget | null): boolean {
+    return node instanceof Element && !node.closest('.stick, .hud-edges, .hud-toasts, .hud-overlay') && node.closest('.hud > div > *') !== null;
   }
 
   /** The thumbstick feeds the same movement input as the keys. It lets go the moment its finger does. */
@@ -391,10 +440,33 @@ export class Hud {
         else if (d.key === 'reducedMotion') app.saveSettings({ reducedMotion: on, ...(on ? { shake: 'off' as const } : {}) });
         else if (d.key === 'shake') app.saveSettings({ shake: on ? 'subtle' : 'off' });
         else if (d.key === 'camera') app.saveSettings({ camera: on ? 'cinematic' : 'classic' });
+        else if (d.key === 'rideHud') app.saveSettings({ rideHud: on });
         break;
       }
       case 'hint-ok':
         app.saveSettings(app.touch ? { touchHintSeen: true } : { hintSeen: true });
+        app.rideHud.tutorial = false;
+        this.tutorialUntil = 0;
+        break;
+      case 'hike':
+        app.toggleHike();
+        break;
+      case 'ride-controls': {
+        // The card is up, by itself or by hand: put it away. Otherwise bring it back.
+        const up = app.rideHud.tutorial || app.now < this.tutorialUntil;
+        app.rideHud.tutorial = !up;
+        this.tutorialUntil = 0;
+        if (!up) {
+          this.trayOpen = false;
+          this.radioOpen = false;
+        }
+        break;
+      }
+      case 'hud-toggle':
+        app.toggleRideHud();
+        break;
+      case 'hud-show':
+        app.wakeHud(8);
         break;
       case 'ride':
         app.rideToWaypoint();
@@ -413,7 +485,11 @@ export class Hud {
         else this.briefingMin = !this.briefingMin;
         break;
       case 'tracker-toggle':
-        this.trackerOpen = !this.trackerOpen;
+        // Stepped back for the ride, the objectives are folded whatever this says: asking for them brings them up.
+        if (app.rideHud.focus) {
+          this.trackerOpen = true;
+          app.wakeHud(6);
+        } else this.trackerOpen = !this.trackerOpen;
         break;
       case 'radio-toggle':
         this.radioOpen = !this.radioOpen;
@@ -525,6 +601,11 @@ export class Hud {
       this.trayInfo = false;
       this.camCueSeen = app.camCue?.serial ?? 0;
       this.camTapSeen = app.lastTap?.serial ?? 0;
+      this.cruising = false;
+      this.rideFast = this.rideSlow = 0;
+      this.riderWas = false;
+      this.tutorialAuto = false;
+      this.tutorialUntil = 0;
     }
     const infoKey = app.selection.zone ?? app.selection.landmark ?? '';
     if (infoKey !== this.infoKey) {
@@ -597,6 +678,52 @@ export class Hud {
     if (logOpen) this.radioSeen = lastRadio;
     const fresh = compactTouch && !logOpen && !hasPanel && !targeting && !this.trayOpen && lastRadio > this.radioSeen && app.now < this.radioFreshUntil;
 
+    // --- the Riding HUD -------------------------------------------------------
+    // On skis or a board, or walking with them carried: the ride readout is up and the corners carry the controls.
+    const rider = playing && riderOut(app);
+    const dtR = Math.min(0.1, Math.max(0, app.now - this.renderedAt));
+    this.renderedAt = app.now;
+    const rideSpeed = rider && s.player.mode === 'ski' ? (s.player.ride?.speed ?? 0) : 0;
+    if (rideSpeed >= RIDE_HUD.fast) {
+      this.rideFast += dtR;
+      this.rideSlow = 0;
+    } else {
+      this.rideFast = 0;
+      if (rideSpeed < RIDE_HUD.slow) this.rideSlow += dtR;
+    }
+    if (!rider) this.cruising = false;
+    else if (!this.cruising && this.rideFast > RIDE_HUD.settle) this.cruising = true;
+    else if (this.cruising && this.rideSlow > RIDE_HUD.linger) this.cruising = false;
+    // The riding controls: a few seconds the first time, then behind the Controls button.
+    const hintSeen = touch ? app.settings.touchHintSeen : app.settings.hintSeen;
+    if (rider && !this.riderWas && !hintSeen && !this.tutorialAuto) {
+      this.tutorialAuto = true;
+      this.tutorialUntil = app.now + RIDE_HUD.tutorial;
+    }
+    this.riderWas = rider;
+    if (!rider) app.rideHud.tutorial = false;
+    const tutorialOpen = rider && !this.trayOpen && !targeting && (app.rideHud.tutorial || app.now < this.tutorialUntil);
+    // Nothing steps back while there is something urgent on screen or someone to help within reach.
+    const urgent = !!s.tour?.alert || (s.tour?.warnings.length ?? 0) > 0 || s.phase === 'incident' || s.phase === 'evacuation' || app.targeting !== null || s.player.channel !== null || app.sim.currentInteraction() !== null;
+    // A hover that would hold the HUD up is looked at again now and then: the panel may have gone from under a still mouse.
+    if (this.hudHover && rider && this.cruising) {
+      const wall = performance.now();
+      if (wall - this.hoverCheckedAt > 300) {
+        this.hoverCheckedAt = wall;
+        this.hudHover = this.mouseAt !== null && this.onPanel(document.elementFromPoint(this.mouseAt.x, this.mouseAt.y));
+      }
+    }
+    const awake = app.now < app.rideHud.wakeUntil || this.hudHover || this.hudFocus || this.trayOpen || this.camOpen || logOpen || tutorialOpen;
+    const calm = rider && app.settings.rideHud;
+    const focus = calm && this.cruising && !urgent && !awake && !s.paused;
+    app.rideHud.rider = rider;
+    app.rideHud.focus = focus;
+    const wide = layout === 'wide';
+    // Field view on a wide screen with a mouse: the group commands and the abilities dock in the bottom right corner.
+    const dockOn = wide && !touch && !ops && !playground && !briefing && !hasPanel && s.phase !== 'debrief';
+    // Field view on a wide screen: what needs saying goes under the status bar, not over the snow ahead.
+    const linesTop = wide && !ops;
+
     // The opening screen covers everything. Until Start Patrol, nothing under it can be focused or read out.
     if (this.root.inert !== app.title) this.root.inert = app.title;
 
@@ -616,6 +743,10 @@ export class Hud {
       app.settings.reducedMotion ? 'hud--still' : '',
       s.paused ? 'hud--paused' : '',
       playground ? 'hud--playground' : '',
+      rider ? 'hud--rider' : '',
+      calm ? 'hud--calm' : '',
+      focus ? 'hud--focus' : '',
+      dockOn ? 'hud--dock' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -626,8 +757,9 @@ export class Hud {
 
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
     const showMinimap = !ops && !narrow && !briefing;
-    const head = targeting && !app.modal ? panels.targetBar(app) : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel)) : '';
-    const strip = playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
+    const head = targeting && !app.modal ? panels.targetBar(app) : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
+    // On a phone the riding controls card takes the passing-message strip under the objective: clear of the rider and the thumbs.
+    const strip = compactTouch && tutorialOpen ? rideTutorial(app) : playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
     morph(
       this.slots.right,
       `${head}${strip}${showMinimap ? `<button type="button" class="minimap" data-act="minimap" data-static aria-label="Open the operations map${touch ? '' : ' (M)'}"></button>` : ''}${panel}`,
@@ -641,12 +773,22 @@ export class Hud {
       }
     }
 
-    const hintSeen = touch ? app.settings.touchHintSeen : app.settings.hintSeen;
-    const hint = !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
-    morph(this.slots.bottom, `${hint}${rideLine(app)}${panels.prompt(app)}${touch || playground ? '' : panels.abilityBar(app)}`);
+    // Someone riding has the riding controls card instead, in its own place.
+    const hint = !rider && !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
+    const tutorial = tutorialOpen ? rideTutorial(app) : '';
+    // A wide screen has a corner for the ride readout. A narrow one keeps it as a single line above the thumbs.
+    morph(this.slots.ride, wide && rider ? `${tutorial}${ridePanel(app, tutorialOpen)}` : '');
+    morph(this.slots.dock, dockOn ? panels.dock(app, focus && !app.sim.abilities(app.selection.zone ?? s.mark).some((a) => a.active)) : '');
+    morph(
+      this.slots.bottom,
+      `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
+    );
     const mapTools = app.modal ? '' : panels.mapTools(app);
-    morph(this.slots.radio, narrow ? (logOpen ? panels.radioLog(app) : '') : mapTools + (playground ? '' : panels.radio(app, this.radioOpen)));
-    morph(this.slots.toasts, panels.toasts(app));
+    // Stepped back for the ride, the radio is one passing line when someone calls. The riding controls card takes its room while it is up.
+    const wideRadio = playground || (wide && tutorialOpen) ? '' : focus ? (app.now < this.radioFreshUntil ? panels.radioFresh(app) : '') : panels.radio(app, this.radioOpen);
+    morph(this.slots.radio, narrow ? (logOpen ? panels.radioLog(app) : '') : mapTools + wideRadio);
+    const lines = linesTop ? panels.notices(app) : '';
+    morph(this.slots.toasts, panels.toasts(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
     morph(this.slots.maptools, narrow ? mapTools : '');
     morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : panels.deck(app, this.trayOpen)) : '');
@@ -699,6 +841,7 @@ export class Hud {
 
     this.renderCamera();
     this.measure(layout, width, height, briefing);
+    if (layout !== 'wide') app.play = { ...app.clear };
     this.placeCamera(layout);
   }
 
@@ -795,7 +938,7 @@ export class Hud {
     const stick = this.stick.hidden ? null : rect(this.stick);
     // What heads the screen, and what the panel has to stay above.
     const heads = [...all(slots.top, '.status, .topbtns'), ...all(slots.left, '.party'), ...all(slots.right, '.tracker, .targetbar, .radio-fresh, .radio')];
-    const lowers = [...all(slots.right, '.panel, .minimap'), ...all(slots.bottom), ...all(slots.radio), ...all(slots.maptools), ...all(slots.deck, '.deck__quick, .deck__main'), ...all(slots.tray), ...(stick ? [stick] : [])];
+    const lowers = [...all(slots.right, '.panel, .minimap'), ...all(slots.bottom), ...all(slots.ride), ...all(slots.dock), ...all(slots.radio), ...all(slots.maptools), ...all(slots.deck, '.deck__quick, .deck__main'), ...all(slots.tray), ...(stick ? [stick] : [])];
     const gap = 6;
     const none: CameraPlacement = { form: 'none', x: 0, y: 0, w: 0, h: 0, thumbOnly: false, sheet: null };
     const party = rect(slots.left.querySelector('.party'));
@@ -816,7 +959,9 @@ export class Hud {
         // Two sizes of panel and no more: the whole 16:9 photo, or a shorter crop of it when the crew column has grown.
         // A few pixels of slack before changing size, so a radio line that wraps does not flip the panel back and forth.
         const slack = (h: number): number => (this.camHeight >= h ? 0 : 10);
-        const full = room >= need + slack(need) ? need : room >= CAMERA_SHORT_H + slack(CAMERA_SHORT_H) ? CAMERA_SHORT_H : 0;
+        // The Riding HUD folds the camera to its card for the ride. The card still opens the photo.
+        const fold = this.app.rideHud.rider && this.app.settings.rideHud;
+        const full = fold ? 0 : room >= need + slack(need) ? need : room >= CAMERA_SHORT_H + slack(CAMERA_SHORT_H) ? CAMERA_SHORT_H : 0;
         const form: CameraForm = full ? 'full' : room >= CAMERA_CARD_H + (this.camForm === 'none' ? 6 : 0) ? 'compact' : 'none';
         if (form !== 'none') {
           const h = full || CAMERA_CARD_H;
@@ -943,6 +1088,10 @@ export class Hud {
     const stick = this.stick.hidden ? null : rect(this.stick);
     const ops = app.view === 'ops';
 
+    // The ride readout's height, so the radio can sit on top of it.
+    const rideH = `${Math.round(this.slots.ride.getBoundingClientRect().height)}px`;
+    if (this.root.style.getPropertyValue('--ride-h') !== rideH) this.root.style.setProperty('--ride-h', rideH);
+
     if (layout === 'wide') {
       insets.left = left.right;
       insets.right = Math.min(392, Math.max(0, width - left.right - 320));
@@ -950,6 +1099,11 @@ export class Hud {
       insets.bottom = 96;
       app.clear = { l: insets.left, t: insets.top, r: width - insets.right, b: height - insets.bottom };
       app.markers = app.clear;
+      // The field view's playfield: between the crew column and the objective column, under the status bar. The same
+      // whether the panels have stepped back or not, so the camera does not move when they do.
+      const status = rect(this.slots.top.querySelector('.status'));
+      const column = this.slots.right.getBoundingClientRect();
+      app.play = ops ? { ...app.clear } : { l: left.right + 8, t: (status?.bottom ?? top.bottom) + 6, r: Math.max(left.right + 240, column.left - 8), b: height - 14 };
       if (app.touch) {
         const px = `${Math.round((headline?.bottom ?? top.bottom) - frame.top)}px`;
         if (this.root.style.getPropertyValue('--head-b') !== px) this.root.style.setProperty('--head-b', px);

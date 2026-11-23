@@ -347,6 +347,22 @@ export function tourNotices(app: App): string {
   for (const w of t.warnings.slice(0, 2)) {
     out.push(`<div class="hintline hintline--warn" role="status" data-key="tw${w.id}">${ICON.group}<span>${esc(w.text)}</span></div>`);
   }
+  // The marked line and the Lead: a marker left above, and the way back to it; or a line being drifted away from.
+  const nav = t.nav;
+  if (nav && s.phase === 'tour' && !t.alert && !(t.hold && t.order === 'hold')) {
+    const key = app.touch ? '' : ' <kbd>V</kbd>';
+    if (nav.uphill && nav.distance > 60) {
+      const back = s.player.hike ? 'Keep walking up to it' : `<b>${app.touch ? 'Hike' : 'Walk / Hike'}</b>${key} takes you ${nav.behind ? 'back ' : ''}up to it`;
+      const on = nav.rejoin
+        ? ` Or ride on: the line can be picked up again at <b>${esc(nav.rejoin.name)}</b>, ${Math.round(nav.rejoin.distance / 10) * 10} m on.`
+        : nav.regroup
+          ? ' The group gathers there, so it cannot be ridden round.'
+          : '';
+      out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-nav">${ICON.flag}<span><b>${esc(nav.name)}</b> is ${Math.round(nav.distance / 10) * 10} m ${nav.behind ? 'back up the hill' : 'up the hill from here'}. ${back}.${on}</span></div>`);
+    } else if (nav.warn && !t.offRoute) {
+      out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-leaving">${ICON.flag}<span>You are leaving the marked line: ${Math.round(nav.off / 10) * 10} m off it. <b>${esc(nav.name)}</b> is ${nav.behind ? 'behind you' : 'ahead'}, ${Math.round(nav.distance / 10) * 10} m.</span></div>`);
+    }
+  }
   if (t.offRoute && !t.alert) out.push(`<div class="hintline hintline--warn" role="status" data-key="tour-off">${ICON.flag}<span>You are off the marked line. The group follows your track, not the markers.</span></div>`);
   if (t.pace === 'slow' && s.phase === 'tour' && !t.alert && t.warnings.length === 0) out.push(`<div class="hintline" role="status" data-key="tour-pace">${ICON.slow}<span>Slow pace. <b>Follow Me</b>${app.touch ? '' : ' <kbd>T</kbd>'} picks it back up.</span></div>`);
   return out.join('');
