@@ -571,6 +571,34 @@ describe('riding to a spot', () => {
     for (let i = 0; i < 180; i++) stepRide(slow, { steer: { x: 0, y: 0 }, brake: false, target, through: true, pace: 0.68 }, snow, DT);
     expect(slow.pos.y).toBeLessThan(r.pos.y - 60);
   });
+
+  test.each(KINDS)('%s: holding the pace down slows a rider on a gentle run as on a steep one, where the hill gives less than a cruise', (kind) => {
+    const snow = field();
+    // Five seconds straight down the fall line from all over the mountain, at full pace and held down, sorted by how steep it is there.
+    const byPitch = new Map<number, number[]>();
+    for (let y = 300; y <= 4400; y += 110) {
+      for (let x = 300; x <= 4200; x += 110) {
+        const ridden = (pace: number): RideState => {
+          const r = newRide(kind, { x, y });
+          for (let i = 0; i < 150; i++) stepRide(r, { steer: slopeAt(r.pos).fall, brake: false, target: null, through: false, pace }, snow, DT);
+          return r;
+        };
+        const full = ridden(1);
+        const eased = ridden(0.68);
+        if (full.bumps > 0 || eased.bumps > 0 || full.speed < 20) continue;
+        const band = Math.round(slopeAt(full.pos).pitch * 10) / 10;
+        if (band < 0.1) continue;
+        byPitch.set(band, [...(byPitch.get(band) ?? []), eased.speed / full.speed]);
+      }
+    }
+    expect([...byPitch.keys()].filter((band) => band <= 0.3).length).toBeGreaterThanOrEqual(3);
+    for (const [band, shares] of byPitch) {
+      const mean = shares.reduce((sum, v) => sum + v, 0) / shares.length;
+      expect(mean, `pitch ${band}`).toBeLessThan(0.8);
+      expect(mean, `pitch ${band}`).toBeGreaterThan(0.55);
+      expect(Math.max(...shares), `pitch ${band}`).toBeLessThan(0.92);
+    }
+  });
 });
 
 describe('determinism', () => {

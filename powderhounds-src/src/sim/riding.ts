@@ -552,6 +552,9 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   const grade = slope.pitch * downhill;
   r.grade = grade;
   let hold = steering && !braking ? cruiseSpeed(r.kind, downhill, slope.pitch, feel, surface) * input.pace * firm : 0;
+  // Holding the pace down means down from what this ground gives, not from a speed it never would: easing off shows
+  // on a gentle run as it does on a steep one.
+  if (input.pace < 1 && hold > 0 && grade > 0) hold = Math.min(hold, Math.max(steadySpeed(r.kind, grade, surface), T.pushTo) * input.pace * firm);
   hold *= 1 - RIDE_RULES.strainScrub * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
   hold = Math.min(hold, limit);
   const before = r.speed;
