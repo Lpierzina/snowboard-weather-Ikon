@@ -39,6 +39,8 @@ export interface Settings {
   gear: RiderKind;
   hintSeen: boolean;
   touchHintSeen: boolean;
+  /** Riding HUD: while the player is riding, everything that is not needed to ride steps back. Off keeps the whole HUD up. */
+  rideHud: boolean;
 }
 
 export interface Toast {
@@ -110,7 +112,7 @@ const query = (q: string): boolean => typeof window.matchMedia === 'function' &&
 
 function loadSettings(): Settings {
   const prefersReduced = query('(prefers-reduced-motion: reduce)');
-  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', camera: 'cinematic', gear: 'ski', hintSeen: false, touchHintSeen: false };
+  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', camera: 'cinematic', gear: 'ski', hintSeen: false, touchHintSeen: false, rideHud: true };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Settings>) };
@@ -206,7 +208,22 @@ export class App {
   tourMove: number | null = null;
   tourMarker: number | null = null;
 
+  /**
+   * The Riding HUD. `focus` is how far the HUD has stepped back for the ride, 0 to 1, and `riding` whether it has: both
+   * are set by the HUD every frame. `wakeUntil` holds the whole HUD up until then: a hover, a focused control, a
+   * controller button or the Controls button asks for it. `tutorial` is the riding controls card, opened by hand.
+   * `accel` is how the rider's speed is changing, smoothed, for the riding state the HUD words.
+   */
+  rideHud = { rider: false, focus: false, wakeUntil: 0, tutorial: false, accel: 0 };
+  /**
+   * Field view: the part of the screen left to the game by the panels round its edge, in screen pixels. The riding
+   * camera keeps the Lead and the way ahead inside it. Set by the HUD.
+   */
+  play = { l: 0, t: 0, r: 0, b: 0 };
+
   private keys = new Set<string>();
+  private padHeld = new Set<number>();
+  private lastSpeed = 0;
   private nextToast = 1;
   private lastRadioSound = -10;
   private stall = 0;
@@ -251,6 +268,8 @@ export class App {
     this.banner = null;
     this.route = [];
     this.riding = false;
+    this.rideHud = { rider: false, focus: false, wakeUntil: 0, tutorial: false, accel: 0 };
+    this.lastSpeed = 0;
     this.camCue = null;
     this.lastTap = null;
     this.keys.clear();
@@ -304,6 +323,47 @@ export class App {
     if (!this.attempt(this.sim.setGear(kind))) return;
     this.saveSettings({ gear: kind });
     this.toast(kind === 'board' ? 'On the snowboard: wider arcs, deeper lean' : 'On skis: quick turns, tight lines', 'info');
+  }
+
+  /** Why Walk / Hike cannot be switched right now, or null. The same reason the V key gives. */
+  checkHike(): string | null {
+    if (!this.sim.canHike()) return 'Walk / Hike is for skis and a snowboard';
+    return this.sim.checkHike();
+  }
+
+  /**
+   * Walk / Hike: step out of the skis or off the board and carry them, or clip back in. The deliberate way back up to
+   * a missed marker or a guest above: slow, and slower the steeper it climbs.
+   */
+  toggleHike(): void {
+    if (this.modal || this.view !== 'field') return;
+    const s = this.sim.state;
+    if (s.phase === 'briefing' || s.phase === 'muster' || s.phase === 'debrief') return;
+    const reason = this.checkHike();
+    if (reason) {
+      this.deny(reason);
+      return;
+    }
+    const walking = s.player.hike !== null;
+    this.stopTravel();
+    if (!this.attempt(this.sim.toggleHiking())) return;
+    const gear = s.player.gear === 'board' ? 'board' : 'skis';
+    const key = this.touch ? 'Clip In' : 'V';
+    this.toast(walking ? `Clipped in: back on your ${gear}` : `${gear === 'board' ? 'Board' : 'Skis'} off: walking, slower the steeper it climbs. ${key} to ride again`, 'info');
+  }
+
+  /** The Riding HUD setting: step back while riding, or keep everything up. Remembered. */
+  toggleRideHud(): void {
+    const on = !this.settings.rideHud;
+    this.saveSettings({ rideHud: on });
+    this.rideHud.wakeUntil = 0;
+    this.toast(on ? 'Riding HUD: the panels step back while you ride' : 'Full HUD: every panel stays up while you ride', 'info');
+    this.sound.play('click');
+  }
+
+  /** Bring the whole HUD up for a few seconds: a hover, a focused control or a controller button asked for it. */
+  wakeHud(seconds = 3): void {
+    this.rideHud.wakeUntil = Math.max(this.rideHud.wakeUntil, this.now + seconds);
   }
 
   goStation(id: StationId): void {
@@ -367,6 +427,9 @@ export class App {
     if (this.riding && this.route.length === 0 && s.player.moveTarget === null) this.riding = false;
     if (!this.modal && (this.keys.has('KeyE') || this.holdInteract) && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
     this.sim.step(dt * this.speed);
+    const speed = s.player.mode === 'ski' ? (s.player.ride?.speed ?? 0) : 0;
+    if (dt > 0 && !s.paused) this.rideHud.accel += ((speed - this.lastSpeed) / (dt * this.speed) - this.rideHud.accel) * Math.min(1, dt * 5);
+    this.lastSpeed = speed;
     for (const event of this.sim.drainEvents()) this.handle(event);
     this.toasts = this.toasts.filter((t) => t.until > this.now);
     if (this.banner && this.banner.until < this.now) this.banner = null;
@@ -392,7 +455,8 @@ export class App {
 
   /**
    * A game controller, when one is plugged in: the left stick steers, as far over as it is pushed, the d-pad
-   * steers like the arrow keys, and A, B or either trigger brakes. Everything else stays on the keys and the HUD.
+   * steers like the arrow keys, and A, B or either trigger brakes. X is Walk / Hike and Y shows or hides the whole
+   * HUD while riding. Everything else stays on the keys and the HUD.
    */
   private pollPad(): void {
     const pad = this.pad;
@@ -410,6 +474,15 @@ export class App {
       pad.x += steer.x + dx;
       pad.y += steer.y + dy;
       if (pressed(0) || pressed(1) || pressed(6) || pressed(7)) pad.brake = true;
+      // X steps out of the skis and back in. Y brings the whole HUD up, or lets it step back again. The right stick wakes it for a moment.
+      for (const [button, press] of [[2, () => this.toggleHike()], [3, () => this.toggleRideHud()]] as const) {
+        const key = gp.index * 32 + button;
+        const down = pressed(button);
+        if (down && !this.padHeld.has(key)) press();
+        if (down) this.padHeld.add(key);
+        else this.padHeld.delete(key);
+      }
+      if (Math.hypot(gp.axes[2] ?? 0, gp.axes[3] ?? 0) > 0.5 || pressed(8) || pressed(9)) this.wakeHud(4);
     }
     // A controller in the hand is not a finger on the glass: the thumbstick and the touch hints step aside.
     if ((pad.x !== 0 || pad.y !== 0 || pad.brake) && this.touch && this.now - this.lastTouchAt > 0.8) this.setTouch(false);
@@ -441,11 +514,22 @@ export class App {
 
   private feedRoute(dt: number): void {
     const p = this.sim.state.player;
+    if (this.sim.state.paused) return;
+    // A group gathered at the top of a climb on the Lead's behalf: wait there, and call them on once everyone is up.
+    if (this.tour?.crestWait()) {
+      if (p.moveTarget) {
+        this.route.unshift({ ...p.moveTarget });
+        this.sim.setMoveTarget(null);
+      }
+      this.stall = 0;
+      return;
+    }
+    // A line followed for the player walks the stretches that will not ride, and clips back in where the hill takes over.
+    if (p.moveTarget && !this.modal) this.sim.strideToward(p.moveTarget);
     if (this.route.length === 0) {
       this.stall = 0;
       return;
     }
-    if (this.sim.state.paused) return;
     if (p.moveTarget === null) {
       const next = this.route.shift() as Vec;
       // More of the route to come: someone riding carries their speed through this point.
@@ -1187,7 +1271,7 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
-    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRTYBC]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
+    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRTYBCVU]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
     if (MOVE_KEYS[e.code] || e.code === BRAKE_KEY) {
       e.preventDefault();
       this.keys.add(e.code);
@@ -1233,6 +1317,14 @@ export class App {
     }
     if (e.code === 'KeyC' && (this.playground || this.tour) && !this.modal) {
       this.setGear(this.sim.state.player.gear === 'ski' ? 'board' : 'ski');
+      return;
+    }
+    if (e.code === 'KeyV' && (this.playground || this.tour)) {
+      this.toggleHike();
+      return;
+    }
+    if (e.code === 'KeyU' && !this.modal) {
+      this.toggleRideHud();
       return;
     }
     if (e.code === 'KeyR' && this.playground) {

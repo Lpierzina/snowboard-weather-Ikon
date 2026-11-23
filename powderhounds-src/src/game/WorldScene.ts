@@ -12,6 +12,7 @@ import { tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
+import { slopeAt } from '../sim/relief';
 import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, NODES, ROCKS, WORLD, ZONES, gullyFloor, zoneAt } from '../sim/resort';
 import { stream } from '../sim/rng';
 import { GUEST_COUNT } from '../sim/guests';
@@ -73,19 +74,33 @@ const PLUME = {
 const COVER = { reach: 46, below: 150, half: 20, tall: 104, thin: 0.72, rate: 5 } as const;
 /** Old tracks stay on the snow as faint ruts for this long, in seconds, and are redrawn this often. */
 const RUTS = { life: 150, every: 0.5, alpha: 0.3 } as const;
-/** The field camera on a rider: how far it looks ahead, how much it pulls back with speed and pitch, and how gently. */
+/**
+ * The field camera on a rider. It looks ahead along a blend of the way they are going, the fall line under them and
+ * the marked line in front of them, so the snow they are about to ride is on screen whichever way downhill points,
+ * and pulls back a little with speed and on steep pitches. Everything eases: nothing jumps.
+ */
 const CINEMA = {
-  /** Look ahead by up to this share of the half-screen, at `fullSpeed` or more. */
-  ahead: 0.3,
+  /** Look ahead by up to this share of the half-playfield, at `fullSpeed` or more. The Lead rides that far back from the middle. */
+  ahead: 0.46,
   fullSpeed: 105,
+  /** What the look is made of. The heading counts in proportion to speed, the fall line to the pitch, the marked line always. */
+  heading: 0.5,
+  fall: 0.28,
+  line: 0.42,
+  /** How far along the marked line the camera reads the way it bends: a turn, a traverse, a switchback. */
+  lineReach: 340,
+  /** Standing at the top of something, or walking, the camera still shows this much of the way on. */
+  rest: 0.32,
   /** The group lean gives way to the look ahead by this share at full speed. */
   yield: 0.6,
   /** Pull back by up to this share at full speed, and this much more on the steepest pitches. */
-  zoomOut: 0.12,
+  zoomOut: 0.14,
   steepOut: 0.05,
-  /** How quickly the look and the zoom follow, per second. Low, so nothing jumps. */
+  /** How quickly the look and the zoom follow, per second. Low, so nothing jumps: not through a hard turn, not at a new leg of the line. */
   lookRate: 2.1,
   zoomRate: 1.3,
+  /** How quickly the view settles into the playfield when a ride starts or ends, per second. */
+  frameRate: 2.6,
 } as const;
 /** Frame time is watched so the snow thins out before the frame rate does. */
 const QUALITY = { slowMs: 22, fastMs: 17.4, floor: 0.35, fall: 0.5, rise: 0.12 } as const;
@@ -411,6 +426,8 @@ export class WorldScene extends Phaser.Scene {
   /** The field camera's look ahead of a rider, in world units, and how far it has pulled back (1 is not at all). */
   private ahead: Vec = { x: 0, y: 0 };
   private pull = 1;
+  /** 0 to 1: how far the wide field view has settled into the playfield the HUD leaves a rider. */
+  private rideView = 0;
   /** 1 at full effects; lower while frames are running long. */
   private quality = 1;
   private frameMs = 16.7;
@@ -1189,26 +1206,86 @@ export class WorldScene extends Phaser.Scene {
     this.moxieStride += (this.moxieSpeed * dt) / (9 + 8 * clamp(this.moxieSpeed / 110, 0, 1));
   }
 
+  /** Whether the player is out riding or walking with their gear carried: the views the riding camera frames. */
+  private riderOut(s: MissionState): boolean {
+    const p = s.player;
+    return (s.phase === 'tour' || s.phase === 'practice') && (p.hike !== null || (p.mode === 'ski' && p.ride !== null));
+  }
+
   /**
-   * The riding camera. It looks ahead of a rider in the direction they are going, further the faster they go, and
-   * pulls back a little with speed and on steep pitches, so what is coming is on screen. Both ease slowly: nothing
-   * jumps. The classic view, reduced motion and the operations map leave it out altogether.
+   * Which way the line being followed goes from here, read `lineReach` along it: through the markers still to come
+   * on a tour, or along a route being ridden. Null when there is no line, or none of it left.
+   */
+  private wayAhead(s: MissionState): Vec | null {
+    const p = s.player.pos;
+    const pts: Vec[] = [p];
+    if (s.tour && s.phase === 'tour') {
+      for (const m of s.tour.route) if (!m.reached) pts.push(m.pos);
+    } else if (s.player.moveTarget) pts.push(s.player.moveTarget, ...this.app.route);
+    if (pts.length < 2) return null;
+    let left: number = CINEMA.lineReach;
+    let at = p;
+    for (let i = 1; i < pts.length && left > 0; i++) {
+      const d = dist(pts[i - 1], pts[i]);
+      if (d >= left) {
+        const k = left / d;
+        at = { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * k, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * k };
+        left = 0;
+      } else {
+        at = pts[i];
+        left -= d;
+      }
+    }
+    const d = dist(p, at);
+    return d < 30 ? null : { x: (at.x - p.x) / d, y: (at.y - p.y) / d };
+  }
+
+  /**
+   * The riding camera. It looks ahead of a rider along a blend of three things: the way they are going, more the
+   * faster they go; the fall line under them, more the steeper it is; and the marked line in front of them, read far
+   * enough along to see a turn or a switchback coming. So the snow about to be ridden is on screen whether downhill
+   * points down the screen, left or right. It pulls back a little with speed and on steep pitches. Both ease slowly:
+   * nothing jumps, not through a hard turn and not when the line starts a new leg. The classic view, reduced motion
+   * and the operations map leave it out altogether.
    */
   private rideLook(dt: number, s: MissionState): void {
     const app = this.app;
-    const ride = s.player.mode === 'ski' ? s.player.ride : null;
-    const on = !!ride && app.settings.camera === 'cinematic' && !app.settings.reducedMotion;
-    if (!on || !ride) {
+    const p = s.player;
+    const ride = p.mode === 'ski' ? p.ride : null;
+    const hike = p.hike;
+    const on = (!!ride || !!hike) && app.settings.camera === 'cinematic' && !app.settings.reducedMotion;
+    if (!on) {
       const k = app.settings.reducedMotion || app.settings.camera !== 'cinematic' ? 1 : 1 - Math.exp(-dt * CINEMA.lookRate);
       this.ahead = { x: this.ahead.x * (1 - k), y: this.ahead.y * (1 - k) };
       this.pull += (1 - this.pull) * k;
       return;
     }
-    const pace = ride.down > 0 ? 0 : smoothstep(16, CINEMA.fullSpeed, ride.speed);
-    const pull = 1 - CINEMA.zoomOut * pace - CINEMA.steepOut * pace * smoothstep(0.55, 0.95, ride.pitch);
+    const pace = ride ? (ride.down > 0 ? 0 : smoothstep(16, CINEMA.fullSpeed, ride.speed)) : 0;
+    const slope = slopeAt(p.pos);
+    const steep = smoothstep(0.05, 0.4, slope.pitch);
+    const heading = ride ? { x: Math.cos(ride.heading), y: Math.sin(ride.heading) } : p.facing;
+    // Standing with the group, or meeting it, the camera is for the people. Out on the hill it is for the way on.
+    const leading = this.riderOut(s) && !(s.tour && s.tour.order === 'hold');
+    const way = leading ? this.wayAhead(s) : null;
+    // A line that doubles back counts for less the harder it points against the way the rider is going.
+    const agree = way ? clamp(1 + (way.x * heading.x + way.y * heading.y) * pace, 0.25, 1) : 0;
+    const wh = CINEMA.heading * (ride ? pace : hike && hike.speed > 1 ? 0.6 : 0);
+    const wf = ride && leading ? CINEMA.fall * steep : 0;
+    const wl = way ? CINEMA.line * agree : 0;
+    let dx = heading.x * wh + slope.fall.x * wf + (way ? way.x * wl : 0);
+    let dy = heading.y * wh + slope.fall.y * wf + (way ? way.y * wl : 0);
+    const len = Math.hypot(dx, dy);
+    // How far: all the way at speed; a little when stopped above a slope or walking, so the way on is never off screen.
+    const rest = leading ? CINEMA.rest * Math.max(ride ? steep : 0, way ? 1 : 0, hike ? 0.6 : 0) : 0;
+    const reach = len < 0.001 ? 0 : Math.max(pace, rest * (1 - pace));
+    if (len >= 0.001) {
+      dx = (dx / len) * reach;
+      dy = (dy / len) * reach;
+    } else dx = dy = 0;
+    const pull = 1 - CINEMA.zoomOut * pace - CINEMA.steepOut * pace * smoothstep(0.55, 0.95, ride ? ride.pitch : 0);
     const kl = 1 - Math.exp(-dt * CINEMA.lookRate);
     const kz = 1 - Math.exp(-dt * CINEMA.zoomRate);
-    this.ahead = { x: this.ahead.x + (Math.cos(ride.heading) * pace - this.ahead.x) * kl, y: this.ahead.y + (Math.sin(ride.heading) * pace - this.ahead.y) * kl };
+    this.ahead = { x: this.ahead.x + (dx - this.ahead.x) * kl, y: this.ahead.y + (dy - this.ahead.y) * kl };
     this.pull += (pull - this.pull) * kz;
   }
 
@@ -1254,26 +1331,49 @@ export class WorldScene extends Phaser.Scene {
     const p = s.player.pos;
     let fx: number;
     let fy: number;
-    const c = app.clear;
-    if (app.touch && app.layout !== 'wide' && c.r - c.l >= 40 && c.b - c.t >= 40) {
-      // Thumb controls: the patroller stands in the middle of the snow that is actually showing, between the
-      // objective strip and the thumbs, and the camera may run past the edge of the world by as much as they cover.
-      const half = { x: (c.r - c.l) / 2 / fz, y: (c.b - c.t) / 2 / fz };
-      const look = this.withAhead(s.tour && s.phase !== 'incident' ? this.groupLook(dt, s, half) : this.moxieLook(dt, s, half), half);
+    const thumbs = app.touch && app.layout !== 'wide';
+    // Framed in what the HUD leaves clear, the camera may run past the edge of the world by as much as the HUD covers.
+    const framed = (c: { l: number; t: number; r: number; b: number }, look: Vec): Vec => {
       const cx = p.x + look.x + (cam.width / 2 - (c.l + c.r) / 2) / fz;
       const cy = p.y + look.y + (cam.height / 2 - (c.t + c.b) / 2) / fz;
-      fx = clamp(cx, Math.min(halfW - c.l / fz, WORLD.width / 2), Math.max(WORLD.width - halfW + (cam.width - c.r) / fz, WORLD.width / 2));
-      fy = clamp(cy, Math.min(halfH - c.t / fz, WORLD.height / 2), Math.max(WORLD.height - halfH + (cam.height - c.b) / fz, WORLD.height / 2));
+      return {
+        x: clamp(cx, Math.min(halfW - c.l / fz, WORLD.width / 2), Math.max(WORLD.width - halfW + (cam.width - c.r) / fz, WORLD.width / 2)),
+        y: clamp(cy, Math.min(halfH - c.t / fz, WORLD.height / 2), Math.max(WORLD.height - halfH + (cam.height - c.b) / fz, WORLD.height / 2)),
+      };
+    };
+    const c = app.clear;
+    if (thumbs && c.r - c.l >= 40 && c.b - c.t >= 40) {
+      // Thumb controls: the patroller stands in the middle of the snow that is actually showing, between the
+      // objective strip and the thumbs.
+      const half = { x: (c.r - c.l) / 2 / fz, y: (c.b - c.t) / 2 / fz };
+      const at = framed(c, this.withAhead(s.tour && s.phase !== 'incident' ? this.groupLook(dt, s, half) : this.moxieLook(dt, s, half), half));
+      fx = at.x;
+      fy = at.y;
     } else {
       // The HUD covers the top and bottom of the screen, so the camera may run that far past the
       // edge of the world. Otherwise the patroller ends up underneath the ability bar at the base.
       const narrow = cam.width < 720;
       const over = { top: (narrow ? 190 : 90) / fz, bottom: (narrow ? 210 : 150) / fz };
+      // Someone riding is framed in the playfield the Riding HUD leaves them: the middle of it, less the look ahead,
+      // so they sit in its upper half coming down the screen and the snow ahead has the room. The view eases into
+      // that framing when a ride starts and out of it when it ends.
+      const f = app.play;
+      const fits = !narrow && f.r - f.l >= 240 && f.b - f.t >= 200;
+      const want = fits && this.riderOut(s) ? 1 : 0;
+      this.rideView = app.settings.reducedMotion ? want : this.rideView + (want - this.rideView) * (1 - Math.exp(-dt * CINEMA.frameRate));
+      const w = fits ? this.rideView : 0;
+      const half = { x: (f.r - f.l) / 2 / fz, y: (f.b - f.t) / 2 / fz };
       // On a tour the camera leans back toward the group, so the people following are in the picture with the Lead.
-      const room = { x: Math.max(0, halfW - app.insets.left / fz - 80), y: Math.max(0, halfH - over.top - 60) };
+      const legacy = { x: Math.max(0, halfW - app.insets.left / fz - 80), y: Math.max(0, halfH - over.top - 60) };
+      const room = { x: legacy.x + (half.x - legacy.x) * w, y: legacy.y + (half.y - legacy.y) * w };
       const lean = this.withAhead(!s.tour ? (this.look = { x: 0, y: 0 }) : s.phase !== 'incident' ? this.groupLook(dt, s, room) : this.alertLook(dt, s, room), room);
       fx = WORLD.width > halfW * 2 ? clamp(p.x + lean.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
       fy = WORLD.height > halfH * 2 ? clamp(p.y + lean.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
+      if (w > 0.001) {
+        const at = framed(f, lean);
+        fx += (at.x - fx) * w;
+        fy += (at.y - fy) * w;
+      }
     }
     const shift = this.opsShift(this.opsZoom);
     const ox = this.opsCenter.x - shift.x;
@@ -1632,6 +1732,15 @@ export class WorldScene extends Phaser.Scene {
         rider.last = { x: g.pos.x, y: g.pos.y };
       }
       const onScreen = g.pos.x > view.x - 60 && g.pos.x < view.right + 60 && g.pos.y > view.y - 60 && g.pos.y < view.bottom + 60;
+      if (g.hiking && g.state === 'skiing') {
+        // Walking a climb or a flat with the skis or the board carried: upright, no edge, no track, no thrown snow.
+        this.breakTrack(rider);
+        rider.edge = g.edge;
+        rider.owed = 0;
+        this.setFrame(rider.body, `${board ? 'boarder' : 'skier'}-${variant}-${g.facing.y < -0.4 ? 'b' : 'f'}`);
+        this.poseHiker(rider, g.pos, g.facing, g.kind, String(variant), gk, gk, rider.speed > 3, g.id * 1.7);
+        return;
+      }
       const ability = s.tour?.guests[i]?.ability ?? 0.6;
       const lean = Math.abs(g.lean);
       const pose: Pose = {
@@ -1760,6 +1869,38 @@ export class WorldScene extends Phaser.Scene {
       .setDepth(depth);
   }
 
+  /**
+   * Someone on foot with their skis or board carried: the body upright where it stands, a step in the stride, and the
+   * gear held up against a shoulder. `stride` asks for the step; the Lead's own walking frames already have one.
+   */
+  private poseHiker(rider: RiderView, pos: Vec, facing: Vec, kind: RiderKind, variant: string, bodyScale: number, gearScale: number, stride: boolean, phase: number): void {
+    const still = this.app.settings.reducedMotion;
+    const beat = stride && !still ? Math.sin(this.animT * 9 + phase) : 0;
+    if (stride) {
+      this.place(rider.body, pos, bodyScale, false, Math.abs(beat) * 1.8 * bodyScale);
+      rider.body.setRotation(beat * 0.05);
+    }
+    const side = facing.x >= 0 ? -1 : 1;
+    const away = facing.y < -0.4;
+    const gs = (gearScale * 0.86) / SUPERSAMPLE;
+    const at = { x: pos.x + side * 6.5 * bodyScale, y: pos.y - 19 * bodyScale - Math.abs(beat) * 1.8 * bodyScale };
+    // Carried on the back going away up the hill, in front of the shoulder coming toward the camera.
+    const depth = rider.body.depth + (away ? 0.0001 : -0.0001);
+    const lean = -Math.PI / 2 + side * 0.24 + beat * 0.04;
+    rider.gear.setVisible(true);
+    if (kind === 'board') {
+      this.setFrame(rider.gear, `deck-${variant}`);
+      rider.gear.setPosition(at.x, at.y).setScale(gs, gs * 0.6).setRotation(lean).setDepth(depth);
+      rider.gear2.setVisible(false);
+      return;
+    }
+    this.setFrame(rider.gear, 'ski');
+    this.setFrame(rider.gear2, 'ski');
+    rider.gear2.setVisible(true);
+    rider.gear.setPosition(at.x, at.y).setScale(gs, gs * 0.7).setRotation(lean).setDepth(depth);
+    rider.gear2.setPosition(at.x + side * 1.6 * bodyScale, at.y + 1.2 * bodyScale).setScale(gs, gs * 0.7).setRotation(lean + side * 0.07).setDepth(depth);
+  }
+
   /** The Lead on a tour: the body, the skis or the board, the track and the plume, all from the ride the rules step. */
   private syncLead(s: MissionState, dt: number, gk: number, budget: { spacing: number; points: number; perBite: number }, cap: number, fx: boolean): void {
     const p = s.player;
@@ -1768,6 +1909,8 @@ export class WorldScene extends Phaser.Scene {
     if (!ride) {
       rider.gear.setVisible(false);
       rider.gear2.setVisible(false);
+      // Walk / Hike: the walking figure syncActors has drawn, with the skis or the board over a shoulder.
+      if (p.hike && p.mode === 'foot') this.poseHiker(rider, p.pos, p.facing, p.gear, 'lead', this.actorScale(), Math.max(this.actorScale(), gk), false, 0);
       this.breakTrack(rider);
       rider.owed = 0;
       rider.edge = -1;
@@ -2853,6 +2996,8 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
+    this.drawGuide(g, s, t, px, onMap, still);
+
     // Where the group has been told to gather.
     if (t.hold && t.order === 'hold' && !done) {
       const pulse = still ? 0.5 : (Math.sin(this.animT * 3.2) + 1) / 2;
@@ -2941,6 +3086,58 @@ export class WorldScene extends Phaser.Scene {
       g.lineBetween(s.tomas.pos.x, s.tomas.pos.y - 10, tr.pos.x, tr.pos.y - 8);
     }
     void dt;
+  }
+
+  /**
+   * The way on, drawn on the snow while the Lead is leading: the leg to the next marker lit up with chevrons that run
+   * along it, a ring on the marker itself, and, with the marker left uphill, the walk back to it and the place further
+   * down the line that can be ridden to instead. Marks on the snow, in the world: nothing here covers the view.
+   */
+  private drawGuide(g: Phaser.GameObjects.Graphics, s: MissionState, t: TourState, px: number, onMap: boolean, still: boolean): void {
+    const nav = t.nav;
+    if (!nav || s.phase !== 'tour' || onMap) return;
+    const p = s.player.pos;
+    const amber = hex(PAL.amber);
+    const teal = hex(PAL.teal);
+    const pulse = still ? 0.5 : (Math.sin(this.animT * 4) + 1) / 2;
+    const chevrons = (from: Vec, to: Vec, color: number, every: number): void => {
+      const len = dist(from, to);
+      if (len < 70) return;
+      const d = { x: (to.x - from.x) / len, y: (to.y - from.y) / len };
+      const n = { x: -d.y, y: d.x };
+      const run = still ? 0 : (this.animT * 46) % every;
+      for (let at = 44 + run; at < len - 34; at += every) {
+        const c = { x: from.x + d.x * at, y: from.y + d.y * at };
+        const fade = clamp(Math.min(at - 40, len - 30 - at) / 40, 0, 1);
+        const w = 7 * Math.max(1, px);
+        const tip = { x: c.x + d.x * w, y: c.y + d.y * w };
+        for (const [width, tint, alpha] of [[5.2 * px, hex(PAL.ink), 0.55 * fade], [2.6 * px, color, 0.95 * fade]] as const) {
+          g.lineStyle(width, tint, alpha);
+          g.lineBetween(c.x + n.x * w, c.y + n.y * w, tip.x, tip.y);
+          g.lineBetween(c.x - n.x * w, c.y - n.y * w, tip.x, tip.y);
+        }
+      }
+    };
+    const ring = (at: Vec, color: number, radius: number): void => {
+      g.lineStyle(5 * px, hex(PAL.ink), 0.5);
+      g.strokeCircle(at.x, at.y, radius);
+      g.lineStyle(2.4 * px, color, 0.95);
+      this.dashedCircle(g, at, radius, 14, still ? 0 : this.animT * 0.8);
+    };
+    // The next marker: a ring that breathes, amber when it has been left above.
+    ring(nav.pos, nav.uphill ? amber : teal, 26 + pulse * 7);
+    if (nav.uphill && nav.distance > 60) {
+      // Left above: the walk back is a broken amber line, and the rejoin point further down a solid invitation.
+      g.lineStyle(2.4 * px, amber, 0.85);
+      this.dashedLine(g, [p, nav.pos], 7 * px, 7 * px);
+      if (nav.rejoin) {
+        ring(nav.rejoin.pos, teal, 22 + pulse * 6);
+        chevrons(p, nav.rejoin.pos, teal, 58);
+      }
+      return;
+    }
+    // Off the marked line: the way back on to it, to the marker.
+    chevrons(p, nav.pos, nav.warn ? amber : 0xffffff, 58);
   }
 
   /** Names of every label on screen, for the browser checks. */
