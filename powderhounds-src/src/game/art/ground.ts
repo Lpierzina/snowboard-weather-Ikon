@@ -16,17 +16,19 @@ import type { Vec } from '../../sim/geometry';
 import { pointInPolygon } from '../../sim/geometry';
 import { EDGES, LANDMARKS, LIFT, NODES, ROCKS, WORLD, ZONES, treelineY } from '../../sim/resort';
 import { stream } from '../../sim/rng';
-import { fbm, smoothstep } from './noise';
+import { fbm, hash2, smoothstep } from './noise';
 import { PAL } from './palette';
 import { closed, offsetPath, smoothPath } from './paths';
 import type { Prop } from './scenery';
 import { buildBackdropTrees } from './scenery';
+import type { Species } from './species';
+import { speciesAt } from './species';
 import { HOURGLASS_CLIFFS, KESTREL_RIBS, SURROUND, crestY, elevation, gullyFloor } from './terrain';
 
 /** World units per texel of each layer. */
 export const TEXEL = 2;
 export const OVERVIEW_TEXEL = 4;
-export const BACKDROP_TEXEL = 6;
+export const BACKDROP_TEXEL = 4;
 /** The overview layer runs a little past the world edge so forest masses are not cut at the border. */
 export const OVERVIEW_PAD = 96;
 
@@ -66,59 +68,245 @@ interface Relief {
   heights: Float32Array;
   w: number;
   h: number;
+  x0: number;
+  y0: number;
+  cell: number;
+  /** 0 in full sun, 1 in the shadow a ridge, rib or bank casts. One value per relief cell, no padding. */
+  shadow: Float32Array;
 }
 
-/** Hillshade of the invented relief: blue-violet shadow, cool snow, a little warm first light. */
+/** The mountain's broad tilt toward the valley. Taken out before shadows are cast, so only real relief throws one. */
+const TILT = 0.42;
+/** The low sun: which way it shines across the map (shadows fall the same way as the trees'), and how high it stands. */
+const SUN = { x: Math.cos(0.5), y: Math.sin(0.5), rise: 0.78 } as const;
+
+/**
+ * The relief's Kestrel ribs switch on 60 m past each end of a rib. The riding rules feel that step and keep it;
+ * the painting fades it out over those 60 m instead, so a rib's ends read as rock running out into snow rather
+ * than as a square-cut pillar. Returns how much higher the relief stands there than the painting shows.
+ */
+function ribEnds(x: number, y: number): number {
+  if (bellKestrel(x, y) <= 0.02) return 0;
+  let extra = 0;
+  for (const rib of KESTREL_RIBS) {
+    const first = rib[0];
+    const last = rib[rib.length - 1];
+    if (y < first.y - 60 || y > last.y + 60) continue;
+    let rx: number;
+    if (y <= first.y) rx = first.x;
+    else if (y >= last.y) rx = last.x;
+    else {
+      let i = 0;
+      while (y > rib[i + 1].y) i++;
+      rx = rib[i].x + ((rib[i + 1].x - rib[i].x) * (y - rib[i].y)) / (rib[i + 1].y - rib[i].y);
+    }
+    const out = y < first.y ? first.y - y : y > last.y ? y - last.y : 0;
+    if (out > 0) extra += 62 * Math.exp(-(((x - rx) / 34) ** 2)) * smoothstep(0, 60, out);
+  }
+  return extra;
+}
+
+const bellKestrel = (x: number, y: number): number => Math.exp(-(((x - 2540) / 520) ** 2 + ((y - 960) / 520) ** 2));
+
+/** Separable box blur with clamped edges. */
+function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Array {
+  if (r < 1) return src.slice();
+  const tmp = new Float32Array(src.length);
+  const out = new Float32Array(src.length);
+  const n = 2 * r + 1;
+  for (let j = 0; j < h; j++) {
+    const row = j * w;
+    let sum = 0;
+    for (let i = -r; i <= r; i++) sum += src[row + Math.max(0, Math.min(w - 1, i))];
+    for (let i = 0; i < w; i++) {
+      tmp[row + i] = sum / n;
+      sum += src[row + Math.min(w - 1, i + r + 1)] - src[row + Math.max(0, i - r)];
+    }
+  }
+  for (let i = 0; i < w; i++) {
+    let sum = 0;
+    for (let j = -r; j <= r; j++) sum += tmp[Math.max(0, Math.min(h - 1, j)) * w + i];
+    for (let j = 0; j < h; j++) {
+      out[j * w + i] = sum / n;
+      sum += tmp[Math.min(h - 1, j + r + 1) * w + i] - tmp[Math.max(0, j - r) * w + i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Where the low sun cannot reach: each point looks back toward the sun along the relief with the mountain's tilt
+ * taken out, and is in shadow if a ridge, rib or bank stands above the sun line. Worked on a coarse grid and
+ * blurred, so the edges are soft the way shadows on snow are.
+ */
+function castShadows(flat: Float32Array, stride: number, w: number, h: number, cell: number): Float32Array {
+  const step = 2;
+  const cw = Math.ceil(w / step) + 1;
+  const ch = Math.ceil(h / step) + 1;
+  const coarse = new Float32Array(cw * ch);
+  const sample = (u: number, v: number): number => {
+    const x = Math.max(0, Math.min(stride - 1.001, u + 1));
+    const y = Math.max(0, Math.min(h + 1 - 0.001, v + 1));
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const k = iy * stride + ix;
+    return (flat[k] * (1 - fx) + flat[k + 1] * fx) * (1 - fy) + (flat[k + stride] * (1 - fx) + flat[k + stride + 1] * fx) * fy;
+  };
+  const reach = 420 / cell;
+  const march = 1.6;
+  for (let cj = 0; cj < ch; cj++) {
+    for (let ci = 0; ci < cw; ci++) {
+      const u = ci * step;
+      const v = cj * step;
+      const base = sample(u, v);
+      let dark = 0;
+      for (let d = march; d < reach; d += march) {
+        const above = sample(u - SUN.x * d, v - SUN.y * d) - base - d * cell * SUN.rise;
+        if (above > 14) dark = Math.max(dark, Math.min(1, (above - 14) / 30));
+        if (dark >= 1) break;
+      }
+      coarse[cj * cw + ci] = dark;
+    }
+  }
+  const out = new Float32Array(w * h);
+  for (let j = 0; j < h; j++) {
+    const v = j / step;
+    const cj = Math.min(ch - 2, Math.floor(v));
+    const fy = v - cj;
+    for (let i = 0; i < w; i++) {
+      const u = i / step;
+      const ci = Math.min(cw - 2, Math.floor(u));
+      const fx = u - ci;
+      const k = cj * cw + ci;
+      out[j * w + i] = (coarse[k] * (1 - fx) + coarse[k + 1] * fx) * (1 - fy) + (coarse[k + cw] * (1 - fx) + coarse[k + cw + 1] * fx) * fy;
+    }
+  }
+  return boxBlur(out, w, h, Math.max(1, Math.round(10 / cell)));
+}
+
+const ramp = (stops: readonly (readonly [number, number, number, number])[], t: number): [number, number, number] => {
+  for (let i = 1; i < stops.length; i++) {
+    if (t <= stops[i][0] || i === stops.length - 1) {
+      const a = stops[i - 1];
+      const b = stops[i];
+      const u = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0])));
+      return [a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u, a[3] + (b[3] - a[3]) * u];
+    }
+  }
+  return [stops[0][1], stops[0][2], stops[0][3]];
+};
+
+/** Snow under the sun: deep steel-blue shade, cold blue-white, and a warm white where the first light lands. */
+const SNOW_RAMP = [
+  [0, 66, 90, 146],
+  [0.32, 128, 152, 198],
+  [0.58, 196, 212, 236],
+  [0.8, 236, 242, 250],
+  [1, 255, 251, 244],
+] as const;
+/** Bare slate where the relief is too steep to hold snow. */
+const ROCK_RAMP = [
+  [0, 38, 46, 66],
+  [0.5, 74, 84, 106],
+  [1, 138, 144, 160],
+] as const;
+
+/**
+ * Hillshade of the invented relief, sculpted for the map: directional light with the relief exaggerated, cast
+ * shadows from ridges, ribs and banks, ridgelines lifted and hollows deepened, slate where the pitch is too steep
+ * to hold snow, and aerial haze down toward the valley. Everything is read off `elevation`, the same relief the
+ * riding rules use, so no shading suggests ground that is not there.
+ */
 function shadeLayer(x0: number, y0: number, x1: number, y1: number, cell: number): Relief {
   const w = Math.ceil((x1 - x0) / cell) + 1;
   const h = Math.ceil((y1 - y0) / cell) + 1;
   const stride = w + 2;
-  const heights = new Float32Array(stride * (h + 2));
-  for (let j = 0; j < h + 2; j++) {
-    for (let i = 0; i < stride; i++) heights[j * stride + i] = elevation(x0 + (i - 1) * cell, y0 + (j - 1) * cell);
+  const rows = h + 2;
+  const heights = new Float32Array(stride * rows);
+  const flat = new Float32Array(stride * rows);
+  for (let j = 0; j < rows; j++) {
+    const y = y0 + (j - 1) * cell;
+    for (let i = 0; i < stride; i++) {
+      const x = x0 + (i - 1) * cell;
+      const v = elevation(x, y) - ribEnds(x, y);
+      heights[j * stride + i] = v;
+      flat[j * stride + i] = v - (WORLD.height - y) * TILT;
+    }
   }
+  const shadow = castShadows(flat, stride, w, h, cell);
+  // Ridges stand proud of their surroundings and hollows sit below them: two scales, so a rib and a whole bowl both read.
+  const near = boxBlur(flat, stride, rows, Math.max(1, Math.round(42 / cell)));
+  const wide = boxBlur(flat, stride, rows, Math.max(1, Math.round(150 / cell)));
+
   const { canvas, ctx } = makeCanvas(w, h);
   const image = ctx.createImageData(w, h);
-  // Low light from the west.
-  const lx = -0.62;
-  const ly = 0.2;
-  const lz = 0.76;
-  const relief = 1.45;
+  const lx = -0.6;
+  const ly = -0.04;
+  const lz = 0.8;
+  const relief = 2.1;
   for (let j = 0; j < h; j++) {
     const y = y0 + j * cell;
     for (let i = 0; i < w; i++) {
+      const x = x0 + i * cell;
       const k = (j + 1) * stride + (i + 1);
-      const dx = ((heights[k + 1] - heights[k - 1]) / (2 * cell)) * relief;
-      const dy = ((heights[k + stride] - heights[k - stride]) / (2 * cell)) * relief;
+      const gx = (heights[k + 1] - heights[k - 1]) / (2 * cell);
+      const gy = (heights[k + stride] - heights[k - stride]) / (2 * cell);
+      const dx = gx * relief;
+      const dy = gy * relief;
       const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
       const lit = (-dx * lx - dy * ly + lz) * inv;
-      const t = Math.max(0, Math.min(1, (lit - 0.4) / 0.52));
-      let r: number;
-      let g: number;
-      let b: number;
-      if (t < 0.5) {
-        const u = t / 0.5;
-        r = 108 + (220 - 108) * u;
-        g = 118 + (230 - 118) * u;
-        b = 196 + (249 - 196) * u;
-      } else {
-        const u = (t - 0.5) / 0.5;
-        r = 220 + (255 - 220) * u;
-        g = 230 + (251 - 230) * u;
-        b = 249 + (242 - 249) * u;
+      const s = shadow[j * w + i];
+      const curve = flat[k] - 0.55 * near[k] - 0.45 * wide[k];
+      let t = Math.max(0, Math.min(1, (lit - 0.16) / 0.56));
+      t = Math.max(0, Math.min(1, t * (1 - 0.42 * s) + curve * 0.0028));
+      let [r, g, b] = ramp(SNOW_RAMP, t);
+
+      const below = y - treelineY(x);
+      const alpine = 1 - smoothstep(-80, 120, below);
+      // Steep enough to shed its snow: only on the open mountain, and broken up so it reads as outcrop, not a wall.
+      const pitch = Math.hypot(gx, gy);
+      const bare = alpine * smoothstep(1.5, 2.1, pitch) * smoothstep(-0.12, 0.12, fbm(x / 70, y / 70) + 0.35 * (pitch - 1.2));
+      if (bare > 0.01) {
+        const [rr2, rg, rb] = ramp(ROCK_RAMP, Math.max(0, Math.min(1, t * 1.1 - 0.05)));
+        const m = 0.78 * bare;
+        r += (rr2 - r) * m;
+        g += (rg - g) * m;
+        b += (rb - b) * m;
       }
-      // The timber sits a touch cooler and darker than the open alpine.
-      const timber = Math.max(0, Math.min(1, (y - treelineY(x0 + i * cell)) / 500));
-      const dim = 1 - 0.05 * timber;
+
+      // Cold, deep shade in the shadows a ridge casts, bluer than the turned-away slopes.
+      r *= 1 - 0.36 * s;
+      g *= 1 - 0.28 * s;
+      b *= 1 - 0.12 * s;
+
+      // First light on the high snow; the timber below the line cooler and darker; haze down toward the valley.
+      const high = 1 - smoothstep(500, 1500, y);
+      const warm = high * Math.max(0, t - 0.55) * (1 - s);
+      r += 18 * warm;
+      g += 4 * warm;
+      b -= 10 * warm;
+      const timber = smoothstep(0, 600, below);
+      r *= 1 - 0.07 * timber;
+      g *= 1 - 0.05 * timber;
+      b *= 1 - 0.015 * timber;
+      const haze = 0.1 * smoothstep(2600, 4600, y);
+      r += (170 - r) * haze;
+      g += (186 - g) * haze;
+      b += (214 - b) * haze;
+
+      // Fine unevenness in the snow surface, so open slopes are not a flat wash.
+      const grain = 1 + 0.035 * fbm(x / 24, y / 24) + 0.02 * fbm(x / 9 + 40, y / 9);
       const o = (j * w + i) * 4;
-      image.data[o] = r * dim;
-      image.data[o + 1] = g * dim;
-      image.data[o + 2] = b;
+      image.data[o] = r * grain;
+      image.data[o + 1] = g * grain;
+      image.data[o + 2] = b * grain;
       image.data[o + 3] = 255;
     }
   }
   ctx.putImageData(image, 0, 0);
-  return { canvas, heights, w, h };
+  return { canvas, heights, w, h, x0, y0, cell, shadow };
 }
 
 // --- strokes ----------------------------------------------------------------
@@ -221,7 +409,7 @@ function paintCrest(ctx: CanvasRenderingContext2D, x0: number, x1: number): void
     const face = ctx.createLinearGradient(0, top, 0, top + depth + 40);
     face.addColorStop(0, rock);
     face.addColorStop(0.55, rock);
-    face.addColorStop(1, 'rgba(120,134,196,0)');
+    face.addColorStop(1, 'rgba(98,146,180,0)');
     fill(
       ctx,
       [a, b, { x: b.x + 1, y: b.y + depth + 40 }, { x: a.x - 1, y: a.y + depth + 40 }],
@@ -236,7 +424,7 @@ function paintCrest(ctx: CanvasRenderingContext2D, x0: number, x1: number): void
     fill(
       ctx,
       [s.a, s.b, { x: s.b.x - 6, y: s.b.y + s.db }, { x: s.a.x + 10, y: s.a.y + s.da }],
-      s.lit ? 'rgba(255,247,238,0.96)' : 'rgba(166,176,228,0.94)',
+      s.lit ? 'rgba(255,247,238,0.96)' : 'rgba(136,187,210,0.94)',
     );
   }
   const visible = crest.filter((p) => p.x >= x0 - 60 && p.x <= x1 + 60);
@@ -278,7 +466,7 @@ function paintBowl(ctx: CanvasRenderingContext2D): void {
     [74, 200, 0.1],
     [52, 120, 0.12],
     [34, 60, 0.12],
-  ]) stroke(ctx, offsetPath(west, inset), width, `rgba(84,94,186,${alpha})`);
+  ]) stroke(ctx, offsetPath(west, inset), width, `rgba(69,109,171,${alpha})`);
   for (const [inset, width, alpha] of [
     [80, 220, 0.1],
     [50, 110, 0.12],
@@ -287,9 +475,9 @@ function paintBowl(ctx: CanvasRenderingContext2D): void {
 
   // The wind lip.
   const lip = rim.slice(2, rim.length - 2);
-  stroke(ctx, offsetPath(lip, 20), 30, 'rgba(92,104,190,0.42)');
+  stroke(ctx, offsetPath(lip, 20), 30, 'rgba(75,119,175,0.42)');
   stroke(ctx, lip, 18, 'rgba(255,255,255,0.97)');
-  stroke(ctx, offsetPath(lip, -10), 4, 'rgba(96,110,186,0.6)');
+  stroke(ctx, offsetPath(lip, -10), 4, 'rgba(79,124,171,0.6)');
 }
 
 /** Hourglass Gully: a bright wind-packed floor between shaded banks, drawn narrow at the pinch. */
@@ -305,20 +493,157 @@ function paintGully(ctx: CanvasRenderingContext2D): void {
     right.push({ x: f.x + half, y });
     runnels.forEach((line, i) => line.push({ x: f.x + (i - 1) * half * 0.5, y }));
   }
-  stroke(ctx, offsetPath(left, -16), 46, 'rgba(84,94,186,0.26)');
+  stroke(ctx, offsetPath(left, -16), 46, 'rgba(69,109,171,0.26)');
   stroke(ctx, offsetPath(right, 14), 30, 'rgba(255,246,234,0.42)');
   fill(ctx, [...left, ...right.reverse()], 'rgba(246,250,255,0.5)');
-  stroke(ctx, left, 6, 'rgba(84,96,180,0.5)');
-  for (const line of runnels) stroke(ctx, line, 5, 'rgba(120,134,204,0.3)');
+  stroke(ctx, left, 6, 'rgba(69,110,166,0.5)');
+  for (const line of runnels) stroke(ctx, line, 5, 'rgba(98,147,188,0.3)');
+}
+
+/** Area sign of a polygon: positive when its points run clockwise on screen (y down). */
+function winding(polygon: readonly Vec[]): number {
+  let area = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    area += a.x * b.y - b.x * a.y;
+  }
+  return Math.sign(area) || 1;
 }
 
 /**
- * Hourglass Gully's cliff bands and the two rock shoulders at the pinch: dark slate with a snow cap on the uphill
- * side and a hard shadow below, so a drop reads as a drop from the map and from the snow.
+ * Sculpted slate inside an outline, lit from the west: buttresses running down the fall line, each with a pale
+ * sun face and a dark lee face, snow caught on ledges and in the couloirs between them, a snow cap along every
+ * uphill edge and a soft shadow cast down and across the slope. The outline itself is never moved, so the rock
+ * the riders and walkers meet is exactly the rock that is drawn.
+ */
+function paintRockFace(ctx: CanvasRenderingContext2D, outline: readonly Vec[], seed: string, spacing = 26): void {
+  const rng = stream(ART, seed);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of outline) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const sx = Math.cos(SHADOW.angle);
+  const sy = Math.sin(SHADOW.angle);
+  for (const [d, a] of [
+    [40, 0.12],
+    [28, 0.16],
+    [16, 0.2],
+  ] as const) fill(ctx, outline.map((p) => ({ x: p.x + sx * d, y: p.y + sy * d })), `rgba(18,47,79,${a})`);
+
+  ctx.save();
+  trace(ctx, outline, true);
+  ctx.clip();
+  const base = ctx.createLinearGradient(0, minY, 0, maxY);
+  base.addColorStop(0, '#59647f');
+  base.addColorStop(1, '#2a3248');
+  ctx.fillStyle = base;
+  ctx.fillRect(minX - 4, minY - 4, maxX - minX + 8, maxY - minY + 8);
+  // Faceted slate: a jittered mesh over the outline, each facet lit by the same low sun as the snow. The relief of
+  // the mesh runs in fall-line buttresses, so the rock reads as a face rather than rubble.
+  const cols = Math.ceil((maxX - minX) / spacing) + 2;
+  const rows = Math.ceil((maxY - minY) / (spacing * 0.8)) + 2;
+  const verts: { x: number; y: number; z: number }[] = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const x = minX - spacing * 0.5 + i * spacing + rng.range(-0.32, 0.32) * spacing;
+      const y = minY - spacing * 0.4 + j * spacing * 0.8 + rng.range(-0.3, 0.3) * spacing;
+      const buttress = Math.cos((x / spacing) * Math.PI * 0.9 + rng.range(-0.4, 0.4));
+      verts.push({ x, y, z: spacing * (0.7 * buttress + rng.range(0, 0.7)) - (y - minY) * 0.35 });
+    }
+  }
+  const L = { x: -0.62, y: -0.3, z: 0.72 };
+  const facet = (a: { x: number; y: number; z: number }, b: typeof a, c: typeof a): void => {
+    const ux = b.x - a.x;
+    const uy = b.y - a.y;
+    const uz = b.z - a.z;
+    const vx = c.x - a.x;
+    const vy = c.y - a.y;
+    const vz = c.z - a.z;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    if (nz < 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+    const len = Math.hypot(nx, ny, nz) || 1;
+    const lit = Math.max(0, (nx * L.x + ny * L.y + nz * L.z) / len);
+    const up = -ny / len;
+    let color: string;
+    if (up > 0.3 && rng.chance(0.55)) color = lit > 0.55 ? 'rgba(244,248,255,0.95)' : 'rgba(178,194,228,0.95)';
+    else {
+      const [r, g, bl] = ramp(ROCK_RAMP, Math.min(1, lit * 1.15));
+      color = `rgb(${r | 0},${g | 0},${bl | 0})`;
+    }
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  };
+  for (let j = 0; j + 1 < rows; j++) {
+    for (let i = 0; i + 1 < cols; i++) {
+      const p00 = verts[j * cols + i];
+      const p10 = verts[j * cols + i + 1];
+      const p01 = verts[(j + 1) * cols + i];
+      const p11 = verts[(j + 1) * cols + i + 1];
+      facet(p00, p10, p01);
+      facet(p10, p11, p01);
+    }
+  }
+  // Cracks down the fall line.
+  for (let i = 0; i < cols; i += 2) {
+    const line: Vec[] = [];
+    for (let j = 0; j < rows; j++) line.push(verts[j * cols + i]);
+    stroke(ctx, line, 1.4, 'rgba(10,16,30,0.45)');
+  }
+  // The lee side of the whole mass is darker than its sun side.
+  const lee = ctx.createLinearGradient(minX, 0, maxX, 0);
+  lee.addColorStop(0, 'rgba(255,240,226,0.12)');
+  lee.addColorStop(0.55, 'rgba(0,0,0,0)');
+  lee.addColorStop(1, 'rgba(10,16,36,0.32)');
+  ctx.fillStyle = lee;
+  ctx.fillRect(minX - 4, minY - 4, maxX - minX + 8, maxY - minY + 8);
+  ctx.restore();
+
+  // Snow cornicing over every edge that faces uphill.
+  const turn = winding(outline);
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i];
+    const b = outline[(i + 1) % outline.length];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const ny = (-(b.x - a.x) / len) * turn;
+    if (ny > -0.45) continue;
+    stroke(ctx, [a, b], 9, 'rgba(250,252,255,0.96)');
+    stroke(ctx, [{ x: a.x, y: a.y + 5 }, { x: b.x, y: b.y + 5 }], 2.5, 'rgba(98,152,180,0.6)');
+  }
+  trace(ctx, outline, true);
+  ctx.lineWidth = 3.5;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(15,26,44,0.88)';
+  ctx.stroke();
+}
+
+/**
+ * Hourglass Gully's cliff bands and the two rock shoulders at the pinch: a short band of slate with a snow cap on
+ * the uphill side and a hard shadow below, so a drop reads as a drop from the map and from the snow.
  */
 function paintCliffs(ctx: CanvasRenderingContext2D): void {
   const rng = stream(ART, 'cliffs');
-  for (const band of HOURGLASS_CLIFFS) {
+  for (const [n, band] of HOURGLASS_CLIFFS.entries()) {
     const pts = smoothPath(band, 3);
     const upper: Vec[] = [];
     const lower: Vec[] = [];
@@ -327,23 +652,14 @@ function paintCliffs(ctx: CanvasRenderingContext2D): void {
       upper.push({ x: p.x - rng.range(0, 3), y: p.y - (9 + rng.range(0, 4)) * end });
       lower.push({ x: p.x + rng.range(0, 3), y: p.y + (13 + rng.range(0, 6)) * end });
     });
-    stroke(ctx, offsetPath(pts, 0).map((p) => ({ x: p.x + 6, y: p.y + 30 })), 30, 'rgba(60,70,150,0.3)');
-    fill(ctx, [...upper, ...[...lower].reverse()], PAL.rockDark);
-    fill(ctx, [...upper, ...[...pts].reverse()], '#8a93ad');
-    trace(ctx, [...upper, ...[...lower].reverse()], true);
-    ctx.lineWidth = 4;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = PAL.ink;
-    ctx.stroke();
-    stroke(ctx, upper.map((p) => ({ x: p.x, y: p.y - 3 })), 7, 'rgba(250,252,255,0.95)');
-    for (let i = 1; i < lower.length - 1; i += 2) stroke(ctx, [lower[i], { x: lower[i].x + rng.range(-3, 3), y: lower[i].y + rng.range(14, 24) }], 3, 'rgba(70,80,150,0.4)');
+    paintRockFace(ctx, [...upper, ...[...lower].reverse()], `cliff-${n}`, 12);
   }
 }
 
-/** Kestrel Chutes: narrow slate ribs with the chutes left as clean snow between them. */
+/** Kestrel Chutes: narrow slate ribs, a lit west face and a dark east face, with the chutes left as clean snow between them. */
 function paintRibs(ctx: CanvasRenderingContext2D): void {
   const rng = stream(ART, 'ribs');
-  for (const rib of KESTREL_RIBS) {
+  for (const [n, rib] of KESTREL_RIBS.entries()) {
     const pts = smoothPath(rib, 2);
     const west: Vec[] = [];
     const east: Vec[] = [];
@@ -353,20 +669,21 @@ function paintRibs(ctx: CanvasRenderingContext2D): void {
       west.push({ x: p.x - half - rng.range(0, 5), y: p.y });
       east.push({ x: p.x + half + rng.range(0, 5), y: p.y });
     });
-    stroke(ctx, offsetPath(pts, -24), 34, 'rgba(76,84,170,0.3)');
-    fill(ctx, [...west, ...[...east].reverse()], PAL.rockDark);
-    fill(ctx, [...west, ...[...pts].reverse()], '#7c86a2');
-    trace(ctx, [...west, ...[...east].reverse()], true);
-    ctx.lineWidth = 4;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = PAL.ink;
-    ctx.stroke();
+    const outline = [...west, ...[...east].reverse()];
+    paintRockFace(ctx, outline, `rib-${n}`, 15);
+    // The crest of the rib: a sharp line between the sun face and the lee face, with a little snow along it.
+    ctx.save();
+    trace(ctx, outline, true);
+    ctx.clip();
+    fill(ctx, [...pts.map((p) => ({ x: p.x + 1, y: p.y })), ...[...east].reverse()], 'rgba(14,20,36,0.4)');
+    stroke(ctx, pts, 2, 'rgba(214,222,238,0.75)');
     for (let i = 1; i < pts.length - 1; i += 2) {
       ctx.beginPath();
-      ctx.ellipse(pts[i].x - 3, pts[i].y, rng.range(5, 9), rng.range(9, 16), 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(248,251,255,0.9)';
+      ctx.ellipse(pts[i].x - 3, pts[i].y, rng.range(4, 7), rng.range(7, 13), 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(248,251,255,0.85)';
       ctx.fill();
     }
+    ctx.restore();
   }
 }
 
@@ -395,7 +712,7 @@ function paintWindScour(ctx: CanvasRenderingContext2D): void {
     ctx.quadraticCurveTo(x + len * 0.5, y - lift, x + len, y + drop - len * 0.1);
     ctx.lineWidth = width;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = bright ? 'rgba(255,255,255,0.7)' : 'rgba(112,126,200,0.24)';
+    ctx.strokeStyle = bright ? 'rgba(255,255,255,0.42)' : 'rgba(57,110,147,0.2)';
     ctx.stroke();
   }
 }
@@ -409,7 +726,7 @@ export const SHADOW = { angle: 0.5, length: 0.78 } as const;
 function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[]): void {
   const k = 1 / 16;
   const soft = makeCanvas(WORLD.width * k, WORLD.height * k);
-  soft.ctx.fillStyle = 'rgba(62,84,156,0.55)';
+  soft.ctx.fillStyle = 'rgba(51,97,144,0.55)';
   for (const prop of props) {
     if (prop.kind !== 'spruce' && prop.kind !== 'old-spruce') continue;
     soft.ctx.beginPath();
@@ -424,7 +741,7 @@ function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[])
   // Low sun from the upper left: every tree and boulder lays a long shadow down and across the slope.
   const sx = Math.cos(SHADOW.angle);
   const sy = Math.sin(SHADOW.angle);
-  ctx.fillStyle = 'rgba(46,62,138,0.3)';
+  ctx.fillStyle = 'rgba(38,76,127,0.3)';
   for (const prop of props) {
     if (prop.kind === 'rock' || prop.kind === 'krummholz') {
       const r = prop.kind === 'rock' ? 26 * prop.scale : 15;
@@ -462,27 +779,6 @@ function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[])
   }
 }
 
-function tinted(mask: HTMLCanvasElement, color: string): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(mask.width, mask.height);
-  ctx.drawImage(mask, 0, 0);
-  ctx.globalCompositeOperation = 'source-in';
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  return canvas;
-}
-
-/** The part of a mask that an offset copy of itself does not cover: a crescent along one side of every mass. */
-function crescent(mask: HTMLCanvasElement, dx: number, dy: number, color: string): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(mask.width, mask.height);
-  ctx.drawImage(mask, 0, 0);
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.drawImage(mask, dx, dy);
-  ctx.globalCompositeOperation = 'source-in';
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  return canvas;
-}
-
 /** Corridors the routes and the lift cut through the timber, as [points, width] pairs. */
 function corridors(): { pts: Vec[]; width: number }[] {
   const out = EDGES.map((e) => ({ pts: smoothPath(e.points, 3), width: e.kind === 'groomed' ? 150 : e.kind === 'cat-track' ? 84 : e.kind === 'trail' ? 62 : 44 }));
@@ -490,70 +786,195 @@ function corridors(): { pts: Vec[]; width: number }[] {
   return out;
 }
 
+/** How deep in a ridge's shadow a world point lies, 0..1, from the relief the hillshade cast. */
+function shadowAt(relief: Relief | null, x: number, y: number): number {
+  if (!relief) return 0;
+  const i = Math.round((x - relief.x0) / relief.cell);
+  const j = Math.round((y - relief.y0) / relief.cell);
+  if (i < 0 || j < 0 || i >= relief.w || j >= relief.h) return 0;
+  return relief.shadow[j * relief.w + i];
+}
+
+const mix = (a: readonly number[], b: readonly number[], t: number): string =>
+  `rgb(${Math.round(a[0] + (b[0] - a[0]) * t)},${Math.round(a[1] + (b[1] - a[1]) * t)},${Math.round(a[2] + (b[2] - a[2]) * t)})`;
+
+const NEEDLES: Record<Species, { dark: number[]; lit: number[]; height: number; width: number; tiers: number }> = {
+  spruce: { dark: [10, 30, 34], lit: [38, 82, 78], height: 122, width: 25, tiers: 5 },
+  fir: { dark: [14, 36, 32], lit: [52, 92, 74], height: 104, width: 31, tiers: 4 },
+  pine: { dark: [20, 38, 30], lit: [64, 96, 70], height: 112, width: 22, tiers: 3 },
+};
+
 /**
- * Trees gathered into forest masses for map zoom: each stand is one silhouette with the runs cut
- * through it, lit on its west edge, shaded on its east, with a soft shadow on the snow.
- * `k` is canvas pixels per world unit and (ox, oy) the world point at the canvas origin.
+ * One evergreen at map zoom: a tiered silhouette lit on its sun side, snow lying on every tier, and a darker
+ * east side. `x, y` is the trunk in canvas pixels and `u` canvas pixels per world unit at this tree's size.
+ * `snow` 0..1 is how heavily it is loaded; `shade` 0..1 how deep in a ridge's shadow it stands.
  */
-function paintForestMasses(target: CanvasRenderingContext2D, trees: readonly Tree[], k: number, ox: number, oy: number, texture: boolean): void {
+function paintEvergreen(ctx: CanvasRenderingContext2D, kind: Species, x: number, y: number, u: number, snow: number, shade: number, roll: number): void {
+  const n = NEEDLES[kind];
+  const H = n.height * u * (0.9 + 0.2 * roll);
+  const W = n.width * u * (0.92 + 0.16 * (1 - roll));
+  const top = y - H;
+  const light = 1 - 0.55 * shade;
+  const dark = mix([4, 14, 20], n.dark, 0.6 + 0.4 * light);
+  const lit = mix(n.dark, n.lit, light);
+  if (kind === 'pine') {
+    // A tall bare stem and a few tufted whorls with snow on their tops.
+    ctx.fillStyle = 'rgba(40,28,24,0.9)';
+    ctx.fillRect(x - u * 2.2, y - H * 0.55, u * 4.4, H * 0.55);
+    for (let i = 0; i < n.tiers; i++) {
+      const cy = top + H * (0.16 + i * 0.22);
+      const rw = W * (0.55 + 0.25 * i) * (i % 2 ? 1.08 : 0.94);
+      const rh = H * 0.13;
+      const dx = (i % 2 ? 1 : -1) * W * 0.12;
+      ctx.beginPath();
+      ctx.ellipse(x + dx, cy, rw, rh, 0, 0, Math.PI * 2);
+      ctx.fillStyle = dark;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(x + dx - rw * 0.22, cy - rh * 0.1, rw * 0.72, rh * 0.78, 0, 0, Math.PI * 2);
+      ctx.fillStyle = lit;
+      ctx.fill();
+      if (snow > 0.05) {
+        ctx.beginPath();
+        ctx.ellipse(x + dx - rw * 0.12, cy - rh * 0.5, rw * (0.45 + 0.4 * snow), rh * (0.28 + 0.22 * snow), 0, 0, Math.PI * 2);
+        ctx.fillStyle = shade > 0.5 ? 'rgba(196,212,238,0.95)' : 'rgba(250,252,255,0.96)';
+        ctx.fill();
+      }
+    }
+    return;
+  }
+  // Tiered spire: each tier droops to a ragged hem, narrower toward the top.
+  const tiers = n.tiers;
+  const left: number[] = [];
+  const right: number[] = [];
+  const hems: { y: number; w: number; yt: number }[] = [];
+  for (let i = 0; i < tiers; i++) {
+    const f = (i + 1) / tiers;
+    const yb = top + H * (0.08 + 0.86 * f);
+    const yt = top + H * (0.08 + 0.86 * (i / tiers)) - H * 0.04;
+    const w = W * (kind === 'fir' ? 0.3 + 0.7 * f : 0.22 + 0.78 * f);
+    hems.push({ y: yb, w, yt });
+    left.push(x - w * 0.52, yb - H * 0.05, x - w, yb);
+    right.push(x + w * 0.52, yb - H * 0.05, x + w, yb);
+  }
+  ctx.fillStyle = 'rgba(40,28,24,0.9)';
+  ctx.fillRect(x - u * 2.5, y - H * 0.1, u * 5, H * 0.1 + u);
+  // Silhouette.
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  for (let i = 0; i < left.length; i += 2) ctx.lineTo(left[i], left[i + 1]);
+  ctx.lineTo(x, hems[tiers - 1].y + H * 0.02);
+  for (let i = right.length - 2; i >= 0; i -= 2) ctx.lineTo(right[i], right[i + 1]);
+  ctx.closePath();
+  ctx.fillStyle = dark;
+  ctx.fill();
+  // The sun side, west.
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  for (let i = 0; i < left.length; i += 2) ctx.lineTo(left[i] + u, left[i + 1] - u);
+  ctx.lineTo(x + W * 0.08, hems[tiers - 1].y - H * 0.02);
+  ctx.closePath();
+  ctx.fillStyle = lit;
+  ctx.fill();
+  // Snow on each tier: bright on the sun side, cold blue on the shaded side.
+  if (snow > 0.05) {
+    for (const hem of hems) {
+      const depth = (hem.y - hem.yt) * (0.22 + 0.3 * snow);
+      const sw = hem.w * (0.55 + 0.4 * snow);
+      ctx.beginPath();
+      ctx.moveTo(x + sw * 0.1, hem.yt + depth * 0.2);
+      ctx.lineTo(x - sw * 0.95, hem.y - depth * 0.15);
+      ctx.lineTo(x - sw * 0.6, hem.y - depth * 0.95);
+      ctx.lineTo(x - sw * 0.15, hem.yt + depth * 1.1);
+      ctx.closePath();
+      ctx.fillStyle = shade > 0.5 ? 'rgba(200,214,240,0.95)' : 'rgba(250,252,255,0.97)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x + sw * 0.1, hem.yt + depth * 0.2);
+      ctx.lineTo(x + sw * 0.8, hem.y - depth * 0.25);
+      ctx.lineTo(x + sw * 0.4, hem.y - depth * 0.9);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(123,182,197,0.85)';
+      ctx.fill();
+    }
+  }
+}
+
+/**
+ * The forest at map zoom: every tree that stands in the world painted where it stands, back to front, over a
+ * dark canopy floor that closes the gaps in solid timber, with the runs cut through it and each tree's shadow
+ * laid on the snow. `k` is canvas pixels per world unit and (ox, oy) the world point at the canvas origin.
+ */
+function paintForest(target: CanvasRenderingContext2D, trees: readonly Tree[], k: number, ox: number, oy: number, relief: Relief | null): void {
   const w = target.canvas.width;
   const h = target.canvas.height;
-  const mask = makeCanvas(w, h);
-  mask.ctx.fillStyle = '#000';
+  const glades = ZONES['spruce-glades'].polygon;
+  const layer = makeCanvas(w, h);
+  const c = layer.ctx;
+
+  // Shadows first, on the snow, so every tree stands on its own.
+  const sx = Math.cos(SHADOW.angle);
+  const sy = Math.sin(SHADOW.angle);
+  c.fillStyle = 'rgba(25,60,96,0.32)';
   for (const t of trees) {
-    mask.ctx.beginPath();
-    mask.ctx.arc((t.x - ox) * k, (t.y - 30 * t.s - oy) * k, 53 * t.s * k, 0, Math.PI * 2);
-    mask.ctx.fill();
+    const x = (t.x - ox) * k;
+    const y = (t.y - oy) * k;
+    const len = 100 * t.s * k * SHADOW.length;
+    const wide = 20 * t.s * k;
+    c.beginPath();
+    c.moveTo(x - sy * wide, y + sx * wide * 0.6);
+    c.lineTo(x + sx * len, y + sy * len);
+    c.lineTo(x + sy * wide, y - sx * wide * 0.6);
+    c.closePath();
+    c.fill();
   }
-  mask.ctx.globalCompositeOperation = 'destination-out';
-  mask.ctx.setTransform(k, 0, 0, k, -ox * k, -oy * k);
-  for (const c of corridors()) stroke(mask.ctx, c.pts, c.width, '#000');
-  mask.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // The canopy floor: dense stands read as one dark mass, broken stands as separate trees.
+  const floor = makeCanvas(w, h);
+  floor.ctx.fillStyle = '#0c2024';
+  for (const t of trees) {
+    floor.ctx.beginPath();
+    floor.ctx.ellipse((t.x - ox) * k, (t.y - 34 * t.s - oy) * k, 22 * t.s * k, 30 * t.s * k, 0, 0, Math.PI * 2);
+    floor.ctx.fill();
+  }
+  c.globalAlpha = 0.6;
+  c.drawImage(floor.canvas, 0, 0);
+  c.globalAlpha = 1;
+
+  const sorted = [...trees].sort((a, b) => a.y - b.y);
+  for (const t of sorted) {
+    const roll = hash2(Math.round(t.x * 13.7), Math.round(t.y * 5.9));
+    const glade = pointInPolygon({ x: t.x, y: t.y }, glades);
+    const kind = speciesAt({ x: t.x, y: t.y });
+    // More snow on the trees high up near the line and out in the open glades; less down in the dense valley timber.
+    const height = 1 - smoothstep(2300, 4400, t.y);
+    const snow = Math.max(0.15, Math.min(1, 0.5 + 0.4 * height + (glade ? 0.2 : 0) + 0.3 * (roll - 0.5)));
+    paintEvergreen(c, kind, (t.x - ox) * k, (t.y - oy) * k, t.s * k, snow, shadowAt(relief, t.x, t.y), roll);
+  }
+  // Runs and the lift line stay cut through the timber.
+  c.globalCompositeOperation = 'destination-out';
+  c.setTransform(k, 0, 0, k, -ox * k, -oy * k);
+  for (const cut of corridors()) stroke(c, cut.pts, cut.width * 0.9, '#000');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalCompositeOperation = 'source-over';
 
   target.save();
   target.setTransform(1, 0, 0, 1, 0, 0);
-  target.globalAlpha = 0.46;
-  target.drawImage(tinted(mask.canvas, '#39448f'), 20 * k, 14 * k);
-  target.globalAlpha = 1;
-  target.drawImage(tinted(mask.canvas, '#22494a'), 0, 0);
-  if (texture) {
-    // Faint crowns inside the mass: enough to say conifers, not enough to count them.
-    const inner = makeCanvas(w, h);
-    for (const t of trees) {
-      const x = (t.x - ox) * k;
-      const y = (t.y - oy) * k;
-      inner.ctx.beginPath();
-      inner.ctx.ellipse(x - 12 * t.s * k, y - 50 * t.s * k, 17 * t.s * k, 11 * t.s * k, -0.3, 0, Math.PI * 2);
-      inner.ctx.fillStyle = 'rgba(120,172,160,0.34)';
-      inner.ctx.fill();
-      inner.ctx.beginPath();
-      inner.ctx.ellipse(x + 14 * t.s * k, y - 18 * t.s * k, 18 * t.s * k, 11 * t.s * k, -0.3, 0, Math.PI * 2);
-      inner.ctx.fillStyle = 'rgba(8,24,32,0.3)';
-      inner.ctx.fill();
-    }
-    inner.ctx.globalCompositeOperation = 'destination-in';
-    inner.ctx.drawImage(mask.canvas, 0, 0);
-    target.drawImage(inner.canvas, 0, 0);
-  }
-  target.globalAlpha = 0.62;
-  target.drawImage(crescent(mask.canvas, -12 * k, -14 * k, '#0b2028'), 0, 0);
-  target.globalAlpha = 0.9;
-  target.drawImage(crescent(mask.canvas, 9 * k, 11 * k, '#cfe4e4'), 0, 0);
+  target.drawImage(layer.canvas, 0, 0);
   target.restore();
 }
 
-/** Spruce Line at map zoom: a ruled double row of dark spires, each lit on its west side. */
-function paintSpruceBand(ctx: CanvasRenderingContext2D, props: readonly Prop[]): void {
+/** Spruce Line at map zoom: a ruled double row of tall old spruce, darker and heavier than the timber below. */
+function paintSpruceBand(ctx: CanvasRenderingContext2D, props: readonly Prop[], relief: Relief): void {
   const old = props.filter((p) => p.kind === 'old-spruce').sort((a, b) => a.pos.y - b.pos.y);
+  const sx = Math.cos(SHADOW.angle);
+  const sy = Math.sin(SHADOW.angle);
   for (const p of old) {
     const { x, y } = p.pos;
-    fill(ctx, [{ x: x + 30, y: y + 12 }, { x: x + 62, y: y + 4 }, { x: x + 14, y: y - 6 }], 'rgba(57,68,143,0.4)');
+    fill(ctx, [{ x: x - sy * 14, y: y + sx * 8 }, { x: x + sx * 120, y: y + sy * 120 }, { x: x + sy * 14, y: y - sx * 8 }], 'rgba(25,60,96,0.36)');
   }
   for (const p of old) {
-    const { x, y } = p.pos;
-    fill(ctx, [{ x: x - 25, y: y + 4 }, { x: x + 25, y: y + 4 }, { x, y: y - 78 }], '#0d2228');
-    fill(ctx, [{ x: x - 21, y: y + 1 }, { x: x - 2, y: y + 1 }, { x: x - 1, y: y - 62 }], '#2f6260');
-    fill(ctx, [{ x: x - 9, y: y - 42 }, { x: x + 1, y: y - 42 }, { x, y: y - 74 }], '#dcecec');
+    const roll = hash2(Math.round(p.pos.x * 3.3), Math.round(p.pos.y * 9.1));
+    paintEvergreen(ctx, 'spruce', p.pos.x, p.pos.y, 1.2, 0.75, shadowAt(relief, p.pos.x, p.pos.y), roll);
   }
 }
 
@@ -580,23 +1001,25 @@ function paintTrails(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
   for (const { e, pts } of lines) {
     if (e.kind === 'groomed') {
-      for (let o = -72; o <= 72; o += 9) stroke(ctx, offsetPath(pts, o), 2.4, o % 18 === 0 ? 'rgba(150,170,224,0.5)' : 'rgba(255,255,255,0.75)');
-      stroke(ctx, offsetPath(pts, 84), 5, 'rgba(120,138,208,0.4)');
+      for (let o = -72; o <= 72; o += 9) stroke(ctx, offsetPath(pts, o), 2.4, o % 18 === 0 ? 'rgba(123,181,206,0.5)' : 'rgba(255,255,255,0.75)');
+      stroke(ctx, offsetPath(pts, 84), 5, 'rgba(98,151,191,0.4)');
       stroke(ctx, offsetPath(pts, -84), 5, 'rgba(255,255,255,0.7)');
     } else if (e.kind === 'cat-track') {
       for (const o of [-20, 20]) {
-        stroke(ctx, offsetPath(pts, o), 15, 'rgba(118,136,204,0.38)');
-        stroke(ctx, offsetPath(pts, o), 13, 'rgba(96,116,188,0.5)', [5, 7]);
+        stroke(ctx, offsetPath(pts, o), 15, 'rgba(97,149,188,0.38)');
+        stroke(ctx, offsetPath(pts, o), 13, 'rgba(79,129,173,0.5)', [5, 7]);
       }
-      stroke(ctx, offsetPath(pts, 44), 4, 'rgba(120,138,208,0.4)');
+      stroke(ctx, offsetPath(pts, 50), 12, 'rgba(28,48,82,0.16)');
+      stroke(ctx, offsetPath(pts, -50), 10, 'rgba(255,250,242,0.55)');
+      stroke(ctx, offsetPath(pts, 44), 4, 'rgba(98,151,191,0.4)');
       stroke(ctx, offsetPath(pts, -44), 4, 'rgba(255,255,255,0.7)');
     } else if (e.kind === 'trail') {
       // A ski line through the timber: soft snow with a few old tracks in it, and no machine ruts.
       stroke(ctx, pts, 30, 'rgba(250,252,255,0.5)');
-      for (const o of [-9, 3, 11]) stroke(ctx, offsetPath(pts, o), 2.2, 'rgba(120,140,208,0.42)', [46, 18]);
+      for (const o of [-9, 3, 11]) stroke(ctx, offsetPath(pts, o), 2.2, 'rgba(98,153,191,0.42)', [46, 18]);
     } else {
-      stroke(ctx, pts, 12, 'rgba(108,128,200,0.45)');
-      stroke(ctx, pts, 4, 'rgba(84,102,174,0.55)', [14, 12]);
+      stroke(ctx, pts, 12, 'rgba(89,141,184,0.45)');
+      stroke(ctx, pts, 4, 'rgba(69,115,160,0.55)', [14, 12]);
     }
   }
 }
@@ -604,12 +1027,22 @@ function paintTrails(ctx: CanvasRenderingContext2D): void {
 /** The valley road below the resort. It carries on into the backdrop. */
 function paintRoad(ctx: CanvasRenderingContext2D, x0: number, x1: number): void {
   const top = 4690;
-  ctx.fillStyle = '#c9d4ee';
-  ctx.fillRect(x0, top - 16, x1 - x0, 26);
-  ctx.fillStyle = '#3c4458';
+  const bank = ctx.createLinearGradient(0, top - 22, 0, top + 8);
+  bank.addColorStop(0, '#eef3fb');
+  bank.addColorStop(1, '#b7c4dc');
+  ctx.fillStyle = bank;
+  ctx.fillRect(x0, top - 22, x1 - x0, 30);
+  const asphalt = ctx.createLinearGradient(0, top + 6, 0, top + 84);
+  asphalt.addColorStop(0, '#2a3242');
+  asphalt.addColorStop(0.2, '#3a4356');
+  asphalt.addColorStop(1, '#333b4d');
+  ctx.fillStyle = asphalt;
   ctx.fillRect(x0, top + 6, x1 - x0, 78);
-  ctx.fillStyle = 'rgba(214,226,244,0.35)';
-  ctx.fillRect(x0, top + 6, x1 - x0, 12);
+  ctx.fillStyle = 'rgba(214,226,244,0.3)';
+  ctx.fillRect(x0, top + 14, x1 - x0, 10);
+  ctx.fillStyle = 'rgba(160,180,210,0.12)';
+  ctx.fillRect(x0, top + 30, x1 - x0, 8);
+  ctx.fillRect(x0, top + 58, x1 - x0, 8);
   ctx.strokeStyle = 'rgba(255,214,120,0.75)';
   ctx.lineWidth = 4;
   ctx.setLineDash([36, 30]);
@@ -618,8 +1051,13 @@ function paintRoad(ctx: CanvasRenderingContext2D, x0: number, x1: number): void 
   ctx.lineTo(x1, top + 46);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = '#dbe4f6';
-  ctx.fillRect(x0, top + 84, x1 - x0, 30);
+  ctx.fillStyle = 'rgba(10,16,30,0.35)';
+  ctx.fillRect(x0, top + 84, x1 - x0, 6);
+  const verge = ctx.createLinearGradient(0, top + 84, 0, top + 116);
+  verge.addColorStop(0, '#c3cfe4');
+  verge.addColorStop(1, '#e4ebf7');
+  ctx.fillStyle = verge;
+  ctx.fillRect(x0, top + 88, x1 - x0, 28);
 }
 
 function paintBase(ctx: CanvasRenderingContext2D): void {
@@ -640,7 +1078,7 @@ function paintBase(ctx: CanvasRenderingContext2D): void {
   for (let x = 1120; x < 1900; x += 62) {
     if (rng.chance(0.25)) continue;
     const y = 4612 + rng.range(-3, 3);
-    ctx.fillStyle = 'rgba(60,76,140,0.35)';
+    ctx.fillStyle = 'rgba(49,88,129,0.35)';
     ctx.fillRect(x + 5, y + 5, 44, 24);
     ctx.fillStyle = rng.pick(paints);
     ctx.fillRect(x, y, 44, 24);
@@ -678,44 +1116,7 @@ function paintPads(ctx: CanvasRenderingContext2D): void {
 // --- rock -------------------------------------------------------------------
 
 function paintRock(ctx: CanvasRenderingContext2D, polygon: readonly Vec[], seed: string): void {
-  const rng = stream(ART, seed);
-  const cx = polygon.reduce((s, p) => s + p.x, 0) / polygon.length;
-  const cy = polygon.reduce((s, p) => s + p.y, 0) / polygon.length;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  let spanX = 0;
-  for (const p of polygon) {
-    minY = Math.min(minY, p.y);
-    maxY = Math.max(maxY, p.y);
-    spanX = Math.max(spanX, Math.abs(p.x - cx));
-  }
-  // Cast shadow, east and a little downhill.
-  fill(ctx, polygon.map((p) => ({ x: p.x + 26, y: p.y + 14 })), 'rgba(60,70,150,0.34)');
-  fill(ctx, polygon, PAL.rockDark);
-  // Facets: each edge gets a plane toward the middle, lit from the west.
-  for (let i = 0; i < polygon.length; i++) {
-    const a = polygon[i];
-    const b = polygon[(i + 1) % polygon.length];
-    const facing = -(b.y - a.y);
-    fill(ctx, [a, b, { x: cx + rng.range(-14, 14), y: cy + rng.range(-60, 60) }], facing < 0 ? '#737d9b' : facing > 40 ? PAL.rockDark : PAL.rock);
-  }
-  ctx.save();
-  trace(ctx, polygon, true);
-  ctx.clip();
-  for (let i = 0; i < 16; i++) {
-    const x = cx + rng.range(-0.8, 0.8) * spanX;
-    const y = rng.range(minY, maxY);
-    ctx.beginPath();
-    ctx.ellipse(x, y, rng.range(14, 34), rng.range(5, 10), rng.range(-0.3, 0.3), 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(244,248,255,0.86)';
-    ctx.fill();
-  }
-  ctx.restore();
-  trace(ctx, polygon, true);
-  ctx.lineWidth = 6;
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = PAL.ink;
-  ctx.stroke();
+  paintRockFace(ctx, polygon, seed, 30);
 }
 
 // --- finishing --------------------------------------------------------------
@@ -791,8 +1192,8 @@ function paintContours(ctx: CanvasRenderingContext2D, relief: Relief): void {
     ctx.strokeStyle = color;
     ctx.stroke();
   };
-  draw(plain, 5, 'rgba(92,104,184,0.17)');
-  draw(strong, 6, 'rgba(78,90,176,0.34)');
+  draw(plain, 5, 'rgba(75,118,169,0.17)');
+  draw(strong, 6, 'rgba(64,105,162,0.34)');
 }
 
 /** Fade the outer few texels so the ground melts into the backdrop under it instead of ending on a line. */
@@ -859,8 +1260,8 @@ function paintOverview(ground: HTMLCanvasElement, relief: Relief, props: readonl
   for (const t of backdropTrees) {
     if (t.x > -reach && t.x < WORLD.width + reach && t.y < WORLD.height + reach) trees.push(t);
   }
-  paintForestMasses(ctx, trees, k, -OVERVIEW_PAD, -OVERVIEW_PAD, true);
-  paintSpruceBand(ctx, props);
+  paintForest(ctx, trees, k, -OVERVIEW_PAD, -OVERVIEW_PAD, relief);
+  paintSpruceBand(ctx, props, relief);
   // The margin past the world edge fades out, so the masses run on into the backdrop without a cut line.
   featherEdges(ctx, canvas.width, canvas.height, OVERVIEW_PAD * k);
   return canvas;
@@ -873,7 +1274,7 @@ function paintBackdrop(trees: readonly Tree[]): HTMLCanvasElement {
   const y1 = WORLD.height + SURROUND.bottom;
   const k = 1 / BACKDROP_TEXEL;
   const { canvas, ctx } = makeCanvas((x1 - x0) * k, (y1 - y0) * k);
-  const cell = 18;
+  const cell = 12;
   const relief = shadeLayer(x0, y0, x1, y1, cell);
   ctx.drawImage(relief.canvas, 0, 0, relief.w * cell * k, relief.h * cell * k);
 
@@ -882,7 +1283,7 @@ function paintBackdrop(trees: readonly Tree[]): HTMLCanvasElement {
   paintSky(ctx, x0, x1, y0);
   paintCrest(ctx, x0, x1);
   paintRoad(ctx, x0, x1);
-  paintForestMasses(ctx, trees, k, x0, y0, true);
+  paintForest(ctx, trees, k, x0, y0, relief);
   ctx.restore();
 
   // Haze the foothills toward the HUD ink with distance from the resort, then let them fade out entirely.

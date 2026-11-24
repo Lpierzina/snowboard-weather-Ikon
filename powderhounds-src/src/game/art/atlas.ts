@@ -124,53 +124,208 @@ function litWindow(c: Ctx, x: number, y: number, w: number, h: number, mullions 
 /** How much bare trunk shows under a tree's lowest branches, in sprite pixels. */
 const TRUNK = 4;
 
-function spruce(c: Ctx, cx: number, base: number, tiers: number, width: number, rise: number, dark: string, mid: string, snow: number): void {
+/** A small deterministic sequence for sprite detail, so every build draws the same needles. */
+function jitter(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+const SOFT_INK = 'rgba(15,26,44,0.82)';
+
+interface Conifer {
+  tiers: number;
+  /** Half the spread of the lowest tier. */
+  width: number;
+  /** How far each tier climbs above the one under it. */
+  rise: number;
+  dark: string;
+  mid: string;
+  lit: string;
+  /** 0..1, how heavily the branches are loaded. */
+  snow: number;
+  /** How far the hem of each tier droops: spruce hangs, fir sweeps out flatter. */
+  droop: number;
+  seed: number;
+}
+
+/**
+ * A snow-loaded conifer, lit from the west: each tier a drooping skirt of boughs with a ragged hem, needles
+ * picked out on the sun side, snow lying along every tier just under the hem of the one above, and a few
+ * clumps on the bough tips.
+ */
+function conifer(c: Ctx, cx: number, base: number, o: Conifer): void {
+  const rnd = jitter(o.seed);
   // The well the trunk stands in, then the trunk itself, clear of the lowest branches.
-  ell(c, cx + 1, base, 10, 3.6, 'rgba(52,74,140,0.42)', 0);
-  rr(c, cx - 4, base - TRUNK - 9, 8, TRUNK + 9, 1.5, PAL.trunk, 2);
-  rr(c, cx + 0.5, base - TRUNK - 8, 2.5, TRUNK + 7, 1, 'rgba(0,0,0,0.28)', 0);
-  for (let i = 0; i < tiers; i++) {
-    const t = i / tiers;
-    const hw = width * (1 - t * 0.74);
-    const yb = base - 8 - TRUNK - i * rise;
-    const yt = yb - rise * 1.75;
-    const droop = 5;
-    poly(c, [cx, yt, cx + hw, yb, cx + hw * 0.52, yb - droop, cx + hw * 0.18, yb + 2, cx - hw * 0.2, yb - droop + 1, cx - hw * 0.55, yb + 2, cx - hw, yb - 1], dark, 2.5);
-    poly(c, [cx, yt + 3, cx - hw * 0.2, yb - droop - 1, cx - hw * 0.55, yb - 1, cx - hw + 4, yb - 3], mid, 0);
-    if (snow > 0) {
-      const s = hw * snow;
-      poly(c, [cx, yt + 1, cx - s * 0.95, yt + rise * 1.1, cx - s * 0.45, yt + rise * 0.86, cx - s * 0.1, yt + rise * 1.12, cx + s * 0.4, yt + rise * 0.8], PAL.snowLit, 0);
-      poly(c, [cx, yt + 1, cx + s * 0.4, yt + rise * 0.8, cx + s * 0.16, yt + rise * 0.5], PAL.snowShade, 0);
+  ell(c, cx + 2, base, 12, 3.8, 'rgba(36,58,118,0.42)', 0);
+  rr(c, cx - 3.5, base - TRUNK - 9, 7, TRUNK + 9, 1.5, PAL.trunk, 1.6, SOFT_INK);
+  rr(c, cx + 0.5, base - TRUNK - 8, 2.5, TRUNK + 7, 1, 'rgba(0,0,0,0.3)', 0);
+  const tiers: { skirt: number[]; hem: number[]; hw: number; yt: number }[] = [];
+  for (let i = 0; i < o.tiers; i++) {
+    const t = i / o.tiers;
+    const hw = o.width * (1 - t * 0.78) * (0.94 + rnd() * 0.12);
+    const yb = base - 8 - TRUNK - i * o.rise;
+    const yt = yb - o.rise * 1.8;
+    const lean = (rnd() - 0.5) * 2;
+    // Hem points, west tip to east tip, each bough hanging a little lower at its tip.
+    const hem: number[] = [];
+    const boughs = 3 + (hw > 14 ? 2 : 0);
+    for (let b = 0; b <= boughs; b++) {
+      const f = b / boughs;
+      const x = cx - hw + 2 * hw * f + lean;
+      const sag = b % 2 === 0 ? o.droop : -o.droop * 0.35;
+      hem.push(x, yb + sag * (1 - Math.abs(f - 0.5)) + (rnd() - 0.5) * 2);
+    }
+    const skirt = [cx, yt];
+    for (let b = hem.length - 2; b >= 0; b -= 2) skirt.push(hem[b], hem[b + 1]);
+    poly(c, skirt, o.dark, 1.7, SOFT_INK);
+    // The sun side of the tier.
+    poly(c, [cx, yt + 2, cx - hw * 0.08, yb - 2, cx - hw * 0.5, yb, cx - hw + 2, yb - 1], o.mid, 0);
+    poly(c, [cx - 1, yt + 4, cx - hw * 0.3, yb - o.rise * 0.7, cx - hw * 0.8, yb - 2], o.lit, 0);
+    // Needles: short dark strokes down the boughs.
+    for (let n = 0; n < 3 + Math.round(hw / 6); n++) {
+      const f = rnd();
+      const x = cx + (rnd() * 2 - 1) * hw * 0.8 * f;
+      const y = yt + (yb - yt) * (0.35 + 0.6 * f);
+      seg(c, [x, y, x + (x < cx ? -2.5 : 2.5), y + 3], 'rgba(4,14,18,0.45)', 1.2);
+    }
+    tiers.push({ skirt, hem, hw, yt });
+  }
+  if (o.snow <= 0) return;
+  const thick = 2 + o.rise * 0.42 * o.snow;
+  for (let i = 0; i < tiers.length; i++) {
+    const tier = tiers[i];
+    const above = tiers[i + 1];
+    c.save();
+    c.beginPath();
+    for (let p = 0; p < tier.skirt.length; p += 2) (p === 0 ? c.moveTo : c.lineTo).call(c, tier.skirt[p], tier.skirt[p + 1]);
+    c.closePath();
+    c.clip();
+    if (above) {
+      // The band of bough showing under the tier above carries the snow: bright to the west, cold blue to the east.
+      const top: number[] = [];
+      const bottom: number[] = [];
+      for (let p = 0; p < above.hem.length; p += 2) {
+        const x = cx + (above.hem[p] - cx) * 1.25;
+        const f = Math.abs(x - cx) / (tier.hw || 1);
+        top.push(x, above.hem[p + 1] - 0.5);
+        bottom.push(x, above.hem[p + 1] + thick * (1 - 0.45 * f) + (rnd() - 0.5) * 1.5);
+      }
+      const band = [...top];
+      for (let p = bottom.length - 2; p >= 0; p -= 2) band.push(bottom[p], bottom[p + 1]);
+      poly(c, band, PAL.snowShade, 0);
+      c.beginPath();
+      c.rect(cx - tier.hw - 4, 0, tier.hw * 1.15 + 4, base);
+      c.clip();
+      poly(c, band, PAL.snowLit, 0);
+    } else {
+      // The leader: a cap on the very top.
+      poly(c, [cx, tier.yt - 1, cx - tier.hw, tier.yt + o.rise * 1.3, cx - tier.hw * 0.3, tier.yt + o.rise * 0.9, cx + tier.hw * 0.5, tier.yt + o.rise * 1.1], PAL.snowLit, 0);
+    }
+    c.restore();
+    // Clumps on the bough tips that stand out past the tier above.
+    for (let b = 0; b < tier.hem.length; b += 2) {
+      if (b === 0 || b === tier.hem.length - 2 ? rnd() > 0.35 + 0.65 * o.snow : rnd() > o.snow * 0.25) continue;
+      const west = tier.hem[b] < cx;
+      ell(c, tier.hem[b] + (west ? 2.5 : -2.5), tier.hem[b + 1] - 3, 3.6, 2.4, west ? PAL.snowLit : PAL.snowShade, 0);
     }
   }
 }
 
-def('spruce-0', 64, 112, 0.5, 0.95, (c) => spruce(c, 32, 106, 4, 27, 19, PAL.spruceDark, PAL.spruce, 0.62));
-def('spruce-1', 64, 112, 0.5, 0.95, (c) => spruce(c, 32, 106, 5, 23, 16, PAL.spruceDark, PAL.spruceLight, 0.5));
-def('spruce-2', 64, 112, 0.5, 0.95, (c) => spruce(c, 32, 106, 3, 29, 22, PAL.spruce, PAL.spruceLight, 0.7));
-def('old-spruce', 60, 156, 0.5, 0.96, (c) => spruce(c, 30, 150, 7, 22, 17.5, PAL.spruceOld, '#17333a', 0.78));
+/** A pine: a tall bare stem and a few tufted whorls, each with snow lying on its top. */
+function pine(c: Ctx, cx: number, base: number, o: { seed: number; snow: number; spread: number }): void {
+  const rnd = jitter(o.seed);
+  ell(c, cx + 2, base, 11, 3.6, 'rgba(36,58,118,0.42)', 0);
+  poly(c, [cx - 3.2, base - 2, cx - 1.6, base - 92, cx + 1.6, base - 92, cx + 3.2, base - 2], PAL.trunk, 1.6, SOFT_INK);
+  seg(c, [cx + 1, base - 6, cx + 0.6, base - 86], 'rgba(0,0,0,0.3)', 1.6);
+  const whorls = [
+    { y: base - 42, w: o.spread, h: 12 },
+    { y: base - 60, w: o.spread * 0.86, h: 12 },
+    { y: base - 78, w: o.spread * 0.66, h: 11 },
+    { y: base - 93, w: o.spread * 0.42, h: 9 },
+  ];
+  for (const [i, wh] of whorls.entries()) {
+    const dx = (i % 2 ? 1 : -1) * (3 + rnd() * 3);
+    const lobes = 3;
+    for (let l = 0; l < lobes; l++) {
+      const lx = cx + dx + (l - 1) * wh.w * 0.55 + (rnd() - 0.5) * 3;
+      ell(c, lx, wh.y + (l === 1 ? -3 : 0), wh.w * 0.5, wh.h * 0.8, '#1c3a30', 1.6, 0, SOFT_INK);
+    }
+    for (let l = 0; l < lobes; l++) {
+      const lx = cx + dx + (l - 1) * wh.w * 0.55;
+      ell(c, lx - 2, wh.y - 1 + (l === 1 ? -3 : 0), wh.w * 0.36, wh.h * 0.55, l === 2 ? '#24463a' : '#3c6a52', 0);
+      if (rnd() < 0.4 + 0.6 * o.snow) ell(c, lx - 1, wh.y - wh.h * 0.45 + (l === 1 ? -3 : 0), wh.w * (0.25 + 0.15 * o.snow), wh.h * 0.32, l === 2 ? PAL.snowShade : PAL.snowLit, 0);
+    }
+  }
+}
+
+const SPRUCE_INK = { dark: '#0c2427', mid: '#1d4440', lit: '#2f6a5c' };
+const FIR_INK = { dark: '#12302a', mid: '#2a5644', lit: '#3f7a5c' };
+
+def('spruce-0', 64, 112, 0.5, 0.95, (c) => conifer(c, 32, 106, { tiers: 5, width: 25, rise: 15.5, ...SPRUCE_INK, snow: 0.66, droop: 5, seed: 11 }));
+def('spruce-1', 64, 112, 0.5, 0.95, (c) => conifer(c, 32, 106, { tiers: 6, width: 22, rise: 13.2, ...SPRUCE_INK, snow: 0.5, droop: 4.5, seed: 23 }));
+def('fir-0', 64, 112, 0.5, 0.95, (c) => conifer(c, 32, 106, { tiers: 4, width: 29, rise: 19, ...FIR_INK, snow: 0.82, droop: 3, seed: 37 }));
+def('fir-1', 64, 112, 0.5, 0.95, (c) => conifer(c, 32, 106, { tiers: 5, width: 27, rise: 16, ...FIR_INK, snow: 0.72, droop: 3.5, seed: 41 }));
+def('pine-0', 64, 112, 0.5, 0.95, (c) => pine(c, 32, 106, { seed: 53, snow: 0.7, spread: 26 }));
+def('pine-1', 64, 112, 0.5, 0.95, (c) => pine(c, 32, 106, { seed: 67, snow: 0.5, spread: 23 }));
+def('old-spruce', 60, 156, 0.5, 0.96, (c) => conifer(c, 30, 150, { tiers: 8, width: 23, rise: 15, dark: '#081c20', mid: '#143834', lit: '#22544c', snow: 0.8, droop: 5, seed: 79 }));
+
+/** Slate lit from the west: a pale sun face, a mid face and a dark lee face, with snow on the ledges. */
+function boulder(c: Ctx, outline: number[], faces: { pts: number[]; fill: string }[], ledges: number[][]): void {
+  poly(c, outline, PAL.rock, 0);
+  for (const f of faces) poly(c, f.pts, f.fill, 0);
+  for (const l of ledges) poly(c, l, PAL.snowLit, 0);
+  poly(c, outline, null, 2, SOFT_INK);
+}
 
 for (const v of [0, 1]) {
   def(`krummholz-${v}`, 46, 34, 0.5, 0.88, (c) => {
-    ell(c, 15, 22, 13, 9, PAL.spruceDark, 2.5);
-    ell(c, 30, 20, 14, 11, v ? PAL.spruce : PAL.spruceDark, 2.5);
-    ell(c, 22, 15, 11, 8, PAL.spruce, 2.5);
-    ell(c, 21, 11, 9, 4, PAL.snowLit, 0);
-    ell(c, 32, 13, 7, 3, PAL.snowLit, 0);
+    // Wind-stunted spruce mats: low, dense, swept east, snow packed into their tops.
+    ell(c, 24, 30, 20, 3.5, 'rgba(36,58,118,0.35)', 0);
+    ell(c, 15, 22, 12, 9, SPRUCE_INK.dark, 1.6, 0, SOFT_INK);
+    ell(c, 30, 20, 14, 11, v ? SPRUCE_INK.mid : SPRUCE_INK.dark, 1.6, 0, SOFT_INK);
+    ell(c, 22, 15, 11, 8, SPRUCE_INK.mid, 1.6, 0, SOFT_INK);
+    ell(c, 18, 15, 6, 5, SPRUCE_INK.lit, 0);
+    ell(c, 11, 19, 5, 4, SPRUCE_INK.lit, 0);
+    ell(c, 21, 10.5, 9, 4, PAL.snowLit, 0);
+    ell(c, 32, 13, 8, 3.4, v ? PAL.snowShade : PAL.snowLit, 0);
+    ell(c, 12, 16, 5, 2.4, PAL.snowLit, 0);
   });
   def(`rock-${v}`, 68, 48, 0.5, 0.85, (c) => {
+    ell(c, 42, 42, 26, 5, 'rgba(36,58,118,0.35)', 0);
     if (v === 0) {
-      poly(c, [6, 40, 12, 18, 30, 8, 50, 14, 62, 40], PAL.rock, 2.5);
-      poly(c, [12, 18, 30, 8, 28, 40, 6, 40], PAL.rockLight, 0);
-      poly(c, [50, 14, 62, 40, 42, 40], PAL.rockDark, 0);
-      poly(c, [12, 18, 30, 8, 50, 14, 40, 20, 28, 15, 18, 22], PAL.snowLit, 0);
-      poly(c, [6, 40, 12, 18, 30, 8, 50, 14, 62, 40], null, 2.5);
+      boulder(
+        c,
+        [6, 40, 10, 24, 18, 14, 30, 8, 44, 10, 52, 16, 60, 30, 62, 40],
+        [
+          { pts: [10, 24, 18, 14, 30, 8, 28, 26, 22, 40, 6, 40], fill: '#7d879f' },
+          { pts: [30, 8, 44, 10, 40, 26, 28, 26], fill: '#5c6782' },
+          { pts: [44, 10, 52, 16, 60, 30, 62, 40, 40, 40, 40, 26], fill: PAL.rockDark },
+          { pts: [28, 26, 40, 26, 40, 40, 22, 40], fill: '#4a546e' },
+        ],
+        [
+          [12, 22, 18, 14, 30, 8, 44, 10, 50, 15, 42, 17, 34, 14, 26, 17, 18, 22],
+          [24, 27, 30, 25, 38, 27, 32, 29],
+        ],
+      );
+      seg(c, [29, 14, 27, 26], 'rgba(15,26,44,0.5)', 1.2);
     } else {
-      poly(c, [4, 42, 14, 24, 28, 20, 36, 8, 52, 16, 64, 42], PAL.rock, 2.5);
-      poly(c, [14, 24, 28, 20, 26, 42, 4, 42], PAL.rockLight, 0);
-      poly(c, [36, 8, 52, 16, 64, 42, 46, 42], PAL.rockDark, 0);
-      poly(c, [28, 20, 36, 8, 52, 16, 44, 20, 36, 15], PAL.snowLit, 0);
-      poly(c, [4, 42, 14, 24, 28, 20, 36, 8, 52, 16, 64, 42], null, 2.5);
+      boulder(
+        c,
+        [4, 42, 10, 28, 20, 22, 28, 12, 36, 7, 48, 12, 56, 22, 64, 42],
+        [
+          { pts: [10, 28, 20, 22, 28, 12, 36, 7, 32, 28, 24, 42, 4, 42], fill: '#7d879f' },
+          { pts: [36, 7, 48, 12, 44, 28, 32, 28], fill: '#5c6782' },
+          { pts: [48, 12, 56, 22, 64, 42, 42, 42, 44, 28], fill: PAL.rockDark },
+        ],
+        [
+          [22, 21, 28, 12, 36, 7, 48, 12, 52, 17, 44, 18, 36, 13, 30, 18],
+          [8, 30, 14, 25, 20, 26, 14, 30],
+        ],
+      );
+      seg(c, [36, 13, 33, 27], 'rgba(15,26,44,0.5)', 1.2);
     }
     // Half buried: snow drifted up against the foot of it, deeper on the windward side.
     poly(c, [0, 48, 0, 41, 9, 35, 20, 37, 30, 41, 42, 39, 54, 36.5, 63, 39, 68, 43, 68, 48], PAL.snowLit, 0);
@@ -183,29 +338,45 @@ for (const v of [0, 1]) {
 
 function tower(c: Ctx, n: number, banded: boolean): void {
   const cx = 40;
-  ell(c, cx, 190, 16, 6, '#c8d2e2', 2.5);
-  poly(c, [cx - 6, 190, cx - 4, 34, cx + 4, 34, cx + 6, 190], PAL.steel, 2.5);
-  poly(c, [cx - 5, 190, cx - 3.4, 36, cx - 0.5, 36, cx - 1, 190], '#b4c0d2', 0);
-  if (banded) {
-    for (const y of [70, 96, 150]) {
-      const w = 4.2 + ((y - 34) / 156) * 2;
-      poly(c, [cx - w, y, cx + w, y, cx + w + 0.3, y + 15, cx - w - 0.3, y + 15], PAL.amber, 2.2);
-    }
+  ell(c, cx, 190, 16, 6, '#c8d2e2', 2);
+  // A tapered steel lattice: two legs, cross-braced, lit on the west leg.
+  const legs = (y: number): number => 4 + ((y - 34) / 156) * 6;
+  poly(c, [cx - legs(190), 190, cx - legs(34), 34, cx + legs(34), 34, cx + legs(190), 190], 'rgba(86,97,120,0.28)', 0);
+  seg(c, [cx - legs(190), 190, cx - legs(34), 34], '#b4c0d2', 3.2);
+  seg(c, [cx + legs(190), 190, cx + legs(34), 34], PAL.steelDark, 3.2);
+  for (let y = 40; y < 184; y += 18) {
+    const y2 = y + 18;
+    seg(c, [cx - legs(y), y, cx + legs(y2), y2], PAL.steel, 1.4);
+    seg(c, [cx + legs(y), y, cx - legs(y2), y2], PAL.steelDark, 1.4);
+    seg(c, [cx - legs(y), y, cx + legs(y), y], PAL.steel, 1.2);
   }
+  seg(c, [cx - legs(190), 190, cx - legs(34), 34, cx + legs(34), 34, cx + legs(190), 190], SOFT_INK, 1);
   // Crossarm and sheave trains.
-  rr(c, 6, 22, 68, 9, 3, PAL.steelDark, 2.5);
+  rr(c, 6, 22, 68, 9, 3, PAL.steelDark, 2.2);
+  rr(c, 8, 23, 30, 3, 1.5, '#8a97ab', 0);
   for (const x of [13, 67]) {
-    rr(c, x - 9, 12, 18, 7, 3, PAL.steel, 2.2);
+    rr(c, x - 9, 12, 18, 7, 3, PAL.steel, 2);
     ell(c, x - 5, 15.5, 3.2, 3.2, INK, 0);
     ell(c, x + 5, 15.5, 3.2, 3.2, INK, 0);
   }
-  poly(c, [cx - 8, 34, cx + 8, 34, cx + 5, 22, cx - 5, 22], PAL.steelDark, 2.5);
-  // Number plate.
+  poly(c, [cx - 8, 34, cx + 8, 34, cx + 5, 22, cx - 5, 22], PAL.steelDark, 2.2);
+  // Maintenance ladder up the west leg.
+  for (let y = 46; y < 180; y += 7) seg(c, [cx - legs(y) - 2.5, y, cx - legs(y) + 1.5, y], 'rgba(220,228,240,0.7)', 1);
+  // Snow on the arm and rime on the sheaves.
+  rr(c, 8, 18, 64, 5, 2.5, PAL.snowLit, 0);
+  ell(c, 13, 11.5, 8, 2, PAL.snowLit, 0);
+  ell(c, 67, 11.5, 8, 2, PAL.snowLit, 0);
+  finish(c, 80, 198, 190, [], [], false);
+  // Tower Three's bands and the plates are identification marks, so they stay out of the shading.
+  if (banded) {
+    for (const y of [70, 96, 150]) {
+      const w = legs(y) + 1.5;
+      poly(c, [cx - w, y, cx + w, y, cx + w + 0.6, y + 13, cx - w - 0.6, y + 13], PAL.amber, 1.8, SOFT_INK);
+    }
+  }
   const py = 112;
   rr(c, cx - 14, py, 28, 24, 4, banded ? PAL.amber : '#f1f5fb', 2.5);
   label(c, String(n), cx, py + 13, 19, INK, 900);
-  // Snow on the arm.
-  rr(c, 8, 18, 64, 5, 2.5, PAL.snowLit, 0);
 }
 
 for (let n = 1; n <= 5; n++) def(`tower-${n}`, 80, 198, 0.5, 190 / 198, (c) => tower(c, n, n === 3));
@@ -229,8 +400,79 @@ def('terminal', 190, 150, 0.5, 132 / 150, (c) => {
   rr(c, 60, 40, 70, 18, 4, PAL.amber, 2.5);
   label(c, 'STORMLINE', 95, 49.5, 11, INK, 900);
   ell(c, 95, 74, 30, 7, PAL.steelDark, 2.5);
+  ell(c, 95, 74, 24, 4.5, '#7b8aa3', 0);
   poly(c, [8, 66, 28, 24, 162, 24, 182, 66], null, 3);
+  // The operator's booth under the east end, its window lit.
+  rr(c, 140, 96, 34, 38, 2, '#2f4a78', 2, SOFT_INK);
+  litWindow(c, 146, 102, 22, 14, 1);
+  rr(c, 138, 92, 38, 6, 3, PAL.snowLit, 1.4, SOFT_INK);
+  finish(c, 190, 150, 132, [[10, 180, 66]], [
+    [10, 40],
+    [150, 182],
+  ]);
 });
+
+// --- structure finishing ----------------------------------------------------
+
+/**
+ * The last pass over a structure sprite, shared so every building and lift part sits in the same light: the low
+ * west sun across the walls, the foot darkened where it meets the snow, a contact shadow and a cast shadow on the
+ * snow behind it, snow lying out over each eave with icicles under it, and drifts banked against the walls.
+ * `ground` is the sprite row the structure stands on; `eaves` are [x0, x1, y] runs; `drifts` are [x0, x1] runs.
+ */
+function finish(c: Ctx, w: number, h: number, ground: number, eaves: readonly (readonly [number, number, number])[], drifts: readonly (readonly [number, number])[] = [], grounded = true): void {
+  const rnd = jitter(w * 131 + h * 17 + ground);
+  c.save();
+  c.globalCompositeOperation = 'source-atop';
+  const side = c.createLinearGradient(0, 0, w, 0);
+  side.addColorStop(0, 'rgba(255,230,200,0.14)');
+  side.addColorStop(0.45, 'rgba(255,255,255,0)');
+  side.addColorStop(1, 'rgba(10,20,48,0.3)');
+  c.fillStyle = side;
+  c.fillRect(0, 0, w, h);
+  const foot = c.createLinearGradient(0, ground - 30, 0, ground);
+  foot.addColorStop(0, 'rgba(16,26,56,0)');
+  foot.addColorStop(1, 'rgba(16,26,56,0.3)');
+  c.fillStyle = foot;
+  c.fillRect(0, ground - 30, w, 30);
+  c.restore();
+  if (grounded) castFoot(c, w, h, ground);
+  for (const [x0, x1] of drifts) {
+    for (let x = x0; x < x1; x += 14 + rnd() * 10) ell(c, x + 8, ground - 2, 11 + rnd() * 8, 4 + rnd() * 3, x < (x0 + x1) / 2 + w * 0.1 ? PAL.snowLit : PAL.snowMid, 0);
+    seg(c, [x0, ground + 1, x1, ground + 1], 'rgba(90,112,170,0.45)', 1.4);
+  }
+  for (const [x0, x1, y] of eaves) {
+    rr(c, x0, y - 3, x1 - x0, 6.5, 3.2, PAL.snowLit, 1.4, SOFT_INK);
+    seg(c, [x0 + (x1 - x0) * 0.55, y + 2.5, x1 - 3, y + 2.5], 'rgba(130,154,206,0.8)', 1.6);
+    for (let x = x0 + 4 + rnd() * 5; x < x1 - 3; x += 6 + rnd() * 8) {
+      const len = 3 + rnd() * 9;
+      poly(c, [x - 1.6, y + 3, x + 1.6, y + 3, x + 0.2, y + 3 + len], 'rgba(222,236,255,0.95)', 0.7, 'rgba(80,110,170,0.7)');
+    }
+  }
+}
+
+/** A structure's shadow on the snow and its contact shade. Left off where a structure stands on a route, so the route stays readable. */
+function castFoot(c: Ctx, w: number, h: number, ground: number): void {
+  c.save();
+  c.globalCompositeOperation = 'destination-over';
+  const cast = c.createLinearGradient(w * 0.3, 0, w, 0);
+  cast.addColorStop(0, 'rgba(24,40,96,0.34)');
+  cast.addColorStop(1, 'rgba(24,40,96,0)');
+  c.fillStyle = cast;
+  c.beginPath();
+  c.moveTo(w * 0.1, ground);
+  c.lineTo(w * 0.5, ground - (ground - 4) * 0.2);
+  c.lineTo(w, ground - 2);
+  c.lineTo(w, Math.min(h, ground + 8));
+  c.lineTo(w * 0.1, Math.min(h, ground + 6));
+  c.closePath();
+  c.fill();
+  c.beginPath();
+  c.ellipse(w * 0.52, ground, w * 0.46, Math.min(9, h - ground + 4), 0, 0, Math.PI * 2);
+  c.fillStyle = 'rgba(24,40,96,0.3)';
+  c.fill();
+  c.restore();
+}
 
 // --- buildings --------------------------------------------------------------
 
@@ -271,6 +513,20 @@ def('base-lodge', 470, 340, 0.5, 322 / 340, (c) => {
   // Sign.
   rr(c, 178, 284, 114, 20, 4, '#f3ead2', 2.5);
   label(c, 'BASE LODGE', 235, 294.5, 13, INK, 900);
+  // Second chimney on the east wing, and the warm spill of the hall windows on the snow out front.
+  rr(c, 352, 74, 26, 46, 2, PAL.stone, 2.5, SOFT_INK);
+  rr(c, 349, 69, 32, 8, 3, PAL.snowLit, 1.6, SOFT_INK);
+  finish(c, 470, 340, 322, [
+    [8, 462, 212],
+    [142, 328, 162],
+  ], [
+    [20, 170],
+    [300, 450],
+  ]);
+  c.save();
+  c.globalCompositeOperation = 'destination-over';
+  glow(c, 235, 326, 150, 'rgba(255,190,96,0.4)');
+  c.restore();
 });
 
 def('patrol-hut', 150, 160, 0.5, 148 / 160, (c) => {
@@ -289,6 +545,11 @@ def('patrol-hut', 150, 160, 0.5, 148 / 160, (c) => {
   // Mast and pennant.
   seg(c, [128, 86, 128, 14], PAL.steelDark, 3.5);
   poly(c, [128, 14, 148, 21, 128, 30], PAL.amber, 2.5);
+  rr(c, 18, 140, 114, 8, 2, PAL.stoneDark, 2, SOFT_INK);
+  finish(c, 150, 160, 148, [[14, 136, 96]], [
+    [16, 58],
+    [92, 134],
+  ]);
 });
 
 def('aid-station', 180, 170, 0.5, 158 / 170, (c) => {
@@ -308,6 +569,13 @@ def('aid-station', 180, 170, 0.5, 158 / 170, (c) => {
   litWindow(c, 26, 106, 32, 26, 1);
   litWindow(c, 122, 106, 32, 26, 1);
   rr(c, 52, 150, 76, 8, 2, PAL.stone, 2.2);
+  // A red beacon on the ridge of the roof, so the station can be found in flat light.
+  glow(c, 90, 22, 14, 'rgba(255,90,70,0.55)');
+  ell(c, 90, 24, 3.5, 3.5, PAL.patrolRed, 1.4, 0, SOFT_INK);
+  finish(c, 180, 170, 158, [[8, 172, 94]], [
+    [14, 50],
+    [130, 166],
+  ]);
 });
 
 def('timberline-cache', 160, 156, 0.5, 144 / 156, (c) => {
@@ -328,6 +596,15 @@ def('timberline-cache', 160, 156, 0.5, 144 / 156, (c) => {
   ell(c, 110, 100, 5, 6, PAL.window, 2.2);
   rr(c, 22, 108, 26, 12, 2, PAL.amber, 2.2);
   label(c, 'CACHE', 35, 114.5, 7.5, INK, 900);
+  // Fuel drums and a gear sled stacked against the east wall.
+  for (const x of [118, 130]) {
+    rr(c, x, 124, 10, 20, 2, x === 118 ? PAL.patrolRed : PAL.amberDark, 1.4, SOFT_INK);
+    rr(c, x, 121, 10, 4, 2, PAL.snowLit, 0);
+  }
+  finish(c, 160, 156, 144, [[4, 156, 78]], [
+    [10, 60],
+    [100, 150],
+  ]);
 });
 
 def('ridge-cannon', 120, 104, 0.5, 92 / 104, (c) => {
@@ -341,6 +618,9 @@ def('ridge-cannon', 120, 104, 0.5, 92 / 104, (c) => {
   ell(c, 30, 80, 15, 6, PAL.steelDark, 2.5);
   poly(c, [22, 78, 2, 40, 14, 34, 36, 72], PAL.steel, 3);
   poly(c, [0, 42, 16, 32, 19, 38, 3, 48], PAL.amber, 2.5);
+  // The concrete pad the turntable is bolted to, swept clear on its west side.
+  rr(c, 12, 88, 96, 6, 2, PAL.stoneDark, 1.6, SOFT_INK);
+  finish(c, 120, 104, 92, [[24, 106, 54]], [[70, 104]]);
 });
 
 def('control-pole', 34, 92, 0.5, 86 / 92, (c) => {
