@@ -338,29 +338,45 @@ for (const v of [0, 1]) {
 
 function tower(c: Ctx, n: number, banded: boolean): void {
   const cx = 40;
-  ell(c, cx, 190, 16, 6, '#c8d2e2', 2.5);
-  poly(c, [cx - 6, 190, cx - 4, 34, cx + 4, 34, cx + 6, 190], PAL.steel, 2.5);
-  poly(c, [cx - 5, 190, cx - 3.4, 36, cx - 0.5, 36, cx - 1, 190], '#b4c0d2', 0);
+  ell(c, cx, 190, 16, 6, '#c8d2e2', 2);
+  // A tapered steel lattice: two legs, cross-braced, lit on the west leg.
+  const legs = (y: number): number => 4 + ((y - 34) / 156) * 6;
+  poly(c, [cx - legs(190), 190, cx - legs(34), 34, cx + legs(34), 34, cx + legs(190), 190], 'rgba(86,97,120,0.28)', 0);
+  seg(c, [cx - legs(190), 190, cx - legs(34), 34], '#b4c0d2', 3.2);
+  seg(c, [cx + legs(190), 190, cx + legs(34), 34], PAL.steelDark, 3.2);
+  for (let y = 40; y < 184; y += 18) {
+    const y2 = y + 18;
+    seg(c, [cx - legs(y), y, cx + legs(y2), y2], PAL.steel, 1.4);
+    seg(c, [cx + legs(y), y, cx - legs(y2), y2], PAL.steelDark, 1.4);
+    seg(c, [cx - legs(y), y, cx + legs(y), y], PAL.steel, 1.2);
+  }
+  seg(c, [cx - legs(190), 190, cx - legs(34), 34, cx + legs(34), 34, cx + legs(190), 190], SOFT_INK, 1);
   if (banded) {
     for (const y of [70, 96, 150]) {
-      const w = 4.2 + ((y - 34) / 156) * 2;
-      poly(c, [cx - w, y, cx + w, y, cx + w + 0.3, y + 15, cx - w - 0.3, y + 15], PAL.amber, 2.2);
+      const w = legs(y) + 1.5;
+      poly(c, [cx - w, y, cx + w, y, cx + w + 0.6, y + 13, cx - w - 0.6, y + 13], PAL.amber, 1.8, SOFT_INK);
     }
   }
   // Crossarm and sheave trains.
-  rr(c, 6, 22, 68, 9, 3, PAL.steelDark, 2.5);
+  rr(c, 6, 22, 68, 9, 3, PAL.steelDark, 2.2);
+  rr(c, 8, 23, 30, 3, 1.5, '#8a97ab', 0);
   for (const x of [13, 67]) {
-    rr(c, x - 9, 12, 18, 7, 3, PAL.steel, 2.2);
+    rr(c, x - 9, 12, 18, 7, 3, PAL.steel, 2);
     ell(c, x - 5, 15.5, 3.2, 3.2, INK, 0);
     ell(c, x + 5, 15.5, 3.2, 3.2, INK, 0);
   }
-  poly(c, [cx - 8, 34, cx + 8, 34, cx + 5, 22, cx - 5, 22], PAL.steelDark, 2.5);
+  poly(c, [cx - 8, 34, cx + 8, 34, cx + 5, 22, cx - 5, 22], PAL.steelDark, 2.2);
+  // Maintenance ladder up the west leg.
+  for (let y = 46; y < 180; y += 7) seg(c, [cx - legs(y) - 2.5, y, cx - legs(y) + 1.5, y], 'rgba(220,228,240,0.7)', 1);
   // Number plate.
   const py = 112;
   rr(c, cx - 14, py, 28, 24, 4, banded ? PAL.amber : '#f1f5fb', 2.5);
   label(c, String(n), cx, py + 13, 19, INK, 900);
-  // Snow on the arm.
+  // Snow on the arm and rime on the sheaves.
   rr(c, 8, 18, 64, 5, 2.5, PAL.snowLit, 0);
+  ell(c, 13, 11.5, 8, 2, PAL.snowLit, 0);
+  ell(c, 67, 11.5, 8, 2, PAL.snowLit, 0);
+  finish(c, 80, 198, 190, [], [[22, 58]]);
 }
 
 for (let n = 1; n <= 5; n++) def(`tower-${n}`, 80, 198, 0.5, 190 / 198, (c) => tower(c, n, n === 3));
@@ -384,8 +400,72 @@ def('terminal', 190, 150, 0.5, 132 / 150, (c) => {
   rr(c, 60, 40, 70, 18, 4, PAL.amber, 2.5);
   label(c, 'STORMLINE', 95, 49.5, 11, INK, 900);
   ell(c, 95, 74, 30, 7, PAL.steelDark, 2.5);
+  ell(c, 95, 74, 24, 4.5, '#7b8aa3', 0);
   poly(c, [8, 66, 28, 24, 162, 24, 182, 66], null, 3);
+  // The operator's booth under the east end, its window lit.
+  rr(c, 140, 96, 34, 38, 2, '#2f4a78', 2, SOFT_INK);
+  litWindow(c, 146, 102, 22, 14, 1);
+  rr(c, 138, 92, 38, 6, 3, PAL.snowLit, 1.4, SOFT_INK);
+  finish(c, 190, 150, 132, [[10, 180, 66]], [
+    [10, 40],
+    [150, 182],
+  ]);
 });
+
+// --- structure finishing ----------------------------------------------------
+
+/**
+ * The last pass over a structure sprite, shared so every building and lift part sits in the same light: the low
+ * west sun across the walls, the foot darkened where it meets the snow, a contact shadow and a cast shadow on the
+ * snow behind it, snow lying out over each eave with icicles under it, and drifts banked against the walls.
+ * `ground` is the sprite row the structure stands on; `eaves` are [x0, x1, y] runs; `drifts` are [x0, x1] runs.
+ */
+function finish(c: Ctx, w: number, h: number, ground: number, eaves: readonly (readonly [number, number, number])[], drifts: readonly (readonly [number, number])[] = []): void {
+  const rnd = jitter(w * 131 + h * 17 + ground);
+  c.save();
+  c.globalCompositeOperation = 'source-atop';
+  const side = c.createLinearGradient(0, 0, w, 0);
+  side.addColorStop(0, 'rgba(255,230,200,0.14)');
+  side.addColorStop(0.45, 'rgba(255,255,255,0)');
+  side.addColorStop(1, 'rgba(10,20,48,0.3)');
+  c.fillStyle = side;
+  c.fillRect(0, 0, w, h);
+  const foot = c.createLinearGradient(0, ground - 30, 0, ground);
+  foot.addColorStop(0, 'rgba(16,26,56,0)');
+  foot.addColorStop(1, 'rgba(16,26,56,0.3)');
+  c.fillStyle = foot;
+  c.fillRect(0, ground - 30, w, 30);
+  c.globalCompositeOperation = 'destination-over';
+  const cast = c.createLinearGradient(w * 0.3, 0, w, 0);
+  cast.addColorStop(0, 'rgba(24,40,96,0.34)');
+  cast.addColorStop(1, 'rgba(24,40,96,0)');
+  c.fillStyle = cast;
+  c.beginPath();
+  c.moveTo(w * 0.1, ground);
+  c.lineTo(w * 0.5, ground - (ground - 4) * 0.2);
+  c.lineTo(w, ground - 2);
+  c.lineTo(w, Math.min(h, ground + 8));
+  c.lineTo(w * 0.1, Math.min(h, ground + 6));
+  c.closePath();
+  c.fill();
+  c.beginPath();
+  c.ellipse(w * 0.52, ground, w * 0.46, Math.min(9, h - ground + 4), 0, 0, Math.PI * 2);
+  c.fillStyle = 'rgba(24,40,96,0.3)';
+  c.fill();
+  c.restore();
+  for (const [x0, x1] of drifts) {
+    for (let x = x0; x < x1; x += 14 + rnd() * 10) ell(c, x + 8, ground - 2, 11 + rnd() * 8, 4 + rnd() * 3, x < (x0 + x1) / 2 + w * 0.1 ? PAL.snowLit : PAL.snowMid, 0);
+    seg(c, [x0, ground + 1, x1, ground + 1], 'rgba(90,112,170,0.45)', 1.4);
+  }
+  for (const [x0, x1, y] of eaves) {
+    rr(c, x0, y - 3, x1 - x0, 6.5, 3.2, PAL.snowLit, 1.4, SOFT_INK);
+    seg(c, [x0 + (x1 - x0) * 0.55, y + 2.5, x1 - 3, y + 2.5], 'rgba(130,154,206,0.8)', 1.6);
+    for (let x = x0 + 4 + rnd() * 5; x < x1 - 3; x += 6 + rnd() * 8) {
+      const len = 3 + rnd() * 9;
+      poly(c, [x - 1.6, y + 3, x + 1.6, y + 3, x + 0.2, y + 3 + len], 'rgba(222,236,255,0.95)', 0.7, 'rgba(80,110,170,0.7)');
+    }
+  }
+}
 
 // --- buildings --------------------------------------------------------------
 
@@ -426,6 +506,20 @@ def('base-lodge', 470, 340, 0.5, 322 / 340, (c) => {
   // Sign.
   rr(c, 178, 284, 114, 20, 4, '#f3ead2', 2.5);
   label(c, 'BASE LODGE', 235, 294.5, 13, INK, 900);
+  // Second chimney on the east wing, and the warm spill of the hall windows on the snow out front.
+  rr(c, 352, 74, 26, 46, 2, PAL.stone, 2.5, SOFT_INK);
+  rr(c, 349, 69, 32, 8, 3, PAL.snowLit, 1.6, SOFT_INK);
+  finish(c, 470, 340, 322, [
+    [8, 462, 212],
+    [142, 328, 162],
+  ], [
+    [20, 170],
+    [300, 450],
+  ]);
+  c.save();
+  c.globalCompositeOperation = 'destination-over';
+  glow(c, 235, 326, 150, 'rgba(255,190,96,0.4)');
+  c.restore();
 });
 
 def('patrol-hut', 150, 160, 0.5, 148 / 160, (c) => {
@@ -444,6 +538,11 @@ def('patrol-hut', 150, 160, 0.5, 148 / 160, (c) => {
   // Mast and pennant.
   seg(c, [128, 86, 128, 14], PAL.steelDark, 3.5);
   poly(c, [128, 14, 148, 21, 128, 30], PAL.amber, 2.5);
+  rr(c, 18, 140, 114, 8, 2, PAL.stoneDark, 2, SOFT_INK);
+  finish(c, 150, 160, 148, [[14, 136, 96]], [
+    [16, 58],
+    [92, 134],
+  ]);
 });
 
 def('aid-station', 180, 170, 0.5, 158 / 170, (c) => {
@@ -463,6 +562,13 @@ def('aid-station', 180, 170, 0.5, 158 / 170, (c) => {
   litWindow(c, 26, 106, 32, 26, 1);
   litWindow(c, 122, 106, 32, 26, 1);
   rr(c, 52, 150, 76, 8, 2, PAL.stone, 2.2);
+  // A red beacon on the ridge of the roof, so the station can be found in flat light.
+  glow(c, 90, 22, 14, 'rgba(255,90,70,0.55)');
+  ell(c, 90, 24, 3.5, 3.5, PAL.patrolRed, 1.4, 0, SOFT_INK);
+  finish(c, 180, 170, 158, [[8, 172, 94]], [
+    [14, 50],
+    [130, 166],
+  ]);
 });
 
 def('timberline-cache', 160, 156, 0.5, 144 / 156, (c) => {
@@ -483,6 +589,15 @@ def('timberline-cache', 160, 156, 0.5, 144 / 156, (c) => {
   ell(c, 110, 100, 5, 6, PAL.window, 2.2);
   rr(c, 22, 108, 26, 12, 2, PAL.amber, 2.2);
   label(c, 'CACHE', 35, 114.5, 7.5, INK, 900);
+  // Fuel drums and a gear sled stacked against the east wall.
+  for (const x of [118, 130]) {
+    rr(c, x, 124, 10, 20, 2, x === 118 ? PAL.patrolRed : PAL.amberDark, 1.4, SOFT_INK);
+    rr(c, x, 121, 10, 4, 2, PAL.snowLit, 0);
+  }
+  finish(c, 160, 156, 144, [[4, 156, 78]], [
+    [10, 60],
+    [100, 150],
+  ]);
 });
 
 def('ridge-cannon', 120, 104, 0.5, 92 / 104, (c) => {
@@ -496,6 +611,9 @@ def('ridge-cannon', 120, 104, 0.5, 92 / 104, (c) => {
   ell(c, 30, 80, 15, 6, PAL.steelDark, 2.5);
   poly(c, [22, 78, 2, 40, 14, 34, 36, 72], PAL.steel, 3);
   poly(c, [0, 42, 16, 32, 19, 38, 3, 48], PAL.amber, 2.5);
+  // The concrete pad the turntable is bolted to, swept clear on its west side.
+  rr(c, 12, 88, 96, 6, 2, PAL.stoneDark, 1.6, SOFT_INK);
+  finish(c, 120, 104, 92, [[24, 106, 54]], [[70, 104]]);
 });
 
 def('control-pole', 34, 92, 0.5, 86 / 92, (c) => {

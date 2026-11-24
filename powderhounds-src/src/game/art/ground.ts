@@ -28,7 +28,7 @@ import { HOURGLASS_CLIFFS, KESTREL_RIBS, SURROUND, crestY, elevation, gullyFloor
 /** World units per texel of each layer. */
 export const TEXEL = 2;
 export const OVERVIEW_TEXEL = 4;
-export const BACKDROP_TEXEL = 6;
+export const BACKDROP_TEXEL = 4;
 /** The overview layer runs a little past the world edge so forest masses are not cut at the border. */
 export const OVERVIEW_PAD = 96;
 
@@ -164,7 +164,7 @@ function castShadows(flat: Float32Array, stride: number, w: number, h: number, c
       let dark = 0;
       for (let d = march; d < reach; d += march) {
         const above = sample(u - SUN.x * d, v - SUN.y * d) - base - d * cell * SUN.rise;
-        if (above > 0) dark = Math.max(dark, Math.min(1, above / 34));
+        if (above > 14) dark = Math.max(dark, Math.min(1, (above - 14) / 30));
         if (dark >= 1) break;
       }
       coarse[cj * cw + ci] = dark;
@@ -267,7 +267,7 @@ function shadeLayer(x0: number, y0: number, x1: number, y1: number, cell: number
       const alpine = 1 - smoothstep(-80, 120, below);
       // Steep enough to shed its snow: only on the open mountain, and broken up so it reads as outcrop, not a wall.
       const pitch = Math.hypot(gx, gy);
-      const bare = alpine * smoothstep(1.05, 1.6, pitch) * smoothstep(-0.12, 0.12, fbm(x / 70, y / 70) + 0.35 * (pitch - 1.2));
+      const bare = alpine * smoothstep(1.5, 2.1, pitch) * smoothstep(-0.12, 0.12, fbm(x / 70, y / 70) + 0.35 * (pitch - 1.2));
       if (bare > 0.01) {
         const [rr2, rg, rb] = ramp(ROCK_RAMP, Math.max(0, Math.min(1, t * 1.1 - 0.05)));
         const m = 0.78 * bare;
@@ -1257,7 +1257,7 @@ function paintBackdrop(trees: readonly Tree[]): HTMLCanvasElement {
   const y1 = WORLD.height + SURROUND.bottom;
   const k = 1 / BACKDROP_TEXEL;
   const { canvas, ctx } = makeCanvas((x1 - x0) * k, (y1 - y0) * k);
-  const cell = 18;
+  const cell = 12;
   const relief = shadeLayer(x0, y0, x1, y1, cell);
   ctx.drawImage(relief.canvas, 0, 0, relief.w * cell * k, relief.h * cell * k);
 
