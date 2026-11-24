@@ -179,6 +179,8 @@ class Session {
     return p;
   }
   async shot(name) {
+    // Messages about the last click fade by themselves; the picture is of the map.
+    await this.page.waitForFunction(() => document.querySelectorAll('.toasts .toast').length === 0, null, { timeout: 12000 }).catch(() => {});
     const file = join(OUT, `${name}.png`);
     await this.page.screenshot({ path: file });
     report.shots.push(file);
