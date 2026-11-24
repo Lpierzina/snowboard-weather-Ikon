@@ -41,6 +41,34 @@ export interface Settings {
   touchHintSeen: boolean;
   /** Riding HUD: while the player is riding, everything that is not needed to ride steps back. Off keeps the whole HUD up. */
   rideHud: boolean;
+  /**
+   * The operations map: the mountain standing up in relief, or the classic top-down sheet. The field view is top-down
+   * either way. Until the player picks one it is the Dimensional Map wherever there is graphics hardware to draw it.
+   */
+  mapMode: MapMode | 'auto';
+  /** How much the Dimensional Map draws: every tree and the full mesh, or half of each for a slower machine. */
+  terrain: 'high' | 'low';
+}
+
+export type MapMode = 'dimensional' | 'classic';
+
+/** What the scene reports about the Dimensional Map, for the HUD and the browser checks. */
+export interface MapStatus {
+  /** False where WebGL2 could not be had, or its context has been lost: the classic map is the only map. */
+  available: boolean;
+  /** WebGL is being run on the processor. The Dimensional Map still works, a frame at a time, so the classic map is what opens. */
+  software: boolean;
+  /** 0 top-down, 1 dimensional, between while the view is changing. */
+  tilt: number;
+  detail: 'high' | 'low';
+  triangles: number;
+  sprites: number;
+  /** Milliseconds the last terrain frame took to submit, and how many frames have been drawn. */
+  drawMs: number;
+  frames: number;
+  /** One-off cost of building the mountain at start-up, in milliseconds. */
+  buildMs: number;
+  gpu: string;
 }
 
 export interface Toast {
@@ -112,7 +140,20 @@ const query = (q: string): boolean => typeof window.matchMedia === 'function' &&
 
 function loadSettings(): Settings {
   const prefersReduced = query('(prefers-reduced-motion: reduce)');
-  const base: Settings = { sound: true, reducedMotion: prefersReduced, shake: prefersReduced ? 'off' : 'subtle', camera: 'cinematic', gear: 'ski', hintSeen: false, touchHintSeen: false, rideHud: true };
+  // A phone's GPU gets the lighter mountain to start with. Either can be changed in Settings.
+  const handheld = query('(pointer: coarse)') && !query('(any-pointer: fine)');
+  const base: Settings = {
+    sound: true,
+    reducedMotion: prefersReduced,
+    shake: prefersReduced ? 'off' : 'subtle',
+    camera: 'cinematic',
+    gear: 'ski',
+    hintSeen: false,
+    touchHintSeen: false,
+    rideHud: true,
+    mapMode: 'auto',
+    terrain: handheld ? 'low' : 'high',
+  };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Settings>) };
@@ -160,7 +201,12 @@ export class App {
   pointerWorld: Vec | null = null;
   /** World to screen pixels, set by the scene. Shared by the HUD's edge markers and the browser check. */
   project: (world: Vec) => Vec = (world) => world;
-  camera = { zoom: 1, x: 0, y: 0, blend: 1 };
+  /** The scene's camera: zoom, the map point at the middle of the screen, how far it has moved from the field view to the map, and how far the map has tilted. */
+  camera = { zoom: 1, x: 0, y: 0, blend: 1, tilt: 0 };
+  /** The Dimensional Map as the scene has it. Until the scene says otherwise there is only the classic map. */
+  map: MapStatus = { available: false, software: false, tilt: 0, detail: 'high', triangles: 0, sprites: 0, drawMs: 0, frames: 0, buildMs: 0, gpu: '' };
+  /** From ?map=classic or ?map=dimensional: hold the map in one mode for this visit, whatever is saved. For checks and screenshots. */
+  readonly mapPin: MapMode | null;
   /** Zoom steps asked for by HUD buttons; the scene consumes them. */
   zoomSteps = 0;
   /** Bumped by Fit Resort; the scene brings the whole mountain back into view when it changes. */
@@ -240,6 +286,8 @@ export class App {
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
     const fx = params.get('fx');
     this.effects = fx === 'full' || fx === 'low' ? fx : 'auto';
+    const map = params.get('map');
+    this.mapPin = map === 'classic' || map === 'dimensional' ? map : null;
     this.settings = loadSettings();
     this.sound.enabled = this.settings.sound;
     this.touch = query('(pointer: coarse)') || (query('(hover: none)') && navigator.maxTouchPoints > 0);
@@ -649,6 +697,31 @@ export class App {
     this.setView(this.view === 'field' ? 'ops' : 'field');
   }
 
+  /** Which map the operations view shows. Classic wherever the Dimensional Map cannot be drawn. */
+  get mapMode(): MapMode {
+    if (!this.map.available) return 'classic';
+    if (this.mapPin) return this.mapPin;
+    const saved = this.settings.mapMode;
+    return saved === 'classic' || saved === 'dimensional' ? saved : this.map.software ? 'classic' : 'dimensional';
+  }
+
+  /** Dimensional Map or Classic Top-Down Map. The choice is kept; the field view is not affected. */
+  setMapMode(mode: MapMode): void {
+    if (this.modal && this.overlay !== 'settings') return;
+    if (!this.map.available || this.mapPin !== null) {
+      this.toast(this.map.available ? 'The map view is fixed by this page’s address.' : 'The Dimensional Map needs WebGL 2, which this browser is not providing. The classic map is in use.', 'warn');
+      return;
+    }
+    if (mode === this.mapMode) return;
+    this.saveSettings({ mapMode: mode });
+    if (mode === 'dimensional' && this.map.software) this.toast('Dimensional Map: this browser has no graphics hardware for it, so it will redraw slowly.', 'warn');
+    this.sound.play('click');
+  }
+
+  toggleMapMode(): void {
+    this.setMapMode(this.mapMode === 'dimensional' ? 'classic' : 'dimensional');
+  }
+
   /** Fit Resort: put the whole mountain back in the map area. */
   fitResort(): void {
     if (this.modal || this.view !== 'ops') return;
@@ -852,7 +925,8 @@ export class App {
       this.attempt(tour.placeMarker(this.tourTool, pos));
       return true;
     }
-    const hit = tour.markerAt(pos, (this.touch ? 26 : 16) / Math.max(0.05, this.camera.zoom));
+    // On the tilted map a pixel up the screen covers more ground than a pixel across it, so the reach grows with the tilt.
+    const hit = tour.markerAt(pos, ((this.touch ? 26 : 16) * (1 + 0.7 * this.camera.tilt)) / Math.max(0.05, this.camera.zoom));
     if (!hit) return false;
     this.tourMarker = hit.id;
     this.selection = { zone: null, landmark: null };
@@ -1313,6 +1387,10 @@ export class App {
     }
     if (e.code === 'KeyF') {
       this.fitResort();
+      return;
+    }
+    if (e.code === 'KeyP' && this.view === 'ops' && !this.modal) {
+      this.toggleMapMode();
       return;
     }
     if (e.code === 'KeyC' && (this.playground || this.tour) && !this.modal) {

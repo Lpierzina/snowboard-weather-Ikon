@@ -33,6 +33,12 @@ import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
+import type { Prop } from '../sim/scenery';
+import type { Terrain, TerrainProbe } from './terrain3d';
+import { createTerrain, probeTerrain } from './terrain3d';
+import type { Box } from './terrain3d/projection';
+import type { WarpState } from './terrain3d/warp-graphics';
+import { WarpGraphics } from './terrain3d/warp-graphics';
 
 const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, tracks: -480, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
 const CABLE_HEIGHT = 166;
@@ -313,6 +319,21 @@ const LANDMARK_NAMES = new Set<string>(Object.values(LANDMARKS).map((l) => l.nam
 
 const inWorld = (p: Vec): boolean => p.x >= 0 && p.x <= WORLD.width && p.y >= 0 && p.y <= WORLD.height;
 
+/**
+ * The Dimensional Map. How fast the map turns between its two views, how much taller a standing thing is drawn
+ * there (the terrain renderer's own number for its trees and towers), and how soon the painted top-down ground
+ * gives way to the terrain as the turn begins.
+ */
+const TILT = { rate: 2.4, stand: 1.12, fade: 0.3 } as const;
+const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
+/** Height of a closure rope above the snow. */
+const ROPE_HEIGHT = 22;
+/** How the terrain renderer grows the lift on the overview (see standing.ts and the sprite shader). */
+const TOWER_GROW = { from: 0.32, tower: 1.35, three: 1.75, terminal: 1.25 } as const;
+const FLAT_WORLD: Box = { minX: 0, maxX: WORLD.width, minY: 0, maxY: WORLD.height };
+/** Anything with a place in the scene. */
+type Placed = Phaser.GameObjects.GameObject & { x: number; y: number; visible: boolean; scrollFactorX: number };
+
 export class WorldScene extends Phaser.Scene {
   private frames = new Map<string, Frame>();
   private generation = -1;
@@ -322,7 +343,36 @@ export class WorldScene extends Phaser.Scene {
 
   private blend = 1;
   private opsZoom = 0.15;
-  private opsCenter: Vec = WorldScene.fitCenter();
+  private opsCenter: Vec = { x: (RESORT_BOUNDS.minX + RESORT_BOUNDS.maxX) / 2, y: (RESORT_BOUNDS.minY + RESORT_BOUNDS.maxY) / 2 };
+
+  /**
+   * The Dimensional Map. The terrain is built the first time it is wanted and stays null where it cannot be; the
+   * scene never needs it. `tilt` is how far the map on screen has turned from top-down (0) to dimensional (1). It
+   * is 0 for the whole of the field view, so riding is drawn exactly as it always was.
+   */
+  private terrain: Terrain | null = null;
+  private terrainProbe: TerrainProbe = { available: false, software: false, gpu: '' };
+  private terrainFailed = false;
+  private terrainIn = 0;
+  private sceneryProps: readonly Prop[] = [];
+  private atlasFrames: readonly Frame[] = [];
+  private dimEase = 0;
+  private tilt = 0;
+  private tiltShown = -1;
+  /** Shared with every overlay that draws in world coordinates. */
+  private readonly warp: WarpState = { t: 0, zoom: 1, projection: null };
+  /** Scenery the terrain renderer draws standing on the mountain. The scene's own copies sit out while the map is tilted. */
+  private terrainArt: Img[] = [];
+  /** The painted top-down ground. It gives way to the terrain as the map tilts. */
+  private painted: Img[] = [];
+  /** Objects placed in map coordinates already: labels and their leader lines, the lift cable. */
+  private flat = new Set<Phaser.GameObjects.GameObject>();
+  /** How far above the snow an object is drawn: chairs on the cable, the helicopter, the drone. */
+  private lifted = new WeakMap<object, number>();
+  private moved: Placed[] = [];
+  private movedAt: number[] = [];
+  private cableKey = '';
+  private storm = 0;
   private opsAdjusted = false;
   /** Set while the camera eases back to the fitted view after Fit Resort. */
   private refitting = false;
@@ -340,7 +390,7 @@ export class WorldScene extends Phaser.Scene {
   private overview!: Img;
   private decals!: Phaser.GameObjects.Graphics;
   private trails!: Phaser.GameObjects.Graphics;
-  private ropes!: Phaser.GameObjects.Graphics;
+  private ropes!: WarpGraphics;
   private cable!: Phaser.GameObjects.Graphics;
   private ops!: Phaser.GameObjects.Graphics;
   private leaders!: Phaser.GameObjects.Graphics;
@@ -460,20 +510,26 @@ export class WorldScene extends Phaser.Scene {
       this.frames.set(f.name, f);
     }
 
+    this.sceneryProps = props;
+    this.atlasFrames = atlas.frames;
+
     this.cameras.main.setBackgroundColor(BACKDROP_INK);
     // Decorative foothills and sky. A picture under the world: it has no objects, so it can never take a click.
-    this.add.image(-SURROUND.left, -SURROUND.top, 'backdrop').setOrigin(0, 0).setScale(BACKDROP_TEXEL).setDepth(DEPTH.backdrop);
-    this.add.image(0, 0, 'ground').setOrigin(0, 0).setScale(TEXEL).setDepth(DEPTH.ground);
+    this.painted.push(this.add.image(-SURROUND.left, -SURROUND.top, 'backdrop').setOrigin(0, 0).setScale(BACKDROP_TEXEL).setDepth(DEPTH.backdrop));
+    this.painted.push(this.add.image(0, 0, 'ground').setOrigin(0, 0).setScale(TEXEL).setDepth(DEPTH.ground));
     this.overview = this.add.image(-OVERVIEW_PAD, -OVERVIEW_PAD, 'overview').setOrigin(0, 0).setScale(OVERVIEW_TEXEL).setDepth(DEPTH.overview);
 
-    this.decals = this.add.graphics().setDepth(DEPTH.decal);
-    this.rutLayer = this.add.graphics().setDepth(DEPTH.tracks - 1);
-    this.tracks = this.add.graphics().setDepth(DEPTH.tracks);
-    this.trails = this.add.graphics().setDepth(DEPTH.trail);
-    this.ropes = this.add.graphics().setDepth(DEPTH.rope);
-    this.ops = this.add.graphics().setDepth(DEPTH.ops);
-    this.tourLine = this.add.graphics().setDepth(DEPTH.trail + 2);
+    // Everything drawn on the snow is drawn in world coordinates and laid on whichever map is showing.
+    this.decals = this.overlay(DEPTH.decal);
+    this.rutLayer = this.overlay(DEPTH.tracks - 1);
+    this.tracks = this.overlay(DEPTH.tracks);
+    this.trails = this.overlay(DEPTH.trail);
+    this.ropes = this.overlay(DEPTH.rope);
+    this.ropes.lift = ROPE_HEIGHT;
+    this.ops = this.overlay(DEPTH.ops);
+    this.tourLine = this.overlay(DEPTH.trail + 2);
     this.leaders = this.add.graphics().setDepth(DEPTH.leader);
+    this.flat.add(this.leaders);
     this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, pts: smoothPath(edge.points, 3) }));
 
     for (const p of props) {
@@ -481,6 +537,7 @@ export class WorldScene extends Phaser.Scene {
       const img = this.sprite(name, p.pos.x, p.pos.y).setScale(p.scale / SUPERSAMPLE);
       this.fine.push(img);
       this.props.push(img);
+      this.terrainArt.push(img);
     }
     this.buildLift();
     this.buildPlaces();
@@ -495,7 +552,137 @@ export class WorldScene extends Phaser.Scene {
     this.app.fx = (event) => this.onSimEvent(event);
     this.scale.on('resize', () => this.layoutFog());
     this.layoutFog();
+
+    // The Dimensional Map. Asked for here so the HUD knows whether to offer it; built now if it is what the map opens on.
+    this.terrainProbe = probeTerrain();
+    this.reportMap();
+    if (this.app.mapMode === 'dimensional') this.buildTerrain();
+    this.dimEase = this.terrain && this.app.mapMode === 'dimensional' ? 1 : 0;
+    this.events.on(Phaser.Scenes.Events.PRE_RENDER, () => this.toMap());
+    this.events.on(Phaser.Scenes.Events.RENDER, () => this.fromMap());
     this.onRestart();
+  }
+
+  private overlay(depth: number): WarpGraphics {
+    const g = new WarpGraphics(this, this.warp);
+    this.add.existing(g);
+    return g.setDepth(depth);
+  }
+
+  /** Builds the terrain renderer and puts its canvas under the game's. Leaves the classic map in charge if it cannot. */
+  private buildTerrain(): void {
+    if (this.terrain || this.terrainFailed || !this.terrainProbe.available) return;
+    this.terrain = createTerrain(this.sceneryProps, this.atlasFrames, this.app.settings.terrain === 'low' ? 'low' : 'high');
+    if (!this.terrain) {
+      this.terrainFailed = true;
+      this.reportMap();
+      return;
+    }
+    const canvas = this.terrain.renderer.canvas;
+    canvas.style.visibility = 'hidden';
+    this.game.canvas.parentElement?.insertBefore(canvas, this.game.canvas);
+    this.warp.projection = this.terrain.projection;
+    this.reportMap();
+  }
+
+  /** Tells the App what the Dimensional Map can do here and what it is doing. */
+  private reportMap(): void {
+    const renderer = this.terrain?.renderer ?? null;
+    const stats = renderer?.stats;
+    this.app.map = {
+      available: this.terrainProbe.available && !this.terrainFailed && !renderer?.lost,
+      software: this.terrainProbe.software,
+      tilt: this.tilt,
+      detail: renderer?.getDetail() ?? (this.app.settings.terrain === 'low' ? 'low' : 'high'),
+      triangles: stats?.triangles ?? 0,
+      sprites: stats?.sprites ?? 0,
+      drawMs: stats?.drawMs ?? 0,
+      frames: stats?.frames ?? 0,
+      buildMs: this.terrain?.buildMs ?? 0,
+      gpu: this.terrainProbe.gpu,
+    };
+  }
+
+  /** The terrain's own frame time, measured to the end of the GPU's work. For the browser checks; null on the classic map. */
+  timeTerrain(): number | null {
+    const terrain = this.terrain;
+    if (!terrain || this.tilt <= 0) return null;
+    return terrain.renderer.timeFrame(this.terrainView());
+  }
+
+  private terrainView(): { x: number; y: number; zoom: number; t: number; width: number; height: number; storm: number } {
+    const cam = this.cameras.main;
+    return { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom, t: this.tilt, width: this.scale.width, height: this.scale.height, storm: this.storm };
+  }
+
+  /**
+   * Just before the scene is drawn: everything with a place on the mountain is moved to where that place is on the
+   * map now, and the terrain is drawn for the same camera. `fromMap` puts it all back, so the rest of the scene
+   * only ever sees world coordinates.
+   */
+  private toMap(): void {
+    const terrain = this.terrain;
+    const t = this.tilt;
+    this.moved.length = 0;
+    this.movedAt.length = 0;
+    if (!terrain) return;
+    const canvas = terrain.renderer.canvas;
+    const showing = t > 0 && !terrain.renderer.lost;
+    if ((canvas.style.visibility !== 'hidden') !== showing) canvas.style.visibility = showing ? 'visible' : 'hidden';
+    if (!showing) return;
+    const projection = terrain.projection;
+    const out = { x: 0, y: 0 };
+    for (const child of this.children.list) {
+      const obj = child as Placed;
+      if (!obj.visible || obj.cameraFilter !== 0 || obj.scrollFactorX === 0 || obj instanceof WarpGraphics || this.flat.has(obj)) continue;
+      const lift = this.lifted.get(obj) ?? 0;
+      const gx = obj.x;
+      const gy = obj.y + lift;
+      projection.warp(gx, gy, t, out);
+      this.moved.push(obj);
+      this.movedAt.push(obj.x, obj.y);
+      obj.x = out.x;
+      // Something in the air stands as far above its place on the snow as a tower of that height would.
+      obj.y = lift > 0 ? out.y - lift * (1 + (projection.scaleAt(gx, gy) * TILT.stand - 1) * t) : out.y;
+    }
+    terrain.renderer.render(this.terrainView());
+  }
+
+  private fromMap(): void {
+    const moved = this.moved;
+    const at = this.movedAt;
+    for (let i = 0; i < moved.length; i++) {
+      moved[i].x = at[i * 2];
+      moved[i].y = at[i * 2 + 1];
+    }
+    moved.length = 0;
+    at.length = 0;
+  }
+
+  /** A world point on the map that is showing: itself on the classic map and in the field view. */
+  private onMap(world: Vec): Vec {
+    return this.tilt > 0 && this.terrain ? this.terrain.projection.warp(world.x, world.y, this.tilt) : world;
+  }
+
+  /** The world point under a point of the screen. Null above the skyline of the Dimensional Map, where there is none. */
+  screenToWorld(x: number, y: number): Vec | null {
+    const at = this.cameras.main.getWorldPoint(x, y);
+    if (this.tilt > 0 && this.terrain) return this.terrain.projection.unwarp(at.x, at.y, this.tilt);
+    return { x: at.x, y: at.y };
+  }
+
+  /** The world rectangle and the resort, as they lie on the map that is showing. */
+  private mapWorld(): Box {
+    return this.tilt > 0 && this.terrain ? this.terrain.projection.worldBoxAt(this.tilt) : FLAT_WORLD;
+  }
+
+  private mapResort(): Box {
+    return this.tilt > 0 && this.terrain ? this.terrain.projection.resortBoxAt(this.tilt) : RESORT_BOUNDS;
+  }
+
+  /** What may be skipped as off screen. On the tilted map the screen is not a rectangle of the world, so nothing is. */
+  private seen(): { x: number; y: number; right: number; bottom: number } {
+    return this.tilt > 0 ? EVERYWHERE : this.cameras.main.worldView;
   }
 
   private sprite(name: string, x: number, y: number, depth?: number): Img {
@@ -516,11 +703,40 @@ export class WorldScene extends Phaser.Scene {
     img.setData('frame', name);
   }
 
+  /**
+   * The cable, in map coordinates. On the Dimensional Map it runs over the tower heads as the terrain renderer
+   * draws them: taller toward the camera, and grown with the towers on the overview.
+   */
   private cablePoints(side: number): Vec[] {
-    const pts: Vec[] = [{ x: LIFT.base.x + side * 27, y: LIFT.base.y - 96 }];
-    for (const t of LIFT_TOWERS) pts.push({ x: t.pos.x + side * 27, y: t.pos.y - CABLE_HEIGHT });
-    pts.push({ x: LIFT.top.x + side * 27, y: LIFT.top.y - 96 });
+    const t = this.tilt;
+    const projection = t > 0 ? (this.terrain?.projection ?? null) : null;
+    const zoom = this.cameras.main.zoom;
+    const at = (pos: Vec, height: number, grow: number): Vec => {
+      const x = pos.x + side * 27;
+      if (!projection) return { x, y: pos.y - height };
+      const foot = projection.warp(x, pos.y, t);
+      const tall = height * (1 + (projection.scaleAt(x, pos.y) * TILT.stand * clamp(TOWER_GROW.from / zoom, 1, grow) - 1) * t);
+      return { x: foot.x, y: foot.y - tall };
+    };
+    const pts: Vec[] = [at(LIFT.base, 96, TOWER_GROW.terminal)];
+    for (const tower of LIFT_TOWERS) pts.push(at(tower.pos, CABLE_HEIGHT, tower.number === 3 ? TOWER_GROW.three : TOWER_GROW.tower));
+    pts.push(at(LIFT.top, 96, TOWER_GROW.terminal));
     return pts;
+  }
+
+  private drawCable(): void {
+    const zoom = this.cameras.main.zoom;
+    const key = this.tilt > 0 ? `${this.tilt.toFixed(4)}|${zoom.toFixed(4)}` : 'flat';
+    if (key === this.cableKey) return;
+    this.cableKey = key;
+    this.cable.clear();
+    for (const side of [-1, 1]) {
+      const pts = this.cablePoints(side);
+      this.cable.lineStyle(5, hex(PAL.ink), 0.9);
+      this.cable.strokePoints(pts, false);
+      this.cable.lineStyle(2, 0x9fb0c8, 1);
+      this.cable.strokePoints(pts, false);
+    }
   }
 
   private placeIcons = new Map<LandmarkId, Img>();
@@ -528,23 +744,22 @@ export class WorldScene extends Phaser.Scene {
   private buildLift(): void {
     for (const t of LIFT_TOWERS) {
       const img = this.sprite(`tower-${t.number}`, t.pos.x, t.pos.y);
+      this.terrainArt.push(img);
       // Tower Three is a landmark and stays on the overview; the others are drawn there as ticks on the lift line.
       if (t.number === 3) {
         this.standouts.push({ img, max: 1.75 });
         this.placeIcons.set(t.id, img);
       } else this.fine.push(img);
     }
-    this.standouts.push({ img: this.sprite('terminal', LIFT.base.x, LIFT.base.y, LIFT.base.y + 46), max: 1.25 });
+    const bottom = this.sprite('terminal', LIFT.base.x, LIFT.base.y, LIFT.base.y + 46);
+    this.standouts.push({ img: bottom, max: 1.25 });
     const top = this.sprite('terminal', LIFT.top.x, LIFT.top.y, LIFT.top.y + 46);
     this.standouts.push({ img: top, max: 1.25 });
+    this.terrainArt.push(bottom, top);
     this.placeIcons.set('summit-station', top);
     this.cable = this.add.graphics().setDepth(DEPTH.cable);
-    for (const side of [-1, 1]) {
-      this.cable.lineStyle(5, hex(PAL.ink), 0.9);
-      this.cable.strokePoints(this.cablePoints(side), false);
-      this.cable.lineStyle(2, 0x9fb0c8, 1);
-      this.cable.strokePoints(this.cablePoints(side), false);
-    }
+    this.flat.add(this.cable);
+    this.drawCable();
     for (let i = 0; i < 9; i++) {
       const chair = this.sprite('chair', 0, 0);
       this.chairs.push(chair);
@@ -557,6 +772,7 @@ export class WorldScene extends Phaser.Scene {
     for (const b of BUILDINGS) {
       const l = LANDMARKS[b.id];
       const img = this.sprite(b.id, l.pos.x, l.pos.y + b.height / 2);
+      this.terrainArt.push(img);
       this.standouts.push({ img, max: boost[b.id] ?? 1.5 });
       this.placeIcons.set(b.id, img);
     }
@@ -656,7 +872,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private makeText(text: string, size: number, color = '#ffffff', style = 'bold'): Phaser.GameObjects.Text {
-    return this.add
+    const label = this.add
       .text(0, 0, text, {
         fontFamily: '"Trebuchet MS", "Segoe UI", system-ui, sans-serif',
         fontSize: `${size}px`,
@@ -669,6 +885,9 @@ export class WorldScene extends Phaser.Scene {
       .setResolution(2)
       .setOrigin(0, 0)
       .setDepth(DEPTH.label);
+    // Names are laid out on the screen and placed in map coordinates: they are never moved again.
+    this.flat.add(label);
+    return label;
   }
 
   private buildLabels(): void {
@@ -704,7 +923,9 @@ export class WorldScene extends Phaser.Scene {
       const label: Label = { key: id, text, pos: ZONES[id].anchor, offsetPx: 0, minZoom: 0, field: false, landmark: null, zone: id, rank: zoneRank[id], required: true, icon: null, alternates };
       this.labels.push(label);
       this.zoneLabels.set(id, label);
-      this.zoneChips.set(id, this.sprite(CHIP.open.name, 0, 0, DEPTH.label).setVisible(false));
+      const chip = this.sprite(CHIP.open.name, 0, 0, DEPTH.label).setVisible(false);
+      this.flat.add(chip);
+      this.zoneChips.set(id, chip);
     }
     // One name per trail, at the middle of its longest leg.
     const named = new Map<string, { length: number; pos: Vec }>();
@@ -829,12 +1050,11 @@ export class WorldScene extends Phaser.Scene {
           app.pointerWorld = null;
           return;
         }
-        const world = this.cameras.main.getWorldPoint(point.x, point.y);
-        app.pointerWorld = { x: world.x, y: world.y };
+        app.pointerWorld = this.screenToWorld(point.x, point.y);
       },
       tap: (tap) => {
-        const world = this.cameras.main.getWorldPoint(tap.x, tap.y);
-        const pos = { x: world.x, y: world.y };
+        // Above the skyline of the Dimensional Map there is no mountain under the pointer: that is a click on nothing too.
+        const pos = this.screenToWorld(tap.x, tap.y) ?? { x: -1e5, y: -1e5 };
         if (app.view === 'ops' && !inWorld(pos)) {
           // The foothills around the resort are scenery. A click out there is a click on nothing: it can
           // clear the selection, but it never selects, targets or sets a waypoint.
@@ -895,9 +1115,10 @@ export class WorldScene extends Phaser.Scene {
    */
   private clampOps(center: Vec, zoom: number): Vec {
     const slack = this.clearOffset(zoom);
+    const box = this.mapWorld();
     return {
-      x: clamp(center.x, Math.min(0, slack.x), WORLD.width + Math.max(0, slack.x)),
-      y: clamp(center.y, Math.min(0, slack.y), WORLD.height + Math.max(0, slack.y)),
+      x: clamp(center.x, box.minX + Math.min(0, slack.x), box.maxX + Math.max(0, slack.x)),
+      y: clamp(center.y, box.minY + Math.min(0, slack.y), box.maxY + Math.max(0, slack.y)),
     };
   }
 
@@ -933,7 +1154,8 @@ export class WorldScene extends Phaser.Scene {
         const pad = 34;
         if (at.x < c.l + pad || at.x > c.r - pad || at.y < c.t + pad || at.y > c.b - pad) {
           const slack = this.clearOffset(this.opsZoom);
-          this.reveal = this.clampOps({ x: place.x + slack.x, y: place.y + slack.y }, this.opsZoom);
+          const on = this.onMap(place);
+          this.reveal = this.clampOps({ x: on.x + slack.x, y: on.y + slack.y }, this.opsZoom);
         }
       }
     }
@@ -948,8 +1170,9 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  private static fitCenter(): Vec {
-    return { x: (RESORT_BOUNDS.minX + RESORT_BOUNDS.maxX) / 2, y: (RESORT_BOUNDS.minY + RESORT_BOUNDS.maxY) / 2 };
+  private fitCenter(): Vec {
+    const box = this.mapResort();
+    return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
   }
 
   /** The zoom at which the whole resort, summit ridge to valley road, fits the map area the HUD leaves free. */
@@ -957,12 +1180,13 @@ export class WorldScene extends Phaser.Scene {
     const i = this.app.insets;
     const w = Math.max(160, this.scale.width - i.left - i.right - FIT_PAD * 2);
     const h = Math.max(160, this.scale.height - i.top - i.bottom - FIT_PAD * 2);
-    return Math.min(w / (RESORT_BOUNDS.maxX - RESORT_BOUNDS.minX), h / (RESORT_BOUNDS.maxY - RESORT_BOUNDS.minY));
+    const box = this.mapResort();
+    return Math.min(w / (box.maxX - box.minX), h / (box.maxY - box.minY));
   }
 
-  /** For the browser checks: the fitted zoom and the world rows it has to show. */
-  fitInfo(): { zoom: number; top: number; bottom: number; adjusted: boolean } {
-    return { zoom: this.fitZoom(), top: RESORT_BOUNDS.minY, bottom: RESORT_BOUNDS.maxY, adjusted: this.opsAdjusted };
+  /** For the browser checks: the fitted zoom, the world rows it has to show, and the same resort as a box on the map that is showing. */
+  fitInfo(): { zoom: number; top: number; bottom: number; adjusted: boolean; box: Box } {
+    return { zoom: this.fitZoom(), top: RESORT_BOUNDS.minY, bottom: RESORT_BOUNDS.maxY, adjusted: this.opsAdjusted, box: { ...this.mapResort() } };
   }
 
   private zoomOps(factor: number, anchor: { x: number; y: number } | null): void {
@@ -980,7 +1204,7 @@ export class WorldScene extends Phaser.Scene {
     }
     this.opsZoom = next;
     this.opsAdjusted = next > fit * 1.02;
-    if (!this.opsAdjusted) this.opsCenter = WorldScene.fitCenter();
+    if (!this.opsAdjusted) this.opsCenter = this.fitCenter();
   }
 
   /** How far the map's centre sits from the screen centre, in world units, because HUD panels cover part of the screen. */
@@ -989,7 +1213,8 @@ export class WorldScene extends Phaser.Scene {
     let bottom = i.bottom;
     if (this.app.mapAtTop) {
       // On a narrow screen the fitted resort sits against the top of the free space, clear of a bottom sheet.
-      const need = (RESORT_BOUNDS.maxY - RESORT_BOUNDS.minY) * this.fitZoom() + FIT_PAD * 2;
+      const box = this.mapResort();
+      const need = (box.maxY - box.minY) * this.fitZoom() + FIT_PAD * 2;
       bottom = Math.max(bottom, this.scale.height - i.top - need);
     }
     return { x: (i.left - i.right) / 2 / zoom, y: (i.top - bottom) / 2 / zoom };
@@ -1000,13 +1225,17 @@ export class WorldScene extends Phaser.Scene {
     let landmark: LandmarkId | null = null;
     // A fingertip is wider than a cursor, so a landmark's marker can be touched from a little further out.
     const best = (finger ? 30 : 26) / zoom;
+    // On the tilted map the reach is measured where it is seen, on the map, so a marker is as easy to hit from above as from the side.
+    const tilted = this.tilt > 0 && screen !== null;
+    const from = tilted ? this.cameras.main.getWorldPoint((screen as Vec).x, (screen as Vec).y) : pos;
+    const away = (id: LandmarkId): number => dist(tilted ? this.onMap(LANDMARKS[id].pos) : LANDMARKS[id].pos, from);
     for (const id of Object.keys(LANDMARKS) as LandmarkId[]) {
       const l = LANDMARKS[id];
       if (l.kind === 'zone') continue;
       const building = BUILDINGS.find((b) => b.id === id);
       const reach = building ? Math.max(best, building.width / 2) : best;
-      const d = dist(l.pos, pos);
-      if (d < reach && (landmark === null || d < dist(LANDMARKS[landmark].pos, pos))) landmark = id;
+      const d = away(id);
+      if (d < reach && (landmark === null || d < away(landmark))) landmark = id;
     }
     // A landmark name that stands off on a leader line is part of its landmark.
     if (!landmark && screen && this.app.view === 'ops') {
@@ -1027,7 +1256,8 @@ export class WorldScene extends Phaser.Scene {
 
   worldToScreen(world: Vec): Vec {
     const cam = this.cameras.main;
-    return { x: (world.x - cam.midPoint.x) * cam.zoom + cam.width / 2, y: (world.y - cam.midPoint.y) * cam.zoom + cam.height / 2 };
+    const at = this.onMap(world);
+    return { x: (at.x - cam.midPoint.x) * cam.zoom + cam.width / 2, y: (at.y - cam.midPoint.y) * cam.zoom + cam.height / 2 };
   }
 
   // --- frame -----------------------------------------------------------------
@@ -1059,6 +1289,14 @@ export class WorldScene extends Phaser.Scene {
       this.refitting = this.opsAdjusted;
       this.reveal = null;
     }
+    // The Dimensional Map is built the first time it is asked for. The toast gets a frame to show before the build holds one up.
+    if (!this.terrain && !this.terrainFailed && this.terrainProbe.available && app.mapMode === 'dimensional') {
+      if (this.terrainIn === 0) {
+        this.terrainIn = 3;
+        app.toast('Building the Dimensional Map…', 'info');
+      } else if (--this.terrainIn === 0) this.buildTerrain();
+    }
+    this.terrain?.renderer.setDetail(app.settings.terrain === 'low' ? 'low' : 'high');
     this.revealSelection(dt);
     this.updateCamera(dt, s);
     this.syncDetail();
@@ -1305,11 +1543,12 @@ export class WorldScene extends Phaser.Scene {
     if (app.settings.reducedMotion) this.blend = target;
     else this.blend = target > this.blend ? Math.min(target, this.blend + dt * 3.4) : Math.max(target, this.blend - dt * 3.4);
     const e = this.blend * this.blend * (3 - 2 * this.blend);
+    this.stepTilt(dt, e, s);
 
     const fit = this.fitZoom();
     if (this.refitting) {
       // Fit Resort: ease back to the whole mountain, then hand over to the fitted view.
-      const home = WorldScene.fitCenter();
+      const home = this.fitCenter();
       const k = app.settings.reducedMotion ? 1 : 1 - Math.exp(-dt * 11);
       this.opsZoom = Math.exp(Math.log(this.opsZoom) + (Math.log(fit) - Math.log(this.opsZoom)) * k);
       this.opsCenter = { x: this.opsCenter.x + (home.x - this.opsCenter.x) * k, y: this.opsCenter.y + (home.y - this.opsCenter.y) * k };
@@ -1320,7 +1559,7 @@ export class WorldScene extends Phaser.Scene {
     }
     if (!this.opsAdjusted) {
       this.opsZoom = fit;
-      this.opsCenter = WorldScene.fitCenter();
+      this.opsCenter = this.fitCenter();
     }
     this.opsZoom = Math.max(this.opsZoom, fit);
     this.rideLook(dt, s);
@@ -1380,10 +1619,50 @@ export class WorldScene extends Phaser.Scene {
     const ox = this.opsCenter.x - shift.x;
     const oy = this.opsCenter.y - shift.y;
 
+    // The field camera's point is a place on the mountain; the map's is a place on the map. While the map is tilted
+    // the two are joined on the map.
+    const field = this.onMap({ x: fx, y: fy });
     cam.setZoom(zoom);
-    cam.centerOn(fx + (ox - fx) * e, fy + (oy - fy) * e);
-    app.camera = { zoom, x: cam.midPoint.x, y: cam.midPoint.y, blend: e };
+    cam.centerOn(field.x + (ox - field.x) * e, field.y + (oy - field.y) * e);
+    // The camera paints the background on the classic map and stands aside for the terrain canvas on the tilted one.
+    if (cam.transparent !== this.tilt > 0) cam.setBackgroundColor(this.tilt > 0 ? 'rgba(0,0,0,0)' : BACKDROP_INK);
+    app.camera = { zoom, x: cam.midPoint.x, y: cam.midPoint.y, blend: e, tilt: this.tilt };
+    this.warp.t = this.tilt;
+    this.warp.zoom = zoom;
     this.detail = smoothstep(DETAIL.from, DETAIL.to, zoom);
+    this.reportMap();
+  }
+
+  /**
+   * Turns the map between top-down and dimensional. The turn only ever happens on the operations map: the tilt is
+   * tied to the second half of the move from the field view, so the field view is top-down whatever the map is set to.
+   */
+  private stepTilt(dt: number, e: number, s: MissionState): void {
+    const app = this.app;
+    const terrain = this.terrain;
+    const on = terrain !== null && !terrain.renderer.lost && app.mapMode === 'dimensional' ? 1 : 0;
+    // With no graphics hardware every frame of the turn is a wait, so there the map changes in one step.
+    if (app.settings.reducedMotion || this.terrainProbe.software) this.dimEase = on;
+    else this.dimEase = on > this.dimEase ? Math.min(on, this.dimEase + dt * TILT.rate) : Math.max(on, this.dimEase - dt * TILT.rate);
+    const arrived = this.terrainProbe.software ? (e >= 0.999 ? 1 : 0) : smoothstep(0.5, 1, e);
+    const next = terrain ? smoothstep(0, 1, this.dimEase) * arrived : 0;
+    // The weather the terrain is lit by: flat grey light in a storm. Stepped, so a slow change is not a redraw every frame.
+    const steps = this.terrainProbe.software ? 8 : 40;
+    this.storm = Math.round(clamp((1 - s.weather.visibility) * 1.25, 0, 1) * steps) / steps;
+    if (next === this.tilt) return;
+    if (this.opsAdjusted && terrain) {
+      // Keep the place the player was looking at in the middle, and as much of the mountain on screen.
+      const fitBefore = this.fitZoom();
+      const world = terrain.projection.unwarp(this.opsCenter.x, this.opsCenter.y, this.tilt);
+      this.tilt = next;
+      if (world) this.opsCenter = terrain.projection.warp(world.x, world.y, next);
+      this.opsZoom = (this.opsZoom / fitBefore) * this.fitZoom();
+      if (this.reveal) this.reveal = null;
+    }
+    this.tilt = next;
+    // Ropes and old tracks are drawn once and kept: lay them again on the map as it is now.
+    this.ropeSignature = '';
+    this.rutsDirty = true;
   }
 
   /**
@@ -1456,14 +1735,26 @@ export class WorldScene extends Phaser.Scene {
    */
   private syncDetail(): void {
     const detail = this.detail;
-    if (Math.abs(detail - this.detailShown) > 0.004 || (detail === 0) !== (this.detailShown === 0) || (detail === 1) !== (this.detailShown === 1)) {
+    const tilt = this.tilt;
+    const turned = tilt !== this.tiltShown;
+    if (turned || Math.abs(detail - this.detailShown) > 0.004 || (detail === 0) !== (this.detailShown === 0) || (detail === 1) !== (this.detailShown === 1)) {
       this.detailShown = detail;
       const visible = detail > 0.01;
-      this.overview.setAlpha(1 - detail).setVisible(detail < 0.99);
+      // The painted ground gives way to the terrain as the map starts to tilt, and is gone for the rest of the turn.
+      const paint = 1 - smoothstep(0, TILT.fade, tilt);
+      this.overview.setAlpha((1 - detail) * paint).setVisible(detail < 0.99 && paint > 0);
+      for (const img of this.painted) img.setAlpha(paint).setVisible(paint > 0);
       for (const img of this.fine) img.setAlpha(detail).setVisible(visible);
       this.cable.setAlpha(detail).setVisible(visible);
       this.ropes.setAlpha(detail).setVisible(visible);
     }
+    if (turned) {
+      // The terrain renderer stands the trees, the buildings and the lift on the mountain: the scene's own copies sit out.
+      const filter = tilt > 0 ? this.cameras.main.id : 0;
+      if (this.terrainArt[0]?.cameraFilter !== filter) for (const img of this.terrainArt) img.cameraFilter = filter;
+      this.tiltShown = tilt;
+    }
+    this.drawCable();
     const zoom = this.cameras.main.zoom;
     for (const item of this.standouts) item.img.setScale(clamp(DETAIL.from / zoom, 1, item.max) / SUPERSAMPLE);
   }
@@ -1477,6 +1768,8 @@ export class WorldScene extends Phaser.Scene {
     img.setPosition(pos.x, pos.y - lift);
     img.setScale((flip ? -scale : scale) / SUPERSAMPLE, scale / SUPERSAMPLE);
     img.setDepth(pos.y);
+    if (lift > 0) this.lifted.set(img, lift);
+    else this.lifted.delete(img);
   }
 
   private syncActors(s: MissionState): void {
@@ -1674,7 +1967,7 @@ export class WorldScene extends Phaser.Scene {
     const gk = clamp(0.2 / zoom, 1, 2) * 0.92;
     const budget = this.app.touch ? TRACKS.touch : TRACKS.desktop;
     const still = this.app.settings.reducedMotion;
-    const view = this.cameras.main.worldView;
+    const view = this.seen();
     const close = this.detail > 0.3;
     const snow = this.app.sim.snow;
     const cap = Math.max(6, Math.round(budget.spray * this.quality));
@@ -2064,7 +2357,7 @@ export class WorldScene extends Phaser.Scene {
     const first = this.moxieWade === null;
     this.moxieWade = { ...m.pos };
     if (first) return;
-    const view = this.cameras.main.worldView;
+    const view = this.seen();
     if (m.pos.x < view.x - 40 || m.pos.x > view.right + 40 || m.pos.y < view.y - 40 || m.pos.y > view.bottom + 40) return;
     const stride = Math.round((m.pos.x + m.pos.y) / MOXIE_WADE);
     const pose: Pose = { id: 98, pos: m.pos, facing, kind: 'ski', lean: stride % 2 ? 0.4 : -0.4, intensity: 0.4, braking: 0, speed: this.moxieSpeed, surface, edge: stride, wedge: 0 };
@@ -2101,7 +2394,7 @@ export class WorldScene extends Phaser.Scene {
 
   /** Wind-blown snow streaming off the west wall of Hourglass Gully, wherever the gully is on screen. */
   private syncDrift(s: MissionState, dt: number, on: boolean): void {
-    const view = this.cameras.main.worldView;
+    const view = this.seen();
     const top = Math.max(view.y, GULLY_BOUNDS.minY);
     const bottom = Math.min(view.bottom, GULLY_BOUNDS.maxY);
     const blowing = on && dt > 0 && s.phase !== 'debrief' && !!this.app.tour?.tourDef.backcountry.includes('hourglass') && bottom - top > 60 && view.x < GULLY_BOUNDS.maxX && view.right > GULLY_BOUNDS.minX;
@@ -2299,7 +2592,7 @@ export class WorldScene extends Phaser.Scene {
     });
     this.drawRuts(rutCap);
     if (detail <= 0.01) return;
-    const view = this.cameras.main.worldView;
+    const view = this.seen();
     const seen = (p: TrackPoint): boolean => p.x > view.x - 30 && p.x < view.right + 30 && p.y > view.y - 30 && p.y < view.bottom + 30;
     riders.forEach((rider, i) => {
       const board = kinds[i];
@@ -2388,7 +2681,9 @@ export class WorldScene extends Phaser.Scene {
       const u = (i / this.chairs.length + this.chairPhase) % 1;
       const x = LIFT.top.x + (LIFT.base.x - LIFT.top.x) * u + 27;
       const y = LIFT.top.y + (LIFT.base.y - LIFT.top.y) * u;
-      chair.setPosition(x, y - this.cableLift(y)).setDepth(y + 1);
+      const lift = this.cableLift(y);
+      chair.setPosition(x, y - lift).setDepth(y + 1);
+      this.lifted.set(chair, lift);
     });
 
     for (const item of this.fences) {
@@ -2402,7 +2697,7 @@ export class WorldScene extends Phaser.Scene {
       for (const id of Object.keys(ZONES) as ZoneId[]) {
         const boundary = ZONES[id].kind === 'boundary';
         if (!boundary && s.zones[id].status === 'open') continue;
-        const line = (this.fenceLines.get(id) as Vec[]).map((p) => ({ x: p.x, y: p.y - 22 }));
+        const line = (this.fenceLines.get(id) as Vec[]).map((p) => ({ x: p.x, y: p.y - ROPE_HEIGHT }));
         this.ropes.lineStyle(5, hex(PAL.ink), 0.55);
         this.ropes.strokePoints(line, false);
         this.ropes.lineStyle(2.5, boundary ? hex(PAL.amber) : 0xff6a3d, 1);
@@ -3217,8 +3512,9 @@ export class WorldScene extends Phaser.Scene {
       }
       let clear = label.landmark === null ? { up: 4, down: 4, side: 4 } : { up: 7, down: 7, side: 7 };
       if (label.icon?.visible) {
+        // The icon's own box, about its foot. The Dimensional Map draws the same building a little taller.
         const b = label.icon.getBounds();
-        clear = { up: (label.pos.y - b.top) * zoom, down: Math.max(2, (b.bottom - label.pos.y) * zoom), side: (b.width / 2) * zoom };
+        clear = { up: (label.pos.y - b.top) * zoom * (1 + (TILT.stand - 1) * this.tilt), down: Math.max(2, (b.bottom - label.pos.y) * zoom), side: (b.width / 2) * zoom };
       } else if (label.landmark !== null && LANDMARKS[label.landmark].kind === 'treeline') {
         clear = { up: 9, down: 5, side: 0 };
       }
@@ -3283,9 +3579,10 @@ export class WorldScene extends Phaser.Scene {
 
     for (const marker of [this.waypointFlag, this.markPin]) {
       if (!marker.visible) continue;
+      // Where the marker stands on the map, and its box about that point.
       const b = marker.getBounds();
-      const at = this.worldToScreen({ x: b.x, y: b.y });
-      obstacles.push({ x: at.x, y: at.y, w: b.width * zoom, h: b.height * zoom });
+      const at = this.worldToScreen({ x: marker.x, y: marker.y });
+      obstacles.push({ x: at.x + (b.x - marker.x) * zoom, y: at.y + (b.y - marker.y) * zoom, w: b.width * zoom, h: b.height * zoom });
     }
 
     const placed = layoutLabels(specs, { bounds, obstacles, previous: this.labelSlots });

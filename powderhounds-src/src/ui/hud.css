@@ -35,10 +35,20 @@ body {
 #game {
   position: fixed;
   inset: 0;
+  background: #0f1a2c;
 }
 #game canvas {
+  position: relative;
   display: block;
   touch-action: none;
+}
+/* The Dimensional Map's terrain: its own canvas, under the game's, which is clear wherever the map is tilted. */
+#game canvas.terrain3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 kbd {
