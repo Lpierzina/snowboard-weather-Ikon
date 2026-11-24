@@ -105,7 +105,7 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 | Search, then tap the snow | Send Moxie. A bar with a Cancel button shows while a target is being placed |
 | Tap | Field view: move there. Operations map: select a zone or landmark |
 | One-finger drag, two-finger pinch | Operations map: pan and zoom. Neither ends as a selection |
-| 3D / 2D, beside Fit Resort | Operations map: Dimensional Map / Classic Top-Down Map |
+| 3D / 2D, beside Fit Resort | Operations map: Dimensional Map / Classic Top-Down Map. On an upright phone during a shift it stands above the zoom buttons, and steps aside while a sheet is open |
 | Set Waypoint, Follow Route | On the selected zone or landmark's sheet. Follow Route is also beside the objective |
 | Camera card, at the end of the crew strip | Patrol Camera: tap to open the photo, tap the photo for the next subject, tap the caption to pin, tap the cross to close. Info in the Tools tray shows a tool's photo without using it |
 | Map / Field, Pause, Radio | Top right. The stick is in the field view, since one finger drags the map. Dismounting on the map goes to the field view, and with nothing in reach the map's action button is Field View |
@@ -215,7 +215,7 @@ npm run powderhounds:camera-check # the Patrol Camera on both seeds: mouse, keyb
 npm run powderhounds:title-check # the opening screen: four links on desktop, upright phone and phone on its side, by tap, mouse and keyboard, with screenshots
 npm run powderhounds:tour-check # plays Kestrel to the Cache nine ways on a desktop and a phone-sized touch screen, with screenshots
 npm run powderhounds:hourglass-check # plays The Hourglass Traverse nine ways on a desktop and a phone-sized touch screen, with screenshots
-npm run powderhounds:terrain-check # the Dimensional Map: clicks, zoom, the switch to the classic map, all four scenarios, no-WebGL fallback, frame times, with screenshots
+npm run powderhounds:terrain-check # the Dimensional Map: clicks, zoom, the switch to the classic map, all four scenarios, an upright phone, no-WebGL fallback, frame times, with screenshots
 ```
 
 Every browser check opens on the map the game picks for the machine, which in a headless Chrome without a GPU is the classic one. `POWDERHOUNDS_MAP=dimensional` (or `classic`) in front of any of them holds every page it opens in that view. `terrain-check` always tests both.

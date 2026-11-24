@@ -2,7 +2,7 @@
 //
 //   node scripts/terrain-check.mjs                 checks plus screenshots
 //   node scripts/terrain-check.mjs --out /some/dir where the PNGs go (default e2e-output/terrain)
-//   node scripts/terrain-check.mjs --only toggle   one section: dimensional, toggle, scenarios, fallback, detail
+//   node scripts/terrain-check.mjs --only toggle   one section: dimensional, toggle, scenarios, phone, fallback, detail
 //   node scripts/terrain-check.mjs --origin http://127.0.0.1:5173   against a running dev server instead
 //
 // It proves the things a picture cannot: that a place on the mountain is where a click on it lands in both
@@ -29,6 +29,7 @@ const OUT = resolve(arg('out', join(here, '..', 'e2e-output', 'terrain')));
 const ONLY = arg('only', null);
 const ORIGIN = arg('origin', null);
 const CHROME = process.env.CHROME ?? '/usr/local/bin/google-chrome';
+const PHONE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 const CHROME_ARGS = ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 const ZONES = {
@@ -171,6 +172,27 @@ class Session {
     await sleep(350);
     return p;
   }
+  async tapWorld(pos) {
+    const p = await this.project(pos);
+    if (!(await this.onCanvas(p))) throw new Error(`World point ${Math.round(pos.x)},${Math.round(pos.y)} cannot be tapped at ${Math.round(p.x)},${Math.round(p.y)}`);
+    await this.page.touchscreen.tap(p.x, p.y);
+    await sleep(350);
+    return p;
+  }
+  /** Every control of the HUD that is on screen, by name, with its box. */
+  targets() {
+    return this.page.evaluate(() => {
+      const out = [];
+      for (const el of document.querySelectorAll('#hud [data-act]')) {
+        const r = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        if (r.width < 1 || r.height < 1 || style.visibility === 'hidden' || style.display === 'none') continue;
+        if (el.closest('.panel__scroll, .radio__list')) continue;
+        out.push({ name: `${el.dataset.act}${el.dataset.dir ? `:${el.dataset.dir}` : ''}${el.dataset.id ? `:${el.dataset.id}` : ''}`, x: r.left, y: r.top, w: r.width, h: r.height });
+      }
+      return out;
+    });
+  }
   async wheelAt(pos, delta) {
     const p = await this.project(pos);
     await this.page.mouse.move(p.x, p.y);
@@ -207,8 +229,8 @@ class Session {
  * Open the game and walk through the opening screen and the board to the operations map.
  * `map` pins the map view for the visit; null leaves it to the game and the saved setting.
  */
-async function open(browser, origin, { width = 1366, height = 900, seed = 'STORMLINE-0412', map = null, init = null, settings = null } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+async function open(browser, origin, { width = 1366, height = 900, seed = 'STORMLINE-0412', map = null, init = null, settings = null, touch = false } = {}) {
+  const context = await browser.newContext(touch ? { viewport: { width, height }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, userAgent: PHONE_UA } : { viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -232,9 +254,11 @@ async function open(browser, origin, { width = 1366, height = 900, seed = 'STORM
   await page.goto(`${origin}/powderhounds/?${params}`);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 60000 });
   const session = new Session(page, errors);
-  await page.click('#start-patrol');
+  // A phone is driven with touches only: the game shows whichever controls suit the input used last.
+  const press = (selector) => (touch ? page.tap(selector) : page.click(selector));
+  await press('#start-patrol');
   await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 8000 });
-  await page.click('[data-act="close-overlay"]');
+  await press('[data-act="close-overlay"]');
   await page.waitForFunction(() => !document.querySelector('.overlay--board') && window.__powderhounds.view === 'ops', null, { timeout: 15000 });
   await session.setView('ops');
   return { context, page, session };
@@ -579,6 +603,104 @@ async function scenarios(browser, origin) {
   }
 }
 
+// --- small screens ------------------------------------------------------------------
+
+/** Sizes and spacing of the controls on screen: a finger needs 48 px, and no two may touch. */
+async function audit(s, stage, width, height) {
+  const t = await s.targets();
+  const small = t.filter((x) => x.w < 47.5 || x.h < 47.5);
+  ok(small.length === 0, `${stage}: every control is at least 48 px`, small.length ? small.map((x) => `${x.name} ${Math.round(x.w)}x${Math.round(x.h)}`).join(', ') : `${t.length} controls`);
+  const off = t.filter((x) => x.x < -0.5 || x.y < -0.5 || x.x + x.w > width + 0.5 || x.y + x.h > height + 0.5);
+  ok(off.length === 0, `${stage}: every control is fully on screen`, off.map((x) => x.name).join(', '));
+  const touching = [];
+  for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) if (overlap(t[i], t[j])) touching.push(`${t[i].name} / ${t[j].name}`);
+  ok(touching.length === 0, `${stage}: no two controls overlap`, touching.slice(0, 3).join('; '));
+}
+
+async function framed(s, stage) {
+  const covered = [];
+  const places = { ...ZONES, 'summit-station': LANDMARKS['summit-station'], 'base-lodge': LANDMARKS['base-lodge'], 'patrol-hut': LANDMARKS['patrol-hut'], 'aid-station': LANDMARKS['aid-station'] };
+  for (const [id, place] of Object.entries(places)) if (!(await s.onCanvas(await s.project(place.pos)))) covered.push(id);
+  ok(covered.length === 0, `${stage}: the summit, the base and every zone are on the fitted map, clear of the HUD`, covered.join(', '));
+}
+
+async function phone(browser, origin) {
+  const width = 390;
+  const height = 844;
+  console.log(`\n== Upright phone, ${width}x${height}, touch only ==`);
+  {
+    // The view is chosen the way a player would have, in Settings, not held by the address: the button has to work.
+    const { context, page, session: s } = await open(browser, origin, { width, height, touch: true, settings: { mapMode: 'dimensional' } });
+    await s.mode('dimensional');
+    const hud = () => page.evaluate(() => document.getElementById('hud').className);
+    ok(/hud--touch/.test(await hud()) && /hud--portrait/.test(await hud()), 'The phone gets the touch controls, upright');
+    ok((await s.map()).detail === 'low', 'A phone starts on low terrain detail', (await s.map()).detail);
+    const toggle = '.panel--briefing [data-act="panel-toggle"]';
+    if ((await page.getAttribute(toggle, 'aria-expanded')) === 'true') await page.tap(toggle);
+    await s.settle();
+    await framed(s, 'Phone, briefing folded');
+    ok(await page.isVisible('[data-act="map-mode"]'), 'Phone, briefing folded: the map view button is with the map tools');
+    await audit(s, 'Phone, briefing folded', width, height);
+    await s.shot('phone-briefing-dimensional-390x844');
+    await s.tapWorld(ZONES['north-bowl'].pos);
+    ok((await s.controls()).selection.zone === 'north-bowl', 'Phone: a tap selects North Bowl on the Dimensional Map');
+    await page.tap('[data-act="deselect"]');
+
+    // Into the shift: the Tools button and the action button join the bottom row.
+    if ((await page.getAttribute(toggle, 'aria-expanded')) !== 'true') await page.tap(toggle);
+    await page.tap('[data-act="stage"][data-staged="0"]');
+    await page.tap('[data-act="head-out"]');
+    await page.waitForFunction(() => window.__powderhounds.state.phase === 'opening', null, { timeout: 30000 });
+    if ((await page.evaluate(() => window.__powderhounds.view)) !== 'ops') await page.tap('.topbtns [data-act="view"]');
+    await page.waitForFunction(() => window.__powderhounds.view === 'ops' && window.__powderhounds.camera.blend > 0.99, null, { timeout: 60000 });
+    await s.mode('dimensional');
+    if (await page.isVisible('[data-act="hint-ok"]')) await page.tap('[data-act="hint-ok"]');
+    if (await page.isVisible('[data-act="deselect"]')) await page.tap('[data-act="deselect"]');
+    await s.settle();
+    ok(/hud--deck/.test(await hud()) && (await page.isVisible('[data-act="tray-toggle"]')), 'Phone, in the shift: the Tools button is on the bottom row');
+    ok(await page.isVisible('[data-act="map-mode"]'), 'Phone, in the shift: the map view button is still on screen');
+    await audit(s, 'Phone, in the shift', width, height);
+    await framed(s, 'Phone, in the shift');
+    await s.shot('phone-shift-dimensional-390x844');
+    await page.tap('[data-act="map-mode"]');
+    await s.mode('classic');
+    ok((await s.map()).saved === 'classic' && (await affine(s)), 'Phone: a tap on the button turns the map to the classic view');
+    await audit(s, 'Phone, classic map', width, height);
+    await s.shot('phone-shift-classic-390x844');
+    await page.tap('[data-act="map-mode"]');
+    await s.mode('dimensional');
+    ok((await s.map()).saved === 'dimensional' && !(await affine(s)), 'Phone: and back to the Dimensional Map');
+
+    // A sheet takes the lower half of the screen, and the button gives way to it.
+    await s.tapWorld(LANDMARKS['timberline-cache'].pos);
+    await sleep(600);
+    ok((await s.controls()).selection.landmark === 'timberline-cache', 'Phone: a tap selects Timberline Cache');
+    ok(!(await page.isVisible('[data-act="map-mode"]')), 'Phone: with a sheet open the map view button steps aside');
+    await audit(s, 'Phone, landmark sheet', width, height);
+    await page.tap('[data-act="deselect"]');
+    await sleep(300);
+    ok(await page.isVisible('[data-act="map-mode"]'), 'Phone: and comes back when the sheet closes');
+    ok(s.errors.length === 0, 'Phone: no page or console errors', s.errors.slice(0, 2).join(' | '));
+    await context.close();
+  }
+
+  console.log(`\n== Narrow window, ${width}x${height}, mouse ==`);
+  {
+    const { context, page, session: s } = await open(browser, origin, { width, height, map: 'dimensional' });
+    await s.mode('dimensional');
+    const toggle = '.panel--briefing [data-act="panel-toggle"]';
+    if ((await page.getAttribute(toggle, 'aria-expanded')) === 'true') await page.click(toggle);
+    await s.settle();
+    await framed(s, 'Narrow window, briefing folded');
+    await s.clickWorld(ZONES['spruce-glades'].pos);
+    ok((await s.controls()).selection.zone === 'spruce-glades', 'Narrow window: a click selects Spruce Glades');
+    await page.click('[data-act="deselect"]');
+    await s.shot('narrow-dimensional-390x844');
+    ok(s.errors.length === 0, 'Narrow window: no page or console errors', s.errors.slice(0, 2).join(' | '));
+    await context.close();
+  }
+}
+
 // --- the game does not need it ----------------------------------------------------
 
 async function fallback(browser, origin) {
@@ -721,7 +843,7 @@ async function main() {
   const { server, origin } = ORIGIN ? { server: null, origin: ORIGIN.replace(/\/$/, '') } : await serveRepo();
   console.log(`PowderHounds terrain check against ${origin}/powderhounds/`);
   const browser = await chromium.launch({ executablePath: CHROME, args: CHROME_ARGS });
-  const sections = { dimensional, toggle, scenarios, fallback, detail };
+  const sections = { dimensional, toggle, scenarios, phone, fallback, detail };
   try {
     for (const [name, run] of Object.entries(sections)) {
       if (ONLY && ONLY !== name) continue;
