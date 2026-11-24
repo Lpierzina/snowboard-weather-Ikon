@@ -322,9 +322,9 @@ const inWorld = (p: Vec): boolean => p.x >= 0 && p.x <= WORLD.width && p.y >= 0 
 /**
  * The Dimensional Map. How fast the map turns between its two views, how much taller a standing thing is drawn
  * there (the terrain renderer's own number for its trees and towers), and how soon the painted top-down ground
- * gives way to the terrain as the turn begins.
+ * gives way to the terrain as the turn begins. `sheet` is the height of a folded sheet's one row on an upright screen.
  */
-const TILT = { rate: 2.4, stand: 1.12, fade: 0.3 } as const;
+const TILT = { rate: 2.4, stand: 1.12, fade: 0.3, sheet: 82 } as const;
 const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
 /** Height of a closure rope above the snow. */
 const ROPE_HEIGHT = 22;
@@ -1179,9 +1179,17 @@ export class WorldScene extends Phaser.Scene {
   private fitZoom(): number {
     const i = this.app.insets;
     const w = Math.max(160, this.scale.width - i.left - i.right - FIT_PAD * 2);
-    const h = Math.max(160, this.scale.height - i.top - i.bottom - FIT_PAD * 2);
+    const h = Math.max(160, this.scale.height - i.top - i.bottom - this.sheetRow() - FIT_PAD * 2);
     const box = this.mapResort();
     return Math.min(w / (box.maxX - box.minX), h / (box.maxY - box.minY));
+  }
+
+  /**
+   * On an upright screen the flat sheet is narrow enough to clear the folded sheet's one row without being
+   * asked to. The Dimensional Map is taller, with the peaks and the sky over them, so its fit leaves that row free.
+   */
+  private sheetRow(): number {
+    return this.app.mapAtTop ? TILT.sheet * this.tilt : 0;
   }
 
   /** For the browser checks: the fitted zoom, the world rows it has to show, and the same resort as a box on the map that is showing. */

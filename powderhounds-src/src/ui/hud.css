@@ -2873,6 +2873,28 @@ button:focus-visible {
 .hud--touch.hud--portrait.hud--ops .hud-bottom {
   bottom: 74px;
 }
+/*
+ * An upright phone in play has the Tools button and the action button on the bottom row, and three map
+ * tools fit beside them. The map view button stands on the row above, over the zoom button, and gives
+ * way to a sheet, the tools tray or a target bar, which take that part of the screen.
+ */
+.hud--touch.hud--portrait.hud--deck .maptools {
+  position: relative;
+}
+.hud--touch.hud--portrait.hud--deck .tbtn--mode {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+}
+.hud--touch.hud--portrait.hud--deck.hud--panel .tbtn--mode,
+.hud--touch.hud--portrait.hud--deck.hud--panel-min .tbtn--mode,
+.hud--touch.hud--portrait.hud--deck.hud--tray .tbtn--mode,
+.hud--touch.hud--portrait.hud--deck.hud--targeting .tbtn--mode {
+  display: none;
+}
+.hud--touch.hud--portrait.hud--ops.hud--deck:not(.hud--panel, .hud--panel-min, .hud--tray, .hud--targeting) .hud-bottom {
+  bottom: 120px;
+}
 /* The tray opens between the objective and the thumbs. On a short screen its grid scrolls. `--head-b` is set by the HUD. */
 .hud--touch.hud--portrait .hud-tray {
   left: 6px;

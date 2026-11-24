@@ -763,6 +763,7 @@ export class Hud {
       calm ? 'hud--calm' : '',
       focus ? 'hud--focus' : '',
       dockOn ? 'hud--dock' : '',
+      deckOn ? 'hud--deck' : '',
     ]
       .filter(Boolean)
       .join(' ');
