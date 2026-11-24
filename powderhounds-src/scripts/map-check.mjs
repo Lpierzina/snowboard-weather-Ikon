@@ -9,6 +9,7 @@
 // drives the game with real mouse and keyboard input.
 
 import { chromium } from 'playwright-core';
+import { withMap } from './map-mode.mjs';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -185,7 +186,7 @@ async function open(browser, origin, width, height, query = '') {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
-  await page.goto(`${origin}/powderhounds/${query}`);
+  await page.goto(withMap(`${origin}/powderhounds/${query}`));
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   const session = new Session(page, errors);
   // The opening screen first, then the storm board.

@@ -450,6 +450,8 @@ export class Hud {
         else if (d.key === 'shake') app.saveSettings({ shake: on ? 'subtle' : 'off' });
         else if (d.key === 'camera') app.saveSettings({ camera: on ? 'cinematic' : 'classic' });
         else if (d.key === 'rideHud') app.saveSettings({ rideHud: on });
+        else if (d.key === 'mapMode') app.setMapMode(on ? 'dimensional' : 'classic');
+        else if (d.key === 'terrain') app.saveSettings({ terrain: on ? 'high' : 'low' });
         break;
       }
       case 'hint-ok':
@@ -490,6 +492,9 @@ export class Hud {
         break;
       case 'fit':
         app.fitResort();
+        break;
+      case 'map-mode':
+        app.toggleMapMode();
         break;
       case 'panel-toggle':
         if (app.selection.zone || app.selection.landmark) this.infoMin = !this.infoMin;
@@ -758,6 +763,7 @@ export class Hud {
       calm ? 'hud--calm' : '',
       focus ? 'hud--focus' : '',
       dockOn ? 'hud--dock' : '',
+      deckOn ? 'hud--deck' : '',
     ]
       .filter(Boolean)
       .join(' ');

@@ -23,7 +23,9 @@ try {
   const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'game',
-    backgroundColor: '#0f1a2c',
+    // The canvas itself is clear and the scene's camera paints the background, so that on the Dimensional Map the
+    // camera can stand aside and the terrain canvas underneath shows through. The colour is on #game, in hud.css.
+    transparent: true,
     scale: { mode: Phaser.Scale.RESIZE, width: window.innerWidth, height: window.innerHeight },
     render: { antialias: true, roundPixels: false, powerPreference: 'high-performance' },
     audio: { noAudio: true },
@@ -109,6 +111,14 @@ try {
     labelBoxes: () => scene.placedLabels(),
     /** The zoom that fits the whole resort, and the world rows it shows. */
     fit: () => scene.fitInfo(),
+    /** Which map the operations view is showing, and what the Dimensional Map's terrain renderer is doing. */
+    get map() {
+      return { mode: app.mapMode, pinned: app.mapPin, saved: app.settings.mapMode, ...app.map };
+    },
+    /** The world point under a screen point: null above the skyline of the Dimensional Map. */
+    unproject: (screen: { x: number; y: number }) => scene.screenToWorld(screen.x, screen.y),
+    /** Milliseconds for one terrain frame, GPU work included. Null on the classic map. */
+    terrainFrame: () => scene.timeTerrain(),
   };
 } catch (error) {
   fail(`PowderHounds could not start: ${error instanceof Error ? error.message : String(error)}`);

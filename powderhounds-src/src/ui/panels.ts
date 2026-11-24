@@ -794,6 +794,16 @@ export function landmarkPanel(app: App, id: LandmarkId, min = false): string {
   </aside>`;
 }
 
+/** Dimensional Map or Classic Top-Down Map. Left out where the Dimensional Map cannot be drawn: there is nothing to switch to. */
+function mapModeButton(app: App): string {
+  if (!app.map.available) return '';
+  const dimensional = app.mapMode === 'dimensional';
+  const key = app.touch ? '' : ' (P)';
+  const now = dimensional ? 'Dimensional Map' : 'Classic Top-Down Map';
+  const other = dimensional ? 'Classic Top-Down Map' : 'Dimensional Map';
+  return `<button type="button" class="tbtn tbtn--wide tbtn--fit tbtn--mode${dimensional ? ' is-on' : ''}" data-act="map-mode" data-mode="${app.mapMode}" aria-pressed="${dimensional}" aria-label="Map view: ${now}. Switch to the ${other}${key}"${app.touch ? '' : ` title="Switch to the ${other} (P)"`}>${dimensional ? ICON.relief : ICON.flat}<span>${dimensional ? '3D' : '2D'}<b> ${dimensional ? 'Dimensional' : 'Classic'}</b></span></button>`;
+}
+
 export function mapTools(app: App): string {
   if (app.view !== 'ops') return '';
   const touch = app.touch;
@@ -801,6 +811,7 @@ export function mapTools(app: App): string {
     <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>
     <button type="button" class="tbtn" data-act="zoom" data-dir="-1" aria-label="Zoom out">${ICON.minus}</button>
     <button type="button" class="tbtn tbtn--wide tbtn--fit" data-act="fit" aria-label="Fit Resort: show the whole mountain${touch ? '' : ' (F)'}"${touch ? '' : ' title="Fit Resort (F)"'}>${ICON.fit}<span>Fit<b> Resort</b></span></button>
+    ${mapModeButton(app)}
   </div>
   <div class="legend" aria-label="Map legend">
     <span><i class="lg lg--groomed"></i>Groomed run</span><span><i class="lg lg--cat"></i>Cat track</span><span><i class="lg lg--traverse"></i>Patrol traverse</span><span><i class="lg lg--trail"></i>Ski trail</span><span><i class="lg lg--lift"></i>Chairlift</span>
@@ -918,6 +929,7 @@ const CONTROLS: [string, string][] = [
   ['M', 'Operations map / field view'],
   ['Scroll / drag', 'Map: zoom and pan. Opening or closing a panel leaves the view where you put it'],
   ['F', 'Map: Fit Resort, the whole mountain back in view'],
+  ['P', 'Map: Dimensional Map, the mountain in relief, or the Classic Top-Down Map. The same places and routes in both'],
   ['Space', 'Pause'],
   ['Esc', 'Cancel targeting or close a panel'],
 ];
@@ -932,6 +944,7 @@ const TOUCH_CONTROLS: [string, string][] = [
   ['Map / Field', 'The operations map and the field view of the same mountain. The stick is in the field view; the map is dragged'],
   ['Map: drag and pinch', 'One finger moves the map, two fingers zoom. The + and − buttons and Fit Resort do the same'],
   ['Map: tap', 'Select a zone or landmark, then Set Waypoint'],
+  ['Map: 3D / 2D', 'Beside Fit Resort. The Dimensional Map shows the mountain in relief; the Classic Top-Down Map is the flat sheet. The same places and routes in both'],
   ['Follow Route', 'Travel to the waypoint. Stop, or the stick, takes over'],
   ['Pause', 'Pause, settings and this list'],
 ];
@@ -1028,6 +1041,12 @@ export function settingsOverlay(app: App): string {
     ${toggle('shake', st.shake === 'subtle', 'Camera shake', st.shake === 'subtle' ? 'Subtle' : 'Off')}
     ${toggle('camera', st.camera === 'cinematic' && !st.reducedMotion, 'Riding camera', st.reducedMotion ? 'Off with reduced motion: the classic view, fixed on you' : st.camera === 'cinematic' ? 'Looks ahead of you and eases back with speed' : 'Classic: fixed on you, one zoom')}
     ${toggle('rideHud', st.rideHud, 'Riding HUD', st.rideHud ? 'Panels step back while you ride. Hover, focus or U brings them up' : 'Off: every panel stays up while you ride')}
+    ${
+      app.map.available
+        ? toggle('mapMode', app.mapMode === 'dimensional', 'Dimensional map', app.mapMode === 'dimensional' ? 'The operations map shows the mountain in relief. Off for the classic top-down map' : 'Off: the classic top-down map. The field view is top-down either way') +
+          toggle('terrain', st.terrain === 'high', 'Terrain detail', st.terrain === 'high' ? 'High: the full mountain mesh and every tree' : 'Low: a lighter mesh and forest, for a slower machine')
+        : '<p class="sheet__note">Dimensional map: not available. This browser is not providing WebGL 2, so the classic top-down map is in use.</p>'
+    }
     ${button('close-overlay', 'Done', { primary: true })}
   </div></div>`;
 }

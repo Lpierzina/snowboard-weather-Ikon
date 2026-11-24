@@ -980,13 +980,14 @@ function paintSpruceBand(ctx: CanvasRenderingContext2D, props: readonly Prop[], 
 
 // --- trails, base and pads --------------------------------------------------
 
-function paintTrails(ctx: CanvasRenderingContext2D): void {
+function paintTrails(ctx: CanvasRenderingContext2D, texel: number = TEXEL, x0 = 0, y0 = 0): void {
   const lines = EDGES.map((e) => ({ e, pts: smoothPath(e.points, 3) }));
   // Beds go on their own layer at full strength and are composited once, so
   // overlapping trails do not stack into bright patches at junctions.
   const layer = makeCanvas(ctx.canvas.width, ctx.canvas.height);
   const bed = layer.ctx;
-  bed.scale(1 / TEXEL, 1 / TEXEL);
+  bed.scale(1 / texel, 1 / texel);
+  bed.translate(-x0, -y0);
   for (const { e, pts } of lines) stroke(bed, pts, e.kind === 'groomed' ? 172 : e.kind === 'cat-track' ? 92 : e.kind === 'trail' ? 58 : 44, '#f4f8ff');
   for (const p of [LIFT.base, LIFT.top, NODES.cache]) {
     bed.fillStyle = '#f4f8ff';
@@ -1314,6 +1315,25 @@ function paintBackdrop(trees: readonly Tree[]): HTMLCanvasElement {
     }
   }
   ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+/**
+ * What lies on the snow and is not the snow itself: the groomed runs, cat tracks and trails, the packed
+ * pads, the base area and the valley road, on a transparent canvas. The Dimensional Map drapes this over
+ * its terrain, so a road is the same road in both views. `texel` is world units per pixel.
+ */
+export function paintSurface(x0: number, y0: number, width: number, height: number, texel: number): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(Math.round(width / texel), Math.round(height / texel));
+  ctx.save();
+  ctx.scale(1 / texel, 1 / texel);
+  ctx.translate(-x0, -y0);
+  stroke(ctx, [LIFT.base, LIFT.top], 96, 'rgba(240,246,255,0.42)');
+  paintBase(ctx);
+  paintRoad(ctx, x0, x0 + width);
+  paintTrails(ctx, texel, x0, y0);
+  paintPads(ctx);
+  ctx.restore();
   return canvas;
 }
 
