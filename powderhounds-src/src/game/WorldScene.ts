@@ -25,6 +25,7 @@ import type { MissionState, Phase, RiderKind, SimEvent, TourState, ZoneStatus } 
 import type { Frame } from './art/atlas';
 import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
+import { treeFrame } from './art/species';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
@@ -476,7 +477,7 @@ export class WorldScene extends Phaser.Scene {
     this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, pts: smoothPath(edge.points, 3) }));
 
     for (const p of props) {
-      const name = p.kind === 'old-spruce' ? 'old-spruce' : `${p.kind}-${p.variant}`;
+      const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant}`;
       const img = this.sprite(name, p.pos.x, p.pos.y).setScale(p.scale / SUPERSAMPLE);
       this.fine.push(img);
       this.props.push(img);
