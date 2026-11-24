@@ -86,6 +86,7 @@ On a desktop, a tablet or a phone on its side the whole poster is shown as one p
 | `M` | Operations map / field view |
 | Scroll, drag | Operations map: zoom and pan |
 | `F` | Operations map: fit the whole resort (the Fit Resort button) |
+| `P` | Operations map: Dimensional Map / Classic Top-Down Map (the 3D / 2D button beside Fit Resort) |
 | `Space` | Pause |
 | `H` | Controls |
 | `Esc` | Cancel targeting or close a panel |
@@ -104,9 +105,12 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 | Search, then tap the snow | Send Moxie. A bar with a Cancel button shows while a target is being placed |
 | Tap | Field view: move there. Operations map: select a zone or landmark |
 | One-finger drag, two-finger pinch | Operations map: pan and zoom. Neither ends as a selection |
+| 3D / 2D, beside Fit Resort | Operations map: Dimensional Map / Classic Top-Down Map |
 | Set Waypoint, Follow Route | On the selected zone or landmark's sheet. Follow Route is also beside the objective |
 | Camera card, at the end of the crew strip | Patrol Camera: tap to open the photo, tap the photo for the next subject, tap the caption to pin, tap the cross to close. Info in the Tools tray shows a tool's photo without using it |
 | Map / Field, Pause, Radio | Top right. The stick is in the field view, since one finger drags the map. Dismounting on the map goes to the field view, and with nothing in reach the map's action button is Field View |
+
+**Two map views.** The operations map has two views of the same mountain, switched with `P` or the 3D / 2D button beside Fit Resort and kept in Settings. The **Dimensional Map** shows Stormline Ridge in relief, seen from the south looking up at the summit: a lit terrain mesh with the summit ridge and its peaks, North Bowl as a basin under its headwall, Hourglass Gully as a chute between rock walls, the Kestrel ribs standing between their chutes, the forest, the buildings and the lift standing on the slope. The **Classic Top-Down Map** is the flat sheet. Zones, closures, routes, markers, waypoints, the crew and every name are the same objects at the same world coordinates in both, and a click or tap lands on the same place in either. The field view is top-down whichever map is chosen. The Dimensional Map is what opens on a machine with graphics hardware; where WebGL 2 is missing the game uses the classic map and does not offer the switch, and where WebGL is being run on the processor the classic map opens first and the switch still works. Settings also has **Terrain detail**: Low draws a mesh a quarter the size and a thinner forest.
 
 The controls follow whichever input was used last, so a touchscreen laptop can switch between the two at any time. A phone held upright gets a bottom sheet for the briefing and zone details that folds to one row; on its side the sheet takes the right-hand side. Setting a waypoint on open snow, away from any zone or landmark, is still a right-click or Shift-click.
 
@@ -211,7 +215,10 @@ npm run powderhounds:camera-check # the Patrol Camera on both seeds: mouse, keyb
 npm run powderhounds:title-check # the opening screen: four links on desktop, upright phone and phone on its side, by tap, mouse and keyboard, with screenshots
 npm run powderhounds:tour-check # plays Kestrel to the Cache nine ways on a desktop and a phone-sized touch screen, with screenshots
 npm run powderhounds:hourglass-check # plays The Hourglass Traverse nine ways on a desktop and a phone-sized touch screen, with screenshots
+npm run powderhounds:terrain-check # the Dimensional Map: clicks, zoom, the switch to the classic map, all four scenarios, no-WebGL fallback, frame times, with screenshots
 ```
+
+Every browser check opens on the map the game picks for the machine, which in a headless Chrome without a GPU is the classic one. `POWDERHOUNDS_MAP=dimensional` (or `classic`) in front of any of them holds every page it opens in that view. `terrain-check` always tests both.
 
 `tour-check` plays whole tours through the page with real mouse, keyboard and touch events: a clean run on each kind of screen, a guest who misses the Cache Road turn (called back in one, lost and found in the other), a tree-well rescue by sled and by snowcat, an avalanche with two guests caught, and groups of five and ten. `--only clean,avalanche` runs some of them, `--speed` sets the simulation speed (3 by default), and `--captures <dir>` copies the named pictures there.
 
@@ -220,6 +227,8 @@ npm run powderhounds:hourglass-check # plays The Hourglass Traverse nine ways on
 `touch-check` drives Chrome's touch emulation: real touch and pointer events, multi-touch included, but not a phone. It cannot show how the controls feel under a thumb, or what Safari on iOS does with its toolbars and edge swipes.
 
 The poster is `powderhounds-src/art/moxie-leads-through-the-storm.jpg`, kept exactly as supplied (`npm test` checks its hash). The game serves three WebP files derived from it in `powderhounds-src/src/assets/title/`: the whole poster (1024 x 576), the upright-phone crop (568 x 576, from x = 456, right of the lettering) and a 48 x 27 blur used while the poster loads and to extend it on screens of another shape. `npm --prefix powderhounds-src run title-art` writes them again with ffmpeg; the poster itself is never rewritten. The screen's markup is in `powderhounds-src/index.html` and its layout in `src/ui/title.css`, so it paints before the game script has run; `src/ui/title.ts` wires the button.
+
+**How the Dimensional Map is drawn.** `terrainHeight(x, y)` in `src/sim/terrain-height.ts` stands the mountain up: it takes the relief the riding rules read (`elevation` in `relief.ts`, which it does not change and which nothing in the rules reads back through it) and sculpts the features the flat map could only shade, from the same zone polygons, rock outlines and rib lines in `resort.ts`. `src/game/terrain3d/` samples it into a height grid, and one small WebGL 2 renderer on its own canvas under the game's draws that grid as a lit mesh with baked terrain shadows, the runs and roads draped on it, and the trees, buildings and lift towers as sprites standing on it at their world coordinates. The camera is fixed (`VIEW` in `projection.ts`): a world point and its height project to a point on a flat "panorama", and the game's ordinary 2D camera pans and zooms over that panorama as it does over the top-down sheet. So everything the scene draws still has world coordinates: overlays go through `WarpGraphics`, sprites are moved to their place on the map for the length of one render, and a click comes back through `MapProjection.unproject`, which walks the line of sight to the first ground it meets. No game engine was added, and the game runs without the renderer. `terrain-lab.html` on the dev server (`…/powderhounds/terrain-lab.html?zoom=0.3&x=900&y=1300`) shows the terrain alone, for tuning `SCULPT`, `VIEW` and the lighting.
 
 Rebuild and commit `powderhounds/` whenever `powderhounds-src/` changes; `npm test` fails if the two drift apart. The rules of the shift live in `powderhounds-src/src/sim/` as plain TypeScript with no Phaser, DOM, or browser dependencies (the tours are `tour.ts`, `tour-terrain.ts` and `tour-scoring.ts`, a subclass of the patrol shift that reuses its zones, crew, search and rescue steps; each tour is a definition, `KESTREL_TOUR` in `tour-terrain.ts` and `HOURGLASS_TOUR` in `tour-hourglass.ts`, registered in `tours.ts`); `src/game/` draws them with Phaser and `src/ui/` is the HTML HUD. The mountain is painted at load by `src/game/art/` from the same world coordinates the rules use (`src/sim/resort.ts`); trails, zone outlines, status chips, markers and names are drawn live on top, so the painting never carries gameplay state. `?speed=` (0.25 to 8) scales the simulation clock for testing.
 

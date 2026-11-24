@@ -10,6 +10,7 @@
 // Screenshots go to e2e-output/title-*.png.
 
 import { chromium } from 'playwright-core';
+import { withMap } from './map-mode.mjs';
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -174,7 +175,7 @@ async function open(browser, origin, { width, height, touch, query = '', reduced
     }
   });
   const url = `${origin}/powderhounds/${query}`;
-  await page.goto(url, { waitUntil: wait ? 'load' : 'commit' });
+  await page.goto(withMap(url), { waitUntil: wait ? 'load' : 'commit' });
   if (wait) await ready(page);
   return { context, page, errors, failedRequests, art, url, touch, width, height };
 }

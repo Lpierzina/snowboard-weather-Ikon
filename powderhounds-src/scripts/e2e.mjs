@@ -11,6 +11,7 @@
 // player does: send Moxie, walk to her alert, home in with the probe.
 
 import { chromium } from 'playwright-core';
+import { withMap } from './map-mode.mjs';
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -427,7 +428,7 @@ async function open(browser, origin, { seed, width, height, tag, check, touch, f
   else if (seed !== DEFAULT_SEED) params.set('seed', seed);
   if (SPEED !== 1) params.set('speed', String(SPEED));
   const url = `${origin}/powderhounds/${params.size ? `?${params}` : ''}`;
-  await page.goto(url);
+  await page.goto(withMap(url));
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   await startPatrol(page, check);
   const player = new Player(page, check, tag, touch);

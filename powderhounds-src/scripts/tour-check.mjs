@@ -17,6 +17,7 @@
 // emulation on a desktop machine. It is not a phone.
 
 import { chromium } from 'playwright-core';
+import { withMap } from './map-mode.mjs';
 import { createServer } from 'node:http';
 import { copyFile, readFile, readdir, rm, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -565,7 +566,7 @@ export async function open(browser, origin, { seed, fixture = null, width, heigh
   else params.set('seed', seed);
   if (SPEED !== 1) params.set('speed', String(SPEED));
   const url = `${origin}/powderhounds/?${params}`;
-  await page.goto(url);
+  await page.goto(withMap(url));
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   const cdp = await context.newCDPSession(page);
   const player = new Player(page, cdp, check, tag, touch, prefix);

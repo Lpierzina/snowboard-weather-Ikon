@@ -20,6 +20,7 @@ import { existsSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { withMap } from './map-mode.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const repoRoot = resolve(here, '..', '..');
@@ -477,7 +478,7 @@ async function open(browser, origin, { seed, width, height, touch = false, scale
   const params = new URLSearchParams();
   if (seed !== SEEDS[0]) params.set('seed', seed);
   if (speed !== 1) params.set('speed', String(speed));
-  await page.goto(`${origin}/powderhounds/${params.size ? `?${params}` : ''}`);
+  await page.goto(withMap(`${origin}/powderhounds/${params.size ? `?${params}` : ''}`));
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
   const cdp = await context.newCDPSession(page);
   const player = new Player(page, cdp, touch);

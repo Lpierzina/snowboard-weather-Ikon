@@ -15,6 +15,7 @@
     "powderhounds:title-check": "npm --prefix powderhounds-src run title-check",
     "powderhounds:tour-check": "npm --prefix powderhounds-src run tour-check",
     "powderhounds:hourglass-check": "npm --prefix powderhounds-src run hourglass-check",
+    "powderhounds:terrain-check": "npm --prefix powderhounds-src run terrain-check",
     "check": "node --check app.js && node --check powder-hound/app.js && node --check powder-hound/content.js && node --check powder-hound/slope-simulator.js && node --check weather-provider.js && node --check api/weather.js && node --check api/_lib/weather.js && node --check api/_lib/alerts.js && node --check api/alerts/subscribe.js && node --check api/alerts/confirm.js && node --check api/alerts/unsubscribe.js && node --check api/alerts/sms.js && node --check api/alerts/deliver.js"
   }
 }
