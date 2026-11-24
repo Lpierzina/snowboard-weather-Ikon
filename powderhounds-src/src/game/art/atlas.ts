@@ -351,12 +351,6 @@ function tower(c: Ctx, n: number, banded: boolean): void {
     seg(c, [cx - legs(y), y, cx + legs(y), y], PAL.steel, 1.2);
   }
   seg(c, [cx - legs(190), 190, cx - legs(34), 34, cx + legs(34), 34, cx + legs(190), 190], SOFT_INK, 1);
-  if (banded) {
-    for (const y of [70, 96, 150]) {
-      const w = legs(y) + 1.5;
-      poly(c, [cx - w, y, cx + w, y, cx + w + 0.6, y + 13, cx - w - 0.6, y + 13], PAL.amber, 1.8, SOFT_INK);
-    }
-  }
   // Crossarm and sheave trains.
   rr(c, 6, 22, 68, 9, 3, PAL.steelDark, 2.2);
   rr(c, 8, 23, 30, 3, 1.5, '#8a97ab', 0);
@@ -368,15 +362,21 @@ function tower(c: Ctx, n: number, banded: boolean): void {
   poly(c, [cx - 8, 34, cx + 8, 34, cx + 5, 22, cx - 5, 22], PAL.steelDark, 2.2);
   // Maintenance ladder up the west leg.
   for (let y = 46; y < 180; y += 7) seg(c, [cx - legs(y) - 2.5, y, cx - legs(y) + 1.5, y], 'rgba(220,228,240,0.7)', 1);
-  // Number plate.
-  const py = 112;
-  rr(c, cx - 14, py, 28, 24, 4, banded ? PAL.amber : '#f1f5fb', 2.5);
-  label(c, String(n), cx, py + 13, 19, INK, 900);
   // Snow on the arm and rime on the sheaves.
   rr(c, 8, 18, 64, 5, 2.5, PAL.snowLit, 0);
   ell(c, 13, 11.5, 8, 2, PAL.snowLit, 0);
   ell(c, 67, 11.5, 8, 2, PAL.snowLit, 0);
-  finish(c, 80, 198, 190, [], [[22, 58]]);
+  finish(c, 80, 198, 190, [], [], false);
+  // Tower Three's bands and the plates are identification marks, so they stay out of the shading.
+  if (banded) {
+    for (const y of [70, 96, 150]) {
+      const w = legs(y) + 1.5;
+      poly(c, [cx - w, y, cx + w, y, cx + w + 0.6, y + 13, cx - w - 0.6, y + 13], PAL.amber, 1.8, SOFT_INK);
+    }
+  }
+  const py = 112;
+  rr(c, cx - 14, py, 28, 24, 4, banded ? PAL.amber : '#f1f5fb', 2.5);
+  label(c, String(n), cx, py + 13, 19, INK, 900);
 }
 
 for (let n = 1; n <= 5; n++) def(`tower-${n}`, 80, 198, 0.5, 190 / 198, (c) => tower(c, n, n === 3));
@@ -420,7 +420,7 @@ def('terminal', 190, 150, 0.5, 132 / 150, (c) => {
  * snow behind it, snow lying out over each eave with icicles under it, and drifts banked against the walls.
  * `ground` is the sprite row the structure stands on; `eaves` are [x0, x1, y] runs; `drifts` are [x0, x1] runs.
  */
-function finish(c: Ctx, w: number, h: number, ground: number, eaves: readonly (readonly [number, number, number])[], drifts: readonly (readonly [number, number])[] = []): void {
+function finish(c: Ctx, w: number, h: number, ground: number, eaves: readonly (readonly [number, number, number])[], drifts: readonly (readonly [number, number])[] = [], grounded = true): void {
   const rnd = jitter(w * 131 + h * 17 + ground);
   c.save();
   c.globalCompositeOperation = 'source-atop';
@@ -435,6 +435,25 @@ function finish(c: Ctx, w: number, h: number, ground: number, eaves: readonly (r
   foot.addColorStop(1, 'rgba(16,26,56,0.3)');
   c.fillStyle = foot;
   c.fillRect(0, ground - 30, w, 30);
+  c.restore();
+  if (grounded) castFoot(c, w, h, ground);
+  for (const [x0, x1] of drifts) {
+    for (let x = x0; x < x1; x += 14 + rnd() * 10) ell(c, x + 8, ground - 2, 11 + rnd() * 8, 4 + rnd() * 3, x < (x0 + x1) / 2 + w * 0.1 ? PAL.snowLit : PAL.snowMid, 0);
+    seg(c, [x0, ground + 1, x1, ground + 1], 'rgba(90,112,170,0.45)', 1.4);
+  }
+  for (const [x0, x1, y] of eaves) {
+    rr(c, x0, y - 3, x1 - x0, 6.5, 3.2, PAL.snowLit, 1.4, SOFT_INK);
+    seg(c, [x0 + (x1 - x0) * 0.55, y + 2.5, x1 - 3, y + 2.5], 'rgba(130,154,206,0.8)', 1.6);
+    for (let x = x0 + 4 + rnd() * 5; x < x1 - 3; x += 6 + rnd() * 8) {
+      const len = 3 + rnd() * 9;
+      poly(c, [x - 1.6, y + 3, x + 1.6, y + 3, x + 0.2, y + 3 + len], 'rgba(222,236,255,0.95)', 0.7, 'rgba(80,110,170,0.7)');
+    }
+  }
+}
+
+/** A structure's shadow on the snow and its contact shade. Left off where a structure stands on a route, so the route stays readable. */
+function castFoot(c: Ctx, w: number, h: number, ground: number): void {
+  c.save();
   c.globalCompositeOperation = 'destination-over';
   const cast = c.createLinearGradient(w * 0.3, 0, w, 0);
   cast.addColorStop(0, 'rgba(24,40,96,0.34)');
@@ -453,18 +472,6 @@ function finish(c: Ctx, w: number, h: number, ground: number, eaves: readonly (r
   c.fillStyle = 'rgba(24,40,96,0.3)';
   c.fill();
   c.restore();
-  for (const [x0, x1] of drifts) {
-    for (let x = x0; x < x1; x += 14 + rnd() * 10) ell(c, x + 8, ground - 2, 11 + rnd() * 8, 4 + rnd() * 3, x < (x0 + x1) / 2 + w * 0.1 ? PAL.snowLit : PAL.snowMid, 0);
-    seg(c, [x0, ground + 1, x1, ground + 1], 'rgba(90,112,170,0.45)', 1.4);
-  }
-  for (const [x0, x1, y] of eaves) {
-    rr(c, x0, y - 3, x1 - x0, 6.5, 3.2, PAL.snowLit, 1.4, SOFT_INK);
-    seg(c, [x0 + (x1 - x0) * 0.55, y + 2.5, x1 - 3, y + 2.5], 'rgba(130,154,206,0.8)', 1.6);
-    for (let x = x0 + 4 + rnd() * 5; x < x1 - 3; x += 6 + rnd() * 8) {
-      const len = 3 + rnd() * 9;
-      poly(c, [x - 1.6, y + 3, x + 1.6, y + 3, x + 0.2, y + 3 + len], 'rgba(222,236,255,0.95)', 0.7, 'rgba(80,110,170,0.7)');
-    }
-  }
 }
 
 // --- buildings --------------------------------------------------------------
