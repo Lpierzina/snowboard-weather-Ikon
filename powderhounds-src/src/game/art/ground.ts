@@ -409,7 +409,7 @@ function paintCrest(ctx: CanvasRenderingContext2D, x0: number, x1: number): void
     const face = ctx.createLinearGradient(0, top, 0, top + depth + 40);
     face.addColorStop(0, rock);
     face.addColorStop(0.55, rock);
-    face.addColorStop(1, 'rgba(120,134,196,0)');
+    face.addColorStop(1, 'rgba(98,146,180,0)');
     fill(
       ctx,
       [a, b, { x: b.x + 1, y: b.y + depth + 40 }, { x: a.x - 1, y: a.y + depth + 40 }],
@@ -424,7 +424,7 @@ function paintCrest(ctx: CanvasRenderingContext2D, x0: number, x1: number): void
     fill(
       ctx,
       [s.a, s.b, { x: s.b.x - 6, y: s.b.y + s.db }, { x: s.a.x + 10, y: s.a.y + s.da }],
-      s.lit ? 'rgba(255,247,238,0.96)' : 'rgba(166,176,228,0.94)',
+      s.lit ? 'rgba(255,247,238,0.96)' : 'rgba(136,187,210,0.94)',
     );
   }
   const visible = crest.filter((p) => p.x >= x0 - 60 && p.x <= x1 + 60);
@@ -466,7 +466,7 @@ function paintBowl(ctx: CanvasRenderingContext2D): void {
     [74, 200, 0.1],
     [52, 120, 0.12],
     [34, 60, 0.12],
-  ]) stroke(ctx, offsetPath(west, inset), width, `rgba(84,94,186,${alpha})`);
+  ]) stroke(ctx, offsetPath(west, inset), width, `rgba(69,109,171,${alpha})`);
   for (const [inset, width, alpha] of [
     [80, 220, 0.1],
     [50, 110, 0.12],
@@ -475,9 +475,9 @@ function paintBowl(ctx: CanvasRenderingContext2D): void {
 
   // The wind lip.
   const lip = rim.slice(2, rim.length - 2);
-  stroke(ctx, offsetPath(lip, 20), 30, 'rgba(92,104,190,0.42)');
+  stroke(ctx, offsetPath(lip, 20), 30, 'rgba(75,119,175,0.42)');
   stroke(ctx, lip, 18, 'rgba(255,255,255,0.97)');
-  stroke(ctx, offsetPath(lip, -10), 4, 'rgba(96,110,186,0.6)');
+  stroke(ctx, offsetPath(lip, -10), 4, 'rgba(79,124,171,0.6)');
 }
 
 /** Hourglass Gully: a bright wind-packed floor between shaded banks, drawn narrow at the pinch. */
@@ -493,11 +493,11 @@ function paintGully(ctx: CanvasRenderingContext2D): void {
     right.push({ x: f.x + half, y });
     runnels.forEach((line, i) => line.push({ x: f.x + (i - 1) * half * 0.5, y }));
   }
-  stroke(ctx, offsetPath(left, -16), 46, 'rgba(84,94,186,0.26)');
+  stroke(ctx, offsetPath(left, -16), 46, 'rgba(69,109,171,0.26)');
   stroke(ctx, offsetPath(right, 14), 30, 'rgba(255,246,234,0.42)');
   fill(ctx, [...left, ...right.reverse()], 'rgba(246,250,255,0.5)');
-  stroke(ctx, left, 6, 'rgba(84,96,180,0.5)');
-  for (const line of runnels) stroke(ctx, line, 5, 'rgba(120,134,204,0.3)');
+  stroke(ctx, left, 6, 'rgba(69,110,166,0.5)');
+  for (const line of runnels) stroke(ctx, line, 5, 'rgba(98,147,188,0.3)');
 }
 
 /** Area sign of a polygon: positive when its points run clockwise on screen (y down). */
@@ -535,7 +535,7 @@ function paintRockFace(ctx: CanvasRenderingContext2D, outline: readonly Vec[], s
     [40, 0.12],
     [28, 0.16],
     [16, 0.2],
-  ] as const) fill(ctx, outline.map((p) => ({ x: p.x + sx * d, y: p.y + sy * d })), `rgba(22,36,86,${a})`);
+  ] as const) fill(ctx, outline.map((p) => ({ x: p.x + sx * d, y: p.y + sy * d })), `rgba(18,47,79,${a})`);
 
   ctx.save();
   trace(ctx, outline, true);
@@ -628,7 +628,7 @@ function paintRockFace(ctx: CanvasRenderingContext2D, outline: readonly Vec[], s
     const ny = (-(b.x - a.x) / len) * turn;
     if (ny > -0.45) continue;
     stroke(ctx, [a, b], 9, 'rgba(250,252,255,0.96)');
-    stroke(ctx, [{ x: a.x, y: a.y + 5 }, { x: b.x, y: b.y + 5 }], 2.5, 'rgba(120,140,196,0.6)');
+    stroke(ctx, [{ x: a.x, y: a.y + 5 }, { x: b.x, y: b.y + 5 }], 2.5, 'rgba(98,152,180,0.6)');
   }
   trace(ctx, outline, true);
   ctx.lineWidth = 3.5;
@@ -712,7 +712,7 @@ function paintWindScour(ctx: CanvasRenderingContext2D): void {
     ctx.quadraticCurveTo(x + len * 0.5, y - lift, x + len, y + drop - len * 0.1);
     ctx.lineWidth = width;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = bright ? 'rgba(255,255,255,0.42)' : 'rgba(70,98,160,0.2)';
+    ctx.strokeStyle = bright ? 'rgba(255,255,255,0.42)' : 'rgba(57,110,147,0.2)';
     ctx.stroke();
   }
 }
@@ -726,7 +726,7 @@ export const SHADOW = { angle: 0.5, length: 0.78 } as const;
 function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[]): void {
   const k = 1 / 16;
   const soft = makeCanvas(WORLD.width * k, WORLD.height * k);
-  soft.ctx.fillStyle = 'rgba(62,84,156,0.55)';
+  soft.ctx.fillStyle = 'rgba(51,97,144,0.55)';
   for (const prop of props) {
     if (prop.kind !== 'spruce' && prop.kind !== 'old-spruce') continue;
     soft.ctx.beginPath();
@@ -741,7 +741,7 @@ function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[])
   // Low sun from the upper left: every tree and boulder lays a long shadow down and across the slope.
   const sx = Math.cos(SHADOW.angle);
   const sy = Math.sin(SHADOW.angle);
-  ctx.fillStyle = 'rgba(46,62,138,0.3)';
+  ctx.fillStyle = 'rgba(38,76,127,0.3)';
   for (const prop of props) {
     if (prop.kind === 'rock' || prop.kind === 'krummholz') {
       const r = prop.kind === 'rock' ? 26 * prop.scale : 15;
@@ -894,7 +894,7 @@ function paintEvergreen(ctx: CanvasRenderingContext2D, kind: Species, x: number,
       ctx.lineTo(x + sw * 0.8, hem.y - depth * 0.25);
       ctx.lineTo(x + sw * 0.4, hem.y - depth * 0.9);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(150,172,214,0.85)';
+      ctx.fillStyle = 'rgba(123,182,197,0.85)';
       ctx.fill();
     }
   }
@@ -915,7 +915,7 @@ function paintForest(target: CanvasRenderingContext2D, trees: readonly Tree[], k
   // Shadows first, on the snow, so every tree stands on its own.
   const sx = Math.cos(SHADOW.angle);
   const sy = Math.sin(SHADOW.angle);
-  c.fillStyle = 'rgba(30,48,104,0.32)';
+  c.fillStyle = 'rgba(25,60,96,0.32)';
   for (const t of trees) {
     const x = (t.x - ox) * k;
     const y = (t.y - oy) * k;
@@ -970,7 +970,7 @@ function paintSpruceBand(ctx: CanvasRenderingContext2D, props: readonly Prop[], 
   const sy = Math.sin(SHADOW.angle);
   for (const p of old) {
     const { x, y } = p.pos;
-    fill(ctx, [{ x: x - sy * 14, y: y + sx * 8 }, { x: x + sx * 120, y: y + sy * 120 }, { x: x + sy * 14, y: y - sx * 8 }], 'rgba(30,48,104,0.36)');
+    fill(ctx, [{ x: x - sy * 14, y: y + sx * 8 }, { x: x + sx * 120, y: y + sy * 120 }, { x: x + sy * 14, y: y - sx * 8 }], 'rgba(25,60,96,0.36)');
   }
   for (const p of old) {
     const roll = hash2(Math.round(p.pos.x * 3.3), Math.round(p.pos.y * 9.1));
@@ -1001,23 +1001,25 @@ function paintTrails(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
   for (const { e, pts } of lines) {
     if (e.kind === 'groomed') {
-      for (let o = -72; o <= 72; o += 9) stroke(ctx, offsetPath(pts, o), 2.4, o % 18 === 0 ? 'rgba(150,170,224,0.5)' : 'rgba(255,255,255,0.75)');
-      stroke(ctx, offsetPath(pts, 84), 5, 'rgba(120,138,208,0.4)');
+      for (let o = -72; o <= 72; o += 9) stroke(ctx, offsetPath(pts, o), 2.4, o % 18 === 0 ? 'rgba(123,181,206,0.5)' : 'rgba(255,255,255,0.75)');
+      stroke(ctx, offsetPath(pts, 84), 5, 'rgba(98,151,191,0.4)');
       stroke(ctx, offsetPath(pts, -84), 5, 'rgba(255,255,255,0.7)');
     } else if (e.kind === 'cat-track') {
       for (const o of [-20, 20]) {
-        stroke(ctx, offsetPath(pts, o), 15, 'rgba(118,136,204,0.38)');
-        stroke(ctx, offsetPath(pts, o), 13, 'rgba(96,116,188,0.5)', [5, 7]);
+        stroke(ctx, offsetPath(pts, o), 15, 'rgba(97,149,188,0.38)');
+        stroke(ctx, offsetPath(pts, o), 13, 'rgba(79,129,173,0.5)', [5, 7]);
       }
-      stroke(ctx, offsetPath(pts, 44), 4, 'rgba(120,138,208,0.4)');
+      stroke(ctx, offsetPath(pts, 50), 12, 'rgba(28,48,82,0.16)');
+      stroke(ctx, offsetPath(pts, -50), 10, 'rgba(255,250,242,0.55)');
+      stroke(ctx, offsetPath(pts, 44), 4, 'rgba(98,151,191,0.4)');
       stroke(ctx, offsetPath(pts, -44), 4, 'rgba(255,255,255,0.7)');
     } else if (e.kind === 'trail') {
       // A ski line through the timber: soft snow with a few old tracks in it, and no machine ruts.
       stroke(ctx, pts, 30, 'rgba(250,252,255,0.5)');
-      for (const o of [-9, 3, 11]) stroke(ctx, offsetPath(pts, o), 2.2, 'rgba(120,140,208,0.42)', [46, 18]);
+      for (const o of [-9, 3, 11]) stroke(ctx, offsetPath(pts, o), 2.2, 'rgba(98,153,191,0.42)', [46, 18]);
     } else {
-      stroke(ctx, pts, 12, 'rgba(108,128,200,0.45)');
-      stroke(ctx, pts, 4, 'rgba(84,102,174,0.55)', [14, 12]);
+      stroke(ctx, pts, 12, 'rgba(89,141,184,0.45)');
+      stroke(ctx, pts, 4, 'rgba(69,115,160,0.55)', [14, 12]);
     }
   }
 }
@@ -1025,12 +1027,22 @@ function paintTrails(ctx: CanvasRenderingContext2D): void {
 /** The valley road below the resort. It carries on into the backdrop. */
 function paintRoad(ctx: CanvasRenderingContext2D, x0: number, x1: number): void {
   const top = 4690;
-  ctx.fillStyle = '#c9d4ee';
-  ctx.fillRect(x0, top - 16, x1 - x0, 26);
-  ctx.fillStyle = '#3c4458';
+  const bank = ctx.createLinearGradient(0, top - 22, 0, top + 8);
+  bank.addColorStop(0, '#eef3fb');
+  bank.addColorStop(1, '#b7c4dc');
+  ctx.fillStyle = bank;
+  ctx.fillRect(x0, top - 22, x1 - x0, 30);
+  const asphalt = ctx.createLinearGradient(0, top + 6, 0, top + 84);
+  asphalt.addColorStop(0, '#2a3242');
+  asphalt.addColorStop(0.2, '#3a4356');
+  asphalt.addColorStop(1, '#333b4d');
+  ctx.fillStyle = asphalt;
   ctx.fillRect(x0, top + 6, x1 - x0, 78);
-  ctx.fillStyle = 'rgba(214,226,244,0.35)';
-  ctx.fillRect(x0, top + 6, x1 - x0, 12);
+  ctx.fillStyle = 'rgba(214,226,244,0.3)';
+  ctx.fillRect(x0, top + 14, x1 - x0, 10);
+  ctx.fillStyle = 'rgba(160,180,210,0.12)';
+  ctx.fillRect(x0, top + 30, x1 - x0, 8);
+  ctx.fillRect(x0, top + 58, x1 - x0, 8);
   ctx.strokeStyle = 'rgba(255,214,120,0.75)';
   ctx.lineWidth = 4;
   ctx.setLineDash([36, 30]);
@@ -1039,8 +1051,13 @@ function paintRoad(ctx: CanvasRenderingContext2D, x0: number, x1: number): void 
   ctx.lineTo(x1, top + 46);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = '#dbe4f6';
-  ctx.fillRect(x0, top + 84, x1 - x0, 30);
+  ctx.fillStyle = 'rgba(10,16,30,0.35)';
+  ctx.fillRect(x0, top + 84, x1 - x0, 6);
+  const verge = ctx.createLinearGradient(0, top + 84, 0, top + 116);
+  verge.addColorStop(0, '#c3cfe4');
+  verge.addColorStop(1, '#e4ebf7');
+  ctx.fillStyle = verge;
+  ctx.fillRect(x0, top + 88, x1 - x0, 28);
 }
 
 function paintBase(ctx: CanvasRenderingContext2D): void {
@@ -1061,7 +1078,7 @@ function paintBase(ctx: CanvasRenderingContext2D): void {
   for (let x = 1120; x < 1900; x += 62) {
     if (rng.chance(0.25)) continue;
     const y = 4612 + rng.range(-3, 3);
-    ctx.fillStyle = 'rgba(60,76,140,0.35)';
+    ctx.fillStyle = 'rgba(49,88,129,0.35)';
     ctx.fillRect(x + 5, y + 5, 44, 24);
     ctx.fillStyle = rng.pick(paints);
     ctx.fillRect(x, y, 44, 24);
@@ -1175,8 +1192,8 @@ function paintContours(ctx: CanvasRenderingContext2D, relief: Relief): void {
     ctx.strokeStyle = color;
     ctx.stroke();
   };
-  draw(plain, 5, 'rgba(92,104,184,0.17)');
-  draw(strong, 6, 'rgba(78,90,176,0.34)');
+  draw(plain, 5, 'rgba(75,118,169,0.17)');
+  draw(strong, 6, 'rgba(64,105,162,0.34)');
 }
 
 /** Fade the outer few texels so the ground melts into the backdrop under it instead of ending on a line. */

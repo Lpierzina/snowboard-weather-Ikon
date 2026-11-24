@@ -3,7 +3,8 @@
 //
 //   node scripts/art-check.mjs --tag before     against the committed build
 //   node scripts/art-check.mjs --tag after
-//   node scripts/art-check.mjs --compare before,after   also writes side-by-side pairs
+//   node scripts/art-check.mjs --compare before,after   writes side-by-side pairs of two runs
+//   node scripts/art-check.mjs --tag try --only fit,summit-station --quick   some views, no frame timing
 //
 // Every view is reached the same way on every build: the fitted map, a wheel zoom
 // anchored on a world point, then a drag that brings that point to the middle of
@@ -27,6 +28,8 @@ const arg = (name, fallback) => {
 };
 const TAG = arg('tag', 'after');
 const COMPARE = arg('compare', '');
+const ONLY = arg('only', '').split(',').filter(Boolean);
+const QUICK = args.includes('--quick');
 const OUT = resolve(arg('out', join(here, '..', 'e2e-output', 'art')));
 const CHROME = process.env.CHROME ?? '/usr/local/bin/google-chrome';
 
@@ -105,6 +108,7 @@ async function open(browser, origin, width, height, touch = false) {
 
 /** Frame intervals over a few seconds, from requestAnimationFrame. */
 function frameTimes(page, ms = 3000) {
+  if (QUICK) return Promise.resolve(null);
   return page.evaluate(
     (ms) =>
       new Promise((done) => {
@@ -182,6 +186,7 @@ async function desktop(browser, origin, report) {
   console.log(`  fit view frames: ${JSON.stringify(report.fit)}`);
   report.views = {};
   for (const view of VIEWS) {
+    if (ONLY.length && !ONLY.includes(view.name)) continue;
     await page.click('[data-act="fit"]');
     await settle(page);
     const cam = await zoomTo(page, view);
@@ -190,6 +195,11 @@ async function desktop(browser, origin, report) {
     report.views[view.name] = { ...(report.views[view.name] ?? {}), camera: cam };
   }
   // The field view where the shift starts.
+  if (ONLY.length && !ONLY.includes('field')) {
+    report.errors = errors;
+    await context.close();
+    return;
+  }
   await page.click('[data-act="fit"]');
   await page.keyboard.press('m');
   await page.waitForFunction(() => window.__powderhounds.view === 'field' && window.__powderhounds.camera.blend < 0.01, null, { timeout: 15000 });
@@ -268,7 +278,8 @@ async function main() {
       console.log(`PowderHounds art check (${TAG}) against ${origin}/powderhounds/`);
       const report = { tag: TAG };
       await desktop(browser, origin, report);
-      await phone(browser, origin, report);
+      if (!ONLY.length || ONLY.includes('phone')) await phone(browser, origin, report);
+      else report.phoneErrors = [];
       await writeFile(join(OUT, `${TAG}-report.json`), JSON.stringify(report, null, 2));
       console.log(`\nboot ${report.boot} ms, renderer ${report.renderer}, errors ${report.errors.length + report.phoneErrors.length}`);
       if (report.errors.length + report.phoneErrors.length) {
