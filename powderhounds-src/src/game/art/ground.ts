@@ -80,6 +80,34 @@ const TILT = 0.42;
 /** The low sun: which way it shines across the map (shadows fall the same way as the trees'), and how high it stands. */
 const SUN = { x: Math.cos(0.5), y: Math.sin(0.5), rise: 0.78 } as const;
 
+/**
+ * The relief's Kestrel ribs switch on 60 m past each end of a rib. The riding rules feel that step and keep it;
+ * the painting fades it out over those 60 m instead, so a rib's ends read as rock running out into snow rather
+ * than as a square-cut pillar. Returns how much higher the relief stands there than the painting shows.
+ */
+function ribEnds(x: number, y: number): number {
+  if (bellKestrel(x, y) <= 0.02) return 0;
+  let extra = 0;
+  for (const rib of KESTREL_RIBS) {
+    const first = rib[0];
+    const last = rib[rib.length - 1];
+    if (y < first.y - 60 || y > last.y + 60) continue;
+    let rx: number;
+    if (y <= first.y) rx = first.x;
+    else if (y >= last.y) rx = last.x;
+    else {
+      let i = 0;
+      while (y > rib[i + 1].y) i++;
+      rx = rib[i].x + ((rib[i + 1].x - rib[i].x) * (y - rib[i].y)) / (rib[i + 1].y - rib[i].y);
+    }
+    const out = y < first.y ? first.y - y : y > last.y ? y - last.y : 0;
+    if (out > 0) extra += 62 * Math.exp(-(((x - rx) / 34) ** 2)) * smoothstep(0, 60, out);
+  }
+  return extra;
+}
+
+const bellKestrel = (x: number, y: number): number => Math.exp(-(((x - 2540) / 520) ** 2 + ((y - 960) / 520) ** 2));
+
 /** Separable box blur with clamped edges. */
 function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Array {
   if (r < 1) return src.slice();
@@ -201,7 +229,8 @@ function shadeLayer(x0: number, y0: number, x1: number, y1: number, cell: number
   for (let j = 0; j < rows; j++) {
     const y = y0 + (j - 1) * cell;
     for (let i = 0; i < stride; i++) {
-      const v = elevation(x0 + (i - 1) * cell, y);
+      const x = x0 + (i - 1) * cell;
+      const v = elevation(x, y) - ribEnds(x, y);
       heights[j * stride + i] = v;
       flat[j * stride + i] = v - (WORLD.height - y) * TILT;
     }
@@ -471,13 +500,150 @@ function paintGully(ctx: CanvasRenderingContext2D): void {
   for (const line of runnels) stroke(ctx, line, 5, 'rgba(120,134,204,0.3)');
 }
 
+/** Area sign of a polygon: positive when its points run clockwise on screen (y down). */
+function winding(polygon: readonly Vec[]): number {
+  let area = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    area += a.x * b.y - b.x * a.y;
+  }
+  return Math.sign(area) || 1;
+}
+
 /**
- * Hourglass Gully's cliff bands and the two rock shoulders at the pinch: dark slate with a snow cap on the uphill
- * side and a hard shadow below, so a drop reads as a drop from the map and from the snow.
+ * Sculpted slate inside an outline, lit from the west: buttresses running down the fall line, each with a pale
+ * sun face and a dark lee face, snow caught on ledges and in the couloirs between them, a snow cap along every
+ * uphill edge and a soft shadow cast down and across the slope. The outline itself is never moved, so the rock
+ * the riders and walkers meet is exactly the rock that is drawn.
+ */
+function paintRockFace(ctx: CanvasRenderingContext2D, outline: readonly Vec[], seed: string, spacing = 26): void {
+  const rng = stream(ART, seed);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of outline) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const sx = Math.cos(SHADOW.angle);
+  const sy = Math.sin(SHADOW.angle);
+  for (const [d, a] of [
+    [40, 0.12],
+    [28, 0.16],
+    [16, 0.2],
+  ] as const) fill(ctx, outline.map((p) => ({ x: p.x + sx * d, y: p.y + sy * d })), `rgba(22,36,86,${a})`);
+
+  ctx.save();
+  trace(ctx, outline, true);
+  ctx.clip();
+  const base = ctx.createLinearGradient(0, minY, 0, maxY);
+  base.addColorStop(0, '#59647f');
+  base.addColorStop(1, '#2a3248');
+  ctx.fillStyle = base;
+  ctx.fillRect(minX - 4, minY - 4, maxX - minX + 8, maxY - minY + 8);
+  // Faceted slate: a jittered mesh over the outline, each facet lit by the same low sun as the snow. The relief of
+  // the mesh runs in fall-line buttresses, so the rock reads as a face rather than rubble.
+  const cols = Math.ceil((maxX - minX) / spacing) + 2;
+  const rows = Math.ceil((maxY - minY) / (spacing * 0.8)) + 2;
+  const verts: { x: number; y: number; z: number }[] = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const x = minX - spacing * 0.5 + i * spacing + rng.range(-0.32, 0.32) * spacing;
+      const y = minY - spacing * 0.4 + j * spacing * 0.8 + rng.range(-0.3, 0.3) * spacing;
+      const buttress = Math.cos((x / spacing) * Math.PI * 0.9 + rng.range(-0.4, 0.4));
+      verts.push({ x, y, z: spacing * (0.7 * buttress + rng.range(0, 0.7)) - (y - minY) * 0.35 });
+    }
+  }
+  const L = { x: -0.62, y: -0.3, z: 0.72 };
+  const facet = (a: { x: number; y: number; z: number }, b: typeof a, c: typeof a): void => {
+    const ux = b.x - a.x;
+    const uy = b.y - a.y;
+    const uz = b.z - a.z;
+    const vx = c.x - a.x;
+    const vy = c.y - a.y;
+    const vz = c.z - a.z;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    if (nz < 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+    const len = Math.hypot(nx, ny, nz) || 1;
+    const lit = Math.max(0, (nx * L.x + ny * L.y + nz * L.z) / len);
+    const up = -ny / len;
+    let color: string;
+    if (up > 0.3 && rng.chance(0.55)) color = lit > 0.55 ? 'rgba(244,248,255,0.95)' : 'rgba(178,194,228,0.95)';
+    else {
+      const [r, g, bl] = ramp(ROCK_RAMP, Math.min(1, lit * 1.15));
+      color = `rgb(${r | 0},${g | 0},${bl | 0})`;
+    }
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  };
+  for (let j = 0; j + 1 < rows; j++) {
+    for (let i = 0; i + 1 < cols; i++) {
+      const p00 = verts[j * cols + i];
+      const p10 = verts[j * cols + i + 1];
+      const p01 = verts[(j + 1) * cols + i];
+      const p11 = verts[(j + 1) * cols + i + 1];
+      facet(p00, p10, p01);
+      facet(p10, p11, p01);
+    }
+  }
+  // Cracks down the fall line.
+  for (let i = 0; i < cols; i += 2) {
+    const line: Vec[] = [];
+    for (let j = 0; j < rows; j++) line.push(verts[j * cols + i]);
+    stroke(ctx, line, 1.4, 'rgba(10,16,30,0.45)');
+  }
+  // The lee side of the whole mass is darker than its sun side.
+  const lee = ctx.createLinearGradient(minX, 0, maxX, 0);
+  lee.addColorStop(0, 'rgba(255,240,226,0.12)');
+  lee.addColorStop(0.55, 'rgba(0,0,0,0)');
+  lee.addColorStop(1, 'rgba(10,16,36,0.32)');
+  ctx.fillStyle = lee;
+  ctx.fillRect(minX - 4, minY - 4, maxX - minX + 8, maxY - minY + 8);
+  ctx.restore();
+
+  // Snow cornicing over every edge that faces uphill.
+  const turn = winding(outline);
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i];
+    const b = outline[(i + 1) % outline.length];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const ny = (-(b.x - a.x) / len) * turn;
+    if (ny > -0.45) continue;
+    stroke(ctx, [a, b], 9, 'rgba(250,252,255,0.96)');
+    stroke(ctx, [{ x: a.x, y: a.y + 5 }, { x: b.x, y: b.y + 5 }], 2.5, 'rgba(120,140,196,0.6)');
+  }
+  trace(ctx, outline, true);
+  ctx.lineWidth = 3.5;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(15,26,44,0.88)';
+  ctx.stroke();
+}
+
+/**
+ * Hourglass Gully's cliff bands and the two rock shoulders at the pinch: a short band of slate with a snow cap on
+ * the uphill side and a hard shadow below, so a drop reads as a drop from the map and from the snow.
  */
 function paintCliffs(ctx: CanvasRenderingContext2D): void {
   const rng = stream(ART, 'cliffs');
-  for (const band of HOURGLASS_CLIFFS) {
+  for (const [n, band] of HOURGLASS_CLIFFS.entries()) {
     const pts = smoothPath(band, 3);
     const upper: Vec[] = [];
     const lower: Vec[] = [];
@@ -486,23 +652,14 @@ function paintCliffs(ctx: CanvasRenderingContext2D): void {
       upper.push({ x: p.x - rng.range(0, 3), y: p.y - (9 + rng.range(0, 4)) * end });
       lower.push({ x: p.x + rng.range(0, 3), y: p.y + (13 + rng.range(0, 6)) * end });
     });
-    stroke(ctx, offsetPath(pts, 0).map((p) => ({ x: p.x + 6, y: p.y + 30 })), 30, 'rgba(60,70,150,0.3)');
-    fill(ctx, [...upper, ...[...lower].reverse()], PAL.rockDark);
-    fill(ctx, [...upper, ...[...pts].reverse()], '#8a93ad');
-    trace(ctx, [...upper, ...[...lower].reverse()], true);
-    ctx.lineWidth = 4;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = PAL.ink;
-    ctx.stroke();
-    stroke(ctx, upper.map((p) => ({ x: p.x, y: p.y - 3 })), 7, 'rgba(250,252,255,0.95)');
-    for (let i = 1; i < lower.length - 1; i += 2) stroke(ctx, [lower[i], { x: lower[i].x + rng.range(-3, 3), y: lower[i].y + rng.range(14, 24) }], 3, 'rgba(70,80,150,0.4)');
+    paintRockFace(ctx, [...upper, ...[...lower].reverse()], `cliff-${n}`, 12);
   }
 }
 
-/** Kestrel Chutes: narrow slate ribs with the chutes left as clean snow between them. */
+/** Kestrel Chutes: narrow slate ribs, a lit west face and a dark east face, with the chutes left as clean snow between them. */
 function paintRibs(ctx: CanvasRenderingContext2D): void {
   const rng = stream(ART, 'ribs');
-  for (const rib of KESTREL_RIBS) {
+  for (const [n, rib] of KESTREL_RIBS.entries()) {
     const pts = smoothPath(rib, 2);
     const west: Vec[] = [];
     const east: Vec[] = [];
@@ -512,20 +669,21 @@ function paintRibs(ctx: CanvasRenderingContext2D): void {
       west.push({ x: p.x - half - rng.range(0, 5), y: p.y });
       east.push({ x: p.x + half + rng.range(0, 5), y: p.y });
     });
-    stroke(ctx, offsetPath(pts, -24), 34, 'rgba(76,84,170,0.3)');
-    fill(ctx, [...west, ...[...east].reverse()], PAL.rockDark);
-    fill(ctx, [...west, ...[...pts].reverse()], '#7c86a2');
-    trace(ctx, [...west, ...[...east].reverse()], true);
-    ctx.lineWidth = 4;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = PAL.ink;
-    ctx.stroke();
+    const outline = [...west, ...[...east].reverse()];
+    paintRockFace(ctx, outline, `rib-${n}`, 15);
+    // The crest of the rib: a sharp line between the sun face and the lee face, with a little snow along it.
+    ctx.save();
+    trace(ctx, outline, true);
+    ctx.clip();
+    fill(ctx, [...pts.map((p) => ({ x: p.x + 1, y: p.y })), ...[...east].reverse()], 'rgba(14,20,36,0.4)');
+    stroke(ctx, pts, 2, 'rgba(214,222,238,0.75)');
     for (let i = 1; i < pts.length - 1; i += 2) {
       ctx.beginPath();
-      ctx.ellipse(pts[i].x - 3, pts[i].y, rng.range(5, 9), rng.range(9, 16), 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(248,251,255,0.9)';
+      ctx.ellipse(pts[i].x - 3, pts[i].y, rng.range(4, 7), rng.range(7, 13), 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(248,251,255,0.85)';
       ctx.fill();
     }
+    ctx.restore();
   }
 }
 
@@ -554,7 +712,7 @@ function paintWindScour(ctx: CanvasRenderingContext2D): void {
     ctx.quadraticCurveTo(x + len * 0.5, y - lift, x + len, y + drop - len * 0.1);
     ctx.lineWidth = width;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = bright ? 'rgba(255,255,255,0.7)' : 'rgba(112,126,200,0.24)';
+    ctx.strokeStyle = bright ? 'rgba(255,255,255,0.42)' : 'rgba(70,98,160,0.2)';
     ctx.stroke();
   }
 }
@@ -941,44 +1099,7 @@ function paintPads(ctx: CanvasRenderingContext2D): void {
 // --- rock -------------------------------------------------------------------
 
 function paintRock(ctx: CanvasRenderingContext2D, polygon: readonly Vec[], seed: string): void {
-  const rng = stream(ART, seed);
-  const cx = polygon.reduce((s, p) => s + p.x, 0) / polygon.length;
-  const cy = polygon.reduce((s, p) => s + p.y, 0) / polygon.length;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  let spanX = 0;
-  for (const p of polygon) {
-    minY = Math.min(minY, p.y);
-    maxY = Math.max(maxY, p.y);
-    spanX = Math.max(spanX, Math.abs(p.x - cx));
-  }
-  // Cast shadow, east and a little downhill.
-  fill(ctx, polygon.map((p) => ({ x: p.x + 26, y: p.y + 14 })), 'rgba(60,70,150,0.34)');
-  fill(ctx, polygon, PAL.rockDark);
-  // Facets: each edge gets a plane toward the middle, lit from the west.
-  for (let i = 0; i < polygon.length; i++) {
-    const a = polygon[i];
-    const b = polygon[(i + 1) % polygon.length];
-    const facing = -(b.y - a.y);
-    fill(ctx, [a, b, { x: cx + rng.range(-14, 14), y: cy + rng.range(-60, 60) }], facing < 0 ? '#737d9b' : facing > 40 ? PAL.rockDark : PAL.rock);
-  }
-  ctx.save();
-  trace(ctx, polygon, true);
-  ctx.clip();
-  for (let i = 0; i < 16; i++) {
-    const x = cx + rng.range(-0.8, 0.8) * spanX;
-    const y = rng.range(minY, maxY);
-    ctx.beginPath();
-    ctx.ellipse(x, y, rng.range(14, 34), rng.range(5, 10), rng.range(-0.3, 0.3), 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(244,248,255,0.86)';
-    ctx.fill();
-  }
-  ctx.restore();
-  trace(ctx, polygon, true);
-  ctx.lineWidth = 6;
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = PAL.ink;
-  ctx.stroke();
+  paintRockFace(ctx, polygon, seed, 30);
 }
 
 // --- finishing --------------------------------------------------------------
