@@ -933,10 +933,10 @@ function paintForest(target: CanvasRenderingContext2D, trees: readonly Tree[], k
   floor.ctx.fillStyle = '#0c2024';
   for (const t of trees) {
     floor.ctx.beginPath();
-    floor.ctx.ellipse((t.x - ox) * k, (t.y - 34 * t.s - oy) * k, 30 * t.s * k, 38 * t.s * k, 0, 0, Math.PI * 2);
+    floor.ctx.ellipse((t.x - ox) * k, (t.y - 34 * t.s - oy) * k, 22 * t.s * k, 30 * t.s * k, 0, 0, Math.PI * 2);
     floor.ctx.fill();
   }
-  c.globalAlpha = 0.92;
+  c.globalAlpha = 0.6;
   c.drawImage(floor.canvas, 0, 0);
   c.globalAlpha = 1;
 
@@ -947,7 +947,7 @@ function paintForest(target: CanvasRenderingContext2D, trees: readonly Tree[], k
     const kind = speciesAt({ x: t.x, y: t.y });
     // More snow on the trees high up near the line and out in the open glades; less down in the dense valley timber.
     const height = 1 - smoothstep(2300, 4400, t.y);
-    const snow = Math.max(0.15, Math.min(1, 0.35 + 0.45 * height + (glade ? 0.2 : 0) + 0.3 * (roll - 0.5)));
+    const snow = Math.max(0.15, Math.min(1, 0.5 + 0.4 * height + (glade ? 0.2 : 0) + 0.3 * (roll - 0.5)));
     paintEvergreen(c, kind, (t.x - ox) * k, (t.y - oy) * k, t.s * k, snow, shadowAt(relief, t.x, t.y), roll);
   }
   // Runs and the lift line stay cut through the timber.
