@@ -119,6 +119,10 @@ try {
     unproject: (screen: { x: number; y: number }) => scene.screenToWorld(screen.x, screen.y),
     /** Milliseconds for one terrain frame, GPU work included. Null on the classic map. */
     terrainFrame: () => scene.timeTerrain(),
+    /** Dimensional Map: every place the line of sight through a screen point meets the ground, nearest first. */
+    sightline: (screen: { x: number; y: number }) => scene.sightline(screen.x, screen.y),
+    /** Dimensional Map: what the camera cannot see, what the mountain hid in the last frame, and who the HUD is pointing at behind a ridge. */
+    occlusion: () => scene.occlusionInfo(),
   };
 } catch (error) {
   fail(`PowderHounds could not start: ${error instanceof Error ? error.message : String(error)}`);

@@ -838,12 +838,213 @@ async function detail(browser, origin) {
   await context.close();
 }
 
+/** The messages on screen now. */
+const toasts = (page) => page.evaluate(() => [...document.querySelectorAll('.toasts .toast')].map((t) => t.textContent ?? ''));
+
+/** The "behind the ridge" tags on the map: which things each one stands for, and what it says. */
+const behindTags = (page) => page.evaluate(() => [...document.querySelectorAll('.edge--behind')].map((t) => ({ keys: (t.dataset.behind ?? '').split(' '), text: t.textContent ?? '' })));
+
+/**
+ * Ground the fixed camera cannot see: what a click on it does, how the routes, the crew and the marks on it are
+ * drawn, and that the Classic map reaches it.
+ */
+async function occlusion(browser, origin) {
+  console.log('\nHidden ground: picking, the drawn routes, and who is behind a ridge');
+  // Saved, not pinned by the address: this visit also turns to the Classic map and back.
+  const { context, page, session: s } = await open(browser, origin, { settings: { mapMode: 'dimensional' } });
+  await s.mode('dimensional');
+  const info = await page.evaluate(() => {
+    const o = window.__powderhounds.occlusion();
+    return { hiddenRoutes: o.hiddenRoutes, points: o.routePoints };
+  });
+  ok(info.hiddenRoutes.length === 1 && info.hiddenRoutes[0].edge === 'bowl-traverse' && info.hiddenRoutes[0].metres > 150 && info.hiddenRoutes[0].metres < 250, 'One stretch of the route network is out of the camera\'s sight: part of the Bowl Traverse', info.hiddenRoutes.map((r) => `${r.name} ${Math.round(r.metres)} m`).join(', '));
+
+  // The stretch behind the Hourglass Wall, close up.
+  const west = info.points.filter((p) => p.x < 800);
+  const target = west[Math.floor(west.length / 2)];
+  for (let i = 0; i < 5; i++) await s.wheelAt(target, -600);
+  const at = await s.project(target);
+  const sight = await page.evaluate((p) => window.__powderhounds.sightline(p), at);
+  const nearSlope = sight.length ? dist(sight[0], target) : 0;
+  ok(sight.length >= 2 && nearSlope > 30 && sight.some((h, k) => k > 0 && dist(h, target) < 3), 'Where the hidden traverse is drawn, the line of sight meets a nearer slope first and the route behind it', `near slope ${Math.round(nearSlope)} m in front; ${sight.length} crossings`);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await sleep(350);
+  let st = await s.state();
+  let said = (await toasts(page)).join(' | ');
+  const onRoute = st.waypoint ? Math.min(...info.points.map((p) => dist(p, st.waypoint.pos))) : Infinity;
+  ok(st.waypoint && onRoute < 0.5 && dist(st.waypoint.pos, target) < 12, 'A right-click on the drawn traverse sets the waypoint on the traverse, not on the nearer slope', st.waypoint ? `waypoint ${Math.round(st.waypoint.pos.x)},${Math.round(st.waypoint.pos.y)}, ${dist(st.waypoint.pos, target).toFixed(1)} m from the point clicked, ${Math.round(dist(st.waypoint.pos, sight[0]))} m from the near slope` : 'no waypoint');
+  ok(/Bowl Traverse behind the ridge/.test(said), 'The message says the waypoint is on the route behind the ridge', said);
+  // The waypoint flag stands on hidden ground: the map says where it is.
+  await sleep(400);
+  let tags = await behindTags(page);
+  let cues = await page.evaluate(() => window.__powderhounds.occlusion().cues);
+  ok(cues.includes('waypoint') && tags.some((t) => t.keys.includes('waypoint') && /Waypoint/.test(t.text) && /behind the ridge/.test(t.text)), 'A waypoint behind a ridge keeps a tag on the map', tags.map((t) => t.text.trim()).join(' | '));
+  await s.shot('hidden-traverse-waypoint');
+
+  // Off the drawn line: the click is for the slope that is seen, and the map says more lies behind it.
+  const candidate = await page.evaluate(
+    ({ at, points }) => {
+      const hook = window.__powderhounds;
+      const cover = hook.occlusion().cover;
+      const zoom = hook.camera.zoom;
+      for (const dy of [-60, -80, -100, 60, 80, -40, 40, -120]) {
+        for (const dx of [0, -40, 40, -80, 80]) {
+          const p = { x: at.x + dx, y: at.y + dy };
+          if (document.elementFromPoint(p.x, p.y)?.tagName !== 'CANVAS') continue;
+          const hits = hook.sightline(p);
+          if (hits.length < 3 || cover(hits[2]) < 6) continue;
+          // Clear of the drawn line by more than a pointer's reach.
+          const near = Math.min(...points.map((q) => Math.hypot(hook.project(q).x - p.x, hook.project(q).y - p.y)));
+          if (near < 30 * Math.max(1, zoom)) continue;
+          return { p, first: hits[0], behind: hits[2] };
+        }
+      }
+      return null;
+    },
+    { at, points: west },
+  );
+  ok(candidate !== null, 'There is seen slope beside the drawn line with hidden ground behind it', candidate ? `at ${Math.round(candidate.p.x)},${Math.round(candidate.p.y)} px` : 'none found');
+  if (candidate) {
+    await page.waitForFunction(() => document.querySelectorAll('.toasts .toast').length === 0, null, { timeout: 12000 }).catch(() => {});
+    await page.mouse.click(candidate.p.x, candidate.p.y, { button: 'right' });
+    await sleep(350);
+    st = await s.state();
+    said = (await toasts(page)).join(' | ');
+    const drawn = await s.project(st.waypoint.pos);
+    ok(dist(st.waypoint.pos, candidate.first) < 1 && dist(drawn, candidate.p) < 1.5, 'A right-click on the seen slope sets the waypoint exactly there: nothing is nudged toward the hidden ground', `${dist(st.waypoint.pos, candidate.first).toFixed(2)} m from the ground under the pointer, drawn ${dist(drawn, candidate.p).toFixed(2)} px from the click`);
+    ok(/near slope/.test(said) && /Classic map/.test(said), 'The map says the ground behind is out of sight and that the Classic map reaches it', said);
+  }
+
+  // Clicks land where they are made, zoomed and panned, on open snow, on the wall and at the crests.
+  const spots = await page.evaluate(() => {
+    const hook = window.__powderhounds;
+    const out = [];
+    const open = [];
+    for (let y = 150; y <= 760; y += 31) {
+      for (let x = 380; x <= 1000; x += 37) {
+        if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') continue;
+        const hits = hook.sightline({ x, y });
+        if (hits.length === 0) continue;
+        // Lines of sight that cross a ridge first: steep faces and crests are where a pick goes wrong.
+        (hits.length >= 3 ? out : open).push({ x, y, crossings: hits.length });
+      }
+    }
+    const pick = (list, n) => list.filter((_, k) => k % Math.max(1, Math.ceil(list.length / n)) === 0).slice(0, n);
+    return [...pick(out, 12), ...pick(open, 6)];
+  });
+  const check = async (label, list) => {
+    let worstPx = 0;
+    let worstM = 0;
+    let behind = 0;
+    let landmarks = 0;
+    for (const spot of list) {
+      const want = await s.unproject(spot);
+      await page.mouse.click(spot.x, spot.y, { button: 'right' });
+      await sleep(120);
+      const now = await s.state();
+      if (!now.waypoint) continue;
+      if (now.waypoint.landmarkId) {
+        landmarks++;
+        continue;
+      }
+      const drawn = await s.project(now.waypoint.pos);
+      const px = dist(drawn, spot);
+      // On the drawn hidden traverse the click goes to the route, which is drawn within a pointer's reach of it.
+      if (dist(now.waypoint.pos, want) > 1 && info.points.some((p) => dist(p, now.waypoint.pos) < 0.5)) {
+        behind++;
+        worstPx = Math.max(worstPx, px - 10 * (await s.camera()).zoom);
+        continue;
+      }
+      worstPx = Math.max(worstPx, px);
+      worstM = Math.max(worstM, dist(now.waypoint.pos, want));
+    }
+    ok(list.length >= 8 && worstPx < 1.5 && worstM < 0.5, label, `${list.length} clicks, ${list.filter((x) => x.crossings >= 3).length} through a ridge; worst ${worstPx.toFixed(2)} px and ${worstM.toFixed(2)} m from the ground under the pointer${behind ? `; ${behind} on the drawn hidden route` : ''}${landmarks ? `; ${landmarks} on a landmark` : ''}`);
+  };
+  await check('Zoomed in on the wall, every right-click sets the waypoint on the ground drawn under the pointer', spots);
+  // Pan by dragging, then again.
+  await page.mouse.move(700, 500);
+  await page.mouse.down();
+  await page.mouse.move(640, 430, { steps: 6 });
+  await page.mouse.up();
+  await s.settle();
+  await s.wheelAt(await s.unproject({ x: 700, y: 450 }), 300);
+  const panned = await page.evaluate(() => {
+    const hook = window.__powderhounds;
+    const out = [];
+    for (let y = 170; y <= 740 && out.length < 14; y += 70) {
+      for (let x = 400; x <= 980 && out.length < 14; x += 83) {
+        if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') continue;
+        const hits = hook.sightline({ x, y });
+        if (hits.length) out.push({ x, y, crossings: hits.length });
+      }
+    }
+    return out;
+  });
+  await check('After a drag and a zoom out, clicks still land on the ground drawn under the pointer', panned);
+
+  // The Classic map reaches the hidden ground directly, and the place is the same place on both maps.
+  await page.keyboard.press('p');
+  await s.mode('classic');
+  await s.clickWorld(target, 'right');
+  st = await s.state();
+  ok(st.waypoint && dist(st.waypoint.pos, target) < 3, 'On the Classic map the same stretch of the traverse is in plain view and takes a waypoint directly', st.waypoint ? `${dist(st.waypoint.pos, target).toFixed(1)} m from the point` : 'no waypoint');
+  ok((await behindTags(page)).length === 0, 'The Classic map has nothing behind a ridge: no tags');
+  await page.keyboard.press('p');
+  await s.mode('dimensional');
+  st = await s.state();
+  cues = await page.evaluate(() => window.__powderhounds.occlusion().cues);
+  ok(st.waypoint && dist(st.waypoint.pos, target) < 3 && cues.includes('waypoint'), 'Back on the Dimensional Map the waypoint is where it was set, tagged behind the ridge');
+
+  // Someone standing on hidden ground. The Lead is put there for the picture: the check is of the drawing.
+  const home = { ...st.player.pos };
+  const stand = async (pos) => {
+    await page.evaluate((p) => {
+      const player = window.__powderhounds.state.player;
+      player.pos.x = p.x;
+      player.pos.y = p.y;
+    }, pos);
+    await sleep(700);
+    const o = await page.evaluate(() => {
+      const x = window.__powderhounds.occlusion();
+      return { cropped: x.cropped, hidden: x.hidden, cues: x.cues };
+    });
+    return { ...o, tags: await behindTags(page) };
+  };
+  const seen = await stand({ x: 1180, y: 1080 });
+  ok(!seen.cues.includes('lead') && !seen.tags.some((t) => t.keys.includes('lead')), 'In plain view on North Bowl the Lead is drawn whole, with no tag', `cues ${seen.cues.join(', ') || 'none'}`);
+  const gone = await stand(target);
+  ok(gone.cues.includes('lead') && gone.hidden >= 1 && gone.tags.some((t) => t.keys.includes('lead') && /You/.test(t.text) && /behind the ridge/.test(t.text)), 'Behind the Hourglass Wall the Lead is not drawn over the wall, and a tag on the map says where they are', gone.tags.map((t) => t.text.trim()).join(' | '));
+  await s.shot('lead-behind-the-ridge');
+  // Walking up to the crest from behind: first a head above the skyline, then all of them.
+  const line = await page.evaluate((from) => {
+    const cover = window.__powderhounds.occlusion().cover;
+    const out = [];
+    // South from the hidden point, toward the camera, until the ground is in sight.
+    for (let d = 0; d <= 140; d += 2) out.push({ x: from.x, y: from.y + d, cover: cover({ x: from.x, y: from.y + d }) });
+    return out;
+  }, target);
+  let partly = null;
+  for (const p of line.filter((q) => q.cover > 3 && q.cover < 40).sort((a, b) => b.cover - a.cover)) {
+    const o = await stand(p);
+    if (o.cropped >= 1 && !o.cues.includes('lead')) {
+      partly = { p, o };
+      break;
+    }
+  }
+  ok(partly !== null, 'Part-way over the crest the Lead is drawn down to the skyline and no further, with no tag while most of them shows', partly ? `ground ${partly.p.cover.toFixed(1)} map units below the skyline; ${partly.o.cropped} sprite cut at it` : 'no such place found on the line to the crest');
+  if (partly) await s.shot('lead-at-the-crest');
+  await stand(home);
+
+  ok(s.errors.length === 0, 'Hidden ground: no page or console errors', s.errors.slice(0, 2).join(' | '));
+  await context.close();
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const { server, origin } = ORIGIN ? { server: null, origin: ORIGIN.replace(/\/$/, '') } : await serveRepo();
   console.log(`PowderHounds terrain check against ${origin}/powderhounds/`);
   const browser = await chromium.launch({ executablePath: CHROME, args: CHROME_ARGS });
-  const sections = { dimensional, toggle, scenarios, phone, fallback, detail };
+  const sections = { dimensional, toggle, scenarios, phone, fallback, detail, occlusion };
   try {
     for (const [name, run] of Object.entries(sections)) {
       if (ONLY && ONLY !== name) continue;

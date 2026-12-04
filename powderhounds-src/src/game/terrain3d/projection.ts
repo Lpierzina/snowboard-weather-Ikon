@@ -38,6 +38,16 @@ export interface Box {
   maxY: number;
 }
 
+/** One place where a line of sight meets the ground. */
+export interface SightHit {
+  x: number;
+  y: number;
+  /** Distance from the camera along its axis. */
+  depth: number;
+  /** True where the line goes into the ground: a slope that faces the camera. False where it comes out of one that faces away. */
+  facing: boolean;
+}
+
 const mixBox = (a: Box, b: Box, t: number): Box => ({
   minX: a.minX + (b.minX - a.minX) * t,
   maxX: a.maxX + (b.maxX - a.maxX) * t,
@@ -127,45 +137,120 @@ export class MapProjection {
    * sight meets. Null where it meets none, which is the sky above the ridge.
    */
   unproject(ax: number, ay: number): Vec | null {
+    let hit: Vec | null = null;
+    this.trace(ax, ay, (x, y) => {
+      hit = { x, y };
+      return true;
+    });
+    return hit;
+  }
+
+  /**
+   * Every place the camera's line of sight through a point of the Dimensional Map meets the ground, nearest
+   * first. The first is the ground that is seen. The rest are behind it: where the line leaves the far side of
+   * a ridge (`facing` false, ground that faces away from the camera) and where it meets the next slope beyond
+   * (`facing` true). A place drawn at this point of the map is always one of them.
+   */
+  sightline(ax: number, ay: number): SightHit[] {
+    const hits: SightHit[] = [];
+    this.trace(ax, ay, (x, y, depth, facing) => {
+      hits.push({ x, y, depth, facing });
+      return false;
+    });
+    return hits;
+  }
+
+  /**
+   * Follows a line of sight across the height grid one cell at a time. Inside a cell the ground is a bilinear
+   * patch, so the height of the line above it is a quadratic along the line: three samples give it exactly, and
+   * no crest between two samples can be stepped over, however thin it is or however steep the rock.
+   * `each` is called at every crossing, in order, and stops the walk by returning true.
+   */
+  private trace(ax: number, ay: number, each: (x: number, y: number, depth: number, facing: boolean) => boolean): void {
     const sx = (ax - this.focusX) / this.z0;
     const sy = -(ay - this.focusY) / this.z0;
     const fall = this.sin - sy * this.cos;
-    if (fall <= 1e-4) return null;
+    if (fall <= 1e-4) return;
     const field = this.field;
     const ex = this.exaggeration;
-    // The ray is only worth following between the highest and the lowest ground on the mountain.
-    const from = Math.max(1, (this.z0 * this.sin - (field.maxHeight * ex - this.focusH)) / fall);
-    const to = (this.z0 * this.sin - (field.minHeight * ex - this.focusH)) / fall;
-    const above = (s: number, at: Vec): number => {
-      at.x = this.focusX + sx * s;
-      at.y = this.focusY + (this.z0 - s) * this.cos - sy * s * this.sin;
-      const h = this.focusH + (this.z0 - s) * this.sin + sy * s * this.cos;
-      return h - field.sample(at.x, at.y) * ex;
-    };
-    const at = { x: 0, y: 0 };
-    const step = 9;
-    let prev = from;
-    if (above(prev, at) <= 0) return this.inside(at) ? { ...at } : null;
-    for (let s = from + step; s <= to + step; s += step) {
-      if (above(s, at) <= 0) {
-        let lo = prev;
-        let hi = s;
-        for (let i = 0; i < 12; i++) {
-          const mid = (lo + hi) / 2;
-          if (above(mid, at) <= 0) hi = mid;
-          else lo = mid;
-        }
-        above(hi, at);
-        return this.inside(at) ? { ...at } : null;
-      }
-      prev = s;
-    }
-    return null;
-  }
+    const north = this.cos + sy * this.sin;
+    const y0 = this.focusY + this.z0 * this.cos;
+    const h0 = this.focusH + this.z0 * this.sin;
+    const xAt = (s: number): number => this.focusX + sx * s;
+    const yAt = (s: number): number => y0 - north * s;
+    const above = (s: number): number => h0 - fall * s - field.sample(xAt(s), yAt(s)) * ex;
 
-  private inside(p: Vec): boolean {
-    const f = this.field;
-    return p.x >= f.xs.lo && p.x <= f.xs.hi && p.y >= f.ys.lo && p.y <= f.ys.hi;
+    // The line is only worth following between the highest and the lowest ground, and over the grid.
+    let from = Math.max(1, (h0 - field.maxHeight * ex) / fall);
+    let to = (h0 - field.minHeight * ex) / fall;
+    if (north > 1e-6) {
+      from = Math.max(from, (y0 - field.ys.hi) / north);
+      to = Math.min(to, (y0 - field.ys.lo) / north);
+    }
+    if (Math.abs(sx) > 1e-9) {
+      const a = (field.xs.lo - this.focusX) / sx;
+      const b = (field.xs.hi - this.focusX) / sx;
+      from = Math.max(from, Math.min(a, b));
+      to = Math.min(to, Math.max(a, b));
+    } else if (this.focusX < field.xs.lo || this.focusX > field.xs.hi) return;
+    if (!(to > from)) return;
+
+    const xs = field.xs.coords;
+    const ys = field.ys.coords;
+    // The next grid line the walk will cross on each axis.
+    let j = Math.floor(field.ys.index(yAt(from)));
+    let i = Math.floor(field.xs.index(xAt(from)));
+    const east = sx > 0;
+    if (east) i++;
+    const nextY = (): number => (north > 1e-6 && j >= 0 ? (y0 - ys[j]) / north : Infinity);
+    const nextX = (): number => (Math.abs(sx) > 1e-9 && i >= 0 && i < xs.length ? (xs[i] - this.focusX) / sx : Infinity);
+
+    const refine = (lo: number, hi: number, enter: boolean): number => {
+      for (let k = 0; k < 18; k++) {
+        const mid = (lo + hi) / 2;
+        if (above(mid) <= 0 === enter) hi = mid;
+        else lo = mid;
+      }
+      return enter ? hi : lo;
+    };
+    const report = (s: number, facing: boolean): boolean => each(xAt(s), yAt(s), s, facing);
+
+    let s = from;
+    let f = above(s);
+    // Already under the ground where the walk starts: that ground is what is seen.
+    if (f <= 0 && report(s, true)) return;
+    let under = f <= 0;
+    for (let guard = 0; guard < 4000 && s < to; guard++) {
+      const sY = nextY();
+      const sX = nextX();
+      const end = Math.min(sY, sX, to);
+      if (sY <= end) j--;
+      if (sX <= end) i += east ? 1 : -1;
+      if (end <= s + 1e-9) continue;
+      const mid = (s + end) / 2;
+      const m = above(mid);
+      const g = above(end);
+      // Where the line changes side in this cell: once, twice (a crest grazed, or a notch looked through), or not at all.
+      const cuts: number[] = [];
+      if (m <= 0 !== under) cuts.push(s, mid);
+      if (g <= 0 !== m <= 0) cuts.push(mid, end);
+      if (cuts.length === 0) {
+        // The same side at both ends and in the middle. The quadratic through the three can still cross and come back between them.
+        const a = 2 * (f - 2 * m + g);
+        const b = -3 * f + 4 * m - g;
+        const u = Math.abs(a) > 1e-9 ? -b / (2 * a) : -1;
+        if (u > 0 && u < 1) {
+          const peak = s + (end - s) * u;
+          if (above(peak) <= 0 !== under) cuts.push(s, peak, peak, end);
+        }
+      }
+      for (let c = 0; c < cuts.length; c += 2) {
+        under = !under;
+        if (report(refine(cuts[c], cuts[c + 1], under), under)) return;
+      }
+      s = end;
+      f = g;
+    }
   }
 
   /** The world point under a point of the map at blend `t`. Null only on the Dimensional Map, above the skyline. */

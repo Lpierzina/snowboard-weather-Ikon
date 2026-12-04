@@ -1168,5 +1168,25 @@ export function edgeMarkers(app: App, width: number, height: number): string {
     const meters = Math.round(dist(t.pos, s.player.pos) / 10) * 10;
     out.push(`<div class="edge edge--${t.cls}" data-key="${t.key}" style="transform:translate(${x.toFixed(0)}px,${y.toFixed(0)}px)"><span class="edge__arrow" style="transform:rotate(${angle.toFixed(2)}rad)">${ICON.arrow}</span><span class="edge__text">${esc(t.label)} · ${meters} m</span></div>`);
   }
+  // The Dimensional Map draws the mountain in front of whoever stands behind it. Each of them keeps a tag on the
+  // map, where they are, so a ridge never takes the crew, the patient or a search mark off the map. Tags that would
+  // land on each other are one tag.
+  if (app.view === 'ops' && app.camera.tilt >= 1) {
+    const tags: { x: number; y: number; keys: string[]; labels: string[] }[] = [];
+    for (const h of app.hidden) {
+      const p = app.project(h.pos);
+      if (p.x < 0 || p.x > width || p.y < 0 || p.y > height) continue;
+      const near = tags.find((tag) => Math.abs(tag.x - p.x) < 44 && Math.abs(tag.y - p.y) < 30);
+      if (near) {
+        if (!near.labels.includes(h.label)) near.labels.push(h.label);
+        near.keys.push(h.key);
+      } else tags.push({ x: p.x, y: p.y, keys: [h.key], labels: [h.label] });
+    }
+    for (const tag of tags) {
+      out.push(
+        `<div class="edge edge--behind" data-key="behind-${tag.keys[0]}" data-behind="${tag.keys.join(' ')}" style="transform:translate(${tag.x.toFixed(0)}px,${tag.y.toFixed(0)}px)"><span class="edge__arrow">${ICON.hidden}</span><span class="edge__text">${esc(tag.labels.join(', '))} · behind the ridge</span></div>`,
+      );
+    }
+  }
   return out.join('');
 }

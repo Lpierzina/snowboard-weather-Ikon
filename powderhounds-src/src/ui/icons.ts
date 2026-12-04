@@ -57,6 +57,8 @@ export const ICON = {
   board: svg('<rect x="9" y="2.5" width="6" height="19" rx="3"/><path d="M9.5 8.5h5M9.5 15.5h5"/>'),
   hike: svg('<circle cx="13" cy="4.2" r="2"/><path d="M13 8.5 9.5 12l1 4.5-2.5 5"/><path d="M13 8.5l2 4 3.5 1.5"/><path d="M11 14.5l3.5 2.5 1 4.5"/><path d="M18.5 9v12.5"/>'),
   eye: svg('<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/>'),
+  /** Out of sight: behind a ridge on the Dimensional Map. */
+  hidden: svg('<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/><path d="M4.5 4.5l15 15"/>'),
 } as const;
 
 export type IconName = keyof typeof ICON;
