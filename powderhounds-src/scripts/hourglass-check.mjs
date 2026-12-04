@@ -449,8 +449,8 @@ async function respond(p, check, plan, s, watchCrew) {
   // The Lead stays with the group while Moxie investigates, and goes when she has somewhere to go.
   const alerted = (x) => x.search.markers.some((m) => m.kind === 'alert');
   const seenThem = (x) => !!x.patient || x.tour.guests[guest.id].status === 'located';
-  const patience = Date.now() + (150 * 1000) / SPEED;
-  s = await p.until((x) => (track(x), alerted(x) || seenThem(x) || Date.now() > patience), { timeout: 400, label: 'Moxie working' });
+  const patience = performance.now() + (150 * 1000) / SPEED;
+  s = await p.until((x) => (track(x), alerted(x) || seenThem(x) || performance.now() > patience), { timeout: 400, label: 'Moxie working' });
   if (!alerted(s) && !seenThem(s)) {
     await p.walkBack(guest.lastSeen, 70);
     s = await p.until((x) => (track(x), alerted(x) || seenThem(x)), { timeout: 300, label: "Moxie's find" });

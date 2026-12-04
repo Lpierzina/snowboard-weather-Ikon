@@ -4,19 +4,24 @@
 
 import { beforeAll, describe, expect, test } from 'vitest';
 import { RESORT_BOUNDS } from '../src/sim/relief';
-import { EDGES, LANDMARKS, LIFT, NODES, PLAY_BOUNDS, WORLD, ZONES } from '../src/sim/resort';
+import { EDGES, LANDMARKS, LIFT, NODES, PLAY_BOUNDS, WORLD, ZONES, routeClearance, zoneAt } from '../src/sim/resort';
 import type { LandmarkId, ZoneId } from '../src/sim/resort';
 import { terrainHeight } from '../src/sim/terrain-height';
 import type { Heightfield } from '../src/game/terrain3d/heightfield';
 import { Axis, CELL, SKIRT, buildHeightfield, shadeHeightfield } from '../src/game/terrain3d/heightfield';
+import { PICK, clickMiss, findHiddenRoutes, resolveTap } from '../src/game/terrain3d/pick';
 import { MapProjection, VIEW } from '../src/game/terrain3d/projection';
+import type { Visibility } from '../src/game/terrain3d/visibility';
+import { OCCLUSION, buildVisibility } from '../src/game/terrain3d/visibility';
 
 let field: Heightfield;
 let projection: MapProjection;
+let visibility: Visibility;
 
 beforeAll(() => {
   field = buildHeightfield();
   projection = new MapProjection(field);
+  visibility = buildVisibility(field, projection);
 });
 
 /** How far a click on a place lands from it, in world units. Infinite where the click meets the sky. */
@@ -213,5 +218,172 @@ describe('MapProjection', () => {
     }
     // Something lifted off the snow is drawn above its place on it.
     expect(projection.warp(1700, 2500, 1, undefined, 100).y).toBeLessThan(projection.warp(1700, 2500, 1).y - 80);
+  });
+});
+
+describe('what the camera cannot see', () => {
+  const onRoute = (p: { x: number; y: number }): boolean => routeClearance(p) >= 0;
+  const matters = (p: { x: number; y: number }): boolean => zoneAt(p) !== null || routeClearance(p) >= 0;
+
+  /**
+   * The first ground under a map point, found without the ray: north a metre at a time along the line of ground
+   * that is drawn in this column of the map, to the first place drawn as high as the point.
+   */
+  function firstGround(ax: number, ay: number): { x: number; y: number } | null {
+    const at = { x: 0, y: 0 };
+    let x = ax;
+    let prev: { x: number; y: number; below: number } | null = null;
+    for (let y = projection.worldBox.maxY; y >= projection.worldBox.minY; y -= 1) {
+      for (let k = 0; k < 3; k++) x += (ax - projection.ground(x, y, at).x) / projection.scaleAt(x, y);
+      if (x < projection.worldBox.minX || x > projection.worldBox.maxX) {
+        prev = null;
+        continue;
+      }
+      const below = projection.ground(x, y, at).y - ay;
+      if (prev && prev.below > 0 && below <= 0) {
+        const f = prev.below / (prev.below - below);
+        return { x: prev.x + (x - prev.x) * f, y: prev.y + (y - prev.y) * f };
+      }
+      if (!prev && below <= 0) return null;
+      prev = { x, y, below };
+    }
+    return null;
+  }
+
+  test('a click just over a crest lands on the ground behind it, not somewhere past a ridge the walk stepped over', () => {
+    // Every crest on the playable mountain: seen ground with hidden ground directly north of it.
+    const { nx, ny, xs, ys } = field;
+    const at = { x: 0, y: 0 };
+    let taps = 0;
+    for (let i = 4; i < nx - 4; i++) {
+      for (let j = 2; j < ny - 2; j++) {
+        const x = xs.coords[i];
+        const y = ys.coords[j];
+        if (x < PLAY_BOUNDS.minX || x > PLAY_BOUNDS.maxX || y < PLAY_BOUNDS.minY || y > PLAY_BOUNDS.maxY) continue;
+        if (visibility.cover[j * nx + i] > 0.5 || visibility.cover[(j - 1) * nx + i] <= 6) continue;
+        projection.ground(x, y, at);
+        for (const above of [0.5, 2, 5]) {
+          const hit = projection.unproject(at.x, at.y - above);
+          const want = firstGround(at.x, at.y - above);
+          expect(hit === null, `crest at ${Math.round(x)},${Math.round(y)}`).toBe(want === null);
+          if (hit && want) expect(Math.hypot(hit.x - want.x, hit.y - want.y), `crest at ${Math.round(x)},${Math.round(y)}, ${above} above`).toBeLessThan(1);
+          taps++;
+        }
+      }
+    }
+    expect(taps).toBeGreaterThan(150);
+  });
+
+  test('a line of sight meets the ground going in and coming out, in order, and every meeting is drawn under the same point', () => {
+    const box = projection.resortBoxAt(1);
+    const at = { x: 0, y: 0 };
+    let lines = 0;
+    let behind = 0;
+    let firstHidden = 0;
+    for (let gy = 0; gy < 50; gy++) {
+      for (let gx = 0; gx < 40; gx++) {
+        const ax = box.minX + ((box.maxX - box.minX) * (gx + 0.5)) / 40;
+        const ay = box.minY + ((box.maxY - box.minY) * (gy + 0.5)) / 50;
+        const hits = projection.sightline(ax, ay);
+        const first = projection.unproject(ax, ay);
+        expect(first === null).toBe(hits.length === 0);
+        if (!first) continue;
+        lines++;
+        expect(Math.hypot(first.x - hits[0].x, first.y - hits[0].y)).toBeLessThan(1e-6);
+        if (visibility.hidden(hits[0].x, hits[0].y)) firstHidden++;
+        hits.forEach((hit, k) => {
+          expect(hit.facing).toBe(k % 2 === 0);
+          if (k > 0) expect(hit.depth).toBeGreaterThan(hits[k - 1].depth);
+          projection.ground(hit.x, hit.y, at);
+          expect(Math.hypot(at.x - ax, at.y - ay)).toBeLessThan(0.05);
+          // Ground met again further along is behind the ground met first: the horizon pass says so too.
+          if (k > 0 && hit.facing) {
+            behind++;
+            expect(visibility.coverAt(hit.x, hit.y)).toBeGreaterThan(0.5);
+          }
+        });
+      }
+    }
+    expect(lines).toBeGreaterThan(1500);
+    expect(behind).toBeGreaterThan(0);
+    // The first ground met is ground the camera sees. The horizon is kept in columns, so a point or two on a crest may differ.
+    expect(firstHidden / lines).toBeLessThan(0.005);
+  });
+
+  test('the horizon pass and the click agree on which ground is hidden, and it is little of the mountain', () => {
+    let all = 0;
+    let hidden = 0;
+    let differ = 0;
+    for (let y = PLAY_BOUNDS.minY; y <= PLAY_BOUNDS.maxY; y += 25) {
+      for (let x = PLAY_BOUNDS.minX; x <= PLAY_BOUNDS.maxX; x += 25) {
+        all++;
+        const missed = clickMiss(projection, x, y) > 8;
+        if (visibility.hidden(x, y)) hidden++;
+        if (missed !== visibility.hidden(x, y)) differ++;
+      }
+    }
+    expect(hidden / all).toBeGreaterThan(0.005);
+    expect(hidden / all).toBeLessThan(0.02);
+    expect(differ / all).toBeLessThan(0.01);
+  });
+
+  test('no landmark, route node or zone name stands on hidden ground', () => {
+    for (const id of Object.keys(LANDMARKS) as LandmarkId[]) expect(visibility.coverAt(LANDMARKS[id].pos.x, LANDMARKS[id].pos.y), id).toBeLessThan(OCCLUSION.seen);
+    for (const [id, node] of Object.entries(NODES)) expect(visibility.coverAt(node.x, node.y), id).toBeLessThan(OCCLUSION.seen);
+    for (const id of Object.keys(ZONES) as ZoneId[]) expect(visibility.coverAt(ZONES[id].anchor.x, ZONES[id].anchor.y), id).toBeLessThan(OCCLUSION.seen);
+  });
+
+  test('the one hidden stretch of the network is on the Bowl Traverse, and a tap on where it is drawn goes to a route', () => {
+    const hidden = findHiddenRoutes(projection, EDGES);
+    expect([...hidden.length.keys()]).toEqual(['bowl-traverse']);
+    const metres = hidden.length.get('bowl-traverse') as number;
+    expect(metres).toBeGreaterThan(150);
+    expect(metres).toBeLessThan(250);
+    let direct = 0;
+    for (const p of hidden.points) {
+      expect(clickMiss(projection, p.x, p.y)).toBeGreaterThan(PICK.miss);
+      // The point is on the line of sight through the place it is drawn, behind the ground met first.
+      const hits = projection.sightline(p.ax, p.ay);
+      expect(hits.findIndex((h) => Math.hypot(h.x - p.x, h.y - p.y) < 1)).toBeGreaterThanOrEqual(1);
+      const tap = resolveTap(projection, hidden, p.ax, p.ay, 10, onRoute, matters);
+      expect(tap.pos).not.toBeNull();
+      const pos = tap.pos as { x: number; y: number };
+      expect(onRoute(pos)).toBe(true);
+      if (tap.behind) {
+        // The tap went to the hidden stretch: exactly a point of the route that is drawn within reach of the tap.
+        expect(tap.behind).toBe('Bowl Traverse');
+        const taken = hidden.points.find((q) => q.x === pos.x && q.y === pos.y);
+        expect(taken).toBeDefined();
+        expect(Math.hypot((taken as { ax: number }).ax - p.ax, (taken as { ay: number }).ay - p.ay)).toBeLessThanOrEqual(10);
+        direct++;
+      } else {
+        // The route's own groomed width is what is seen under the tap: that is where the tap goes, with nothing moved.
+        expect(Math.hypot(pos.x - hits[0].x, pos.y - hits[0].y)).toBeLessThan(1e-6);
+      }
+    }
+    expect(direct / hidden.points.length).toBeGreaterThan(0.8);
+  });
+
+  test('away from that drawn line a tap is for the ground that is seen, and says when more lies behind it', () => {
+    const hidden = findHiddenRoutes(projection, EDGES);
+    // Open snow, a route in plain view, and the sky.
+    for (const id of ['north-bowl', 'kestrel-chutes', 'spruce-glades'] as ZoneId[]) {
+      const on = projection.ground(ZONES[id].anchor.x, ZONES[id].anchor.y);
+      const tap = resolveTap(projection, hidden, on.x, on.y, 10, onRoute, matters);
+      expect(tap.behind).toBeNull();
+      expect(Math.hypot((tap.pos as { x: number }).x - ZONES[id].anchor.x, (tap.pos as { y: number }).y - ZONES[id].anchor.y), id).toBeLessThan(2);
+    }
+    const sky = resolveTap(projection, hidden, 1600, projection.worldBox.minY - 900, 10, onRoute, matters);
+    expect(sky).toEqual({ pos: null, behind: null, shadows: false });
+    // Out of reach of the drawn line, above it on the map: the near slope, with the hidden bowl behind it.
+    let shadowed = 0;
+    for (const p of hidden.points) {
+      const tap = resolveTap(projection, hidden, p.ax, p.ay - 40, 10, onRoute, matters);
+      if (tap.behind !== null) continue;
+      const first = projection.unproject(p.ax, p.ay - 40);
+      expect(tap.pos).toEqual(first);
+      if (tap.shadows) shadowed++;
+    }
+    expect(shadowed).toBeGreaterThan(0);
   });
 });

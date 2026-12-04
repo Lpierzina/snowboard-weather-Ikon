@@ -726,6 +726,56 @@ describe('the roster, the narrow places and the camera', () => {
     expect(rows.along).toBeLessThan(file.along * 0.75);
   });
 
+  // Route A's hold in the lower gully, where hourglass-check calls it (the Lead between y 1700 and 1950). The riders
+  // themselves step in fixed slices, so what varies with the frame rate is only when the word to hold lands. With it
+  // landing on a tenth of a second and the Lead at y 1730 to 1750, the second of the last pair used to come level
+  // with its partner by sliding through them: 0.7 m apart at y 1740 as the last rider stopped.
+  test('a hold called anywhere in the lower gully stands every guest on their own snow, whenever the word lands', { timeout: 180000 }, () => {
+    const plan: TourPlan = { preset: 'rope-gate' };
+    const holdAt = (y: number, dt: number): { coming: number; standing: number } => {
+      const sim = new TourSim(HOURGLASS_SEED);
+      const run: TourRun = { sim, pilot: new Autopilot(sim, dt) };
+      planTour(run, plan);
+      musterTour(run);
+      expect(sim.leadOut().ok).toBe(true);
+      const t = tourOf(sim);
+      const there = (): boolean => t.order === 'follow' && t.committed && sim.state.player.pos.y > y;
+      for (let n = 0; n < 40 && !there(); n++) {
+        const word = (): boolean => there() || t.guests.some((g) => g.trouble === 'hesitating') || (t.committed && t.pace === 'normal');
+        if (rideLine(run, plan, word)) break;
+        if (there() || sim.state.phase !== 'tour') break;
+        if (t.committed && t.pace === 'normal') sim.slow();
+        else sim.follow();
+      }
+      expect(there(), `the Lead reaches y ${y}`).toBe(true);
+      sim.setMoveInput({ x: 0, y: 0 });
+      expect(sim.hold().ok).toBe(true);
+      const closest = (): number => {
+        const pts = t.guests.filter((g) => g.status === 'with-group').map((g) => sim.state.guests[g.id].pos);
+        let best = Infinity;
+        for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) best = Math.min(best, dist(pts[i], pts[j]));
+        return best;
+      };
+      expect(run.pilot.runUntil(() => !!t.hold && t.hold.gathered >= t.hold.of, 150), `everyone counted in at y ${y}`).toBe(true);
+      // From the count to the last rider standing still, which is when the browser check looks.
+      let coming = closest();
+      const still = (): boolean => t.guests.every((g) => g.status !== 'with-group' || sim.state.guests[g.id].state === 'waiting');
+      expect(run.pilot.runUntil(() => ((coming = Math.min(coming, closest())), still()), 12), `everyone standing at y ${y}`).toBe(true);
+      run.pilot.run(8);
+      return { coming, standing: closest() };
+    };
+    for (const [dt, from, by] of [
+      [0.1, 1700, 10],
+      [1 / 30, 1710, 30],
+    ]) {
+      for (let y = from; y < 1950; y += by) {
+        const { coming, standing } = holdAt(y, dt);
+        expect(coming, `closest two while coming to a stop: Lead at y ${y}, commands every ${dt.toFixed(3)} s`).toBeGreaterThan(4);
+        expect(standing, `closest two standing: Lead at y ${y}, commands every ${dt.toFixed(3)} s`).toBeGreaterThan(TOUR.elbowRoom);
+      }
+    }
+  });
+
   test('the group has its own camera, with no photograph claimed, at the moments the state says happened', { timeout: 60000 }, () => {
     const plan: TourPlan = { preset: 'rope-gate' };
     const run = startTour(HOURGLASS_SEED, plan);

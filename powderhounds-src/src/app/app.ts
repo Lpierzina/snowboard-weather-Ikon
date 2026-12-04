@@ -90,7 +90,23 @@ export interface ConfirmDialog {
 export interface MapHit {
   landmark: LandmarkId | null;
   zone: ZoneId | null;
+  /** Where on the screen the tap was, in screen pixels. Markers are found by where they are drawn. */
+  screen?: Vec;
+  /** Dimensional Map: the tap was on a route's broken line where it runs behind a ridge, and went to that route. Its name. */
+  behind?: string | null;
+  /** Dimensional Map: there is ground behind what was tapped that this camera cannot reach. */
+  shadows?: boolean;
 }
+
+/** Someone or something the mountain is hiding on the Dimensional Map, for the HUD to point at. */
+export interface HiddenThing {
+  key: string;
+  label: string;
+  pos: Vec;
+}
+
+/** Seconds between two hints about ground behind a ridge. A hint, not a nag. */
+const BEHIND_HINT_EVERY = 45;
 
 const SETTINGS_KEY = 'powderhounds.settings.v1';
 /** Held to brake on skis or a board. Nothing else in the game uses it. */
@@ -205,6 +221,9 @@ export class App {
   camera = { zoom: 1, x: 0, y: 0, blend: 1, tilt: 0 };
   /** The Dimensional Map as the scene has it. Until the scene says otherwise there is only the classic map. */
   map: MapStatus = { available: false, software: false, tilt: 0, detail: 'high', triangles: 0, sprites: 0, drawMs: 0, frames: 0, buildMs: 0, gpu: '' };
+  /** Dimensional Map: the crew and marks that are behind a ridge this frame. Set by the scene. */
+  readonly hidden: HiddenThing[] = [];
+  private behindHintAt = -Infinity;
   /** From ?map=classic or ?map=dimensional: hold the map in one mode for this visit, whatever is saved. For checks and screenshots. */
   readonly mapPin: MapMode | null;
   /** Zoom steps asked for by HUD buttons; the scene consumes them. */
@@ -223,6 +242,8 @@ export class App {
   touch: boolean;
   /** From ?fx=full or ?fx=low: hold the thrown snow at one level and do not adapt it to the frame rate. For tuning and screenshots. */
   readonly effects: 'auto' | 'full' | 'low';
+  /** From ?perf=1 (an overlay) or ?perf=log (the console): the developer performance readout in src/dev/perf.ts. */
+  readonly profiler: 'off' | 'overlay' | 'log';
   /** Opened with ?fixture=: the storm board also offers the one-, two- and three-person test shifts. */
   readonly qa: boolean;
   /** True when a mouse or trackpad is also attached, so the help can list both sets of controls. */
@@ -286,6 +307,8 @@ export class App {
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
     const fx = params.get('fx');
     this.effects = fx === 'full' || fx === 'low' ? fx : 'auto';
+    const perf = params.get('perf');
+    this.profiler = perf === null || perf === '0' || perf === 'off' ? 'off' : perf === 'log' ? 'log' : 'overlay';
     const map = params.get('map');
     this.mapPin = map === 'classic' || map === 'dimensional' ? map : null;
     this.settings = loadSettings();
@@ -781,7 +804,7 @@ export class App {
       this.cannon(hit.zone);
       return;
     }
-    if (this.view === 'ops' && this.tourClick(pos)) return;
+    if (this.view === 'ops' && this.tourClick(pos, hit)) return;
     if (this.view === 'ops') {
       this.tourMarker = null;
       if (hit.landmark) this.selectLandmark(hit.landmark);
@@ -798,7 +821,21 @@ export class App {
     const result = hit.landmark
       ? this.sim.setWaypointToLandmark(hit.landmark)
       : this.sim.setWaypoint(pos, hit.zone ? ZONES[hit.zone].name : 'Map point');
-    if (this.attempt(result)) this.toast(`Waypoint set: ${this.sim.state.waypoint?.label}`, 'info');
+    if (!this.attempt(result)) return;
+    this.toast(`Waypoint set: ${this.sim.state.waypoint?.label}${hit.behind && !hit.landmark ? `, on ${hit.behind} behind the ridge` : ''}`, 'info');
+    if (!hit.landmark) this.behindHint(hit);
+  }
+
+  /**
+   * The Dimensional Map is seen from one place, so a ridge hides the ground behind it. When something was just
+   * placed on a ridge with such ground behind it, say once in a while how that ground is reached.
+   */
+  private behindHint(hit: MapHit): void {
+    if (!hit.shadows || hit.behind || this.now - this.behindHintAt < BEHIND_HINT_EVERY) return;
+    this.behindHintAt = this.now;
+    // A page held on one map by its address cannot turn: say where the ground can be reached, not which key.
+    const how = this.mapPin ? 'the Classic map reaches it' : `${this.touch ? 'tap 2D' : 'press P'} for the Classic map to reach it`;
+    this.toast(`That is the near slope. The ground behind this ridge is out of sight here: ${how}`, 'info');
   }
 
   /** Head for a point. Vehicles follow the route network; on foot it is a straight line unless roads are asked for. */
@@ -914,24 +951,56 @@ export class App {
    * A tap on the operations map during a tour: it places the armed marker, drops the marker being moved, or selects
    * the marker under it. Returns false when the tap was not about a marker, so the map handles it as usual.
    */
-  private tourClick(pos: Vec): boolean {
+  private tourClick(pos: Vec, tap: MapHit): boolean {
     const tour = this.tour;
     if (!tour || this.sim.state.phase === 'debrief') return false;
+    const placed = (ok: boolean): void => {
+      if (!ok) return;
+      if (tap.behind) this.toast(`Marker set on ${tap.behind}, behind the ridge`, 'info');
+      this.behindHint(tap);
+    };
     if (this.tourMove !== null) {
-      if (this.attempt(tour.moveMarker(this.tourMove, pos))) this.tourMove = null;
+      if (this.attempt(tour.moveMarker(this.tourMove, pos))) {
+        this.tourMove = null;
+        placed(true);
+      }
       return true;
     }
     if (this.tourTool !== null) {
-      this.attempt(tour.placeMarker(this.tourTool, pos));
+      placed(this.attempt(tour.placeMarker(this.tourTool, pos)));
       return true;
     }
-    // On the tilted map a pixel up the screen covers more ground than a pixel across it, so the reach grows with the tilt.
-    const hit = tour.markerAt(pos, ((this.touch ? 26 : 16) * (1 + 0.7 * this.camera.tilt)) / Math.max(0.05, this.camera.zoom));
+    const hit = this.tourMarkerNear(pos, tap.screen ?? null);
     if (!hit) return false;
     this.tourMarker = hit.id;
     this.selection = { zone: null, landmark: null };
     this.sound.play('click');
     return true;
+  }
+
+  /**
+   * The tour marker a tap is on. A marker is a symbol of one size on the screen, so the reach is measured on the
+   * screen, from where the marker is drawn: the same few pixels on either map, at any zoom, wherever the map is panned.
+   */
+  private tourMarkerNear(pos: Vec, screen: Vec | null): { id: number; type: 'route' | 'hazard' } | null {
+    const tour = this.tour;
+    const t = this.sim.state.tour;
+    if (!tour || !t) return null;
+    const reach = this.touch ? 26 : 16;
+    if (!screen) return tour.markerAt(pos, reach / Math.max(0.05, this.camera.zoom));
+    let best: { id: number; type: 'route' | 'hazard' } | null = null;
+    let bestD = reach;
+    const look = (id: number, type: 'route' | 'hazard', at: Vec): void => {
+      const on = this.project(at);
+      const d = Math.hypot(on.x - screen.x, on.y - screen.y);
+      if (d <= bestD) {
+        bestD = d;
+        best = { id, type };
+      }
+    };
+    for (const p of t.route) look(p.id, 'route', p.pos);
+    for (const h of t.hazards) look(h.id, 'hazard', h.pos);
+    return best;
   }
 
   /** Arm a marker tool: every tap on the map places one until Done. Pressing the armed tool again puts it away. */

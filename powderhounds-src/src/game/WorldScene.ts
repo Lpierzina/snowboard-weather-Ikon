@@ -13,7 +13,7 @@ import { droneAirborne } from '../sim/drone';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { slopeAt } from '../sim/relief';
-import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, NODES, ROCKS, WORLD, ZONES, gullyFloor, zoneAt } from '../sim/resort';
+import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE_IDS, NODES, PLAY_BOUNDS, ROCKS, WORLD, ZONES, gullyFloor, routeClearance, zoneAt } from '../sim/resort';
 import { stream } from '../sim/rng';
 import { GUEST_COUNT } from '../sim/guests';
 import { OBSTACLE, nearestObstacle, obstaclesIn } from '../sim/obstacles';
@@ -34,8 +34,8 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
-import type { Terrain, TerrainProbe } from './terrain3d';
-import { createTerrain, probeTerrain } from './terrain3d';
+import type { SightHit, TapTarget, Terrain, TerrainCost, TerrainProbe } from './terrain3d';
+import { OCCLUSION, createTerrain, probeTerrain, resolveTap } from './terrain3d';
 import type { Box } from './terrain3d/projection';
 import type { WarpState } from './terrain3d/warp-graphics';
 import { WarpGraphics } from './terrain3d/warp-graphics';
@@ -326,6 +326,14 @@ const inWorld = (p: Vec): boolean => p.x >= 0 && p.x <= WORLD.width && p.y >= 0 
  */
 const TILT = { rate: 2.4, stand: 1.12, fade: 0.3, sheet: 82 } as const;
 const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
+/**
+ * The Dimensional Map, behind the mountain. A figure or a marker standing on ground the camera cannot see is cut
+ * off at the skyline of the ground in front, as the mountain would cut it. `gone` is the share of it behind that
+ * skyline past which what is left is not drawn at all; `cue` the share past which the HUD says where it is.
+ * `reach` is how near a route's broken line a tap has to be to be for the route, in screen pixels.
+ */
+const BEHIND = { gone: 0.85, cue: 0.6, reach: { mouse: 10, finger: 18 } } as const;
+const inPlay = (p: Vec): boolean => p.x >= PLAY_BOUNDS.minX && p.x <= PLAY_BOUNDS.maxX && p.y >= PLAY_BOUNDS.minY && p.y <= PLAY_BOUNDS.maxY;
 /** Height of a closure rope above the snow. */
 const ROPE_HEIGHT = 22;
 /** How the terrain renderer grows the lift on the overview (see standing.ts and the sprite shader). */
@@ -360,7 +368,7 @@ export class WorldScene extends Phaser.Scene {
   private tilt = 0;
   private tiltShown = -1;
   /** Shared with every overlay that draws in world coordinates. */
-  private readonly warp: WarpState = { t: 0, zoom: 1, projection: null };
+  private readonly warp: WarpState = { t: 0, zoom: 1, projection: null, cover: null };
   /** Scenery the terrain renderer draws standing on the mountain. The scene's own copies sit out while the map is tilted. */
   private terrainArt: Img[] = [];
   /** The painted top-down ground. It gives way to the terrain as the map tilts. */
@@ -371,9 +379,18 @@ export class WorldScene extends Phaser.Scene {
   private lifted = new WeakMap<object, number>();
   private moved: Placed[] = [];
   private movedAt: number[] = [];
+  /** Sprites the mountain is hiding this frame: cut off at the skyline in front of them, or not drawn at all. Put back after the frame. */
+  /** Where the pointer rests on the screen. The place under it changes whenever the map moves, turns or zooms beneath it. */
+  private pointerAt: Vec | null = null;
+  private cropped: Img[] = [];
+  private sunk: Placed[] = [];
+  /** How many of each there were in the last frame drawn. For the browser checks and the performance overlay. */
+  private occluded = { cropped: 0, hidden: 0 };
   private cableKey = '';
   private storm = 0;
   private opsAdjusted = false;
+  private profiling = false;
+  private benchSaved: { zoom: number; center: Vec; adjusted: boolean } | null = null;
   /** Set while the camera eases back to the fitted view after Fit Resort. */
   private refitting = false;
   private fitSeen = 0;
@@ -582,6 +599,8 @@ export class WorldScene extends Phaser.Scene {
     canvas.style.visibility = 'hidden';
     this.game.canvas.parentElement?.insertBefore(canvas, this.game.canvas);
     this.warp.projection = this.terrain.projection;
+    this.warp.cover = this.terrain.visibility.coverAt;
+    this.terrain.renderer.profile = this.profiling;
     this.reportMap();
   }
 
@@ -601,6 +620,68 @@ export class WorldScene extends Phaser.Scene {
       buildMs: this.terrain?.buildMs ?? 0,
       gpu: this.terrainProbe.gpu,
     };
+  }
+
+  /** Developer profiling (?perf=): has the terrain renderer time its frames on the GPU, where the browser can. */
+  setProfiling(on: boolean): void {
+    this.profiling = on;
+    if (this.terrain) this.terrain.renderer.profile = on;
+  }
+
+  /** What the Dimensional Map is costing, for the developer overlay. Null until the terrain has been built. */
+  terrainCost(): TerrainCost | null {
+    const terrain = this.terrain;
+    if (!terrain) return null;
+    const renderer = terrain.renderer;
+    return {
+      showing: this.tilt > 0 && !renderer.lost,
+      tilt: this.tilt,
+      detail: renderer.getDetail(),
+      stats: { ...renderer.stats },
+      buildMs: terrain.buildMs,
+      buildSteps: { ...terrain.buildSteps },
+      memory: renderer.memory(),
+      canvas: { width: renderer.canvas.width, height: renderer.canvas.height },
+    };
+  }
+
+  /**
+   * The benchmark's camera move: `u` runs 0 to 1 over a fixed path on the operations map (the whole resort, in to
+   * North Bowl, across to the Hourglass, down to the base, and out again), so every frame is a new picture and
+   * every machine draws the same ones. Null puts the camera back where the player had it.
+   */
+  benchPose(u: number | null): boolean {
+    if (u === null) {
+      if (this.benchSaved) {
+        this.opsZoom = this.benchSaved.zoom;
+        this.opsCenter = this.benchSaved.center;
+        this.opsAdjusted = this.benchSaved.adjusted;
+        this.benchSaved = null;
+      }
+      return true;
+    }
+    if (this.app.view !== 'ops' || this.blend < 1) return false;
+    if (!this.benchSaved) this.benchSaved = { zoom: this.opsZoom, center: { ...this.opsCenter }, adjusted: this.opsAdjusted };
+    const fit = this.fitZoom();
+    const at = (world: Vec): Vec => ({ ...this.onMap(world) });
+    const stops: { at: Vec; zoom: number }[] = [
+      { at: this.fitCenter(), zoom: fit },
+      { at: at(LANDMARKS['north-bowl'].pos), zoom: Math.max(fit, 0.6) },
+      { at: at(LANDMARKS.hourglass.pos), zoom: Math.max(fit, 0.6) },
+      { at: at(LANDMARKS['base-lodge'].pos), zoom: Math.max(fit, 0.9) },
+      { at: this.fitCenter(), zoom: fit },
+    ];
+    const along = clamp(u, 0, 1) * (stops.length - 1);
+    const i = Math.min(stops.length - 2, Math.floor(along));
+    const f = along - i;
+    const k = f * f * (3 - 2 * f);
+    const a = stops[i];
+    const b = stops[i + 1];
+    this.refitting = false;
+    this.opsAdjusted = true;
+    this.opsZoom = Math.exp(Math.log(a.zoom) + (Math.log(b.zoom) - Math.log(a.zoom)) * k);
+    this.opsCenter = { x: a.at.x + (b.at.x - a.at.x) * k, y: a.at.y + (b.at.y - a.at.y) * k };
+    return true;
   }
 
   /** The terrain's own frame time, measured to the end of the GPU's work. For the browser checks; null on the classic map. */
@@ -631,6 +712,7 @@ export class WorldScene extends Phaser.Scene {
     if ((canvas.style.visibility !== 'hidden') !== showing) canvas.style.visibility = showing ? 'visible' : 'hidden';
     if (!showing) return;
     const projection = terrain.projection;
+    const cover = terrain.visibility.coverAt;
     const out = { x: 0, y: 0 };
     for (const child of this.children.list) {
       const obj = child as Placed;
@@ -643,9 +725,48 @@ export class WorldScene extends Phaser.Scene {
       this.movedAt.push(obj.x, obj.y);
       obj.x = out.x;
       // Something in the air stands as far above its place on the snow as a tower of that height would.
-      obj.y = lift > 0 ? out.y - lift * (1 + (projection.scaleAt(gx, gy) * TILT.stand - 1) * t) : out.y;
+      const raised = lift > 0 ? lift * (1 + (projection.scaleAt(gx, gy) * TILT.stand - 1) * t) : 0;
+      obj.y = out.y - raised;
+      // The mountain in front of it hides what stands behind its skyline.
+      const sunk = cover(gx, gy) * t - raised;
+      if (sunk > OCCLUSION.seen && obj instanceof Phaser.GameObjects.Image) this.sink(obj, sunk);
     }
+    this.occluded.cropped = this.cropped.length;
+    this.occluded.hidden = this.sunk.length;
+    // A shaken camera shakes the mountain with everything on it.
+    const shake = this.cameras.main.shakeEffect as unknown as { isRunning: boolean; _offsetX: number; _offsetY: number };
+    const zoom = this.cameras.main.zoom;
+    const nudge = shake.isRunning ? `translate(${(shake._offsetX * zoom).toFixed(2)}px, ${(shake._offsetY * zoom).toFixed(2)}px)` : '';
+    if (canvas.style.transform !== nudge) canvas.style.transform = nudge;
     terrain.renderer.render(this.terrainView());
+  }
+
+  /**
+   * How much of a standing picture is behind the skyline of the ground in front of it, 0 to 1, when the ground it
+   * stands on is `sunk` map units below that skyline.
+   */
+  private sunkShare(img: Img, sunk: number): number {
+    const above = img.originY * img.frame.height * Math.abs(img.scaleY);
+    return above > 0 ? clamp(sunk / above, 0, 1) : 1;
+  }
+
+  /**
+   * Draws a sprite as the mountain in front of it leaves it: the part above the skyline. A figure standing on its
+   * feet is cut off at the skyline. Anything else (a ski turned to its heading, a shadow lying on the snow, a leaning
+   * rider) is a small thing about one point, and is there or not with that point.
+   */
+  private sink(img: Img, sunk: number): void {
+    const share = this.sunkShare(img, sunk);
+    const upright = img.originY >= 0.7;
+    if (!upright || share >= BEHIND.gone || (img.rotation !== 0 && share >= 0.5)) {
+      img.visible = false;
+      this.sunk.push(img);
+      return;
+    }
+    if (img.rotation !== 0) return;
+    const rows = img.originY * img.frame.height - sunk / Math.abs(img.scaleY);
+    img.setCrop(0, 0, img.frame.width, Math.max(1, rows));
+    this.cropped.push(img);
   }
 
   private fromMap(): void {
@@ -657,6 +778,65 @@ export class WorldScene extends Phaser.Scene {
     }
     moved.length = 0;
     at.length = 0;
+    for (const img of this.cropped) img.setCrop();
+    for (const obj of this.sunk) obj.visible = true;
+    this.cropped.length = 0;
+    this.sunk.length = 0;
+  }
+
+  /**
+   * How much of something standing at a world point the mountain hides on the map that is showing, 0 to 1.
+   * `img` is the sprite that stands there; `lift` how far above the snow it is drawn.
+   */
+  private hiddenShare(img: Img, pos: Vec, lift = 0): number {
+    const terrain = this.terrain;
+    if (!terrain || this.tilt <= 0) return 0;
+    const raised = lift > 0 ? lift * (1 + (terrain.projection.scaleAt(pos.x, pos.y) * TILT.stand - 1) * this.tilt) : 0;
+    const sunk = terrain.visibility.coverAt(pos.x, pos.y) * this.tilt - raised;
+    return sunk > OCCLUSION.seen ? this.sunkShare(img, sunk) : 0;
+  }
+
+  /**
+   * The place a tap is for. On the Dimensional Map that is the ground seen under it, or the route whose broken
+   * line, drawn where it runs behind a ridge, the tap was on.
+   */
+  private tapTarget(x: number, y: number, finger: boolean): TapTarget {
+    const terrain = this.terrain;
+    if (!terrain || this.tilt < 1) return { pos: this.screenToWorld(x, y), behind: null, shadows: false };
+    const at = this.cameras.main.getWorldPoint(x, y);
+    const reach = (finger ? BEHIND.reach.finger : BEHIND.reach.mouse) / this.cameras.main.zoom;
+    return resolveTap(
+      terrain.projection,
+      terrain.hiddenRoutes,
+      at.x,
+      at.y,
+      reach,
+      (p) => routeClearance(p) >= 0,
+      (p) => inPlay(p) && (zoneAt(p) !== null || routeClearance(p) >= 0),
+    );
+  }
+
+  /** For the browser checks: every place the line of sight through a point of the screen meets the ground, and how deep behind the skyline each is. */
+  sightline(x: number, y: number): (SightHit & { cover: number })[] {
+    const terrain = this.terrain;
+    if (!terrain || this.tilt < 1) return [];
+    const at = this.cameras.main.getWorldPoint(x, y);
+    return terrain.projection.sightline(at.x, at.y).map((h) => ({ ...h, cover: terrain.visibility.coverAt(h.x, h.y) }));
+  }
+
+  /** For the browser checks: what the camera cannot see and what the mountain hid in the last frame. */
+  occlusionInfo(): { cover: (world: Vec) => number; hiddenRoutes: { edge: string; name: string; metres: number }[]; routePoints: { edge: string; x: number; y: number }[]; cropped: number; hidden: number; cues: string[] } | null {
+    const terrain = this.terrain;
+    if (!terrain) return null;
+    const names = new Map(EDGES.map((e) => [e.id, e.name]));
+    return {
+      cover: (world) => terrain.visibility.coverAt(world.x, world.y),
+      hiddenRoutes: [...terrain.hiddenRoutes.length].map(([edge, metres]) => ({ edge, name: names.get(edge) ?? edge, metres })),
+      routePoints: terrain.hiddenRoutes.points.map((p) => ({ edge: p.edge, x: p.x, y: p.y })),
+      cropped: this.occluded.cropped,
+      hidden: this.occluded.hidden,
+      cues: this.app.hidden.map((h) => h.key),
+    };
   }
 
   /** A world point on the map that is showing: itself on the classic map and in the field view. */
@@ -1046,15 +1226,15 @@ export class WorldScene extends Phaser.Scene {
         this.zoomOps(factor, { x, y });
       },
       hover: (point) => {
-        if (!point) {
-          app.pointerWorld = null;
-          return;
-        }
-        app.pointerWorld = this.screenToWorld(point.x, point.y);
+        this.pointerAt = point ? { x: point.x, y: point.y } : null;
+        app.pointerWorld = point ? this.screenToWorld(point.x, point.y) : null;
       },
       tap: (tap) => {
         // Above the skyline of the Dimensional Map there is no mountain under the pointer: that is a click on nothing too.
-        const pos = this.screenToWorld(tap.x, tap.y) ?? { x: -1e5, y: -1e5 };
+        const finger = tap.kind !== 'mouse';
+        const target = this.tapTarget(tap.x, tap.y, finger);
+        const pos = target.pos ?? { x: -1e5, y: -1e5 };
+        const screen = { x: tap.x, y: tap.y };
         if (app.view === 'ops' && !inWorld(pos)) {
           // The foothills around the resort are scenery. A click out there is a click on nothing: it can
           // clear the selection, but it never selects, targets or sets a waypoint.
@@ -1062,7 +1242,7 @@ export class WorldScene extends Phaser.Scene {
           return;
         }
         const ordered = !tap.secondary && app.view === 'field' && usable() && app.targeting === null;
-        app.worldClick(pos, tap.secondary, this.hitTest(pos, { x: tap.x, y: tap.y }, tap.kind !== 'mouse'));
+        app.worldClick(pos, tap.secondary, { ...this.hitTest(pos, screen, finger), screen, behind: target.behind, shadows: target.shadows });
         // The ring marks a place the patroller was sent. A tap that placed a target sent nobody.
         if (ordered) this.rings.push({ pos, born: app.now, life: 0.5, color: 0xffffff, maxRadius: 26 });
       },
@@ -1091,7 +1271,10 @@ export class WorldScene extends Phaser.Scene {
     });
     canvas.addEventListener('pointercancel', (e) => gestures.cancel(e.pointerId));
     canvas.addEventListener('pointerleave', (e) => {
-      if (e.pointerType === 'mouse' && gestures.active === 0) app.pointerWorld = null;
+      if (e.pointerType === 'mouse' && gestures.active === 0) {
+        this.pointerAt = null;
+        app.pointerWorld = null;
+      }
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     // Safari's own pinch events. `touch-action` already keeps the page still where it is honoured.
@@ -1253,11 +1436,13 @@ export class WorldScene extends Phaser.Scene {
       }
     }
     const zone = zoneAt(pos)?.id ?? null;
-    // With the whole resort on a phone, a fingertip's reach around a marker covers a good part of the zone beside it.
-    // A touch nearer the zone's own name than the marker is meant for the zone.
-    if (finger && landmark && zone && !BUILDINGS.some((b) => b.id === landmark)) {
+    // A marker's reach can cover a good part of the zone beside it: under a fingertip with the whole resort on a
+    // phone, and under any pointer on the tilted map, where the slope is foreshortened and a marker up or down the
+    // hill from a zone's name is drawn less than half as far from it as on the flat sheet. A press nearer the
+    // zone's own name than the marker is meant for the zone. Both are measured where they are seen.
+    if ((finger || tilted) && landmark && zone && !BUILDINGS.some((b) => b.id === landmark)) {
       const name = LANDMARKS[zone as LandmarkId];
-      if (name && dist(name.pos, pos) < dist(LANDMARKS[landmark].pos, pos)) landmark = null;
+      if (name && dist(tilted ? this.onMap(name.pos) : name.pos, from) < away(landmark)) landmark = null;
     }
     return { landmark, zone };
   }
@@ -1307,6 +1492,8 @@ export class WorldScene extends Phaser.Scene {
     this.terrain?.renderer.setDetail(app.settings.terrain === 'low' ? 'low' : 'high');
     this.revealSelection(dt);
     this.updateCamera(dt, s);
+    // A pointer at rest is over a different place once the map has moved under it.
+    if (this.pointerAt && app.pointerWorld) app.pointerWorld = this.screenToWorld(this.pointerAt.x, this.pointerAt.y);
     this.syncDetail();
     this.syncActors(s);
     this.syncRiders(s, frozen ? 0 : dt);
@@ -1316,6 +1503,7 @@ export class WorldScene extends Phaser.Scene {
     this.drawTrails(s);
     this.drawOps(s);
     this.syncTour(s, frozen ? 0 : dt);
+    this.syncHidden(s);
     this.syncPlayground(s);
     this.updateLabels(s);
     this.updateWeather(s, frozen ? 0 : dt);
@@ -1847,9 +2035,12 @@ export class WorldScene extends Phaser.Scene {
       this.setFrame(this.moxieBubble, bubble);
       const bob = this.app.settings.reducedMotion ? 0 : Math.sin(this.animT * 5) * 2;
       this.moxieBubble.setPosition(m.pos.x, m.pos.y - 40 * k + bob).setScale(k / SUPERSAMPLE);
+      // Over her head, not on the snow uphill of her: on the tilted map those are different places.
+      this.lifted.set(this.moxieBubble, 40 * k - bob);
     }
     this.moxieBark.setVisible(!m.aboard && ((barking && (m.state === 'alert' || m.state === 'interest')) || this.app.now < this.barkUntil));
     this.moxieBark.setPosition(m.pos.x + f.moxie * 26 * k, m.pos.y - 26 * k).setScale(k / SUPERSAMPLE);
+    this.lifted.set(this.moxieBark, 26 * k);
 
     // Her track while she works, so the pattern she ran stays readable.
     if (m.state === 'ranging' || m.state === 'clue') {
@@ -1960,6 +2151,55 @@ export class WorldScene extends Phaser.Scene {
       for (const img of [this.snowmobile, this.cat, this.tomas, this.moxie, this.sled, this.tourSled, this.patient, ...this.sheltered, this.strikeFlag, this.markPin, this.waypointFlag, this.player]) {
         img.setDepth(DEPTH.marker + 1 + img.y / 10000);
       }
+    }
+  }
+
+  /**
+   * The crew, the patient and the marks of a search that the mountain is hiding on the Dimensional Map. The scene
+   * cuts each of them off at the skyline in front; the HUD is told about the ones that are mostly or wholly behind
+   * it, so that none of them is lost from the map by being drawn truthfully.
+   */
+  private syncHidden(s: MissionState): void {
+    const app = this.app;
+    const out = app.hidden;
+    out.length = 0;
+    if (!this.terrain || this.tilt < 1 || app.view !== 'ops') return;
+    const add = (key: string, label: string, img: Img, pos: Vec | null | undefined, lift = 0): void => {
+      if (!pos || !img.visible) return;
+      if (this.hiddenShare(img, pos, lift) >= BEHIND.cue) out.push({ key, label, pos: { x: pos.x, y: pos.y } });
+    };
+    const p = s.player;
+    add('lead', 'You', this.player, p.mode === 'snowcat' ? null : p.pos);
+    add('moxie', 'Moxie', this.moxie, s.moxie.aboard ? null : s.moxie.pos);
+    add('tomas', 'Tomas', this.tomas, s.tomas.pos);
+    add('cat', 'Snowcat', this.cat, s.cat.pos);
+    add('patient', 'Patient', this.patient, s.patient?.carrier === 'snow' ? s.patient.pos : null);
+    add('patient', 'Patient', this.sled, s.patient?.carrier === 'sled' ? s.patient.pos : null);
+    add('sled', 'Sled', this.tourSled, s.tour?.transport?.carrier === 'sled' ? s.tour.transport.pos : null);
+    this.sheltered.forEach((img, i) => add(`sheltered-${i}`, 'Sheltered', img, s.people[i]?.pos));
+    add('strike', 'Probe strike', this.strikeFlag, s.search.strike);
+    add('last-seen', 'Last seen', this.lastKnown, s.incident && !s.patient ? s.incident.lastKnown : null);
+    add('waypoint', 'Waypoint', this.waypointFlag, s.waypoint?.pos);
+    add('mark', 'Marked zone', this.markPin, s.mark ? ZONES[s.mark].anchor : null);
+    const clues = [...s.search.markers.filter((mk) => mk.kind === 'clue-found').map((mk) => mk.center), ...s.search.spottedClues.filter((c) => !c.investigated).map((c) => c.pos)];
+    this.clueSprites.forEach((img, i) => add(`clue-${i}`, 'Clue', img, clues[i]));
+    const t = s.tour;
+    if (t) {
+      let guests = 0;
+      let at: Vec | null = null;
+      this.guests.forEach((view, i) => {
+        const gs = s.guests[i];
+        if (!gs || !view.body.visible || gs.state === 'away' || gs.state === 'lift') return;
+        if (this.hiddenShare(view.body, gs.pos) < BEHIND.cue) return;
+        guests++;
+        at = at ?? gs.pos;
+      });
+      if (guests > 0 && at) out.push({ key: 'guests', label: guests === 1 ? '1 guest' : `${guests} guests`, pos: { x: (at as Vec).x, y: (at as Vec).y } });
+      const marks = [...t.route.map((m) => ({ id: m.id, name: m.name, pos: m.pos })), ...t.hazards.map((h) => ({ id: h.id, name: h.name, pos: h.pos }))];
+      marks.forEach((m, i) => {
+        const img = this.tourMarkers[i];
+        if (img) add(`marker-${m.id}`, m.name, img, m.pos);
+      });
     }
   }
 
@@ -3383,7 +3623,9 @@ export class WorldScene extends Phaser.Scene {
       if (!shown || !gs) return;
       this.setFrame(img, trouble ? 'bubble-warn' : 'bubble-grin');
       const bk = Math.min(k, 2.4) * (trouble ? 1 : 0.62);
-      img.setPosition(gs.pos.x, gs.pos.y - (trouble ? 44 : 40) * Math.min(k, 2) + (trouble ? bob : 0)).setScale(bk / SUPERSAMPLE);
+      const up = (trouble ? 44 : 40) * Math.min(k, 2) - (trouble ? bob : 0);
+      img.setPosition(gs.pos.x, gs.pos.y - up).setScale(bk / SUPERSAMPLE);
+      this.lifted.set(img, up);
     });
 
     // Tomas's sled on its way to the aid station, on its rope.

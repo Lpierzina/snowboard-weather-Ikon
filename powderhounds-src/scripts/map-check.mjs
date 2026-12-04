@@ -10,6 +10,7 @@
 
 import { chromium } from 'playwright-core';
 import { withMap } from './map-mode.mjs';
+import { patient, pause, steady, watch } from './frames.mjs';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -107,18 +108,24 @@ class Session {
   onCanvas(point) {
     return this.page.evaluate(({ x, y }) => x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight && document.elementFromPoint(x, y)?.tagName === 'CANVAS', point);
   }
-  /** Wait until the camera has held still for three samples in a row. Software rendering can be slower than one sample. */
-  async settle() {
-    let last = await this.camera();
-    let still = 0;
-    for (let i = 0; i < 80; i++) {
-      await sleep(90);
-      const next = await this.camera();
-      still = Math.abs(next.zoom - last.zoom) < 1e-5 && Math.abs(next.x - last.x) < 0.01 && Math.abs(next.y - last.y) < 0.01 ? still + 1 : 0;
-      last = next;
-      if (still >= 3) return next;
-    }
-    return last;
+  /** Wait until the camera has held still for three samples in a row, each at least two frames after the last. */
+  settle() {
+    return steady(this.page, { span: 90, need: 3, tries: 80 });
+  }
+  /** A short pause that also outlasts two frames where frames are slow: what was just pressed has been drawn. */
+  beat(ms = 120) {
+    return pause(ms);
+  }
+  mapMode() {
+    return this.page.evaluate(() => window.__powderhounds.map?.mode ?? 'classic');
+  }
+  unproject(point) {
+    return this.page.evaluate((p) => window.__powderhounds.unproject(p), point);
+  }
+  /** Close the open zone or landmark sheet and wait until it has gone. */
+  async deselect() {
+    await this.page.click('[data-act="deselect"]');
+    await this.page.waitForFunction(() => !document.querySelector('.panel--zone, .panel--landmark'), null, { timeout: patient(5000) });
   }
   async setView(view) {
     const now = await this.page.evaluate(() => window.__powderhounds.view);
@@ -131,7 +138,7 @@ class Session {
     const p = await this.project(pos);
     if (!(await this.onCanvas(p))) throw new Error(`World point ${Math.round(pos.x)},${Math.round(pos.y)} is not clickable at ${Math.round(p.x)},${Math.round(p.y)}`);
     await this.page.mouse.click(p.x, p.y, { button });
-    await sleep(120);
+    await this.beat(120);
     return p;
   }
   async shot(name) {
@@ -141,11 +148,11 @@ class Session {
     return file;
   }
   async until(test, label, timeout = 60000) {
-    const deadline = Date.now() + timeout;
+    const deadline = performance.now() + timeout;
     for (;;) {
       const s = await this.state();
       if (await test(s)) return s;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (performance.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
       await sleep(120);
     }
   }
@@ -180,7 +187,7 @@ class Session {
 
 async function open(browser, origin, width, height, query = '') {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
-  const page = await context.newPage();
+  const page = watch(await context.newPage());
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
@@ -191,7 +198,7 @@ async function open(browser, origin, width, height, query = '') {
   const session = new Session(page, errors);
   // The opening screen first, then the storm board.
   await page.click('#start-patrol');
-  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: patient(5000) });
   await page.click('[data-act="close-overlay"]');
   await session.setView('ops');
   return { context, session };
@@ -229,9 +236,20 @@ async function framingChecks(s, name) {
     const corners = [await s.project({ x: 0, y: fit.top }), await s.project({ x: 3200, y: fit.bottom })];
     const inside = corners[0].y >= (area.status?.bottom ?? 0) - 1 && corners[1].y <= (area.abilities?.top ?? area.height) + 1;
     ok(inside, `${name}: the resort fits between the status bar and the ability bar`, `resort ${Math.round(corners[0].y)}..${Math.round(corners[1].y)} px, clear ${Math.round(area.status?.bottom ?? 0)}..${Math.round(area.abilities?.top ?? area.height)} px`);
-    const wide = (await s.project({ x: 3200, y: 0 })).x - (await s.project({ x: 0, y: 0 })).x;
-    const tall = (await s.project({ x: 0, y: 4800 })).y - (await s.project({ x: 0, y: 0 })).y;
-    ok(Math.abs(wide / tall - 3200 / 4800) < 0.001, `${name}: the mountain keeps its proportions`, `${Math.round(wide)} x ${Math.round(tall)} px`);
+    if ((await s.mapMode()) === 'dimensional') {
+      // In relief the sheet is seen at an angle, so its outline is not 2 : 3 on screen. What has to hold instead
+      // is that the picture and the pointer agree: each place comes back from the point it is drawn at.
+      let worst = { id: '', off: 0 };
+      for (const [id, p] of Object.entries(points)) {
+        const off = dist(await s.unproject(p), PLACES[id]);
+        if (off > worst.off) worst = { id, off };
+      }
+      ok(worst.off < 3, `${name}: in relief, every place comes back from the point it is drawn at`, `worst ${worst.off.toFixed(2)} m at ${worst.id}`);
+    } else {
+      const wide = (await s.project({ x: 3200, y: 0 })).x - (await s.project({ x: 0, y: 0 })).x;
+      const tall = (await s.project({ x: 0, y: 4800 })).y - (await s.project({ x: 0, y: 0 })).y;
+      ok(Math.abs(wide / tall - 3200 / 4800) < 0.001, `${name}: the mountain keeps its proportions`, `${Math.round(wide)} x ${Math.round(tall)} px`);
+    }
   }
 
   const labels = await s.labels();
@@ -302,10 +320,10 @@ async function narrow(browser, origin) {
       ok(await page.isVisible('.abilities'), 'narrow: the ability bar is still there');
       // A tap on the map selects a zone while the briefing is collapsed.
       await s.clickWorld(PLACES['north-bowl']);
-      await page.waitForSelector('.panel--zone', { timeout: 4000 });
+      await page.waitForSelector('.panel--zone', { timeout: patient(4000) });
       ok(((await page.textContent('.panel--zone h2')) ?? '') === 'North Bowl', 'narrow: tapping North Bowl on the collapsed map selects it');
       await s.shot('narrow-zone-390x844');
-      await page.click('[data-act="deselect"]');
+      await s.deselect();
       await page.click('[data-act="panel-toggle"]');
       await s.settle();
       const reopened = await page.evaluate(() => document.querySelector('.panel')?.getBoundingClientRect().height ?? 0);
@@ -336,11 +354,11 @@ async function interaction(browser, origin) {
   ok(moved.zoom > fit0.zoom * 1.3, 'Scroll zooms the map in', `${fit0.zoom.toFixed(3)} -> ${moved.zoom.toFixed(3)}`);
 
   await s.clickWorld(PLACES['north-bowl']);
-  await page.waitForSelector('.panel--zone');
+  await page.waitForSelector('.panel--zone', { timeout: patient(30000) });
   const open1 = await s.settle();
   ok(((await page.textContent('.panel--zone h2')) ?? '') === 'North Bowl', 'After zoom and pan, a click on North Bowl selects North Bowl');
   ok(Math.abs(open1.zoom - moved.zoom) < 1e-4 && Math.abs(open1.x - moved.x) < 0.5 && Math.abs(open1.y - moved.y) < 0.5, 'Opening the zone panel keeps the pan and zoom', `dx ${(open1.x - moved.x).toFixed(2)}, dy ${(open1.y - moved.y).toFixed(2)}`);
-  await page.click('[data-act="deselect"]');
+  await s.deselect();
   const closed1 = await s.settle();
   ok(Math.abs(closed1.zoom - moved.zoom) < 1e-4 && Math.abs(closed1.x - moved.x) < 0.5 && Math.abs(closed1.y - moved.y) < 0.5, 'Closing the panel keeps the pan and zoom');
 
@@ -351,9 +369,9 @@ async function interaction(browser, origin) {
     const p = await s.project(PLACES[id]);
     if (!(await s.onCanvas(p))) continue;
     await s.clickWorld(PLACES[id]);
-    await page.waitForSelector('.panel--zone');
+    await page.waitForSelector('.panel--zone', { timeout: patient(30000) });
     ok(((await page.textContent('.panel--zone h2')) ?? '') === title, `Zoomed and panned: a click on ${title} selects ${title}`);
-    await page.click('[data-act="deselect"]');
+    await s.deselect();
   }
 
   // Fit Resort brings the whole mountain back.
@@ -365,13 +383,13 @@ async function interaction(browser, origin) {
   const outside = await s.project({ x: -160, y: 2400 });
   if (await s.onCanvas(outside)) {
     await s.clickWorld(PLACES['north-bowl']);
-    await page.waitForSelector('.panel--zone');
+    await page.waitForSelector('.panel--zone', { timeout: patient(30000) });
     await page.mouse.click(outside.x, outside.y);
-    await sleep(150);
+    await s.beat(150);
     ok(!(await page.$('.panel--zone, .panel--landmark')), 'A click on the decorative foothills selects nothing');
     const before = await s.state();
     await page.mouse.click(outside.x, outside.y, { button: 'right' });
-    await sleep(150);
+    await s.beat(150);
     const after = await s.state();
     ok(JSON.stringify(after.waypoint) === JSON.stringify(before.waypoint), 'A right-click on the decorative foothills sets no waypoint');
   }
@@ -383,34 +401,33 @@ async function interaction(browser, origin) {
     [1366, 900],
   ]) {
     await page.setViewportSize({ width: w, height: h });
-    await sleep(250);
+    await s.beat(250);
     await s.settle();
     for (const [id, title] of [
       ['north-bowl', 'North Bowl'],
       ['spruce-glades', 'Spruce Glades'],
     ]) {
       await s.clickWorld(PLACES[id]);
-      await page.waitForSelector('.panel--zone');
+      await page.waitForSelector('.panel--zone', { timeout: patient(30000) });
       const got = (await page.textContent('.panel--zone h2')) ?? '';
       ok(got === title, `After resizing to ${w}x${h}, a click on ${title} selects ${title}`, got);
-      await page.click('[data-act="deselect"]');
-      await sleep(80);
+      await s.deselect();
     }
   }
   await s.shot('fit-after-resize-1366x900');
 
   // Select North Bowl, set a waypoint, and find it in the same place in the field view.
   await s.clickWorld(PLACES['north-bowl']);
-  await page.waitForSelector('.panel--zone');
+  await page.waitForSelector('.panel--zone', { timeout: patient(30000) });
   await s.shot('north-bowl-selected-1366x900');
   await page.click('[data-act="zone"][data-action="waypoint"]');
-  await sleep(150);
+  await s.beat(150);
   let st = await s.state();
   ok(st.waypoint && st.waypoint.pos.x === PLACES['north-bowl'].x && st.waypoint.pos.y === PLACES['north-bowl'].y, 'Waypoint is stored at the North Bowl anchor in world coordinates', JSON.stringify(st.waypoint?.pos));
   const flagOps = await s.pixelsNear(await s.project(st.waypoint.pos), 26, 'amber');
   ok(flagOps > 4, 'Map: the waypoint flag is drawn at the North Bowl anchor', `${flagOps} amber px`);
   await s.shot('north-bowl-waypoint-1366x900');
-  await page.click('[data-act="deselect"]');
+  await s.deselect();
 
   // Head out and ride to Tower Three.
   await page.click('[data-act="stage"][data-staged="0"]');
@@ -430,16 +447,16 @@ async function interaction(browser, origin) {
 
   await s.setView('ops');
   await s.clickWorld(PLACES['tower-three']);
-  await page.waitForSelector('.panel--landmark');
+  await page.waitForSelector('.panel--landmark', { timeout: patient(30000) });
   ok(((await page.textContent('.panel--landmark h2')) ?? '') === 'Tower Three', 'A click on the Tower Three marker selects Tower Three');
   await page.click('[data-act="landmark-waypoint"]');
-  await page.click('[data-act="deselect"]');
+  await s.deselect();
   await page.keyboard.press('g');
-  await sleep(300);
+  await s.beat(300);
   await s.shot('route-to-tower-three-1366x900');
   await s.setView('field');
   await s.until((x) => dist(x.player.pos, PLACES['tower-three']) < 90, 'arrive at Tower Three', 120000);
-  await sleep(600);
+  await s.beat(600);
   await s.settle();
   const t3 = await s.project(PLACES['tower-three']);
   const amber = await s.pixelsNear({ x: t3.x, y: t3.y - 40 }, 60, 'amber');
@@ -449,7 +466,7 @@ async function interaction(browser, origin) {
   // Back to North Bowl: ride up, and find the waypoint flag at the same world point in the field view.
   await s.setView('ops');
   await s.clickWorld(PLACES['north-bowl'], 'right');
-  await sleep(150);
+  await s.beat(150);
   st = await s.state();
   const wp = st.waypoint.pos;
   ok(dist(wp, PLACES['north-bowl']) < 12, 'Right-click on North Bowl sets the waypoint under the cursor', `${Math.round(wp.x)},${Math.round(wp.y)}`);
@@ -482,7 +499,7 @@ async function interaction(browser, origin) {
       await sleep(300);
     }
   }
-  await sleep(500);
+  await s.beat(500);
   await s.settle();
   const flag = await s.project(wp);
   if (await s.onCanvas(flag)) {
@@ -496,12 +513,12 @@ async function interaction(browser, origin) {
   // A closure made on the map is the same closure in the field.
   await s.setView('ops');
   await s.clickWorld({ x: 1300, y: 1250 });
-  await page.waitForSelector('.panel--zone');
+  await page.waitForSelector('.panel--zone', { timeout: patient(30000) });
   await s.until((x) => x.zones['north-bowl'].guestsInside === 0, 'North Bowl empty', 90000);
   await page.click('[data-act="zone"][data-action="close"]');
-  await page.waitForSelector('.panel--zone .chip--closed');
-  await page.click('[data-act="deselect"]');
-  await sleep(200);
+  await page.waitForSelector('.panel--zone .chip--closed', { timeout: patient(30000) });
+  await s.deselect();
+  await s.beat(200);
   await s.shot('north-bowl-closed-1366x900');
   const labels = await s.labels();
   const bowl = labels?.find((l) => l.text === 'North Bowl');
@@ -535,9 +552,9 @@ async function fieldShot(browser, origin) {
   await s.until((x) => x.player.mode === 'snowmobile', 'mounted', 8000);
   await s.setView('ops');
   await s.clickWorld(PLACES['tower-three']);
-  await page.waitForSelector('.panel--landmark');
+  await page.waitForSelector('.panel--landmark', { timeout: patient(30000) });
   await page.click('[data-act="landmark-waypoint"]');
-  await page.click('[data-act="deselect"]');
+  await s.deselect();
   await page.keyboard.press('g');
   await s.setView('field');
   await s.until((x) => dist(x.player.pos, PLACES['tower-three']) < 90, 'arrive at Tower Three', 120000);

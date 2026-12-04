@@ -11,6 +11,9 @@
 
 import { chromium } from 'playwright-core';
 import { withMap } from './map-mode.mjs';
+
+/** The map every page of this run is held on, when `POWDERHOUNDS_MAP` names one. */
+const HELD_MAP = ['classic', 'dimensional'].includes(process.env.POWDERHOUNDS_MAP) ? process.env.POWDERHOUNDS_MAP : null;
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -186,7 +189,7 @@ function ready(page) {
 
 /** Everything the opening screen shows, as a player's eyes would measure it. */
 function look(page) {
-  return page.evaluate(() => {
+  return page.evaluate((held) => {
     const rect = (el) => {
       if (!el) return null;
       const r = el.getBoundingClientRect();
@@ -272,9 +275,12 @@ function look(page) {
       state: window.__powderhounds ? JSON.stringify(window.__powderhounds.state) : '',
       view: window.__powderhounds?.view ?? null,
       seed: window.__powderhounds?.seed ?? null,
-      search: window.location.search,
+      // A check run with POWDERHOUNDS_MAP set opens every page with `map=` added to its address. That is the
+      // check's own parameter, so the address is compared without it, and `pinKept` says it is still there.
+      search: held ? ((rest) => (rest.length ? `?${rest.join('&')}` : ''))(window.location.search.replace(/^\?/, '').split('&').filter((kv) => kv && kv !== `map=${held}`)) : window.location.search,
+      pinKept: !held || window.location.search.replace(/^\?/, '').split('&').includes(`map=${held}`),
     };
-  });
+  }, HELD_MAP);
 }
 
 /** The part of the poster a picture element is showing, in the poster's own pixels. */
@@ -435,7 +441,7 @@ async function flow(browser, origin, device, link, way, shots) {
   const { page } = session;
   try {
     const before = await checkScreen(session, check, device, label);
-    check.ok(before.seed === link.seed && before.search === link.query, `${label}: the link's shift is held while the title is up`, `${before.seed}, "${before.search}"`);
+    check.ok(before.seed === link.seed && before.search === link.query && before.pinKept, `${label}: the link's shift is held while the title is up`, `${before.seed}, "${before.search}"`);
     if (shots) await page.screenshot({ path: join(outDir, `title-${device.tag}-${link.seed.toLowerCase()}${link.query ? '-link' : ''}.png`) });
 
     // Sitting on the opening screen costs nothing: no clock, no recon minute, no drone, no key.
@@ -474,7 +480,7 @@ async function flow(browser, origin, device, link, way, shots) {
     const tour = link.seed === TOUR_SEED || link.seed === HOURGLASS_SEED;
     check.ok(/Open the operations map/.test(picker.open) && headingOf(link.seed).test(picker.heading), `${label}: the briefing ${tour ? 'is the guided tour, with' : 'still has'} its ${tour ? 'scenario' : 'shift'} picker and Open the operations map`, `${picker.heading} · ${picker.open}`);
     check.ok(tour ? !!s2.tour && s2.tour.guests.length >= 5 && s2.tour.guests.length <= 10 && s2.guests.every((g) => g.state === 'away') && s2.phase === 'briefing' : !s2.tour, tour ? `${label}: the tour is dealt with its guests on the roster and nobody on the hill yet` : `${label}: a patrol shift has no tour in it`, tour ? `${s2.tour?.guests.length} guests` : '');
-    check.ok(after.search === link.query, `${label}: the address is left as it was opened`, `"${after.search}"`);
+    check.ok(after.search === link.query && after.pinKept, `${label}: the address is left as it was opened`, `"${after.search}"`);
     check.ok(s2.phase === 'briefing' && s2.clock.shift === 0 && s2.briefing.budgetUsed === 0 && s2.briefing.budgetTotal === s0.briefing.budgetTotal && s2.briefing.catDecision === null && !s2.drone.flight && s2.paused === false, `${label}: Start Patrol starts no countdown and deploys no one: ${s2.briefing.budgetTotal - s2.briefing.budgetUsed} of ${s2.briefing.budgetTotal} recon minutes, shift clock 0`);
     check.ok(JSON.stringify({ ...s2 }) === JSON.stringify({ ...s0 }), `${label}: the shift is exactly as it was dealt before the title was shown`);
     if (shots) await page.screenshot({ path: join(outDir, `briefing-${device.tag}-${link.seed.toLowerCase()}${link.query ? '-link' : ''}.png`) });
@@ -518,7 +524,7 @@ async function flow(browser, origin, device, link, way, shots) {
     await press(session, `.board__seeds [data-seed="${otherSeed}"]`);
     await page.waitForFunction((seed) => window.__powderhounds.seed === seed, otherSeed, { timeout: 5000 });
     x = await look(page);
-    check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === (otherSeed === DEFAULT_SEED ? '' : `?seed=${otherSeed}`), `${label}: the shift picker still switches shift and rewrites the address, with no opening screen`, `${x.seed}, "${x.search}"`);
+    check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === (otherSeed === DEFAULT_SEED ? '' : `?seed=${otherSeed}`) && x.pinKept, `${label}: the shift picker still switches shift and rewrites the address, with no opening screen`, `${x.seed}, "${x.search}"`);
 
     // And on to the third scenario and back from it, the same way.
     const third = link.seed === TOUR_SEED ? ALTERNATE_SEED : TOUR_SEED;
@@ -527,7 +533,7 @@ async function flow(browser, origin, device, link, way, shots) {
     x = await look(page);
     const board = await page.evaluate(() => ({ heading: document.querySelector('#board-title')?.textContent ?? '', pressed: Array.from(document.querySelectorAll('.board__seeds:not(.board__seeds--qa) .seed[aria-pressed="true"]')).map((el) => el.getAttribute('data-seed')) }));
     const s3 = JSON.parse(x.state);
-    check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === `?seed=${third}` && board.pressed.join(',') === third && (third === TOUR_SEED ? TOUR_HEADING.test(board.heading) && !!s3.tour : PATROL_HEADING.test(board.heading) && !s3.tour), `${label}: picking ${SCENARIO_NAMES[third]} in the briefing deals that scenario and rewrites the address`, `${board.heading}, "${x.search}"`);
+    check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === `?seed=${third}` && x.pinKept && board.pressed.join(',') === third && (third === TOUR_SEED ? TOUR_HEADING.test(board.heading) && !!s3.tour : PATROL_HEADING.test(board.heading) && !s3.tour), `${label}: picking ${SCENARIO_NAMES[third]} in the briefing deals that scenario and rewrites the address`, `${board.heading}, "${x.search}"`);
   } catch (error) {
     check.ok(false, `${label}: ran to the end`, error.message.split('\n')[0]);
     await page.screenshot({ path: join(outDir, `title-failure-${device.tag}.png`) }).catch(() => {});
@@ -673,12 +679,21 @@ async function motion(browser, origin) {
       const style = getComputedStyle(title);
       const duration = style.transitionProperty === 'none' ? 0 : Math.max(...style.transitionDuration.split(',').map((v) => parseFloat(v) * (v.trim().endsWith('ms') ? 1 : 1000)));
       const t0 = performance.now();
+      // The moment the opening screen is taken away, noted as it happens. Timing it after the two-frame wait below
+      // would add however long those frames took, and on a software renderer one frame of the map can be a second.
+      let gone = null;
+      const seen = new MutationObserver(() => {
+        if (title.hidden && gone === null) gone = performance.now() - t0;
+      });
+      seen.observe(title, { attributes: true, attributeFilter: ['hidden'] });
       document.getElementById('start-patrol').click();
       const immediately = { hidden: title.hidden, leaving: title.classList.contains('is-leaving'), inert: title.inert, board: false };
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       immediately.board = !!document.querySelector('.overlay--board');
       while (!title.hidden && performance.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
-      return { duration, immediately, took: performance.now() - t0, hidden: title.hidden, property: style.transitionProperty };
+      await Promise.resolve();
+      seen.disconnect();
+      return { duration, immediately, took: gone ?? performance.now() - t0, hidden: title.hidden, property: style.transitionProperty };
     });
     await session.context.close();
     return result;
@@ -723,7 +738,7 @@ async function seeds(browser, origin) {
       const after = await look(session.page);
       const pressed = await session.page.evaluate(() => Array.from(document.querySelectorAll('.board__seeds .seed[aria-pressed="true"]')).map((el) => el.getAttribute('data-seed')));
       const known = [DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED, HOURGLASS_SEED, 'RESCUE-TWO-07', 'KESTREL-TOUR-FIVE', 'HOURGLASS-TOUR-LOADED'].includes(c.seed);
-      check.ok(before.titleOn === true && before.titleShown && !before.board && before.seed === c.seed && after.seed === c.seed && after.search === c.query && (known ? pressed.length === 1 && pressed[0] === c.seed : pressed.length === 0), `${c.query}: ${c.why}, behind the opening screen and after it`, `${after.seed}${pressed.length ? `, picker ${pressed[0]}` : ', no picker button pressed'}`);
+      check.ok(before.titleOn === true && before.titleShown && !before.board && before.seed === c.seed && after.seed === c.seed && after.search === c.query && after.pinKept && (known ? pressed.length === 1 && pressed[0] === c.seed : pressed.length === 0), `${c.query}: ${c.why}, behind the opening screen and after it`, `${after.seed}${pressed.length ? `, picker ${pressed[0]}` : ', no picker button pressed'}`);
     } catch (error) {
       check.ok(false, `${c.query}: ran to the end`, error.message.split('\n')[0]);
     }

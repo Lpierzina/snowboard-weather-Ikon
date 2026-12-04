@@ -92,11 +92,11 @@ async function open(browser, origin, width, height, touch = false) {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
-  const t0 = Date.now();
+  const t0 = performance.now();
   // One seed, so the weather and the crew are the same in every photograph.
   await page.goto(`${origin}/powderhounds/?seed=STORMLINE-0412`);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 60000 });
-  const boot = Date.now() - t0;
+  const boot = performance.now() - t0;
   await page.click('#start-patrol');
   await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
   await page.click('[data-act="close-overlay"]');

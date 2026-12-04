@@ -15,6 +15,7 @@
 
 import { chromium } from 'playwright-core';
 import { withMap } from './map-mode.mjs';
+import { patient, pause as sleep, steady, watch } from './frames.mjs';
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -63,7 +64,6 @@ const TOE_TRAIL = [
 ];
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.map': 'application/json' };
 
 async function serveRepo() {
@@ -184,13 +184,13 @@ class Player {
     await sleep((seconds * 1000) / SPEED);
   }
   async until(test, { timeout = 60, every = 120, label = 'condition' } = {}) {
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     for (;;) {
       const s = await this.state();
       const banner = await this.page.evaluate(() => document.querySelector('.banner')?.textContent ?? null);
       if (banner) this.banners.add(banner);
       if (await test(s)) return s;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (performance.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
       await sleep(every);
     }
   }
@@ -265,19 +265,12 @@ class Player {
   async setView(view) {
     const info = await this.info();
     if (info.view !== view) await this.tap('.topbtns [data-act="view"]');
-    await this.page.waitForFunction((v) => window.__powderhounds.view === v && Math.abs(window.__powderhounds.camera.blend - (v === 'ops' ? 1 : 0)) < 0.01, view, { timeout: 15000 });
+    await this.page.waitForFunction((v) => window.__powderhounds.view === v && Math.abs(window.__powderhounds.camera.blend - (v === 'ops' ? 1 : 0)) < 0.01, view, { timeout: patient(15000) });
   }
 
-  async settle(pos) {
-    let p = await this.project(pos);
-    for (let i = 0; i < 40; i++) {
-      await sleep(70);
-      const next = await this.project(pos);
-      const moved = Math.hypot(next.x - p.x, next.y - p.y);
-      p = next;
-      if (moved < 0.5) break;
-    }
-    return p;
+  /** Where a place is on screen once it has stopped moving there. */
+  settle(pos) {
+    return steady(this.page, { pos });
   }
 
   /** Tap a place in the world with one finger. */
@@ -338,7 +331,7 @@ class Player {
 
   async closePanel() {
     if (await this.visible('[data-act="deselect"]')) await this.tap('[data-act="deselect"]', { reveal: false });
-    await this.page.waitForFunction(() => !document.querySelector('.panel--zone, .panel--landmark'), null, { timeout: 5000 });
+    await this.page.waitForFunction(() => !document.querySelector('.panel--zone, .panel--landmark'), null, { timeout: patient(5000) });
   }
 
   // --- movement --------------------------------------------------------------
@@ -352,7 +345,7 @@ class Player {
     await this.setView('field');
     const c = await this.stickCentre();
     if (!c) throw new Error('The thumbstick is not on screen');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     const id = await this.touch.down(c.x, c.y);
     let last = Infinity;
     let stuck = 0;
@@ -361,7 +354,7 @@ class Player {
         const s = await this.state();
         const gap = dist(s.player.pos, target);
         if (gap <= tolerance) return true;
-        if (Date.now() > deadline) return false;
+        if (performance.now() > deadline) return false;
         stuck = gap > last - 0.5 ? stuck + 1 : 0;
         last = gap;
         if (stuck > 30) return false;
@@ -380,14 +373,14 @@ class Player {
     await this.setView('field');
     let s = await this.state();
     if (dist(s.player.pos, target) > Math.max(70, tolerance)) await this.stickTo(target, Math.max(48, tolerance), timeout);
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let last = Infinity;
     let stuck = 0;
     for (;;) {
       s = await this.state();
       const gap = dist(s.player.pos, target);
       if (gap <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       stuck = gap > last - 1 ? stuck + 1 : 0;
       last = gap;
       if (stuck > 25) return false;
@@ -413,7 +406,7 @@ class Player {
     await this.closePanel();
     await this.showOnMap(PLACES[place]);
     await this.tapWorld(PLACES[place]);
-    await this.page.waitForFunction(() => document.querySelector('.panel--landmark, .panel--zone'), null, { timeout: 5000 });
+    await this.page.waitForFunction(() => document.querySelector('.panel--landmark, .panel--zone'), null, { timeout: patient(5000) });
     const button = (await this.visible('.panel__pin [data-act="landmark-waypoint"]')) ? '.panel__pin [data-act="landmark-waypoint"]' : '.panel__pin [data-act="zone"][data-action="waypoint"]';
     await this.tap(button, { reveal: false });
     const s = await this.state();
@@ -431,7 +424,7 @@ class Player {
     await this.go();
     await this.closePanel();
     if (view === 'field') await this.setView('field');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let still = 0;
     let last = null;
     for (;;) {
@@ -439,7 +432,7 @@ class Player {
       const banner = await this.page.evaluate(() => document.querySelector('.banner')?.textContent ?? null);
       if (banner) this.banners.add(banner);
       if (dist(s.player.pos, goal) <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       still = last && dist(last, s.player.pos) < 0.5 ? still + 1 : 0;
       last = s.player.pos;
       if (still > 14) return false;
@@ -481,7 +474,7 @@ class Player {
       return 'quick';
     }
     if (!(await this.visible('.tray'))) await this.tap('.qt--tools', { reveal: false });
-    await this.page.waitForSelector('.tray', { timeout: 3000 });
+    await this.page.waitForSelector('.tray', { timeout: patient(3000) });
     await this.tap(`.tray .tool[data-id="${id}"]`);
     return 'tray';
   }
@@ -616,7 +609,7 @@ async function noKeyboardWords(p, check, stage) {
 
 async function open(browser, origin, { seed, width, height, tag, check, touch = true, scale = 2 }) {
   const context = await browser.newContext(touch ? { viewport: { width, height }, deviceScaleFactor: scale, hasTouch: true, isMobile: true, userAgent: PHONE_UA } : { viewport: { width, height }, deviceScaleFactor: 1, hasTouch: true });
-  const page = await context.newPage();
+  const page = watch(await context.newPage());
   const errors = [];
   const failedRequests = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -643,14 +636,14 @@ async function open(browser, origin, { seed, width, height, tag, check, touch = 
   if (SPEED !== 1) params.set('speed', String(SPEED));
   const url = `${origin}/powderhounds/${params.size ? `?${params}` : ''}`;
   await page.goto(withMap(url));
-  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
+  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: patient(30000) });
   const cdp = await context.newCDPSession(page);
   const player = new Player(page, cdp, check, tag);
   // The opening screen first. Start Patrol is pressed with whatever this run plays with: a finger, or the mouse.
   if (touch) await player.tap('#start-patrol', { reveal: false });
   else await page.click('#start-patrol');
   await page.waitForSelector('.overlay--board');
-  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: patient(5000) });
   return { context, page, cdp, player, errors, failedRequests, url };
 }
 
@@ -666,7 +659,7 @@ async function board(p, check, plan) {
   await noKeyboardWords(p, check, 'Storm board');
   await p.shot('storm-board');
   await p.tap('[data-act="close-overlay"]');
-  await page.waitForFunction(() => !document.querySelector('.overlay--board'), null, { timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector('.overlay--board'), null, { timeout: patient(5000) });
   await p.setView('ops');
   await sleep(400);
 }
@@ -745,7 +738,7 @@ async function mapGestures(p, check, plan) {
   await sleep(200);
   const zo = (await p.info()).camera.zoom;
   await p.tap('[data-act="fit"]', { reveal: false });
-  await page.waitForFunction(() => !window.__powderhounds.fit().adjusted, null, { timeout: 5000 });
+  await page.waitForFunction(() => !window.__powderhounds.fit().adjusted, null, { timeout: patient(5000) });
   const fit = await page.evaluate(() => ({ zoom: window.__powderhounds.camera.zoom, fit: window.__powderhounds.fit().zoom }));
   check.ok(zi > zb * 1.2 && zo < zi * 0.9 && Math.abs(fit.zoom - fit.fit) < 0.002, 'Zoom In, Zoom Out and Fit Resort work by touch', `${zb.toFixed(3)} -> ${zi.toFixed(3)} -> ${zo.toFixed(3)} -> fit ${fit.zoom.toFixed(3)}`);
   await auditTargets(p, check, 'Map with the sheet folded');
@@ -856,7 +849,7 @@ async function fieldControls(p, check, plan) {
 
   // Second thumb, while the first is still on the stick: open the tools tray.
   await p.tap('.qt--tools', { reveal: false });
-  await page.waitForSelector('.tray', { timeout: 3000 });
+  await page.waitForSelector('.tray', { timeout: patient(3000) });
   const mid = await p.state();
   await p.simWait(0.35);
   s = await p.state();
@@ -924,7 +917,7 @@ async function fieldControls(p, check, plan) {
   await noKeyboardWords(p, check, 'Pause');
   await p.touch.up(thumb);
   await p.tap('.overlay--pause [data-act="pause"]', { reveal: false });
-  await page.waitForFunction(() => !document.querySelector('.overlay--pause'), null, { timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector('.overlay--pause'), null, { timeout: patient(5000) });
   const pauseA = await p.state();
   await p.simWait(0.6);
   const pauseB = await p.state();
@@ -965,7 +958,7 @@ async function fieldControls(p, check, plan) {
   await p.tap('.overlay [data-act="close-overlay"]');
   await sleep(200);
   if (await p.visible('.overlay--pause')) await p.tap('.overlay--pause [data-act="pause"]', { reveal: false });
-  await page.waitForFunction(() => !document.querySelector('.overlay'), null, { timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector('.overlay'), null, { timeout: patient(5000) });
 }
 
 async function opening(p, check, plan) {
@@ -1022,7 +1015,7 @@ async function respond(p, check) {
   const label = await p.act('Dismount');
   await p.until((s) => s.player.mode === 'foot', { timeout: 5, label: 'on foot' });
   check.ok(label.title === 'Dismount', 'The action button says Dismount on the snowmobile');
-  await p.page.waitForFunction(() => window.__powderhounds.view === 'field' && window.__powderhounds.camera.blend < 0.01, null, { timeout: 15000 }).catch(() => {});
+  await p.page.waitForFunction(() => window.__powderhounds.view === 'field' && window.__powderhounds.camera.blend < 0.01, null, { timeout: patient(15000) }).catch(() => {});
   check.ok((await p.info()).view === 'field' && (await p.visible('.stick')), 'Dismounting on the map brings up the field view and the thumbstick');
   check.ok(await p.follow(TOE_ENTRY, 20), 'Walked onto the debris with the stick');
 
@@ -1033,7 +1026,7 @@ async function respond(p, check) {
   await auditTargets(p, check, 'Map on foot');
   await p.shot('map-on-foot');
   await p.tap('.action', { reveal: false });
-  await p.page.waitForFunction(() => window.__powderhounds.view === 'field' && window.__powderhounds.camera.blend < 0.01, null, { timeout: 15000 }).catch(() => {});
+  await p.page.waitForFunction(() => window.__powderhounds.view === 'field' && window.__powderhounds.camera.blend < 0.01, null, { timeout: patient(15000) }).catch(() => {});
   check.ok((await p.info()).view === 'field' && (await p.visible('.stick')), 'That button brings up the field view and the thumbstick');
   await p.shot('debris');
 }
@@ -1139,7 +1132,7 @@ async function search(p, check, plan) {
       screen = await p.settle(target);
     }
     await p.tool('moxie-search');
-    await page.waitForSelector('.targetbar', { timeout: 4000 });
+    await page.waitForSelector('.targetbar', { timeout: patient(4000) });
     const before = await p.state();
     await p.tapWorld(target);
     await sleep(200);
@@ -1208,7 +1201,7 @@ async function search(p, check, plan) {
     s = await p.state();
   }
   check.ok(struck, 'Echo Probe confirms the find', `${s.search.pings} pings`);
-  await page.waitForSelector('.probe--strike', { timeout: 3000 }).catch(() => {});
+  await page.waitForSelector('.probe--strike', { timeout: patient(3000) }).catch(() => {});
   const readout = await p.text('.probe');
   check.ok(/Strike/.test(readout ?? ''), 'Probe readout shows bars and words', readout ?? '');
   const readoutBox = await p.box('.probe');
@@ -1400,7 +1393,7 @@ async function sizes(browser, origin) {
       const info = await p.info();
       check.ok(info.controls.layout === c.layout && info.controls.touch, `${c.name}: ${c.layout} layout with touch controls`);
       await p.tap('[data-act="close-overlay"]');
-      await page.waitForFunction(() => !document.querySelector('.overlay--board'), null, { timeout: 5000 });
+      await page.waitForFunction(() => !document.querySelector('.overlay--board'), null, { timeout: patient(5000) });
       await sleep(500);
       await auditTargets(p, check, `${c.name}, briefing`);
       await p.shot('briefing');

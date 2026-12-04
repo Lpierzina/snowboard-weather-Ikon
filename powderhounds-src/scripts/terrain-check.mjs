@@ -2,7 +2,7 @@
 //
 //   node scripts/terrain-check.mjs                 checks plus screenshots
 //   node scripts/terrain-check.mjs --out /some/dir where the PNGs go (default e2e-output/terrain)
-//   node scripts/terrain-check.mjs --only toggle   one section: dimensional, toggle, scenarios, phone, fallback, detail
+//   node scripts/terrain-check.mjs --only toggle   one section: dimensional, toggle, scenarios, phone, fallback, detail, occlusion, perf, sizes
 //   node scripts/terrain-check.mjs --origin http://127.0.0.1:5173   against a running dev server instead
 //
 // It proves the things a picture cannot: that a place on the mountain is where a click on it lands in both
@@ -229,7 +229,7 @@ class Session {
  * Open the game and walk through the opening screen and the board to the operations map.
  * `map` pins the map view for the visit; null leaves it to the game and the saved setting.
  */
-async function open(browser, origin, { width = 1366, height = 900, seed = 'STORMLINE-0412', map = null, init = null, settings = null, touch = false } = {}) {
+async function open(browser, origin, { width = 1366, height = 900, seed = 'STORMLINE-0412', map = null, init = null, settings = null, touch = false, query = null, watch = null } = {}) {
   const context = await browser.newContext(touch ? { viewport: { width, height }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, userAgent: PHONE_UA } : { viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const errors = [];
@@ -251,6 +251,8 @@ async function open(browser, origin, { width = 1366, height = 900, seed = 'STORM
   if (init) await page.addInitScript(init);
   const params = new URLSearchParams({ seed });
   if (map) params.set('map', map);
+  for (const [key, value] of Object.entries(query ?? {})) params.set(key, value);
+  if (watch) page.on('request', (request) => watch(request.url()));
   await page.goto(`${origin}/powderhounds/?${params}`);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 60000 });
   const session = new Session(page, errors);
@@ -838,12 +840,317 @@ async function detail(browser, origin) {
   await context.close();
 }
 
+/** The messages on screen now. */
+const toasts = (page) => page.evaluate(() => [...document.querySelectorAll('.toasts .toast')].map((t) => t.textContent ?? ''));
+
+/** The "behind the ridge" tags on the map: which things each one stands for, and what it says. */
+const behindTags = (page) => page.evaluate(() => [...document.querySelectorAll('.edge--behind')].map((t) => ({ keys: (t.dataset.behind ?? '').split(' '), text: t.textContent ?? '' })));
+
+/**
+ * Ground the fixed camera cannot see: what a click on it does, how the routes, the crew and the marks on it are
+ * drawn, and that the Classic map reaches it.
+ */
+async function occlusion(browser, origin) {
+  console.log('\nHidden ground: picking, the drawn routes, and who is behind a ridge');
+  // Saved, not pinned by the address: this visit also turns to the Classic map and back.
+  const { context, page, session: s } = await open(browser, origin, { settings: { mapMode: 'dimensional' } });
+  await s.mode('dimensional');
+  const info = await page.evaluate(() => {
+    const o = window.__powderhounds.occlusion();
+    return { hiddenRoutes: o.hiddenRoutes, points: o.routePoints };
+  });
+  ok(info.hiddenRoutes.length === 1 && info.hiddenRoutes[0].edge === 'bowl-traverse' && info.hiddenRoutes[0].metres > 150 && info.hiddenRoutes[0].metres < 250, 'One stretch of the route network is out of the camera\'s sight: part of the Bowl Traverse', info.hiddenRoutes.map((r) => `${r.name} ${Math.round(r.metres)} m`).join(', '));
+
+  // The stretch behind the Hourglass Wall, close up.
+  const west = info.points.filter((p) => p.x < 800);
+  const target = west[Math.floor(west.length / 2)];
+  for (let i = 0; i < 5; i++) await s.wheelAt(target, -600);
+  const at = await s.project(target);
+  const sight = await page.evaluate((p) => window.__powderhounds.sightline(p), at);
+  const nearSlope = sight.length ? dist(sight[0], target) : 0;
+  ok(sight.length >= 2 && nearSlope > 30 && sight.some((h, k) => k > 0 && dist(h, target) < 3), 'Where the hidden traverse is drawn, the line of sight meets a nearer slope first and the route behind it', `near slope ${Math.round(nearSlope)} m in front; ${sight.length} crossings`);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await sleep(350);
+  let st = await s.state();
+  let said = (await toasts(page)).join(' | ');
+  const onRoute = st.waypoint ? Math.min(...info.points.map((p) => dist(p, st.waypoint.pos))) : Infinity;
+  ok(st.waypoint && onRoute < 0.5 && dist(st.waypoint.pos, target) < 12, 'A right-click on the drawn traverse sets the waypoint on the traverse, not on the nearer slope', st.waypoint ? `waypoint ${Math.round(st.waypoint.pos.x)},${Math.round(st.waypoint.pos.y)}, ${dist(st.waypoint.pos, target).toFixed(1)} m from the point clicked, ${Math.round(dist(st.waypoint.pos, sight[0]))} m from the near slope` : 'no waypoint');
+  ok(/Bowl Traverse behind the ridge/.test(said), 'The message says the waypoint is on the route behind the ridge', said);
+  // The waypoint flag stands on hidden ground: the map says where it is.
+  await sleep(400);
+  let tags = await behindTags(page);
+  let cues = await page.evaluate(() => window.__powderhounds.occlusion().cues);
+  ok(cues.includes('waypoint') && tags.some((t) => t.keys.includes('waypoint') && /Waypoint/.test(t.text) && /behind the ridge/.test(t.text)), 'A waypoint behind a ridge keeps a tag on the map', tags.map((t) => t.text.trim()).join(' | '));
+  await s.shot('hidden-traverse-waypoint');
+
+  // Off the drawn line: the click is for the slope that is seen, and the map says more lies behind it.
+  const candidate = await page.evaluate(
+    ({ at, points }) => {
+      const hook = window.__powderhounds;
+      const cover = hook.occlusion().cover;
+      const zoom = hook.camera.zoom;
+      for (const dy of [-60, -80, -100, 60, 80, -40, 40, -120]) {
+        for (const dx of [0, -40, 40, -80, 80]) {
+          const p = { x: at.x + dx, y: at.y + dy };
+          if (document.elementFromPoint(p.x, p.y)?.tagName !== 'CANVAS') continue;
+          const hits = hook.sightline(p);
+          if (hits.length < 3 || cover(hits[2]) < 6) continue;
+          // Clear of the drawn line by more than a pointer's reach.
+          const near = Math.min(...points.map((q) => Math.hypot(hook.project(q).x - p.x, hook.project(q).y - p.y)));
+          if (near < 30 * Math.max(1, zoom)) continue;
+          return { p, first: hits[0], behind: hits[2] };
+        }
+      }
+      return null;
+    },
+    { at, points: west },
+  );
+  ok(candidate !== null, 'There is seen slope beside the drawn line with hidden ground behind it', candidate ? `at ${Math.round(candidate.p.x)},${Math.round(candidate.p.y)} px` : 'none found');
+  if (candidate) {
+    await page.waitForFunction(() => document.querySelectorAll('.toasts .toast').length === 0, null, { timeout: 12000 }).catch(() => {});
+    await page.mouse.click(candidate.p.x, candidate.p.y, { button: 'right' });
+    await sleep(350);
+    st = await s.state();
+    said = (await toasts(page)).join(' | ');
+    const drawn = await s.project(st.waypoint.pos);
+    ok(dist(st.waypoint.pos, candidate.first) < 1 && dist(drawn, candidate.p) < 1.5, 'A right-click on the seen slope sets the waypoint exactly there: nothing is nudged toward the hidden ground', `${dist(st.waypoint.pos, candidate.first).toFixed(2)} m from the ground under the pointer, drawn ${dist(drawn, candidate.p).toFixed(2)} px from the click`);
+    ok(/near slope/.test(said) && /Classic map/.test(said), 'The map says the ground behind is out of sight and that the Classic map reaches it', said);
+  }
+
+  // Clicks land where they are made, zoomed and panned, on open snow, on the wall and at the crests.
+  const spots = await page.evaluate(() => {
+    const hook = window.__powderhounds;
+    const out = [];
+    const open = [];
+    for (let y = 150; y <= 760; y += 31) {
+      for (let x = 380; x <= 1000; x += 37) {
+        if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') continue;
+        const hits = hook.sightline({ x, y });
+        if (hits.length === 0) continue;
+        // Lines of sight that cross a ridge first: steep faces and crests are where a pick goes wrong.
+        (hits.length >= 3 ? out : open).push({ x, y, crossings: hits.length });
+      }
+    }
+    const pick = (list, n) => list.filter((_, k) => k % Math.max(1, Math.ceil(list.length / n)) === 0).slice(0, n);
+    return [...pick(out, 12), ...pick(open, 6)];
+  });
+  const check = async (label, list) => {
+    let worstPx = 0;
+    let worstM = 0;
+    let behind = 0;
+    let landmarks = 0;
+    for (const spot of list) {
+      const want = await s.unproject(spot);
+      await page.mouse.click(spot.x, spot.y, { button: 'right' });
+      await sleep(120);
+      const now = await s.state();
+      if (!now.waypoint) continue;
+      if (now.waypoint.landmarkId) {
+        landmarks++;
+        continue;
+      }
+      const drawn = await s.project(now.waypoint.pos);
+      const px = dist(drawn, spot);
+      // On the drawn hidden traverse the click goes to the route, which is drawn within a pointer's reach of it.
+      if (dist(now.waypoint.pos, want) > 1 && info.points.some((p) => dist(p, now.waypoint.pos) < 0.5)) {
+        behind++;
+        worstPx = Math.max(worstPx, px - 10 * (await s.camera()).zoom);
+        continue;
+      }
+      worstPx = Math.max(worstPx, px);
+      worstM = Math.max(worstM, dist(now.waypoint.pos, want));
+    }
+    ok(list.length >= 8 && worstPx < 1.5 && worstM < 0.5, label, `${list.length} clicks, ${list.filter((x) => x.crossings >= 3).length} through a ridge; worst ${worstPx.toFixed(2)} px and ${worstM.toFixed(2)} m from the ground under the pointer${behind ? `; ${behind} on the drawn hidden route` : ''}${landmarks ? `; ${landmarks} on a landmark` : ''}`);
+  };
+  await check('Zoomed in on the wall, every right-click sets the waypoint on the ground drawn under the pointer', spots);
+  // Pan by dragging, then again.
+  await page.mouse.move(700, 500);
+  await page.mouse.down();
+  await page.mouse.move(640, 430, { steps: 6 });
+  await page.mouse.up();
+  await s.settle();
+  await s.wheelAt(await s.unproject({ x: 700, y: 450 }), 300);
+  const panned = await page.evaluate(() => {
+    const hook = window.__powderhounds;
+    const out = [];
+    for (let y = 170; y <= 740 && out.length < 14; y += 70) {
+      for (let x = 400; x <= 980 && out.length < 14; x += 83) {
+        if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') continue;
+        const hits = hook.sightline({ x, y });
+        if (hits.length) out.push({ x, y, crossings: hits.length });
+      }
+    }
+    return out;
+  });
+  await check('After a drag and a zoom out, clicks still land on the ground drawn under the pointer', panned);
+
+  // The Classic map reaches the hidden ground directly, and the place is the same place on both maps.
+  await page.keyboard.press('p');
+  await s.mode('classic');
+  await s.clickWorld(target, 'right');
+  st = await s.state();
+  ok(st.waypoint && dist(st.waypoint.pos, target) < 3, 'On the Classic map the same stretch of the traverse is in plain view and takes a waypoint directly', st.waypoint ? `${dist(st.waypoint.pos, target).toFixed(1)} m from the point` : 'no waypoint');
+  ok((await behindTags(page)).length === 0, 'The Classic map has nothing behind a ridge: no tags');
+  await page.keyboard.press('p');
+  await s.mode('dimensional');
+  st = await s.state();
+  cues = await page.evaluate(() => window.__powderhounds.occlusion().cues);
+  ok(st.waypoint && dist(st.waypoint.pos, target) < 3 && cues.includes('waypoint'), 'Back on the Dimensional Map the waypoint is where it was set, tagged behind the ridge');
+
+  // Someone standing on hidden ground. The Lead is put there for the picture: the check is of the drawing.
+  const home = { ...st.player.pos };
+  const stand = async (pos) => {
+    await page.evaluate((p) => {
+      const player = window.__powderhounds.state.player;
+      player.pos.x = p.x;
+      player.pos.y = p.y;
+    }, pos);
+    await sleep(700);
+    const o = await page.evaluate(() => {
+      const x = window.__powderhounds.occlusion();
+      return { cropped: x.cropped, hidden: x.hidden, cues: x.cues };
+    });
+    return { ...o, tags: await behindTags(page) };
+  };
+  const seen = await stand({ x: 1180, y: 1080 });
+  ok(!seen.cues.includes('lead') && !seen.tags.some((t) => t.keys.includes('lead')), 'In plain view on North Bowl the Lead is drawn whole, with no tag', `cues ${seen.cues.join(', ') || 'none'}`);
+  const gone = await stand(target);
+  ok(gone.cues.includes('lead') && gone.hidden >= 1 && gone.tags.some((t) => t.keys.includes('lead') && /You/.test(t.text) && /behind the ridge/.test(t.text)), 'Behind the Hourglass Wall the Lead is not drawn over the wall, and a tag on the map says where they are', gone.tags.map((t) => t.text.trim()).join(' | '));
+  await s.shot('lead-behind-the-ridge');
+  // Walking up to the crest from behind: first a head above the skyline, then all of them.
+  const line = await page.evaluate((from) => {
+    const cover = window.__powderhounds.occlusion().cover;
+    const out = [];
+    // South from the hidden point, toward the camera, until the ground is in sight.
+    for (let d = 0; d <= 140; d += 2) out.push({ x: from.x, y: from.y + d, cover: cover({ x: from.x, y: from.y + d }) });
+    return out;
+  }, target);
+  let partly = null;
+  for (const p of line.filter((q) => q.cover > 3 && q.cover < 40).sort((a, b) => b.cover - a.cover)) {
+    const o = await stand(p);
+    if (o.cropped >= 1 && !o.cues.includes('lead')) {
+      partly = { p, o };
+      break;
+    }
+  }
+  ok(partly !== null, 'Part-way over the crest the Lead is drawn down to the skyline and no further, with no tag while most of them shows', partly ? `ground ${partly.p.cover.toFixed(1)} map units below the skyline; ${partly.o.cropped} sprite cut at it` : 'no such place found on the line to the crest');
+  if (partly) await s.shot('lead-at-the-crest');
+  await stand(home);
+
+  ok(s.errors.length === 0, 'Hidden ground: no page or console errors', s.errors.slice(0, 2).join(' | '));
+  await context.close();
+}
+
+/** The developer performance readout: there with ?perf=, absent without it, and never a number it did not measure. */
+async function perf(browser, origin) {
+  console.log('\nDeveloper performance readout (?perf=1)');
+  const plain = [];
+  const without = await open(browser, origin, { map: 'dimensional', watch: (url) => plain.push(url) });
+  await without.session.mode('dimensional');
+  const absent = await without.page.evaluate(() => ({ perf: window.__powderhounds.perf, overlay: document.querySelectorAll('.perf').length }));
+  ok(absent.perf === null && absent.overlay === 0 && !plain.some((url) => /perf-[^/]*\.js/.test(url)), 'Without ?perf= there is no readout and its code is not fetched', `${plain.filter((url) => /\.js/.test(url)).length} scripts loaded`);
+  await without.context.close();
+
+  const { context, page, session: s } = await open(browser, origin, { settings: { mapMode: 'dimensional' }, query: { perf: '1' } });
+  await s.mode('dimensional');
+  await page.waitForFunction(() => window.__powderhounds.perf && document.querySelector('.perf'), null, { timeout: 20000 });
+  // A little camera work, so there are terrain frames to count.
+  await s.wheelAt({ x: 1180, y: 1080 }, -400);
+  await s.wheelAt({ x: 1180, y: 1080 }, 400);
+  await sleep(600);
+  const map = await s.map();
+  const snap = await page.evaluate(() => window.__powderhounds.perf.snapshot());
+  const text = (await page.textContent('.perf')) ?? '';
+  const t = snap.terrain;
+  ok(!!t && t.drawCalls === 3 && t.triangles === map.triangles && t.spriteInstances === map.sprites && t.spriteTriangles === map.sprites * 2, 'The readout counts the terrain frame: three draw calls, the mesh triangles and the sprite instances', t ? `${t.drawCalls} draw calls, ${t.triangles} triangles, ${t.spriteInstances} instances` : 'no terrain');
+  ok(snap.frame.cpuMs && snap.frame.cpuMs.samples > 5 && snap.frame.cpuMs.mean > 0 && snap.frame.intervalMs && t.submitMs && t.submitMs.samples > 0, 'CPU frame time, frame spacing and the terrain submit time are measured', `cpu ${snap.frame.cpuMs?.mean} ms over ${snap.frame.cpuMs?.samples} frames; submit ${t.submitMs?.mean} ms over ${t.submitMs?.samples} terrain frames`);
+  const steps = Object.values(snap.build.steps).reduce((a, b) => a + b, 0);
+  ok(snap.build.totalMs > 0 && Math.abs(steps - snap.build.totalMs) < Math.max(5, snap.build.totalMs * 0.02), 'Terrain build time is reported with its steps, and they add up', `${snap.build.totalMs} ms: ${Object.entries(snap.build.steps).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  const m = snap.memory.terrain;
+  ok(m.total === m.vertices + m.indices + m.instances + m.textures + m.framebuffer && m.indices === t.triangles * 12 && m.textures > 0 && m.framebuffer > 0 && snap.memory.gameTextures > 0, 'GPU memory is estimated from what was uploaded: mesh, indices, sprites, textures and the canvas', `${(m.total / 1048576).toFixed(1)} MB terrain, ${(snap.memory.gameTextures / 1048576).toFixed(1)} MB game atlases`);
+  ok(typeof snap.overlayDrawCalls === 'number' && snap.overlayDrawCalls > 0, 'The game canvas\'s own draw calls are counted', `${snap.overlayDrawCalls} in the last frame`);
+  ok(snap.stalls.overMs === 50 && typeof snap.stalls.frames === 'number' && (snap.stalls.longTasks === null || typeof snap.stalls.longTasks === 'number'), 'Main-thread stalls are counted: frames over 50 ms apart, and long tasks where the browser reports them', `${snap.stalls.frames} frames, ${snap.stalls.longTasks ?? 'n/a'} long tasks in ${(snap.stalls.watchedMs / 1000).toFixed(1)} s`);
+  // GPU time is a measurement or it is absent. It is never made up from the CPU time.
+  const gpuHonest = snap.gpu.timerQuery ? t.gpuMs === null || t.gpuMs.samples > 0 : t.gpuMs === null && /no timer query/.test(text);
+  ok(gpuHonest, 'GPU frame time comes from the timer query or is reported as unavailable', snap.gpu.timerQuery ? `timer query present: ${t.gpuMs ? `${t.gpuMs.mean} ms over ${t.gpuMs.samples} frames` : 'no sample yet'}` : 'no timer query here');
+  ok(!snap.gpu.software || /not GPU numbers/.test(text), 'On software WebGL the readout says its numbers are not GPU numbers', snap.gpu.renderer);
+  ok(/draws\s+terrain 3/.test(text) && /memory est\./.test(text) && /build/.test(text) && /stalls/.test(text), 'The overlay shows draw calls, triangles, build time, memory and stalls');
+  await s.shot('perf-overlay');
+
+  // The overlay is not the map: pressing its button selects nothing.
+  const before = await s.state();
+  await page.click('.perf [data-perf="copy"]');
+  await sleep(300);
+  const after = await s.state();
+  ok((await s.controls()).selection.zone === null && JSON.stringify(after.waypoint) === JSON.stringify(before.waypoint), 'A press on the overlay does not reach the map');
+
+  const cam0 = await s.settle();
+  const report = await page.evaluate(() => window.__powderhounds.perf.benchmark({ seconds: 3 }));
+  const cam1 = await s.settle();
+  ok(!report.error && report.benchmark.frames > 0 && report.terrain.submitMs.samples > 0 && report.benchmark.finishedFrameMs.fitted > 0 && report.benchmark.finishedFrameMs.zoomed > 0, 'The benchmark flies its camera path and reports the frames it drew', report.error ?? `${report.benchmark.frames} frames in ${report.benchmark.seconds} s; finished frame ${report.benchmark.finishedFrameMs.fitted} ms fitted, ${report.benchmark.finishedFrameMs.zoomed} ms zoomed`);
+  ok(Math.abs(cam1.zoom - cam0.zoom) < 1e-4 && Math.abs(cam1.x - cam0.x) < 0.5 && Math.abs(cam1.y - cam0.y) < 0.5, 'and puts the camera back where it was');
+  ok(!report.error && (!report.gpu.software || /not measurements of graphics hardware/.test(report.benchmark.note)), 'A benchmark on software WebGL is labelled as not a hardware measurement', report.error ?? report.benchmark.note);
+  await page.keyboard.press('p');
+  await s.mode('classic');
+  const refused = await page.evaluate(() => window.__powderhounds.perf.benchmark({ seconds: 1 }));
+  ok(!!refused.error && /Dimensional Map/.test(refused.error), 'On the Classic map the benchmark says what it needs instead of reporting nothing', refused.error ?? 'ran');
+  ok(s.errors.length === 0, 'Readout: no page or console errors', s.errors.slice(0, 2).join(' | '));
+  await context.close();
+}
+
+/**
+ * The fitted map in windows of other sizes. The camera looks along the slope, so places up and down the hill
+ * from each other are drawn closer together than on the flat sheet, and closer still in a small window: at
+ * 1024 x 600 the Bowl Gate marker is under 20 px from North Bowl's name. Each must still be the one a click
+ * on it selects.
+ */
+async function sizes(browser, origin) {
+  console.log('\n== Dimensional Map: clicks on the fitted map at other window sizes ==');
+  const { context, page, session: s } = await open(browser, origin, { map: 'dimensional' });
+  await s.mode('dimensional');
+  for (const [w, h] of [
+    [1024, 600],
+    [1100, 700],
+    [1280, 720],
+    [1600, 1000],
+  ]) {
+    await page.setViewportSize({ width: w, height: h });
+    await sleep(400);
+    const cam = await s.settle();
+    const fit = await s.fit();
+    ok(Math.abs(cam.zoom - fit.zoom) < 1e-4 && !fit.adjusted, `${w}x${h}: the map is fitted to the window`, `zoom ${cam.zoom.toFixed(4)}`);
+    const gate = await s.project(LANDMARKS['bowl-gate'].pos);
+    const bowl = await s.project(ZONES['north-bowl'].pos);
+    const wrongZones = [];
+    for (const [id, zone] of Object.entries(ZONES)) {
+      await s.clickWorld(zone.pos);
+      const sel = (await s.controls()).selection;
+      if (sel.zone !== id || sel.landmark) wrongZones.push(`${zone.name} gave ${sel.landmark ?? sel.zone ?? 'nothing'}`);
+    }
+    ok(wrongZones.length === 0, `${w}x${h}: a click on each zone's name selects that zone`, wrongZones.join('; ') || `Bowl Gate is ${Math.round(dist(gate, bowl))} px from North Bowl's name`);
+    const wrongMarks = [];
+    let clicked = 0;
+    for (const [id, place] of Object.entries(LANDMARKS)) {
+      if (!(await s.onCanvas(await s.project(place.pos)))) continue;
+      await s.clickWorld(place.pos);
+      clicked++;
+      const sel = (await s.controls()).selection;
+      if (sel.landmark !== id) wrongMarks.push(`${place.name} gave ${sel.landmark ?? sel.zone ?? 'nothing'}`);
+    }
+    ok(wrongMarks.length === 0 && clicked >= 12, `${w}x${h}: a click on each landmark's marker selects that landmark`, wrongMarks.join('; ') || `${clicked} landmarks`);
+    await page.click('[data-act="deselect"]').catch(() => {});
+    await sleep(300);
+  }
+  ok(s.errors.length === 0, 'Other window sizes: no page or console errors', s.errors.slice(0, 2).join(' | '));
+  await context.close();
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const { server, origin } = ORIGIN ? { server: null, origin: ORIGIN.replace(/\/$/, '') } : await serveRepo();
   console.log(`PowderHounds terrain check against ${origin}/powderhounds/`);
   const browser = await chromium.launch({ executablePath: CHROME, args: CHROME_ARGS });
-  const sections = { dimensional, toggle, scenarios, phone, fallback, detail };
+  const sections = { dimensional, toggle, scenarios, phone, fallback, detail, occlusion, perf, sizes };
   try {
     for (const [name, run] of Object.entries(sections)) {
       if (ONLY && ONLY !== name) continue;

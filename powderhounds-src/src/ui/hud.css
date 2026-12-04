@@ -1467,6 +1467,23 @@ button:focus-visible {
 .edge--aid .edge__text {
   color: #c8fff6;
 }
+/* Someone the Dimensional Map's mountain is standing in front of: a quieter tag, on the map where they are. */
+.edge--behind .edge__arrow {
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  background: rgba(14, 24, 41, 0.88);
+  color: #e6eefb;
+  border: 1.5px dashed #e6eefb;
+}
+.edge--behind .edge__arrow .ico {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.4;
+}
+.edge--behind .edge__text {
+  color: #e6eefb;
+}
 
 .hud-maptools {
   position: absolute;

@@ -7,12 +7,17 @@ import type { Frame } from '../art/atlas';
 import { paintSurface } from '../art/ground';
 import type { Heightfield, Sun } from './heightfield';
 import { buildHeightfield, shadeHeightfield } from './heightfield';
+import { EDGES } from '../../sim/resort';
 import { DRAPE, paintShade } from './masks';
+import type { HiddenRoutes } from './pick';
+import { findHiddenRoutes } from './pick';
 import { MapProjection } from './projection';
-import type { TerrainDetail } from './renderer';
+import type { TerrainDetail, TerrainMemory, TerrainStats } from './renderer';
 import { SOFTWARE, TerrainRenderer } from './renderer';
 import { buildSpriteSheet } from './sprites';
 import { buildStanding } from './standing';
+import type { Visibility } from './visibility';
+import { buildVisibility } from './visibility';
 
 /** Tunable: a low sun in the east-south-east. Rock faces that look east are lit; Hourglass Gully lies in its wall's shadow. */
 const SUN_AT = { east: 0.74, up: 0.44, south: 0.5 } as const;
@@ -23,8 +28,22 @@ export interface Terrain {
   field: Heightfield;
   projection: MapProjection;
   renderer: TerrainRenderer;
-  /** How long the one-off build took, in milliseconds. */
+  /** What the fixed camera cannot see, and the stretches of the routes that lie there. */
+  visibility: Visibility;
+  hiddenRoutes: HiddenRoutes;
+  /** How long the one-off build took, in milliseconds, and where it went. */
   buildMs: number;
+  buildSteps: BuildSteps;
+}
+
+/** The one-off build, step by step, in milliseconds. */
+export interface BuildSteps {
+  heights: number;
+  shading: number;
+  visibility: number;
+  scenery: number;
+  textures: number;
+  gpu: number;
 }
 
 export interface TerrainProbe {
@@ -54,22 +73,56 @@ export function createTerrain(props: readonly Prop[], frames: readonly Frame[], 
   if (!probeTerrain().available) return null;
   try {
     const started = performance.now();
+    let last = started;
+    const lap = (): number => {
+      const now = performance.now();
+      const took = now - last;
+      last = now;
+      return took;
+    };
+    const steps: BuildSteps = { heights: 0, shading: 0, visibility: 0, scenery: 0, textures: 0, gpu: 0 };
     const field = buildHeightfield();
     const projection = new MapProjection(field);
+    steps.heights = lap();
     const shading = shadeHeightfield(field, projection.exaggeration, SUN);
+    steps.shading = lap();
+    const visibility = buildVisibility(field, projection);
+    const hiddenRoutes = findHiddenRoutes(projection, EDGES);
+    steps.visibility = lap();
     const standing = buildStanding(props);
     const sheet = buildSpriteSheet(frames);
+    steps.scenery = lap();
     const texel = detail === 'low' ? 5 : 2.5;
     const decal = paintSurface(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h, texel);
     const shade = paintShade(standing, sheet, SUN, texel * 2);
+    steps.textures = lap();
     const renderer = TerrainRenderer.create({ field, shading, projection, sun: SUN, standing, sheet, decal, shade }, detail);
     if (!renderer) return null;
-    return { field, projection, renderer, buildMs: performance.now() - started };
+    steps.gpu = lap();
+    return { field, projection, renderer, visibility, hiddenRoutes, buildMs: performance.now() - started, buildSteps: steps };
   } catch (error) {
     console.warn('Dimensional Map unavailable; using the classic map.', error);
     return null;
   }
 }
 
-export type { TerrainDetail, TerrainView } from './renderer';
+/** What the Dimensional Map costs to build, hold and draw. Read by the developer overlay (src/dev/perf.ts). */
+export interface TerrainCost {
+  /** True while the terrain canvas is the map on screen. */
+  showing: boolean;
+  tilt: number;
+  detail: TerrainDetail;
+  stats: TerrainStats;
+  buildMs: number;
+  buildSteps: BuildSteps;
+  memory: TerrainMemory;
+  /** The terrain canvas in device pixels. */
+  canvas: { width: number; height: number };
+}
+
+export type { TerrainDetail, TerrainMemory, TerrainStats, TerrainView } from './renderer';
 export { MapProjection } from './projection';
+export type { SightHit } from './projection';
+export type { TapTarget } from './pick';
+export { resolveTap } from './pick';
+export { OCCLUSION } from './visibility';
