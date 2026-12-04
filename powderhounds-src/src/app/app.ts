@@ -242,6 +242,8 @@ export class App {
   touch: boolean;
   /** From ?fx=full or ?fx=low: hold the thrown snow at one level and do not adapt it to the frame rate. For tuning and screenshots. */
   readonly effects: 'auto' | 'full' | 'low';
+  /** From ?perf=1 (an overlay) or ?perf=log (the console): the developer performance readout in src/dev/perf.ts. */
+  readonly profiler: 'off' | 'overlay' | 'log';
   /** Opened with ?fixture=: the storm board also offers the one-, two- and three-person test shifts. */
   readonly qa: boolean;
   /** True when a mouse or trackpad is also attached, so the help can list both sets of controls. */
@@ -305,6 +307,8 @@ export class App {
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
     const fx = params.get('fx');
     this.effects = fx === 'full' || fx === 'low' ? fx : 'auto';
+    const perf = params.get('perf');
+    this.profiler = perf === null || perf === '0' || perf === 'off' ? 'off' : perf === 'log' ? 'log' : 'overlay';
     const map = params.get('map');
     this.mapPin = map === 'classic' || map === 'dimensional' ? map : null;
     this.settings = loadSettings();

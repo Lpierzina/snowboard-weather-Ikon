@@ -34,7 +34,7 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
-import type { SightHit, TapTarget, Terrain, TerrainProbe } from './terrain3d';
+import type { SightHit, TapTarget, Terrain, TerrainCost, TerrainProbe } from './terrain3d';
 import { OCCLUSION, createTerrain, probeTerrain, resolveTap } from './terrain3d';
 import type { Box } from './terrain3d/projection';
 import type { WarpState } from './terrain3d/warp-graphics';
@@ -389,6 +389,8 @@ export class WorldScene extends Phaser.Scene {
   private cableKey = '';
   private storm = 0;
   private opsAdjusted = false;
+  private profiling = false;
+  private benchSaved: { zoom: number; center: Vec; adjusted: boolean } | null = null;
   /** Set while the camera eases back to the fitted view after Fit Resort. */
   private refitting = false;
   private fitSeen = 0;
@@ -598,6 +600,7 @@ export class WorldScene extends Phaser.Scene {
     this.game.canvas.parentElement?.insertBefore(canvas, this.game.canvas);
     this.warp.projection = this.terrain.projection;
     this.warp.cover = this.terrain.visibility.coverAt;
+    this.terrain.renderer.profile = this.profiling;
     this.reportMap();
   }
 
@@ -617,6 +620,68 @@ export class WorldScene extends Phaser.Scene {
       buildMs: this.terrain?.buildMs ?? 0,
       gpu: this.terrainProbe.gpu,
     };
+  }
+
+  /** Developer profiling (?perf=): has the terrain renderer time its frames on the GPU, where the browser can. */
+  setProfiling(on: boolean): void {
+    this.profiling = on;
+    if (this.terrain) this.terrain.renderer.profile = on;
+  }
+
+  /** What the Dimensional Map is costing, for the developer overlay. Null until the terrain has been built. */
+  terrainCost(): TerrainCost | null {
+    const terrain = this.terrain;
+    if (!terrain) return null;
+    const renderer = terrain.renderer;
+    return {
+      showing: this.tilt > 0 && !renderer.lost,
+      tilt: this.tilt,
+      detail: renderer.getDetail(),
+      stats: { ...renderer.stats },
+      buildMs: terrain.buildMs,
+      buildSteps: { ...terrain.buildSteps },
+      memory: renderer.memory(),
+      canvas: { width: renderer.canvas.width, height: renderer.canvas.height },
+    };
+  }
+
+  /**
+   * The benchmark's camera move: `u` runs 0 to 1 over a fixed path on the operations map (the whole resort, in to
+   * North Bowl, across to the Hourglass, down to the base, and out again), so every frame is a new picture and
+   * every machine draws the same ones. Null puts the camera back where the player had it.
+   */
+  benchPose(u: number | null): boolean {
+    if (u === null) {
+      if (this.benchSaved) {
+        this.opsZoom = this.benchSaved.zoom;
+        this.opsCenter = this.benchSaved.center;
+        this.opsAdjusted = this.benchSaved.adjusted;
+        this.benchSaved = null;
+      }
+      return true;
+    }
+    if (this.app.view !== 'ops' || this.blend < 1) return false;
+    if (!this.benchSaved) this.benchSaved = { zoom: this.opsZoom, center: { ...this.opsCenter }, adjusted: this.opsAdjusted };
+    const fit = this.fitZoom();
+    const at = (world: Vec): Vec => ({ ...this.onMap(world) });
+    const stops: { at: Vec; zoom: number }[] = [
+      { at: this.fitCenter(), zoom: fit },
+      { at: at(LANDMARKS['north-bowl'].pos), zoom: Math.max(fit, 0.6) },
+      { at: at(LANDMARKS.hourglass.pos), zoom: Math.max(fit, 0.6) },
+      { at: at(LANDMARKS['base-lodge'].pos), zoom: Math.max(fit, 0.9) },
+      { at: this.fitCenter(), zoom: fit },
+    ];
+    const along = clamp(u, 0, 1) * (stops.length - 1);
+    const i = Math.min(stops.length - 2, Math.floor(along));
+    const f = along - i;
+    const k = f * f * (3 - 2 * f);
+    const a = stops[i];
+    const b = stops[i + 1];
+    this.refitting = false;
+    this.opsAdjusted = true;
+    this.opsZoom = Math.exp(Math.log(a.zoom) + (Math.log(b.zoom) - Math.log(a.zoom)) * k);
+    this.opsCenter = { x: a.at.x + (b.at.x - a.at.x) * k, y: a.at.y + (b.at.y - a.at.y) * k };
+    return true;
   }
 
   /** The terrain's own frame time, measured to the end of the GPU's work. For the browser checks; null on the classic map. */

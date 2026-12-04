@@ -68,6 +68,25 @@ try {
   window.addEventListener('resize', refitSoon);
   window.visualViewport?.addEventListener('resize', refitSoon);
 
+  // Developer only: ?perf=1 or ?perf=log. The module is not fetched without it.
+  let perf: import('./dev/perf').PerfMonitor | null = null;
+  if (app.profiler !== 'off') {
+    const mode = app.profiler;
+    void import('./dev/perf').then(({ PerfMonitor }) => {
+      perf = new PerfMonitor(
+        {
+          game,
+          cost: () => scene.terrainCost(),
+          profiling: (on) => scene.setProfiling(on),
+          pose: (u) => scene.benchPose(u),
+          finishedFrame: () => scene.timeTerrain(),
+          mapMode: () => app.mapMode,
+        },
+        mode,
+      );
+    });
+  }
+
   // For the browser checks: public state and the camera projection only. The buried position is not reachable from here.
   (window as unknown as Record<string, unknown>).__powderhounds = {
     get state() {
@@ -121,6 +140,10 @@ try {
     terrainFrame: () => scene.timeTerrain(),
     /** Dimensional Map: every place the line of sight through a screen point meets the ground, nearest first. */
     sightline: (screen: { x: number; y: number }) => scene.sightline(screen.x, screen.y),
+    /** The developer performance readout, when the page was opened with ?perf=. Null otherwise. */
+    get perf() {
+      return perf;
+    },
     /** Dimensional Map: what the camera cannot see, what the mountain hid in the last frame, and who the HUD is pointing at behind a ridge. */
     occlusion: () => scene.occlusionInfo(),
   };

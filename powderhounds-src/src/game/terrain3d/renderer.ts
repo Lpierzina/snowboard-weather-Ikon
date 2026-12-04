@@ -50,11 +50,40 @@ export interface TerrainAssets {
 export interface TerrainStats {
   triangles: number;
   sprites: number;
+  /** Draw calls in one terrain frame: the sky, the mesh, and every standing sprite as one instanced call. */
+  drawCalls: number;
   /** CPU time of the last frame's draw calls, in milliseconds. GPU time is not included. */
   drawMs: number;
   frames: number;
   gpu: string;
   software: boolean;
+  /** True where the browser offers EXT_disjoint_timer_query_webgl2, the only way to time the GPU without stalling it. */
+  gpuTimer: boolean;
+  /** GPU time of the most recent terrain frame the timer has answered for, in milliseconds. Null until then, and without the timer. */
+  gpuMs: number | null;
+  /** How many GPU times have been read since profiling was switched on. */
+  gpuSamples: number;
+}
+
+/**
+ * What the renderer has asked the graphics driver to hold, in bytes, worked out from the sizes it uploaded. An
+ * estimate: a driver pads, aligns and keeps copies of its own, and none of that can be read from a web page.
+ */
+export interface TerrainMemory {
+  vertices: number;
+  indices: number;
+  instances: number;
+  /** The four textures with their mip chains. */
+  textures: number;
+  /** The canvas: colour and depth, times the multisample count, and the resolved picture. */
+  framebuffer: number;
+  total: number;
+}
+
+/** The part of EXT_disjoint_timer_query_webgl2 used here. */
+interface TimerQueryExt {
+  TIME_ELAPSED_EXT: number;
+  GPU_DISJOINT_EXT: number;
 }
 
 const ZONE_LIST = Object.values(ZONES).map((zone) => ({ polygon: zone.polygon, bounds: polygonBounds(zone.polygon) }));
@@ -174,9 +203,11 @@ function noiseTexture(size: number): Uint8Array {
 
 export class TerrainRenderer {
   readonly canvas: HTMLCanvasElement;
-  readonly stats: TerrainStats = { triangles: 0, sprites: 0, drawMs: 0, frames: 0, gpu: '', software: false };
+  readonly stats: TerrainStats = { triangles: 0, sprites: 0, drawCalls: 0, drawMs: 0, frames: 0, gpu: '', software: false, gpuTimer: false, gpuMs: null, gpuSamples: 0 };
   /** True while the browser has taken the GL context away. The game shows the classic map meanwhile. */
   lost = false;
+  /** Developer profiling: time each terrain frame on the GPU, where the browser can. Off, nothing is asked of the GPU. */
+  profile = false;
 
   private readonly gl: WebGL2RenderingContext;
   private detail: TerrainDetail;
@@ -194,6 +225,9 @@ export class TerrainRenderer {
   private readonly instances: Float32Array;
   private readonly instanceCount: number;
   private last = '';
+  private timer: TimerQueryExt | null = null;
+  private readonly queries: WebGLQuery[] = [];
+  private texels = 0;
   private readonly onLost: (e: Event) => void;
   private readonly onRestored: () => void;
 
@@ -301,6 +335,11 @@ export class TerrainRenderer {
   /** Every GL object. Runs once at the start and again if the context comes back after being lost. */
   private build(): void {
     const gl = this.gl;
+    // Queries made by a context that was lost are gone with it.
+    this.queries.length = 0;
+    this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') as TimerQueryExt | null;
+    this.stats.gpuTimer = !!this.timer;
+    this.texels = 0;
     this.terrain = new Program(gl, TERRAIN_VERT, TERRAIN_FRAG);
     this.sprites = new Program(gl, SPRITE_VERT, SPRITE_FRAG);
     this.sky = new Program(gl, SKY_VERT, SKY_FRAG);
@@ -360,6 +399,7 @@ export class TerrainRenderer {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
       if (source) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      this.texels += source ? source.width * source.height : size * size;
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -423,10 +463,50 @@ export class TerrainRenderer {
     return this.detail;
   }
 
+  /** Bytes of GPU memory the renderer has asked for. See TerrainMemory: an estimate. */
+  memory(): TerrainMemory {
+    const gl = this.gl;
+    const samples = this.lost ? 0 : Number(gl.getParameter(gl.SAMPLES)) || 0;
+    const pixels = this.canvas.width * this.canvas.height;
+    const vertices = this.vertices.byteLength;
+    const indices = this.indexCount * 4;
+    const instances = this.instances.byteLength + 32;
+    // RGBA8, and a full mip chain adds a third.
+    const textures = Math.round((this.texels * 4 * 4) / 3);
+    // Colour and depth at four bytes a sample; with multisampling, the resolved picture as well.
+    const framebuffer = pixels * (samples > 1 ? samples * 8 + 4 : 8);
+    return { vertices, indices, instances, textures, framebuffer, total: vertices + indices + instances + textures + framebuffer };
+  }
+
+  /** Reads back the GPU times that have come in. A time is ready a frame or more after its frame was drawn. */
+  private collect(): void {
+    const gl = this.gl;
+    const timer = this.timer;
+    if (!timer || this.queries.length === 0) return;
+    // The GPU was interrupted (another tab, a power state): nothing timed across that is true.
+    if (gl.getParameter(timer.GPU_DISJOINT_EXT)) {
+      for (const query of this.queries) gl.deleteQuery(query);
+      this.queries.length = 0;
+      return;
+    }
+    while (this.queries.length > 0 && gl.getQueryParameter(this.queries[0], gl.QUERY_RESULT_AVAILABLE)) {
+      const query = this.queries.shift() as WebGLQuery;
+      this.stats.gpuMs = Number(gl.getQueryParameter(query, gl.QUERY_RESULT)) / 1e6;
+      this.stats.gpuSamples++;
+      gl.deleteQuery(query);
+    }
+  }
+
+  /** Forgets the last picture, so the next `render` draws even for the same camera. For measurements. */
+  invalidate(): void {
+    this.last = '';
+  }
+
   /** Draws the mountain for this camera. Does nothing when the last frame drawn was the same picture. */
   render(view: TerrainView): void {
     if (this.lost || !this.textures) return;
     const gl = this.gl;
+    if (this.profile) this.collect();
     // High detail draws at the display's own pixel density, within reason; low detail at one to one.
     const density = this.detail === 'high' && !this.stats.software ? Math.min(1.5, window.devicePixelRatio || 1) : 1;
     const width = Math.max(1, Math.round(view.width * density));
@@ -440,6 +520,9 @@ export class TerrainRenderer {
       this.canvas.height = height;
     }
     if (this.indexDetail !== this.detail) this.buildIndices(this.detail);
+    // At most a few frames are waiting on the GPU at once; beyond that this frame goes untimed.
+    const query = this.profile && this.timer && this.queries.length < 8 ? gl.createQuery() : null;
+    if (query && this.timer) gl.beginQuery(this.timer.TIME_ELAPSED_EXT, query);
 
     const p = this.assets.projection;
     const sun = this.assets.sun;
@@ -497,7 +580,12 @@ export class TerrainRenderer {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.instanceCount);
     gl.bindVertexArray(null);
     gl.depthMask(true);
+    if (query && this.timer) {
+      gl.endQuery(this.timer.TIME_ELAPSED_EXT);
+      this.queries.push(query);
+    }
 
+    this.stats.drawCalls = 3;
     this.stats.sprites = this.instanceCount;
     this.stats.drawMs = performance.now() - started;
     this.stats.frames++;

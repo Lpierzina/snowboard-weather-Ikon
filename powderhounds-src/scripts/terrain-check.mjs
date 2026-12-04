@@ -229,7 +229,7 @@ class Session {
  * Open the game and walk through the opening screen and the board to the operations map.
  * `map` pins the map view for the visit; null leaves it to the game and the saved setting.
  */
-async function open(browser, origin, { width = 1366, height = 900, seed = 'STORMLINE-0412', map = null, init = null, settings = null, touch = false } = {}) {
+async function open(browser, origin, { width = 1366, height = 900, seed = 'STORMLINE-0412', map = null, init = null, settings = null, touch = false, query = null, watch = null } = {}) {
   const context = await browser.newContext(touch ? { viewport: { width, height }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, userAgent: PHONE_UA } : { viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const errors = [];
@@ -251,6 +251,8 @@ async function open(browser, origin, { width = 1366, height = 900, seed = 'STORM
   if (init) await page.addInitScript(init);
   const params = new URLSearchParams({ seed });
   if (map) params.set('map', map);
+  for (const [key, value] of Object.entries(query ?? {})) params.set(key, value);
+  if (watch) page.on('request', (request) => watch(request.url()));
   await page.goto(`${origin}/powderhounds/?${params}`);
   await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 60000 });
   const session = new Session(page, errors);
@@ -1039,12 +1041,69 @@ async function occlusion(browser, origin) {
   await context.close();
 }
 
+/** The developer performance readout: there with ?perf=, absent without it, and never a number it did not measure. */
+async function perf(browser, origin) {
+  console.log('\nDeveloper performance readout (?perf=1)');
+  const plain = [];
+  const without = await open(browser, origin, { map: 'dimensional', watch: (url) => plain.push(url) });
+  await without.session.mode('dimensional');
+  const absent = await without.page.evaluate(() => ({ perf: window.__powderhounds.perf, overlay: document.querySelectorAll('.perf').length }));
+  ok(absent.perf === null && absent.overlay === 0 && !plain.some((url) => /perf-[^/]*\.js/.test(url)), 'Without ?perf= there is no readout and its code is not fetched', `${plain.filter((url) => /\.js/.test(url)).length} scripts loaded`);
+  await without.context.close();
+
+  const { context, page, session: s } = await open(browser, origin, { settings: { mapMode: 'dimensional' }, query: { perf: '1' } });
+  await s.mode('dimensional');
+  await page.waitForFunction(() => window.__powderhounds.perf && document.querySelector('.perf'), null, { timeout: 20000 });
+  // A little camera work, so there are terrain frames to count.
+  await s.wheelAt({ x: 1180, y: 1080 }, -400);
+  await s.wheelAt({ x: 1180, y: 1080 }, 400);
+  await sleep(600);
+  const map = await s.map();
+  const snap = await page.evaluate(() => window.__powderhounds.perf.snapshot());
+  const text = (await page.textContent('.perf')) ?? '';
+  const t = snap.terrain;
+  ok(!!t && t.drawCalls === 3 && t.triangles === map.triangles && t.spriteInstances === map.sprites && t.spriteTriangles === map.sprites * 2, 'The readout counts the terrain frame: three draw calls, the mesh triangles and the sprite instances', t ? `${t.drawCalls} draw calls, ${t.triangles} triangles, ${t.spriteInstances} instances` : 'no terrain');
+  ok(snap.frame.cpuMs && snap.frame.cpuMs.samples > 5 && snap.frame.cpuMs.mean > 0 && snap.frame.intervalMs && t.submitMs && t.submitMs.samples > 0, 'CPU frame time, frame spacing and the terrain submit time are measured', `cpu ${snap.frame.cpuMs?.mean} ms over ${snap.frame.cpuMs?.samples} frames; submit ${t.submitMs?.mean} ms over ${t.submitMs?.samples} terrain frames`);
+  const steps = Object.values(snap.build.steps).reduce((a, b) => a + b, 0);
+  ok(snap.build.totalMs > 0 && Math.abs(steps - snap.build.totalMs) < Math.max(5, snap.build.totalMs * 0.02), 'Terrain build time is reported with its steps, and they add up', `${snap.build.totalMs} ms: ${Object.entries(snap.build.steps).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  const m = snap.memory.terrain;
+  ok(m.total === m.vertices + m.indices + m.instances + m.textures + m.framebuffer && m.indices === t.triangles * 12 && m.textures > 0 && m.framebuffer > 0 && snap.memory.gameTextures > 0, 'GPU memory is estimated from what was uploaded: mesh, indices, sprites, textures and the canvas', `${(m.total / 1048576).toFixed(1)} MB terrain, ${(snap.memory.gameTextures / 1048576).toFixed(1)} MB game atlases`);
+  ok(typeof snap.overlayDrawCalls === 'number' && snap.overlayDrawCalls > 0, 'The game canvas\'s own draw calls are counted', `${snap.overlayDrawCalls} in the last frame`);
+  ok(snap.stalls.overMs === 50 && typeof snap.stalls.frames === 'number' && (snap.stalls.longTasks === null || typeof snap.stalls.longTasks === 'number'), 'Main-thread stalls are counted: frames over 50 ms apart, and long tasks where the browser reports them', `${snap.stalls.frames} frames, ${snap.stalls.longTasks ?? 'n/a'} long tasks in ${(snap.stalls.watchedMs / 1000).toFixed(1)} s`);
+  // GPU time is a measurement or it is absent. It is never made up from the CPU time.
+  const gpuHonest = snap.gpu.timerQuery ? t.gpuMs === null || t.gpuMs.samples > 0 : t.gpuMs === null && /no timer query/.test(text);
+  ok(gpuHonest, 'GPU frame time comes from the timer query or is reported as unavailable', snap.gpu.timerQuery ? `timer query present: ${t.gpuMs ? `${t.gpuMs.mean} ms over ${t.gpuMs.samples} frames` : 'no sample yet'}` : 'no timer query here');
+  ok(!snap.gpu.software || /not GPU numbers/.test(text), 'On software WebGL the readout says its numbers are not GPU numbers', snap.gpu.renderer);
+  ok(/draws\s+terrain 3/.test(text) && /memory est\./.test(text) && /build/.test(text) && /stalls/.test(text), 'The overlay shows draw calls, triangles, build time, memory and stalls');
+  await s.shot('perf-overlay');
+
+  // The overlay is not the map: pressing its button selects nothing.
+  const before = await s.state();
+  await page.click('.perf [data-perf="copy"]');
+  await sleep(300);
+  const after = await s.state();
+  ok((await s.controls()).selection.zone === null && JSON.stringify(after.waypoint) === JSON.stringify(before.waypoint), 'A press on the overlay does not reach the map');
+
+  const cam0 = await s.settle();
+  const report = await page.evaluate(() => window.__powderhounds.perf.benchmark({ seconds: 3 }));
+  const cam1 = await s.settle();
+  ok(!report.error && report.benchmark.frames > 0 && report.terrain.submitMs.samples > 0 && report.benchmark.finishedFrameMs.fitted > 0 && report.benchmark.finishedFrameMs.zoomed > 0, 'The benchmark flies its camera path and reports the frames it drew', report.error ?? `${report.benchmark.frames} frames in ${report.benchmark.seconds} s; finished frame ${report.benchmark.finishedFrameMs.fitted} ms fitted, ${report.benchmark.finishedFrameMs.zoomed} ms zoomed`);
+  ok(Math.abs(cam1.zoom - cam0.zoom) < 1e-4 && Math.abs(cam1.x - cam0.x) < 0.5 && Math.abs(cam1.y - cam0.y) < 0.5, 'and puts the camera back where it was');
+  ok(!report.error && (!report.gpu.software || /not measurements of graphics hardware/.test(report.benchmark.note)), 'A benchmark on software WebGL is labelled as not a hardware measurement', report.error ?? report.benchmark.note);
+  await page.keyboard.press('p');
+  await s.mode('classic');
+  const refused = await page.evaluate(() => window.__powderhounds.perf.benchmark({ seconds: 1 }));
+  ok(!!refused.error && /Dimensional Map/.test(refused.error), 'On the Classic map the benchmark says what it needs instead of reporting nothing', refused.error ?? 'ran');
+  ok(s.errors.length === 0, 'Readout: no page or console errors', s.errors.slice(0, 2).join(' | '));
+  await context.close();
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const { server, origin } = ORIGIN ? { server: null, origin: ORIGIN.replace(/\/$/, '') } : await serveRepo();
   console.log(`PowderHounds terrain check against ${origin}/powderhounds/`);
   const browser = await chromium.launch({ executablePath: CHROME, args: CHROME_ARGS });
-  const sections = { dimensional, toggle, scenarios, phone, fallback, detail, occlusion };
+  const sections = { dimensional, toggle, scenarios, phone, fallback, detail, occlusion, perf };
   try {
     for (const [name, run] of Object.entries(sections)) {
       if (ONLY && ONLY !== name) continue;

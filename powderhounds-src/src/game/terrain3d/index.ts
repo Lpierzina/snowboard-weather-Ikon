@@ -12,7 +12,7 @@ import { DRAPE, paintShade } from './masks';
 import type { HiddenRoutes } from './pick';
 import { findHiddenRoutes } from './pick';
 import { MapProjection } from './projection';
-import type { TerrainDetail } from './renderer';
+import type { TerrainDetail, TerrainMemory, TerrainStats } from './renderer';
 import { SOFTWARE, TerrainRenderer } from './renderer';
 import { buildSpriteSheet } from './sprites';
 import { buildStanding } from './standing';
@@ -106,7 +106,21 @@ export function createTerrain(props: readonly Prop[], frames: readonly Frame[], 
   }
 }
 
-export type { TerrainDetail, TerrainView } from './renderer';
+/** What the Dimensional Map costs to build, hold and draw. Read by the developer overlay (src/dev/perf.ts). */
+export interface TerrainCost {
+  /** True while the terrain canvas is the map on screen. */
+  showing: boolean;
+  tilt: number;
+  detail: TerrainDetail;
+  stats: TerrainStats;
+  buildMs: number;
+  buildSteps: BuildSteps;
+  memory: TerrainMemory;
+  /** The terrain canvas in device pixels. */
+  canvas: { width: number; height: number };
+}
+
+export type { TerrainDetail, TerrainMemory, TerrainStats, TerrainView } from './renderer';
 export { MapProjection } from './projection';
 export type { SightHit } from './projection';
 export type { TapTarget } from './pick';
