@@ -2,7 +2,7 @@
 //
 //   node scripts/terrain-check.mjs                 checks plus screenshots
 //   node scripts/terrain-check.mjs --out /some/dir where the PNGs go (default e2e-output/terrain)
-//   node scripts/terrain-check.mjs --only toggle   one section: dimensional, toggle, scenarios, phone, fallback, detail
+//   node scripts/terrain-check.mjs --only toggle   one section: dimensional, toggle, scenarios, phone, fallback, detail, occlusion, perf, sizes
 //   node scripts/terrain-check.mjs --origin http://127.0.0.1:5173   against a running dev server instead
 //
 // It proves the things a picture cannot: that a place on the mountain is where a click on it lands in both
@@ -1098,12 +1098,59 @@ async function perf(browser, origin) {
   await context.close();
 }
 
+/**
+ * The fitted map in windows of other sizes. The camera looks along the slope, so places up and down the hill
+ * from each other are drawn closer together than on the flat sheet, and closer still in a small window: at
+ * 1024 x 600 the Bowl Gate marker is under 20 px from North Bowl's name. Each must still be the one a click
+ * on it selects.
+ */
+async function sizes(browser, origin) {
+  console.log('\n== Dimensional Map: clicks on the fitted map at other window sizes ==');
+  const { context, page, session: s } = await open(browser, origin, { map: 'dimensional' });
+  await s.mode('dimensional');
+  for (const [w, h] of [
+    [1024, 600],
+    [1100, 700],
+    [1280, 720],
+    [1600, 1000],
+  ]) {
+    await page.setViewportSize({ width: w, height: h });
+    await sleep(400);
+    const cam = await s.settle();
+    const fit = await s.fit();
+    ok(Math.abs(cam.zoom - fit.zoom) < 1e-4 && !fit.adjusted, `${w}x${h}: the map is fitted to the window`, `zoom ${cam.zoom.toFixed(4)}`);
+    const gate = await s.project(LANDMARKS['bowl-gate'].pos);
+    const bowl = await s.project(ZONES['north-bowl'].pos);
+    const wrongZones = [];
+    for (const [id, zone] of Object.entries(ZONES)) {
+      await s.clickWorld(zone.pos);
+      const sel = (await s.controls()).selection;
+      if (sel.zone !== id || sel.landmark) wrongZones.push(`${zone.name} gave ${sel.landmark ?? sel.zone ?? 'nothing'}`);
+    }
+    ok(wrongZones.length === 0, `${w}x${h}: a click on each zone's name selects that zone`, wrongZones.join('; ') || `Bowl Gate is ${Math.round(dist(gate, bowl))} px from North Bowl's name`);
+    const wrongMarks = [];
+    let clicked = 0;
+    for (const [id, place] of Object.entries(LANDMARKS)) {
+      if (!(await s.onCanvas(await s.project(place.pos)))) continue;
+      await s.clickWorld(place.pos);
+      clicked++;
+      const sel = (await s.controls()).selection;
+      if (sel.landmark !== id) wrongMarks.push(`${place.name} gave ${sel.landmark ?? sel.zone ?? 'nothing'}`);
+    }
+    ok(wrongMarks.length === 0 && clicked >= 12, `${w}x${h}: a click on each landmark's marker selects that landmark`, wrongMarks.join('; ') || `${clicked} landmarks`);
+    await page.click('[data-act="deselect"]').catch(() => {});
+    await sleep(300);
+  }
+  ok(s.errors.length === 0, 'Other window sizes: no page or console errors', s.errors.slice(0, 2).join(' | '));
+  await context.close();
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const { server, origin } = ORIGIN ? { server: null, origin: ORIGIN.replace(/\/$/, '') } : await serveRepo();
   console.log(`PowderHounds terrain check against ${origin}/powderhounds/`);
   const browser = await chromium.launch({ executablePath: CHROME, args: CHROME_ARGS });
-  const sections = { dimensional, toggle, scenarios, phone, fallback, detail, occlusion, perf };
+  const sections = { dimensional, toggle, scenarios, phone, fallback, detail, occlusion, perf, sizes };
   try {
     for (const [name, run] of Object.entries(sections)) {
       if (ONLY && ONLY !== name) continue;

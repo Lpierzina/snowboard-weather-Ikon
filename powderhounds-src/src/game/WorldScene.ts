@@ -1436,11 +1436,13 @@ export class WorldScene extends Phaser.Scene {
       }
     }
     const zone = zoneAt(pos)?.id ?? null;
-    // With the whole resort on a phone, a fingertip's reach around a marker covers a good part of the zone beside it.
-    // A touch nearer the zone's own name than the marker is meant for the zone.
-    if (finger && landmark && zone && !BUILDINGS.some((b) => b.id === landmark)) {
+    // A marker's reach can cover a good part of the zone beside it: under a fingertip with the whole resort on a
+    // phone, and under any pointer on the tilted map, where the slope is foreshortened and a marker up or down the
+    // hill from a zone's name is drawn less than half as far from it as on the flat sheet. A press nearer the
+    // zone's own name than the marker is meant for the zone. Both are measured where they are seen.
+    if ((finger || tilted) && landmark && zone && !BUILDINGS.some((b) => b.id === landmark)) {
       const name = LANDMARKS[zone as LandmarkId];
-      if (name && dist(name.pos, pos) < dist(LANDMARKS[landmark].pos, pos)) landmark = null;
+      if (name && dist(tilted ? this.onMap(name.pos) : name.pos, from) < away(landmark)) landmark = null;
     }
     return { landmark, zone };
   }
