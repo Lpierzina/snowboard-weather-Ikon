@@ -217,10 +217,10 @@ npm run powderhounds:camera-check # the Patrol Camera on both seeds: mouse, keyb
 npm run powderhounds:title-check # the opening screen: four links on desktop, upright phone and phone on its side, by tap, mouse and keyboard, with screenshots
 npm run powderhounds:tour-check # plays Kestrel to the Cache nine ways on a desktop and a phone-sized touch screen, with screenshots
 npm run powderhounds:hourglass-check # plays The Hourglass Traverse nine ways on a desktop and a phone-sized touch screen, with screenshots
-npm run powderhounds:terrain-check # the Dimensional Map: clicks, zoom, the switch to the classic map, all four scenarios, an upright phone, no-WebGL fallback, frame times, hidden ground, the ?perf=1 readout, with screenshots
+npm run powderhounds:terrain-check # the Dimensional Map: clicks, zoom, the switch to the classic map, all four scenarios, an upright phone, no-WebGL fallback, frame times, hidden ground, the ?perf=1 readout, clicks at other window sizes, with screenshots
 ```
 
-Every browser check opens on the map the game picks for the machine, which in a headless Chrome without a GPU is the classic one. `POWDERHOUNDS_MAP=dimensional` (or `classic`) in front of any of them holds every page it opens in that view. `terrain-check` always tests both.
+Every browser check opens on the map the game picks for the machine, which in a headless Chrome without a GPU is the classic one. `POWDERHOUNDS_MAP=dimensional` (or `classic`) in front of any of them holds every page it opens in that view. `terrain-check` always tests both. Held on the Dimensional Map in a browser without a GPU, a moving map takes half a second to a second a frame, so the checks then count frames as well as milliseconds when they wait for the camera to stop or for a press to be drawn, and allow eight times as long for a sheet to open (`scripts/frames.mjs`). What they wait for and what they assert is the same in either view, and a whole run takes about two and a half hours instead of one.
 
 `tour-check` plays whole tours through the page with real mouse, keyboard and touch events: a clean run on each kind of screen, a guest who misses the Cache Road turn (called back in one, lost and found in the other), a tree-well rescue by sled and by snowcat, an avalanche with two guests caught, and groups of five and ten. `--only clean,avalanche` runs some of them, `--speed` sets the simulation speed (3 by default), and `--captures <dir>` copies the named pictures there.
 
