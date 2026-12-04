@@ -131,7 +131,7 @@ export class WarpGraphics extends Phaser.GameObjects.Graphics {
 
   /** A world point as this object draws it, on the map. */
   private land(x: number, y: number): { x: number; y: number } {
-    return (this.warp.projection as MapProjection).warp(x, y + this.lift, this.warp.t, this.scratch, this.lift);
+    return (this.warp.projection as MapProjection).warp(x, y, this.warp.t, this.scratch, this.lift);
   }
 
   /** Writes the collected path into the command buffer, on the map. */
