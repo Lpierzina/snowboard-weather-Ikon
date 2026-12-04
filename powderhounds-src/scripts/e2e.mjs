@@ -127,6 +127,36 @@ class Player {
   state() {
     return this.page.evaluate(() => window.__powderhounds.state);
   }
+  /**
+   * Moxie's track since she last ranged out unsent, added up in the page on every frame it draws. She covers 200 m
+   * a second, 600 m of it per second of wall time at ?speed=3, so a path pieced together from here, between key
+   * presses and screenshots, joins the ends of a cast with one straight line. Safe to call again.
+   */
+  trackMoxie() {
+    return this.page.evaluate(() => {
+      if (window.__moxieTrack) return;
+      const track = { resumes: -1, from: null, path: 0, alerted: false, states: [] };
+      let last = null;
+      const frame = () => {
+        const s = window.__powderhounds.state;
+        const at = { x: s.moxie.pos.x, y: s.moxie.pos.y };
+        if (track.resumes !== s.facts.moxieResumes) {
+          // The frame before she moved is where she set out from.
+          Object.assign(track, { resumes: s.facts.moxieResumes, from: last ?? at, path: 0, alerted: false, states: [] });
+        }
+        if (last && !track.alerted) track.path += Math.hypot(at.x - last.x, at.y - last.y);
+        if (!track.states.includes(s.moxie.state)) track.states.push(s.moxie.state);
+        if (s.moxie.state === 'alert') track.alerted = true;
+        last = at;
+        requestAnimationFrame(frame);
+      };
+      window.__moxieTrack = track;
+      requestAnimationFrame(frame);
+    });
+  }
+  moxieTrack() {
+    return this.page.evaluate(() => ({ ...window.__moxieTrack }));
+  }
   info() {
     return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, seed: window.__powderhounds.seed, renderer: window.__powderhounds.renderer }));
   }
@@ -900,18 +930,13 @@ async function followMoxie(p, check, done, total, resumed) {
   let s = await p.state();
   // Counted from the rescue itself: she is already off by the time the repeated presses have been checked.
   const sends = resumed.sends;
-  const from = { ...resumed.pos };
   const rescued = new Set(s.people.filter((x) => x.status === 'rescued').map((x) => x.id));
   const states = new Set([resumed.state]);
-  let path = dist(s.moxie.pos, from);
-  let last = { ...s.moxie.pos };
   let shot = false;
   s = await p.until(
     async (x) => {
       states.add(x.moxie.state);
-      path += dist(x.moxie.pos, last);
-      last = { ...x.moxie.pos };
-      if (!shot && x.moxie.state === 'ranging' && path > 60) {
+      if (!shot && x.moxie.state === 'ranging') {
         shot = true;
         await p.shot(`moxie-resumes-after-${done}`);
       }
@@ -919,6 +944,11 @@ async function followMoxie(p, check, done, total, resumed) {
     },
     { timeout: 240, every: 80, label: `Moxie's alert on person ${done + 1}` },
   );
+  // Where she set out from and how far she ran come from the page, which saw every frame of it.
+  const track = await p.moxieTrack();
+  for (const state of track.states) states.add(state);
+  const from = track.from;
+  const path = track.path;
   const marker = s.search.markers.find((m) => m.kind === 'alert');
   // The sim counts each time she goes out unsent; her states are sampled, so a short cast can fall between two reads.
   check.ok(s.facts.moxieResumes === done && s.moxie.sends === sends, `After rescue ${done} of ${total}, Moxie ranges out again without being sent`, `${s.facts.moxieResumes} unsent, ${s.moxie.sends - sends} sends since; seen ${[...states].join(', ')}`);
@@ -943,6 +973,8 @@ async function followMoxie(p, check, done, total, resumed) {
 async function rescue(p, check, { call, index = 0, people = 1 }) {
   const page = p.page;
   const last = index === people - 1;
+  // Before the dig: she is off again the moment this rescue counts.
+  if (!last) await p.trackMoxie();
   if (call === 'snowcat') await p.ability('snowcat');
   if (call === 'helicopter') await p.ability('helicopter');
   await sleep(200);
@@ -979,7 +1011,7 @@ async function rescue(p, check, { call, index = 0, people = 1 }) {
     }
     const again = await p.state();
     check.ok(again.people.filter((x) => x.status === 'rescued').length === count && !again.patient, 'Repeating the action does not count anyone twice', again.people.map((x) => x.status).join(', '));
-    return { state: s.moxie.state, sends: s.moxie.sends, pos: { ...s.moxie.pos } };
+    return { state: s.moxie.state, sends: s.moxie.sends };
   }
   s = await p.until((x) => x.phase === 'evacuation', { timeout: 20, label: 'evacuation phase' });
   if (people > 1) {

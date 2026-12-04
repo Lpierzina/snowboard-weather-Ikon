@@ -385,6 +385,58 @@ describe('searching for more than one', () => {
     expect(s.phase).toBe('incident');
   });
 
+  // The browser check's own rule for "no beeline" (e2e.mjs, followMoxie), measured on every step the sim takes, from
+  // the step she set out on. She runs at 200 m a second, so a path read from outside the page a second or two late
+  // sees only her last leg in to the scent, which is close to straight: that, not her search, is what read as a beeline.
+  test('every time she ranges out again she runs well over the straight line to her next alert, at any frame pacing', { timeout: 60000 }, () => {
+    for (const seed of [ENCOUNTER_FIXTURES.two, ENCOUNTER_FIXTURES.three]) {
+      const legs: { path: number; straight: number }[][] = [];
+      for (const dt of [1 / 60, 1 / 30, 0.1]) {
+        const sim = new MissionSim(seed);
+        const run: ShiftRun = { sim, pilot: new Autopilot(sim, dt) };
+        const found: { path: number; straight: number }[] = [];
+        let resumes = 0;
+        let from: Vec | null = null;
+        let path = 0;
+        let last = { ...sim.state.moxie.pos };
+        const step = sim.step.bind(sim);
+        sim.step = (seconds: number): void => {
+          step(seconds);
+          const s = sim.state;
+          if (s.facts.moxieResumes > resumes) {
+            resumes = s.facts.moxieResumes;
+            from = { ...last };
+            path = 0;
+          }
+          if (from) {
+            path += dist(s.moxie.pos, last);
+            if (s.moxie.state === 'alert') {
+              const marker = s.search.markers.find((m) => m.kind === 'alert')!;
+              found.push({ path, straight: dist(from, marker.center) });
+              from = null;
+            }
+          }
+          last = { ...s.moxie.pos };
+        };
+        briefing(sim, PLAN);
+        opening(run, PLAN);
+        respond(run, PLAN);
+        rescueEveryone(run, PLAN);
+        expect(found).toHaveLength(sim.state.people.length - 1);
+        for (const leg of found) expect(leg.path, `${seed}, commands every ${dt.toFixed(3)} s: an alert ${Math.round(leg.straight)} m away`).toBeGreaterThan(leg.straight * 1.25 + 40);
+        legs.push(found);
+      }
+      // Her own steps are cut into fixed slices, so her search is the same search at any frame rate: only the
+      // moment the player's last key press lands moves it, and by metres.
+      for (const other of legs.slice(1)) {
+        other.forEach((leg, i) => {
+          expect(Math.abs(leg.straight - legs[0][i].straight)).toBeLessThan(30);
+          expect(leg.path).toBeGreaterThan(legs[0][i].path * 0.75);
+        });
+      }
+    }
+  });
+
   test('she holds the find until the player acts, and never alerts twice on the same person', () => {
     const { sim, pilot } = afterFirstRescue(ENCOUNTER_FIXTURES.two);
     const s = sim.state;
