@@ -189,11 +189,11 @@ export class Player {
     await sleep((seconds * 1000) / SPEED);
   }
   async until(test, { timeout = 60, every = 120, label = 'condition' } = {}) {
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     for (;;) {
       const s = await this.state();
       if (await test(s)) return s;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (performance.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
       await sleep(every);
     }
   }
@@ -396,7 +396,7 @@ export class Player {
     const b = await this.box('.stick__base');
     if (!b) throw new Error('The thumbstick is not on screen');
     const c = { x: b.x + b.w / 2, y: b.y + b.h / 2, r: b.w / 2 };
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     const id = await this.fingers.down(c.x, c.y);
     let last = Infinity;
     let stuck = 0;
@@ -406,7 +406,7 @@ export class Player {
         const s = await this.state();
         const gap = dist(s.player.pos, target);
         if (gap <= tolerance || (stop && (await stop(s)))) return true;
-        if (Date.now() > deadline) return false;
+        if (performance.now() > deadline) return false;
         stuck = gap > last - 0.5 ? stuck + 1 : 0;
         last = gap;
         // Out of momentum on a hill that will not ride: off the skis and walk it, with the other thumb, as the readout says to.
@@ -436,7 +436,7 @@ export class Player {
   async moveTo(target, tolerance = 16, timeout = 120, stop = null) {
     await this.setView('field');
     if (this.touch) return this.stickTo(target, tolerance, timeout, stop);
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let lastGap = Infinity;
     let stuck = 0;
     let blocked = 0;
@@ -444,7 +444,7 @@ export class Player {
       const s = await this.state();
       const gap = dist(s.player.pos, target);
       if (gap <= tolerance || (stop && (await stop(s)))) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       stuck = gap > lastGap - 1 ? stuck + 1 : 0;
       lastGap = gap;
       if (stuck > 25) return false;
@@ -865,19 +865,34 @@ async function muster(p, check, plan) {
   if (p.touch) check.ok(cmds.every((b) => b.w >= 44 && b.h >= 44), 'Both are thumb-sized', cmds.map((b) => `${Math.round(b.w)}x${Math.round(b.h)}`).join(', '));
 }
 
+/** Where a ride that never finished had got to: what the Lead and the group were doing when the time ran out. */
+function stuck(s, info) {
+  const t = s.tour;
+  const at = (v) => `${Math.round(v.x)},${Math.round(v.y)}`;
+  const next = t.route.find((r) => !r.reached);
+  const guests = t.guests.map((g) => `${g.id}:${g.status}/${s.guests[g.id].state}@${at(s.guests[g.id].pos)}`).join(' ');
+  return [
+    `Lead ${s.player.mode} at ${at(s.player.pos)}, ${Math.round(s.player.ride?.speed ?? 0)} km/h, ${info.view} view, riding control ${info.controls.riding ? 'on' : 'off'}`,
+    `order ${t.order}${t.hold ? `, hold at ${t.hold.name} ${t.hold.gathered}/${t.hold.of}` : ''}${t.crest ? ', waiting at a crest' : ''}`,
+    `next point ${next ? `${next.name} at ${at(next.pos)}` : 'none'}`,
+    `alert ${t.alert ? 'yes' : 'no'}, warnings ${t.warnings.map((w) => w.kind).join(',') || 'none'}`,
+    `guests ${guests}`,
+  ].join('; ');
+}
+
 /**
  * Ride the marked line, waiting for the group at each regroup point. Stops early when an incident starts,
  * or when `until` says so. Returns what happened on the way.
  */
 export async function ride(p, check, plan, { until = null, watch = null } = {}) {
   const seen = { regroups: [], carving: 0, turns: new Map(), minGap: Infinity, capture: false, early: null };
-  const deadline = Date.now() + (900 * 1000) / Math.min(SPEED, 1);
+  const deadline = performance.now() + (900 * 1000) / Math.min(SPEED, 1);
   let riding = false;
   for (;;) {
     const s = await p.state();
     if (s.phase !== 'tour') return { ...seen, state: s, stopped: s.phase };
     if (until && (await until(s))) return { ...seen, state: s, stopped: 'until' };
-    if (Date.now() > deadline) throw new Error('The ride never finished');
+    if (performance.now() > deadline) throw new Error(`The ride never finished: ${stuck(s, await p.info())}`);
     const t = s.tour;
     const count = t.headcount;
     if (!seen.early && t.route[t.route.length - 1].reached && count.atLodge + count.handedOff < count.total) seen.early = { in: count.atLodge + count.handedOff, of: count.total };

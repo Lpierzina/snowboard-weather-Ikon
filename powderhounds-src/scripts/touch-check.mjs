@@ -184,13 +184,13 @@ class Player {
     await sleep((seconds * 1000) / SPEED);
   }
   async until(test, { timeout = 60, every = 120, label = 'condition' } = {}) {
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     for (;;) {
       const s = await this.state();
       const banner = await this.page.evaluate(() => document.querySelector('.banner')?.textContent ?? null);
       if (banner) this.banners.add(banner);
       if (await test(s)) return s;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (performance.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
       await sleep(every);
     }
   }
@@ -345,7 +345,7 @@ class Player {
     await this.setView('field');
     const c = await this.stickCentre();
     if (!c) throw new Error('The thumbstick is not on screen');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     const id = await this.touch.down(c.x, c.y);
     let last = Infinity;
     let stuck = 0;
@@ -354,7 +354,7 @@ class Player {
         const s = await this.state();
         const gap = dist(s.player.pos, target);
         if (gap <= tolerance) return true;
-        if (Date.now() > deadline) return false;
+        if (performance.now() > deadline) return false;
         stuck = gap > last - 0.5 ? stuck + 1 : 0;
         last = gap;
         if (stuck > 30) return false;
@@ -373,14 +373,14 @@ class Player {
     await this.setView('field');
     let s = await this.state();
     if (dist(s.player.pos, target) > Math.max(70, tolerance)) await this.stickTo(target, Math.max(48, tolerance), timeout);
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let last = Infinity;
     let stuck = 0;
     for (;;) {
       s = await this.state();
       const gap = dist(s.player.pos, target);
       if (gap <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       stuck = gap > last - 1 ? stuck + 1 : 0;
       last = gap;
       if (stuck > 25) return false;
@@ -424,7 +424,7 @@ class Player {
     await this.go();
     await this.closePanel();
     if (view === 'field') await this.setView('field');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let still = 0;
     let last = null;
     for (;;) {
@@ -432,7 +432,7 @@ class Player {
       const banner = await this.page.evaluate(() => document.querySelector('.banner')?.textContent ?? null);
       if (banner) this.banners.add(banner);
       if (dist(s.player.pos, goal) <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       still = last && dist(last, s.player.pos) < 0.5 ? still + 1 : 0;
       last = s.player.pos;
       if (still > 14) return false;

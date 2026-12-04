@@ -201,11 +201,11 @@ class Player {
   }
 
   async until(test, { timeout = 60, every = 100, label = 'condition' } = {}) {
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     for (;;) {
       const s = await this.state();
       if (await test(s)) return s;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (performance.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
       await sleep(every);
     }
   }
@@ -369,7 +369,7 @@ class Player {
   /** Walk on foot by clicking the snow. */
   async walkTo(target, tolerance = 14, timeout = 90) {
     await this.setView('field');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let lastGap = Infinity;
     let stuck = 0;
     let blocked = 0;
@@ -377,7 +377,7 @@ class Player {
       const s = await this.state();
       const gap = dist(s.player.pos, target);
       if (gap <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       stuck = gap > lastGap - 1 ? stuck + 1 : 0;
       lastGap = gap;
       if (stuck > 25) return false;
@@ -423,13 +423,13 @@ class Player {
     await this.closePanel();
     await sleep(120);
     await this.page.keyboard.press('g');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let still = 0;
     let last = null;
     for (;;) {
       const s = await this.state();
       if (dist(s.player.pos, pos) <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       still = last && dist(last, s.player.pos) < 0.5 ? still + 1 : 0;
       last = s.player.pos;
       if (still > 12) return false;
@@ -557,7 +557,7 @@ async function watchDrone(p, check, tag, { openSheet = false } = {}) {
   let switched = null;
   let fetchedBefore = null;
   let landed = null;
-  const deadline = Date.now() + 120000;
+  const deadline = performance.now() + 120000;
   for (;;) {
     const x = await page.evaluate(() => {
       const s = window.__powderhounds.state;
@@ -600,7 +600,7 @@ async function watchDrone(p, check, tag, { openSheet = false } = {}) {
         detail: `${before.toFixed(1)} s > ${(mid.f?.elapsed ?? 0).toFixed(1)} s > ${(after.f?.elapsed ?? 0).toFixed(1)} s, ${after.c.fetched - fetchedBefore} photos fetched by the switch, ${after.f?.stage ?? 'landed'} after it`,
       };
     }
-    if (Date.now() > deadline) throw new Error('Drone flight did not finish');
+    if (performance.now() > deadline) throw new Error('Drone flight did not finish');
     await sleep(50);
   }
   const order = stages.map((x) => Object.keys(STAGE_WORDS).indexOf(x));
@@ -886,9 +886,9 @@ async function desktop(browser, origin, seed) {
     }
     const seen = [];
     await page.keyboard.press('3');
-    const stop = Date.now() + 5200;
+    const stop = performance.now() + 5200;
     let last = '';
-    while (Date.now() < stop) {
+    while (performance.now() < stop) {
       const x = await page.evaluate(() => `${window.__powderhounds.patrolCamera.subject}/${window.__powderhounds.patrolCamera.file}`);
       if (x !== last) seen.push(x);
       last = x;
@@ -1079,8 +1079,8 @@ async function phone(browser, origin, seed) {
     s = await p.state();
     const stickBox = await p.box('.stick');
     const finger = await p.touch.down(stickBox.x + stickBox.w / 2, stickBox.y + stickBox.h / 2);
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
+    const deadline = performance.now() + 30000;
+    while (performance.now() < deadline) {
       s = await p.state();
       const gap = dist(s.player.pos, s.snowmobile.pos);
       if (gap < 36) break;

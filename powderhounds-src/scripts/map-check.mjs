@@ -148,11 +148,11 @@ class Session {
     return file;
   }
   async until(test, label, timeout = 60000) {
-    const deadline = Date.now() + timeout;
+    const deadline = performance.now() + timeout;
     for (;;) {
       const s = await this.state();
       if (await test(s)) return s;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (performance.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
       await sleep(120);
     }
   }

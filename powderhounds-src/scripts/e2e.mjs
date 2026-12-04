@@ -196,12 +196,12 @@ class Player {
     await sleep((seconds * 1000) / SPEED);
   }
   async until(test, { timeout = 60, every = 120, label = 'condition' } = {}) {
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1) ;
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1) ;
     for (;;) {
       const s = await this.state();
       await this.observe();
       if (await test(s)) return s;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      if (performance.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
       await sleep(every);
     }
   }
@@ -245,7 +245,7 @@ class Player {
   /** Walk on foot by clicking the snow, the way a mouse player does. */
   async walkTo(target, tolerance = 14, timeout = 90) {
     await this.setView('field');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let lastGap = Infinity;
     let stuck = 0;
     let blocked = 0;
@@ -254,7 +254,7 @@ class Player {
       await this.observe();
       const gap = dist(s.player.pos, target);
       if (gap <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       stuck = gap > lastGap - 1 ? stuck + 1 : 0;
       lastGap = gap;
       if (stuck > 25) return false;
@@ -331,14 +331,14 @@ class Player {
     await this.waypoint(target);
     await this.go();
     if (view === 'field') await this.setView('field');
-    const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
+    const deadline = performance.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let still = 0;
     let last = null;
     for (;;) {
       const s = await this.state();
       await this.observe();
       if (dist(s.player.pos, goal) <= tolerance) return true;
-      if (Date.now() > deadline) return false;
+      if (performance.now() > deadline) return false;
       still = last && dist(last, s.player.pos) < 0.5 ? still + 1 : 0;
       last = s.player.pos;
       if (still > 12) return false;
@@ -521,7 +521,7 @@ async function watchFlight(p, check, where, { during = null, relaunch = null, wa
   let hasBar = false;
   const start = await p.state();
   const cluesAtLaunch = start.search.spottedClues.length;
-  const deadline = Date.now() + 90000;
+  const deadline = performance.now() + 90000;
   for (;;) {
     const s = await p.state();
     const f = s.drone.flight;
@@ -565,7 +565,7 @@ async function watchFlight(p, check, where, { during = null, relaunch = null, wa
       const now = await p.state();
       moved = { m: dist(now.player.pos, from), airborne: !!now.drone.flight && now.drone.flight.stage !== 'landed' };
     }
-    if (Date.now() > deadline) throw new Error('Drone flight did not finish');
+    if (performance.now() > deadline) throw new Error('Drone flight did not finish');
     await sleep(60);
   }
   const end = await p.state();
