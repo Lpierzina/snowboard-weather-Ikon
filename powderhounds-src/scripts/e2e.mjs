@@ -157,6 +157,28 @@ class Player {
   moxieTrack() {
     return this.page.evaluate(() => ({ ...window.__moxieTrack }));
   }
+  /**
+   * Note, in the page and frame by frame, the first frame of each drone flight: where the drone was and how high.
+   * Read from here, the launch is a frame old at most; read from the script it is as old as the wait before the read.
+   */
+  trackLaunch() {
+    return this.page.evaluate(() => {
+      if (window.__droneLaunch) return;
+      const track = { first: null };
+      let flying = false;
+      const frame = () => {
+        const d = window.__powderhounds.state.drone;
+        if (d.flight && !flying) track.first = { pos: { ...d.pos }, altitude: d.altitude, base: { ...d.flight.base }, stage: d.flight.stage };
+        flying = !!d.flight;
+        requestAnimationFrame(frame);
+      };
+      window.__droneLaunch = track;
+      requestAnimationFrame(frame);
+    });
+  }
+  launchSeen() {
+    return this.page.evaluate(() => window.__droneLaunch?.first ?? null);
+  }
   info() {
     return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, seed: window.__powderhounds.seed, renderer: window.__powderhounds.renderer }));
   }
@@ -489,7 +511,7 @@ async function watchFlight(p, check, where, { during = null, relaunch = null, wa
   const seen = [];
   const coverage = [];
   const words = new Set();
-  let first = null;
+  let first = await p.launchSeen();
   let last = null;
   let cluesBeforeScan = null;
   let switched = null;
@@ -585,6 +607,7 @@ async function briefing(p, check, { stage, recon = 'field', zone = 'north-bowl',
     await page.waitForSelector('.panel--zone');
     const title = await page.textContent('.panel--zone h2');
     const filedBefore = (await p.state()).zones.hourglass.observations.filter((o) => o.source === 'drone').length;
+    await p.trackLaunch();
     await p.click('[data-act="zone"][data-action="drone"]');
     await sleep(250);
     const s = await p.state();
@@ -834,6 +857,7 @@ async function search(p, check, { useMoxie = true, drone = null }) {
     check.ok(!now.drone.flight && /wind/i.test(toast), 'Drone is refused in the storm wind, with the reason shown', toast);
   }
   if (drone === 'fly') {
+    await p.trackLaunch();
     await p.ability('drone');
     s = await p.until((x) => !!x.drone.flight, { timeout: 5, every: 40, label: 'drone launch' });
     check.ok(s.search.spottedClues.length === 0, 'Pressing Drone reveals nothing by itself', `${s.search.spottedClues.length} objects at launch`);
