@@ -1702,11 +1702,18 @@ export class TourSim extends MissionSim {
       const rest = this.holdArc - (file ? 30 + TOUR.fileGap * k : 30 + 18 * Math.floor(k / 2));
       const desired = holding ? rest : slot;
       // Nobody rides over the person in front, but they do go round someone who has stopped.
-      // Waiting, they stand two abreast.
+      // Waiting, they stand two abreast: the second of a pair comes level with the first once they are a body's width
+      // out on their own side of them. Until then they keep the gap anyone keeps, and cross to that side behind their
+      // partner, not through them.
       let ahead = Infinity;
+      let frontIn = false;
       for (let j = k - 1; j >= 0; j--) {
-        if (this.riders[line[j]].halt) continue;
-        ahead = this.riders[line[j]].arc - (holding && !file && Math.floor(j / 2) === Math.floor(k / 2) ? 0 : 14);
+        const front = this.riders[line[j]];
+        if (front.halt) continue;
+        const pair = holding && !file && Math.floor(j / 2) === Math.floor(k / 2);
+        // The first of a pair waits on the left of the track and the second on the right (see `restSide` below).
+        ahead = front.arc - (pair && r.lateral - front.lateral >= TOUR.elbowRoom ? 0 : 14);
+        frontIn = front.settled;
         break;
       }
       const want = Math.min(desired, ahead);
@@ -1748,11 +1755,11 @@ export class TourSim extends MissionSim {
       const tight = width !== null && width < r.amplitude ? Math.max(0.55, width / r.amplitude) : 1;
       r.phase += (Math.PI * 2 * ds) / (r.wavelength * tight);
       r.blend = clamp(r.blend + (r.speed > 25 && !r.hiking ? 1.3 : -1.3) * dt, 0, 1);
-      r.settled = holding && rest - r.arc < 10;
-      if (r.settled) {
-        gathered++;
-        r.restSide = (k % 2 === 0 ? -1 : 1) * (file ? TOUR.fileStagger : 15);
-      }
+      // In: at their place, or as near it as the person in front, who is in, leaves room for.
+      r.settled = holding && (rest - r.arc < 10 || (frontIn && ahead - r.arc < 4));
+      if (r.settled) gathered++;
+      // The side of the track a rider waits on is theirs from the word to hold, so they come in on it.
+      if (holding) r.restSide = (k % 2 === 0 ? -1 : 1) * (file ? TOUR.fileStagger : 15);
 
       const at = this.trailAt(r.arc);
       const across = { x: -at.tangent.y, y: at.tangent.x };
