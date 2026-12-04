@@ -10,6 +10,11 @@ export function withMap(url) {
   const mode = process.env.POWDERHOUNDS_MAP;
   if (mode !== 'classic' && mode !== 'dimensional') return url;
   const at = new URL(url);
-  at.searchParams.set('map', mode);
-  return at.toString();
+  if (at.searchParams.has('map')) {
+    at.searchParams.set('map', mode);
+    return at.toString();
+  }
+  // Added as text, so the rest of the address reaches the page exactly as the check wrote it.
+  const [rest, hash] = url.split('#');
+  return `${rest}${rest.includes('?') ? '&' : '?'}map=${mode}${hash === undefined ? '' : `#${hash}`}`;
 }

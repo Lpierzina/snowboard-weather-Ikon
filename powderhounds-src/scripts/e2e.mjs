@@ -12,6 +12,7 @@
 
 import { chromium } from 'playwright-core';
 import { withMap } from './map-mode.mjs';
+import { patient, pause as sleep, steady, watch } from './frames.mjs';
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -71,7 +72,6 @@ const TOE_TRAIL = [
 const ZONE_NAMES = { 'north-bowl': 'North Bowl', 'kestrel-chutes': 'Kestrel Chutes' };
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.map': 'application/json' };
 
@@ -195,7 +195,7 @@ class Player {
       if (this.touch) await this.click('.topbtns [data-act="view"]');
       else await this.page.keyboard.press('m');
     }
-    await this.page.waitForFunction((v) => window.__powderhounds.view === v && Math.abs(window.__powderhounds.camera.blend - (v === 'ops' ? 1 : 0)) < 0.01, view, { timeout: 15000 });
+    await this.page.waitForFunction((v) => window.__powderhounds.view === v && Math.abs(window.__powderhounds.camera.blend - (v === 'ops' ? 1 : 0)) < 0.01, view, { timeout: patient(15000) });
   }
 
   /** True when a screen point is over the game canvas and not under a HUD panel. */
@@ -205,25 +205,19 @@ class Player {
 
   async clickWorld(pos, button = 'left') {
     // Wait for the camera to settle, so the click lands where the player would see the point.
-    let p = await this.project(pos);
-    for (let i = 0; i < 40; i++) {
-      await sleep(70);
-      const next = await this.project(pos);
-      const moved = Math.hypot(next.x - p.x, next.y - p.y);
-      p = next;
-      if (moved < 0.5 || (await this.state()).player.moving) break;
-    }
+    // Someone on the move takes the field camera with them, and it does not stop: one look is all there is.
+    const p = (await this.state()).player.moving ? (await sleep(70), await this.project(pos)) : await steady(this.page, { pos });
     if (!(await this.onCanvas(p))) throw new Error(`World point ${Math.round(pos.x)},${Math.round(pos.y)} is not clickable on screen (${Math.round(p.x)},${Math.round(p.y)})`);
     await this.page.mouse.click(p.x, p.y, { button });
   }
 
   async click(selector) {
-    await this.page.click(selector, { timeout: 8000 });
+    await this.page.click(selector, { timeout: patient(8000) });
   }
 
   /** Press a button the game marks unavailable. It stays pressable so that pressing it explains why. */
   async pressLocked(selector) {
-    await this.page.click(selector, { timeout: 8000, force: true });
+    await this.page.click(selector, { timeout: patient(8000), force: true });
   }
 
   /** Walk on foot by clicking the snow, the way a mouse player does. */
@@ -291,7 +285,7 @@ class Player {
 
   async closePanel() {
     if (await this.page.isVisible('[data-act="deselect"]')) await this.click('[data-act="deselect"]');
-    await this.page.waitForFunction(() => !document.querySelector('.panel--zone, .panel--landmark'), null, { timeout: 5000 });
+    await this.page.waitForFunction(() => !document.querySelector('.panel--zone, .panel--landmark'), null, { timeout: patient(5000) });
   }
 
   /** Set a waypoint from the operations map: a landmark through its panel, anything else by right-click. */
@@ -300,7 +294,7 @@ class Player {
     await this.closePanel();
     if (typeof target === 'string') {
       await this.clickWorld(PLACES[target]);
-      const kind = await this.page.waitForFunction(() => (document.querySelector('.panel--landmark') ? 'landmark' : document.querySelector('.panel--zone') ? 'zone' : null), null, { timeout: 5000 });
+      const kind = await this.page.waitForFunction(() => (document.querySelector('.panel--landmark') ? 'landmark' : document.querySelector('.panel--zone') ? 'zone' : null), null, { timeout: patient(5000) });
       if ((await kind.jsonValue()) === 'zone') await this.click('[data-act="zone"][data-action="waypoint"]');
       else await this.click('[data-act="landmark-waypoint"]');
       await this.closePanel();
@@ -443,7 +437,7 @@ class Player {
 
 async function open(browser, origin, { seed, width, height, tag, check, touch, fixture }) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
-  const page = await context.newPage();
+  const page = watch(await context.newPage());
   const errors = [];
   const failedRequests = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -459,7 +453,7 @@ async function open(browser, origin, { seed, width, height, tag, check, touch, f
   if (SPEED !== 1) params.set('speed', String(SPEED));
   const url = `${origin}/powderhounds/${params.size ? `?${params}` : ''}`;
   await page.goto(withMap(url));
-  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
+  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: patient(30000) });
   await startPatrol(page, check);
   const player = new Player(page, check, tag, touch);
   return { context, page, player, errors, failedRequests, url };
@@ -471,7 +465,7 @@ async function startPatrol(page, check) {
   check.ok(before.title && !before.board && (await page.isVisible('#start-patrol')), 'The opening screen comes first, with Start Patrol and no storm board yet');
   await page.click('#start-patrol');
   await page.waitForSelector('.overlay--board');
-  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.getElementById('title').hidden, null, { timeout: patient(5000) });
   const after = await page.evaluate(() => ({ title: window.__powderhounds.title, s: window.__powderhounds.state }));
   check.ok(!after.title && after.s.phase === 'briefing' && after.s.clock.shift === 0 && after.s.briefing.budgetUsed === 0 && after.s.briefing.budgetTotal === before.s.briefing.budgetTotal, 'Start Patrol opens the briefing with the shift not started and no recon time used', `${after.s.briefing.budgetTotal - after.s.briefing.budgetUsed} of ${after.s.briefing.budgetTotal} min`);
 }
@@ -864,7 +858,7 @@ async function search(p, check, { useMoxie = true, drone = null }) {
       s = await p.until((x) => x.moxie.state === 'heel' && x.moxie.stamina >= 30, { timeout: 90, label: 'Moxie ready' });
       if (dist(s.player.pos, target) > 330) await p.walkTo(target, 300, 90);
       await p.ability('moxie-search');
-      await page.waitForSelector('.hintline--target', { timeout: 4000 });
+      await page.waitForSelector('.hintline--target', { timeout: patient(4000) });
       const screen = await p.project(target);
       if (!(await p.onCanvas(screen))) {
         await page.keyboard.press('Escape');
@@ -917,7 +911,7 @@ async function search(p, check, { useMoxie = true, drone = null }) {
   const struck = await p.homeIn();
   s = await p.state();
   check.ok(struck, 'Echo Probe confirms a strike', `${s.search.pings} pings`);
-  await page.waitForSelector('.probe--strike', { timeout: 3000 }).catch(() => {});
+  await page.waitForSelector('.probe--strike', { timeout: patient(3000) }).catch(() => {});
   const readout = await page.textContent('.probe');
   check.ok(/Strike/.test(readout ?? ''), 'Probe readout shows bars and words', (readout ?? '').trim());
   await p.shot('strike');
@@ -1181,7 +1175,7 @@ async function replayCheck(session, check, final) {
   check.ok(JSON.stringify(Object.values(s.zones).map((z) => z.readings.snowfallCm)) === firstReadings, 'Same seed: the storm board readings repeat exactly');
   // Refresh on the game route: assets load again and the seed in the URL is honoured.
   await page.reload();
-  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
+  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: patient(30000) });
   s = await p.state();
   check.ok(s.seed === final.seed && s.phase === 'briefing' && (await page.isVisible('#start-patrol')), 'Refresh at /powderhounds/ reloads the game on the same seed, at the opening screen', page.url());
   return firstIncident;
