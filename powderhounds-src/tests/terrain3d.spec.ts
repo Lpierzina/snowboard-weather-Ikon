@@ -7,6 +7,7 @@ import { RESORT_BOUNDS } from '../src/sim/relief';
 import { EDGES, LANDMARKS, LIFT, NODES, PLAY_BOUNDS, WORLD, ZONES } from '../src/sim/resort';
 import type { LandmarkId, ZoneId } from '../src/sim/resort';
 import { terrainHeight } from '../src/sim/terrain-height';
+import { HOURGLASS_PRESETS } from '../src/sim/tour-hourglass';
 import type { Heightfield } from '../src/game/terrain3d/heightfield';
 import { Axis, CELL, SKIRT, buildHeightfield, shadeHeightfield } from '../src/game/terrain3d/heightfield';
 import { MapProjection, VIEW } from '../src/game/terrain3d/projection';
@@ -175,6 +176,49 @@ describe('MapProjection', () => {
       }
     }
     expect(behind / all).toBeLessThan(0.02);
+  });
+
+  test('reports every terrain intersection where a route folds behind a nearer slope', () => {
+    let hidden: { x: number; y: number } | null = null;
+    for (const edge of EDGES) {
+      for (let i = 0; i < edge.points.length - 1 && !hidden; i++) {
+        for (let k = 0; k <= 40; k++) {
+          const p = {
+            x: edge.points[i].x + ((edge.points[i + 1].x - edge.points[i].x) * k) / 40,
+            y: edge.points[i].y + ((edge.points[i + 1].y - edge.points[i].y) * k) / 40,
+          };
+          if (clickError(p) > 20) {
+            hidden = p;
+            break;
+          }
+        }
+      }
+      if (hidden) break;
+    }
+    expect(hidden).not.toBeNull();
+    const p = hidden as { x: number; y: number };
+    const on = projection.ground(p.x, p.y);
+    const hits = projection.intersections(on.x, on.y);
+    expect(hits.length, JSON.stringify({ p, on, hits })).toBeGreaterThan(1);
+    expect(Math.hypot(hits[0].x - p.x, hits[0].y - p.y)).toBeGreaterThan(20);
+    expect(hits.some((hit) => Math.hypot(hit.x - p.x, hit.y - p.y) < 3)).toBe(true);
+    expect(projection.visible(p.x, p.y)).toBe(false);
+    expect(projection.visible(hits[0].x, hits[0].y)).toBe(true);
+  });
+
+  test('identifies the occluded part of the Hourglass Rope Gate line for a Classic 2D fallback', () => {
+    const route = HOURGLASS_PRESETS.find((preset) => preset.id === 'rope-gate')!.points;
+    let hidden = 0;
+    for (let i = 0; i < route.length - 1; i++) {
+      for (let k = 0; k <= 20; k++) {
+        const p = {
+          x: route[i].pos.x + ((route[i + 1].pos.x - route[i].pos.x) * k) / 20,
+          y: route[i].pos.y + ((route[i + 1].pos.y - route[i].pos.y) * k) / 20,
+        };
+        if (clickError(p) > 8) hidden++;
+      }
+    }
+    expect(hidden).toBeGreaterThan(0);
   });
 
   test('part-way through the change of view a click still comes back to a place that is drawn there', () => {

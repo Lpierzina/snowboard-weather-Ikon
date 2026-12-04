@@ -254,6 +254,8 @@ export function recallMoxie(m: MoxieView): void {
 }
 
 export function stepMoxie(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: number): void {
+  const before = { ...m.pos };
+  const working = m.state === 'ranging' || m.state === 'clue' || m.state === 'interest';
   m.moving = false;
   m.barkAge += dt;
   m.aboard = false;
@@ -262,6 +264,7 @@ export function stepMoxie(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt
     m.stamina = Math.min(100, m.stamina + MOXIE.regenPerSecond * dt);
   }
   stepMoxieState(m, brain, ctx, dt);
+  if (working) m.searchDistance += dist(before, m.pos);
   m.recoverIn = m.state === 'recovering' ? Math.max(0, (MOXIE.recoverTo - m.stamina) / MOXIE.regenPerSecond) : 0;
 }
 

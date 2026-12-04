@@ -50,8 +50,13 @@ export interface TerrainAssets {
 export interface TerrainStats {
   triangles: number;
   sprites: number;
+  drawCalls: number;
   /** CPU time of the last frame's draw calls, in milliseconds. GPU time is not included. */
   drawMs: number;
+  /** GPU time from EXT_disjoint_timer_query_webgl2, or null when the browser/driver cannot report it. */
+  gpuMs: number | null;
+  /** Approximate bytes held by terrain buffers and textures (driver/program overhead is not knowable). */
+  gpuBytes: number;
   frames: number;
   gpu: string;
   software: boolean;
@@ -61,6 +66,10 @@ const ZONE_LIST = Object.values(ZONES).map((zone) => ({ polygon: zone.polygon, b
 
 const STRIDE = 20;
 const INSTANCE_FLOATS = 16;
+interface GpuTimerExtension {
+  TIME_ELAPSED_EXT: number;
+  GPU_DISJOINT_EXT: number;
+}
 /** Zoom range over which filler timber inside the resort gives way to the trees the game itself places. */
 const FILL_FADE = { from: 0.3, to: 0.52 } as const;
 
@@ -174,7 +183,7 @@ function noiseTexture(size: number): Uint8Array {
 
 export class TerrainRenderer {
   readonly canvas: HTMLCanvasElement;
-  readonly stats: TerrainStats = { triangles: 0, sprites: 0, drawMs: 0, frames: 0, gpu: '', software: false };
+  readonly stats: TerrainStats = { triangles: 0, sprites: 0, drawCalls: 0, drawMs: 0, gpuMs: null, gpuBytes: 0, frames: 0, gpu: '', software: false };
   /** True while the browser has taken the GL context away. The game shows the classic map meanwhile. */
   lost = false;
 
@@ -196,6 +205,8 @@ export class TerrainRenderer {
   private last = '';
   private readonly onLost: (e: Event) => void;
   private readonly onRestored: () => void;
+  private timerExt: GpuTimerExtension | null = null;
+  private timerQueries: WebGLQuery[] = [];
 
   /**
    * Builds the renderer, or returns null where it cannot be built: no WebGL2, a blocked context, a
@@ -301,6 +312,8 @@ export class TerrainRenderer {
   /** Every GL object. Runs once at the start and again if the context comes back after being lost. */
   private build(): void {
     const gl = this.gl;
+    this.timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') as GpuTimerExtension | null;
+    this.timerQueries.length = 0;
     this.terrain = new Program(gl, TERRAIN_VERT, TERRAIN_FRAG);
     this.sprites = new Program(gl, SPRITE_VERT, SPRITE_FRAG);
     this.sky = new Program(gl, SKY_VERT, SKY_FRAG);
@@ -375,6 +388,32 @@ export class TerrainRenderer {
       sheet: texture(this.assets.sheet.canvas, null, 0, false, true),
     };
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    this.updateMemoryEstimate();
+  }
+
+  private updateMemoryEstimate(): void {
+    const mipBytes = (width: number, height: number): number => Math.ceil(width * height * 4 * (4 / 3));
+    const { decal, shade, sheet } = this.assets;
+    this.stats.gpuBytes =
+      this.vertices.byteLength +
+      this.instances.byteLength +
+      this.indexCount * 4 +
+      mipBytes(decal.width, decal.height) +
+      mipBytes(shade.width, shade.height) +
+      mipBytes(sheet.canvas.width, sheet.canvas.height) +
+      mipBytes(256, 256);
+  }
+
+  private resolveGpuTimers(): void {
+    const ext = this.timerExt;
+    if (!ext || this.timerQueries.length === 0) return;
+    const disjoint = this.gl.getParameter(ext.GPU_DISJOINT_EXT) as boolean;
+    while (this.timerQueries.length && this.gl.getQueryParameter(this.timerQueries[0], this.gl.QUERY_RESULT_AVAILABLE)) {
+      const query = this.timerQueries.shift() as WebGLQuery;
+      if (!disjoint) this.stats.gpuMs = (this.gl.getQueryParameter(query, this.gl.QUERY_RESULT) as number) / 1e6;
+      this.gl.deleteQuery(query);
+    }
+    if (disjoint) this.stats.gpuMs = null;
   }
 
   /** Two triangles per grid cell; at low detail, per two-by-two block of cells. */
@@ -411,6 +450,7 @@ export class TerrainRenderer {
     this.indexCount = indices.length;
     this.indexDetail = detail;
     this.stats.triangles = indices.length / 3;
+    this.updateMemoryEstimate();
   }
 
   setDetail(detail: TerrainDetail): void {
@@ -434,6 +474,9 @@ export class TerrainRenderer {
     const key = `${width}x${height}|${view.x.toFixed(2)}|${view.y.toFixed(2)}|${view.zoom.toFixed(5)}|${view.t.toFixed(4)}|${view.storm.toFixed(2)}|${this.detail}`;
     if (key === this.last) return;
     this.last = key;
+    this.resolveGpuTimers();
+    const timer = this.timerExt ? gl.createQuery() : null;
+    if (timer && this.timerExt) gl.beginQuery(this.timerExt.TIME_ELAPSED_EXT, timer);
     const started = performance.now();
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
@@ -499,8 +542,13 @@ export class TerrainRenderer {
     gl.depthMask(true);
 
     this.stats.sprites = this.instanceCount;
+    this.stats.drawCalls = 3;
     this.stats.drawMs = performance.now() - started;
     this.stats.frames++;
+    if (timer && this.timerExt) {
+      gl.endQuery(this.timerExt.TIME_ELAPSED_EXT);
+      this.timerQueries.push(timer);
+    }
   }
 
   /** Blocks until the GPU has finished, and returns how long the whole frame took. For measurements only. */
@@ -516,6 +564,8 @@ export class TerrainRenderer {
   dispose(): void {
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
+    for (const query of this.timerQueries) this.gl.deleteQuery(query);
+    this.timerQueries.length = 0;
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.canvas.remove();
   }

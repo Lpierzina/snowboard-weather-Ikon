@@ -57,6 +57,7 @@ export class MapProjection {
   /** The world rectangle and the resort, as they sit on the Dimensional Map. */
   readonly worldBox: Box;
   readonly resortBox: Box;
+  private readonly visibility = new Map<number, boolean>();
 
   constructor(readonly field: Heightfield) {
     const pitch = (VIEW.pitch * Math.PI) / 180;
@@ -127,10 +128,23 @@ export class MapProjection {
    * sight meets. Null where it meets none, which is the sky above the ridge.
    */
   unproject(ax: number, ay: number): Vec | null {
+    return this.trace(ax, ay, true)[0] ?? null;
+  }
+
+  /**
+   * Every surface entered by a sight line, nearest first. Most pixels have one answer. A pixel where
+   * a ridge folds over ground behind it has two or more; input code uses that fact instead of silently
+   * placing a waypoint on the nearer slope when the intended ground is ambiguous.
+   */
+  intersections(ax: number, ay: number): Vec[] {
+    return this.trace(ax, ay, false);
+  }
+
+  private trace(ax: number, ay: number, firstOnly: boolean): Vec[] {
     const sx = (ax - this.focusX) / this.z0;
     const sy = -(ay - this.focusY) / this.z0;
     const fall = this.sin - sy * this.cos;
-    if (fall <= 1e-4) return null;
+    if (fall <= 1e-4) return [];
     const field = this.field;
     const ex = this.exaggeration;
     // The ray is only worth following between the highest and the lowest ground on the mountain.
@@ -143,24 +157,67 @@ export class MapProjection {
       return h - field.sample(at.x, at.y) * ex;
     };
     const at = { x: 0, y: 0 };
-    const step = 9;
+    const hits: Vec[] = [];
+    const add = (s: number): void => {
+      above(s, at);
+      if (!this.inside(at)) return;
+      if (!hits.some((hit) => Math.hypot(hit.x - at.x, hit.y - at.y) < 3)) hits.push({ ...at });
+    };
+    // Fine enough not to step over the narrowest sculpted cliff face in the 12 m resort grid.
+    const step = 6;
     let prev = from;
-    if (above(prev, at) <= 0) return this.inside(at) ? { ...at } : null;
+    let prevAbove = above(prev, at);
+    if (prevAbove <= 0) add(prev);
     for (let s = from + step; s <= to + step; s += step) {
-      if (above(s, at) <= 0) {
+      const nowAbove = above(s, at);
+      if ((prevAbove > 0) !== (nowAbove > 0)) {
         let lo = prev;
         let hi = s;
         for (let i = 0; i < 12; i++) {
           const mid = (lo + hi) / 2;
-          if (above(mid, at) <= 0) hi = mid;
-          else lo = mid;
+          if ((above(mid, at) > 0) === (prevAbove > 0)) lo = mid;
+          else hi = mid;
         }
-        above(hi, at);
-        return this.inside(at) ? { ...at } : null;
+        add((lo + hi) / 2);
+        if (firstOnly && hits.length) return hits;
+      } else if (Math.min(Math.abs(prevAbove), Math.abs(nowAbove)) < 12) {
+        // A folded surface can only touch the sight line and turn back instead of changing sign.
+        // Minimise the absolute clearance around this sample to retain that farther selectable surface.
+        let lo = Math.max(from, prev - step);
+        let hi = Math.min(to, s + step);
+        for (let i = 0; i < 16; i++) {
+          const a = lo + (hi - lo) / 3;
+          const b = hi - (hi - lo) / 3;
+          if (Math.abs(above(a, at)) < Math.abs(above(b, at))) hi = b;
+          else lo = a;
+        }
+        const root = (lo + hi) / 2;
+        if (Math.abs(above(root, at)) < 0.1) {
+          add(root);
+          if (firstOnly && hits.length) return hits;
+        }
       }
       prev = s;
+      prevAbove = nowAbove;
     }
-    return null;
+    return hits;
+  }
+
+  /** Whether this ground point is the surface the camera can actually see at its projected pixel. */
+  visible(x: number, y: number, tolerance = 8): boolean {
+    // Terrain is static. Overlay paths are rebuilt often at the same points, so retain a fine world-space
+    // visibility mask instead of walking the same sight line hundreds of times per second.
+    const cell = 6;
+    const ix = Math.round((x - this.field.xs.lo) / cell);
+    const iy = Math.round((y - this.field.ys.lo) / cell);
+    const key = iy * 100000 + ix;
+    const saved = this.visibility.get(key);
+    if (saved !== undefined) return saved;
+    const on = this.ground(x, y);
+    const first = this.unproject(on.x, on.y);
+    const answer = first !== null && Math.hypot(first.x - x, first.y - y) <= tolerance;
+    this.visibility.set(key, answer);
+    return answer;
   }
 
   private inside(p: Vec): boolean {

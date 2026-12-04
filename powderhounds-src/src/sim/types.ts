@@ -156,6 +156,8 @@ export interface MoxieView {
   barkAge: number;
   aboard: boolean;
   sends: number;
+  /** Metres covered while actively searching; deterministic test and debrief instrumentation. */
+  searchDistance: number;
 }
 
 export type SearchMarkerKind = 'alert' | 'interest' | 'cleared' | 'clue-found' | 'strike';

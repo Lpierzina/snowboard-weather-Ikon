@@ -104,15 +104,22 @@ class Session {
   fit() {
     return this.page.evaluate(() => window.__powderhounds.fit?.() ?? null);
   }
+  map() {
+    return this.page.evaluate(() => ({ ...window.__powderhounds.map }));
+  }
   onCanvas(point) {
     return this.page.evaluate(({ x, y }) => x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight && document.elementFromPoint(x, y)?.tagName === 'CANVAS', point);
   }
   /** Wait until the camera has held still for three samples in a row. Software rendering can be slower than one sample. */
   async settle() {
+    const software = (await this.map()).software;
+    if (software) await sleep(1200);
     let last = await this.camera();
     let still = 0;
-    for (let i = 0; i < 80; i++) {
-      await sleep(90);
+    for (let i = 0; i < 120; i++) {
+      // SwiftShader can take about a second to produce a terrain frame. Sampling faster can
+      // mistake a blocked renderer for a camera that has actually settled.
+      await sleep(software ? 1200 : 90);
       const next = await this.camera();
       still = Math.abs(next.zoom - last.zoom) < 1e-5 && Math.abs(next.x - last.x) < 0.01 && Math.abs(next.y - last.y) < 0.01 ? still + 1 : 0;
       last = next;
@@ -131,7 +138,7 @@ class Session {
     const p = await this.project(pos);
     if (!(await this.onCanvas(p))) throw new Error(`World point ${Math.round(pos.x)},${Math.round(pos.y)} is not clickable at ${Math.round(p.x)},${Math.round(p.y)}`);
     await this.page.mouse.click(p.x, p.y, { button });
-    await sleep(120);
+    await sleep((await this.map()).software ? 350 : 120);
     return p;
   }
   async shot(name) {
@@ -231,7 +238,9 @@ async function framingChecks(s, name) {
     ok(inside, `${name}: the resort fits between the status bar and the ability bar`, `resort ${Math.round(corners[0].y)}..${Math.round(corners[1].y)} px, clear ${Math.round(area.status?.bottom ?? 0)}..${Math.round(area.abilities?.top ?? area.height)} px`);
     const wide = (await s.project({ x: 3200, y: 0 })).x - (await s.project({ x: 0, y: 0 })).x;
     const tall = (await s.project({ x: 0, y: 4800 })).y - (await s.project({ x: 0, y: 0 })).y;
-    ok(Math.abs(wide / tall - 3200 / 4800) < 0.001, `${name}: the mountain keeps its proportions`, `${Math.round(wide)} x ${Math.round(tall)} px`);
+    const dimensional = (await s.map()).mode === 'dimensional';
+    const proportional = Math.abs(wide / tall - 3200 / 4800) < 0.001;
+    ok(dimensional ? !proportional : proportional, `${name}: ${dimensional ? 'the terrain projection changes the flat sheet proportions' : 'the mountain keeps its proportions'}`, `${Math.round(wide)} x ${Math.round(tall)} px`);
   }
 
   const labels = await s.labels();
@@ -358,6 +367,7 @@ async function interaction(browser, origin) {
 
   // Fit Resort brings the whole mountain back.
   await page.click('[data-act="fit"]');
+  await page.waitForFunction(() => !window.__powderhounds.fit().adjusted, null, { timeout: 60000 });
   const refit = await s.settle();
   ok(Math.abs(refit.zoom - fit0.zoom) < 1e-4 && Math.abs(refit.x - fit0.x) < 0.5 && Math.abs(refit.y - fit0.y) < 0.5, 'Fit Resort returns to the fitted view', `zoom ${refit.zoom.toFixed(4)}`);
 
@@ -367,11 +377,11 @@ async function interaction(browser, origin) {
     await s.clickWorld(PLACES['north-bowl']);
     await page.waitForSelector('.panel--zone');
     await page.mouse.click(outside.x, outside.y);
-    await sleep(150);
+    await sleep((await s.map()).software ? 1200 : 150);
     ok(!(await page.$('.panel--zone, .panel--landmark')), 'A click on the decorative foothills selects nothing');
     const before = await s.state();
     await page.mouse.click(outside.x, outside.y, { button: 'right' });
-    await sleep(150);
+    await sleep((await s.map()).software ? 1200 : 150);
     const after = await s.state();
     ok(JSON.stringify(after.waypoint) === JSON.stringify(before.waypoint), 'A right-click on the decorative foothills sets no waypoint');
   }
@@ -383,7 +393,7 @@ async function interaction(browser, origin) {
     [1366, 900],
   ]) {
     await page.setViewportSize({ width: w, height: h });
-    await sleep(250);
+    await sleep((await s.map()).software ? 1200 : 250);
     await s.settle();
     for (const [id, title] of [
       ['north-bowl', 'North Bowl'],
@@ -493,19 +503,25 @@ async function interaction(browser, origin) {
   }
   await s.shot('field-north-bowl-waypoint-1366x900');
 
-  // A closure made on the map is the same closure in the field.
+  // A closure made on the map is the same closure in the field. The player is standing in North
+  // Bowl after the waypoint check, so use the empty Spruce Glades rather than asking to close
+  // terrain around the patroller.
   await s.setView('ops');
-  await s.clickWorld({ x: 1300, y: 1250 });
-  await page.waitForSelector('.panel--zone');
-  await s.until((x) => x.zones['north-bowl'].guestsInside === 0, 'North Bowl empty', 90000);
+  await s.clickWorld(PLACES['spruce-glades']);
+  await page.waitForFunction(() => document.querySelector('.panel--zone h2')?.textContent === 'Spruce Glades', null, { timeout: 30000 });
+  await s.until((x) => x.zones['spruce-glades'].guestsInside === 0, 'Spruce Glades empty', 90000);
+  if ((await s.state()).zones['spruce-glades'].status !== 'open') {
+    await page.click('[data-act="zone"][data-action="reopen"]');
+    await s.until((x) => x.zones['spruce-glades'].status === 'open', 'Spruce Glades reopened', 30000);
+  }
   await page.click('[data-act="zone"][data-action="close"]');
   await page.waitForSelector('.panel--zone .chip--closed');
   await page.click('[data-act="deselect"]');
   await sleep(200);
   await s.shot('north-bowl-closed-1366x900');
   const labels = await s.labels();
-  const bowl = labels?.find((l) => l.text === 'North Bowl');
-  ok(bowl?.status === 'CLOSED', 'Map: North Bowl carries an explicit CLOSED chip', bowl?.status ?? '');
+  const glades = labels?.find((l) => l.text === 'Spruce Glades');
+  ok(glades?.status === 'CLOSED', 'Map: Spruce Glades carries an explicit CLOSED chip', glades?.status ?? '');
   const oob = labels?.find((l) => l.text === 'Hourglass Gully');
   ok(oob?.status === 'OUT OF BOUNDS', 'Map: Hourglass Gully carries an explicit OUT OF BOUNDS chip', oob?.status ?? '');
 

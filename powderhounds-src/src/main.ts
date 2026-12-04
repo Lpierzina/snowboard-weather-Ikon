@@ -68,6 +68,49 @@ try {
   window.addEventListener('resize', refitSoon);
   window.visualViewport?.addEventListener('resize', refitSoon);
 
+  // Developer-only instrumentation. Add ?perf=1; it has no gameplay hooks and is never shown by default.
+  if (new URLSearchParams(window.location.search).get('perf') === '1') {
+    const panel = document.createElement('pre');
+    panel.className = 'dev-perf';
+    panel.setAttribute('aria-live', 'off');
+    document.body.appendChild(panel);
+    const stalls: { at: number; ms: number }[] = [];
+    const noteStall = (ms: number): void => {
+      if (ms >= 50) stalls.push({ at: performance.now(), ms });
+    };
+    if (PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) noteStall(entry.duration);
+      }).observe({ type: 'longtask', buffered: true });
+    } else {
+      let last = performance.now();
+      const watch = (now: number): void => {
+        noteStall(now - last);
+        last = now;
+        requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+    }
+    window.setInterval(() => {
+      const now = performance.now();
+      while (stalls.length && stalls[0].at < now - 10000) stalls.shift();
+      const map = app.map;
+      const cpu = scene.performanceInfo();
+      const gpu = map.gpuMs === null ? 'unsupported/pending' : `${map.gpuMs.toFixed(2)} ms`;
+      const longest = stalls.reduce((best, stall) => Math.max(best, stall.ms), 0);
+      panel.textContent = [
+        'DIMENSIONAL MAP · DEV PERF',
+        `CPU frame ${cpu.frameMs.toFixed(2)} ms · scene ${cpu.updateMs.toFixed(2)} ms · terrain submit ${map.drawMs.toFixed(2)} ms`,
+        `GPU frame ${gpu}`,
+        `${map.drawCalls} draws · ${map.triangles.toLocaleString()} triangles · ${map.sprites.toLocaleString()} sprite instances`,
+        `terrain build ${map.buildMs.toFixed(1)} ms · GPU resources ≈ ${(map.gpuBytes / 1048576).toFixed(1)} MiB`,
+        `main-thread stalls (10 s) ${stalls.length} · longest ${longest.toFixed(1)} ms`,
+        `${map.detail} detail · ${map.occludedActors} actors terrain-occluded`,
+        map.gpu || 'GPU renderer unavailable',
+      ].join('\n');
+    }, 500);
+  }
+
   // For the browser checks: public state and the camera projection only. The buried position is not reachable from here.
   (window as unknown as Record<string, unknown>).__powderhounds = {
     get state() {

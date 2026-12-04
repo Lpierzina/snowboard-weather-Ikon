@@ -63,8 +63,13 @@ export interface MapStatus {
   detail: 'high' | 'low';
   triangles: number;
   sprites: number;
+  drawCalls: number;
   /** Milliseconds the last terrain frame took to submit, and how many frames have been drawn. */
   drawMs: number;
+  gpuMs: number | null;
+  gpuBytes: number;
+  /** Physical actor sprites currently hidden by nearer terrain; their HUD labels stay visible. */
+  occludedActors: number;
   frames: number;
   /** One-off cost of building the mountain at start-up, in milliseconds. */
   buildMs: number;
@@ -204,7 +209,9 @@ export class App {
   /** The scene's camera: zoom, the map point at the middle of the screen, how far it has moved from the field view to the map, and how far the map has tilted. */
   camera = { zoom: 1, x: 0, y: 0, blend: 1, tilt: 0 };
   /** The Dimensional Map as the scene has it. Until the scene says otherwise there is only the classic map. */
-  map: MapStatus = { available: false, software: false, tilt: 0, detail: 'high', triangles: 0, sprites: 0, drawMs: 0, frames: 0, buildMs: 0, gpu: '' };
+  map: MapStatus = { available: false, software: false, tilt: 0, detail: 'high', triangles: 0, sprites: 0, drawCalls: 0, drawMs: 0, gpuMs: null, gpuBytes: 0, occludedActors: 0, frames: 0, buildMs: 0, gpu: '' };
+  /** Guards the map against a compatibility click from the same touch that changed views. */
+  viewChangedAt = 0;
   /** From ?map=classic or ?map=dimensional: hold the map in one mode for this visit, whatever is saved. For checks and screenshots. */
   readonly mapPin: MapMode | null;
   /** Zoom steps asked for by HUD buttons; the scene consumes them. */
@@ -289,6 +296,10 @@ export class App {
     const map = params.get('map');
     this.mapPin = map === 'classic' || map === 'dimensional' ? map : null;
     this.settings = loadSettings();
+    // Browser regression runs need a repeatable opening view without disabling the player's real
+    // Classic/Dimensional switch (the fallback for ground hidden behind a ridge).
+    const mapStart = params.get('map-start');
+    if (mapStart === 'classic' || mapStart === 'dimensional') this.settings = { ...this.settings, mapMode: mapStart };
     this.sound.enabled = this.settings.sound;
     this.touch = query('(pointer: coarse)') || (query('(hover: none)') && navigator.maxTouchPoints > 0);
     this.hybrid = query('(any-pointer: fine)');
@@ -685,7 +696,10 @@ export class App {
 
   setView(view: View): void {
     if (this.overlay === 'stormboard' || this.sim.state.phase === 'debrief') return;
-    if (view !== this.view) this.releaseHeld();
+    if (view !== this.view) {
+      this.releaseHeld();
+      this.viewChangedAt = performance.now();
+    }
     this.view = view;
     if (view === 'field' && this.targeting === 'cannon') this.targeting = null;
     // Marker tools are for the map. The markers themselves stay where they are in both views.

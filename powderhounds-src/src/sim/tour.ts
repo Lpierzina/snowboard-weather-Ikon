@@ -1748,11 +1748,10 @@ export class TourSim extends MissionSim {
       const tight = width !== null && width < r.amplitude ? Math.max(0.55, width / r.amplitude) : 1;
       r.phase += (Math.PI * 2 * ds) / (r.wavelength * tight);
       r.blend = clamp(r.blend + (r.speed > 25 && !r.hiking ? 1.3 : -1.3) * dt, 0, 1);
-      r.settled = holding && rest - r.arc < 10;
-      if (r.settled) {
-        gathered++;
-        r.restSide = (k % 2 === 0 ? -1 : 1) * (file ? TOUR.fileStagger : 15);
-      }
+      const restSide = (k % 2 === 0 ? -1 : 1) * (file ? TOUR.fileStagger : 15);
+      // Start forming the waiting line on approach, but do not count somebody in while they can
+      // still be almost ten metres short of their slot or crossing through another guest laterally.
+      if (holding && rest - r.arc < 10) r.restSide = restSide;
 
       const at = this.trailAt(r.arc);
       const across = { x: -at.tangent.y, y: at.tangent.x };
@@ -1770,6 +1769,10 @@ export class TourSim extends MissionSim {
       r.lateral += clamp(wanted - r.lateral, -70 * dt, 70 * dt);
       // Coming across to a new line takes a moment: where the Lead's track bends past timber or rock, stay on the snow meanwhile.
       if (!fair(r.lateral)) r.lateral = fair(r.lateral * 0.5) ? r.lateral * 0.5 : 0;
+      // Count the feasible waiting position, after terrain/obstacle constraints have adjusted it.
+      // Comparing with the nominal side can deadlock a regroup where that exact offset is not rideable.
+      r.settled = holding && rest - r.arc < 1 && Math.abs(r.lateral - wanted) < 1.5;
+      if (r.settled) gathered++;
       const before = gs.pos;
       gs.pos = add(at.point, scale(across, r.lateral));
       // Where the track doubles back or the group bunches coming in, give the rider in front room: move across, not through.

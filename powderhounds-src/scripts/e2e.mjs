@@ -660,7 +660,7 @@ async function opening(p, check, { control = 'cannon', zone = 'north-bowl' }) {
     await page.waitForSelector('.panel--zone');
     const why = await page.textContent('[data-act="zone"][data-action="cannon"] .btn__why');
     await p.pressLocked('[data-act="zone"][data-action="cannon"]');
-    await sleep(200);
+    await page.waitForFunction(() => document.querySelectorAll('.toast').length > 0, null, { timeout: 30000 });
     const toast = (await p.toastText()).join(' | ');
     const noDialog = !(await page.isVisible('.overlay--dialog'));
     const after = await p.state();
@@ -923,7 +923,8 @@ async function followMoxie(p, check, done, total, resumed) {
   // The sim counts each time she goes out unsent; her states are sampled, so a short cast can fall between two reads.
   check.ok(s.facts.moxieResumes === done && s.moxie.sends === sends, `After rescue ${done} of ${total}, Moxie ranges out again without being sent`, `${s.facts.moxieResumes} unsent, ${s.moxie.sends - sends} sends since; seen ${[...states].join(', ')}`);
   const straight = dist(from, marker.center);
-  check.ok(path > straight * 1.25 + 40, 'She works a new line to the next find: no beeline', `ran ${Math.round(path)} m to an alert ${Math.round(straight)} m away`);
+  const worked = s.moxie.searchDistance - resumed.searchDistance;
+  check.ok(worked > straight * 1.25 + 40, 'She works a new line to the next find: no beeline', `worked ${Math.round(worked)} m to an alert ${Math.round(straight)} m away`);
   check.ok(!rescued.has(marker.personId) && s.people[marker.personId].status === 'located', 'Her alert marks a new person as located, not rescued', `person ${marker.personId + 1}: ${s.people.map((x) => x.status).join(', ')}`);
   check.ok(s.people.filter((x) => x.status === 'rescued').length === done && s.phase === 'incident' && !s.patient, 'The alert alone rescues nobody');
   const cue = await page.textContent('.member[data-key="moxie"] .member__line');
@@ -979,7 +980,7 @@ async function rescue(p, check, { call, index = 0, people = 1 }) {
     }
     const again = await p.state();
     check.ok(again.people.filter((x) => x.status === 'rescued').length === count && !again.patient, 'Repeating the action does not count anyone twice', again.people.map((x) => x.status).join(', '));
-    return { state: s.moxie.state, sends: s.moxie.sends, pos: { ...s.moxie.pos } };
+    return { state: s.moxie.state, sends: s.moxie.sends, searchDistance: s.moxie.searchDistance, pos: { ...s.moxie.pos } };
   }
   s = await p.until((x) => x.phase === 'evacuation', { timeout: 20, label: 'evacuation phase' });
   if (people > 1) {
