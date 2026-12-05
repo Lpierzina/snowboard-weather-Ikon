@@ -1992,8 +1992,12 @@ export class WorldScene extends Phaser.Scene {
       this.place(this.moxieBubble, m.pos, k, false, (this.mapActors ? 38 : 32) * k - bob);
       this.moxieBubble.setDepth(DEPTH.marker);
     }
-    this.moxieBark.setVisible(!m.aboard && ((barking && (m.state === 'alert' || m.state === 'interest')) || this.app.now < this.barkUntil));
-    this.moxieBark.setPosition(m.pos.x + f.moxie * 26 * k, m.pos.y - 26 * k).setScale(k / SUPERSAMPLE);
+    this.moxieBark.setVisible(!m.aboard && !this.mapActors && ((barking && (m.state === 'alert' || m.state === 'interest')) || this.app.now < this.barkUntil));
+    if (this.moxieBark.visible) {
+      // Keep the readable word on either side of the dog's silhouette, not over her face.
+      this.place(this.moxieBark, { x: m.pos.x + (f.moxie < 0 ? -62 : 22) * k, y: m.pos.y }, 0.61 * k, false, 35 * k);
+      this.moxieBark.setDepth(DEPTH.marker + 1);
+    }
 
     // Her track while she works, so the pattern she ran stays readable.
     if (m.state === 'ranging' || m.state === 'clue') {
@@ -2719,7 +2723,7 @@ export class WorldScene extends Phaser.Scene {
     const rx = -g.facing.y;
     const ry = g.facing.x;
     const board = g.kind === 'board';
-    const steep = this.deepSnow(g.pos) ? 1.25 : 1;
+    const steep = 1 + 0.25 * Math.max(this.deepSnow(g.pos) ? 1 : 0, clamp((slopeAt(g.pos).pitch - 0.35) / 0.65, 0, 1));
     for (let made = 0; made < count; made++) {
       const drop = this.freeSpray(cap);
       if (!drop) return;

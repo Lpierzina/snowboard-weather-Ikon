@@ -91,7 +91,8 @@ export class CharacterAtlas {
     const elapsed = Math.floor(this.time * fps + Number(slot.id) * 2.71);
     const frame = this.reduced ? first : first + (fraction === undefined ? elapsed % frames : Math.min(frames - 1, Math.floor(fraction * frames)));
     const edge = Math.round(lean * 10);
-    const stamp = this.icon ? `${look}/icon/${Math.round(dir / 4) % 8}` : `${look}/${gear}/${pose}/${dir}/${frame}/${edge}`;
+    const stamp = this.icon ? `${look}/icon/${typeof look === 'number' ? Math.round(dir / 4) % 8 : 0}`
+      : `${look}/${gear}/${pose}/${dir}/${frame}/${edge}`;
     if (slot.stamp === stamp) return;
     const began = performance.now();
     const c = this.texture.context;
@@ -144,6 +145,17 @@ function drawMapIcon(c: CanvasRenderingContext2D, look: Look, angle: number): vo
       c.arc(x, y, r, 0, Math.PI * 2);
       c.fill();
     }
+  } else if (look === 'ines') {
+    c.beginPath();
+    c.roundRect(-10, 2, 20, 6, 3);
+    c.fill();
+    c.fillRect(-8, -4, 17, 5);
+    c.beginPath();
+    c.moveTo(-2, -4);
+    c.lineTo(-2, -9);
+    c.lineTo(4, -9);
+    c.lineTo(9, -4);
+    c.fill();
   } else {
     c.rotate(angle);
     c.beginPath();

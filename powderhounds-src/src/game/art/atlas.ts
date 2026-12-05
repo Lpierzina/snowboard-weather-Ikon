@@ -1134,9 +1134,9 @@ function snowcat(c: Ctx, lit: boolean, operator?: 'lead' | 'ines'): void {
     c.lineTo(142, 69);
     c.lineTo(87, 69);
     c.clip();
-    c.translate(123, 80);
-    c.scale(0.52, 0.52);
-    drawRider(c, operator, 'foot', 0.2, lit ? 'drive' : 'seated', 0, 0);
+    c.translate(115, 78);
+    c.scale(0.76, 0.76);
+    drawRider(c, operator, 'foot', 0.55, lit ? 'drive' : 'seated', 0, 0);
     c.restore();
     seg(c, [117, 44, 131, 63], 'rgba(230,246,255,0.35)', 1.5);
   }
