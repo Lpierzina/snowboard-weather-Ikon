@@ -1,5 +1,5 @@
 // Paired, actual renderer evidence. Run against a Vite server (including an unmodified baseline).
-// Usage: node scripts/fidelity-capture.mjs /absolute/output [http://127.0.0.1:5173] [camera|full]
+// Usage: node scripts/fidelity-capture.mjs /absolute/output [http://127.0.0.1:5173] [camera|review|full]
 import { chromium } from 'playwright-core';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -34,12 +34,21 @@ const settle = async () => {
     prev = now;
   }
 };
+const closeups = async () => {
+  for (const [name, x, y, zoom] of [['north-bowl', 1200, 1030, 0.50], ['hourglass', 420, 1400, 0.39], ['kestrel', 2550, 950, 0.53], ['spruce-glades', 2600, 2810, 0.76]]) {
+    await lab(`x=${x}&y=${y}&zoom=${zoom}`, name);
+  }
+};
 
 try {
   if (mode === 'camera') {
     const report = {};
     for (const name of ['legacy', 'cinematic', 'survey', 'alpine']) report[name] = await lab(`camera=${name}`, `camera-${name}`);
     await writeFile(join(out, 'cameras.json'), JSON.stringify(report, null, 2));
+  } else if (mode === 'review') {
+    await lab('', 'terrain-only');
+    await lab('storm=0.8', 'storm-terrain');
+    await closeups();
   } else {
     const report = { browser: browser.version(), viewport: '1366x900 @1x', seed: 'CLEARING-0907' };
     for (const detail of ['high', 'low']) {
@@ -107,9 +116,7 @@ try {
       await settle();
       report[detail] = { perfPanel, fit, zoomed: await sample(), movingDraws: draws, panZoomP50Ms: median(frames), panZoomP95Ms: frames[Math.floor(frames.length * 0.95)] };
     }
-    for (const [name, x, y, zoom] of [['north-bowl', 1200, 1150, 0.74], ['hourglass', 420, 1530, 0.60], ['kestrel', 2550, 1070, 0.82], ['spruce-glades', 2600, 2810, 0.76]]) {
-      await lab(`x=${x}&y=${y}&zoom=${zoom}`, name);
-    }
+    await closeups();
     await writeFile(join(out, 'performance.json'), JSON.stringify(report, null, 2));
   }
 } finally {

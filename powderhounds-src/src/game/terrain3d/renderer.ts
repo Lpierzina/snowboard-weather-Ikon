@@ -511,6 +511,7 @@ export class TerrainRenderer {
     const p = this.assets.projection;
     const sun = this.assets.sun;
     const cam = [view.x, view.y, (2 * view.zoom) / view.width, (2 * view.zoom) / view.height] as const;
+    const fade = 1 - smoothstep(FILL_FADE.from, FILL_FADE.to, view.zoom);
     const camera = (program: Program): void => {
       gl.uniform4f(program.uniform('uView'), p.focusX, p.focusY, p.focusH, p.z0);
       gl.uniform3f(program.uniform('uTilt'), p.sin, p.cos, p.exaggeration);
@@ -536,6 +537,7 @@ export class TerrainRenderer {
     camera(this.terrain);
     gl.uniform4f(this.terrain.uniform('uDrape'), DRAPE.x, DRAPE.y, 1 / DRAPE.w, 1 / DRAPE.h);
     gl.uniform3f(this.terrain.uniform('uSun'), sun.x, sun.up, sun.y);
+    gl.uniform2f(this.terrain.uniform('uShadowDetail'), fade < 0.1 ? 0 : fade, this.detail === 'high' ? 1 : 0);
     bind(0, this.textures.decal, this.terrain, 'uDecal');
     bind(1, this.textures.shadow, this.terrain, 'uShadow');
     bind(2, this.textures.noise, this.terrain, 'uNoise');
@@ -569,7 +571,6 @@ export class TerrainRenderer {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(this.sprites.handle);
     camera(this.sprites);
-    const fade = 1 - Math.max(0, Math.min(1, (view.zoom - FILL_FADE.from) / (FILL_FADE.to - FILL_FADE.from)));
     gl.uniform1f(this.sprites.uniform('uFill'), fade);
     gl.uniform3f(this.sprites.uniform('uSun'), sun.x, sun.up, sun.y);
     bind(0, this.textures.sheet, this.sprites, 'uSheet');

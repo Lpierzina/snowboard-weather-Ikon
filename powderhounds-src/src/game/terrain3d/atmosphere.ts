@@ -73,12 +73,14 @@ void main() {
     color = mix(color, peak, smoothstep(-3.0, 11.0, below));
   }
 
-  float side = smoothstep(2550.0, 5200.0, abs(a.x - 1600.0));
+  float across = abs(a.x - 1600.0);
+  float side = smoothstep(2500.0, 5200.0, across);
+  float atSkirt = smoothstep(2650.0, 3900.0, across) * (1.0 - smoothstep(-560.0, 480.0, up));
   float valley = 1.0 - smoothstep(-3300.0, -850.0, up);
   float wisps = texture(uNoise, vec2(a.x / 3900.0, up / 690.0 - 0.3)).r;
   vec3 mist = mix(vec3(0.51, 0.63, 0.75), vec3(0.48, 0.55, 0.66), storm);
   color = mix(color, mist, smoothstep(0.42, 0.79, wisps) * side * 0.62);
-  color = mix(color, FOG, max(side * 0.74, valley));
+  color = mix(color, FOG, max(max(side * 0.74, valley), atSkirt));
   frag = vec4(mix(FOG, color, uSky.z), 1.0);
 }
 `;

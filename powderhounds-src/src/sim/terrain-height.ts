@@ -2,8 +2,8 @@
 //
 // `elevation` in relief.ts is the relief the riding rules read, and it stays the authority for slope
 // and fall line. This module stands the same mountain up: it takes that relief and sculpts the
-// features a top-down painting could only shade. The Hourglass Wall becomes a wall, the Kestrel ribs
-// become fins of rock, North Bowl gets a rim, and the skyline gets its peaks. It reads the zones,
+// features a top-down painting could only shade. Hourglass gets rock buttresses, Kestrel gets
+// irregular ribs, North Bowl a headwall and outlet, and the skyline alpine summits. It reads the zones,
 // rocks and routes in resort.ts and never moves them: nothing here changes where anyone can go.
 
 import type { Vec } from './geometry';
@@ -16,7 +16,7 @@ export const SCULPT = {
   /** The Hourglass Wall: how high the rock stands, how far in from its edge it reaches full height, and how broken its top is. */
   wall: { height: 144, shoulder: 52, crag: 73, apron: 114 },
   /**
-   * The West Horn spur that closes the far side of the gully, beyond the playable edge: a fin of rock
+   * The West Horn spur that closes the far side of the gully, beyond the playable edge: a mass of rock
    * that rises from `from` to `to`, holds, and falls away again by `back`.
    */
   buttress: { height: 250, from: 92, to: -185, hold: -450, back: -1200, top: 530, bottom: 2280, fade: 460, wander: 115 },
@@ -126,6 +126,15 @@ function cliffAt(x: number, y: number): number {
   return best;
 }
 
+/** An alpine spur outside the east edge of the resort. Fans out into the skirt above treeline. */
+function eastSpur(x: number, y: number): number {
+  if (x < WORLD.width || x > 4700 || y < 570 || y > 2220) return 0;
+  const across = smoothstep(WORLD.width, 3510, x) * (1 - smoothstep(4020, 4700, x));
+  const foot = (1 - smoothstep(1370, 2210, y - (x - 3550) * 0.26)) * (1 - smoothstep(1910, 2220, y));
+  const top = smoothstep(570, 945, y);
+  return across * foot * top;
+}
+
 /**
  * How much bare rock shows at a point, 0..1, from the features that are rock by definition: the Hourglass
  * Wall, its buttress, the cliff bands and the Kestrel ribs. Steep ground elsewhere is turned to rock by
@@ -133,7 +142,7 @@ function cliffAt(x: number, y: number): number {
  */
 export function rockAt(x: number, y: number): number {
   const apron = wallApron(x, y);
-  return Math.max(wallAt(x, y), apron * 0.54, buttressAt(x, y) * 0.88, ribAt(x, y), cliffAt(x, y));
+  return Math.max(wallAt(x, y), apron * 0.54, buttressAt(x, y) * 0.88, ribAt(x, y), cliffAt(x, y), eastSpur(x, y) * 0.63);
 }
 
 /**
@@ -178,20 +187,20 @@ export function terrainHeight(x: number, y: number): number {
     h += SCULPT.bowl.rim * lip * (1 - smoothstep(-0.04, 0.95, by)) * (0.89 + 0.22 * bx) * westNotch;
   }
 
-  // Kestrel Chutes: fins of rock with the snow between them cut down into chutes.
+  // Kestrel Chutes: tilted ribs of rock with the snow cut down into channels between them.
   const rib = ribAt(x, y);
   if (x > 2080 && x < 3020 && y > 480 && y < 1560) {
     const face = Math.exp(-(((x - 2550) / 430) ** 2) - ((y - 960) / 430) ** 2);
     h -= SCULPT.rib.chute * face * (1 - rib);
   }
-  // A fin is not a wall: its crest rises and breaks along its length.
+  // Redistribute some of the original narrow ridge into its shoulder, then fracture the face.
   if (rib > 0) {
     const taper = 1 - smoothstep(1190, 1440, y + 39 * Math.sin(x / 89));
     const slabs = 0.91 + 0.46 * fbm(x / 140, y / 116) + 0.31 * fbm(x / 82 + y / 145, y / 53);
     const foot = ribAt(x, y, true);
     const placement = smoothstep(0.11, 0.73, rib);
     h += SCULPT.rib.height * (0.66 * rib + 0.34 * foot) * taper * slabs;
-    h += (foot - rib) * taper * placement * (24 + 42 * fbm(x / 92, y / 123));
+    h += taper * (38 * foot - 18 * rib * rib + (foot - rib) * placement * (24 + 42 * fbm(x / 92, y / 123)));
   }
 
   // Hourglass Gully: the floor cut deeper, cliff bands on its banks, the Hourglass Wall on its resort
@@ -218,6 +227,15 @@ export function terrainHeight(x: number, y: number): number {
     const ribs = 90 * Math.sin((x + y * 0.21) / 142 + 0.5 * Math.sin(y / 148));
     h += buttress * (SCULPT.buttress.height + ribs + 124 * fbm(x / 190, y / 225) + 35 * fbm(x / 67, y / 89));
   }
+
+  const spur = eastSpur(x, y);
+  if (spur > 0) {
+    const ribs = 0.65 + 0.32 * Math.sin((x - y * 0.41) / 87 + fbm(x / 216, y / 311));
+    h += spur * (63 + 154 * ribs + 90 * fbm(x / 220, y / 130));
+  }
+  // The valley and shoulders fall away into the mist, hiding the rectangular end of the grid.
+  const outer = Math.max(smoothstep(-1850, -2800, x), smoothstep(WORLD.width + 1800, WORLD.width + 2800, x));
+  if (outer > 0) h -= outer * (155 + 160 * (0.5 + fbm(x / 390, y / 430)));
 
   return h;
 }

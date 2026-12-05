@@ -7,6 +7,7 @@ uniform sampler2D uShadow;
 uniform sampler2D uNoise;
 uniform vec4 uDrape;
 uniform vec3 uSun;
+uniform vec2 uShadowDetail; // inside-resort filler fade, high-detail filler weight
 
 vec3 alpineSurface(vec3 world, vec4 normal, vec4 shade, float depth) {
   vec2 p = world.xy;
@@ -38,7 +39,10 @@ vec3 alpineSurface(vec3 world, vec4 normal, vec4 shade, float depth) {
   vec2 uv = (p - uDrape.xy) * uDrape.zw;
   float onMap = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
   vec4 decal = texture(uDecal, uv) * onMap;
-  float thrown = texture(uShadow, uv).r * onMap;
+  vec3 shadows = texture(uShadow, uv).rgb;
+  bool inside = all(greaterThan(p, vec2(0.0))) && all(lessThan(p, uBounds.xy));
+  float filler = inside ? uShadowDetail.x : 1.0;
+  float thrown = min(1.0, shadows.r + (shadows.g + shadows.b * uShadowDetail.y) * filler) * onMap;
   rock *= 1.0 - decal.a * 0.93;
 
   float alpine = smoothstep(860.0, 1820.0, world.z);
