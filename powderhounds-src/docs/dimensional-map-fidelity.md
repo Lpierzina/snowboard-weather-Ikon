@@ -42,7 +42,7 @@ These are screenshots of different things: the December 5 game frame has browser
 - **Scenery.** Instanced, vertical crown cards replace the Classic art on the dimensional pass. They have varied profiles and yaw, with a second card on High at close zoom and a smaller shared instance prefix on Low. Existing scenery coordinates are retained; filler is visual-only and checked against open runs. A single opaque mesh batch holds the dimensional landmarks, boulders, lift terminals, towers, and cables. Cables and chairs share the same span positions, and Classic keeps the original lift art.
 - **Distance.** Three independent shaded mountain profiles move at different speeds with panorama pan. Their bases fade into haze, and soft clouds are visible through the gaps. The sky pass shades only pixels not already covered by terrain or solid objects.
 
-The target remains a hand-painted perspective: its footprints, mountain spacing, vertical cliffs and mist are composed freely. The game's landmarks and routes cannot move to match that layout, and its silhouette, crown cards, and distance impostor remain visibly stylized at close range. The image is not used as a texture or an overlay.
+The target remains a hand-painted perspective: its footprints, mountain spacing, vertical cliffs and mist are composed freely. The game's landmarks and routes cannot move to match that layout. The rendered lighting is subtler than the concept's warm side light, Kestrel's crests are still sharper than the painted buttresses, and the trees, building façades and distant ranges remain stylized at close range. The image is not used as a texture or an overlay.
 
 ## Reproduce the review
 
@@ -56,3 +56,28 @@ npm run terrain-check
 ```
 
 For a true before image or performance baseline, run the capture script against a separate Vite checkout at `06ebf6e`. The harness uses the actual game and developer perf panel at 1366×900 with `CLEARING-0907`, plus the standalone renderer for terrain-only close-ups. The benchmark records seven synchronous draws per fit/detail case (median), browser-frame intervals through actual drag and wheel input (p50/p95), terrain build time, and the renderer's buffer/texture and timer query counters. A synchronous readback includes queue and readback time; it is not an FPS estimate.
+
+## Matched performance measurements
+
+Chrome 157, 1366×900 at 1×, same seed and input sequence. All results are from **ANGLE SwiftShader**, not a hardware GPU. Values are from one matched run per build; timings can vary between runs.
+
+| Metric | High before → after | Low before → after |
+| --- | ---: | ---: |
+| Terrain triangles | 497,930 → 497,930 | 124,982 → 124,982 |
+| Scenery and sky triangles at fit | 21,280 → 20,384 | 21,280 → 14,964 |
+| Total submitted triangles at fit, including sky and props | 519,210 → 518,314 | 146,262 → 139,946 |
+| Standing sprite / tree instances | 10,639 → 8,165 | 10,639 → 5,455 |
+| Draw calls | 3 → 4 | 3 → 4 |
+| Known buffer/texture memory estimate | 61.9 → 43.5 MiB | 57.6 → 39.3 MiB |
+| One-off terrain build | 936 → 717 ms | 955 → 673 ms |
+| CPU frame / scene update, panel snapshot | 34.92 / 2.86 → 34.78 / 3.43 ms | 40.96 / 2.57 → 38.72 / 2.36 ms |
+| CPU terrain submission, fit median | 0.1 → <0.1 ms | <0.1 → <0.1 ms |
+| Synchronous draw, fit / zoomed median | 937 / 867 → 842 / 701 ms | 523 / 550 → 471 / 452 ms |
+| Resolved fitted WebGL timer query | 898 → 793 ms | 486 → 434 ms |
+| Browser frame interval during drag and zoom, p50 / p95 | 867 / 1,700 → 717 / 1,433 ms | 550 / 1,117 → 450 / 900 ms |
+
+The additional draw call batches 4,052 landmark, tower, cable and boulder triangles. Removing unnecessary forest instances offsets it at fit. A static view still submits no terrain frames. SwiftShader timings do not establish desktop responsiveness or 60 FPS headroom; use the [hardware benchmark procedure](dimensional-map-benchmark.md) on a machine where Chrome confirms hardware acceleration. Set `POWDERHOUNDS_GPU=hardware` in the capture script's environment to repeat the paired sequence there, and check `fit.map.software` and the recorded renderer before treating the sample as hardware data.
+
+## Release checks
+
+The production build and typecheck passed, along with 445 Vitest tests, 38 root Node tests, and all 150 real-browser terrain checks against the rebuilt static bundle. The browser suite checked both maps, the four scenario seeds and closures, route markers, waypoint placement, ambiguous-slope refusal, pan/zoom/Fit, touch and narrow layouts, detail settings, WebGL fallback and context restoration. An earlier browser run timed out during reload; the full retry completed without failures.
