@@ -16,7 +16,7 @@ import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
 import { withMap } from './map-mode.mjs';
-import { Player, dist, place, serveRepo, sleep } from './tour-check.mjs';
+import { Player, dist, place, repoRoot, serveRepo, sleep } from './tour-check.mjs';
 
 const { values } = parseArgs({
   options: {
@@ -40,7 +40,7 @@ assert(scenes.every((s) => ['tour', 'rescue', 'carve'].includes(s)), '--only acc
 assert([1, 2, 3, 4].includes(tourSpeed), '--tour-speed must be 1, 2, 3, or 4');
 assert([1, 2, 3, 4].includes(rescueSpeed), '--rescue-speed must be 1, 2, 3, or 4');
 const runId = new Date().toISOString().replaceAll(':', '-');
-const out = resolve(values.out ?? join('/opt/cursor/artifacts', `character-capture-${runId}`));
+const out = resolve(values.out ?? join(repoRoot, 'powderhounds-src', 'e2e-output', `character-capture-${runId}`));
 const viewport = { width: 1440, height: 900 };
 const HOURGLASS = 'HOURGLASS-TOUR-0801';
 const PATROL = 'STORMLINE-0412';
@@ -73,11 +73,11 @@ function viewSample(page) {
       phase: s.phase, shift: s.clock.shift, incident: s.clock.incident, view: h.view,
       zoom: h.camera.zoom, map: h.map.mode, software: h.map.software, renderer: h.renderer,
       rideHud: cue('#ride-turn'), patrolCamera: h.patrolCamera?.caption ?? null,
-      lead: { ...frame(pos), pos, mode, moving, facing, speed: ride?.speed, lean: ride?.lean, turn: ride?.phase, intensity: ride?.intensity, edge: ride?.edge },
+      lead: { ...frame(pos), pos, mode, moving, facing, speed: ride?.speed, lean: ride?.lean, turn: ride?.phase, intensity: ride?.intensity, grade: ride?.grade, edge: ride?.edge },
       moxie: { ...frame(s.moxie.pos), pos: s.moxie.pos, state: s.moxie.state, moving: s.moxie.moving, cue: s.moxie.cue, aboard: s.moxie.aboard },
       tomas: { ...frame(s.tomas.pos), state: s.tomas.state, cue: s.tomas.status },
       snowcat: { ...frame(s.cat.pos), state: s.cat.state, cue: s.cat.status },
-      guests: s.guests.filter((g) => g.state !== 'away').map((g) => ({ ...frame(g.pos), id: g.id, kind: g.kind, state: g.state, lean: g.lean, edge: g.edge })),
+      guests: s.guests.filter((g) => g.state !== 'away').map((g) => ({ ...frame(g.pos), pos: g.pos, id: g.id, kind: g.kind, state: g.state, lean: g.lean, edge: g.edge })),
       tour: s.tour && { order: s.tour.order, pace: s.tour.pace, headcount: s.tour.headcount, hold: s.tour.hold?.name },
     };
   });
@@ -231,9 +231,14 @@ async function tour(p, result) {
   const deadline = Date.now() + 180000;
   try {
     while (Date.now() < deadline) {
+      const previous = last;
       const f = last = await viewSample(page);
       if (f.phase !== 'tour') break;
-      if (f.tour.order === 'follow' && f.lead.speed >= 12 && !clipDone && !clip && !values['no-video']) {
+      const movingWithLead = previous && guestsInFrame(f).filter((g) => {
+        const from = previous.guests.find((b) => b.id === g.id);
+        return g.state === 'skiing' && from && dist(g.pos, from.pos) > 0.6;
+      }).length >= 5;
+      if (f.tour.order === 'follow' && f.lead.speed >= 12 && movingWithLead && !clipDone && !clip && !values['no-video']) {
         clip = await startClip(p);
         clipStart = Date.now();
       }
@@ -279,6 +284,7 @@ async function tour(p, result) {
   }
   result.turnOpportunity = best;
   if (!captured.has('eight-guests-ski-and-board-turns') && fallback) await saveShot(result, `ski-and-board-turns-${fallback.count}-guests-confirmed`, fallback.candidate);
+  if (!values['no-video'] && !result.clips.length) result.notes.push('No qualifying footage with the group moving alongside the Lead.');
   if (captured.size < wants.length) result.lastState = last;
   for (const [name] of wants) if (!captured.has(name)) result.notes.push(`${name}: not confirmed by state samples bracketing the same screenshot.`);
 }
@@ -409,34 +415,50 @@ async function rescue(p, result) {
 async function carve(p, result) {
   const { page } = p;
   await p.setView('field');
-  const held = [];
-  const steer = async (keys) => {
-    while (held.length) await page.keyboard.up(held.pop());
-    for (const key of keys) {
-      await page.keyboard.down(key);
-      held.push(key);
-    }
-  };
-  const carving = (f) => f.lead.inFrame && f.lead.turn === 'carve' && f.lead.intensity >= 0.34;
+  // Drive the normal analogue steering path; keep the stick ahead of the
+  // heading during the screenshot so the turn doesn't end at a fixed compass key.
+  await page.evaluate(() => {
+    const pad = window.capturePad = { index: 0, connected: true, axes: [0, 0, 0, 0], buttons: [] };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] });
+  });
+  const steer = (offset, steering = true) => page.evaluate(({ offset, steering }) => {
+    cancelAnimationFrame(window.captureSteering);
+    const { facing } = window.__powderhounds.state.player;
+    const initial = Math.atan2(facing.y, facing.x);
+    const pointStick = () => {
+      const { facing } = window.__powderhounds.state.player;
+      const heading = Math.atan2(facing.y, facing.x);
+      const turned = Math.atan2(Math.sin(heading - initial), Math.cos(heading - initial));
+      const angle = initial + Math.max(-1.65, Math.min(1.65, turned + offset));
+      window.capturePad.axes.splice(0, 2, Math.cos(angle), Math.sin(angle));
+      window.captureSteering = requestAnimationFrame(pointStick);
+    };
+    if (steering) pointStick();
+    else window.capturePad.axes.splice(0, 2, 0, 0);
+  }, { offset, steering });
+  const carving = (f) => f.lead.inFrame && f.lead.turn === 'carve' && f.lead.intensity >= 0.34 && f.lead.grade > 0;
+  result.turnSamples = [];
   try {
-    for (const station of ['powder', 'groomed']) {
+    for (const [station, offset] of [['powder', 0.7], ['groomed', -0.7]]) {
       await page.keyboard.press(station === 'powder' ? '4' : '1');
-      const state = await p.until((s) => s.playground?.station === station, { timeout: 5, label: `${station} station` });
-      const forward = Math.abs(state.player.facing.x) > Math.abs(state.player.facing.y)
-        ? (state.player.facing.x > 0 ? 'd' : 'a') : (state.player.facing.y > 0 ? 's' : 'w');
-      const across = forward === 'a' || forward === 'd' ? 's' : 'a';
-      await steer([forward]);
-      await p.until((s) => s.player.ride?.speed >= 32, { timeout: 18, label: 'building carve speed' }).catch(() => null);
-      await page.keyboard.down(across);
-      held.push(across);
-      for (let i = 0; i < 16; i++) {
-        if (await shot(p, result, 'lead-carving-in-practice', { qualify: carving })) return;
-        await sleep(45);
+      await p.until((s) => s.playground?.station === station, { timeout: 5, label: `${station} station` });
+      await steer(0);
+      // The ski turn model only reaches the deep-carve pose at speed.
+      await p.until((s) => s.player.ride?.speed >= 78, { timeout: 55, label: 'building carve speed' }).catch(() => null);
+      await steer(offset);
+      let peak = null;
+      const end = Date.now() + 10000;
+      while (Date.now() < end) {
+        const frame = await viewSample(page);
+        if (!peak || frame.lead.intensity > peak.intensity) peak = frame.lead;
+        if (await shot(p, result, 'lead-carving-in-practice', { before: frame, qualify: carving })) return;
+        await sleep(25);
       }
-      await steer([]);
+      result.turnSamples.push({ station, peak });
+      await steer(0, false);
     }
   } finally {
-    await steer([]);
+    await steer(0, false);
   }
   result.notes.push('Sustained carve was not confirmed by state samples bracketing the same screenshot.');
 }
@@ -487,7 +509,9 @@ try {
   });
   report.browser = browser.version();
   for (const scenario of scenes) {
-    const result = report.scenarios[scenario] = { speed: scenario === 'tour' ? tourSpeed : scenario === 'rescue' ? rescueSpeed : 1, screenshots: [], clips: [], errors: [], notes: [] };
+    // The existing quarter-speed QA option lets a screenshot straddle a brief
+    // loaded edge on software rendering. The clip and physics are still live.
+    const result = report.scenarios[scenario] = { speed: scenario === 'tour' ? tourSpeed : scenario === 'rescue' ? rescueSpeed : 0.25, screenshots: [], clips: [], errors: [], notes: [] };
     console.log(`${scenario} (${result.speed}x):`);
     try {
       await capture(browser, url, scenario, result);
