@@ -8,7 +8,7 @@ import { paintSurface } from '../art/ground';
 import type { Heightfield, Sun } from './heightfield';
 import { buildHeightfield, shadeHeightfield } from './heightfield';
 import { DRAPE, paintShade } from './masks';
-import { MapProjection } from './projection';
+import { MapProjection, VIEW, type MapCamera } from './projection';
 import type { TerrainDetail } from './renderer';
 import { SOFTWARE, TerrainRenderer } from './renderer';
 import { buildSpriteSheet } from './sprites';
@@ -50,12 +50,12 @@ export function probeTerrain(): TerrainProbe {
   }
 }
 
-export function createTerrain(props: readonly Prop[], frames: readonly Frame[], detail: TerrainDetail): Terrain | null {
+export function createTerrain(props: readonly Prop[], frames: readonly Frame[], detail: TerrainDetail, camera: MapCamera = VIEW): Terrain | null {
   if (!probeTerrain().available) return null;
   try {
     const started = performance.now();
     const field = buildHeightfield();
-    const projection = new MapProjection(field);
+    const projection = new MapProjection(field, camera);
     const shading = shadeHeightfield(field, projection.exaggeration, SUN);
     const standing = buildStanding(props);
     const sheet = buildSpriteSheet(frames);

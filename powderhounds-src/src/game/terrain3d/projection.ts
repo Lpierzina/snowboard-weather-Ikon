@@ -17,19 +17,26 @@ import { RESORT_BOUNDS } from '../../sim/relief';
 import { WORLD } from '../../sim/resort';
 import type { Heightfield } from './heightfield';
 
-/** Tunable: where the Dimensional Map is seen from. */
-export const VIEW = {
-  /** How far below the horizon the camera looks, in degrees. Lower shows more relief and hides more ground. */
-  pitch: 30,
-  /** Vertical scale of the relief. The riding rules never see this number. */
-  exaggeration: 1.8,
-  /** Distance from the camera to the middle of the mountain. Shorter is a stronger perspective. */
-  distance: 21000,
-  /** The world point that stays where it is on the map when the view changes. */
-  focus: { x: WORLD.width / 2, y: 2500 },
-  /** Sky kept above the highest peak when the whole resort is fitted, in world units. */
-  headroom: 520,
-} as const;
+export interface MapCamera {
+  /** Degrees below the horizon. Higher shows more of the slopes behind a ridge. */
+  pitch: number;
+  /** Display-only vertical scale, never read by the riding rules. */
+  exaggeration: number;
+  /** Shorter means stronger perspective; fit supplies the viewport-dependent magnification. */
+  distance: number;
+  focus: Readonly<Vec>;
+  /** Space above the playable skyline when fitted, in panorama units. */
+  headroom: number;
+}
+
+export const CAMERA_PRESETS = {
+  legacy: { pitch: 30, exaggeration: 1.8, distance: 21000, focus: { x: WORLD.width / 2, y: 2500 }, headroom: 520 },
+  cinematic: { pitch: 24, exaggeration: 1.16, distance: 13800, focus: { x: 1600, y: 2180 }, headroom: 440 },
+  survey: { pitch: 36, exaggeration: 1.08, distance: 17000, focus: { x: 1560, y: 2280 }, headroom: 420 },
+  alpine: { pitch: 28, exaggeration: 1.28, distance: 15600, focus: { x: 1600, y: 2210 }, headroom: 435 },
+} as const satisfies Record<string, MapCamera>;
+
+export const VIEW: MapCamera = CAMERA_PRESETS.cinematic;
 
 export interface Box {
   minX: number;
@@ -48,10 +55,10 @@ const mixBox = (a: Box, b: Box, t: number): Box => ({
 export class MapProjection {
   readonly sin: number;
   readonly cos: number;
-  readonly z0: number = VIEW.distance;
-  readonly exaggeration: number = VIEW.exaggeration;
-  readonly focusX: number = VIEW.focus.x;
-  readonly focusY: number = VIEW.focus.y;
+  readonly z0: number;
+  readonly exaggeration: number;
+  readonly focusX: number;
+  readonly focusY: number;
   /** Exaggerated height of the ground at the focus. */
   readonly focusH: number;
   /** The world rectangle and the resort, as they sit on the Dimensional Map. */
@@ -59,14 +66,18 @@ export class MapProjection {
   readonly resortBox: Box;
   private readonly visibility = new Map<number, boolean>();
 
-  constructor(readonly field: Heightfield) {
-    const pitch = (VIEW.pitch * Math.PI) / 180;
+  constructor(readonly field: Heightfield, camera: MapCamera = VIEW) {
+    const pitch = (camera.pitch * Math.PI) / 180;
     this.sin = Math.sin(pitch);
     this.cos = Math.cos(pitch);
+    this.z0 = camera.distance;
+    this.exaggeration = camera.exaggeration;
+    this.focusX = camera.focus.x;
+    this.focusY = camera.focus.y;
     this.focusH = field.sample(this.focusX, this.focusY) * this.exaggeration;
     this.worldBox = this.boxOf(0, WORLD.width, 0, WORLD.height);
     const resort = this.boxOf(RESORT_BOUNDS.minX, RESORT_BOUNDS.maxX, RESORT_BOUNDS.minY, RESORT_BOUNDS.maxY);
-    this.resortBox = { ...resort, minY: resort.minY - VIEW.headroom };
+    this.resortBox = { ...resort, minY: resort.minY - camera.headroom };
   }
 
   private boxOf(x0: number, x1: number, y0: number, y1: number): Box {
