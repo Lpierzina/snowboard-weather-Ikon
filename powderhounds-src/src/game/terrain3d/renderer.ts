@@ -303,7 +303,7 @@ export class TerrainRenderer {
       const v = field.ys.index(s.y);
       const sun = shading.sunlight[Math.round(v) * field.nx + Math.round(u)] / 255;
       const inside = s.x > 0 && s.x < WORLD.width && s.y > 0 && s.y < WORLD.height ? 1 : 0;
-      data.set([s.x, s.y, field.sample(s.x, s.y), s.scale, f.u0, f.v0, f.u1, f.v1, f.w, f.h, f.ox, f.oy, s.boost, s.fill, sun, inside], o);
+      data.set([s.x, s.y, field.sample(s.x, s.y), s.scale, f.u0, f.v0, f.u1, f.v1, f.w, f.h, f.ox, f.oy, s.boost ?? 1.15, s.fill, sun, inside], o);
       n++;
     }
     return { data: data.subarray(0, n * INSTANCE_FLOATS), count: n };

@@ -1,15 +1,14 @@
-// Everything that stands on the Dimensional Map's terrain: the trees and rocks the riding rules
-// collide with, the buildings, the lift, and the filler timber that makes the forest a forest when the
-// whole mountain is on screen. Positions are world coordinates; the renderer adds the height.
+// The gameplay trees and the visual-only timber between them. The world coordinates of the
+// gameplay scenery are never moved. Buildings, the lift and boulders are handled by structures.ts.
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
 import { dist } from '../../sim/geometry';
 import type { Vec } from '../../sim/geometry';
-import { fbm, forestDensity, hash2 } from '../../sim/relief';
-import { BUILDINGS, DRONE_PAD, LANDMARKS, LIFT, LIFT_TOWERS, NODES, PLAY_BOUNDS, WORLD, inBuilding, openSnow, routeClearance } from '../../sim/resort';
+import { fbm, forestDensity, hash2, smoothstep } from '../../sim/relief';
+import { BUILDINGS, LIFT_TOWERS, DRONE_PAD, LANDMARKS, LIFT, NODES, WORLD, inBuilding, openSnow, routeClearance, treelineY } from '../../sim/resort';
 import type { Prop } from '../../sim/scenery';
 import { treeFrame } from '../art/species';
-import { SKIRT } from './heightfield';
+import { SKIRT, type Heightfield } from './heightfield';
 
 export interface Standing {
   /** Sprite name on the terrain sheet. */
@@ -17,17 +16,16 @@ export interface Standing {
   x: number;
   y: number;
   scale: number;
-  /** How much it may grow when the whole mountain is on screen, so landmarks can be picked out. 1 never grows. */
-  boost: number;
+  boost?: number;
   /**
-   * 0 for what the game itself places: every tree a rider can hit, every building. 1 and 2 are filler
+   * 0 for what the game itself places. 1 and 2 are filler
    * timber, drawn only while the map is zoomed out; 2 is left out at low detail.
    */
   fill: 0 | 1 | 2;
 }
 
 /** How far the filler trees are spaced, inside the resort and out in the foothills, and how close one may stand to a tree the game placed. */
-const FILL = { inside: 40, outside: 50, clear: 26 } as const;
+const FILL = { inside: 43, outside: 62, clear: 24 } as const;
 
 /**
  * How thick the timber stands at a point, 0..1: the relief's own forest, broken into stands and
@@ -37,8 +35,9 @@ export function timber(x: number, y: number): number {
   const density = forestDensity(x, y);
   if (density <= 0) return 0;
   const inside = x > 0 && x < WORLD.width && y < WORLD.height - 100;
-  const patch = Math.max(0, Math.min(1, fbm(x / 430, y / 380) * 2.3 + 0.62));
-  return density * (inside ? 0.72 + 0.28 * patch : patch);
+  const stand = smoothstep(-0.25, 0.12, fbm(x / 470 + 9.3, y / 530 + 3.2));
+  const lower = smoothstep(25, 410, y - treelineY(x));
+  return density * lower * (inside ? 0.48 + 0.48 * stand : 0.22 + 0.73 * stand);
 }
 
 const PLACES: readonly Vec[] = (['bench-lz', 'bowl-bench', 'glades-gate', 'hourglass-toe', 'summit-station', 'ridge-cannon'] as const).map((id) => LANDMARKS[id].pos);
@@ -50,7 +49,7 @@ function nearPlace(p: Vec): boolean {
   return dist(p, NODES.plaza) < 220 || dist(p, LIFT.base) < 140;
 }
 
-export function buildStanding(props: readonly Prop[]): Standing[] {
+export function buildStanding(props: readonly Prop[], field: Heightfield): Standing[] {
   const out: Standing[] = [];
 
   // The game's own scenery, tree for tree.
@@ -58,9 +57,16 @@ export function buildStanding(props: readonly Prop[]): Standing[] {
   const taken = new Map<number, Vec[]>();
   const key = (x: number, y: number): number => Math.floor(x / cell) * 4096 + Math.floor(y / cell);
   for (const p of props) {
-    const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant}`;
-    out.push({ name, x: p.pos.x, y: p.pos.y, scale: p.scale, boost: p.kind === 'rock' || p.kind === 'krummholz' ? 1.2 : 1.55, fill: 0 });
-    if (p.kind === 'rock' || p.kind === 'krummholz') continue;
+    if (p.kind === 'rock') {
+      out.push({ name: `rock-${p.variant}`, x: p.pos.x, y: p.pos.y, scale: p.scale, fill: 0 });
+      continue;
+    }
+    const seed = hash2(Math.round(p.pos.x * 17), Math.round(p.pos.y * 13));
+    const name = p.kind === 'old-spruce' ? 'old-spruce'
+      : p.kind === 'krummholz' ? `alpine-${p.variant}`
+      : seed < 0.14 ? `young-${p.variant}` : treeFrame(p.pos, p.variant);
+    out.push({ name, x: p.pos.x, y: p.pos.y, scale: p.scale * (0.87 + 0.46 * seed), fill: 0 });
+    if (p.kind === 'krummholz') continue;
     const k = key(p.pos.x, p.pos.y);
     const list = taken.get(k);
     if (list) list.push(p.pos);
@@ -94,23 +100,26 @@ export function buildStanding(props: readonly Prop[]): Standing[] {
   for (let gy = 1780; gy < y1; row++) {
     const inResortRow = gy < 4700;
     for (let gx = x0; gx < x1; ) {
-      const inside = inResortRow && gx > PLAY_BOUNDS.minX - 20 && gx < WORLD.width - 40;
+      const inside = inResortRow && gx > -44 && gx < WORLD.width + 44;
       const step = inside ? FILL.inside : FILL.outside;
       const ix = Math.round(gx);
       const iy = Math.round(gy);
-      const p = { x: gx + (hash2(ix, iy) - 0.5) * step * 0.8 + (row % 2) * step * 0.5, y: gy + (hash2(iy, ix + 91) - 0.5) * step * 0.7 };
+      const p = { x: gx + (hash2(ix, iy) - 0.5) * step * 1.1 + (row % 2) * step * 0.46, y: gy + (hash2(iy, ix + 91) - 0.5) * step * 0.96 };
       gx += step;
       const density = timber(p.x, p.y);
       const roll = hash2(ix + 17, iy + 53);
       if (roll > density * 0.96) continue;
-      if (inside) {
+      if (p.x > 0 && p.x < WORLD.width && p.y < WORLD.height) {
         if (routeClearance(p) > -18 || openSnow(p, 0) || nearPlace(p) || crowded(p)) continue;
-        if (p.y > 4250 && roll > 0.4) continue;
+        if (p.y > 4250 && roll > 0.23) continue;
       }
+      const h = field.sample(p.x, p.y);
+      if (Math.max(Math.abs(h - field.sample(p.x + 19, p.y)), Math.abs(h - field.sample(p.x, p.y + 19))) > 26) continue;
       const size = hash2(ix + 5, iy + 29);
       const variant = Math.floor(hash2(ix + 3, iy + 7) * 2);
-      // Drawn larger than life, as a trail map draws its trees: they only show while the map is zoomed out.
-      out.push({ name: size > 0.93 ? 'old-spruce' : treeFrame(p, variant), x: p.x, y: p.y, scale: 1.05 + 0.45 * density + 0.55 * size * size, boost: 1, fill: (row + Math.round(gx / step)) % 2 === 0 ? 1 : 2 });
+      const treeline = p.y < treelineY(p.x) + 145;
+      const name = treeline ? `alpine-${variant}` : size > 0.94 ? 'old-spruce' : size < 0.16 ? `young-${variant}` : treeFrame(p, variant);
+      out.push({ name, x: p.x, y: p.y, scale: 0.92 + 0.36 * density + 0.76 * size * size, fill: roll < density * 0.59 ? 1 : 2 });
     }
     gy += gy < 4700 ? FILL.inside * 0.8 : FILL.outside * 0.8;
   }

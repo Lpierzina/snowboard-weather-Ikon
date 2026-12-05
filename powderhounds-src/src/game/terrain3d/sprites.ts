@@ -1,9 +1,7 @@
-// The handful of sprites the Dimensional Map stands on the terrain: trees, rocks, buildings and lift
-// towers. They are the same drawings the field view uses, repacked on their own sheet with wide
-// gutters so the sheet can be mipmapped without one sprite bleeding into the next.
+// Crown cutouts share one small mipmapped texture, separate from the Classic and field sprite atlas.
 
-import type { Frame } from '../art/atlas';
-import { SUPERSAMPLE, spriteCanvas } from '../art/atlas';
+import { SUPERSAMPLE, spriteCanvas, type Frame } from "../art/atlas";
+import { crown } from './crowns';
 
 export interface SheetFrame {
   /** Texture rectangle, 0..1. */
@@ -23,7 +21,8 @@ export interface SpriteSheet {
   frames: Map<string, SheetFrame>;
 }
 
-const TREES = ['spruce-0', 'spruce-1', 'fir-0', 'fir-1', 'pine-0', 'pine-1', 'old-spruce', 'krummholz-0', 'krummholz-1', 'rock-0', 'rock-1'];
+const TREES = ['spruce-0', 'spruce-1', 'fir-0', 'fir-1', 'pine-0', 'pine-1', 'old-spruce', 'young-0', 'young-1', 'alpine-0', 'alpine-1'];
+
 const PLACES = ['base-lodge', 'patrol-hut', 'aid-station', 'timberline-cache', 'ridge-cannon', 'terminal', 'tower-1', 'tower-2', 'tower-3', 'tower-4', 'tower-5'];
 export const SHEET_SPRITES: readonly string[] = [...TREES, ...PLACES];
 
@@ -31,24 +30,26 @@ const GUTTER = 12;
 const WIDTH = 2048;
 
 export function buildSpriteSheet(atlasFrames: readonly Frame[]): SpriteSheet {
-  const defs = SHEET_SPRITES.map((name) => {
+  const defs = [...SHEET_SPRITES, "rock-0", "rock-1"].map((name) => {
+    const tree = crown(name);
+    if (tree) return { name, ...tree };
     const f = atlasFrames.find((frame) => frame.name === name);
     if (!f) throw new Error(`Missing sprite ${name}`);
-    return { name, f, w: f.w, h: f.h };
-  }).sort((a, b) => b.h - a.h);
-  const spots: { name: string; x: number; y: number; f: Frame }[] = [];
+    return { name, canvas: spriteCanvas(name, SUPERSAMPLE), w: f.w / SUPERSAMPLE, h: f.h / SUPERSAMPLE, ox: f.ox, oy: f.oy };
+  }).sort((a, b) => b.canvas.height - a.canvas.height);
+  const spots: (typeof defs[number] & { x: number; y: number })[] = [];
   let x = GUTTER;
   let y = GUTTER;
   let shelf = 0;
   for (const d of defs) {
-    if (x + d.w + GUTTER > WIDTH) {
+    if (x + d.canvas.width + GUTTER > WIDTH) {
       x = GUTTER;
       y += shelf + GUTTER;
       shelf = 0;
     }
-    spots.push({ name: d.name, x, y, f: d.f });
-    x += d.w + GUTTER;
-    shelf = Math.max(shelf, d.h);
+    spots.push({ ...d, x, y });
+    x += d.canvas.width + GUTTER;
+    shelf = Math.max(shelf, d.canvas.height);
   }
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH;
@@ -57,16 +58,16 @@ export function buildSpriteSheet(atlasFrames: readonly Frame[]): SpriteSheet {
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
   const frames = new Map<string, SheetFrame>();
   for (const s of spots) {
-    ctx.drawImage(spriteCanvas(s.name, SUPERSAMPLE), s.x, s.y);
+    ctx.drawImage(s.canvas, s.x, s.y);
     frames.set(s.name, {
       u0: s.x / canvas.width,
       v0: s.y / canvas.height,
-      u1: (s.x + s.f.w) / canvas.width,
-      v1: (s.y + s.f.h) / canvas.height,
-      w: s.f.w / SUPERSAMPLE,
-      h: s.f.h / SUPERSAMPLE,
-      ox: s.f.ox,
-      oy: s.f.oy,
+      u1: (s.x + s.canvas.width) / canvas.width,
+      v1: (s.y + s.canvas.height) / canvas.height,
+      w: s.w,
+      h: s.h,
+      ox: s.ox,
+      oy: s.oy,
     });
   }
   return { canvas, frames };

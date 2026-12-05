@@ -54,7 +54,7 @@ export function createTerrain(props: readonly Prop[], frames: readonly Frame[], 
     const projection = new MapProjection(field, camera);
     const sun = lightDirection(light);
     const shading = shadeHeightfield(field, projection.exaggeration, sun);
-    const standing = buildStanding(props);
+    const standing = buildStanding(props, field);
     const sheet = buildSpriteSheet(frames);
     const texel = detail === 'low' ? 5 : 2.5;
     const decal = paintSurface(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h, texel);
