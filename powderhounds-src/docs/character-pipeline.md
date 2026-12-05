@@ -43,3 +43,32 @@ POWDERHOUNDS_MAP=classic node scripts/character-capture.mjs --only carve --no-vi
 ```
 
 The browser tools run the built game over loopback. `character-check` measures eight-guest muster at desktop High, desktop Low and a phone-sized touch viewport, and checks gamepad steering and braking by supplying controller input to the real browser polling path. `character-capture` drives the normal scenario UI and controls, uses the public view state to identify screenshot opportunities, and records the browser canvas/HUD via CDP with FFmpeg. Use `--out` to retain local captures, `--url` for a different bundle, and `--no-video` for screenshots only. Run browser checks serially on software-rendered hosts; other Chrome jobs change the wall-clock results. Full scene frame pacing includes terrain, weather, the HUD and browser rendering, and is not a GPU benchmark.
+
+## Visual QA
+
+The Hourglass tour captures at 1× show the red Lead, the line of eight named guests with distinct outfits and gear, and Moxie at the rear. The turn samples confirm a skier and snowboarder turning while all eight guest anchors are in view, plus a separate frame of the Lead steering. In the Riding Playground, a screenshot brackets two live downhill `carve` samples with right-edge intensity 0.48–0.49 (the existing 0.25× QA time scale makes screen capture possible without changing the riding model). Stormline captures cover Moxie sweeping and alerting, Tomas at the probe strike, and Ines waiting with the snowcat at Bowl Bench. Screen-space anchor checks exclude covered HUD areas, but cannot prove visibility behind other actors or scenery.
+
+Compared with the board, the rigged prototypes preserve the role colors, winter equipment, rider stance and orange rescue harness. They read as illustrated rather than materially realistic at field scale. Shoulder patches and goggle hardware lose definition at far zoom, the cab occupant is small, and a guest can overlap another actor at a regroup or at the probe strike. Those positions are owned by the existing gameplay. The captures document live play; the low frame delivery from software WebGL does not demonstrate final animation fluidity.
+
+## Measured cost
+
+Chrome 157 with SwiftShader, eight guests at muster, 2.6-second samples. The unchanged comparison is `9a64508`. Other browser checks were running on the same VM; differences between whole-frame samples are not a controlled estimate of animation overhead.
+
+| Profile | Unchanged browser frame p50 / p95 | New browser frame p50 / p95 | New rig paint + upload submission p95 |
+| --- | ---: | ---: | ---: |
+| Desktop High, 1440 × 900 | 150 / 350 ms | 133 / 183 ms | 17.7 ms |
+| Desktop Low, 1440 × 900 | 200 / 267 ms | 133 / 233 ms | 20.5 ms |
+| Touch viewport, 844 × 390 | 50 / 100 ms | 50 / 133 ms | 23.0 ms |
+
+The atlas occupies 2,094,336 bytes of raw texture space. On frames that changed a pose, upload submission was around 9–12 ms at the median in these software-rendered samples; the median across all frames was zero because unchanged slots are not repainted. There is no hardware GPU, physical controller or mobile device result. Bundle JS grew from 1,860,228 to 1,898,517 bytes uncompressed. The clips delivered 30 browser frames across 7.8 seconds of riding and 13 across 6.6 seconds of searching; the exported MP4 cadence repeats delivered frames.
+
+## Regression results
+
+- Production build and typecheck passed. All 450 PowderHounds Vitest tests and 38 root tests passed. No existing assertions were changed.
+- `STORMLINE-0412`: both staging variants reached the ground evacuation debrief. The timed WASD assertion failed on the shared software renderer (12 m and 18 m against the original `>20 m` assertion). The same assertion failed on the unmodified build (18 m). The subsequent movement, Moxie search/alert, probe, excavation and evacuations succeeded. Both variants reported no browser errors or failed asset requests.
+- `CLEARING-0907`: the existing air-evacuation script passed the drone, search/alert, rescue, handoff and helicopter debrief sequence, including Play Again and refresh. No browser errors or failed asset requests.
+- `KESTREL-TOUR-0601`: two desktop clean runs reached the full 7-of-7 debrief, 85/85 checks per run. Other runs on the shared VM missed the Lower Cache Road marker during the route edit. The underlying timing issue was not conclusively diagnosed; the existing suite and assertions are unchanged.
+- `HOURGLASS-TOUR-0801`: the upper-entry route passed 70/70 browser checks with touch-only input, including a map round trip, all regroup points and all eight guests accounted for at the lodge.
+- The terrain suite opened all four scenarios in Dimensional mode, checked marker projection and selection, switched to Classic and field view, persisted the mode, and verified Canvas fallback and terrain context recovery. The separate High/Low frame-time section timed out waiting for Fit Resort on both the updated and unchanged builds. High and Low field samples above used the existing graphics settings.
+- The touch sizing suite passed 113/113 checks for smaller phones, rotation, changing toolbars, safe areas and a tablet. Simulated controller input exercised the original browser Gamepad polling, steering, and braking. The existing game stores settings and supports same-seed restart, but does not save in-progress missions.
+- The focused title and Patrol Camera runs were not green: the title run had poster loading and readiness assertions fail; the Patrol Camera sizing run timed out during navigation to the game. Broader browser fixture combinations were not run to completion.
