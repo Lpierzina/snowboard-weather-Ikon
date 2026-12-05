@@ -3,8 +3,9 @@
 // x and y are world coordinates; zoom is screen pixels per map unit; t blends top-down (0) to dimensional (1).
 
 import { buildScenery } from '../sim/scenery';
-import { buildAtlas } from '../game/art/atlas';
+import { buildAtlas } from "../game/art/atlas";
 import { createTerrain } from '../game/terrain3d';
+import { DAYLIGHT } from '../game/terrain3d/light';
 import { CAMERA_PRESETS, VIEW, type MapCamera } from '../game/terrain3d/projection';
 
 const q = new URLSearchParams(location.search);
@@ -23,10 +24,14 @@ const camera: MapCamera = {
   focus: { x: num('focusX', base.focus.x, 700, 2500), y: num('focusY', base.focus.y, 1000, 3600) },
   headroom: num('headroom', base.headroom, 100, 800),
 };
+const light = {
+  azimuth: num('sunAz', DAYLIGHT.azimuth, 0, 360),
+  altitude: num('sunAlt', DAYLIGHT.altitude, 12, 72),
+};
 
 const started = performance.now();
 const atlas = buildAtlas();
-const terrain = createTerrain(buildScenery(), atlas.frames, q.get('detail') === 'low' ? 'low' : 'high', camera);
+const terrain = createTerrain(buildScenery(), atlas.frames, q.get('detail') === 'low' ? 'low' : 'high', camera, light);
 const lab: Record<string, unknown> = { ready: false };
 (window as unknown as { __lab: unknown }).__lab = lab;
 if (!terrain) {
@@ -54,6 +59,7 @@ if (!terrain) {
   lab.terrainMs = Math.round(terrain.buildMs);
   lab.stats = renderer.stats;
   lab.camera = camera;
+  lab.light = light;
   lab.time = () => renderer.timeFrame(getView());
   lab.ready = true;
 
@@ -75,6 +81,7 @@ if (!terrain) {
       ['pitch', 'Pitch °', camera.pitch], ['ex', 'Elevation scale', camera.exaggeration],
       ['distance', 'Distance', camera.distance], ['focusX', 'Focus east', camera.focus.x],
       ['focusY', 'Focus south', camera.focus.y], ['headroom', 'Sky headroom', camera.headroom],
+      ['sunAz', 'Sun azimuth °', light.azimuth], ['sunAlt', 'Sun altitude °', light.altitude],
       ['storm', 'Storm 0–1', num('storm', 0)],
     ] as const) {
       const row = document.createElement('label');

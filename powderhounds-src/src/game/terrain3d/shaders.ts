@@ -2,6 +2,8 @@
 // mesh, and the sprites that stand on it. All three share one camera, written out in `CAMERA` exactly
 // as MapProjection.project computes it on the CPU, so a click and a pixel agree.
 
+import { SURFACE } from "./surface";
+
 const CAMERA = /* glsl */ `
 uniform vec4 uView;   // focus x, focus y, exaggerated height at the focus, camera distance
 uniform vec3 uTilt;   // sin(pitch), cos(pitch), vertical exaggeration
@@ -65,11 +67,7 @@ precision highp float;
 uniform vec4 uView;
 uniform float uT;
 ${AIR}
-uniform sampler2D uDecal;  // roads, runs and pads, painted in world space
-uniform sampler2D uShadow; // shadows of trees and buildings
-uniform sampler2D uNoise;  // r: value, g/b: its slope
-uniform vec4 uDrape;       // world rectangle of the draped textures: x, y, 1/w, 1/h
-uniform vec3 uSun;         // unit vector to the sun: east, up, south
+${SURFACE}
 in vec3 vWorld;
 in vec4 vNormal;
 in vec4 vShade;
@@ -77,76 +75,7 @@ in float vDepth;
 out vec4 frag;
 
 void main() {
-  vec2 p = vWorld.xy;
-  float storm = uBounds.z;
-  vec3 n = normalize(vNormal.xyz);
-  float slope = 1.0 - n.y;
-  // Snow lies on the ground and is read from above. Rock stands up, so its grain is laid along the
-  // face: height stands in for the southward coordinate, or it would smear into vertical streaks.
-  vec2 face = vec2(p.x + p.y * 0.35, p.y * 0.5 - vWorld.z * 1.5);
-  vec4 broad = texture(uNoise, p / 620.0);
-  vec4 mid = texture(uNoise, p / 173.0 + 0.37);
-  vec4 fine = texture(uNoise, p / 41.0 + 0.71);
-  vec4 crag = texture(uNoise, face / 230.0 + 0.19);
-  vec4 grit = texture(uNoise, face / 52.0 + 0.53);
-
-  // Rock shows where the ground is too steep to hold snow. Named rock gives way soonest; wild ground
-  // above and around the resort next; the slopes people ride stay snow however steep they are.
-  float named = vShade.g;
-  float wild = vNormal.w;
-  float hold = mix(mix(0.95, 0.30, wild), 0.12, named);
-  float couloir = (texture(uNoise, vec2(p.x / 300.0, 0.4)).r - 0.5) * 0.3 * wild * (1.0 - named);
-  float rock = smoothstep(hold, hold + 0.13, slope + (crag.r - 0.5) * 0.2 + (grit.r - 0.5) * 0.1 + couloir);
-
-  // Detail the mesh is too coarse to carry: wind ripple on snow, fractures on rock.
-  vec2 ripple = (broad.gb - 0.5) * 0.9 + (mid.gb - 0.5) * 0.45 + (fine.gb - 0.5) * 0.2;
-  vec2 crack = (crag.gb - 0.5) * 1.6 + (grit.gb - 0.5) * 1.7;
-  vec3 nd = normalize(n + mix(vec3(ripple.x, 0.0, ripple.y) * 0.55, vec3(crack.x, crack.y * 0.4, crack.y), rock));
-
-  vec2 uv = (p - uDrape.xy) * uDrape.zw;
-  float draped = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-  vec4 decal = texture(uDecal, uv) * draped;
-  float thrown = texture(uShadow, uv).r * draped;
-
-  // Snow, with the timber's shade under the forest and whatever is painted on the surface over it.
-  vec3 snow = mix(vec3(0.95, 0.97, 1.0), vec3(0.87, 0.92, 1.0), broad.r);
-  float forest = vShade.b;
-  snow = mix(snow, vec3(0.42, 0.53, 0.70), forest * 0.6);
-  snow = snow * (1.0 - decal.a) + decal.rgb;
-
-  // Rock in strata that follow the height, split by cracks that run down the face, warm where it
-  // weathers, with snow caught on its ledges.
-  float bands = texture(uNoise, vec2(p.x / 1700.0 + crag.r * 0.22, vWorld.z / 78.0)).r;
-  float seam = texture(uNoise, vec2(p.x / 2600.0 + grit.r * 0.05, vWorld.z / 19.0)).r;
-  float cleft = texture(uNoise, vec2(face.x / 30.0, face.y / 260.0 + 0.3)).r;
-  vec3 stone = mix(vec3(0.24, 0.25, 0.31), vec3(0.60, 0.56, 0.53), clamp(bands * 0.55 + crag.r * 0.4 + grit.r * 0.25 - 0.12, 0.0, 1.0));
-  stone = mix(stone, vec3(0.44, 0.35, 0.30), smoothstep(0.5, 0.85, crag.r) * 0.5);
-  stone *= 1.0 - 0.34 * smoothstep(0.56, 0.72, seam) - 0.42 * smoothstep(0.6, 0.78, cleft);
-  float ledge = smoothstep(0.66, 0.36, slope + (grit.r - 0.5) * 0.5 + (crag.r - 0.5) * 0.3) * 0.8;
-  stone = mix(stone, vec3(0.90, 0.93, 0.99), ledge);
-  vec3 albedo = mix(snow, stone, rock);
-
-  // One low sun, the sky as fill, and the shadows: the mountain's own, then the trees'.
-  float facing = dot(nd, uSun);
-  float direct = mix(clamp((facing + 0.12) / 1.12, 0.0, 1.0), clamp(facing * 1.5, 0.0, 1.3), rock);
-  float open = vShade.a * (1.0 - thrown * 0.85 * (1.0 - rock));
-  float occlusion = vShade.r;
-  vec3 sunlight = mix(vec3(0.80, 0.69, 0.52), vec3(0.30, 0.32, 0.37), storm);
-  vec3 skylight = mix(vec3(0.43, 0.52, 0.72), vec3(0.42, 0.47, 0.57), storm) * (0.66 + 0.34 * nd.y);
-  vec3 bounce = vec3(0.07, 0.07, 0.08) * clamp(0.7 - facing, 0.0, 1.0);
-  vec3 light = (skylight + bounce) * mix(0.45, 1.0, occlusion) + sunlight * direct * open * mix(0.8, 1.0, occlusion);
-  vec3 color = albedo * light;
-  // A glint where the snow faces the sun square on.
-  color += vec3(1.0, 0.94, 0.84) * pow(clamp(facing, 0.0, 1.0), 12.0) * 0.12 * open * (1.0 - rock) * (1.0 - storm) * (1.0 - forest);
-
-  // Contour lines every fifty metres on open snow: quiet, but they draw the shape of a bowl.
-  float level = vWorld.z / 50.0;
-  float width = fwidth(level);
-  float line = 1.0 - smoothstep(0.7, 1.5, abs(fract(level - 0.5) - 0.5) / max(width, 1e-5));
-  color *= 1.0 - line * 0.12 * (1.0 - rock) * (1.0 - forest) * (1.0 - smoothstep(0.1, 0.26, width)) * (1.0 - decal.a);
-
-  color = air(color, p, vDepth);
-  frag = vec4(color, 1.0);
+  frag = vec4(alpineSurface(vWorld, vNormal, vShade, vDepth), 1.0);
 }
 `;
 
