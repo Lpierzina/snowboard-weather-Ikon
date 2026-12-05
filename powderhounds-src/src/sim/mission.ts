@@ -304,6 +304,7 @@ export class MissionSim {
         barkAge: 99,
         aboard: false,
         sends: 0,
+        searchDistance: 0,
       },
       tomas: {
         pos: { ...NODES.summit },

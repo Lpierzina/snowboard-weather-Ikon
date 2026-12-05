@@ -332,7 +332,7 @@ const ROPE_HEIGHT = 22;
 const TOWER_GROW = { from: 0.32, tower: 1.35, three: 1.75, terminal: 1.25 } as const;
 const FLAT_WORLD: Box = { minX: 0, maxX: WORLD.width, minY: 0, maxY: WORLD.height };
 /** Anything with a place in the scene. */
-type Placed = Phaser.GameObjects.GameObject & { x: number; y: number; visible: boolean; scrollFactorX: number };
+type Placed = Phaser.GameObjects.GameObject & { x: number; y: number; visible: boolean; alpha: number; scrollFactorX: number };
 
 export class WorldScene extends Phaser.Scene {
   private frames = new Map<string, Frame>();
@@ -371,6 +371,11 @@ export class WorldScene extends Phaser.Scene {
   private lifted = new WeakMap<object, number>();
   private moved: Placed[] = [];
   private movedAt: number[] = [];
+  /** Physical figures may be hidden by a nearer ridge; their map labels remain as the HUD cue. */
+  private terrainActors = new Set<Placed>();
+  private occluded: Placed[] = [];
+  private occludedAlpha: number[] = [];
+  private occludedActors = 0;
   private cableKey = '';
   private storm = 0;
   private opsAdjusted = false;
@@ -596,7 +601,11 @@ export class WorldScene extends Phaser.Scene {
       detail: renderer?.getDetail() ?? (this.app.settings.terrain === 'low' ? 'low' : 'high'),
       triangles: stats?.triangles ?? 0,
       sprites: stats?.sprites ?? 0,
+      drawCalls: stats?.drawCalls ?? 0,
       drawMs: stats?.drawMs ?? 0,
+      gpuMs: stats?.gpuMs ?? null,
+      gpuBytes: stats?.gpuBytes ?? 0,
+      occludedActors: this.occludedActors,
       frames: stats?.frames ?? 0,
       buildMs: this.terrain?.buildMs ?? 0,
       gpu: this.terrainProbe.gpu,
@@ -608,6 +617,11 @@ export class WorldScene extends Phaser.Scene {
     const terrain = this.terrain;
     if (!terrain || this.tilt <= 0) return null;
     return terrain.renderer.timeFrame(this.terrainView());
+  }
+
+  /** Developer instrumentation; no simulation state and no hidden mission information. */
+  performanceInfo(): { frameMs: number; updateMs: number } {
+    return { frameMs: this.frameMs, updateMs: this.updateMs };
   }
 
   private terrainView(): { x: number; y: number; zoom: number; t: number; width: number; height: number; storm: number } {
@@ -625,6 +639,9 @@ export class WorldScene extends Phaser.Scene {
     const t = this.tilt;
     this.moved.length = 0;
     this.movedAt.length = 0;
+    this.occluded.length = 0;
+    this.occludedAlpha.length = 0;
+    this.occludedActors = 0;
     if (!terrain) return;
     const canvas = terrain.renderer.canvas;
     const showing = t > 0 && !terrain.renderer.lost;
@@ -641,6 +658,12 @@ export class WorldScene extends Phaser.Scene {
       projection.warp(gx, gy, t, out);
       this.moved.push(obj);
       this.movedAt.push(obj.x, obj.y);
+      if (t > 0.98 && this.terrainActors.has(obj) && !projection.visible(gx, gy)) {
+        this.occluded.push(obj);
+        this.occludedAlpha.push(obj.alpha);
+        obj.alpha = 0;
+        this.occludedActors++;
+      }
       obj.x = out.x;
       // Something in the air stands as far above its place on the snow as a tower of that height would.
       obj.y = lift > 0 ? out.y - lift * (1 + (projection.scaleAt(gx, gy) * TILT.stand - 1) * t) : out.y;
@@ -657,6 +680,9 @@ export class WorldScene extends Phaser.Scene {
     }
     moved.length = 0;
     at.length = 0;
+    for (let i = 0; i < this.occluded.length; i++) this.occluded[i].alpha = this.occludedAlpha[i];
+    this.occluded.length = 0;
+    this.occludedAlpha.length = 0;
   }
 
   /** A world point on the map that is showing: itself on the classic map and in the field view. */
@@ -669,6 +695,32 @@ export class WorldScene extends Phaser.Scene {
     const at = this.cameras.main.getWorldPoint(x, y);
     if (this.tilt > 0 && this.terrain) return this.terrain.projection.unwarp(at.x, at.y, this.tilt);
     return { x: at.x, y: at.y };
+  }
+
+  /** All terrain surfaces under a screen point, nearest first, for detecting overlapping slopes. */
+  private screenToWorldHits(x: number, y: number): Vec[] {
+    const at = this.cameras.main.getWorldPoint(x, y);
+    if (this.tilt > 0.999 && this.terrain) return this.terrain.projection.intersections(at.x, at.y);
+    const one = this.screenToWorld(x, y);
+    return one ? [one] : [];
+  }
+
+  /** A route marker is an explicit target even when its ground lies behind a nearer ridge. */
+  private routeMarkerAtScreen(screen: Vec, finger: boolean): Vec | null {
+    const tour = this.app.sim.state.tour;
+    if (!tour || this.app.view !== 'ops') return null;
+    const reach = finger ? 30 : 20;
+    let best: Vec | null = null;
+    let nearest = reach;
+    for (const marker of [...tour.route, ...tour.hazards]) {
+      const on = this.worldToScreen(marker.pos);
+      const d = Math.hypot(on.x - screen.x, on.y - screen.y);
+      if (d < nearest) {
+        nearest = d;
+        best = marker.pos;
+      }
+    }
+    return best ? { ...best } : null;
   }
 
   /** The world rectangle and the resort, as they lie on the map that is showing. */
@@ -865,6 +917,23 @@ export class WorldScene extends Phaser.Scene {
     for (let i = 0; i < 4; i++) this.clueSprites.push(this.sprite(i % 2 ? 'clue-pole' : 'clue-glove', 0, 0).setVisible(false));
     for (let i = 0; i < 40; i++) this.puffs.push(this.sprite('puff', 0, 0).setVisible(false));
     for (let i = 0; i < 46; i++) this.paws.push(this.sprite('paw', 0, 0, DEPTH.rope + 3).setVisible(false));
+
+    const physical: Img[] = [
+      this.playerShadow,
+      this.snowmobile,
+      this.player,
+      this.moxie,
+      this.tomas,
+      this.cat,
+      this.sled,
+      this.patient,
+      this.tourSled,
+      ...this.sheltered,
+      this.leadRider.gear,
+      this.leadRider.gear2,
+    ];
+    for (const rider of this.guests) physical.push(rider.chair, rider.body, rider.gear, rider.gear2);
+    for (const img of physical) this.terrainActors.add(img);
   }
 
   private riderView(chair: Img, body: Img): RiderView {
@@ -1053,8 +1122,21 @@ export class WorldScene extends Phaser.Scene {
         app.pointerWorld = this.screenToWorld(point.x, point.y);
       },
       tap: (tap) => {
+        // Some touch browsers emit a compatibility click after the HUD button has switched views.
+        // It must not land on the newly revealed map and replace the player's selection.
+        if (performance.now() - app.viewChangedAt < 250) return;
         // Above the skyline of the Dimensional Map there is no mountain under the pointer: that is a click on nothing too.
-        const pos = this.screenToWorld(tap.x, tap.y) ?? { x: -1e5, y: -1e5 };
+        const screen = { x: tap.x, y: tap.y };
+        const placing = tap.secondary || app.tourTool !== null || app.tourMove !== null;
+        // Existing markers are explicit screen targets, except while a tool is waiting for a new
+        // ground position—the requested destination must not snap back to a nearby marker.
+        const marker = !placing ? this.routeMarkerAtScreen(screen, tap.kind !== 'mouse') : null;
+        const hits = marker ? [marker] : this.screenToWorldHits(tap.x, tap.y);
+        const pos = hits[0] ?? { x: -1e5, y: -1e5 };
+        if (!marker && app.view === 'ops' && this.tilt > 0.999 && placing && hits.length > 1) {
+          app.toast('Slopes overlap here. Press P for Classic 2D to place this point on hidden terrain.', 'warn');
+          return;
+        }
         if (app.view === 'ops' && !inWorld(pos)) {
           // The foothills around the resort are scenery. A click out there is a click on nothing: it can
           // clear the selection, but it never selects, targets or sets a waypoint.
@@ -1062,7 +1144,7 @@ export class WorldScene extends Phaser.Scene {
           return;
         }
         const ordered = !tap.secondary && app.view === 'field' && usable() && app.targeting === null;
-        app.worldClick(pos, tap.secondary, this.hitTest(pos, { x: tap.x, y: tap.y }, tap.kind !== 'mouse'));
+        app.worldClick(pos, tap.secondary, this.hitTest(pos, screen, tap.kind !== 'mouse'));
         // The ring marks a place the patroller was sent. A tap that placed a target sent nobody.
         if (ordered) this.rings.push({ pos, born: app.now, life: 0.5, color: 0xffffff, maxRadius: 26 });
       },
@@ -1252,7 +1334,35 @@ export class WorldScene extends Phaser.Scene {
         if (screen.x >= box.x && screen.x <= box.x + box.w && screen.y >= box.y && screen.y <= box.y + box.h) landmark = box.id as LandmarkId;
       }
     }
-    const zone = zoneAt(pos)?.id ?? null;
+    let zone = zoneAt(pos)?.id ?? null;
+    if (tilted) {
+      // The first terrain hit may be a ridge in front of the zone whose visible chip was pressed.
+      // Resolve the explicit zone chip in screen space, just as landmarks are resolved above.
+      let chip: ZoneId | null = null;
+      let chipDistance = Infinity;
+      for (const id of Object.keys(ZONES) as ZoneId[]) {
+        const d = dist(this.onMap(ZONES[id].anchor), from);
+        if (d < best && d < chipDistance) {
+          chip = id;
+          chipDistance = d;
+        }
+      }
+      if (chip) {
+        zone = chip;
+        if (landmark && chipDistance <= away(landmark)) landmark = null;
+      }
+      // A displaced zone name is also an accessible control for terrain behind a ridge.
+      if (screen) {
+        for (const box of this.labelBoxes) {
+          if (!(box.id in ZONES) || screen.x < box.x || screen.x > box.x + box.w || screen.y < box.y || screen.y > box.y + box.h) continue;
+          // A precise landmark marker remains the more specific target when a displaced zone label
+          // happens to overlap it; the zone's own chip is resolved by distance above.
+          if (landmark) break;
+          zone = box.id as ZoneId;
+          break;
+        }
+      }
+    }
     // With the whole resort on a phone, a fingertip's reach around a marker covers a good part of the zone beside it.
     // A touch nearer the zone's own name than the marker is meant for the zone.
     if (finger && landmark && zone && !BUILDINGS.some((b) => b.id === landmark)) {
@@ -3243,14 +3353,22 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** Where each tour marker is drawn, in screen pixels, for the browser checks. */
-  tourMarkerInfo(): { id: number; kind: string; name: string; world: Vec; screen: Vec; visible: boolean }[] {
+  tourMarkerInfo(): { id: number; kind: string; name: string; world: Vec; screen: Vec; visible: boolean; terrainVisible: boolean }[] {
     const t = this.app.sim.state.tour;
     if (!t) return [];
-    const out: { id: number; kind: string; name: string; world: Vec; screen: Vec; visible: boolean }[] = [];
+    const out: { id: number; kind: string; name: string; world: Vec; screen: Vec; visible: boolean; terrainVisible: boolean }[] = [];
     const add = (id: number, kind: string, name: string, index: number): void => {
       const img = this.tourMarkers[index];
       if (!img) return;
-      out.push({ id, kind, name, world: { x: img.x, y: img.y }, screen: this.worldToScreen({ x: img.x, y: img.y }), visible: img.visible });
+      out.push({
+        id,
+        kind,
+        name,
+        world: { x: img.x, y: img.y },
+        screen: this.worldToScreen({ x: img.x, y: img.y }),
+        visible: img.visible,
+        terrainVisible: this.tilt <= 0 || !this.terrain || this.terrain.projection.visible(img.x, img.y),
+      });
     };
     t.route.forEach((p, i) => add(p.id, p.regroup ? 'regroup' : 'waypoint', p.name, i));
     t.hazards.forEach((h, i) => add(h.id, h.kind, h.name, t.route.length + i));

@@ -120,22 +120,22 @@ export class WarpGraphics extends Phaser.GameObjects.Graphics {
   }
 
   override fillPath(): this {
-    if (this.warped) this.lay();
+    if (this.warped) this.lay(false);
     return super.fillPath();
   }
 
   override strokePath(): this {
-    if (this.warped) this.lay();
+    if (this.warped) this.lay(true);
     return super.strokePath();
   }
 
   /** A world point as this object draws it, on the map. */
   private land(x: number, y: number): { x: number; y: number } {
-    return (this.warp.projection as MapProjection).warp(x, y + this.lift, this.warp.t, this.scratch, this.lift);
+    return (this.warp.projection as MapProjection).warp(x, y, this.warp.t, this.scratch, this.lift);
   }
 
   /** Writes the collected path into the command buffer, on the map. */
-  private lay(): void {
+  private lay(depthAware: boolean): void {
     const path = this.warpPath;
     const count = path.length / 3;
     super.beginPath();
@@ -168,6 +168,7 @@ export class WarpGraphics extends Phaser.GameObjects.Graphics {
       }
     }
 
+    let penDown = false;
     const put = (x: number, y: number, kind: number): void => {
       let px = x + dx;
       let py = y + dy;
@@ -176,8 +177,12 @@ export class WarpGraphics extends Phaser.GameObjects.Graphics {
         px += (at.x - px) * ground;
         py += (at.y - py) * ground;
       }
-      if (kind === MOVE) super.moveTo(px, py);
+      // Ground strokes disappear behind a nearer ridge. Filled areas remain whole: splitting a
+      // polygon command would fill each fragment back to its own start and create false wedges.
+      const hidden = depthAware && ground > 0.9 && this.warp.t > 0.98 && !(this.warp.projection as MapProjection).visible(x, y + this.lift);
+      if (kind === MOVE || hidden || !penDown) super.moveTo(px, py);
       else super.lineTo(px, py);
+      penDown = !hidden;
     };
 
     let lastX = 0;

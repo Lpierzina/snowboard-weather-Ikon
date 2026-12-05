@@ -169,7 +169,7 @@ export class Player {
     return this.page.evaluate(() => window.__powderhounds.state);
   }
   info() {
-    return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, seed: window.__powderhounds.seed, controls: window.__powderhounds.controls, tools: window.__powderhounds.tourTools, w: window.innerWidth, h: window.innerHeight }));
+    return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, map: window.__powderhounds.map, seed: window.__powderhounds.seed, controls: window.__powderhounds.controls, tools: window.__powderhounds.tourTools, w: window.innerWidth, h: window.innerHeight }));
   }
   project(pos) {
     return this.page.evaluate((p) => window.__powderhounds.project(p), pos);
@@ -290,10 +290,24 @@ export class Player {
 
   /** Press a place on the operations map. */
   async pressMap(pos) {
+    await this.page.waitForFunction(() => !Array.from(document.querySelectorAll('.toast')).some((t) => /Classic 2D/i.test(t.textContent ?? '')), null, { timeout: 6000 }).catch(() => {});
     const p = await this.showOnMap(pos);
     if (this.touch) await this.fingers.tap(p.x, p.y);
     else await this.page.mouse.click(p.x, p.y);
     await sleep(140);
+    const hidden = await this.page.evaluate(() => Array.from(document.querySelectorAll('.toast')).some((t) => /Classic 2D/i.test(t.textContent ?? '')));
+    if (hidden && (await this.info()).map.mode === 'dimensional') {
+      // This is the player-facing fallback for a folded sight line: use the visible 2D control,
+      // make the same placement without guessing an offset, then return to the requested test view.
+      await this.press('[data-act="map-mode"]');
+      await this.page.waitForFunction(() => window.__powderhounds.map.mode === 'classic' && window.__powderhounds.camera.tilt < 0.01, null, { timeout: 15000 });
+      const flat = await this.showOnMap(pos);
+      if (this.touch) await this.fingers.tap(flat.x, flat.y);
+      else await this.page.mouse.click(flat.x, flat.y);
+      await sleep(140);
+      await this.press('[data-act="map-mode"]');
+      await this.page.waitForFunction(() => window.__powderhounds.map.mode === 'dimensional' && window.__powderhounds.camera.tilt > 0.99, null, { timeout: 15000 });
+    }
     return p;
   }
 

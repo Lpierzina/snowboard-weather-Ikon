@@ -30,7 +30,10 @@ const ONLY = arg('only', null);
 const ORIGIN = arg('origin', null);
 const CHROME = process.env.CHROME ?? '/usr/local/bin/google-chrome';
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
-const CHROME_ARGS = ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+const CHROME_ARGS =
+  process.env.POWDERHOUNDS_GPU === 'hardware'
+    ? ['--no-sandbox', '--enable-gpu', '--ignore-gpu-blocklist']
+    : ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 const ZONES = {
   'north-bowl': { name: 'North Bowl', pos: { x: 1180, y: 1080 } },
@@ -574,6 +577,30 @@ async function scenarios(browser, origin) {
         await sleep(120);
       }
       ok(tried >= 5 && picked === tried, `${scenario.seed}: a click on a route marker selects that marker`, `${picked} of ${tried}${failed.length ? `; missed ${failed.join(', ')}` : ''}`);
+      if (scenario.seed === 'HOURGLASS-TOUR-0801') {
+        let hidden = null;
+        for (let i = 0; i < st.tour.route.length - 1 && !hidden; i++) {
+          const a = st.tour.route[i].pos;
+          const b = st.tour.route[i + 1].pos;
+          for (let k = 0; k <= 20; k++) {
+            const world = { x: a.x + ((b.x - a.x) * k) / 20, y: a.y + ((b.y - a.y) * k) / 20 };
+            const screen = await s.project(world);
+            const back = await s.unproject(screen);
+            if (back && dist(back, world) > 8) {
+              hidden = { world, screen, back };
+              break;
+            }
+          }
+        }
+        ok(!!hidden, 'Hourglass: the check found the Bowl Traverse segment hidden by the nearer slope', hidden ? `${Math.round(dist(hidden.world, hidden.back))} m behind` : 'none');
+        if (hidden) {
+          const beforeWaypoint = JSON.stringify((await s.state()).waypoint);
+          await page.mouse.click(hidden.screen.x, hidden.screen.y, { button: 'right' });
+          await sleep(250);
+          const note = (await page.textContent('.toasts')) ?? '';
+          ok(JSON.stringify((await s.state()).waypoint) === beforeWaypoint && /Classic 2D/i.test(note), 'An ambiguous waypoint is not snapped to the nearer slope; the map offers Classic 2D', note.trim());
+        }
+      }
       // Placing a marker with a tool puts it under the pointer.
       const spot = { x: 2050, y: 3300 };
       const count = st.tour.route.length + st.tour.hazards.length;
@@ -789,8 +816,9 @@ async function detail(browser, origin) {
     for (let i = 0; i < 5; i++) samples.push(await page.evaluate(() => window.__powderhounds.terrainFrame()));
     return median(samples);
   };
-  const high = await s.map();
+  let high = await s.map();
   const highFit = await time();
+  high = await s.map();
   // Standing still costs nothing: the terrain is only drawn again when the picture changes.
   const framesBefore = (await s.map()).frames;
   await sleep(1500);
@@ -808,8 +836,9 @@ async function detail(browser, origin) {
   await page.click('[data-act="close-overlay"]');
   await page.waitForFunction(() => window.__powderhounds.map.detail === 'low', null, { timeout: 30000 });
   await s.settle();
-  const low = await s.map();
+  let low = await s.map();
   const lowFit = await time();
+  low = await s.map();
   ok(high.detail === 'high' && low.detail === 'low' && low.triangles < high.triangles * 0.4, 'Terrain detail: Low draws a mesh a quarter the size', `${high.triangles} -> ${low.triangles} triangles`);
   await s.shot('dimensional-low-detail-1366x900');
   await s.wheelAt(SLICE, -520);
@@ -823,12 +852,13 @@ async function detail(browser, origin) {
     software: high.software,
     viewport: '1366x900',
     buildMs: Math.round(high.buildMs),
-    high: { triangles: high.triangles, sprites: high.sprites, fitFrameMs: Math.round(highFit * 10) / 10, sliceFrameMs: Math.round(highSlice * 10) / 10 },
-    low: { triangles: low.triangles, sprites: low.sprites, fitFrameMs: Math.round(lowFit * 10) / 10, sliceFrameMs: Math.round(lowSlice * 10) / 10 },
+    resourceMiB: Math.round((high.gpuBytes / 1048576) * 10) / 10,
+    high: { drawCalls: high.drawCalls, triangles: high.triangles, sprites: high.sprites, cpuSubmitMs: Math.round(high.drawMs * 100) / 100, gpuMs: high.gpuMs, fitFrameMs: Math.round(highFit * 10) / 10, sliceFrameMs: Math.round(highSlice * 10) / 10 },
+    low: { drawCalls: low.drawCalls, triangles: low.triangles, sprites: low.sprites, cpuSubmitMs: Math.round(low.drawMs * 100) / 100, gpuMs: low.gpuMs, fitFrameMs: Math.round(lowFit * 10) / 10, sliceFrameMs: Math.round(lowSlice * 10) / 10 },
   };
   report.performance = perf;
   console.log(`  perf  ${perf.gpu}`);
-  console.log(`  perf  built in ${perf.buildMs} ms`);
+  console.log(`  perf  built in ${perf.buildMs} ms; estimated resources ${perf.resourceMiB} MiB`);
   console.log(`  perf  high: ${perf.high.triangles} triangles, ${perf.high.sprites} sprites, ${perf.high.fitFrameMs} ms a frame fitted, ${perf.high.sliceFrameMs} ms zoomed in`);
   console.log(`  perf  low:  ${perf.low.triangles} triangles, ${perf.low.sprites} sprites, ${perf.low.fitFrameMs} ms a frame fitted, ${perf.low.sliceFrameMs} ms zoomed in`);
   if (perf.software) console.log('  perf  WebGL is running on the processor here, so these are not the frame times of a machine with graphics hardware.');

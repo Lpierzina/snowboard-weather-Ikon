@@ -148,7 +148,7 @@ class Player {
     return this.page.evaluate(() => window.__powderhounds.state);
   }
   info() {
-    return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, controls: window.__powderhounds.controls, w: window.innerWidth, h: window.innerHeight }));
+    return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, controls: window.__powderhounds.controls, map: window.__powderhounds.map, w: window.innerWidth, h: window.innerHeight }));
   }
   project(pos) {
     return this.page.evaluate((p) => window.__powderhounds.project(p), pos);
@@ -278,9 +278,11 @@ class Player {
     return this.page.evaluate(({ x, y }) => x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight && document.elementFromPoint(x, y)?.tagName === 'CANVAS', point);
   }
   async settle(pos) {
+    const software = (await this.info()).map.software;
+    if (software) await sleep(1200);
     let p = await this.project(pos);
     for (let i = 0; i < 40; i++) {
-      await sleep(70);
+      await sleep(software ? 260 : 70);
       const next = await this.project(pos);
       const moved = Math.hypot(next.x - p.x, next.y - p.y);
       p = next;
@@ -364,7 +366,7 @@ class Player {
     if (!(await this.onCanvas(p))) throw new Error(`World point ${Math.round(pos.x)},${Math.round(pos.y)} is not clickable on screen (${Math.round(p.x)},${Math.round(p.y)})`);
     if (this.touch) await this.touch.tap(p.x, p.y);
     else await this.page.mouse.click(p.x, p.y, { button });
-    await sleep(80);
+    await sleep((await this.info()).map.software ? 350 : 80);
     return p;
   }
 
@@ -805,7 +807,11 @@ async function desktop(browser, origin, seed) {
     await p.press('[data-act="fit"]');
     await sleep(600);
     await p.press('[data-act="radio-toggle"]');
-    await sleep(250);
+    await page.waitForFunction(
+      () => document.querySelector('[data-act="radio-toggle"]')?.getAttribute('aria-expanded') === 'true' || !!document.querySelector('.radio.is-open, .radio--open'),
+      null,
+      { timeout: 30000 },
+    );
     const logOpen = await page.evaluate(() => document.querySelector('[data-act="radio-toggle"]')?.getAttribute('aria-expanded') === 'true' || !!document.querySelector('.radio.is-open, .radio--open'));
     check.ok(logOpen, 'The radio log still opens');
     await clearOfControls(p, check, 'Radio log open');

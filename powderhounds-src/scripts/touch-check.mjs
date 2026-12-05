@@ -169,7 +169,7 @@ class Player {
     return this.page.evaluate(() => window.__powderhounds.state);
   }
   info() {
-    return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, seed: window.__powderhounds.seed, controls: window.__powderhounds.controls, w: window.innerWidth, h: window.innerHeight }));
+    return this.page.evaluate(() => ({ view: window.__powderhounds.view, camera: window.__powderhounds.camera, map: window.__powderhounds.map, seed: window.__powderhounds.seed, controls: window.__powderhounds.controls, w: window.innerWidth, h: window.innerHeight }));
   }
   project(pos) {
     return this.page.evaluate((p) => window.__powderhounds.project(p), pos);
@@ -269,9 +269,11 @@ class Player {
   }
 
   async settle(pos) {
+    const software = (await this.info()).map.software;
+    if (software) await sleep(1200);
     let p = await this.project(pos);
     for (let i = 0; i < 40; i++) {
-      await sleep(70);
+      await sleep(software ? 1200 : 70);
       const next = await this.project(pos);
       const moved = Math.hypot(next.x - p.x, next.y - p.y);
       p = next;
@@ -745,7 +747,8 @@ async function mapGestures(p, check, plan) {
   await sleep(200);
   const zo = (await p.info()).camera.zoom;
   await p.tap('[data-act="fit"]', { reveal: false });
-  await page.waitForFunction(() => !window.__powderhounds.fit().adjusted, null, { timeout: 5000 });
+  // One software-rendered dimensional frame can take about a second; Fit Resort is an animation over several.
+  await page.waitForFunction(() => !window.__powderhounds.fit().adjusted, null, { timeout: 60000 });
   const fit = await page.evaluate(() => ({ zoom: window.__powderhounds.camera.zoom, fit: window.__powderhounds.fit().zoom }));
   check.ok(zi > zb * 1.2 && zo < zi * 0.9 && Math.abs(fit.zoom - fit.fit) < 0.002, 'Zoom In, Zoom Out and Fit Resort work by touch', `${zb.toFixed(3)} -> ${zi.toFixed(3)} -> ${zo.toFixed(3)} -> fit ${fit.zoom.toFixed(3)}`);
   await auditTargets(p, check, 'Map with the sheet folded');
@@ -798,7 +801,11 @@ async function briefing(p, check, plan) {
   await p.setView('ops');
   const info = await p.info();
   s = await p.state();
-  check.ok(info.controls.selection.zone === zone && s.waypoint?.label === 'North Bowl' && s.mark === zone, 'Switching to the field view and back keeps the selected zone and the waypoint');
+  check.ok(
+    info.controls.selection.zone === zone && s.waypoint?.label === 'North Bowl' && s.mark === zone,
+    'Switching to the field view and back keeps the selected zone and the waypoint',
+    `selection ${info.controls.selection.zone ?? 'none'}, waypoint ${s.waypoint?.label ?? 'none'}, mark ${s.mark ?? 'none'}`,
+  );
   await p.closePanel();
 
   // Stage the snowcat and head out, both further down the briefing sheet.

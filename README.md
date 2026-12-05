@@ -218,7 +218,9 @@ npm run powderhounds:hourglass-check # plays The Hourglass Traverse nine ways on
 npm run powderhounds:terrain-check # the Dimensional Map: clicks, zoom, the switch to the classic map, all four scenarios, an upright phone, no-WebGL fallback, frame times, with screenshots
 ```
 
-Every browser check opens on the map the game picks for the machine, which in a headless Chrome without a GPU is the classic one. `POWDERHOUNDS_MAP=dimensional` (or `classic`) in front of any of them holds every page it opens in that view. `terrain-check` always tests both.
+Every browser check opens on the map the game picks for the machine, which in a headless Chrome without a GPU is the classic one. `POWDERHOUNDS_MAP=dimensional` (or `classic`) in front of any of them starts every page in that view while retaining the in-game switch. `terrain-check` always tests both.
+
+For GPU measurements, open the game with `?map=dimensional&perf=1`. See the [stabilization notes](powderhounds-src/docs/dimensional-map-validation.md) and the [repeatable Windows hardware procedure](powderhounds-src/docs/dimensional-map-benchmark.md).
 
 `tour-check` plays whole tours through the page with real mouse, keyboard and touch events: a clean run on each kind of screen, a guest who misses the Cache Road turn (called back in one, lost and found in the other), a tree-well rescue by sled and by snowcat, an avalanche with two guests caught, and groups of five and ten. `--only clean,avalanche` runs some of them, `--speed` sets the simulation speed (3 by default), and `--captures <dir>` copies the named pictures there.
 
