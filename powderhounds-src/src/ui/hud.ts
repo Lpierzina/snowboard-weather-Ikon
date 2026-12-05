@@ -8,6 +8,8 @@ import type { Layout } from '../app/touch';
 import { layoutOf, stickVector } from '../app/touch';
 import { spriteCanvas } from '../game/art/atlas';
 import { PAL } from '../game/art/palette';
+import { characterPortrait } from '../game/characters/atlas';
+import { GUEST_COLORS } from '../game/characters/manifest';
 import { droneAirborne } from '../sim/drone';
 import type { LandmarkId, ZoneId } from '../sim/resort';
 import { EDGES, LANDMARKS, MANAGED_ZONE_IDS, WORLD, ZONES } from '../sim/resort';
@@ -34,15 +36,10 @@ interface CameraTarget {
 }
 
 const PORTRAITS: Record<string, { sprite: string; focusY: number }> = {
-  lead: { sprite: 'lead-f-0', focusY: 0.02 },
-  moxie: { sprite: 'moxie-sit', focusY: 0.1 },
-  tomas: { sprite: 'tomas-f-0', focusY: 0.02 },
-  ines: { sprite: 'snowcat', focusY: 0.4 },
   flight: { sprite: 'heli', focusY: 0.5 },
   patient: { sprite: 'guest-1-sit', focusY: 0.1 },
   drone: { sprite: 'drone', focusY: 0.5 },
   people: { sprite: 'sheltered', focusY: 0.5 },
-  group: { sprite: 'skier-4-f', focusY: 0.02 },
 };
 
 /**
@@ -157,6 +154,11 @@ export class Hud {
 
   private paintPortraits(): void {
     const style = this.root.style;
+    for (const key of ['lead', 'moxie', 'tomas', 'ines'] as const) {
+      style.setProperty(`--portrait-${key}`, characterPortrait(key));
+    }
+    GUEST_COLORS.forEach((_, outfit) => style.setProperty(`--portrait-guest-${outfit}`, characterPortrait(outfit)));
+    style.setProperty('--portrait-group', characterPortrait(4));
     for (const [key, p] of Object.entries(PORTRAITS)) {
       try {
         const sprite = spriteCanvas(p.sprite, 1);

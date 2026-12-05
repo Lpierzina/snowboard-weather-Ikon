@@ -2,6 +2,7 @@
 // atlas at startup. No image files, no external assets.
 
 import { INK, PAL } from './palette';
+import { drawRider } from '../characters/rider-art';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -748,9 +749,6 @@ const GUESTS: Person[] = [
   { jacket: '#7a5a3c', jacketDark: '#553c26', pants: '#39506e', helmet: '#49d6c4' },
 ];
 
-/** Jacket colours by outfit, for the roster in the HUD. */
-export const OUTFIT_JACKETS: readonly string[] = GUESTS.map((g) => g.jacket);
-
 for (const [name, who] of [
   ['lead', LEAD],
   ['tomas', TOMAS],
@@ -881,10 +879,7 @@ GUESTS.forEach((g, i) => {
   def(`boarder-${i}-b`, 52, 64, 0.5, 60 / 64, (c) => boarderWide(c, 26, 60, { ...g, back: true }));
   // One broad board, nose to the right, with a binding under each boot.
   def(`deck-${i}`, 58, 20, 0.5, 0.5, (c) => {
-    rr(c, 3, 4, 52, 12, 6, DECKS[i], 2.6);
-    rr(c, 8, 6.5, 42, 3, 1.5, 'rgba(255,255,255,0.45)', 0);
-    rr(c, 17, 3.5, 5, 13, 1.5, INK, 0);
-    rr(c, 36, 3.5, 5, 13, 1.5, INK, 0);
+    deck(c, DECKS[i]);
   });
 });
 
@@ -897,15 +892,34 @@ def('boarder-lead-toe', 48, 64, 0.5, 60 / 64, (c) => boarderSide(c, 22, 60, LEAD
 def('boarder-lead-heel', 48, 64, 0.5, 60 / 64, (c) => boarderSide(c, 22, 60, LEAD, 'heel'));
 def('boarder-lead-f', 52, 64, 0.5, 60 / 64, (c) => boarderWide(c, 26, 60, LEAD));
 def('boarder-lead-b', 52, 64, 0.5, 60 / 64, (c) => boarderWide(c, 26, 60, { ...LEAD, back: true }));
-def('deck-lead', 58, 20, 0.5, 0.5, (c) => {
-  rr(c, 3, 4, 52, 12, 6, PAL.patrolRed, 2.6);
-  rr(c, 25, 4, 8, 12, 0, '#f2f4f8', 0);
-  rr(c, 27.6, 6, 2.8, 8, 0, PAL.patrolRed, 0);
-  rr(c, 25.6, 8.6, 6.8, 2.8, 0, PAL.patrolRed, 0);
-  rr(c, 3, 4, 52, 12, 6, null, 2.6);
-  rr(c, 15, 3.5, 5, 13, 1.5, INK, 0);
-  rr(c, 38, 3.5, 5, 13, 1.5, INK, 0);
-});
+def('deck-lead', 58, 20, 0.5, 0.5, (c) => deck(c, PAL.patrolRed, true));
+
+function deck(c: Ctx, color: string, patrol = false): void {
+  const top = c.createLinearGradient(0, 4, 0, 16);
+  top.addColorStop(0, color);
+  top.addColorStop(1, '#28354b');
+  rr(c, 3, 4, 52, 12, 6, color, 1.4);
+  rr(c, 4, 5, 50, 10, 5, color, 0);
+  c.save();
+  c.beginPath();
+  c.roundRect(4, 5, 50, 10, 5);
+  c.clip();
+  c.fillStyle = top;
+  c.fillRect(4, 5, 50, 10);
+  seg(c, [5, 13, 18, 8, 43, 8, 50, 5], 'rgba(240,248,255,0.6)', 1.3);
+  seg(c, [45, 12, 51, 10], 'rgba(255,255,255,0.32)', 1.2);
+  if (patrol) {
+    rr(c, 25, 5, 8, 10, 1.2, '#f2f4f8', 0);
+    rr(c, 27.8, 6, 2.4, 8, 0, PAL.patrolRed, 0);
+    rr(c, 25.8, 8.8, 6.4, 2.4, 0, PAL.patrolRed, 0);
+  }
+  c.restore();
+  for (const x of [21, 37]) {
+    rr(c, x - 2.6, 4, 5.2, 12, 1.7, '#132237', 0);
+    seg(c, [x - 1.7, 7, x + 1.7, 7], '#b1cce1', 1);
+    seg(c, [x - 1.7, 12, x + 1.7, 12], '#7994ab', 1.15);
+  }
+}
 
 // Two narrow skis, tips to the right, a boot's width apart: what hangs under a chair.
 def('skis', 58, 20, 0.5, 0.5, (c) => {
@@ -918,9 +932,12 @@ def('skis', 58, 20, 0.5, 0.5, (c) => {
 
 // One ski, tip to the right. On the snow a skier's two skis are placed apart, so each can lead, tip and edge on its own.
 def('ski', 58, 10, 0.5, 0.5, (c) => {
-  seg(c, [5, 5, 50, 5, 54, 3.4], INK, 5.4);
-  seg(c, [5, 5, 50, 5, 54, 3.4], '#f1f5fb', 2.6);
-  rr(c, 24, 2.8, 9, 4.4, 1.5, INK, 0);
+  poly(c, [5, 2.7, 48, 2.9, 53.8, 1.15, 55.2, 3.2, 52, 6.3, 21, 6.5, 6, 7], '#e9f1fb', 1.3);
+  seg(c, [6, 6, 36, 5.7, 48, 5.5], '#8798b5', 1.1);
+  poly(c, [38, 3.1, 53.8, 2.2, 50.8, 4.5, 39.5, 5.2], '#416278', 0);
+  seg(c, [8, 3.5, 20, 3.5], '#ad3941', 1.25);
+  rr(c, 24.7, 2.7, 8.6, 4.5, 1.3, INK, 0);
+  seg(c, [25.8, 4, 31.7, 4], '#9cb2c9', 1.2);
 });
 
 // A clump of snow coming off a branch.
@@ -1078,33 +1095,20 @@ function snowmobile(c: Ctx, base: number): void {
 }
 
 def('snowmobile', 102, 60, 0.45, 54 / 60, (c) => snowmobile(c, 54));
-function riddenSnowmobile(c: Ctx, jacket: string, jacketDark: string, helmet: string): void {
+function riddenSnowmobile(c: Ctx, driver: 'lead' | 'tomas'): void {
   snowmobile(c, 86);
-  // Rider leaning into the bars.
-  rr(c, 30, 50, 18, 10, 4, '#1d2638', 2.2);
   c.save();
-  c.translate(36, 46);
-  c.rotate(0.28);
-  rr(c, -11, -24, 22, 26, 6, jacket, 2.5);
-  rr(c, 1, -22, 8, 22, 4, jacketDark, 0);
+  c.translate(40, 65);
+  c.scale(1.16, 1.15);
+  drawRider(c, driver, 'foot', 0.21, 'drive', 0, 0);
   c.restore();
-  seg(c, [42, 30, 62, 40], INK, 9);
-  seg(c, [42, 30, 62, 40], jacket, 5);
-  ell(c, 46, 14, 9, 9, PAL.skin, 2.5);
-  c.save();
-  c.beginPath();
-  c.rect(34, 1, 24, 12);
-  c.clip();
-  ell(c, 46, 14, 10, 10, helmet, 2.5);
-  c.restore();
-  rr(c, 45, 11, 11, 6, 3, INK, 0);
-  rr(c, 47, 12, 8, 3.4, 1.7, PAL.amber, 0);
+  seg(c, [55, 39, 61, 43, 62, 51], '#0d192b', 2.7);
 }
 
-def('snowmobile-ridden', 102, 92, 0.45, 86 / 92, (c) => riddenSnowmobile(c, PAL.patrolRed, PAL.patrolRedDark, '#f2f4f8'));
-def('snowmobile-tomas', 102, 92, 0.45, 86 / 92, (c) => riddenSnowmobile(c, '#2f6fb0', '#1f4c80', PAL.amber));
+def('snowmobile-ridden', 102, 92, 0.45, 86 / 92, (c) => riddenSnowmobile(c, 'lead'));
+def('snowmobile-tomas', 102, 92, 0.45, 86 / 92, (c) => riddenSnowmobile(c, 'tomas'));
 
-function snowcat(c: Ctx, lit: boolean): void {
+function snowcat(c: Ctx, lit: boolean, operator?: 'lead' | 'ines'): void {
   // Blade.
   poly(c, [164, 128, 188, 96, 194, 98, 190, 134, 166, 134], PAL.steel, 3);
   seg(c, [150, 120, 172, 118], INK, 7);
@@ -1122,6 +1126,20 @@ function snowcat(c: Ctx, lit: boolean): void {
   poly(c, [118, 34, 132, 34, 156, 70, 156, 108, 126, 108], PAL.catOrangeDark, 0);
   if (lit) glow(c, 120, 58, 46, 'rgba(255,200,110,0.5)');
   poly(c, [86, 42, 126, 42, 144, 70, 86, 70], lit ? PAL.window : '#9cc3ea', 2.5);
+  if (operator) {
+    c.save();
+    c.beginPath();
+    c.moveTo(87, 43);
+    c.lineTo(125, 43);
+    c.lineTo(142, 69);
+    c.lineTo(87, 69);
+    c.clip();
+    c.translate(123, 80);
+    c.scale(0.52, 0.52);
+    drawRider(c, operator, 'foot', 0.2, lit ? 'drive' : 'seated', 0, 0);
+    c.restore();
+    seg(c, [117, 44, 131, 63], 'rgba(230,246,255,0.35)', 1.5);
+  }
   seg(c, [108, 42, 108, 70], INK, 2.5);
   poly(c, [78, 108, 78, 34, 132, 34, 156, 70, 156, 108], null, 3);
   rr(c, 76, 28, 60, 9, 3, PAL.snowLit, 2.5);
@@ -1136,7 +1154,9 @@ function snowcat(c: Ctx, lit: boolean): void {
 }
 
 def('snowcat', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, false));
-def('snowcat-lit', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, true));
+def('snowcat-lit', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, true, 'lead'));
+def('snowcat-occupied', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, false, 'ines'));
+def('snowcat-occupied-lit', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, true, 'ines'));
 
 def('heli', 220, 104, 0.5, 96 / 104, (c) => {
   // Skids.
@@ -1377,6 +1397,12 @@ def('paw', 20, 20, 0.5, 0.5, (c) => {
     [9, 4],
     [15, 6],
   ]) ell(c, x, y, 2.2, 2.6, 'rgba(60,88,150,0.75)', 0);
+});
+
+def('boot-print', 14, 24, 0.5, 0.5, (c) => {
+  rr(c, 3, 2, 8, 19, 3, 'rgba(63,92,145,0.56)', 0);
+  seg(c, [4.5, 8, 9.5, 8], 'rgba(234,244,255,0.65)', 1.2);
+  seg(c, [4.5, 15, 9.5, 15], 'rgba(234,244,255,0.65)', 1.2);
 });
 
 def('puff', 40, 40, 0.5, 0.5, (c) => {

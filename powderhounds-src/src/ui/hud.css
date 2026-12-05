@@ -4040,14 +4040,8 @@ button.member:hover,
   border-radius: 50%;
   border: 2px solid #0a1220;
   box-shadow: 0 0 0 1px var(--line);
-  display: grid;
-  place-items: center;
-  color: #0a1220;
-}
-.guest__dot .ico {
-  width: 15px;
-  height: 15px;
-  stroke-width: 2.6;
+  background-position: center;
+  background-size: cover;
 }
 .guest__who {
   flex: 1;

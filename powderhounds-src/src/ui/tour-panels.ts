@@ -5,7 +5,7 @@
 import type { App } from '../app/app';
 import type { RosterStyle } from '../app/roster';
 import { rosterSummary, rosterTone, rosterWord } from '../app/roster';
-import { OUTFIT_JACKETS } from '../game/art/atlas';
+import { characterColor, GUEST_COLORS } from '../game/characters/manifest';
 import { dist } from '../sim/geometry';
 import { ZONES } from '../sim/resort';
 import type { TourId } from '../sim/scenario';
@@ -87,11 +87,12 @@ export function headcountWords(t: TourState): string {
 
 function guestRow(g: TourGuest, t: TourState, muster: boolean, style: RosterStyle): string {
   const tone = rosterTone(g);
+  const outfit = g.outfit % GUEST_COLORS.length;
   const beacon = muster
     ? `<span class="guest__beacon${g.beacon && t.beaconsChecked ? ' is-on' : ''}" role="img" aria-label="${g.beacon && t.beaconsChecked ? 'Beacon checked' : 'Beacon not checked yet'}">${ICON.beacon}${t.beaconsChecked ? ICON.check : ''}</span>`
     : `<span class="guest__status guest__status--${tone}">${rosterWord(g, style)}</span>`;
   return `<li class="guest guest--${tone}" data-key="g${g.id}">
-    <span class="guest__dot" style="background:${OUTFIT_JACKETS[g.outfit % OUTFIT_JACKETS.length]}">${ICON[g.kind === 'ski' ? 'ski' : 'board']}</span>
+    <span class="guest__dot" aria-hidden="true" style="background-color:${characterColor(outfit)};background-image:var(--portrait-guest-${outfit})"></span>
     <span class="guest__who"><b>${esc(g.name)}</b><small>${g.kind === 'ski' ? 'Skier' : 'Snowboarder'} · ${esc(muster ? g.note : g.line)}</small></span>
     ${beacon}
   </li>`;
