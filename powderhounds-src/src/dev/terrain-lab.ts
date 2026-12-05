@@ -3,7 +3,6 @@
 // x and y are world coordinates; zoom is screen pixels per map unit; t blends top-down (0) to dimensional (1).
 
 import { buildScenery } from '../sim/scenery';
-import { buildAtlas } from "../game/art/atlas";
 import { createTerrain } from '../game/terrain3d';
 import { DAYLIGHT } from '../game/terrain3d/light';
 import { CAMERA_PRESETS, VIEW, type MapCamera } from '../game/terrain3d/projection';
@@ -30,8 +29,7 @@ const light = {
 };
 
 const started = performance.now();
-const atlas = buildAtlas();
-const terrain = createTerrain(buildScenery(), atlas.frames, q.get('detail') === 'low' ? 'low' : 'high', camera, light);
+const terrain = createTerrain(buildScenery(), q.get('detail') === 'low' ? 'low' : 'high', camera, light);
 const lab: Record<string, unknown> = { ready: false };
 (window as unknown as { __lab: unknown }).__lab = lab;
 if (!terrain) {

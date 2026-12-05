@@ -4,15 +4,16 @@
 // it is handed a height grid and a camera, and the game works without it (see `TerrainRenderer.create`).
 
 import { distanceToPolygonEdge, pointInPolygon, polygonBounds } from '../../sim/geometry';
-import { smoothstep } from '../../sim/relief';
+import { hash2, smoothstep } from '../../sim/relief';
 import { PLAY_BOUNDS, WORLD, ZONES, routeClearance } from '../../sim/resort';
 import type { Heightfield, Shading, Sun } from './heightfield';
 import { DRAPE } from './masks';
 import type { MapProjection } from './projection';
-import { SKY_FRAG, SKY_VERT, SPRITE_FRAG, SPRITE_VERT, TERRAIN_FRAG, TERRAIN_VERT } from './shaders';
+import { SKY_FRAG, SKY_VERT, SPRITE_FRAG, SPRITE_VERT, STRUCTURE_FRAG, STRUCTURE_VERT, TERRAIN_FRAG, TERRAIN_VERT } from './shaders';
 import type { SpriteSheet } from './sprites';
 import type { Standing } from './standing';
 import { timber } from './standing';
+import type { Structures } from './structures';
 
 export type TerrainDetail = 'high' | 'low';
 
@@ -42,6 +43,7 @@ export interface TerrainAssets {
   sun: Sun;
   standing: readonly Standing[];
   sheet: SpriteSheet;
+  structures: Structures;
   /** Roads, runs and pads, and the shadows of what stands on the snow, both over the DRAPE rectangle. */
   decal: HTMLCanvasElement;
   shade: HTMLCanvasElement;
@@ -49,6 +51,7 @@ export interface TerrainAssets {
 
 export interface TerrainStats {
   triangles: number;
+  sceneryTriangles: number;
   sprites: number;
   drawCalls: number;
   /** CPU time of the last frame's draw calls, in milliseconds. GPU time is not included. */
@@ -66,6 +69,7 @@ const ZONE_LIST = Object.values(ZONES).map((zone) => ({ polygon: zone.polygon, b
 
 const STRIDE = 20;
 const INSTANCE_FLOATS = 16;
+const STRUCTURE_FLOATS = 10;
 interface GpuTimerExtension {
   TIME_ELAPSED_EXT: number;
   GPU_DISJOINT_EXT: number;
@@ -183,16 +187,18 @@ function noiseTexture(size: number): Uint8Array {
 
 export class TerrainRenderer {
   readonly canvas: HTMLCanvasElement;
-  readonly stats: TerrainStats = { triangles: 0, sprites: 0, drawCalls: 0, drawMs: 0, gpuMs: null, gpuBytes: 0, frames: 0, gpu: '', software: false };
+  readonly stats: TerrainStats = { triangles: 0, sceneryTriangles: 0, sprites: 0, drawCalls: 0, drawMs: 0, gpuMs: null, gpuBytes: 0, frames: 0, gpu: '', software: false };
   /** True while the browser has taken the GL context away. The game shows the classic map meanwhile. */
   lost = false;
 
   private readonly gl: WebGL2RenderingContext;
   private detail: TerrainDetail;
   private terrain!: Program;
+  private structures!: Program;
   private sprites!: Program;
   private sky!: Program;
   private terrainVao!: WebGLVertexArrayObject;
+  private structureVao!: WebGLVertexArrayObject;
   private spriteVao!: WebGLVertexArrayObject;
   private skyVao!: WebGLVertexArrayObject;
   private indexBuffer!: WebGLBuffer;
@@ -202,6 +208,7 @@ export class TerrainRenderer {
   private readonly vertices: ArrayBuffer;
   private readonly instances: Float32Array;
   private readonly instanceCount: number;
+  private readonly lowInstanceCount: number;
   private last = '';
   private readonly onLost: (e: Event) => void;
   private readonly onRestored: () => void;
@@ -244,6 +251,7 @@ export class TerrainRenderer {
     const built = this.buildInstances();
     this.instances = built.data;
     this.instanceCount = built.count;
+    this.lowInstanceCount = built.lowCount;
     this.build();
 
     this.onLost = (e) => {
@@ -291,22 +299,29 @@ export class TerrainRenderer {
     return buffer;
   }
 
-  private buildInstances(): { data: Float32Array; count: number } {
+  private buildInstances(): { data: Float32Array; count: number; lowCount: number } {
     const { field, shading, standing, sheet } = this.assets;
     const data = new Float32Array(standing.length * INSTANCE_FLOATS);
     let n = 0;
-    for (const s of standing) {
+    let lowCount = 0;
+    // Both detail modes share one buffer. Higher-density fillers sit after the common prefix.
+    for (const s of [...standing.filter((s) => s.fill < 2), ...standing.filter((s) => s.fill === 2)]) {
       const f = sheet.frames.get(s.name);
       if (!f) continue;
       const o = n * INSTANCE_FLOATS;
       const u = field.xs.index(s.x);
       const v = field.ys.index(s.y);
       const sun = shading.sunlight[Math.round(v) * field.nx + Math.round(u)] / 255;
-      const inside = s.x > 0 && s.x < WORLD.width && s.y > 0 && s.y < WORLD.height ? 1 : 0;
-      data.set([s.x, s.y, field.sample(s.x, s.y), s.scale, f.u0, f.v0, f.u1, f.v1, f.w, f.h, f.ox, f.oy, s.boost ?? 1.15, s.fill, sun, inside], o);
+      const rx = Math.round(s.x * 17);
+      const ry = Math.round(s.y * 13);
+      const yaw = (hash2(rx + 79, ry) - 0.5) * 1.18;
+      const width = 0.85 + 0.32 * hash2(rx, ry + 43);
+      const tint = hash2(rx + 3, ry + 7);
+      data.set([s.x, s.y, field.sample(s.x, s.y), s.scale, f.u0, f.v0, f.u1, f.v1, f.w, f.h, yaw, f.oy, width, s.fill, sun, tint], o);
       n++;
+      if (s.fill < 2) lowCount++;
     }
-    return { data: data.subarray(0, n * INSTANCE_FLOATS), count: n };
+    return { data: data.subarray(0, n * INSTANCE_FLOATS), count: n, lowCount };
   }
 
   /** Every GL object. Runs once at the start and again if the context comes back after being lost. */
@@ -315,6 +330,7 @@ export class TerrainRenderer {
     this.timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') as GpuTimerExtension | null;
     this.timerQueries.length = 0;
     this.terrain = new Program(gl, TERRAIN_VERT, TERRAIN_FRAG);
+    this.structures = new Program(gl, STRUCTURE_VERT, STRUCTURE_FRAG);
     this.sprites = new Program(gl, SPRITE_VERT, SPRITE_FRAG);
     this.sky = new Program(gl, SKY_VERT, SKY_FRAG);
 
@@ -343,14 +359,21 @@ export class TerrainRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer);
     this.indexDetail = null;
 
+    this.structureVao = vao();
+    gl.bindVertexArray(this.structureVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer());
+    gl.bufferData(gl.ARRAY_BUFFER, this.assets.structures.vertices, gl.STATIC_DRAW);
+    for (const [location, size, offset] of [[0, 3, 0], [1, 3, 12], [2, 4, 24]]) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, STRUCTURE_FLOATS * 4, offset);
+    }
+
     const quad = buffer();
     const corners = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
-    this.spriteVao = vao();
-    gl.bindVertexArray(this.spriteVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.spriteVao = vao();
+    gl.bindVertexArray(this.spriteVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer());
     gl.bufferData(gl.ARRAY_BUFFER, this.instances, gl.STATIC_DRAW);
     for (let k = 0; k < 4; k++) {
@@ -397,6 +420,7 @@ export class TerrainRenderer {
     this.stats.gpuBytes =
       this.vertices.byteLength +
       this.instances.byteLength +
+      this.assets.structures.vertices.byteLength +
       this.indexCount * 4 +
       mipBytes(decal.width, decal.height) +
       mipBytes(shade.width, shade.height) +
@@ -502,20 +526,11 @@ export class TerrainRenderer {
 
     gl.viewport(0, 0, width, height);
     gl.disable(gl.BLEND);
-    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.clearColor(0.051, 0.086, 0.149, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    gl.useProgram(this.sky.handle);
-    gl.uniform4f(this.sky.uniform('uCam'), cam[0], cam[1], cam[2], cam[3]);
-    gl.uniform2f(this.sky.uniform('uSize'), width, height);
-    gl.uniform4f(this.sky.uniform('uSky'), p.worldBox.minY, view.storm, view.t, 0);
-    bind(0, this.textures.noise, this.sky, 'uNoise');
-    gl.bindVertexArray(this.skyVao);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.useProgram(this.terrain.handle);
     camera(this.terrain);
@@ -527,22 +542,47 @@ export class TerrainRenderer {
     gl.bindVertexArray(this.terrainVao);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
 
-    // Sprites are drawn north to south, which is far to near, so they blend over each other in order.
+    const structureVertices = this.assets.structures.vertices.length / STRUCTURE_FLOATS;
+    gl.useProgram(this.structures.handle);
+    camera(this.structures);
+    gl.uniform3f(this.structures.uniform('uSun'), sun.x, sun.up, sun.y);
+    gl.bindVertexArray(this.structureVao);
+    gl.drawArrays(gl.TRIANGLES, 0, structureVertices);
+
+    // At depth 1 only uncovered sky pixels need the mountain impostor shader.
+    gl.depthMask(false);
+    gl.depthFunc(gl.EQUAL);
+    gl.useProgram(this.sky.handle);
+    gl.uniform4f(this.sky.uniform('uCam'), cam[0], cam[1], cam[2], cam[3]);
+    gl.uniform2f(this.sky.uniform('uSize'), width, height);
+    gl.uniform4f(this.sky.uniform('uSky'), p.worldBox.minY, view.storm, view.t, 0);
+    gl.uniform3f(this.sky.uniform('uSun'), sun.x, sun.up, sun.y);
+    bind(0, this.textures.noise, this.sky, 'uNoise');
+    gl.bindVertexArray(this.skyVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LEQUAL);
+
+    // Cutout foliage writes depth at its real tree-card surface. Only High at close zoom adds
+    // a second crown plane; at the resort fit and on Low, each instance is two triangles.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
     gl.useProgram(this.sprites.handle);
     camera(this.sprites);
     const fade = 1 - Math.max(0, Math.min(1, (view.zoom - FILL_FADE.from) / (FILL_FADE.to - FILL_FADE.from)));
-    gl.uniform4f(this.sprites.uniform('uCrowd'), 0.32 / view.zoom, this.detail === 'low' ? 1.5 : 2.5, fade, 1.12);
+    gl.uniform1f(this.sprites.uniform('uFill'), fade);
+    gl.uniform3f(this.sprites.uniform('uSun'), sun.x, sun.up, sun.y);
     bind(0, this.textures.sheet, this.sprites, 'uSheet');
     gl.bindVertexArray(this.spriteVao);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.instanceCount);
+    const instances = this.detail === 'low' ? this.lowInstanceCount : this.instanceCount;
+    const cornersDrawn = this.detail === 'high' && view.zoom > 0.41 ? 12 : 6;
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, cornersDrawn, instances);
     gl.bindVertexArray(null);
     gl.depthMask(true);
 
-    this.stats.sprites = this.instanceCount;
-    this.stats.drawCalls = 3;
+    this.stats.sprites = instances;
+    this.stats.sceneryTriangles = structureVertices / 3 + cornersDrawn / 3 * instances + 2;
+    this.stats.drawCalls = 4;
     this.stats.drawMs = performance.now() - started;
     this.stats.frames++;
     if (timer && this.timerExt) {

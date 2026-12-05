@@ -62,6 +62,7 @@ export interface MapStatus {
   tilt: number;
   detail: 'high' | 'low';
   triangles: number;
+  sceneryTriangles: number;
   sprites: number;
   drawCalls: number;
   /** Milliseconds the last terrain frame took to submit, and how many frames have been drawn. */
@@ -209,7 +210,7 @@ export class App {
   /** The scene's camera: zoom, the map point at the middle of the screen, how far it has moved from the field view to the map, and how far the map has tilted. */
   camera = { zoom: 1, x: 0, y: 0, blend: 1, tilt: 0 };
   /** The Dimensional Map as the scene has it. Until the scene says otherwise there is only the classic map. */
-  map: MapStatus = { available: false, software: false, tilt: 0, detail: 'high', triangles: 0, sprites: 0, drawCalls: 0, drawMs: 0, gpuMs: null, gpuBytes: 0, occludedActors: 0, frames: 0, buildMs: 0, gpu: '' };
+  map: MapStatus = { available: false, software: false, tilt: 0, detail: 'high', triangles: 0, sceneryTriangles: 0, sprites: 0, drawCalls: 0, drawMs: 0, gpuMs: null, gpuBytes: 0, occludedActors: 0, frames: 0, buildMs: 0, gpu: '' };
   /** Guards the map against a compatibility click from the same touch that changed views. */
   viewChangedAt = 0;
   /** From ?map=classic or ?map=dimensional: hold the map in one mode for this visit, whatever is saved. For checks and screenshots. */

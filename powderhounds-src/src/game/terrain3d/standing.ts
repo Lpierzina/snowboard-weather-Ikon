@@ -5,7 +5,7 @@
 import { dist } from '../../sim/geometry';
 import type { Vec } from '../../sim/geometry';
 import { fbm, forestDensity, hash2, smoothstep } from '../../sim/relief';
-import { BUILDINGS, LIFT_TOWERS, DRONE_PAD, LANDMARKS, LIFT, NODES, WORLD, inBuilding, openSnow, routeClearance, treelineY } from '../../sim/resort';
+import { DRONE_PAD, LANDMARKS, LIFT, NODES, WORLD, inBuilding, openSnow, routeClearance, treelineY } from '../../sim/resort';
 import type { Prop } from '../../sim/scenery';
 import { treeFrame } from '../art/species';
 import { SKIRT, type Heightfield } from './heightfield';
@@ -16,7 +16,6 @@ export interface Standing {
   x: number;
   y: number;
   scale: number;
-  boost?: number;
   /**
    * 0 for what the game itself places. 1 and 2 are filler
    * timber, drawn only while the map is zoomed out; 2 is left out at low detail.
@@ -57,10 +56,7 @@ export function buildStanding(props: readonly Prop[], field: Heightfield): Stand
   const taken = new Map<number, Vec[]>();
   const key = (x: number, y: number): number => Math.floor(x / cell) * 4096 + Math.floor(y / cell);
   for (const p of props) {
-    if (p.kind === 'rock') {
-      out.push({ name: `rock-${p.variant}`, x: p.pos.x, y: p.pos.y, scale: p.scale, fill: 0 });
-      continue;
-    }
+    if (p.kind === 'rock') continue;
     const seed = hash2(Math.round(p.pos.x * 17), Math.round(p.pos.y * 13));
     const name = p.kind === 'old-spruce' ? 'old-spruce'
       : p.kind === 'krummholz' ? `alpine-${p.variant}`
@@ -81,16 +77,6 @@ export function buildStanding(props: readonly Prop[], field: Heightfield): Stand
     }
     return false;
   };
-
-  // Buildings and the lift, where the field view stands them.
-  const boost: Partial<Record<string, number>> = { 'base-lodge': 1.15, 'patrol-hut': 1.7, 'aid-station': 1.6, 'timberline-cache': 1.9, 'ridge-cannon': 1.8 };
-  for (const b of BUILDINGS) {
-    const at = LANDMARKS[b.id].pos;
-    out.push({ name: b.id, x: at.x, y: at.y + b.height / 2, scale: 1, boost: boost[b.id] ?? 1.5, fill: 0 });
-  }
-  for (const t of LIFT_TOWERS) out.push({ name: `tower-${t.number}`, x: t.pos.x, y: t.pos.y, scale: 1, boost: t.number === 3 ? 1.75 : 1.35, fill: 0 });
-  out.push({ name: 'terminal', x: LIFT.base.x, y: LIFT.base.y, scale: 1, boost: 1.25, fill: 0 });
-  out.push({ name: 'terminal', x: LIFT.top.x, y: LIFT.top.y, scale: 1, boost: 1.25, fill: 0 });
 
   // Filler timber: the stands between the game's trees, and the foothills around the resort.
   const x0 = -SKIRT.left + 60;
