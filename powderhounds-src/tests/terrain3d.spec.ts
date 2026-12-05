@@ -69,12 +69,16 @@ describe('heightfield', () => {
 
   test('follows the mountain between grid points on the resort', () => {
     let worst = 0;
+    let worstAt = '';
     let sum = 0;
     let n = 0;
     for (let y = PLAY_BOUNDS.minY; y <= PLAY_BOUNDS.maxY; y += 53) {
       for (let x = PLAY_BOUNDS.minX; x <= PLAY_BOUNDS.maxX; x += 47) {
         const d = Math.abs(field.sample(x, y) - terrainHeight(x, y));
-        worst = Math.max(worst, d);
+        if (d > worst) {
+          worst = d;
+          worstAt = `${x},${y}`;
+        }
         sum += d;
         n++;
       }
@@ -82,7 +86,7 @@ describe('heightfield', () => {
     // A fine cell is 12 m: the grid is within a metre on average and within a few on the sharpest rock.
     expect(CELL.fine).toBeLessThanOrEqual(12);
     expect(sum / n).toBeLessThan(1);
-    expect(worst).toBeLessThan(12);
+    expect(worst, `largest interpolation error at ${worstAt}`).toBeLessThan(12);
   });
 
   test('shading gives every grid point a unit normal, an occlusion and a sunlight value', () => {
@@ -169,17 +173,21 @@ describe('MapProjection', () => {
   test('nearly all of every route and of the playable mountain can be seen and clicked', () => {
     let total = 0;
     let hidden = 0;
+    const hiddenSpans = new Map<string, number>();
     for (const edge of EDGES) {
       for (let i = 0; i < edge.points.length - 1; i++) {
         for (let k = 0; k < 20; k++) {
           const p = { x: edge.points[i].x + ((edge.points[i + 1].x - edge.points[i].x) * k) / 20, y: edge.points[i].y + ((edge.points[i + 1].y - edge.points[i].y) * k) / 20 };
           total++;
-          if (clickError(p) > 6) hidden++;
+          if (clickError(p) > 6) {
+            hidden++;
+            hiddenSpans.set(edge.id, (hiddenSpans.get(edge.id) ?? 0) + 1);
+          }
         }
       }
     }
     // A short stretch of the Bowl Traverse passes behind the Hourglass Wall. Nothing else on the network is hidden.
-    expect(hidden / total).toBeLessThan(0.03);
+    expect(hidden / total, `${JSON.stringify([...hiddenSpans])}`).toBeLessThan(0.03);
 
     let all = 0;
     let behind = 0;
