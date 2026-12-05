@@ -23,6 +23,17 @@ const lab = async (q, name) => {
 };
 const median = (a) => [...a].sort((a, b) => a - b)[Math.floor(a.length / 2)];
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const camera = () => page.evaluate(() => ({ ...window.__powderhounds.camera }));
+const settle = async () => {
+  let prev = await camera();
+  for (let i = 0, still = 0; i < 45 && still < 3; i++) {
+    await pause(225);
+    const now = await camera();
+    const same = Math.abs(prev.zoom - now.zoom) < 1e-5 && Math.hypot(prev.x - now.x, prev.y - now.y) < 0.02;
+    still = same ? still + 1 : 0;
+    prev = now;
+  }
+};
 
 try {
   if (mode === 'camera') {
@@ -44,11 +55,10 @@ try {
         await page.waitForFunction(() => window.__powderhounds.map.detail === 'low');
       }
       await page.waitForFunction(() => document.querySelector('.dev-perf')?.textContent.includes('GPU'));
+      await settle();
+      const perfPanel = await page.locator('.dev-perf').textContent();
+      await page.locator('.dev-perf').evaluate((node) => { node.style.visibility = 'hidden'; });
       if (detail === 'high') {
-        await page.evaluate(() => {
-          const perf = [...document.querySelectorAll('pre')].find((node) => node.textContent.includes('GPU'));
-          if (perf) perf.style.visibility = 'hidden';
-        });
         await shot('resort');
         await page.evaluate(() => {
           document.getElementById('hud').style.visibility = 'hidden';
@@ -70,27 +80,32 @@ try {
         return { syncMs: median(sync), cpuSubmitMs: median(submit), map: await page.evaluate(() => ({ ...window.__powderhounds.map })) };
       };
       const fit = await sample();
-      const panZoom = await page.evaluate(async () => {
-        const frames = [];
-        const started = performance.now();
-        let last = started;
-        const canvas = document.querySelector('#game canvas:not(.terrain3d)');
-        // Drive the same wheel handler as normal input while sampling delivered browser frames.
-        for (let i = 0; i < 18; i++) {
-          const x = 660 + 135 * Math.sin(i * 0.4);
-          canvas.dispatchEvent(new WheelEvent('wheel', { clientX: x, clientY: 430, deltaY: i < 9 ? -58 : 58, bubbles: true }));
-          const now = await new Promise(requestAnimationFrame);
-          frames.push(now - last);
-          last = now;
-        }
-        return frames.slice(1).sort((a, b) => a - b);
-      });
-      await pause(450);
-      const p = await page.evaluate(() => window.__powderhounds.project({ x: 1180, y: 1080 }));
+      const p = await page.evaluate(() => window.__powderhounds.project({ x: 1180, y: 1450 }));
       await page.mouse.move(p.x, p.y);
+      await page.evaluate(() => {
+        const benchmark = { frames: [], startDraws: window.__powderhounds.map.frames, id: 0 };
+        let last = null;
+        const tick = (now) => {
+          if (last !== null) benchmark.frames.push(now - last);
+          last = now;
+          benchmark.id = requestAnimationFrame(tick);
+        };
+        benchmark.id = requestAnimationFrame(tick);
+        window.__fidelityFrame = benchmark;
+      });
       await page.mouse.wheel(0, -520);
-      await pause(650);
-      report[detail] = { fit, zoomed: await sample(), panZoomP50Ms: median(panZoom), panZoomP95Ms: panZoom[Math.floor(panZoom.length * 0.95)] };
+      await page.mouse.down();
+      await page.mouse.move(p.x + 96, p.y + 55, { steps: 15 });
+      await page.mouse.move(p.x, p.y, { steps: 15 });
+      await page.mouse.up();
+      const { frames, draws } = await page.evaluate(() => {
+        const b = window.__fidelityFrame;
+        cancelAnimationFrame(b.id);
+        return { frames: b.frames.sort((a, a2) => a - a2), draws: window.__powderhounds.map.frames - b.startDraws };
+      });
+      if (draws < 2 || !frames.length) throw new Error('Pan/zoom did not move the terrain renderer');
+      await settle();
+      report[detail] = { perfPanel, fit, zoomed: await sample(), movingDraws: draws, panZoomP50Ms: median(frames), panZoomP95Ms: frames[Math.floor(frames.length * 0.95)] };
     }
     for (const [name, x, y, zoom] of [['north-bowl', 1200, 1150, 0.74], ['hourglass', 420, 1530, 0.60], ['kestrel', 2550, 1070, 0.82], ['spruce-glades', 2600, 2810, 0.76]]) {
       await lab(`x=${x}&y=${y}&zoom=${zoom}`, name);

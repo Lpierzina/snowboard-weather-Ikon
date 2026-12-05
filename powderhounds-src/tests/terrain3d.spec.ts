@@ -10,7 +10,7 @@ import { terrainHeight } from '../src/sim/terrain-height';
 import { HOURGLASS_PRESETS } from '../src/sim/tour-hourglass';
 import type { Heightfield } from '../src/game/terrain3d/heightfield';
 import { Axis, CELL, SKIRT, buildHeightfield, shadeHeightfield } from '../src/game/terrain3d/heightfield';
-import { MapProjection, VIEW } from '../src/game/terrain3d/projection';
+import { CAMERA_PRESETS, MapProjection, VIEW } from '../src/game/terrain3d/projection';
 
 let field: Heightfield;
 let projection: MapProjection;
@@ -107,6 +107,20 @@ describe('heightfield', () => {
 });
 
 describe('MapProjection', () => {
+  test('the fitted alpine composition opens up the upper resort without stretching its axes', () => {
+    const legacy = new MapProjection(field, CAMERA_PRESETS.legacy);
+    const screenSpan = (camera: MapProjection): number => {
+      const box = camera.resortBox;
+      const fit = Math.min(1366 / (box.maxX - box.minX), 900 / (box.maxY - box.minY));
+      const gully = camera.ground(ZONES.hourglass.anchor.x, ZONES.hourglass.anchor.y);
+      const kestrel = camera.ground(ZONES['kestrel-chutes'].anchor.x, ZONES['kestrel-chutes'].anchor.y);
+      return (kestrel.x - gully.x) * fit;
+    };
+    expect(screenSpan(projection)).toBeGreaterThan(screenSpan(legacy) * 1.15);
+    expect(projection.warp(1200, 1300, 0)).toEqual(legacy.warp(1200, 1300, 0));
+    expect(projection.resortBoxAt(0)).toEqual(legacy.resortBoxAt(0));
+  });
+
   test('the classic map is the world itself', () => {
     expect(projection.warp(1234, 2345, 0)).toEqual({ x: 1234, y: 2345 });
     expect(projection.unwarp(1234, 2345, 0)).toEqual({ x: 1234, y: 2345 });
