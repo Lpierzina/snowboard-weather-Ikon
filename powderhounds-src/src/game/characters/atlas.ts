@@ -1,0 +1,192 @@
+import type Phaser from 'phaser';
+import { drawDog, type DogPose } from './dog-art';
+import { CHARACTER_ATLAS as A, DOG_CLIPS, RIDER_CLIPS, characterColor } from './manifest';
+import { directionAngle, directionIndex } from './pose';
+import { drawRider, type RiderFit, type RiderLook, type RiderPose } from './rider-art';
+
+type Img = Phaser.GameObjects.Image;
+type Look = RiderLook | 'moxie';
+type Gear = 'foot' | 'ski' | 'board';
+const S = A.resolution;
+const W = A.logicalWidth * S;
+const H = A.logicalHeight * S;
+const PAD = 2; // transparent gutter for linear filtering
+const OX = A.anchorX / A.logicalWidth;
+const OY = A.anchorY / A.logicalHeight;
+
+interface Slot {
+  id: string;
+  x: number;
+  y: number;
+  stamp: string;
+  sample: number;
+  state: string;
+}
+
+/**
+ * One fixed slot per rendered actor; poses are rasterized from the bundled art rigs on demand.
+ * The existing Phaser Images keep their origin, y order and terrain-occlusion registration.
+ * No frame accumulation, texture churn, runtime network I/O, or independent animation clock.
+ */
+export class CharacterAtlas {
+  private readonly texture: Phaser.Textures.CanvasTexture;
+  private readonly slots = new Map<Img, Slot>();
+  private dirty = false;
+  private time = 0;
+  private reduced = false;
+  private icon = false;
+  private painted = 0;
+  private paintMs = 0;
+  private uploadMs = 0;
+
+  constructor(textures: Phaser.Textures.TextureManager, count: number) {
+    const texture = textures.createCanvas(A.key, (W + PAD) * A.columns, (H + PAD) * Math.ceil(count / A.columns));
+    if (!texture) throw new Error('Could not allocate the character atlas');
+    this.texture = texture;
+    for (let i = 0; i < count; i++) {
+      texture.add(String(i), 0, (i % A.columns) * (W + PAD), Math.floor(i / A.columns) * (H + PAD), W, H);
+    }
+  }
+
+  begin(time: number, reduced: boolean, icon: boolean, low: boolean): void {
+    // Sample animation and body shape at a common cadence to coalesce GPU uploads.
+    const hz = low ? 12 : 20;
+    this.time = Math.floor(time * hz) / hz;
+    this.reduced = reduced;
+    this.icon = icon;
+    this.painted = this.paintMs = this.uploadMs = 0;
+  }
+
+  rider(img: Img, look: RiderLook, gear: Gear, angle: number, pose: RiderPose, lean = 0, fraction?: number, fit?: RiderFit): void {
+    const [first, last, fps] = RIDER_CLIPS[pose];
+    const fitKey = fit ? [fit.scale, fit.skiHalf, fit.skiLead, fit.skiFan * 10, fit.stance, fit.pace * 3].map((n) => Math.round(n * 4)).join('/') : '';
+    this.draw(img, look, angle, pose, first, last, fps, fraction, lean, `${gear}/${fitKey}`,
+      (c, a, p, l) => drawRider(c, look, gear, a, pose, p, l, fit));
+  }
+
+  dog(img: Img, angle: number, pose: DogPose, fraction?: number): void {
+    const [first, last, fps] = DOG_CLIPS[pose];
+    this.draw(img, 'moxie', angle, pose, first, last, fps, fraction, 0, '', (c, a, p) => drawDog(c, a, pose, p));
+  }
+
+  private draw(
+    img: Img, look: Look, angle: number, pose: string, first: number, last: number, fps: number,
+    fraction: number | undefined, lean: number, gear: string,
+    paint: (ctx: CanvasRenderingContext2D, angle: number, phase: number, lean: number) => void,
+  ): void {
+    let slot = this.slots.get(img);
+    if (!slot) {
+      const i = this.slots.size;
+      slot = { id: String(i), x: (i % A.columns) * (W + PAD), y: Math.floor(i / A.columns) * (H + PAD), stamp: '', sample: -1, state: '' };
+      this.slots.set(img, slot);
+    }
+    // A vehicle can temporarily use a different Phaser texture on the very same Image.
+    if (img.texture !== this.texture) img.setTexture(A.key, slot.id).setOrigin(OX, OY);
+    const state = `${look}/${gear.charAt(0)}/${pose}/${this.icon}/${this.reduced}`;
+    if (slot.sample === this.time && slot.state === state) return;
+    slot.sample = this.time;
+    slot.state = state;
+    const dir = directionIndex(angle);
+    const frames = last - first + 1;
+    const elapsed = Math.floor(this.time * fps + Number(slot.id) * 2.71);
+    const frame = this.reduced ? first : first + (fraction === undefined ? elapsed % frames : Math.min(frames - 1, Math.floor(fraction * frames)));
+    const edge = Math.round(lean * 10);
+    const stamp = this.icon ? `${look}/icon/${typeof look === 'number' ? Math.round(dir / 4) % 8 : 0}`
+      : `${look}/${gear}/${pose}/${dir}/${frame}/${edge}`;
+    if (slot.stamp === stamp) return;
+    const began = performance.now();
+    const c = this.texture.context;
+    c.save();
+    c.beginPath();
+    c.rect(slot.x, slot.y, W, H);
+    c.clip();
+    c.clearRect(slot.x, slot.y, W, H);
+    c.translate(slot.x + A.anchorX * S, slot.y + A.anchorY * S);
+    c.scale(S, S);
+    if (this.icon) drawMapIcon(c, look, directionAngle(Math.round(dir / 4) * 4));
+    else paint(c, directionAngle(dir), (frame - first) / frames, edge / 10);
+    c.restore();
+    slot.stamp = stamp;
+    this.dirty = true;
+    this.painted++;
+    this.paintMs += performance.now() - began;
+  }
+
+  flush(): void {
+    if (!this.dirty) return;
+    const began = performance.now();
+    this.texture.refresh();
+    this.uploadMs = performance.now() - began;
+    this.dirty = false;
+  }
+
+  info(): { painted: number; paintMs: number; uploadMs: number; icon: boolean; bytes: number } {
+    return { painted: this.painted, paintMs: this.paintMs, uploadMs: this.uploadMs, icon: this.icon, bytes: this.texture.width * this.texture.height * 4 };
+  }
+}
+
+function drawMapIcon(c: CanvasRenderingContext2D, look: Look, angle: number): void {
+  const radius = typeof look === 'number' ? 14 : 19;
+  c.translate(0, -radius);
+  c.beginPath();
+  c.arc(0, 0, radius, 0, Math.PI * 2);
+  c.fillStyle = '#172943';
+  c.fill();
+  c.lineWidth = 2.8;
+  c.strokeStyle = '#eef5ff';
+  c.stroke();
+  c.fillStyle = characterColor(look);
+  if (look === 'lead' || look === 'tomas') {
+    c.fillRect(-3, -9, 6, 18);
+    c.fillRect(-9, -3, 18, 6);
+  } else if (look === 'moxie') {
+    for (const [x, y, r] of [[0, 3.5, 6], [-7.5, -2, 2.8], [-3.3, -7, 2.8], [3.3, -7, 2.8], [7.5, -2, 2.8]]) {
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+    }
+  } else if (look === 'ines') {
+    c.beginPath();
+    c.roundRect(-10, 2, 20, 6, 3);
+    c.fill();
+    c.fillRect(-8, -4, 17, 5);
+    c.beginPath();
+    c.moveTo(-2, -4);
+    c.lineTo(-2, -9);
+    c.lineTo(4, -9);
+    c.lineTo(9, -4);
+    c.fill();
+  } else {
+    c.rotate(angle);
+    c.beginPath();
+    c.moveTo(radius * 0.72, 0);
+    c.lineTo(-radius * 0.46, -radius * 0.53);
+    c.lineTo(-radius * 0.28, 0);
+    c.lineTo(-radius * 0.46, radius * 0.53);
+    c.closePath();
+    c.fill();
+  }
+}
+
+const portraits = new Map<Look, string>();
+
+/** The HUD uses the same outfit, lighting and rig as the snowfield, cached across restarts. */
+export function characterPortrait(look: Look): string {
+  const cached = portraits.get(look);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 96;
+  const c = canvas.getContext('2d')!;
+  if (look === 'moxie') {
+    c.translate(22, 107);
+    c.scale(2.64, 2.64);
+    drawDog(c, 0.34, 'stand', 0);
+  } else {
+    c.translate(47, 170);
+    c.scale(2.92, 2.92);
+    drawRider(c, look, 'foot', Math.PI / 3, 'stand', 0, 0);
+  }
+  const url = `url(${canvas.toDataURL('image/png')})`;
+  portraits.set(look, url);
+  return url;
+}

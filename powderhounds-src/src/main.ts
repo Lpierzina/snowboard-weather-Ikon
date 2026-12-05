@@ -145,6 +145,7 @@ try {
       return { tool: app.tourTool, move: app.tourMove, marker: app.tourMarker };
     },
     tourMarkers: () => scene.tourMarkerInfo(),
+    characterFrames: () => scene.characterInfo(),
     /** How much blown and thrown snow is on screen. */
     effects: () => scene.effectInfo(),
     project: (world: { x: number; y: number }) => app.project(world),
