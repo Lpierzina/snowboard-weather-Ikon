@@ -10,7 +10,7 @@ import { terrainHeight } from '../src/sim/terrain-height';
 import { HOURGLASS_PRESETS } from '../src/sim/tour-hourglass';
 import type { Heightfield } from '../src/game/terrain3d/heightfield';
 import { Axis, CELL, SKIRT, buildHeightfield, shadeHeightfield } from '../src/game/terrain3d/heightfield';
-import { MapProjection, VIEW } from '../src/game/terrain3d/projection';
+import { CAMERA_PRESETS, MapProjection, VIEW } from '../src/game/terrain3d/projection';
 
 let field: Heightfield;
 let projection: MapProjection;
@@ -69,12 +69,16 @@ describe('heightfield', () => {
 
   test('follows the mountain between grid points on the resort', () => {
     let worst = 0;
+    let worstAt = '';
     let sum = 0;
     let n = 0;
     for (let y = PLAY_BOUNDS.minY; y <= PLAY_BOUNDS.maxY; y += 53) {
       for (let x = PLAY_BOUNDS.minX; x <= PLAY_BOUNDS.maxX; x += 47) {
         const d = Math.abs(field.sample(x, y) - terrainHeight(x, y));
-        worst = Math.max(worst, d);
+        if (d > worst) {
+          worst = d;
+          worstAt = `${x},${y}`;
+        }
         sum += d;
         n++;
       }
@@ -82,7 +86,7 @@ describe('heightfield', () => {
     // A fine cell is 12 m: the grid is within a metre on average and within a few on the sharpest rock.
     expect(CELL.fine).toBeLessThanOrEqual(12);
     expect(sum / n).toBeLessThan(1);
-    expect(worst).toBeLessThan(12);
+    expect(worst, `largest interpolation error at ${worstAt}`).toBeLessThan(12);
   });
 
   test('shading gives every grid point a unit normal, an occlusion and a sunlight value', () => {
@@ -107,6 +111,20 @@ describe('heightfield', () => {
 });
 
 describe('MapProjection', () => {
+  test('the fitted alpine composition opens up the upper resort without stretching its axes', () => {
+    const legacy = new MapProjection(field, CAMERA_PRESETS.legacy);
+    const screenSpan = (camera: MapProjection): number => {
+      const box = camera.resortBox;
+      const fit = Math.min(1366 / (box.maxX - box.minX), 900 / (box.maxY - box.minY));
+      const gully = camera.ground(ZONES.hourglass.anchor.x, ZONES.hourglass.anchor.y);
+      const kestrel = camera.ground(ZONES['kestrel-chutes'].anchor.x, ZONES['kestrel-chutes'].anchor.y);
+      return (kestrel.x - gully.x) * fit;
+    };
+    expect(screenSpan(projection)).toBeGreaterThan(screenSpan(legacy) * 1.15);
+    expect(projection.warp(1200, 1300, 0)).toEqual(legacy.warp(1200, 1300, 0));
+    expect(projection.resortBoxAt(0)).toEqual(legacy.resortBoxAt(0));
+  });
+
   test('the classic map is the world itself', () => {
     expect(projection.warp(1234, 2345, 0)).toEqual({ x: 1234, y: 2345 });
     expect(projection.unwarp(1234, 2345, 0)).toEqual({ x: 1234, y: 2345 });
@@ -155,17 +173,21 @@ describe('MapProjection', () => {
   test('nearly all of every route and of the playable mountain can be seen and clicked', () => {
     let total = 0;
     let hidden = 0;
+    const hiddenSpans = new Map<string, number>();
     for (const edge of EDGES) {
       for (let i = 0; i < edge.points.length - 1; i++) {
         for (let k = 0; k < 20; k++) {
           const p = { x: edge.points[i].x + ((edge.points[i + 1].x - edge.points[i].x) * k) / 20, y: edge.points[i].y + ((edge.points[i + 1].y - edge.points[i].y) * k) / 20 };
           total++;
-          if (clickError(p) > 6) hidden++;
+          if (clickError(p) > 6) {
+            hidden++;
+            hiddenSpans.set(edge.id, (hiddenSpans.get(edge.id) ?? 0) + 1);
+          }
         }
       }
     }
     // A short stretch of the Bowl Traverse passes behind the Hourglass Wall. Nothing else on the network is hidden.
-    expect(hidden / total).toBeLessThan(0.03);
+    expect(hidden / total, `${JSON.stringify([...hiddenSpans])}`).toBeLessThan(0.03);
 
     let all = 0;
     let behind = 0;

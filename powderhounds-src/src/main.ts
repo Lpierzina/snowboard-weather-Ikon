@@ -102,7 +102,7 @@ try {
         'DIMENSIONAL MAP · DEV PERF',
         `CPU frame ${cpu.frameMs.toFixed(2)} ms · scene ${cpu.updateMs.toFixed(2)} ms · terrain submit ${map.drawMs.toFixed(2)} ms`,
         `GPU frame ${gpu}`,
-        `${map.drawCalls} draws · ${map.triangles.toLocaleString()} triangles · ${map.sprites.toLocaleString()} sprite instances`,
+        `${map.drawCalls} draws · ${map.triangles.toLocaleString()} terrain + ${map.sceneryTriangles.toLocaleString()} scenery triangles · ${map.sprites.toLocaleString()} tree instances`,
         `terrain build ${map.buildMs.toFixed(1)} ms · GPU resources ≈ ${(map.gpuBytes / 1048576).toFixed(1)} MiB`,
         `main-thread stalls (10 s) ${stalls.length} · longest ${longest.toFixed(1)} ms`,
         `${map.detail} detail · ${map.occludedActors} actors terrain-occluded`,

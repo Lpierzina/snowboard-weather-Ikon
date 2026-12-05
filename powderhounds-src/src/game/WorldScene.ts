@@ -329,7 +329,6 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
 /** Height of a closure rope above the snow. */
 const ROPE_HEIGHT = 22;
 /** How the terrain renderer grows the lift on the overview (see standing.ts and the sprite shader). */
-const TOWER_GROW = { from: 0.32, tower: 1.35, three: 1.75, terminal: 1.25 } as const;
 const FLAT_WORLD: Box = { minX: 0, maxX: WORLD.width, minY: 0, maxY: WORLD.height };
 /** Anything with a place in the scene. */
 type Placed = Phaser.GameObjects.GameObject & { x: number; y: number; visible: boolean; alpha: number; scrollFactorX: number };
@@ -355,7 +354,6 @@ export class WorldScene extends Phaser.Scene {
   private terrainFailed = false;
   private terrainIn = 0;
   private sceneryProps: readonly Prop[] = [];
-  private atlasFrames: readonly Frame[] = [];
   private dimEase = 0;
   private tilt = 0;
   private tiltShown = -1;
@@ -376,7 +374,6 @@ export class WorldScene extends Phaser.Scene {
   private occluded: Placed[] = [];
   private occludedAlpha: number[] = [];
   private occludedActors = 0;
-  private cableKey = '';
   private storm = 0;
   private opsAdjusted = false;
   /** Set while the camera eases back to the fitted view after Fit Resort. */
@@ -516,7 +513,6 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.sceneryProps = props;
-    this.atlasFrames = atlas.frames;
 
     this.cameras.main.setBackgroundColor(BACKDROP_INK);
     // Decorative foothills and sky. A picture under the world: it has no objects, so it can never take a click.
@@ -577,7 +573,7 @@ export class WorldScene extends Phaser.Scene {
   /** Builds the terrain renderer and puts its canvas under the game's. Leaves the classic map in charge if it cannot. */
   private buildTerrain(): void {
     if (this.terrain || this.terrainFailed || !this.terrainProbe.available) return;
-    this.terrain = createTerrain(this.sceneryProps, this.atlasFrames, this.app.settings.terrain === 'low' ? 'low' : 'high');
+    this.terrain = createTerrain(this.sceneryProps, this.app.settings.terrain === 'low' ? 'low' : 'high');
     if (!this.terrain) {
       this.terrainFailed = true;
       this.reportMap();
@@ -600,6 +596,7 @@ export class WorldScene extends Phaser.Scene {
       tilt: this.tilt,
       detail: renderer?.getDetail() ?? (this.app.settings.terrain === 'low' ? 'low' : 'high'),
       triangles: stats?.triangles ?? 0,
+      sceneryTriangles: stats?.sceneryTriangles ?? 0,
       sprites: stats?.sprites ?? 0,
       drawCalls: stats?.drawCalls ?? 0,
       drawMs: stats?.drawMs ?? 0,
@@ -616,7 +613,9 @@ export class WorldScene extends Phaser.Scene {
   timeTerrain(): number | null {
     const terrain = this.terrain;
     if (!terrain || this.tilt <= 0) return null;
-    return terrain.renderer.timeFrame(this.terrainView());
+    const elapsed = terrain.renderer.timeFrame(this.terrainView());
+    this.reportMap();
+    return elapsed;
   }
 
   /** Developer instrumentation; no simulation state and no hidden mission information. */
@@ -658,6 +657,13 @@ export class WorldScene extends Phaser.Scene {
       projection.warp(gx, gy, t, out);
       this.moved.push(obj);
       this.movedAt.push(obj.x, obj.y);
+      if (lift > 0 && this.chairs.includes(obj as Img)) {
+        const [x, y, h] = terrain.lift.cable(gy, 1);
+        projection.project(x, y, h - 4, out);
+        obj.x += (out.x - obj.x) * t;
+        obj.y += (out.y - obj.y) * t;
+        continue;
+      }
       if (t > 0.98 && this.terrainActors.has(obj) && !projection.visible(gx, gy)) {
         this.occluded.push(obj);
         this.occludedAlpha.push(obj.alpha);
@@ -755,32 +761,13 @@ export class WorldScene extends Phaser.Scene {
     img.setData('frame', name);
   }
 
-  /**
-   * The cable, in map coordinates. On the Dimensional Map it runs over the tower heads as the terrain renderer
-   * draws them: taller toward the camera, and grown with the towers on the overview.
-   */
+  /** Classic/field cable art. The dimensional renderer has its own depth-tested cable and towers. */
   private cablePoints(side: number): Vec[] {
-    const t = this.tilt;
-    const projection = t > 0 ? (this.terrain?.projection ?? null) : null;
-    const zoom = this.cameras.main.zoom;
-    const at = (pos: Vec, height: number, grow: number): Vec => {
-      const x = pos.x + side * 27;
-      if (!projection) return { x, y: pos.y - height };
-      const foot = projection.warp(x, pos.y, t);
-      const tall = height * (1 + (projection.scaleAt(x, pos.y) * TILT.stand * clamp(TOWER_GROW.from / zoom, 1, grow) - 1) * t);
-      return { x: foot.x, y: foot.y - tall };
-    };
-    const pts: Vec[] = [at(LIFT.base, 96, TOWER_GROW.terminal)];
-    for (const tower of LIFT_TOWERS) pts.push(at(tower.pos, CABLE_HEIGHT, tower.number === 3 ? TOWER_GROW.three : TOWER_GROW.tower));
-    pts.push(at(LIFT.top, 96, TOWER_GROW.terminal));
-    return pts;
+    const at = (pos: Vec, height: number): Vec => ({ x: pos.x + side * 27, y: pos.y - height });
+    return [at(LIFT.base, 96), ...LIFT_TOWERS.map((tower) => at(tower.pos, CABLE_HEIGHT)), at(LIFT.top, 96)];
   }
 
   private drawCable(): void {
-    const zoom = this.cameras.main.zoom;
-    const key = this.tilt > 0 ? `${this.tilt.toFixed(4)}|${zoom.toFixed(4)}` : 'flat';
-    if (key === this.cableKey) return;
-    this.cableKey = key;
     this.cable.clear();
     for (const side of [-1, 1]) {
       const pts = this.cablePoints(side);
@@ -1863,7 +1850,7 @@ export class WorldScene extends Phaser.Scene {
       this.overview.setAlpha((1 - detail) * paint).setVisible(detail < 0.99 && paint > 0);
       for (const img of this.painted) img.setAlpha(paint).setVisible(paint > 0);
       for (const img of this.fine) img.setAlpha(detail).setVisible(visible);
-      this.cable.setAlpha(detail).setVisible(visible);
+      this.cable.setAlpha(detail).setVisible(visible && tilt <= 0);
       this.ropes.setAlpha(detail).setVisible(visible);
     }
     if (turned) {
@@ -1872,7 +1859,6 @@ export class WorldScene extends Phaser.Scene {
       if (this.terrainArt[0]?.cameraFilter !== filter) for (const img of this.terrainArt) img.cameraFilter = filter;
       this.tiltShown = tilt;
     }
-    this.drawCable();
     const zoom = this.cameras.main.zoom;
     for (const item of this.standouts) item.img.setScale(clamp(DETAIL.from / zoom, 1, item.max) / SUPERSAMPLE);
   }

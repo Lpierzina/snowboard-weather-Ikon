@@ -3,26 +3,23 @@
 // and the game carries on with the classic map alone.
 
 import type { Prop } from '../../sim/scenery';
-import type { Frame } from '../art/atlas';
 import { paintSurface } from '../art/ground';
-import type { Heightfield, Sun } from './heightfield';
+import type { Heightfield } from './heightfield';
 import { buildHeightfield, shadeHeightfield } from './heightfield';
+import { DAYLIGHT, lightDirection, type AlpineLight } from './light';
 import { DRAPE, paintShade } from './masks';
-import { MapProjection } from './projection';
+import { MapProjection, VIEW, type MapCamera } from './projection';
 import type { TerrainDetail } from './renderer';
 import { SOFTWARE, TerrainRenderer } from './renderer';
 import { buildSpriteSheet } from './sprites';
 import { buildStanding } from './standing';
-
-/** Tunable: a low sun in the east-south-east. Rock faces that look east are lit; Hourglass Gully lies in its wall's shadow. */
-const SUN_AT = { east: 0.74, up: 0.44, south: 0.5 } as const;
-const sunLength = Math.hypot(SUN_AT.east, SUN_AT.up, SUN_AT.south);
-export const SUN: Sun = { x: SUN_AT.east / sunLength, up: SUN_AT.up / sunLength, y: SUN_AT.south / sunLength };
+import { buildStructures, type Structures } from './structures';
 
 export interface Terrain {
   field: Heightfield;
   projection: MapProjection;
   renderer: TerrainRenderer;
+  lift: Structures['lift'];
   /** How long the one-off build took, in milliseconds. */
   buildMs: number;
 }
@@ -50,21 +47,23 @@ export function probeTerrain(): TerrainProbe {
   }
 }
 
-export function createTerrain(props: readonly Prop[], frames: readonly Frame[], detail: TerrainDetail): Terrain | null {
+export function createTerrain(props: readonly Prop[], detail: TerrainDetail, camera: MapCamera = VIEW, light: AlpineLight = DAYLIGHT): Terrain | null {
   if (!probeTerrain().available) return null;
   try {
     const started = performance.now();
     const field = buildHeightfield();
-    const projection = new MapProjection(field);
-    const shading = shadeHeightfield(field, projection.exaggeration, SUN);
-    const standing = buildStanding(props);
-    const sheet = buildSpriteSheet(frames);
+    const projection = new MapProjection(field, camera);
+    const sun = lightDirection(light);
+    const shading = shadeHeightfield(field, projection.exaggeration, sun);
+    const standing = buildStanding(props, field);
+    const sheet = buildSpriteSheet();
+    const structures = buildStructures(field, props);
     const texel = detail === 'low' ? 5 : 2.5;
     const decal = paintSurface(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h, texel);
-    const shade = paintShade(standing, sheet, SUN, texel * 2);
-    const renderer = TerrainRenderer.create({ field, shading, projection, sun: SUN, standing, sheet, decal, shade }, detail);
+    const shade = paintShade(standing, sheet, structures.shadows, sun, texel * 2, projection.exaggeration);
+    const renderer = TerrainRenderer.create({ field, shading, projection, sun, standing, sheet, decal, shade, structures }, detail);
     if (!renderer) return null;
-    return { field, projection, renderer, buildMs: performance.now() - started };
+    return { field, projection, renderer, lift: structures.lift, buildMs: performance.now() - started };
   } catch (error) {
     console.warn('Dimensional Map unavailable; using the classic map.', error);
     return null;
