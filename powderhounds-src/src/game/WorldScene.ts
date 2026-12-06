@@ -662,6 +662,7 @@ export class WorldScene extends Phaser.Scene {
 
     // The Dimensional Map. Asked for here so the HUD knows whether to offer it; built now if it is what the map opens on.
     this.terrainProbe = probeTerrain();
+    this.app.dogFollowAvailable = this.terrainProbe.available;
     this.reportMap();
     if (this.app.mapMode === 'dimensional') this.buildTerrain();
     this.dimEase = this.terrain && this.app.mapMode === 'dimensional' ? 1 : 0;
@@ -835,6 +836,12 @@ export class WorldScene extends Phaser.Scene {
     const c = s.control;
     const m = s.moxie;
     const reduced = app.settings.reducedMotion;
+    if (this.chase?.renderer.lost && !this.chaseFailed) {
+      this.chaseFailed = true;
+      app.dogFollowAvailable = false;
+      c.camera = 'tactical';
+      app.toast('The follow camera is not available here. Moxie is followed from above.', 'info');
+    }
     const want = this.chaseWanted(s);
     const detail = app.settings.terrain === 'low' ? 'low' : 'high';
     if (want && !this.chase) {
@@ -847,6 +854,8 @@ export class WorldScene extends Phaser.Scene {
         if (built === 'failed') {
           this.chaseFailed = true;
           this.chaseBuilder = null;
+          app.dogFollowAvailable = false;
+          c.camera = 'tactical';
           app.toast('The follow camera is not available here. Moxie is followed from above.', 'info');
         } else if (built) {
           this.chase = built;
@@ -1099,7 +1108,7 @@ export class WorldScene extends Phaser.Scene {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
-    return { ...chase.renderer.stats, active: this.chasing, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, failed: false };
+    return { ...chase.renderer.stats, active: this.chasing, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, failed: this.chaseFailed };
   }
 
   /** The follow camera's own frame time, measured to the end of the GPU's work. For the browser checks; null while it is not showing. */
@@ -1888,7 +1897,7 @@ export class WorldScene extends Phaser.Scene {
 
   worldToScreen(world: Vec): Vec {
     if (this.chase && this.chaseMix > 0.5) {
-      const on = this.chase.rig.project(world.x, world.y, this.chase.ground(world.x, world.y) + 14);
+      const on = this.chase.rig.project(world.x, world.y, this.chase.ground(world.x, world.y));
       return { x: on.x, y: on.y };
     }
     const cam = this.cameras.main;

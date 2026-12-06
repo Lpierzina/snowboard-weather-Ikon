@@ -298,6 +298,8 @@ export class App {
    * draws its follow camera from this, or says where its own camera faces with `reportDogCamera`.
    */
   dogView = { facing: NORTH };
+  /** The chase renderer shares terrain data with the map but has its own WebGL context. */
+  dogFollowAvailable = true;
   private reportedFacing: { facing: number; at: number } | null = null;
   private readonly switcher = new HoldSwitch();
   private guestBeforeHold: number | null = null;
@@ -746,7 +748,7 @@ export class App {
   private driveMoxie(manual: boolean, dt: number): void {
     const c = this.sim.state.control;
     // The follow camera is drawn in the mountain's own relief. Where that cannot be had, the tactical camera is the camera.
-    if (c.camera === 'follow' && !this.map.available) c.camera = 'tactical';
+    if (c.camera === 'follow' && !this.dogFollowAvailable) c.camera = 'tactical';
     const own = this.chase.update(c, dt, this.settings.reducedMotion);
     const reported = this.reportedFacing && this.now - this.reportedFacing.at < 0.25 ? this.reportedFacing.facing : null;
     this.dogView.facing = reported ?? own;
@@ -858,8 +860,8 @@ export class App {
     if (!this.playingMoxie || this.modal) return;
     const c = this.sim.state.control;
     if (c.camera === 'follow') c.camera = 'tactical';
-    else if (!this.map.available) {
-      this.deny('The follow camera needs WebGL 2, which this browser is not providing. The tactical camera is in use.');
+    else if (!this.dogFollowAvailable) {
+      this.deny('The WebGL follow camera is unavailable. The tactical view is in use.');
       return;
     }
     else c.camera = 'follow';
