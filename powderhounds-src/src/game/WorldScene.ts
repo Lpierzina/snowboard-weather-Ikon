@@ -12,7 +12,8 @@ import type { Vec } from '../sim/geometry';
 import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
 import { leanWithLook, LookRig, tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
-import { findLiftRider, LIFTS } from '../sim/lifts';
+import { findLiftRider, liftAccepting, liftPosition, LIFTS } from '../sim/lifts';
+import type { LiftId, LiftOperation, LiftPassenger, LiftRider } from '../sim/lifts';
 import { snowParticleCount } from '../sim/weather';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
@@ -44,12 +45,29 @@ import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
 import type { Terrain, TerrainProbe } from './terrain3d';
 import { createTerrain, probeTerrain } from './terrain3d';
+import { TOW_LINES, TowLifts, towHeading } from './tow-lifts';
 import type { Box } from './terrain3d/projection';
 import type { WarpState } from './terrain3d/warp-graphics';
 import { WarpGraphics } from './terrain3d/warp-graphics';
 
 const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, tracks: -480, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
 const CABLE_HEIGHT = 166;
+/**
+ * A chair on the Summit Express. The cable going up runs this far to the left of the lift line as the field view
+ * draws it; riders sit this far below the grip, their skis or board a little lower; riders who boarded together
+ * share the one chair, this far apart along its bench, and the chair is drawn this much wider for each of them.
+ */
+const CHAIR = { cable: 27, seat: 62, gear: 63, pitch: 11, widen: 0.3 } as const;
+const ALONE = { index: 0, count: 1 } as const;
+/** How a tow's name reads on the map while it is not taking riders. */
+const TOW_TINT: Record<LiftOperation['status'], string> = {
+  ready: '#d9f3ee',
+  running: '#d9f3ee',
+  closing: '#ffe8b8',
+  suspended: '#ffe8b8',
+  closed: '#ffd9da',
+  'out-of-service': '#d5dbe6',
+};
 const FLAKES = 240;
 /** Clear screen pixels kept between the fitted resort and the HUD. */
 const FIT_PAD = 14;
@@ -373,6 +391,17 @@ export class WorldScene extends Phaser.Scene {
   private flat = new Set<Phaser.GameObjects.GameObject>();
   /** How far above the snow an object is drawn: chairs on the cable, the helicopter, the drone. */
   private lifted = new WeakMap<object, number>();
+  /**
+   * What hangs from the chairlift's cable: which cable (-1 going up, 1 coming back), and where the object is drawn
+   * from the grip, in map units. The Dimensional Map hangs these from the cable the terrain renderer draws.
+   */
+  private cabled = new WeakMap<object, { side: number; dx: number; drop: number }>();
+  /** The surface tows: their supports, ropes and handles, and their marks on the map. */
+  private tows!: TowLifts;
+  private towLabels: { id: LiftId; label: Label; shown: string }[] = [];
+  /** Where the lift network has the Lead this frame: in a queue, aboard, or neither. */
+  private leadTransit: ReturnType<typeof findLiftRider> = null;
+  private guestRiders = new Map<number, { tour: LiftRider; patrol: LiftRider }>();
   private moved: Placed[] = [];
   private movedAt: number[] = [];
   /** Physical figures may be hidden by a nearer ridge; their map labels remain as the HUD cue. */
@@ -436,6 +465,7 @@ export class WorldScene extends Phaser.Scene {
   private moxieBark!: Img;
   private tomas!: Img;
   private cat!: Img;
+  private dogShuttle!: Img;
   private heli!: Img;
   private rotor!: Img;
   private heliShadow!: Img;
@@ -562,6 +592,14 @@ export class WorldScene extends Phaser.Scene {
       this.terrainArt.push(img);
     }
     this.buildLift();
+    this.tows = new TowLifts(this, {
+      warp: this.warp,
+      stand: TILT.stand,
+      groundDepth: DEPTH.tracks - 2,
+      flat: (obj) => this.flat.add(obj),
+      raise: (obj, height) => this.lifted.set(obj, height),
+      onTerrain: (obj) => this.terrainActors.add(obj as Placed),
+    });
     this.buildPlaces();
     this.buildFences();
     this.buildDebris();
@@ -683,11 +721,12 @@ export class WorldScene extends Phaser.Scene {
       projection.warp(gx, gy, t, out);
       this.moved.push(obj);
       this.movedAt.push(obj.x, obj.y);
-      if (lift > 0 && this.chairs.includes(obj as Img)) {
-        const [x, y, h] = terrain.lift.cable(gy, 1);
+      const hung = lift > 0 ? this.cabled.get(obj) : undefined;
+      if (hung) {
+        const [x, y, h] = terrain.lift.cable(gy, hung.side);
         projection.project(x, y, h - 4, out);
-        obj.x += (out.x - obj.x) * t;
-        obj.y += (out.y - obj.y) * t;
+        obj.x += (out.x + hung.dx - obj.x) * t;
+        obj.y += (out.y + hung.drop - obj.y) * t;
         continue;
       }
       if (t > 0.98 && this.terrainActors.has(obj) && !projection.visible(gx, gy)) {
@@ -830,6 +869,7 @@ export class WorldScene extends Phaser.Scene {
       const chair = this.sprite('chair', 0, 0);
       this.chairs.push(chair);
       this.fine.push(chair);
+      this.cabled.set(chair, { side: 1, dx: 0, drop: 0 });
     }
   }
 
@@ -902,6 +942,7 @@ export class WorldScene extends Phaser.Scene {
     this.moxieBark = this.sprite('bark', 0, 0, DEPTH.marker + 1);
     this.tomas = this.sprite('tomas-f-0', 0, 0);
     this.cat = this.sprite('snowcat', 0, 0);
+    this.dogShuttle = this.sprite('snowcat-occupied-lit', 0, 0).setTint(0xc5d8ff).setVisible(false);
     this.heliShadow = this.sprite('shadow', 0, 0, DEPTH.rope + 1);
     this.heli = this.sprite('heli', 0, 0);
     this.rotor = this.sprite('rotor-0', 0, 0);
@@ -944,6 +985,7 @@ export class WorldScene extends Phaser.Scene {
       this.moxie,
       this.tomas,
       this.cat,
+      this.dogShuttle,
       this.sled,
       this.patient,
       this.tourSled,
@@ -1027,6 +1069,13 @@ export class WorldScene extends Phaser.Scene {
       const main = MAIN_TRAILS.includes(name);
       const text = this.makeText(name, 10.5, '#dbe7ff', 'italic bold');
       this.labels.push({ key: `trail:${name}`, text, pos: at.pos, offsetPx: 4, minZoom: main ? 0 : 0.3, field: false, landmark: null, zone: null, rank: main ? 7 : 7.4, required: false, icon: null, alternates: [] });
+    }
+    // The tows are named a little way past the middle of their lines, clear of the road they run beside at first.
+    for (const { def } of TOW_LINES) {
+      const text = this.makeText(def.name, 10.5, TOW_TINT.ready, 'italic bold');
+      const label: Label = { key: `lift:${def.id}`, text, pos: pointAlong(def.path, def.length * 0.58), offsetPx: 4, minZoom: 0.24, field: false, landmark: null, zone: null, rank: 6.6, required: false, icon: null, alternates: [] };
+      this.labels.push(label);
+      this.towLabels.push({ id: def.id, label, shown: 'ready' });
     }
     for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen', 'Group', 'Sled', 'tour-selected', 'tour-next']) {
       this.actorLabels.set(key, this.makeText(key, 11.5, '#ffe2a8'));
@@ -1504,7 +1553,11 @@ export class WorldScene extends Phaser.Scene {
     if (!frozen) this.animT += dt;
     this.watchFrames(dt);
     this.paceMoxie(s, frozen ? 0 : dt);
-    if (s.liftRunning) this.chairPhase = (this.chairPhase + simDt * 0.012) % 1;
+    const express = s.lifts['summit-express'];
+    if (liftAccepting(express) || express.status === 'closing') {
+      const direction = express.passengers.some((p) => p.returning) ? -1 : 1;
+      this.chairPhase = (1 + this.chairPhase + direction * simDt / LIFTS['summit-express'].duration) % 1;
+    }
 
     if (app.zoomSteps !== 0) {
       this.zoomOps(Math.pow(1.35, app.zoomSteps), null);
@@ -1531,10 +1584,19 @@ export class WorldScene extends Phaser.Scene {
     this.syncDetail();
     this.mapActors = useMapActors(this.mapActors, app.camera.blend, this.cameras.main.zoom);
     this.characters.begin(this.animT, app.settings.reducedMotion, this.mapActors, app.touch || app.settings.terrain === 'low');
+    this.leadTransit = findLiftRider(s.lifts, 'lead');
     this.syncActors(s);
     this.syncRiders(s, frozen ? 0 : dt);
     this.characters.flush();
     this.syncScenery(s);
+    this.tows.sync({
+      lifts: s.lifts,
+      simDt,
+      detail: this.detail,
+      zoom: this.cameras.main.zoom,
+      seen: this.tilt > 0 ? null : this.cameras.main.worldView,
+      reducedMotion: app.settings.reducedMotion,
+    });
     this.thinCover(s, dt);
     this.drawDecals(s);
     this.drawTrails(s);
@@ -2055,11 +2117,14 @@ export class WorldScene extends Phaser.Scene {
     } else {
       const lastProbe = s.search.lastReading;
       const probing = !!lastProbe && s.clock.shift - lastProbe.at < 0.65 && dist(p.pos, lastProbe.pos) < 25;
+      // In line for a lift the rules walk the Lead up to where it loads; aboard one, the riders' pass poses the figure.
+      const transit = this.leadTransit;
+      const queueing = !!transit && !transit.passenger && dist(p.pos, LIFTS[transit.id].base) >= 1;
       const pose: RiderPose = digging || probing ? 'probe'
-        : p.channel?.kind === 'stabilize' || (!p.moving && this.animT < this.guestContactUntil) ? 'assist'
+        : p.channel?.kind === 'stabilize' || (!p.moving && !queueing && this.animT < this.guestContactUntil) ? 'assist'
           : p.channel ? 'inspect'
-            : p.moving ? (p.mode === 'towing' ? 'sled' : 'walk') : 'stand';
-      this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, p.facing), pose);
+            : p.moving || queueing ? (p.mode === 'towing' ? 'sled' : 'walk') : 'stand';
+      if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, p.facing), pose);
       this.place(this.player, p.pos, k);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
@@ -2092,7 +2157,9 @@ export class WorldScene extends Phaser.Scene {
     }
     this.place(this.moxie, m.pos, k);
     this.moxie.setVisible(!m.aboard);
-    this.contactShadow(this.dogShadow, m.pos, k, 0.86, dog === 'bound' ? 0.58 : 0.82, !m.aboard);
+    this.dogShuttle.setVisible(!!m.shuttle);
+    if (m.shuttle) this.place(this.dogShuttle, m.pos, Math.min(k, 2.6) * 0.72, f.moxie < 0);
+    this.contactShadow(this.dogShadow, m.pos, k, m.shuttle ? 1.5 : 0.86, dog === 'bound' ? 0.58 : 0.82, !m.aboard || !!m.shuttle);
     this.moxieBubble.setVisible(!!bubble && !m.aboard);
     if (bubble) {
       this.setFrame(this.moxieBubble, bubble);
@@ -2258,26 +2325,42 @@ export class WorldScene extends Phaser.Scene {
       rider.body.setVisible(!away);
       rider.gear.setVisible(!away);
       rider.gear2.setVisible(false);
-      this.contactShadow(rider.shadow, g.pos, gk, 0.68, 0.77, !away && g.state !== 'lift');
+      // A guest going up is wherever the lift network has them: on a chair of the Summit Express, on a tow, or in
+      // line for either. The lift-line guests the network does not carry ride the chair as they always have.
+      const transit = g.state === 'lift' ? this.guestTransit(s, g.id) : null;
+      const aboard = transit?.passenger ?? null;
+      const seated = g.state === 'lift' && (!transit || (!!aboard && LIFTS[transit.id].kind === 'chair'));
+      const towed = !seated && !!transit && !!aboard;
+      const at = towed ? liftPosition(LIFTS[transit.id], aboard.elapsed, aboard.slot) : g.pos;
+      this.contactShadow(rider.shadow, at, gk, 0.68, 0.77, !away && !seated);
+      if (!seated) this.unseat(rider);
       if (away) {
-        rider.chair.setVisible(false);
         this.breakTrack(rider);
         rider.edge = g.edge;
         rider.last = null;
         return;
       }
-      rider.chair.setVisible(g.state === 'lift');
       if (g.state !== 'skiing') this.breakTrack(rider);
 
-      if (g.state === 'lift') {
-        const lift = this.cableLift(g.pos.y);
-        rider.chair.setPosition(g.pos.x - 27, g.pos.y - lift).setDepth(g.pos.y + 1);
-        if (this.actorInView(g.pos)) this.characters.rider(rider.body, variant, 'foot', Math.PI / 3, 'seated');
-        rider.body.setPosition(g.pos.x - 29, g.pos.y - lift + 62).setScale(0.82 / SUPERSAMPLE).setRotation(0).setDepth(g.pos.y + 2);
+      if (seated) {
+        const lift = transit ? LIFTS[transit.id] : null;
+        const over = lift && aboard ? pointAlong(lift.path, clamp(aboard.elapsed * lift.speed, 0, lift.length)) : g.pos;
         // Skis or board hang under the boots on the way up.
-        this.setFrame(rider.gear, board ? `deck-${variant}` : 'skis');
-        rider.gear.setPosition(g.pos.x - 21, g.pos.y - lift + 63).setScale(0.74 / SUPERSAMPLE).setRotation(board ? 0.5 : 0.22).setDepth(g.pos.y + 3).setVisible(!this.mapActors);
+        this.seatRider(rider, variant, board ? `deck-${variant}` : 'skis', board ? 0.5 : 0.22, over,
+          transit && aboard ? this.chairSeat(s.lifts[transit.id], aboard) : ALONE, g.pos, 0.82, gk);
         rider.edge = g.edge;
+        rider.last = null;
+        return;
+      }
+      if (towed) {
+        // Pulled up a tow: standing on their own skis or board on the snow, holding a handle.
+        const lift = LIFTS[transit.id];
+        this.poseRider(rider, {
+          id: g.id, pos: at, facing: towHeading(lift, aboard.elapsed), kind: g.kind, lean: 0, intensity: 0, braking: 0,
+          speed: lift.speed * 0.4, surface: 'groomed', edge: g.edge, wedge: 0,
+        }, variant, gk, gk, g.id % 3 === 0 ? -1 : 1, 'ready', 0, undefined, this.actorInView(at));
+        rider.edge = g.edge;
+        rider.owed = 0;
         rider.last = null;
         return;
       }
@@ -2467,25 +2550,107 @@ export class WorldScene extends Phaser.Scene {
     rider.gear2.setPosition(at.x + side * 2.2 * bodyScale, at.y + 1.2 * bodyScale).setScale(gs, gs * 0.95).setRotation(lean + side * 0.09).setDepth(depth);
   }
 
+  /** Where the lift network has a guest: a tour's guests ride as `tour:<id>`, the lift-line guests as `patrol:<id>`. */
+  private guestTransit(s: MissionState, id: number): ReturnType<typeof findLiftRider> {
+    let riders = this.guestRiders.get(id);
+    if (!riders) {
+      riders = { tour: `tour:${id}`, patrol: `patrol:${id}` };
+      this.guestRiders.set(id, riders);
+    }
+    return findLiftRider(s.lifts, s.tour ? riders.tour : riders.patrol) ?? findLiftRider(s.lifts, s.tour ? riders.patrol : riders.tour);
+  }
+
+  /** Riders who boarded together are on one chair: which of them this one is, counting across it, and how many there are. */
+  private chairSeat(op: LiftOperation, passenger: LiftPassenger): { index: number; count: number } {
+    let index = 0;
+    let count = 0;
+    for (const other of op.passengers) {
+      if (other.returning !== passenger.returning || Math.abs(other.elapsed - passenger.elapsed) > 0.02) continue;
+      count++;
+      if (other.slot < passenger.slot) index++;
+    }
+    return { index, count: Math.max(1, count) };
+  }
+
+  /**
+   * Sit a rider on a chair of the Summit Express. `over` is the place on the lift line the chair is above. The chair
+   * hangs from the cable going up, and riders who boarded together sit side by side on the one chair, drawn wide
+   * enough for them, with their skis or board under their own boots. On the overview a rider is a marker at
+   * `ground`, where the rules have them.
+   */
+  private seatRider(rider: RiderView, look: RiderLook, gear: string, gearTurn: number, over: Vec, seat: { index: number; count: number },
+    ground: Vec, bodyScale: number, markerScale: number): void {
+    if (this.actorInView(ground)) this.characters.rider(rider.body, look, 'foot', Math.PI / 3, 'seated');
+    rider.body.setRotation(0);
+    if (this.mapActors) {
+      rider.chair.setVisible(false);
+      rider.gear.setVisible(false);
+      this.place(rider.body, ground, markerScale);
+      rider.body.setDepth(DEPTH.marker + (look === 'lead' ? 1 : 0) + ground.y / 10000);
+      return;
+    }
+    const hang = this.cableLift(over.y);
+    const grip = { x: over.x - CHAIR.cable, y: over.y };
+    const across = (seat.index - (seat.count - 1) / 2) * CHAIR.pitch;
+    rider.chair.setVisible(seat.index === 0);
+    if (seat.index === 0) {
+      this.place(rider.chair, grip, 1, false, hang);
+      rider.chair.setScale((1 + CHAIR.widen * (seat.count - 1)) / SUPERSAMPLE, 1 / SUPERSAMPLE).setDepth(over.y + 1);
+      this.hang(rider.chair, 0, 0);
+    }
+    this.place(rider.body, { x: grip.x + across - 1, y: grip.y }, bodyScale, false, hang - CHAIR.seat);
+    rider.body.setDepth(over.y + 2 + seat.index * 0.01);
+    this.hang(rider.body, across - 1, CHAIR.seat);
+    this.setFrame(rider.gear, gear);
+    this.place(rider.gear, { x: grip.x + across + 7, y: grip.y }, 0.74, false, hang - CHAIR.gear);
+    rider.gear.setRotation(gearTurn).setDepth(over.y + 3 + seat.index * 0.01).setVisible(true);
+    this.hang(rider.gear, across + 7, CHAIR.gear);
+  }
+
+  /** Off the chair: no chair, and the skis or the board are back on the snow, where the riding pose puts them. */
+  private unseat(rider: RiderView): void {
+    rider.chair.setVisible(false);
+    this.lifted.delete(rider.gear);
+  }
+
+  /** Hangs something from the cable going up: drawn this far across and this far below the grip. */
+  private hang(obj: object, dx: number, drop: number): void {
+    const hung = this.cabled.get(obj);
+    if (hung) {
+      hung.dx = dx;
+      hung.drop = drop;
+    } else this.cabled.set(obj, { side: -1, dx, drop });
+  }
+
   /** The Lead on a tour: the body, the skis or the board, the track and the plume, all from the ride the rules step. */
   private syncLead(s: MissionState, dt: number, gk: number, budget: { spacing: number; points: number; perBite: number }, cap: number, fx: boolean): void {
     const p = s.player;
     const rider = this.leadRider;
-    const transit = findLiftRider(s.lifts, 'lead');
-    const chair = !!transit?.passenger && LIFTS[transit.id].kind === 'chair';
-    rider.chair.setVisible(chair && !this.mapActors);
-    if (chair) {
-      const lift = this.cableLift(p.pos.y);
-      this.place(rider.chair, p.pos, 1, false, lift);
-      this.characters.rider(rider.body, 'lead', 'foot', Math.PI / 3, 'seated');
-      this.place(rider.body, p.pos, 0.88, false, lift - 62);
-      rider.body.setRotation(0).setDepth(p.pos.y + 2);
-      rider.gear.setVisible(!this.mapActors);
+    const transit = this.leadTransit;
+    const aboard = transit?.passenger ?? null;
+    const lift = transit && aboard ? LIFTS[transit.id] : null;
+    if (lift && aboard && transit && lift.kind === 'chair') {
       rider.gear2.setVisible(false);
-      this.setFrame(rider.gear, p.gear === 'board' ? 'deck-lead' : 'skis');
-      this.place(rider.gear, { x: p.pos.x + 8, y: p.pos.y }, 0.74, false, lift - 63);
-      rider.gear.setRotation(0.35).setDepth(p.pos.y + 3);
+      this.seatRider(rider, 'lead', p.gear === 'board' ? 'deck-lead' : 'skis', 0.35,
+        pointAlong(lift.path, clamp(aboard.elapsed * lift.speed, 0, lift.length)), this.chairSeat(s.lifts[transit.id], aboard), p.pos, 0.88, this.actorScale());
       this.breakTrack(rider);
+      return;
+    }
+    this.unseat(rider);
+    if (lift && aboard) {
+      // On a tow the Lead stands on their own skis or board, on the snow, and is pulled up by the handle.
+      const k = this.actorScale();
+      this.poseRider(rider, {
+        id: 99, pos: p.pos, facing: towHeading(lift, aboard.elapsed), kind: p.gear, lean: 0, intensity: 0, braking: 0,
+        speed: lift.speed * 0.4, surface: 'groomed', edge: rider.edge, wedge: 0,
+      }, 'lead', k, Math.max(k, gk), 1, 'ready', 0);
+      if (this.app.camera.blend > 0.5) {
+        this.player.setDepth(DEPTH.marker + 1 + this.player.y / 10000);
+        rider.gear.setDepth(this.player.depth - 0.0001);
+        rider.gear2.setDepth(this.player.depth - 0.0001);
+      }
+      this.breakTrack(rider);
+      rider.owed = 0;
       return;
     }
     const ride = p.mode === 'ski' ? p.ride : null;
@@ -3429,6 +3594,9 @@ export class WorldScene extends Phaser.Scene {
       g.lineBetween(ax + across.x * px, ay + across.y * px, bx - across.x * px, by - across.y * px);
     }
 
+    // The tows: a line of handles in each tow's state colour, running while its rope is turning.
+    this.tows.drawMap(g, s.lifts, px, this.detail, this.app.settings.reducedMotion);
+
     // Trails buried by dense debris.
     for (const debris of s.debris) {
       if (debris.coverage <= 0.5) continue;
@@ -3834,6 +4002,15 @@ export class WorldScene extends Phaser.Scene {
     const objective = new Set<LandmarkId>(OBJECTIVE_PLACES[s.phase]);
     const specs: LabelSpec[] = [];
     const obstacles: Rect[] = [...this.app.hudRects];
+
+    // A tow that is not taking riders says so beside its name.
+    for (const tow of this.towLabels) {
+      const op = s.lifts[tow.id];
+      const shown = liftAccepting(op) ? 'ready' : op.status;
+      if (shown === tow.shown) continue;
+      tow.shown = shown;
+      tow.label.text.setText(shown === 'ready' ? LIFTS[tow.id].name : `${LIFTS[tow.id].name} · ${shown.replaceAll('-', ' ')}`).setColor(TOW_TINT[shown]);
+    }
 
     for (const label of this.labels) {
       const chosen = (label.landmark !== null && (selection.landmark === label.landmark || s.waypoint?.landmarkId === label.landmark)) || (label.zone !== null && selection.zone === label.zone);
