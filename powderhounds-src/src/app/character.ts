@@ -143,9 +143,9 @@ export const NORTH = -Math.PI / 2;
 
 /**
  * How fast the follow camera comes round behind Moxie: the share of the angle left that it closes each second.
- * `reverse` is how much of that is held back as she runs straight at the lens, between the two angles of `turnback`.
+ * Between the two angles of `turnback` that falls away to nothing: running straight at the lens she is left to come.
  */
-export const CHASE = { rate: 4.2, reduced: 2.3, reverse: 0.82, turnback: [2, 3], standing: 0.35 } as const;
+export const CHASE = { rate: 4.2, reduced: 2.3, turnback: [2, 2.9], standing: 0.35 } as const;
 
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = (a: number, b: number, v: number): number => {
@@ -158,8 +158,8 @@ const smooth = (a: number, b: number, v: number): number => {
  * behind Moxie, turned by the orbit the simulation keeps (`cameraYaw`), and it comes round behind her as she runs and
  * not the instant she turns: she turns faster than a picture can, and a stick read against her own nose would chase
  * itself in circles. Running straight at the camera she is left to come, so pulling back on the stick brings her
- * toward it and does not whip the view round through her. This is the law the scene's own chase camera keeps
- * (`ChaseRig` in game/chase/rig.ts), so the stick and the picture agree before the scene reports a frame.
+ * toward it and the view holds still. This is the law the scene's own chase camera keeps (`ChaseRig` in
+ * game/chase/rig.ts), so the stick and the picture agree before the scene reports a frame.
  */
 export class ChaseFrame {
   private behind: number | null = null;
@@ -173,7 +173,7 @@ export class ChaseFrame {
     if (this.behind === null) this.behind = dog.heading;
     else {
       const delta = wrap(dog.heading - this.behind);
-      let rate = (reduced ? CHASE.reduced : CHASE.rate) * (1 - CHASE.reverse * smooth(CHASE.turnback[0], CHASE.turnback[1], Math.abs(delta)));
+      let rate = (reduced ? CHASE.reduced : CHASE.rate) * (1 - smooth(CHASE.turnback[0], CHASE.turnback[1], Math.abs(delta)));
       if (dog.speed < 1) rate *= CHASE.standing;
       this.behind = wrap(this.behind + delta * (1 - Math.exp(-Math.max(0, dt) * rate)));
     }
