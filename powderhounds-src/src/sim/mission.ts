@@ -57,6 +57,7 @@ import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
 import { SnowField, conditionsOf } from './snow';
+import { patrolWeather } from './weather';
 import type { MoxieBrain, MoxieTruth } from './search';
 import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
 import type { Knowledge, SnowpackTruth } from './snowpack';
@@ -1932,6 +1933,7 @@ export class MissionSim {
     s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
 
     this.stepPhase(dt);
+    s.weather = patrolWeather(this.scenario, s.clock.shift, TUNING.openingSeconds, s.weather);
     if (!this.stepLifts(dt)) this.movePlayer(dt);
     this.stepChannel(dt);
     stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, dt);

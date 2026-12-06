@@ -56,6 +56,10 @@ export interface Weather {
   snowRate: number;
   /** 0..1, 1 is clear. */
   visibility: number;
+  /** 0..1, from clear sunshine to an overcast sky. */
+  cloudCover?: number;
+  /** A brief wind increment, independent of the sustained wind used for operations. */
+  gustKmh?: number;
 }
 
 export type ZoneStatus = 'open' | 'closed' | 'needs-recheck' | 'rechecked';

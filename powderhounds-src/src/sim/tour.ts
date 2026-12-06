@@ -45,6 +45,7 @@ import { buildTourDebrief } from './tour-scoring';
 import type { GateState, RouteSeed, TourDef, TourExposure, TourFeature, TourPreset } from './tour-terrain';
 import { checkRoute, featureCovered, gateAt, inBounds, placeName, rideableSpot } from './tour-terrain';
 import { tourFor } from './tours';
+import { TourWeather } from './weather';
 import type {
   AbilityStatus,
   DebrisField,
@@ -382,9 +383,11 @@ export class TourSim extends MissionSim {
   private bonusReturnOnly = false;
   private readonly bonusTerrain: ReadonlySet<ManagedZoneId>;
   private transfer: GuidedTransfer | null = null;
+  private readonly changingWeather: TourWeather;
 
   constructor(seed: string) {
     super(seed);
+    this.changingWeather = new TourWeather(this.scenario);
     this.tourRng = stream(seed, 'tour');
     const def = tourFor(seed);
     this.def = def;
@@ -792,7 +795,13 @@ export class TourSim extends MissionSim {
 
   private bonusLiftIssue(id: LiftId): string | null {
     const s = this.state;
-    return liftTerrainIssue(id, s.zones, this.bonusTerrain, s.debris);
+    return liftTerrainIssue(id, s.zones, this.bonusTerrain, s.debris) ?? this.bonusWeatherHold(id);
+  }
+
+  private bonusWeatherHold(id: LiftId): string | null {
+    if (id === 'summit-express') return null;
+    const wx = this.state.weather;
+    return wx.windKmh >= 43 || wx.visibility < 0.44 ? 'Surface lift on wind and visibility hold' : null;
   }
 
   private startBonusTransfer(id: LiftId): void {
@@ -1039,6 +1048,8 @@ export class TourSim extends MissionSim {
     if (stage !== 'offered' && stage !== 'transfer' && stage !== 'summit' && stage !== 'tow-top' && stage !== 'descent') {
       return { status: 'closed', reason: 'Guided group lift service is not called' };
     }
+    const wind = this.bonusWeatherHold(id);
+    if (wind) return { status: 'suspended', reason: wind, returnToBase: true };
     const issue = this.bonusLiftIssue(id);
     return issue ? { status: 'closed', reason: issue, returnToBase: true } : null;
   }
@@ -1107,7 +1118,8 @@ export class TourSim extends MissionSim {
     if (blocked) return blocked;
     const bonus = this.t.bonus;
     if (bonus?.stage !== 'tow-top' || !bonus.route || bonus.gathered !== bonus.total) return no('Regroup with everyone before dropping in');
-    const reason = this.bonusOptions().find((r) => r.id === bonus.route)?.reason;
+    // At the upper terminal, a rope-tow wind hold does not close an otherwise open ski-out.
+    const reason = liftTerrainIssue(bonus.route, this.state.zones, this.bonusTerrain, this.state.debris);
     if (reason) return no(reason);
     this.startBonusDescent(bonus.route);
     return OK;
@@ -2196,7 +2208,8 @@ export class TourSim extends MissionSim {
       const downhill = way.x * slope.fall.x + way.y * slope.fall.y;
       const grade = slope.pitch * downhill;
       const ground = clamp(paceFactor(g.kind, Math.max(0, downhill), slope.pitch, surface, r.comfort), TOUR.style.ground[0], TOUR.style.ground[1]);
-      r.cap = r.topSpeed * careful * ground;
+      const visibilityPace = t.bonus?.stage === 'descent' ? 0.85 + 0.15 * s.weather.visibility : 1;
+      r.cap = r.topSpeed * careful * ground * visibilityPace;
       const target = r.halt ? 0 : clamp(room * 5, 0, r.cap);
       // The same forces as the Lead's ride. Where the track runs level or climbs, the hill gives a guest nothing: what
       // they carried in is spent, and after that they walk it with their gear, at a walk's pace. Nobody slides uphill.
@@ -3603,6 +3616,12 @@ export class TourSim extends MissionSim {
     const t = this.t;
     s.clock.shift += dt;
     s.clock.phaseElapsed += dt;
+    const priorWeather = s.weather.label;
+    s.weather = this.changingWeather.sample(s.clock.shift);
+    if (priorWeather !== s.weather.label && t.bonus && (t.bonus.stage === 'transfer' || t.bonus.stage === 'descent')) {
+      this.emit({ kind: 'weather', weather: s.weather });
+      this.say('Dispatch', `${s.weather.label} on the mountain. Visibility ${Math.round(s.weather.visibility * 100)}%. Check the lift board before committing to a route.`, 'info');
+    }
     if (s.clock.incidentRunning && s.clock.incident !== null) s.clock.incident += dt;
     s.cannonCooldown = Math.max(0, s.cannonCooldown - dt);
     s.search.pingCooldown = Math.max(0, s.search.pingCooldown - dt);

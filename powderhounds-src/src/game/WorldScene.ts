@@ -13,6 +13,7 @@ import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, poly
 import { leanWithLook, LookRig, tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
 import { findLiftRider, LIFTS } from '../sim/lifts';
+import { snowParticleCount } from '../sim/weather';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { slopeAt } from '../sim/relief';
@@ -402,6 +403,7 @@ export class WorldScene extends Phaser.Scene {
   private ops!: Phaser.GameObjects.Graphics;
   private leaders!: Phaser.GameObjects.Graphics;
   private fog!: Phaser.GameObjects.Rectangle;
+  private cloudShade: Img[] = [];
   private ropeSignature = '';
 
   /** Sprites that only matter up close: trees, rope posts, signs, chairs. They fade out toward the overview. */
@@ -1033,6 +1035,9 @@ export class WorldScene extends Phaser.Scene {
 
   private buildWeather(): void {
     this.fog = this.add.rectangle(0, 0, 10, 10, 0xe4ecf8, 0).setOrigin(0, 0).setScrollFactor(0).setDepth(DEPTH.fog);
+    for (let i = 0; i < 3; i++) {
+      this.cloudShade.push(this.add.image(0, 0, 'atlas', 'puff').setScrollFactor(0).setDepth(DEPTH.fog - 1).setTint(0x889ab5).setVisible(false));
+    }
     const rng = stream('stormline-ridge-art', 'flakes');
     for (let i = 0; i < FLAKES; i++) {
       const img = this.add.image(0, 0, 'atlas', 'flake').setScrollFactor(0).setDepth(DEPTH.weather);
@@ -1892,7 +1897,7 @@ export class WorldScene extends Phaser.Scene {
     const next = terrain ? smoothstep(0, 1, this.dimEase) * arrived : 0;
     // The weather the terrain is lit by: flat grey light in a storm. Stepped, so a slow change is not a redraw every frame.
     const steps = this.terrainProbe.software ? 8 : 40;
-    this.storm = Math.round(clamp((1 - s.weather.visibility) * 1.25, 0, 1) * steps) / steps;
+    this.storm = Math.round(clamp((1 - s.weather.visibility) + (s.weather.cloudCover ?? 0) * 0.21, 0, 1) * steps) / steps;
     if (next === this.tilt) return;
     if (this.opsAdjusted && terrain) {
       // Keep the place the player was looking at in the middle, and as much of the mountain on screen.
@@ -2688,7 +2693,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** For the browser checks: counts only. */
-  effectInfo(): { drift: number; driftStray: number; spray: number; sledParked: boolean; quality: number; frameMs: number; updateMs: number; ruts: number; shivers: number; prints: number; trackPoints: number } {
+  effectInfo(): { drift: number; driftStray: number; spray: number; sledParked: boolean; quality: number; frameMs: number; updateMs: number; ruts: number; shivers: number; prints: number; trackPoints: number; snowfall: number } {
     const live = this.drift.filter((d) => d.life > 0);
     const stray = live.filter((d) => {
       const floor = gullyFloor(d.img.y);
@@ -2700,6 +2705,7 @@ export class WorldScene extends Phaser.Scene {
       spray: this.spray.filter((p) => p.life > 0).length,
       sledParked: !!this.app.sim.state.tour?.parkedSled,
       quality: this.quality,
+      snowfall: this.flakes.filter((f) => f.img.visible).length,
       frameMs: this.frameMs,
       updateMs: this.updateMs,
       ruts: this.ruts.length,
@@ -2722,7 +2728,7 @@ export class WorldScene extends Phaser.Scene {
     const bottom = Math.min(view.bottom, GULLY_BOUNDS.maxY);
     const blowing = on && dt > 0 && s.phase !== 'debrief' && !!this.app.tour?.tourDef.backcountry.includes('hourglass') && bottom - top > 60 && view.x < GULLY_BOUNDS.maxX && view.right > GULLY_BOUNDS.minX;
     const cap = this.app.touch ? DRIFT.touch : DRIFT.desktop;
-    const wind = 0.75 + clamp(s.weather.windKmh / 60, 0, 1) * 0.6;
+    const wind = 0.75 + clamp((s.weather.windKmh + (s.weather.gustKmh ?? 0)) / 60, 0, 1.3) * 0.6;
     this.drift.forEach((d, i) => {
       if (d.life > 0) {
         d.age += dt;
@@ -3991,12 +3997,24 @@ export class WorldScene extends Phaser.Scene {
     const inv = 1 / cam.zoom;
     // Weather is atmosphere in the field and a distraction on the map: thin it out there so labels stay readable.
     const map = this.app.camera.blend;
-    const fogAlpha = clamp((1 - s.weather.visibility) * 0.62, 0, 0.5) * (1 - map * 0.6);
+    const cloud = s.weather.cloudCover ?? 0;
+    const fogAlpha = clamp((1 - s.weather.visibility) * 0.62 + cloud * 0.08, 0, 0.58) * (1 - map * 0.65);
     this.fog.setAlpha(fogAlpha);
     this.fog.setScale(inv).setPosition((w - w * inv) / 2, (h - h * inv) / 2);
+    this.cloudShade.forEach((img, i) => {
+      const visible = cloud > 0.15 && (!reduced || i === 0) && (this.app.settings.terrain !== 'low' || i === 0);
+      img.setVisible(visible);
+      if (!visible) return;
+      const phase = ((reduced ? 0 : s.clock.shift * 0.009) + i * 0.45) % 1;
+      const x = w * (phase * 1.9 - 0.45);
+      const y = h * (0.25 + 0.24 * i + Math.cos(i * 3 + phase * 7) * 0.12);
+      img.setPosition((x - w / 2) * inv + w / 2, (y - h / 2) * inv + h / 2)
+        .setDisplaySize(w * inv * 1.1, h * inv * 0.68)
+        .setAlpha(cloud * 0.16 * (1 - map * 0.66));
+    });
 
-    const active = Math.round(FLAKES * clamp(0.18 + s.weather.snowRate * 0.82, 0, 1) * (reduced ? 0.3 : 1) * (1 - map * 0.55));
-    const wind = (30 + s.weather.windKmh * 3.2) * (reduced ? 0.35 : 1);
+    const active = snowParticleCount(FLAKES, s.weather, this.quality, this.app.settings.terrain === 'low', reduced, map);
+    const wind = (30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     this.flakes.forEach((flake, i) => {
       const on = i < active;
