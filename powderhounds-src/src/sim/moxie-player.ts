@@ -16,6 +16,7 @@ const ZERO: DogInput = { x: 0, y: 0 };
 const JUMP_GRAVITY = 125;
 const DIG_SECONDS = 1.35;
 const ALERT_REACH = 34;
+const FOCUS_SPEED = 45;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const axis = (n: number | undefined) => Number.isFinite(n) ? clamp(n!, -1, 1) : 0;
 
@@ -218,7 +219,7 @@ export class MoxiePlayer {
     const surface = c.surface = snow.surfaceAt(m.pos);
     const sprint = !!input.sprint && !focus && m.stamina > 8;
     const powder = surface === 'deep' || (surface === 'powder' && s.weather.snowRate > 0.64);
-    const top = (focus ? 45 : sprint ? 208 : 135)
+    const top = (focus ? FOCUS_SPEED : sprint ? 208 : 135)
       * (powder ? 0.73 : surface === 'powder' ? 0.89 : 1)
       * clamp(1 + grade * (grade < 0 ? 0.72 : 0.2), 0.54, 1.14);
     if (steering) {
@@ -263,7 +264,7 @@ export class MoxiePlayer {
     c.velocity = scale(sub(m.pos, from), 1 / dt);
     c.speed = length(c.velocity);
     m.moving = c.speed > 1;
-    c.gait = c.jumpHeight > 0 ? 'jump' : focus ? 'sniff' : c.speed < 1 ? 'idle'
+    c.gait = c.jumpHeight > 0 ? 'jump' : focus && c.speed <= FOCUS_SPEED * 1.14 ? 'sniff' : c.speed < 1 ? 'idle'
       : bank ? 'climb' : c.speed < 39 ? 'walk' : c.speed < 79 ? 'trot'
       : powder ? 'bound' : sprint ? 'sprint' : 'run';
     if (c.gait === 'bound' && s.clock.shift >= this.nextPulse) {

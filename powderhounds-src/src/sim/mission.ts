@@ -550,10 +550,8 @@ export class MissionSim {
     s.control.owner = 'lead';
     this.clearLeadInput();
     this.dogDriver.settleForTransition(s);
-    if (notice) {
-      s.control.notice = 'NOW PLAYING: LEAD';
-      s.control.noticeUntil = s.clock.shift + 2.4;
-    }
+    s.control.notice = notice ? 'NOW PLAYING: LEAD' : '';
+    s.control.noticeUntil = notice ? s.clock.shift + 2.4 : 0;
   }
 
   protected leadAcceptsInput(): boolean {
