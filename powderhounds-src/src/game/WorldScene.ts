@@ -356,7 +356,7 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
  * flakes fill the air round a ground-level camera for each one the top-down view lays over the screen, and `sprites`
  * how far from her, in world units, the scene's figures are still stood up.
  */
-const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700 } as const;
+const CHASE = { swoop: 0.9, handover: 0.34, flakes: 14, sprites: 1700 } as const;
 const EMPTY_CHASE = {
   drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
   active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,

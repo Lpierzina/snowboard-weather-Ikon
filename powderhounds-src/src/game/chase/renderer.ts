@@ -79,7 +79,7 @@ const SPRITE_VERTEX = 9;
 const MAX_QUADS = 2600;
 const CHUNK = 32;
 const MAX_FLAKES = 2200;
-const SNOW_BOX = [560, 560, 280] as const;
+const SNOW_BOX = [380, 380, 220] as const;
 
 class Program {
   readonly program: WebGLProgram;
