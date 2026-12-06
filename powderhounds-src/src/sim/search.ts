@@ -253,6 +253,22 @@ export function recallMoxie(m: MoxieView): void {
   m.cue = 'Coming back to you';
 }
 
+/** A find belongs to the mission, regardless of who drove Moxie to it. */
+export function holdMoxieAlert(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, target: ScentTarget, text: string): void {
+  m.state = 'alert';
+  m.cue = 'ALERT: barking and digging';
+  m.barkAge = 0;
+  brain.barkTimer = 1.5;
+  brain.alertId = target.id;
+  brain.targetId = null;
+  brain.auto = false;
+  brain.pockets = [];
+  ctx.mark('alert', target.alertPoint, MOXIE.alertRadius, "Moxie's alert", target.id);
+  ctx.emit({ kind: 'moxie', cue: 'alert' });
+  ctx.say(text);
+  ctx.onAlert(target.id);
+}
+
 export function stepMoxie(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: number): void {
   const before = { ...m.pos };
   const working = m.state === 'ranging' || m.state === 'clue' || m.state === 'interest';
@@ -390,18 +406,7 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
       } else {
         if (stepToward(m, brain.path[brain.pathIndex], MOXIE.speedWorking, dt)) brain.pathIndex++;
         if (brain.pathIndex >= brain.path.length) {
-          m.state = 'alert';
-          m.cue = 'ALERT: barking and digging';
-          m.barkAge = 0;
-          brain.barkTimer = 1.5;
-          brain.alertId = target.id;
-          brain.targetId = null;
-          brain.auto = false;
-          brain.pockets = [];
-          ctx.mark('alert', target.alertPoint, MOXIE.alertRadius, "Moxie's alert", target.id);
-          ctx.emit({ kind: 'moxie', cue: 'alert' });
-          ctx.say('Moxie is barking and digging. Her alert area is marked. Check it with the Echo Probe.');
-          ctx.onAlert(target.id);
+          holdMoxieAlert(m, brain, ctx, target, 'Moxie is barking and digging. Her alert area is marked. Check it with the Echo Probe.');
         }
       }
       break;

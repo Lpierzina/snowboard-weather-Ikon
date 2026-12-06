@@ -7,6 +7,7 @@ import type { LiftEvent, LiftId, LiftOperations } from './lifts';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
 import type { Surface } from './snow';
+import type { ControlOwnership } from './control';
 
 /**
  * A patrol shift runs briefing, opening, storm, incident, evacuation, debrief.
@@ -434,6 +435,7 @@ export type SimEvent =
   | { kind: 'slide'; zoneId: ZoneId; slideKind: SlideState['kind'] }
   | { kind: 'blast'; zoneId: ZoneId; tool: MitigationRecord['tool'] }
   | { kind: 'moxie'; cue: 'send' | 'resume' | 'clue' | 'alert' | 'interest' | 'no-scent' | 'recall' | 'tired' | 'ready' | 'bark' | 'dig' }
+  | { kind: 'moxie-motion'; cue: 'bound' | 'land' | 'scent' | 'guest' }
   | { kind: 'probe'; reading: ProbeReading }
   | { kind: 'dig' }
   | { kind: 'found' }
@@ -940,6 +942,7 @@ export interface MissionState {
   zones: Record<ZoneId, ZoneState>;
   mark: ZoneId | null;
   waypoint: Waypoint | null;
+  control: ControlOwnership;
   player: PlayerState;
   snowmobile: { pos: Vec; facing: Vec };
   moxie: MoxieView;

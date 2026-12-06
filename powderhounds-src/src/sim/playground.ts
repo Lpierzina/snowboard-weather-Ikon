@@ -17,7 +17,6 @@ import type { ZoneId } from './resort';
 import { EDGES, MANAGED_ZONE_IDS, ZONES } from './resort';
 import type { TurnPhase } from './riding';
 import { haltRide } from './riding';
-import { stepMoxie } from './search';
 import type { AbilityStatus, Interaction, PlaygroundState, PracticeGate, Result, StationId } from './types';
 import { OK, no } from './types';
 
@@ -151,7 +150,8 @@ export class PlaygroundSim extends MissionSim {
 
   /** Set the rider down at a station, standing still and pointed down the hill, with Moxie behind. */
   goStation(id: StationId): Result {
-    if (this.state.paused) return no('Paused');
+    const blocked = this.guard();
+    if (blocked) return blocked;
     this.place(id);
     return OK;
   }
@@ -219,6 +219,7 @@ export class PlaygroundSim extends MissionSim {
     const s = this.state;
     s.clock.shift += dt;
     s.clock.phaseElapsed += dt;
+    this.driveInactiveLead(dt);
 
     // Walk / Hike: the skis or the board carried, for getting back up to a gate or the top of a pitch.
     if (s.player.hike) this.hikePlayer(dt);
@@ -229,23 +230,18 @@ export class PlaygroundSim extends MissionSim {
     if (this.pg.traffic) this.stepGuestTraffic(dt);
     for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
 
-    stepMoxie(
-      s.moxie,
-      this.moxieBrain,
-      {
-        playerPos: s.player.pos,
-        playerFacing: s.player.facing,
-        playerMode: 'foot',
-        catPos: s.cat.pos,
-        truth: null,
-        emit: (e) => this.emit(e),
-        say: () => undefined,
-        mark: () => undefined,
-        onAlert: () => undefined,
-        onInterest: () => undefined,
-      },
-      dt,
-    );
+    this.stepMoxieControl(dt, {
+      playerPos: s.player.pos,
+      playerFacing: s.player.facing,
+      playerMode: 'foot',
+      catPos: s.cat.pos,
+      truth: null,
+      emit: (e) => this.emit(e),
+      say: () => undefined,
+      mark: () => undefined,
+      onAlert: () => undefined,
+      onInterest: () => undefined,
+    });
     this.lastPos = { ...s.player.pos };
   }
 

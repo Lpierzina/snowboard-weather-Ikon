@@ -1,0 +1,263 @@
+import type { DogInput } from './control';
+import type { Vec } from './geometry';
+import { add, clamp, dist, length, scale, sub } from './geometry';
+import { clearAt, moveThrough } from './obstacles';
+import { slopeAt } from './relief';
+import { zoneAt } from './resort';
+import type { MoxieBrain, MoxieContext, ScentTarget } from './search';
+import { MOXIE, holdMoxieAlert } from './search';
+import type { SnowField } from './snow';
+import { snowFeatureHeight } from './snow-features';
+import type { MissionState, SimEvent } from './types';
+
+type Action = 'jump' | 'investigate' | 'bark' | 'cancel';
+const ACTIONS: readonly Action[] = ['jump', 'investigate', 'bark', 'cancel'];
+const ZERO: DogInput = { x: 0, y: 0 };
+const JUMP_GRAVITY = 125;
+const DIG_SECONDS = 1.35;
+const ALERT_REACH = 34;
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const axis = (n: number | undefined) => Number.isFinite(n) ? clamp(n!, -1, 1) : 0;
+
+/** Direct-driving mechanics; the dog, weather, obstacles, and search all belong to MissionSim. */
+export class MoxiePlayer {
+  private input = ZERO;
+  private pressed: Partial<Record<Action, boolean>> = {};
+  private jumpSpeed = 0;
+  private handoff = 0;
+  private orbitGrace = 0;
+  private nextPulse = 0;
+  private nextClue = 0;
+  private digTarget: ScentTarget | null = null;
+  private digOrigin: Vec | null = null;
+  private dug = 0;
+  private nextDigBeat = 0;
+  private sitting = false;
+
+  setInput(input: DogInput): void {
+    for (const action of ACTIONS) if (input[action] && !this.input[action]) this.pressed[action] = true;
+    this.input = { ...input, x: axis(input.x), y: axis(input.y), orbit: axis(input.orbit), zoom: axis(input.zoom) };
+  }
+
+  release(): void {
+    this.input = ZERO;
+    this.pressed = {};
+  }
+
+  transfer(s: MissionState): void {
+    this.release();
+    this.sitting = false;
+    const c = s.control.moxie;
+    if (s.control.owner === 'moxie') {
+      c.heading = Math.atan2(s.moxie.facing.y, s.moxie.facing.x);
+      this.handoff = 0;
+    } else {
+      this.handoff = c.speed > 1 || c.jumpHeight > 0 ? 0.18 : 0;
+      c.clue = 0;
+      c.interaction = '';
+    }
+  }
+
+  /** Track the actual companion motion so the first frame under player control has matching momentum. */
+  sampleAI(s: MissionState, from: Vec, dt: number): void {
+    const c = s.control.moxie;
+    c.velocity = s.moxie.aboard ? { x: 0, y: 0 } : scale(sub(s.moxie.pos, from), 1 / dt);
+    if (length(c.velocity) > MOXIE.speedHeelVehicle) c.velocity = { x: 0, y: 0 };
+    c.speed = length(c.velocity);
+    c.heading = Math.atan2(s.moxie.facing.y, s.moxie.facing.x);
+    c.gait = c.speed > 100 ? 'run' : c.speed > 45 ? 'trot' : c.speed > 2 ? 'walk' : 'idle';
+  }
+
+  /** Briefly carry the old controller's momentum before the companion resumes its exact AI state. */
+  coastToAI(s: MissionState, snow: SnowField, dt: number, allowed: (pos: Vec) => boolean): boolean {
+    const c = s.control.moxie;
+    if (this.handoff <= 0 && c.jumpHeight <= 0) return false;
+    this.handoff -= dt;
+    s.moxie.barkAge += dt;
+    this.motion(s, snow, ZERO, false, false, dt, allowed, () => {});
+    return true;
+  }
+
+  step(s: MissionState, snow: SnowField, brain: MoxieBrain, ctx: MoxieContext, dt: number,
+    allowed: (pos: Vec) => boolean, isSurfaceGuest: (id: number) => boolean): void {
+    const c = s.control.moxie;
+    const m = s.moxie;
+    const input = this.input;
+    const pressed = this.pressed;
+    this.pressed = {};
+    m.barkAge += dt;
+    if (pressed.cancel) {
+      if (this.digTarget) this.clearDig(c);
+      else this.sitting = !this.sitting;
+    }
+    if (length(input) > 0.12 || pressed.jump || pressed.investigate) this.sitting = false;
+
+    const before = m.pos;
+    const target = ctx.truth?.targets.reduce<ScentTarget | null>((nearest, t) =>
+      !nearest || dist(before, t.alertPoint) < dist(before, nearest.alertPoint) ? t : nearest, null) ?? null;
+    const close = target && dist(before, target.alertPoint) <= ALERT_REACH ? target : null;
+    const surfaceClue = ctx.truth?.clues.find((p) => !brain.indicated.includes(p.id) && dist(before, p.pos) < 30);
+    const existingAlert = brain.alertId !== null && s.people[brain.alertId]?.status === 'located';
+    const focusing = !!input.focus || !!this.digTarget;
+    c.clue = focusing ? this.scent(s, ctx) : 0;
+    c.interaction = this.digTarget ? 'Pawing at loose surface snow • Cancel to stop'
+      : close ? (isSurfaceGuest(close.id) ? 'Someone is nearby • Bark to alert the Lead' : 'Strong scent here • Investigate')
+      : surfaceClue && focusing ? 'A surface trace • Investigate'
+      : existingAlert && !focusing ? 'Alert area marked • Lead must confirm'
+      : c.clue > 0.58 ? 'Strong scent • Sweep nearby'
+      : c.clue > 0 ? 'Trace scent • Compare patches of snow'
+      : focusing ? 'Nose down • No scent here' : 'Focus to sample for scent';
+    if (c.clue >= 0.52 && s.clock.shift >= this.nextClue) {
+      this.nextClue = s.clock.shift + 2.4;
+      ctx.emit({ kind: 'moxie-motion', cue: 'scent' });
+    }
+
+    if (pressed.bark && m.barkAge >= 0.45) {
+      if (close && isSurfaceGuest(close.id)) {
+        holdMoxieAlert(m, brain, ctx, close, 'Moxie found someone above the snow. The Lead will check on them.');
+        c.interaction = 'Guest indicated • Wait for the Lead';
+        ctx.emit({ kind: 'moxie-motion', cue: 'guest' });
+      } else {
+        m.barkAge = 0;
+        ctx.emit({ kind: 'moxie', cue: 'bark' });
+        if (brain.alertId !== null) ctx.say('Moxie is holding her alert. The Lead needs to check it.');
+      }
+    }
+
+    if (pressed.investigate && !this.digTarget && c.jumpHeight === 0 && c.speed < 38) {
+      if (close && !isSurfaceGuest(close.id)) {
+        this.digTarget = close;
+        this.digOrigin = { ...before };
+        this.nextDigBeat = 0;
+      } else if (surfaceClue) {
+        brain.indicated.push(surfaceClue.id);
+        ctx.mark('interest', before, 42, 'Moxie interested');
+        ctx.emit({ kind: 'moxie', cue: 'interest' });
+        ctx.say('Moxie caught a surface trace here. This is not a burial indication.');
+        ctx.onInterest();
+      }
+    }
+
+    if (this.digTarget) {
+      if (!ctx.truth?.targets.some((t) => t.id === this.digTarget?.id) || length(input) > 0.25
+        || dist(before, this.digOrigin!) > 12 || pressed.jump) this.clearDig(c);
+      else {
+        this.dug += dt;
+        c.digProgress = clamp(this.dug / DIG_SECONDS, 0, 1);
+        if (this.dug >= this.nextDigBeat) {
+          this.nextDigBeat += 0.34;
+          ctx.emit({ kind: 'moxie', cue: 'dig' });
+        }
+        if (this.dug >= DIG_SECONDS) {
+          holdMoxieAlert(m, brain, ctx, this.digTarget,
+            'Moxie is barking and pawing at the surface. The alert area is marked; check it with the Echo Probe.');
+          c.interaction = 'Alert area marked • Lead must confirm';
+          this.clearDig(c);
+        }
+      }
+    }
+
+    this.motion(s, snow, this.digTarget || this.sitting ? ZERO : input, focusing, !!pressed.jump, dt, allowed, ctx.emit);
+    if (this.digTarget) c.gait = 'dig';
+    else if (c.jumpHeight === 0 && m.barkAge < 0.25 && c.speed < 35) c.gait = 'bark';
+    else if (this.sitting) c.gait = 'sit';
+
+    if (focusing && ctx.truth) m.searchDistance += dist(before, m.pos);
+    const exertion = c.gait === 'sprint' ? 5 : c.gait === 'bound' && input.sprint ? 3 : 0;
+    m.stamina = clamp(m.stamina + (exertion ? -exertion : MOXIE.regenPerSecond) * dt, 0, 100);
+    m.recoverIn = m.state === 'recovering' ? Math.max(0, (MOXIE.recoverTo - m.stamina) / MOXIE.regenPerSecond) : 0;
+  }
+
+  private clearDig(c: MissionState['control']['moxie']): void {
+    this.digTarget = null;
+    this.digOrigin = null;
+    this.dug = 0;
+    c.digProgress = 0;
+  }
+
+  /** A broad, sometimes ambiguous signal; only the strength reaches public state. */
+  private scent(s: MissionState, ctx: MoxieContext): number {
+    const p = s.moxie.pos;
+    const radius = 150 + 28 * s.weather.visibility;
+    let best = 0;
+    for (const t of ctx.truth?.targets ?? []) {
+      best = Math.max(best, 1 - dist(p, t.scent) / radius, 0.92 - dist(p, t.alertPoint) / 135);
+    }
+    for (const clue of ctx.truth?.clues ?? []) best = Math.max(best, 0.51 - dist(p, clue.pos) / 210);
+    const texture = Math.sin(p.x / 34 + p.y / 49) * 0.09 + Math.cos(p.y / 25) * 0.05;
+    return Math.round(clamp(best + texture * Math.min(1, best * 4), 0, 1) * 12) / 12;
+  }
+
+  private motion(s: MissionState, snow: SnowField, input: DogInput, focus: boolean, jump: boolean, dt: number,
+    allowed: (pos: Vec) => boolean, emit: (e: SimEvent) => void): void {
+    const c = s.control.moxie;
+    const m = s.moxie;
+    const strength = Math.min(1, length(input));
+    const steering = strength > 0.08;
+    const forward = steering ? scale(input, 1 / length(input)) : m.facing;
+    const slope = slopeAt(m.pos);
+    const grade = slope.pitch * (slope.fall.x * forward.x + slope.fall.y * forward.y);
+    const surface = c.surface = snow.surfaceAt(m.pos);
+    const sprint = !!input.sprint && !focus && m.stamina > 8;
+    const powder = surface === 'deep' || (surface === 'powder' && s.weather.snowRate > 0.64);
+    const top = (focus ? 45 : sprint ? 208 : 135)
+      * (powder ? 0.73 : surface === 'powder' ? 0.89 : 1)
+      * clamp(1 + grade * (grade < 0 ? 0.72 : 0.2), 0.54, 1.14);
+    if (steering) {
+      const desired = Math.atan2(forward.y, forward.x);
+      const turn = 8.5 - 4.5 * Math.min(1, c.speed / 190);
+      c.heading = wrap(c.heading + clamp(wrap(desired - c.heading), -turn * dt, turn * dt));
+    }
+    m.facing = { x: Math.cos(c.heading), y: Math.sin(c.heading) };
+    const v = scale(m.facing, steering ? strength * top : 0);
+    const blend = 1 - Math.exp(-dt * (steering ? 5.2 : 8.5));
+    c.velocity = add(c.velocity, scale(sub(v, c.velocity), blend));
+
+    if (jump && c.jumpHeight <= 0 && !this.digTarget && !focus) this.jumpSpeed = 25;
+    if (c.jumpHeight > 0 || this.jumpSpeed > 0) {
+      c.jumpHeight = Math.max(0, c.jumpHeight + this.jumpSpeed * dt);
+      this.jumpSpeed -= JUMP_GRAVITY * dt;
+      if (c.jumpHeight === 0) {
+        this.jumpSpeed = 0;
+        emit({ kind: 'moxie-motion', cue: 'land' });
+      }
+    }
+
+    const from = m.pos;
+    let bank = false;
+    if (length(c.velocity) > 0.5) {
+      // Substeps stay smaller than a trunk, including when taking over a fast AI companion.
+      const steps = Math.max(1, Math.ceil(length(c.velocity) * dt / 2.5));
+      for (let i = 0; i < steps; i++) {
+        const at = m.pos;
+        const want = add(at, scale(c.velocity, dt / steps));
+        const next = moveThrough(at, want, MOXIE.girth, true).pos;
+        if (!clearAt(next, MOXIE.girth - 0.02) && clearAt(at, MOXIE.girth - 0.02)) break;
+        if (!allowed(next) && (allowed(at) || zoneAt(at)?.id !== zoneAt(next)?.id)) break;
+        if (dist(at, next) > 0.001) {
+          const bankGrade = (snowFeatureHeight(next.x, next.y) - snowFeatureHeight(at.x, at.y)) / dist(at, next);
+          if (bankGrade > 0.84 && c.jumpHeight < 0.5 && c.speed > 68) break;
+          bank ||= bankGrade > 0.38;
+        }
+        m.pos = next;
+      }
+    }
+    c.velocity = scale(sub(m.pos, from), 1 / dt);
+    c.speed = length(c.velocity);
+    m.moving = c.speed > 1;
+    c.gait = c.jumpHeight > 0 ? 'jump' : focus ? 'sniff' : c.speed < 1 ? 'idle'
+      : bank ? 'climb' : c.speed < 39 ? 'walk' : c.speed < 79 ? 'trot'
+      : powder ? 'bound' : sprint ? 'sprint' : 'run';
+    if (c.gait === 'bound' && s.clock.shift >= this.nextPulse) {
+      this.nextPulse = s.clock.shift + 0.49;
+      emit({ kind: 'moxie-motion', cue: 'bound' });
+    }
+
+    if (input.orbit) {
+      this.orbitGrace = 1.5;
+      c.cameraYaw = wrap(c.cameraYaw + input.orbit * 2.2 * dt);
+    } else if (this.orbitGrace > 0) this.orbitGrace -= dt;
+    else if (m.moving) c.cameraYaw *= Math.exp(-dt * 2.4);
+    if (input.zoom) c.cameraDistance = clamp((c.cameraDistance ?? 34) + input.zoom * 21 * dt, 18, 60);
+  }
+}
