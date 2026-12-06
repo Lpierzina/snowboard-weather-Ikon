@@ -11,6 +11,7 @@ describe('mountain weather', () => {
     expect(samples).toEqual(samples.map((_, at) => b.sample(at)));
     expect(samples[0]).toMatchObject(scenario.weatherOpening);
     expect(new Set(samples.map((wx) => wx.label)).size).toBeGreaterThanOrEqual(7);
+    expect(samples.some((wx) => wx.label === 'Visibility deteriorating')).toBe(true);
     expect(samples.some((wx) => wx.snowRate > 0.6 && wx.cloudCover > 0.7)).toBe(true);
     expect(samples.some((wx) => wx.gustKmh > 7)).toBe(true);
     for (let i = 1; i < samples.length; i++) {

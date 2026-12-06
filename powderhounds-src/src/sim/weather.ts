@@ -66,7 +66,8 @@ export class TourWeather {
     const a = this.profile[i - 1];
     const b = this.profile[i];
     const share = smoothstep(a.at, b.at, t);
-    const label = share < 0.5 ? a.weather.label : b.weather.label;
+    const deteriorating = a.weather.visibility - b.weather.visibility > 0.12 && share >= 0.32 && share < 0.62;
+    const label = deteriorating ? 'Visibility deteriorating' : share < 0.5 ? a.weather.label : b.weather.label;
     const weather = blend(a.weather, b.weather, share, label, a.weather.ceiling);
     // A passing band of stronger wind, not an always-on treatment of the sky.
     weather.gustKmh *= Math.pow(0.5 + 0.5 * Math.sin(elapsed / 6 + this.gustPhase), 4);
