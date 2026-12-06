@@ -6,6 +6,8 @@ import { arg, dist, serveRepo } from './tour-check.mjs';
 
 const B = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, ls: 10, rs: 11, up: 12, down: 13, left: 14, right: 15 };
 const SEEDS = ['STORMLINE-0412', 'CLEARING-0907', 'KESTREL-TOUR-0601', 'HOURGLASS-TOUR-0801'];
+const map = arg('map', 'classic');
+assert.ok(['classic', 'dimensional'].includes(map), 'Pass --map classic or --map dimensional');
 
 function installController() {
   const sim = window.testPad = {
@@ -259,7 +261,10 @@ try {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.addInitScript(installController);
-    await page.goto(`${base}?map-start=classic&speed=${seed.startsWith('HOUR') && process.argv.includes('--finish-hourglass') ? 8 : 3}`);
+    const url = new URL(base);
+    url.searchParams.set('map-start', map);
+    url.searchParams.set('speed', seed.startsWith('HOUR') && process.argv.includes('--finish-hourglass') ? '8' : '3');
+    await page.goto(url.toString());
     const pad = new Pad(page);
     await pad.until(() => !document.querySelector('#start-patrol')?.disabled && !!window.__powderhounds);
     await pad.press('a', 8);
@@ -269,6 +274,7 @@ try {
     await pad.until((s) => window.__powderhounds.seed === s, seed);
     await pad.choose('.overlay--board [data-act="close-overlay"]');
     await pad.until(() => window.__powderhounds.view === 'ops' && window.__powderhounds.camera.blend > 0.96);
+    assert.equal(await page.evaluate(() => window.__powderhounds.map.mode), map, 'the requested map is active');
     const zoom = await page.evaluate(() => window.__powderhounds.camera.zoom);
     await pad.update({ button: B.rt, value: 0.45 }, 14);
     await pad.update({ button: B.rt, value: 0 });
