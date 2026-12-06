@@ -208,7 +208,8 @@ async function verify() {
         const scale = Math.max(0.35, Math.min(0.78, r / 85)) / (r || 1);
         pad.axes = [(dx * -Math.sin(yaw) + dy * Math.cos(yaw)) * scale, -(dx * Math.cos(yaw) + dy * Math.sin(yaw)) * scale, 0, 0];
         await new Promise(requestAnimationFrame);
-      } while (game.state.clock.shift - shift < 12 && performance.now() - start < 75_000);
+      // Preserve the simulation-time limit, while allowing software WebGL to render enough ticks.
+      } while (game.state.clock.shift - shift < 12 && performance.now() - start < 180_000);
       return { sniffed, interaction: `${game.state.control.moxie.interaction} (${remaining.toFixed(1)} units from the test destination)` };
     } finally {
       pad.axes = [0, 0, 0, 0];
