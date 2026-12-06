@@ -931,6 +931,9 @@ export class ChaseRenderer {
     if (runs.length) {
       this.common(this.sprite, frame, fog);
       gl.uniform1i(this.sprite.u('uTexture'), 6);
+      gl.uniform3f(this.sprite.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
+      gl.uniform4f(this.sprite.u('uDogView'), dogAt.x * dpr, this.canvas.height - dogAt.y * dpr, dogAt.depth, mesh ? 1 : 0);
+      gl.uniform3f(this.sprite.u('uNear'), dogAt.depth * 0.16, dogAt.depth * 0.46, this.canvas.height);
       gl.bindVertexArray(this.spriteVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.spriteData, 0, list.count * 6 * SPRITE_VERTEX);

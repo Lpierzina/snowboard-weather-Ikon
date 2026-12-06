@@ -16,7 +16,7 @@ export const DOG_BOUND = { radius: 31, height: 18 } as const;
  */
 export const BOOM_SCALE = 4.4;
 export const BOOM = { fallback: 34, min: 70, max: 290 } as const;
-const PITCH = { rest: 0.3, min: 0.07, max: 1.42 } as const;
+const PITCH = { rest: 0.4, min: 0.1, steep: 1.3, max: 1.42 } as const;
 const NEAR = 4;
 const FAR = 9000;
 const TOP_YAW = -Math.PI / 2;
@@ -144,9 +144,9 @@ export class ChaseRig {
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     // The hill along the line of sight: the camera rides parallel to it, so a descent is seen down the slope.
-    const grade = (this.ground(pos.x + cy * 26, pos.y + sy * 26) - this.ground(pos.x - cy * 26, pos.y - sy * 26)) / 52;
+    const grade = (this.ground(pos.x + cy * 40, pos.y + sy * 40) - this.ground(pos.x - cy * 40, pos.y - sy * 40)) / 80;
     this.grade += (grade - this.grade) * ease(3.2);
-    let pitch = clamp(PITCH.rest - Math.atan(this.grade) * 0.9, PITCH.min, 1.15);
+    let pitch = clamp(PITCH.rest - Math.atan(this.grade) * 0.9, PITCH.min, PITCH.steep);
 
     // Retract on contact; ease back out when the ground behind her clears.
     const obstructed = (distance: number, tilt: number) => {
