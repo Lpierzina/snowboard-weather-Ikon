@@ -24,6 +24,23 @@ At the muster point, use **B** to browse the HUD and select `Check beacons`, the
 
 On a clean tour debrief, select **Take Another Run** with **A**, or use **B** to finish the original tour. Approach the loading area on the left stick, or use **D-pad Up → Ride the Line**. When the group is in and the **Board** prompt is ready, press **A**. **B** can leave the queue before boarding. Once aboard, the right stick moves the camera, **View** toggles the map, and **Menu** pauses the lift with the rest of the game. Use **D-pad** and **A** at Summit Station to select an available route, and **A** on **Lead Out** after a tow's upper-terminal headcount.
 
+### Playing as Moxie
+
+Hold **D-pad Left** in the field to switch between Moxie and the Lead. Tapping still inspects the previous guest when playing the Lead. Both characters keep their place on the mountain, and the inactive character is driven by AI. Switching is temporarily unavailable during transport and some in-progress interactions.
+
+| Input | Moxie in the field |
+|---|---|
+| Left stick | Move |
+| Right stick | Orbit and adjust follow-camera distance |
+| RT / LT | Sprint / focus and check scent |
+| A | Jump, or investigate while focusing |
+| X / Y | Investigate / bark and alert the Lead |
+| B | Cancel an investigation, or sit and stand |
+| LB / RB / R3 | Follow or Tactical camera |
+| View / Menu | Operations Map / pause |
+
+Moxie can mark a find, but the Lead still needs to check it, operate human equipment, and decide how to help. See [Play as Moxie](docs/play-as-moxie.md) for a guided example and the browser exercise.
+
 Pause → Settings → Gamepad has sensitivity, both dead zones, camera Y inversion, bumper swap, vibration levels, a test pulse, and Reset. Turning controller input off requires keyboard, mouse or touch to turn it on again. Turning vibration off leaves on-screen and audio alerts enabled. Browser autoplay settings may require a browser gesture or explicit site sound permission before Web Audio can play.
 
 ## What the integration reuses
@@ -40,5 +57,6 @@ Pause → Settings → Gamepad has sensitivity, both dead zones, camera Y invers
 4. Test vibration in Settings before testing gameplay. Compare gentle and aggressive carves, rough snow and impacts. In a tour that develops an actual guest warning, check for two pulses, the named alert, and its recommended response. In a rescue, compare Moxie's three quick pulses to her find confirmation. Run a slide scenario and check the interrupted active-avalanche burst. The simulation does not emit a predicted slide warning or a physical impact on the Lead, so those two patterns are available for diagnostics only. A storm forecast or being inside a zone polygon does not count as either event. Vibration should never be needed to see the warning or know who needs help.
 5. In Vite development mode, add `?haptics=1` to open the pattern test panel (append `&haptics=1` when there is already a query). Request Carving, then Active Avalanche immediately; the critical pattern should interrupt riding feedback. Check Diagnostics for request and API result. An accepted API result means the browser accepted the request; it does not prove the motors moved.
 6. During an active ride, hold steering or brake and disconnect. Check the game pauses and rumble stops; reconnect, release held controls and resume. Repeat with focus loss, and turn vibration off mid-pattern. Confirm keyboard and touch still work with gamepad input disabled.
+7. During the Hourglass descent, tap D-pad Left to inspect a guest, then hold it until Moxie takes over. Check that the Lead keeps guiding, the camera follows the dog, and RT, LT, A, X, Y, and B are distinct. Switch back while the stick is held: the Lead should resume at the same place and should not receive that input until the stick is centered. While a lift has the party in transit, check that the switch is refused. At the top, once everyone is in, select **Play as Moxie** while the Lead waits for the route choice.
 
 Automated browser tests drive simulated standard Gamepad snapshots, not Windows Xbox drivers or physical vibration. Set `CHROME` to your Chromium executable (or install Playwright's Chromium), then run `npm run gamepad-check` after `npm run build`. Add `-- --finish-hourglass` to run the full controller-only Hourglass completion path, `-- --only KESTREL-TOUR-0601 --bonus kestrel-tow` for the controller-only lift and bonus-run path, or `-- --map dimensional` to exercise the 3D projection on a machine with WebGL. `--canvas` runs the Classic map without WebGL; `--trace` reports the Lead and regroup positions on the completion path. For a test with an actual actuator, use the Windows checks above.

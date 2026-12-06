@@ -196,6 +196,12 @@ try {
     },
     tourMarkers: () => scene.tourMarkerInfo(),
     characterFrames: () => scene.characterInfo(),
+    get fieldPerformance() {
+      return { ...scene.performanceInfo(), characterAtlas: scene.characterInfo(), effects: scene.effectInfo() };
+    },
+    get dogFacing() {
+      return app.dogView.facing;
+    },
     /** How much blown and thrown snow is on screen. */
     effects: () => scene.effectInfo(),
     project: (world: { x: number; y: number }) => app.project(world),
@@ -214,6 +220,10 @@ try {
     /** Milliseconds for one terrain frame, GPU work included. Null on the classic map. */
     terrainFrame: () => scene.timeTerrain(),
   };
+  // Local browser scenario fixtures use the live simulation. This is absent from the shipped game.
+  if (import.meta.env.DEV && new URLSearchParams(location.search).get('fixture') === 'moxie') {
+    Object.defineProperty(window, '__powderhoundsFixture', { get: () => app.sim });
+  }
 } catch (error) {
   fail(`PowderHounds could not start: ${error instanceof Error ? error.message : String(error)}`);
   throw error;

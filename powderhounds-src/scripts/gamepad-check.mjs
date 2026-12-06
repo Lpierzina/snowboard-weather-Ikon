@@ -196,6 +196,14 @@ async function bonusRun(pad, original) {
     return /Pause/.test(prompts) && !/Back/.test(prompts);
   });
   await shot('bonus_summit_choice');
+  await pad.choose('[data-act="bonus-play-moxie"]');
+  await pad.until(() => window.__powderhounds.state.control.owner === 'moxie');
+  assert.equal((await pad.state()).tour.bonus.stage, 'summit', 'Moxie does not approve a run');
+  assert.equal(await pad.page.locator('[data-act="bonus-route"]').count(), 0, 'route decisions stay with the Lead');
+  await pad.update({ button: B.left, value: 1 });
+  try { await pad.until(() => window.__powderhounds.state.control.owner === 'lead'); }
+  finally { await pad.update({ button: B.left, value: 0 }); }
+  assert.deepEqual((await pad.state()).player.pos, summit.player.pos, 'the Lead stayed at the decision point');
   const choice = `[data-act="bonus-route"][data-id="${bonusRoute}"]`;
   await pad.until((selector) => document.querySelector(selector)?.getAttribute('aria-disabled') === null, choice, 30000);
   await pad.choose(choice);
