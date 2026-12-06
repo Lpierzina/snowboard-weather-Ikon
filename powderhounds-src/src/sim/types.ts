@@ -3,6 +3,7 @@
 
 import type { RideState } from './riding';
 import type { Vec } from './geometry';
+import type { LiftEvent, LiftOperations } from './lifts';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
 import type { Surface } from './snow';
@@ -433,7 +434,7 @@ export type SimEvent =
   | { kind: 'stabilize-step'; step: number }
   | { kind: 'rescued'; rescued: number; total: number }
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
-  | import('./lifts').LiftEvent
+  | LiftEvent
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
   | { kind: 'ride'; cue: 'bump' | 'tumble' | 'hike' | 'clip-in'; at: Vec }
@@ -930,7 +931,7 @@ export interface MissionState {
   heli: HelicopterState;
   drone: DroneState;
   guests: GuestState[];
-  lifts: import('./lifts').LiftOperations;
+  lifts: LiftOperations;
   liftRunning: boolean;
   slides: SlideState[];
   debris: DebrisField[];
