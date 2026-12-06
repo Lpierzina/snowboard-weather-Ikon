@@ -1684,11 +1684,11 @@ export class MissionSim {
     return !z || !this.isRestricted(z.id);
   }
 
-  protected stepMoxieControl(dt: number, ctx: MoxieContext, isSurfaceGuest: (id: number) => boolean = () => false): void {
+  protected stepMoxieControl(dt: number, ctx: MoxieContext, surfaceGuestAt: (id: number) => Vec | null = () => null): void {
     const s = this.state;
     const allowed = (p: Vec) => this.dogGroundOpen(p);
     if (s.control.owner === 'moxie') {
-      this.dogDriver.step(s, this.snow, this.moxieBrain, ctx, dt, allowed, isSurfaceGuest);
+      this.dogDriver.step(s, this.snow, this.moxieBrain, ctx, dt, allowed, surfaceGuestAt);
     } else if (!this.dogDriver.coastToAI(s, this.snow, dt, allowed)) {
       const from = s.moxie.pos;
       stepMoxie(s.moxie, this.moxieBrain, ctx, dt);

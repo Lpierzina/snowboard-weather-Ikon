@@ -331,7 +331,7 @@ describe('a guest off the line, with Moxie played', () => {
     let scent = 0;
     let frame = 0;
     const sniffed: number[] = [];
-    expect(dogTo(sim, hidden.alertPoint, {
+    expect(dogTo(sim, hidden.buried, {
       tolerance: 22, focusWithin: 160, sprint: true, maxSeconds: 120,
       each: () => {
         scent = Math.max(scent, c.clue);
@@ -367,6 +367,7 @@ describe('a guest off the line, with Moxie played', () => {
     const alerts = s.search.markers.filter((m) => m.kind === 'alert');
     expect(alerts).toHaveLength(1);
     expect(alerts[0].personId).toBe(s.people[0].id);
+    expect(alerts[0].center).toEqual(hidden.buried);
     expect(s.people[0]).toMatchObject({ status: 'located', locatedBy: 'moxie' });
     // Found, and still not back: that part is not hers to do, or the Lead's without a player.
     expect(s.phase).toBe('incident');

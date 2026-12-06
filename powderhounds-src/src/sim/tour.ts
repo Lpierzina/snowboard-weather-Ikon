@@ -4026,7 +4026,7 @@ export class TourSim extends MissionSim {
             },
           };
         },
-    }, (id) => this.isSurfaceGuest(id));
+    }, (id) => this.isSurfaceGuest(id) ? this.missingAt(id) : null);
     if (cue && m.state === 'heel') m.cue = cue;
   }
 

@@ -93,7 +93,7 @@ export class MoxiePlayer {
   }
 
   step(s: MissionState, snow: SnowField, brain: MoxieBrain, ctx: MoxieContext, dt: number,
-    allowed: (pos: Vec) => boolean, isSurfaceGuest: (id: number) => boolean): void {
+    allowed: (pos: Vec) => boolean, surfaceGuestAt: (id: number) => Vec | null): void {
     const c = s.control.moxie;
     const m = s.moxie;
     const input = this.input;
@@ -107,16 +107,25 @@ export class MoxiePlayer {
     if (length(input) > 0.12 || pressed.jump || pressed.investigate) this.sitting = false;
 
     const before = m.pos;
-    const target = ctx.truth?.targets.reduce<ScentTarget | null>((nearest, t) =>
-      !nearest || dist(before, t.alertPoint) < dist(before, nearest.alertPoint) ? t : nearest, null) ?? null;
-    const close = target && dist(before, target.alertPoint) <= ALERT_REACH ? target : null;
+    let close: ScentTarget | null = null;
+    let surfaceGuest = false;
+    let nearest = ALERT_REACH;
+    for (const target of ctx.truth?.targets ?? []) {
+      // Above the snow the dog approaches the guest, not the offset we use to model a burial alert.
+      const actual = surfaceGuestAt(target.id);
+      const distance = dist(before, actual ?? target.alertPoint);
+      if (distance > nearest) continue;
+      nearest = distance;
+      surfaceGuest = actual !== null;
+      close = actual ? { ...target, alertPoint: actual } : target;
+    }
     const concern = ctx.guestConcern?.(before);
     const surfaceClue = ctx.truth?.clues.find((p) => !brain.indicated.includes(p.id) && dist(before, p.pos) < 30);
     const existingAlert = brain.alertId !== null && s.people[brain.alertId]?.status === 'located';
     const focusing = !!input.focus || !!this.digTarget;
-    c.clue = focusing ? this.scent(s, ctx) : 0;
+    c.clue = focusing ? this.scent(s, ctx, surfaceGuestAt) : 0;
     c.interaction = this.digTarget ? 'Pawing at loose surface snow • Cancel to stop'
-      : close ? (isSurfaceGuest(close.id) ? 'Someone is nearby • Bark to alert the Lead' : 'Strong scent here • Investigate')
+      : close ? (surfaceGuest ? 'Someone is nearby • Bark to alert the Lead' : 'Strong scent here • Investigate')
       : concern ? `${concern.name} needs attention • Bark to signal the Lead`
       : surfaceClue && focusing ? 'A surface trace • Investigate'
       : existingAlert && !focusing ? 'Alert area marked • Lead must confirm'
@@ -129,7 +138,7 @@ export class MoxiePlayer {
     }
 
     if (pressed.bark && m.barkAge >= 0.45) {
-      if (close && isSurfaceGuest(close.id)) {
+      if (close && surfaceGuest) {
         holdMoxieAlert(m, brain, ctx, close, 'Moxie found someone above the snow. The Lead will check on them.', false);
         c.interaction = 'Guest indicated • Wait for the Lead';
         ctx.emit({ kind: 'moxie-motion', cue: 'guest' });
@@ -144,7 +153,7 @@ export class MoxiePlayer {
     }
 
     if (pressed.investigate && !this.digTarget && c.jumpHeight === 0 && c.speed < 38) {
-      if (close && !isSurfaceGuest(close.id)) {
+      if (close && !surfaceGuest) {
         this.digTarget = close;
         this.digOrigin = { ...before };
         this.nextDigBeat = 0;
@@ -195,12 +204,12 @@ export class MoxiePlayer {
   }
 
   /** A broad, sometimes ambiguous signal; only the strength reaches public state. */
-  private scent(s: MissionState, ctx: MoxieContext): number {
+  private scent(s: MissionState, ctx: MoxieContext, surfaceGuestAt: (id: number) => Vec | null): number {
     const p = s.moxie.pos;
     const radius = 150 + 28 * s.weather.visibility;
     let best = 0;
     for (const t of ctx.truth?.targets ?? []) {
-      best = Math.max(best, 1 - dist(p, t.scent) / radius, 0.92 - dist(p, t.alertPoint) / 135);
+      best = Math.max(best, 1 - dist(p, t.scent) / radius, 0.92 - dist(p, surfaceGuestAt(t.id) ?? t.alertPoint) / 135);
     }
     for (const clue of ctx.truth?.clues ?? []) best = Math.max(best, 0.51 - dist(p, clue.pos) / 210);
     const texture = Math.sin(p.x / 34 + p.y / 49) * 0.09 + Math.cos(p.y / 25) * 0.05;
