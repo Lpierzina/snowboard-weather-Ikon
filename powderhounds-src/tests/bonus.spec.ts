@@ -101,4 +101,27 @@ describe('one more ride after the guided tour', () => {
     expect(sim.leadBonusOut().ok).toBe(false);
     expect(sim.state.lifts['summit-express'].status).toBe('ready');
   });
+
+  it('evacuates a group already regrouped at the tow top if the ski-out closes', () => {
+    const run = original();
+    const { sim, pilot } = run;
+    expect(sim.acceptBonus().ok).toBe(true);
+    board(run, 'summit-express');
+    expect(sim.chooseBonusRoute('kestrel-tow').ok).toBe(true);
+    board(run, 'kestrel-tow');
+    sim.state.zones['kestrel-chutes'].status = 'closed';
+    expect(sim.leadBonusOut().ok).toBe(false);
+    const lift = LIFTS['kestrel-tow'];
+    expect(pilot.runUntil(() => dist(sim.state.player.pos, lift.base) < 28
+      && sim.state.guests.every((g) => dist(g.pos, lift.base) < 85)
+      && !sim.state.moxie.aboard, 30)).toBe(true);
+    expect(tourOf(sim).bonus?.stage).toBe('transfer');
+    const summit = LIFTS['summit-express'].top;
+    expect(moveUntil(run, summit, 16, () => false, 40)).toBe(true);
+    expect(pilot.runUntil(() => sim.state.guests.every((g) => dist(g.pos, summit) < 95), 20)).toBe(true);
+    expect(sim.cancelBonus().ok).toBe(true);
+    expect(rideLine(run)).toBe(true);
+    expect(finishTour(run)).toBe(true);
+    expect(tourOf(sim).bonus?.stage).toBe('returned');
+  });
 });
