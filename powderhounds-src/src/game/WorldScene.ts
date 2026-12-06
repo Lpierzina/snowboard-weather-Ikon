@@ -10,7 +10,7 @@ import type { PointerKind } from '../app/gestures';
 import { SurfaceGestures } from '../app/gestures';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
-import { tourAlerting } from '../app/camera';
+import { leanWithLook, LookRig, tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
@@ -19,7 +19,7 @@ import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE
 import { stream } from '../sim/rng';
 import { GUEST_COUNT } from '../sim/guests';
 import { OBSTACLE, nearestObstacle, obstaclesIn } from '../sim/obstacles';
-import { RIDE } from '../sim/riding';
+import { headingVec, RIDE } from '../sim/riding';
 import { MOXIE } from '../sim/search';
 import type { Surface } from '../sim/snow';
 import { SNOW } from '../sim/snow';
@@ -482,9 +482,7 @@ export class WorldScene extends Phaser.Scene {
   private moxieStride = 0;
   /** The field camera's look ahead of a rider, in world units, and how far it has pulled back (1 is not at all). */
   private ahead: Vec = { x: 0, y: 0 };
-  private readonly padLook: Vec = { x: 0, y: 0 };
-  private padLookCenter = 0;
-  private padLookNeedsNeutral = false;
+  private readonly lookRig = new LookRig();
   private pull = 1;
   /** 0 to 1: how far the wide field view has settled into the playfield the HUD leaves a rider. */
   private rideView = 0;
@@ -1097,7 +1095,7 @@ export class WorldScene extends Phaser.Scene {
     this.moxieSpeed = 0;
     this.moxieStride = 0;
     this.ahead = { x: 0, y: 0 };
-    this.padLook.x = this.padLook.y = 0;
+    this.lookRig.reset();
     this.pull = 1;
     this.cheerUntil = -1;
     this.barkUntil = -1;
@@ -1759,35 +1757,25 @@ export class WorldScene extends Phaser.Scene {
   /** A lean toward the group or the dog, giving way to the look ahead of a rider at speed. `room` is how far the camera may lean, in world units. */
   private withAhead(lean: Vec, room: Vec): Vec {
     const m = Math.min(1, Math.hypot(this.ahead.x, this.ahead.y));
+    if (m < 0.001) return leanWithLook(lean, this.lookRig.look, room);
     const keep = 1 - CINEMA.yield * m;
-    const x = m < 0.001 ? lean.x : lean.x * keep + this.ahead.x * room.x * CINEMA.ahead;
-    const y = m < 0.001 ? lean.y : lean.y * keep + this.ahead.y * room.y * CINEMA.ahead;
-    if (this.padLook.x === 0 && this.padLook.y === 0) return m < 0.001 ? lean : { x, y };
-    const reach = this.app.settings.reducedMotion ? 0.2 : 0.48;
-    return {
-      x: clamp(x + this.padLook.x * room.x * reach, -0.78 * room.x, 0.78 * room.x),
-      y: clamp(y + this.padLook.y * room.y * reach, -0.78 * room.y, 0.78 * room.y),
-    };
+    return leanWithLook({
+      x: lean.x * keep + this.ahead.x * room.x * CINEMA.ahead,
+      y: lean.y * keep + this.ahead.y * room.y * CINEMA.ahead,
+    }, this.lookRig.look, room);
   }
 
   /** The controller looks relative to the existing follow camera; it never detaches it. */
-  private lookWithController(dt: number): void {
+  private lookWithController(dt: number, s: MissionState): void {
     const app = this.app;
-    const { x, y } = app.pad.right;
-    if (this.padLookCenter !== app.padCameraCenter) {
-      this.padLookCenter = app.padCameraCenter;
-      this.padLookNeedsNeutral = true;
-    }
-    if (!x && !y) this.padLookNeedsNeutral = false;
-    const enabled = app.controllerActive && !app.modal && !app.sim.state.paused && !app.padHud && app.view === 'field' && !this.padLookNeedsNeutral;
-    const gain = Math.min(app.settings.gamepad.cameraSensitivity, 1 / Math.max(0.001, Math.hypot(x, y)));
-    const wantX = enabled ? x * gain : 0;
-    const wantY = enabled ? y * gain * (app.settings.gamepad.invertY ? -1 : 1) : 0;
-    const k = -Math.expm1(-dt * (wantX || wantY ? 8 : 10));
-    this.padLook.x += (wantX - this.padLook.x) * k;
-    this.padLook.y += (wantY - this.padLook.y) * k;
-    if (!wantX && Math.abs(this.padLook.x) < 0.002) this.padLook.x = 0;
-    if (!wantY && Math.abs(this.padLook.y) < 0.002) this.padLook.y = 0;
+    const enabled = app.controllerActive && !app.modal && !s.paused && !app.padHud && app.view === 'field';
+    const ride = enabled && s.player.mode === 'ski' ? s.player.ride : null;
+    this.lookRig.update(dt, {
+      x: app.pad.right.x, y: app.pad.right.y, enabled,
+      sensitivity: app.settings.gamepad.cameraSensitivity, invertY: app.settings.gamepad.invertY,
+      recenter: app.padCameraCenter, mode: app.settings.camera, reducedMotion: app.settings.reducedMotion,
+      speed: ride?.speed, heading: ride && (app.pad.right.x || app.pad.right.y) ? headingVec(ride) : null,
+    });
   }
 
   private updateCamera(dt: number, s: MissionState): void {
@@ -1817,8 +1805,8 @@ export class WorldScene extends Phaser.Scene {
     }
     this.opsZoom = Math.max(this.opsZoom, fit);
     this.rideLook(dt, s);
-    this.lookWithController(dt);
-    const fz = this.fieldZoom() * this.pull;
+    this.lookWithController(dt, s);
+    const fz = this.fieldZoom() * this.pull * this.lookRig.look.zoom;
     const zoom = Math.exp(Math.log(fz) * (1 - e) + Math.log(this.opsZoom) * e);
 
     const halfW = cam.width / 2 / fz;

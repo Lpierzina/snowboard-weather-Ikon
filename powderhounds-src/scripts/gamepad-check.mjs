@@ -256,7 +256,10 @@ const browser = await chromium.launch({
 });
 try {
   for (const seed of SEEDS.filter((s) => !arg('only', null) || s === arg('only', null))) {
-    const context = await browser.newContext({ viewport: { width: 1180, height: 780 }, reducedMotion: 'reduce' });
+    const context = await browser.newContext({
+      viewport: { width: 1180, height: 780 },
+      reducedMotion: process.argv.includes('--full-motion') ? 'no-preference' : 'reduce',
+    });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));

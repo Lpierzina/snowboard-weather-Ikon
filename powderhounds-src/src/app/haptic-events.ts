@@ -58,8 +58,8 @@ export const MOXIE_HAPTICS: Partial<Record<MoxieCue, HapticPatternId>> = {
 };
 
 /**
- * Tour cues that are felt as they stand. `missing` is felt too, as a separation or as a slide's impact, by what the
- * alert says it is. `warning` is not here: the two troubles that are about leaving the line are felt through the
+ * Tour cues that are felt as they stand. `missing` is felt as a separation; a slide itself has a distinct cue.
+ * `warning` is not here: the two troubles that are about leaving the line are felt through the
  * guest boundary, and the rest are sound and screen only. Orders the Lead gives are the player's own doing.
  */
 export const TOUR_HAPTICS: Partial<Record<TourCue, HapticPatternId>> = {
