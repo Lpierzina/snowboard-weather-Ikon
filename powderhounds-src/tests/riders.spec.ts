@@ -133,7 +133,7 @@ describe('riders on the mountain', () => {
           const b = run.frames[f][k];
           if (b.state !== 'skiing' || a.state === 'lift') continue;
           const speed = dist(a.pos, b.pos) * HZ;
-          expect(speed, `rider ${k} at ${Math.round(b.pos.x)},${Math.round(b.pos.y)}`).toBeLessThan(340);
+          expect(speed, `rider ${k} ${a.state}/${a.stage} → ${b.state}/${b.stage} at frame ${f}, from ${JSON.stringify(a.pos)} to ${JSON.stringify(b.pos)}`).toBeLessThan(340);
           if (a.state !== 'skiing') continue;
           const turn = Math.acos(Math.max(-1, Math.min(1, a.facing.x * b.facing.x + a.facing.y * b.facing.y))) * HZ;
           expect(turn).toBeLessThanOrEqual(CARVE.turnRate + 1e-6);

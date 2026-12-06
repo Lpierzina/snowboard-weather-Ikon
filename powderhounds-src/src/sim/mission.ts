@@ -29,7 +29,7 @@ import {
   stepSnowcat,
 } from './evacuation';
 import type { GuestBrain } from './guests';
-import { countGuestsIn, createGuests, guestsNear, shakeGuestsIn, stepGuests } from './guests';
+import { countGuestsIn, createGuests, guestsNear, patrolLiftEvent, shakeGuestsIn, stepGuests } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, LiftNetwork, liftAccepting, liftPosition, liftTerrainIssue } from './lifts';
 import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
@@ -1660,6 +1660,13 @@ export class MissionSim {
   }
 
   protected onLiftEvent(event: LiftEvent): void {
+    if (event.rider.startsWith('patrol:')) {
+      const id = Number(event.rider.slice(7));
+      const guest = this.state.guests[id];
+      const brain = this.guestBrains[id];
+      if (guest?.id === id && brain) patrolLiftEvent(guest, brain, event);
+      return;
+    }
     if (event.rider !== 'lead') return;
     const p = this.state.player;
     const lift = LIFTS[event.liftId];
@@ -1682,7 +1689,15 @@ export class MissionSim {
   }
 
   protected liftRiderReady(id: LiftId, rider: LiftRider): boolean {
-    return rider === 'lead' && dist(this.state.player.pos, LIFTS[id].base) < 14;
+    if (rider === 'lead') return dist(this.state.player.pos, LIFTS[id].base) < 14;
+    if (!rider.startsWith('patrol:')) return false;
+    const guest = this.state.guests[Number(rider.slice(7))];
+    return !!guest && guest.state === 'waiting' && dist(guest.pos, LIFTS[id].base) < 12;
+  }
+
+  protected stepGuestTraffic(dt: number): void {
+    const s = this.state;
+    stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, this.liftNetwork, dt);
   }
 
   /** Position the Lead before ordinary movement and leave transport authoritative while aboard. */
@@ -1936,7 +1951,7 @@ export class MissionSim {
     s.weather = patrolWeather(this.scenario, s.clock.shift, TUNING.openingSeconds, s.weather);
     if (!this.stepLifts(dt)) this.movePlayer(dt);
     this.stepChannel(dt);
-    stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, dt);
+    this.stepGuestTraffic(dt);
     for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
     this.stepTomas(dt);
     this.stepDrone(dt);

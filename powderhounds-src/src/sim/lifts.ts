@@ -59,7 +59,7 @@ export const LIFT_EXITS: Record<LiftId, readonly Vec[]> = {
   'boulder-tow': [LIFTS['boulder-tow'].top, ...ITINERARIES.find((it) => it.id === 'north-bowl')!.descent.slice(1)],
 };
 
-const ACCESS: Record<LiftId, readonly Vec[]> = {
+export const LIFT_ACCESS: Record<LiftId, readonly Vec[]> = {
   'summit-express': [LIFT.base],
   'kestrel-tow': [LIFT.top, LIFTS['kestrel-tow'].base],
   'boulder-tow': [LIFT.top, LIFTS['boulder-tow'].base],
@@ -67,7 +67,7 @@ const ACCESS: Record<LiftId, readonly Vec[]> = {
 
 function corridorSamples(lift: LiftDefinition): Vec[] {
   const samples: Vec[] = [];
-  for (const path of [ACCESS[lift.id], lift.path, LIFT_EXITS[lift.id]]) {
+  for (const path of [LIFT_ACCESS[lift.id], lift.path, LIFT_EXITS[lift.id]]) {
     const length = polylineLength(path);
     for (let d = 0; d <= length + 8; d += 8) {
       samples.push(pointAlong(path, Math.min(d, length)));

@@ -9,7 +9,7 @@
 
 import type { Vec } from './geometry';
 import { add, dist, normalize, pointAlong, scale, sub } from './geometry';
-import { countGuestsIn, stepGuests } from './guests';
+import { countGuestsIn } from './guests';
 import { MissionSim } from './mission';
 import { nearestClear } from './obstacles';
 import { slopeAt } from './relief';
@@ -225,7 +225,8 @@ export class PlaygroundSim extends MissionSim {
     else this.ridePlayer(dt);
     this.measure(dt);
 
-    if (this.pg.traffic) stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, dt);
+    this.stepLifts(dt);
+    if (this.pg.traffic) this.stepGuestTraffic(dt);
     for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
 
     stepMoxie(
