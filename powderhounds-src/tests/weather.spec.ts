@@ -1,8 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { createScenario } from '../src/sim/scenario';
+import { startTour } from './tour';
 import { TourWeather, patrolWeather, snowParticleCount } from '../src/sim/weather';
 
 describe('mountain weather', () => {
+  it('uses the tour clock: pause freezes weather and a new outing starts at the same seeded state', () => {
+    const seed = 'KESTREL-TOUR-0601';
+    const { sim, pilot } = startTour(seed);
+    const first = sim.state.weather;
+    pilot.run(45);
+    expect(sim.state.weather).not.toEqual(first);
+    const current = sim.state.weather;
+    const clock = sim.state.clock.shift;
+    sim.setPaused(true);
+    sim.step(0.5);
+    expect(sim.state.clock.shift).toBe(clock);
+    expect(sim.state.weather).toBe(current);
+    const restarted = startTour(seed);
+    restarted.pilot.run(45);
+    expect(restarted.sim.state.weather).toEqual(current);
+  });
+
   it.each(['KESTREL-TOUR-0601', 'HOURGLASS-TOUR-0801'])('gradually changes and repeats for a fixed seed (%s)', (seed) => {
     const scenario = createScenario(seed);
     const a = new TourWeather(scenario);
