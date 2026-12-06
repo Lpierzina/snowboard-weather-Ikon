@@ -1,0 +1,14 @@
+{
+  "name": "powderhounds-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage": "node scripts/stage-game.mjs",
+    "build": "tauri build -- --locked",
+    "build:exe": "tauri build --no-bundle -- --locked"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

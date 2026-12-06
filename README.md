@@ -71,6 +71,8 @@ python3 -m http.server 8080
 
 The built game is committed in `powderhounds/`, so the static site serves it with no build step. Its source is the Phaser + TypeScript + Vite project in `powderhounds-src/`.
 
+The [Windows desktop edition](powderhounds-desktop/README.md) packages the same game offline in a Rust/Tauri app, with a portable executable and a per-user installer.
+
 Xbox controller players can use the [controls and Windows test guide](powderhounds-src/XBOX.md).
 
 The game opens on a title screen, the "Moxie Leads Through the Storm" poster, with one button: **Start Patrol**. That opens the patrol briefing (the storm board), and **Open the operations map** goes on to the map as before. Nothing in the shift runs behind the title screen, so waiting on it costs no recon time, and it is shown once per page load: switching views, pausing and restarting a shift never bring it back. A `?seed=` link opens the title screen too, with that shift already selected in the briefing.
