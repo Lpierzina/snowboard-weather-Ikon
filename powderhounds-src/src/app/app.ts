@@ -747,7 +747,7 @@ export class App {
     const c = this.sim.state.control;
     // The follow camera is drawn in the mountain's own relief. Where that cannot be had, the tactical camera is the camera.
     if (c.camera === 'follow' && !this.map.available) c.camera = 'tactical';
-    const own = this.chase.update(c, dt);
+    const own = this.chase.update(c, dt, this.settings.reducedMotion);
     const reported = this.reportedFacing && this.now - this.reportedFacing.at < 0.25 ? this.reportedFacing.facing : null;
     this.dogView.facing = reported ?? own;
     let intent: DogIntent = dogIdle();

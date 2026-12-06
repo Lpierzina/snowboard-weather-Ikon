@@ -141,16 +141,25 @@ export function withTaps(intent: DogIntent, taps: Readonly<Partial<Record<DogAct
  */
 export const NORTH = -Math.PI / 2;
 
-/** Radians a second the follow camera comes round behind Moxie when she runs square across it. */
-export const CHASE_RATE = 2.4;
+/**
+ * How fast the follow camera comes round behind Moxie: the share of the angle left that it closes each second.
+ * `reverse` is how much of that is held back as she runs straight at the lens, between the two angles of `turnback`.
+ */
+export const CHASE = { rate: 4.2, reduced: 2.3, reverse: 0.82, turnback: [2, 3], standing: 0.35 } as const;
 
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+const smooth = (a: number, b: number, v: number): number => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 /**
- * Where the follow camera looks, along the snow. It sits behind Moxie, turned by the orbit the simulation keeps
- * (`cameraYaw`), and it comes round behind her as she runs and not the instant she turns: she turns faster than a
- * picture can, and a stick read against her own nose would chase itself in circles. The rate falls to nothing as she
- * runs straight at the camera, so pulling back on the stick brings her toward it and does not swing the view.
+ * Where the follow camera looks, along the snow, when the scene has not said where its own is looking. It sits
+ * behind Moxie, turned by the orbit the simulation keeps (`cameraYaw`), and it comes round behind her as she runs and
+ * not the instant she turns: she turns faster than a picture can, and a stick read against her own nose would chase
+ * itself in circles. Running straight at the camera she is left to come, so pulling back on the stick brings her
+ * toward it and does not whip the view round through her. This is the law the scene's own chase camera keeps
+ * (`ChaseRig` in game/chase/rig.ts), so the stick and the picture agree before the scene reports a frame.
  */
 export class ChaseFrame {
   private behind: number | null = null;
@@ -159,10 +168,15 @@ export class ChaseFrame {
     this.behind = null;
   }
 
-  update(control: ControlOwnership, dt: number): number {
+  update(control: ControlOwnership, dt: number, reduced = false): number {
     const dog = control.moxie;
     if (this.behind === null) this.behind = dog.heading;
-    else if (dog.speed > 1) this.behind = wrap(this.behind + CHASE_RATE * Math.sin(wrap(dog.heading - this.behind)) * Math.max(0, dt));
+    else {
+      const delta = wrap(dog.heading - this.behind);
+      let rate = (reduced ? CHASE.reduced : CHASE.rate) * (1 - CHASE.reverse * smooth(CHASE.turnback[0], CHASE.turnback[1], Math.abs(delta)));
+      if (dog.speed < 1) rate *= CHASE.standing;
+      this.behind = wrap(this.behind + delta * (1 - Math.exp(-Math.max(0, dt) * rate)));
+    }
     return wrap(this.behind + dog.cameraYaw);
   }
 }

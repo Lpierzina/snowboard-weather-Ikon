@@ -152,7 +152,7 @@ export function moxieDeck(app: App): string {
     ? `<button type="button" class="action action--dog" data-act="dog" data-id="cancel" data-key="dog-main" aria-label="Stop pawing"><b>Stop</b><small>Pawing at the snow</small></button>`
     : nose
       ? `<button type="button" class="action action--dog" data-act="dog" data-id="investigate" data-key="dog-main" aria-label="Investigate: paw at the snow here"><b>Investigate</b><small>Where the scent is strong</small></button>`
-      : `<button type="button" class="action action--dog" data-act="dog" data-id="jump" data-key="dog-main" aria-label="Jump"><b>Jump</b><small>Over a bank or a log</small></button>`;
+      : `<button type="button" class="action action--dog" data-act="dog" data-id="jump" data-key="dog-main" aria-label="Jump"><b>Jump</b><small>Over a snowbank</small></button>`;
   return `<div class="deck deck--moxie" role="toolbar" aria-label="Moxie">
     <div class="deck__quick">
       ${lead}
