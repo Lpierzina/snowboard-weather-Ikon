@@ -109,7 +109,8 @@ describe('resort lift network', () => {
     expect(sim.state.player.pos).toEqual(boardingPosition);
     sim.setPaused(false);
     for (let i = 0; i < 34; i++) sim.step(0.5);
-    expect(sim.state.lifts[lift.id].passengers).toHaveLength(0);
+    expect(sim.state.lifts[lift.id].passengers.map((p) => p.rider)).not.toContain('lead');
+    expect(sim.state.lifts[lift.id].passengers.some((p) => p.rider.startsWith('patrol:'))).toBe(true);
     expect(dist(sim.state.player.pos, lift.top)).toBeLessThan(75);
     const atTop = { ...sim.state.player.pos };
     sim.step(0.5);
@@ -145,6 +146,6 @@ describe('resort lift network', () => {
     expect(sim.closeZone(zone).ok).toBe(true);
     sim.step(0.1);
     expect(sim.state.lifts[id].status).toBe('closed');
-    expect(sim.state.lifts['summit-express'].status).toBe('ready');
+    expect(sim.state.lifts['summit-express']).toMatchObject({ status: 'running', reason: '' });
   });
 });
