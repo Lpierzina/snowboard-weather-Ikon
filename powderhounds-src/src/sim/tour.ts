@@ -1971,6 +1971,7 @@ export class TourSim extends MissionSim {
   private moveLead(dt: number): void {
     const s = this.state;
     const p = s.player;
+    const before = p.pos;
     if (p.mode !== 'ski') {
       this.walkLead(dt);
       return;
@@ -1990,6 +1991,7 @@ export class TourSim extends MissionSim {
       this.toast('Interrupted', 'warn');
     }
     const out = this.ridePlayer(dt, s.phase === 'tour' && this.t.pace === 'slow' ? TOUR.slowPace : 1);
+    if (this.stopAtBonusBoundary(before)) return;
     this.t.stats.distance += out.moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
   }
@@ -2006,7 +2008,10 @@ export class TourSim extends MissionSim {
         p.moving = false;
         return;
       }
-      this.t.stats.distance += this.hikePlayer(dt);
+      const before = p.pos;
+      const moved = this.hikePlayer(dt);
+      if (this.stopAtBonusBoundary(before)) return;
+      this.t.stats.distance += moved;
       if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
       return;
     }
@@ -2029,8 +2034,23 @@ export class TourSim extends MissionSim {
     const moved = dist(from, next);
     p.moving = moved > 0.01;
     p.pos = next;
+    if (this.stopAtBonusBoundary(from)) return;
     this.t.stats.distance += moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
+  }
+
+  private stopAtBonusBoundary(before: Vec): boolean {
+    const p = this.state.player;
+    if (this.t.bonus?.stage !== 'descent' || this.bonusGroundOpen(p.pos) || !this.bonusGroundOpen(before)) return false;
+    p.pos = before;
+    if (p.ride) {
+      p.ride.pos = { ...before };
+      haltRide(p.ride);
+    }
+    if (p.moveTarget) this.toast('Terrain is not open ahead. Stay on the authorized descent.', 'warn');
+    p.moveTarget = null;
+    p.moving = false;
+    return true;
   }
 
   /** Markers the Lead has just reached. A regroup point is where the guests behind will stop. */
@@ -3632,6 +3652,18 @@ export class TourSim extends MissionSim {
       this.stepTomas(dt);
       this.stepSlides(dt);
       return;
+    }
+    if (t.bonus?.stage === 'tow-top' && this.transfer) {
+      const tr = this.transfer;
+      const issue = liftTerrainIssue(tr.id, s.zones, this.bonusTerrain, s.debris);
+      if (issue) {
+        t.bonus.stage = 'transfer';
+        t.bonus.note = `${issue}. Patrol is bringing everyone back to the lower terminal.`;
+        tr.recovering = true;
+        this.say('Dispatch', t.bonus.note, 'warn');
+        this.stepBonusTransfer(dt);
+        return;
+      }
     }
     if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
       this.stepLifts(dt);
