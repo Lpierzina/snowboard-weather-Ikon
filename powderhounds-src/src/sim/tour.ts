@@ -29,7 +29,7 @@ import { CARVE, countGuestsIn, turnToward } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, liftPosition, liftTerrainIssue } from './lifts';
 import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
 import { MissionSim, TUNING } from './mission';
-import { OBSTACLE, moveThrough, nearestObstacle, wayAround } from './obstacles';
+import { OBSTACLE, inWall, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
 import { EDGES, MANAGED_ZONE_IDS, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, walkable, zoneAt } from './resort';
 import type { Rng } from './rng';
@@ -1910,12 +1910,14 @@ export class TourSim extends MissionSim {
   }
 
   /** A straight line someone could ride: on snow all the way, and not into closed terrain they are not already standing in. */
-  private rideableLine(a: Vec, b: Vec): boolean {
+  private rideableLine(a: Vec, b: Vec, onApprovedLeg = false): boolean {
     const here = zoneAt(a)?.id;
     const steps = Math.max(1, Math.ceil(dist(a, b) / 18));
     for (let k = 0; k <= steps; k++) {
       const p = lerp(a, b, k / steps);
-      if (!rideableSpot(p)) return false;
+      // On an approved leg, the coarse timber planning polygon is not a second collision wall:
+      // the actual trunks and boulders are handled by the existing steering and ride physics.
+      if (onApprovedLeg ? !walkable(p) || inWall(p) : !rideableSpot(p)) return false;
       const zone = zoneAt(p);
       if (zone && zone.id !== here && this.shut(zone.id, p)) return false;
     }
@@ -2091,15 +2093,28 @@ export class TourSim extends MissionSim {
     }
     if (t.order === 'hold') {
       this.setBrake(true);
-      if (t.hold && t.hold.gathered < t.hold.of) this.leadStatus(`Lead is gathering the group ${this.holdWords()}`);
+      if (t.route.every((point) => point.reached)) this.leadStatus('Lead is checking the headcount');
+      else if (t.hold && t.hold.gathered < t.hold.of) this.leadStatus(`Lead is gathering the group ${this.holdWords()}`);
       else if (!s.control.leadStatus.includes('Switch to Lead')) this.leadStatus('Group holding. Switch to Lead to call Follow Me.', true);
       return;
     }
-    const next = t.route.find((point) => !point.reached);
-    if (!next || t.stage === 'complete') {
+    const index = t.route.findIndex((point) => !point.reached);
+    if (index < 0 || t.stage === 'complete') {
       this.setBrake(true);
       this.leadStatus('Lead is checking the headcount');
       return;
+    }
+    let next = t.route[index];
+    const prev = t.route[index - 1];
+    const from = t.route[index - 2];
+    // The guest-facing marker can count a pass from sixty metres away. The pilot still follows
+    // the actual bend so it does not cut across timber or the inside of a posted boundary.
+    const bendReach = RIDE_RULES.passAt + 2;
+    if (prev && from && !prev.regroup && dist(p.pos, prev.pos) > bendReach) {
+      const leg = sub(prev.pos, from.pos);
+      const progress = sub(p.pos, from.pos);
+      const axis = normalize(leg);
+      if (progress.x * axis.x + progress.y * axis.y < length(leg) - bendReach) next = prev;
     }
     if (this.calling() && t.warnings.some((w) => w.kind === 'refusing' || w.kind === 'hesitating' || w.kind === 'stopped')) {
       this.hold();
@@ -2107,10 +2122,19 @@ export class TourSim extends MissionSim {
       this.leadStatus('A guest needs attention. Switch to Lead at the regroup.', true);
       return;
     }
-    const aim = wayAround(p.pos, next.pos);
+    let steerTo = next.pos;
+    if (prev && next !== prev) {
+      const span = dist(prev.pos, next.pos);
+      if (span > 58) {
+        const progress = closestPointOnPolyline(p.pos, [prev.pos, next.pos]).along;
+        const ahead = Math.min(1, (progress + 58) / span);
+        if (ahead < 1) steerTo = lerp(prev.pos, next.pos, ahead);
+      }
+    }
+    const aim = wayAround(p.pos, steerTo);
     const look = lerp(p.pos, aim, Math.min(1, (20 + (p.ride?.speed ?? 0) * 0.26) / Math.max(1, dist(p.pos, aim))));
     const entering = !this.entered && this.def.backcountry.some((id) => zoneAt(look)?.id === id);
-    if (entering || t.offRoute || !this.rideableLine(p.pos, look) || !this.dogGroundOpen(look) || this.inDenseDebris(look)) {
+    if (entering || t.offRoute || !this.rideableLine(p.pos, look, true) || !this.dogGroundOpen(look) || this.inDenseDebris(look)) {
       if (this.checkHold() === null) this.hold();
       this.setBrake(true);
       this.leadStatus(entering ? 'At the access gate. Switch to Lead to decide whether to enter.'
@@ -2130,8 +2154,8 @@ export class TourSim extends MissionSim {
       this.leadStatus('Lead cannot make progress on this line. Switch to Lead to choose the next move.', true);
       return;
     }
-    this.strideToward(next.pos);
-    this.setMoveTarget(next.pos, !next.regroup);
+    this.strideToward(steerTo);
+    this.setMoveTarget(steerTo, steerTo !== next.pos || !next.regroup);
     this.leadStatus(`Lead is guiding toward ${next.name || 'the next marker'}`);
   }
 
@@ -2252,10 +2276,12 @@ export class TourSim extends MissionSim {
     const further = t.route.reduce((best, p, i) => (p.reached ? i : best), 0);
     t.route.forEach((p, i) => {
       if (p.reached) return;
-      const touched = dist(s.player.pos, p.pos) <= (i === last ? TOUR.endReach : TOUR.reach);
+      const piloting = s.control.owner === 'moxie' && s.phase === 'tour' && t.order === 'follow';
+      const reach = i === last ? TOUR.endReach : piloting ? (p.regroup ? 23 : RIDE_RULES.passAt + 2) : TOUR.reach;
+      const touched = dist(s.player.pos, p.pos) <= reach;
       // Ridden past, not over: beside or beyond it along the line. A plain marker with a later one already reached is behind the Lead too.
       const beyond = here.along >= along[i] + (p.regroup ? TOUR.passBeyond : 0) && here.along <= leg;
-      const passed = i !== last && s.phase === 'tour' && (gather < 0 || i <= gather) && ((beyond && here.distance <= (p.regroup ? TOUR.passRegroup : TOUR.passWidth)) || (!p.regroup && i < further));
+      const passed = !piloting && i !== last && s.phase === 'tour' && (gather < 0 || i <= gather) && ((beyond && here.distance <= (p.regroup ? TOUR.passRegroup : TOUR.passWidth)) || (!p.regroup && i < further));
       if (!touched && !passed) return;
       p.reached = true;
       if (!p.regroup) return;
