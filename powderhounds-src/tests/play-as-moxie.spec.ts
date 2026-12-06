@@ -387,6 +387,29 @@ describe('who holds the controls', () => {
 });
 
 describe('Moxie under the stick', () => {
+  it('jumps over the authored bank and lands on the far side', () => {
+    const { sim } = afield(HOURGLASS_SEED);
+    playMoxie(sim);
+    const c = dogOf(sim);
+    const dog = sim.state.moxie;
+    const bank = { x: 1300, y: 560 };
+    const start = { x: bank.x, y: bank.y - 11 };
+    const forward = { x: 0, y: 0.65 };
+    expect(snowFeatureHeight(bank.x, bank.y)).toBeGreaterThan(4);
+    expect(clearAt(start, MOXIE.girth)).toBe(true);
+    expect(open(sim, start)).toBe(true);
+    place(sim, start, { x: 0, y: 1 });
+    dogTap(sim, 'jump', forward);
+    let clearedInAir = false;
+    dogHold(sim, forward, 0.7, () => {
+      if (snowFeatureHeight(dog.pos.x, dog.pos.y) > 3 && c.jumpHeight > 0.5) clearedInAir = true;
+      expect(clearAt(dog.pos, MOXIE.girth - 0.04)).toBe(true);
+    });
+    expect(clearedInAir).toBe(true);
+    expect(dog.pos.y).toBeGreaterThan(bank.y + 7);
+    expect(c.jumpHeight).toBe(0);
+  });
+
   it.each(PATROL_SEEDS)('walks, trots, runs, sprints, sniffs and stops (%s)', (seed) => {
     const { sim } = afield(seed);
     const s = sim.state;
