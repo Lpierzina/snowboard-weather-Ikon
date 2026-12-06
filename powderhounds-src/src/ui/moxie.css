@@ -22,9 +22,70 @@
 .cmd--switch kbd {
   margin-left: 2px;
 }
-.tool--switch {
+/* In the tools tray, under the eight abilities and not one of them. */
+.swtool {
   grid-column: 1 / -1;
-  border-color: #3f9488;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 56px;
+  min-width: 0;
+  padding: 4px 7px 4px 4px;
+  border: 2px solid #3f9488;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #24584f, #163836);
+  color: var(--snow);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.swtool__icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(8, 14, 26, 0.45);
+}
+.swtool__icon > .ico {
+  width: 26px;
+  height: 26px;
+}
+.swtool__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.swtool__body b {
+  font: 700 13px/1.2 var(--title);
+}
+.swtool__state {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+.swtool__state.ok {
+  color: var(--teal);
+}
+.swtool__state.no {
+  color: #ffb9a8;
+}
+.swtool__state .ico {
+  width: 11px;
+  height: 11px;
+  margin-right: 3px;
+}
+.swtool--locked {
+  border-style: dashed;
+  border-color: #3a4d72;
+  background: #131f33;
+}
+.swtool--locked .swtool__icon > .ico {
+  opacity: 0.45;
+}
+.swtool--locked .swtool__body b {
+  color: var(--snow-dim);
 }
 
 .nowplaying {
