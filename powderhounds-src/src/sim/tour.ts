@@ -23,12 +23,15 @@
 import type { Vec } from './geometry';
 import { add, clamp, closestPointOnPolyline, dist, length, lerp, normalize, pointInPolygon, scale, sub } from './geometry';
 import { GUEST_NAMES } from './dispatch';
+import { BONUS_ROUTES, bonusLine } from './bonus-routes';
 import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
+import { BOARD_RANGE, LIFTS, LIFT_IDS, liftPosition, liftTerrainIssue } from './lifts';
+import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
 import { MissionSim, TUNING } from './mission';
-import { OBSTACLE, moveThrough, nearestObstacle } from './obstacles';
+import { OBSTACLE, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
-import { EDGES, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, zoneAt } from './resort';
+import { EDGES, MANAGED_ZONE_IDS, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, walkable, zoneAt } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { RideState } from './riding';
@@ -294,6 +297,18 @@ interface Pending {
   cause: string;
 }
 
+interface GuidedTransfer {
+  id: LiftId;
+  boarding: boolean;
+  departed: boolean;
+  leadArrived: boolean;
+  arrived: Set<number>;
+  recovering: boolean;
+  shuttle: { pos: Vec; facing: Vec; path: Vec[]; pathIndex: number } | null;
+  dogArrived: boolean;
+  returners: Map<LiftRider, { pos: Vec; facing: Vec; path: Vec[]; pathIndex: number }>;
+}
+
 /** Standing at the top the group has more elbow room than it keeps on the move. */
 const MUSTER = { first: 52, row: 36, spread: 1.4 };
 
@@ -364,12 +379,16 @@ export class TourSim extends MissionSim {
   private places: number[] = [];
   private tail = 0;
   private lastAlertAt = -1000;
+  private bonusReturnOnly = false;
+  private readonly bonusTerrain: ReadonlySet<ManagedZoneId>;
+  private transfer: GuidedTransfer | null = null;
 
   constructor(seed: string) {
     super(seed);
     this.tourRng = stream(seed, 'tour');
     const def = tourFor(seed);
     this.def = def;
+    this.bonusTerrain = new Set(MANAGED_ZONE_IDS.filter((id) => !def.offTour.includes(id)));
     const s = this.state;
     for (const id of def.closedAtStart) s.zones[id].status = 'closed';
     s.liftRunning = false;
@@ -383,6 +402,7 @@ export class TourSim extends MissionSim {
     s.tour = {
       tourId: def.id,
       stage: 'plan',
+      bonus: null,
       conditions: [...this.scenario.stormBoard],
       guideNotes: [],
       route: [],
@@ -733,6 +753,11 @@ export class TourSim extends MissionSim {
     const s = this.state;
     const t = this.t;
     const def = this.def;
+    if (t.bonus?.stage === 'descent' && t.bonus.route) {
+      t.check = checkRoute({ points: t.route, zones: s.zones, debris: s.debris, start: LIFTS[t.bonus.route].top, end: def.end });
+      this.checkAge = 0;
+      return;
+    }
     const gates = this.gateStates();
     t.access = gates.map((g) => ({ id: g.id, name: g.name[0].toUpperCase() + g.name.slice(1), open: g.open, note: g.open ? `Open. Beyond it is ${ZONES[g.zone].name}: no control work, no patrol sweep.` : `Closed: ${g.why}.` }));
     t.check = checkRoute({ points: t.route, zones: s.zones, debris: s.debris, exitZones: this.slideDone ? def.slab.exitZones : undefined, start: def.start, end: def.end, backcountry: def.backcountry, gates });
@@ -764,6 +789,432 @@ export class TourSim extends MissionSim {
   // -------------------------------------------------------------------------
   // Control work before the group drops in
   // -------------------------------------------------------------------------
+
+  private bonusLiftIssue(id: LiftId): string | null {
+    const s = this.state;
+    return liftTerrainIssue(id, s.zones, this.bonusTerrain, s.debris);
+  }
+
+  private startBonusTransfer(id: LiftId): void {
+    const s = this.state;
+    const t = this.t;
+    const bonus = t.bonus!;
+    const lift = LIFTS[id];
+    this.transfer = { id, boarding: false, departed: false, leadArrived: false, arrived: new Set(), recovering: false, shuttle: null, dogArrived: false, returners: new Map() };
+    bonus.stage = 'transfer';
+    bonus.liftId = id;
+    bonus.gathered = 0;
+    bonus.note = `Lead the group to ${lift.name}. Assemble everyone before boarding.`;
+    t.order = 'follow';
+    t.pace = 'normal';
+    t.hold = null;
+    t.nav = null;
+    t.crest = false;
+    t.warnings = [];
+    t.alert = null;
+    s.player.mode = 'foot';
+    s.player.hike = null;
+    this.dismount();
+    s.player.moving = false;
+    s.player.moveTarget = null;
+    s.waypoint = { pos: { ...lift.base }, label: `${lift.name} loading`, landmarkId: null };
+    t.guests.forEach((g, i) => {
+      g.status = 'with-group';
+      g.trouble = null;
+      g.line = `Following to ${lift.name}`;
+      this.riders[i].mode = 'escort';
+    });
+    this.refreshCounts();
+    this.stepLifts(0);
+  }
+
+  private endBonusTransfer(): void {
+    if (!this.transfer) return;
+    for (const guest of this.t.guests) this.liftNetwork.cancel(`tour:${guest.id}`);
+    this.liftNetwork.cancel('lead');
+    this.transfer = null;
+    this.state.moxie.aboard = false;
+    this.state.moxie.shuttle = false;
+    this.state.waypoint = null;
+  }
+
+  private transferSpot(origin: Vec, facing: Vec, i: number, close: boolean): Vec {
+    const side = { x: -facing.y, y: facing.x };
+    const slot = musterSpot(i, this.t.guests.length);
+    const back = close ? 20 + slot.row * 9 : 26 + slot.row * 18;
+    for (const [b, w] of [[back, slot.side], [back, -slot.side], [back * 0.6, slot.side], [back * 0.5, 0]]) {
+      const p = add(sub(origin, scale(facing, b)), scale(side, w));
+      if (walkable(p) && this.bonusGroundOpen(p) && !nearestObstacle(p, 8)) return p;
+    }
+    return origin;
+  }
+
+  private walkTransferGuest(gs: GuestState, target: Vec, speed: number, dt: number): void {
+    const gap = dist(gs.pos, target);
+    gs.lean = 0;
+    gs.carve = 0;
+    if (gap < 2) {
+      gs.state = 'waiting';
+      gs.hiking = false;
+      return;
+    }
+    const aim = wayAround(gs.pos, target);
+    const facing = normalize(sub(aim, gs.pos));
+    const next = moveThrough(gs.pos, add(gs.pos, scale(facing, Math.min(gap, speed * dt))), OBSTACLE.rider, false).pos;
+    if (this.bonusGroundOpen(next)) gs.pos = next;
+    gs.facing = turnToward(gs.facing, facing, CARVE.turnRate * dt);
+    gs.state = 'skiing';
+    gs.hiking = true;
+  }
+
+  private shuttleRoute(id: LiftId): Vec[] {
+    const lift = LIFTS[id];
+    return id === 'summit-express'
+      ? findRoute('plaza', 'summit', 'snowmobile')?.points ?? []
+      : lift.path.map((p, i) => i === lift.path.length - 1 ? p : { x: p.x, y: p.y + 22 });
+  }
+
+  private dispatchShuttle(tr: GuidedTransfer): void {
+    const m = this.state.moxie;
+    const lift = LIFTS[tr.id];
+    const service = this.shuttleRoute(tr.id);
+    tr.shuttle = { pos: { ...m.pos }, facing: { ...m.facing }, path: [...service, lift.top], pathIndex: 0 };
+    m.aboard = true;
+    m.shuttle = true;
+    m.cue = 'Secured in the patrol tracked shuttle';
+    this.say('Dispatch', `Moxie is secured in the patrol tracked shuttle. She will meet you at ${tr.id === 'summit-express' ? 'Summit Station' : BONUS_ROUTES[tr.id].name}.`, 'info');
+  }
+
+  protected override liftRiderReady(id: LiftId, rider: LiftRider): boolean {
+    if (rider === 'lead') return super.liftRiderReady(id, rider);
+    if (!rider.startsWith('tour:') || this.transfer?.id !== id) return false;
+    const guest = this.state.guests[Number(rider.slice(5))];
+    return !!guest && dist(guest.pos, LIFTS[id].base) < 38;
+  }
+
+  protected override onLiftEvent(event: LiftEvent): void {
+    super.onLiftEvent(event);
+    const tr = this.transfer;
+    if (tr?.id !== event.liftId) return;
+    const lift = LIFTS[tr.id];
+    if (event.cue === 'queue-cleared' && tr.boarding) {
+      tr.recovering = true;
+      return;
+    }
+    if (event.cue === 'boarded') tr.departed = true;
+    if (event.cue === 'unloaded' && dist(event.pos, lift.base) < BOARD_RANGE) tr.recovering = true;
+    if (event.rider === 'lead') {
+      if (event.cue === 'unloaded') tr.leadArrived = !tr.recovering;
+      return;
+    }
+    if (!event.rider.startsWith('tour:')) return;
+    const i = Number(event.rider.slice(5));
+    const gs = this.state.guests[i];
+    const guest = this.t.guests[i];
+    if (!gs || !guest) return;
+    if (event.cue === 'boarded' || event.cue === 'unloaded') {
+      gs.pos = { ...event.pos };
+      gs.state = event.cue === 'boarded' ? 'lift' : 'waiting';
+      gs.hiking = false;
+      guest.line = event.cue === 'boarded' ? `Aboard ${lift.name}` : `Off ${lift.name}, regrouping`;
+      if (event.cue === 'unloaded' && !tr.recovering) tr.arrived.add(i);
+    }
+  }
+
+  private stepBonusTransfer(dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    const tr = this.transfer!;
+    const bonus = t.bonus!;
+    const lift = LIFTS[tr.id];
+    const uphill = normalize(sub(lift.path[1], lift.base));
+    if (!tr.boarding && !tr.leadArrived && !tr.recovering) {
+      const before = s.player.pos;
+      this.movePlayer(t.pace === 'slow' ? dt * 0.62 : dt);
+      if (this.bonusGroundOpen(before) && !this.bonusGroundOpen(s.player.pos)) {
+        s.player.pos = before;
+        s.player.moveTarget = null;
+        s.player.moving = false;
+      }
+    }
+    const atBase = dist(s.player.pos, lift.base) < BOARD_RANGE;
+    const isHolding = t.order === 'hold' && t.hold !== null;
+    const nearStation = atBase && (!isHolding || dist(t.hold!.pos, lift.base) < BOARD_RANGE);
+    for (const gs of s.guests) {
+      const tx = this.liftNetwork.locate(`tour:${gs.id}`);
+      if (tx?.passenger) continue;
+      const landed = tr.arrived.has(gs.id);
+      if (landed && tr.recovering) continue;
+      const target = landed ? this.transferSpot(lift.top, { x: 0, y: 1 }, gs.id, true)
+        : tx && !tr.recovering ? this.transferSpot(lift.base, uphill, gs.id % lift.capacity, true)
+          : nearStation || tr.recovering ? this.transferSpot(lift.base, uphill, gs.id, true)
+            : this.transferSpot(isHolding ? t.hold!.pos : s.player.pos, s.player.facing, gs.id, false);
+      this.walkTransferGuest(gs, target, 56 + t.guests[gs.id].ability * 16, dt);
+      if (!landed) t.guests[gs.id].line = tx ? `Queued for ${lift.name}` : nearStation ? 'Gathering in the loading area' : 'Following the Lead';
+    }
+    this.stepLifts(dt);
+    for (const { rider, slot, elapsed } of s.lifts[tr.id].passengers) {
+      if (!rider.startsWith('tour:')) continue;
+      const gs = s.guests[Number(rider.slice(5))];
+      const pos = liftPosition(lift, elapsed, slot);
+      if (dist(pos, gs.pos) > 0.01) gs.facing = normalize(sub(pos, gs.pos));
+      gs.pos = pos;
+    }
+    if (tr.departed && !tr.shuttle && !tr.dogArrived && !tr.recovering) this.dispatchShuttle(tr);
+    if (tr.recovering && (tr.arrived.size || tr.leadArrived || tr.dogArrived)) this.stepTransferRecovery(tr, dt);
+    if (tr.shuttle) {
+      const m = s.moxie;
+      if (tr.recovering && tr.arrived.size === 0 && tr.shuttle.path.at(-1) !== lift.base) {
+        tr.shuttle.path = [...tr.shuttle.path.slice(0, tr.shuttle.pathIndex).reverse(), lift.base];
+        tr.shuttle.pathIndex = 0;
+      }
+      const done = followPath(tr.shuttle, 238, dt);
+      m.pos = { ...tr.shuttle.pos };
+      m.facing = { ...tr.shuttle.facing };
+      if (done) {
+        tr.shuttle = null;
+        m.aboard = false;
+        m.shuttle = false;
+        m.cue = tr.recovering ? 'Back at the loading area' : 'Waiting at the regroup';
+        tr.dogArrived = !tr.recovering;
+      }
+    } else if (!tr.dogArrived && !tr.boarding) this.stepSweep(dt);
+    if (t.hold) t.hold.gathered = s.guests.filter((g) => dist(g.pos, t.hold!.pos) < 80).length;
+    if (tr.recovering && !s.lifts[tr.id].passengers.length && !tr.shuttle && tr.arrived.size === 0 && !tr.leadArrived) {
+      tr.recovering = false;
+      tr.boarding = false;
+      tr.departed = false;
+      tr.dogArrived = false;
+      bonus.note = `${lift.name} service stopped. Wait for reopening or return to ${tr.id === 'summit-express' ? 'Base Lodge' : 'Summit Station'}.`;
+      this.say('Dispatch', bonus.note, 'warn');
+    }
+    bonus.gathered = tr.boarding
+      ? [...tr.arrived].filter((i) => s.guests[i].state === 'waiting').length
+      : nearStation ? s.guests.filter((g) => dist(g.pos, lift.base) < BOARD_RANGE).length : 0;
+    if (!tr.leadArrived || bonus.gathered !== bonus.total || !tr.dogArrived || tr.recovering) return;
+    bonus.stage = tr.id === 'summit-express' ? 'summit' : 'tow-top';
+    bonus.note = `All ${bonus.total} guests accounted for. Moxie is back with the group.`;
+    s.waypoint = null;
+    this.say('Lead', bonus.note, 'good');
+    this.emit({ kind: 'tour', cue: 'gathered' });
+  }
+
+  /** Clear both terminals if the lift stops while the party is split across them. */
+  private stepTransferRecovery(tr: GuidedTransfer, dt: number): void {
+    const s = this.state;
+    const path = (): Vec[] => [...this.shuttleRoute(tr.id).reverse(), LIFTS[tr.id].base];
+    const riders: LiftRider[] = [...tr.arrived].map((id) => `tour:${id}` as const);
+    if (tr.leadArrived) riders.push('lead');
+    let dispatched = false;
+    for (const rider of riders) {
+      const actor = rider === 'lead' ? s.player : s.guests[Number(rider.slice(5))];
+      let mover = tr.returners.get(rider);
+      if (!mover) {
+        mover = { pos: actor.pos, facing: actor.facing, path: path(), pathIndex: 0 };
+        tr.returners.set(rider, mover);
+        dispatched = true;
+      }
+      const done = followPath(mover, 220, dt);
+      actor.pos = { ...mover.pos };
+      actor.facing = { ...mover.facing };
+      if (done) {
+        tr.returners.delete(rider);
+        if (rider === 'lead') tr.leadArrived = false;
+        else tr.arrived.delete(Number(rider.slice(5)));
+      }
+    }
+    if (tr.dogArrived) {
+      const m = s.moxie;
+      tr.dogArrived = false;
+      m.aboard = m.shuttle = true;
+      m.cue = 'Returning in the patrol tracked shuttle';
+      tr.shuttle = { pos: m.pos, facing: m.facing, path: path(), pathIndex: 0 };
+      dispatched = true;
+    }
+    if (dispatched) this.say('Dispatch', 'Lift service stopped. The patrol shuttle is bringing riders from the upper terminal back to the group.', 'warn');
+  }
+
+  protected override liftPermission(id: LiftId): LiftPermission | null {
+    const stage = this.t.bonus?.stage;
+    if (stage !== 'offered' && stage !== 'transfer' && stage !== 'summit' && stage !== 'tow-top' && stage !== 'descent') {
+      return { status: 'closed', reason: 'Guided group lift service is not called' };
+    }
+    const issue = this.bonusLiftIssue(id);
+    return issue ? { status: 'closed', reason: issue, returnToBase: true } : null;
+  }
+
+  bonusOptions(): { id: LiftId; name: string; description: string; reason: string | null }[] {
+    const s = this.state;
+    return LIFT_IDS.map((id) => {
+      const terrain = this.bonusLiftIssue(id);
+      if (terrain) return { id, ...BONUS_ROUTES[id], reason: terrain };
+      const op = s.lifts[id];
+      if (id !== 'summit-express' && op.status === 'closing') return { id, ...BONUS_ROUTES[id], reason: op.reason || 'Lift is finishing its recovery cycle' };
+      const check = checkRoute({ points: bonusLine(id), zones: s.zones, debris: s.debris, start: LIFTS[id].top, end: this.def.end });
+      return { id, ...BONUS_ROUTES[id], reason: check.ok ? null : check.issues[0]?.text ?? 'No authorized line to Base Lodge' };
+    });
+  }
+
+  bonusTarget(): Vec | null {
+    const bonus = this.t.bonus;
+    if (bonus?.stage !== 'transfer' || !bonus.liftId || this.transfer?.boarding) return null;
+    if (this.bonusLiftIssue(bonus.liftId)) return bonus.liftId === 'summit-express' ? this.def.end : LIFTS['summit-express'].top;
+    return LIFTS[bonus.liftId].base;
+  }
+
+  acceptBonus(): Result {
+    const s = this.state;
+    const bonus = this.t.bonus;
+    if (s.phase !== 'debrief' || bonus?.stage !== 'offered') return no('No bonus run available');
+    const reason = this.bonusOptions()[0].reason;
+    if (reason) return no(reason);
+    this.transition('tour');
+    s.liftRunning = true;
+    this.t.clock = 0;
+    this.bonusReturnOnly = false;
+    this.startBonusTransfer('summit-express');
+    this.say('Lead', 'One more run. Everyone follow me to Summit Express.', 'good');
+    return OK;
+  }
+
+  declineBonus(): Result {
+    const bonus = this.t.bonus;
+    if (this.state.phase !== 'debrief' || bonus?.stage !== 'offered') return no('No bonus invitation to decline');
+    bonus.stage = 'declined';
+    bonus.note = 'Original tour complete. The group is staying at Base Lodge.';
+    this.stepLifts(0);
+    return OK;
+  }
+
+  chooseBonusRoute(id: LiftId): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const bonus = this.t.bonus;
+    if (bonus?.stage !== 'summit' || bonus.gathered !== bonus.total) return no('Regroup with everyone at Summit Station first');
+    const choice = this.bonusOptions().find((route) => route.id === id);
+    if (!choice || choice.reason) return no(choice?.reason ?? 'No such bonus route');
+    bonus.route = id;
+    if (id === 'summit-express') this.startBonusDescent(id);
+    else {
+      this.startBonusTransfer(id);
+      this.say('Lead', `Follow me to ${LIFTS[id].name}. We will regroup at the upper terminal.`, 'info');
+    }
+    return OK;
+  }
+
+  leadBonusOut(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const bonus = this.t.bonus;
+    if (bonus?.stage !== 'tow-top' || !bonus.route || bonus.gathered !== bonus.total) return no('Regroup with everyone before dropping in');
+    const reason = this.bonusOptions().find((r) => r.id === bonus.route)?.reason;
+    if (reason) return no(reason);
+    this.startBonusDescent(bonus.route);
+    return OK;
+  }
+
+  cancelBonus(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const bonus = this.t.bonus;
+    if (!bonus || this.liftNetwork.locate('lead')) return no('Wait until everyone is off the lift');
+    if (bonus.stage === 'summit') {
+      const choice = this.chooseBonusRoute('summit-express');
+      if (choice.ok) this.bonusReturnOnly = true;
+      return choice;
+    }
+    if (bonus.stage !== 'transfer' || !this.transfer || this.transfer.boarding) return no('Use the marked descent to return to Base Lodge');
+    const s = this.state;
+    if (bonus.liftId !== 'summit-express') {
+      const summit = LIFTS['summit-express'].top;
+      if (dist(s.player.pos, summit) > BOARD_RANGE || s.guests.some((g) => dist(g.pos, summit) > BOARD_RANGE + 45)) return no('Regroup with everyone at Summit Station first');
+      const reason = this.bonusOptions()[0].reason;
+      if (reason) return no(reason);
+      this.bonusReturnOnly = true;
+      bonus.route = 'summit-express';
+      this.startBonusDescent('summit-express');
+      return OK;
+    }
+    if (dist(s.player.pos, this.def.end) > TOUR.lodgeRange || s.guests.some((g) => g.state === 'lift' || dist(g.pos, this.def.end) > TOUR.lodgeRange * 1.25)) {
+      return no('Return to the Base Lodge plaza with the group before finishing');
+    }
+    this.endBonusTransfer();
+    for (const [i, guest] of this.t.guests.entries()) {
+      guest.status = 'at-lodge';
+      guest.line = 'At Base Lodge';
+      this.riders[i].mode = 'lodge';
+    }
+    bonus.stage = 'returned';
+    bonus.note = 'Bonus cancelled. Everyone is back at Base Lodge.';
+    s.liftRunning = false;
+    this.refreshCounts();
+    this.transition('debrief');
+    this.stepLifts(0);
+    return OK;
+  }
+
+  private startBonusDescent(id: LiftId): void {
+    const s = this.state;
+    const t = this.t;
+    const p = s.player;
+    const bonus = t.bonus!;
+    const route = bonusLine(id);
+    this.endBonusTransfer();
+    bonus.stage = 'descent';
+    bonus.liftId = null;
+    bonus.note = `${BONUS_ROUTES[id].name}: lead everyone to Base Lodge.`;
+    t.route = route;
+    t.stage = 'descent';
+    t.order = 'follow';
+    t.pace = 'normal';
+    t.hold = null;
+    t.nav = null;
+    t.offRoute = false;
+    t.committed = false;
+    t.crest = false;
+    t.warnings = [];
+    t.alert = null;
+    this.gateId = null;
+    this.gates.clear();
+    this.usedGates.clear();
+    this.visited.clear();
+    this.entered = null;
+    this.gatheredAt = null;
+    this.laneArc = null;
+    this.laneDist = Infinity;
+    this.tookTurn = false;
+    this.pushed = false;
+    this.strungFor = 0;
+    this.offRouteFor = 0;
+    this.crestFrom = null;
+    this.wrapTimer = -1;
+    p.mode = 'ski';
+    p.facing = normalize(sub(route[1].pos, p.pos));
+    p.moveTarget = null;
+    this.mount();
+    this.trail = [];
+    this.arcs = [];
+    const back = 240;
+    for (let d = back; d > 0; d -= TOUR.trailStep) this.pushTrail(sub(p.pos, scale(p.facing, d)));
+    this.pushTrail(p.pos);
+    const along = (i: number): number => closestPointOnPolyline(s.guests[i].pos, this.trail).along;
+    const ids = s.guests.map((g) => g.id).sort((a, b) => along(b) - along(a) || a - b);
+    ids.forEach((i, k) => {
+      const r = this.riders[i];
+      const gs = s.guests[i];
+      const arc = Math.max(0, Math.min(along(i), back - 24 - k * 15));
+      const at = this.trailAt(arc);
+      const offset = sub(gs.pos, at.point);
+      Object.assign(r, { mode: 'trail', arc, speed: 0, hiking: false, halt: false, settled: false, allow: 0, blend: 0, lateral: offset.x * -at.tangent.y + offset.y * at.tangent.x });
+      gs.state = 'waiting';
+      t.guests[i].line = 'With the group on the bonus run';
+    });
+    this.refreshCheck();
+    s.waypoint = null;
+    this.log('tour', `The group led out on ${BONUS_ROUTES[id].name}.`);
+    this.say('Dispatch', 'Group accounted for. Moxie has the sweep again. See you at Base Lodge.', 'good');
+    this.emit({ kind: 'tour', cue: 'lead-out' });
+  }
 
   protected override transitions(): Record<Phase, readonly Phase[]> {
     return TOUR_TRANSITIONS;
@@ -1084,6 +1535,7 @@ export class TourSim extends MissionSim {
   checkHold(): string | null {
     const s = this.state;
     const t = this.t;
+    if (t.bonus?.stage === 'transfer') return this.transfer?.boarding ? 'The lift crew is moving your group' : t.order === 'hold' ? 'The group is already holding' : null;
     if (s.phase !== 'tour' && s.phase !== 'incident') return s.phase === 'muster' ? 'The group is already gathered here' : 'No group on the hill yet';
     if (this.withGroup().length === 0) return 'Nobody left on the line to hold';
     if (t.order === 'hold' && !this.calling()) return `Already holding ${this.holdWords()}`;
@@ -1102,6 +1554,12 @@ export class TourSim extends MissionSim {
     if (reason) return no(reason);
     const t = this.t;
     const s = this.state;
+    if (t.bonus?.stage === 'transfer') {
+      t.order = 'hold';
+      t.hold = { name: 'on your position', pos: { ...s.player.pos }, gathered: 0, of: t.guests.length };
+      this.emit({ kind: 'tour', cue: 'hold' });
+      return OK;
+    }
     this.callBack();
     if (t.order !== 'hold') {
       const target = this.holdTarget();
@@ -1139,6 +1597,7 @@ export class TourSim extends MissionSim {
   checkFollow(): string | null {
     const s = this.state;
     const t = this.t;
+    if (t.bonus?.stage === 'transfer') return this.transfer?.boarding ? 'The lift crew is moving your group' : t.order === 'follow' && t.pace === 'normal' ? 'The group is already following you' : null;
     if (s.phase === 'muster') return 'Lead out to start the descent';
     if (s.phase === 'incident') return 'Finish here first: the group is waiting for you';
     if (s.phase !== 'tour') return 'No group on the hill yet';
@@ -1159,6 +1618,13 @@ export class TourSim extends MissionSim {
     const reason = this.checkFollow();
     if (reason) return no(reason);
     const t = this.t;
+    if (t.bonus?.stage === 'transfer') {
+      t.order = 'follow';
+      t.pace = 'normal';
+      t.hold = null;
+      this.emit({ kind: 'tour', cue: 'follow' });
+      return OK;
+    }
     this.callBack();
     if (t.order === 'follow' && t.pace === 'slow') {
       t.pace = 'normal';
@@ -1214,6 +1680,7 @@ export class TourSim extends MissionSim {
   checkSlow(): string | null {
     const s = this.state;
     const t = this.t;
+    if (t.bonus?.stage === 'transfer') return this.transfer?.boarding ? 'The lift crew is moving your group' : t.pace === 'slow' ? 'Already at a slow pace' : null;
     if (!this.def.pace) return 'This tour is ridden at one pace';
     if (s.phase === 'muster') return 'Lead out to start the descent';
     if (s.phase === 'incident') return 'Finish here first: the group is waiting for you';
@@ -1232,6 +1699,11 @@ export class TourSim extends MissionSim {
     if (blocked) return blocked;
     const reason = this.checkSlow();
     if (reason) return no(reason);
+    if (this.t.bonus?.stage === 'transfer') {
+      this.t.pace = 'slow';
+      this.emit({ kind: 'tour', cue: 'slow' });
+      return OK;
+    }
     const t = this.t;
     this.callBack();
     if (t.pace !== 'slow') {
@@ -1447,6 +1919,7 @@ export class TourSim extends MissionSim {
    * walking up it, the Lead gathers them at the top before dropping in: nobody leaves their group on a bootpack.
    */
   override strideToward(toward: Vec, gather = true): boolean {
+    if (this.t.bonus?.stage === 'transfer') return false;
     const walking = this.state.player.hike !== null;
     const t = this.t;
     // Over the top with guests still on the climb: walk on far enough for the whole group to stand on the way down.
@@ -1579,14 +2052,16 @@ export class TourSim extends MissionSim {
       this.toast(i === last ? 'Base Lodge: the group comes in behind you' : `Regroup point: ${p.name}. The group gathers here`, 'info');
     });
 
-    const turn = this.def.turn;
-    const toTurn = dist(s.player.pos, turn.at);
-    if (s.phase === 'tour' && !this.tookTurn && toTurn < 100 && toTurn < this.laneDist) {
-      this.laneDist = toTurn;
-      this.laneArc = this.leadArc;
+    if (t.bonus?.stage !== 'descent') {
+      const turn = this.def.turn;
+      const toTurn = dist(s.player.pos, turn.at);
+      if (s.phase === 'tour' && !this.tookTurn && toTurn < 100 && toTurn < this.laneDist) {
+        this.laneDist = toTurn;
+        this.laneArc = this.leadArc;
+      }
+      // Leaving the turn the way the tour goes, rather than carrying on down the fall line.
+      if (this.laneArc !== null && !this.tookTurn && turn.taken(s.player.pos)) this.tookTurn = true;
     }
-    // Leaving the turn the way the tour goes, rather than carrying on down the fall line.
-    if (this.laneArc !== null && !this.tookTurn && turn.taken(s.player.pos)) this.tookTurn = true;
     for (const [id, range] of PASSED) if (dist(s.player.pos, NODES[id]) < range) this.visited.add(id);
 
     t.offRoute = here.distance > TOUR.corridor && s.phase === 'tour';
@@ -1763,6 +2238,7 @@ export class TourSim extends MissionSim {
       // Turns stay on rideable snow, and off the debris of a slide: a guest's own line never takes them where the Lead's did not go.
       const fair = (offset: number): boolean => {
         const spot = add(at.point, scale(across, offset));
+        if (t.bonus?.stage === 'descent' && !this.bonusGroundOpen(spot)) return false;
         return rideableSpot(spot) && !(this.slideDone && pointInPolygon(spot, this.slabDebris)) && nearestObstacle(spot, r.margin) === null;
       };
       if (!fair(wanted)) wanted = fair(wanted * 0.4) ? wanted * 0.4 : 0;
@@ -2234,6 +2710,8 @@ export class TourSim extends MissionSim {
   private stepSlab(): void {
     const s = this.state;
     const t = this.t;
+    // The booked tour's authored slab trigger is not replayed on an extra resort lap.
+    if (t.bonus?.stage === 'descent') return;
     const slab = this.def.slab;
     const id = slab.zone;
     const name = ZONES[id].name;
@@ -2981,6 +3459,13 @@ export class TourSim extends MissionSim {
   override currentInteraction(): Interaction | null {
     const s = this.state;
     if (s.phase === 'briefing' || s.phase === 'debrief' || s.phase === 'muster') return null;
+    const bonus = this.t.bonus;
+    if (bonus?.stage === 'transfer') {
+      if (!bonus.liftId || this.nearbyLift() !== bonus.liftId || this.transfer?.boarding) return null;
+      const action = this.liftInteraction();
+      if (action?.ok && bonus.gathered < bonus.total) return { ...action, ok: false, reason: `Headcount: ${bonus.gathered} of ${bonus.total} in the loading area` };
+      return action;
+    }
     if (s.phase === 'incident') {
       const lost = this.lostNear();
       if (lost) return { id: 'rejoin', label: `Bring ${lost.name} back to the group`, ok: true, reason: '' };
@@ -2996,7 +3481,7 @@ export class TourSim extends MissionSim {
       }
     }
     const base = super.currentInteraction();
-    return base && (base.id === 'mount' || base.id === 'dismount') ? null : base;
+    return base && (base.id === 'mount' || base.id === 'dismount' || base.id === 'board-lift') ? null : base;
   }
 
   override interact(): Result {
@@ -3005,7 +3490,30 @@ export class TourSim extends MissionSim {
     const action = this.currentInteraction();
     if (action?.ok && action.id === 'rejoin') return this.rejoin();
     if (action?.ok && action.id === 'handover') return this.handover();
+    if (action?.ok && action.id === 'board-lift' && this.transfer) {
+      const result = super.interact();
+      if (!result.ok) return result;
+      const transfer = this.transfer;
+      transfer.boarding = true;
+      for (const guest of this.t.guests) {
+        this.liftNetwork.join(transfer.id, `tour:${guest.id}`);
+        guest.line = `Waiting to board ${LIFTS[transfer.id].name}`;
+      }
+      this.t.bonus!.note = `Headcount complete. Boarding ${LIFTS[transfer.id].name}.`;
+      this.say('Lead', this.t.bonus!.note, 'good');
+      return result;
+    }
     return super.interact();
+  }
+
+  override cancelLiftQueue(): boolean {
+    if (this.transfer?.departed) return false;
+    const left = super.cancelLiftQueue();
+    if (left && this.transfer) {
+      this.transfer.boarding = false;
+      for (const guest of this.t.guests) this.liftNetwork.cancel(`tour:${guest.id}`);
+    }
+    return left;
   }
 
   private rejoin(): Result {
@@ -3099,6 +3607,18 @@ export class TourSim extends MissionSim {
     s.cannonCooldown = Math.max(0, s.cannonCooldown - dt);
     s.search.pingCooldown = Math.max(0, s.search.pingCooldown - dt);
     s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
+
+    if (t.bonus?.stage === 'transfer' && this.transfer) {
+      this.stepBonusTransfer(dt);
+      this.stepTomas(dt);
+      this.stepSlides(dt);
+      return;
+    }
+    if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
+      this.stepLifts(dt);
+      return;
+    }
+    if (t.bonus?.stage === 'descent') this.stepLifts(dt);
 
     const descending = s.phase === 'tour' || s.phase === 'incident';
     if (descending) {
@@ -3248,6 +3768,7 @@ export class TourSim extends MissionSim {
     }
     const accounted = t.guests.every((g) => g.status === 'at-lodge' || g.status === 'handed-off');
     if (accounted && this.wrapTimer < 0 && t.stage !== 'complete') {
+      if (t.bonus?.stage === 'descent' && dist(s.player.pos, this.def.end) > TOUR.lodgeRange) return;
       t.stage = 'complete';
       t.stats.exit = this.def.exit(this.visited);
       this.wrapTimer = TOUR.wrapSeconds;
@@ -3277,13 +3798,42 @@ export class TourSim extends MissionSim {
 
   private finishTour(): void {
     const s = this.state;
+    const t = this.t;
     if (s.phase !== 'tour') {
       this.wrapTimer = 0.5;
       return;
     }
-    this.weigh();
+    if (t.bonus?.stage === 'descent') {
+      const bonus = t.bonus;
+      bonus.stage = this.bonusReturnOnly ? 'returned' : 'complete';
+      bonus.gathered = t.headcount.atLodge;
+      bonus.note = `${this.bonusReturnOnly ? 'Safe return' : 'Bonus run complete'}: ${t.headcount.atLodge} of ${bonus.total} at Base Lodge${t.headcount.handedOff ? `, ${t.headcount.handedOff} in patrol care` : ''}.`;
+      this.say('Dispatch', bonus.note, 'good');
+      this.log('tour', bonus.note);
+      s.liftRunning = false;
+    } else {
+      this.weigh();
+      s.debrief = buildTourDebrief(s, this.def);
+      const allHome = t.beaconsChecked && !t.stats.cancelled
+        && t.guests.every((g) => g.status === 'at-lodge') && dist(s.player.pos, this.def.end) <= TOUR.lodgeRange
+        && !s.patient && !t.transport && !t.alert && s.people.every((p) => p.status === 'rescued');
+      if (allHome) {
+        const reason = this.bonusOptions()[0].reason;
+        t.bonus = { stage: reason ? 'unavailable' : 'offered', route: null, liftId: null, gathered: t.guests.length, total: t.guests.length,
+          note: reason ?? `All ${t.guests.length} guests are back at Base Lodge. Summit Express is available for one more run.` };
+        if (!reason) {
+          this.emit({ kind: 'tour', cue: 'bonus-unlocked' });
+          this.say('Dispatch', t.bonus.note, 'good');
+        }
+      }
+    }
     this.transition('debrief');
-    s.debrief = buildTourDebrief(s, this.def);
+    this.stepLifts(0);
+  }
+
+  private bonusGroundOpen(p: Vec): boolean {
+    const z = zoneAt(p);
+    return !z || (z.kind === 'managed' && this.bonusTerrain.has(z.id as ManagedZoneId) && this.state.zones[z.id].status === 'open');
   }
 
   /**

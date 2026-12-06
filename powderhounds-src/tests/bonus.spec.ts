@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import { dist } from '../src/sim/geometry';
+import { LIFTS } from '../src/sim/lifts';
+import type { LiftId } from '../src/sim/lifts';
+import { HOURGLASS_SEED, TOUR_SEED } from '../src/sim/scenario';
+import { finishTour, guideDown, moveUntil, rideLine, startTour, tourOf } from './tour';
+import type { TourRun } from './tour';
+
+function original(seed = TOUR_SEED, preset?: string): TourRun {
+  const run = startTour(seed, { preset });
+  expect(run.sim.acceptBonus().ok).toBe(false);
+  guideDown(run);
+  expect(finishTour(run)).toBe(true);
+  expect(tourOf(run.sim).bonus?.stage).toBe('offered');
+  return run;
+}
+
+function board(run: TourRun, id: LiftId): void {
+  const { sim, pilot } = run;
+  const lift = LIFTS[id];
+  const stage = id === 'summit-express' ? 'summit' : 'tow-top';
+  expect(moveUntil(run, lift.base, 16, () => false, 40)).toBe(true);
+  expect(pilot.runUntil(() => sim.currentInteraction()?.ok === true, 30), JSON.stringify(tourOf(sim).bonus)).toBe(true);
+  expect(sim.interact().ok).toBe(true);
+  expect(pilot.runUntil(() => sim.state.lifts[id].passengers.length > 0, 5)).toBe(true);
+  expect(pilot.runUntil(() => !!sim.state.moxie.shuttle, 5)).toBe(true);
+  expect(pilot.runUntil(() => tourOf(sim).bonus?.stage === stage, 50), JSON.stringify(sim.state.lifts[id])).toBe(true);
+  expect(tourOf(sim).bonus?.gathered).toBe(sim.state.guests.length);
+  expect(sim.state.guests.every((g) => dist(g.pos, lift.top) < 70)).toBe(true);
+  expect(new Set(sim.state.guests.map((g) => JSON.stringify(g.pos))).size).toBe(sim.state.guests.length);
+  expect(dist(sim.state.moxie.pos, lift.top)).toBeLessThan(80);
+  expect(sim.state.moxie.aboard).toBe(false);
+}
+
+describe('one more ride after the guided tour', () => {
+  it('only offers the bonus after the booked tour is complete and preserves the original result on decline', () => {
+    const { sim } = original();
+    const earned = sim.state.debrief;
+    expect(tourOf(sim).bonus?.total).toBe(tourOf(sim).headcount.atLodge);
+    expect(sim.declineBonus().ok).toBe(true);
+    expect(sim.state.debrief).toBe(earned);
+    expect(sim.acceptBonus().ok).toBe(false);
+  });
+
+  it.each(['summit-express', 'kestrel-tow'] as const)('leads the whole original Kestrel party home again via %s', (route) => {
+    const run = original();
+    const { sim } = run;
+    const originalResult = structuredClone(sim.state.debrief);
+    const ids = sim.state.guests.map((g) => [g.id, g.kind, g.variant]);
+    expect(sim.acceptBonus().ok).toBe(true);
+    expect(sim.acceptBonus().ok).toBe(false);
+    board(run, 'summit-express');
+    expect(sim.chooseBonusRoute('boulder-tow').ok).toBe(false);
+    expect(sim.chooseBonusRoute(route).ok).toBe(true);
+    if (route !== 'summit-express') {
+      board(run, route);
+      expect(sim.leadBonusOut().ok).toBe(true);
+    }
+    expect(tourOf(sim).check.ok).toBe(true);
+    expect(rideLine(run)).toBe(true);
+    expect(finishTour(run)).toBe(true);
+    expect(tourOf(sim).bonus).toMatchObject({ stage: 'complete', route, gathered: ids.length });
+    expect(sim.state.guests.map((g) => [g.id, g.kind, g.variant])).toEqual(ids);
+    expect(sim.state.debrief).toEqual(originalResult);
+    expect(sim.acceptBonus().ok).toBe(false);
+  });
+
+  it('takes Boulder Tow after an authorized Hourglass tour and refuses it while North Bowl needs recheck', () => {
+    const run = original(HOURGLASS_SEED, 'ridge-homeward');
+    const { sim } = run;
+    expect(sim.acceptBonus().ok).toBe(true);
+    board(run, 'summit-express');
+    sim.state.zones['north-bowl'].status = 'needs-recheck';
+    expect(sim.chooseBonusRoute('boulder-tow')).toMatchObject({ ok: false, reason: expect.stringMatching(/recheck/) });
+    sim.state.zones['north-bowl'].status = 'open';
+    expect(sim.chooseBonusRoute('boulder-tow').ok).toBe(true);
+    board(run, 'boulder-tow');
+    expect(sim.leadBonusOut().ok).toBe(true);
+    expect(rideLine(run)).toBe(true);
+    expect(finishTour(run)).toBe(true);
+    expect(tourOf(sim).bonus?.stage).toBe('complete');
+  });
+
+  it('reunites a party split between tow terminals when the authorized exit shuts', () => {
+    const run = original();
+    const { sim, pilot } = run;
+    expect(sim.acceptBonus().ok).toBe(true);
+    board(run, 'summit-express');
+    expect(sim.chooseBonusRoute('kestrel-tow').ok).toBe(true);
+    const lift = LIFTS['kestrel-tow'];
+    expect(moveUntil(run, lift.base, 16, () => false, 40)).toBe(true);
+    expect(pilot.runUntil(() => sim.currentInteraction()?.ok === true, 30)).toBe(true);
+    expect(sim.interact().ok).toBe(true);
+    expect(pilot.runUntil(() => dist(sim.state.player.pos, lift.top) < 20 && sim.state.lifts[lift.id].passengers.length > 0, 25)).toBe(true);
+    sim.state.zones['kestrel-chutes'].status = 'needs-recheck';
+    expect(pilot.runUntil(() => dist(sim.state.player.pos, lift.base) < 28
+      && sim.state.guests.every((g) => g.state !== 'lift' && dist(g.pos, lift.base) < 85)
+      && !sim.state.moxie.aboard, 30)).toBe(true);
+    expect(sim.state.lifts[lift.id].queue).toEqual([]);
+    expect(tourOf(sim).bonus?.stage).toBe('transfer');
+    expect(sim.leadBonusOut().ok).toBe(false);
+    expect(sim.state.lifts['summit-express'].status).toBe('ready');
+  });
+});

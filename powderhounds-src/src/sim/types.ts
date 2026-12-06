@@ -3,7 +3,7 @@
 
 import type { RideState } from './riding';
 import type { Vec } from './geometry';
-import type { LiftEvent, LiftOperations } from './lifts';
+import type { LiftEvent, LiftId, LiftOperations } from './lifts';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
 import type { Surface } from './snow';
@@ -38,7 +38,7 @@ export const TOUR_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   opening: [],
   storm: [],
   evacuation: [],
-  debrief: [],
+  debrief: ['tour'],
   practice: [],
 };
 
@@ -172,6 +172,8 @@ export interface MoxieView {
   /** Seconds since the last bark, for the bark icon. */
   barkAge: number;
   aboard: boolean;
+  /** Secured with a handler in the resort's tracked shuttle, not with a patient. */
+  shuttle?: boolean;
   sends: number;
   /** Metres covered while actively searching; deterministic test and debrief instrumentation. */
   searchDistance: number;
@@ -442,7 +444,7 @@ export type SimEvent =
   | { kind: 'restricted'; zoneId: ZoneId }
   | { kind: 'tour'; cue: TourCue; guestId?: number };
 
-export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'slow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall';
+export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'slow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall' | 'bonus-unlocked';
 
 export type EvacMode = 'snowcat' | 'sled' | 'helicopter';
 
@@ -773,10 +775,21 @@ export interface TourAccess {
   note: string;
 }
 
+export interface BonusRunState {
+  stage: 'offered' | 'unavailable' | 'declined' | 'transfer' | 'summit' | 'tow-top' | 'descent' | 'complete' | 'returned';
+  liftId: LiftId | null;
+  route: LiftId | null;
+  gathered: number;
+  total: number;
+  note: string;
+}
+
 export interface TourState {
   /** Which tour this is. The definition it names lives in sim/tours.ts. */
   tourId: 'kestrel' | 'hourglass';
   stage: 'plan' | 'muster' | 'descent' | 'complete';
+  /** The original result is recorded in MissionState.debrief before an optional run begins. */
+  bonus: BonusRunState | null;
   /** The fictional conditions board for the tour terrain. */
   conditions: string[];
   /** What the guide's notes say needs a marker, and whether a hazard marker is on it yet. */

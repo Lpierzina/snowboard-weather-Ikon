@@ -132,6 +132,7 @@ export function tourAlerting(s: MissionState): boolean {
 function moxieLine(s: MissionState): string {
   const m = s.moxie;
   if (tourAlerting(s) && s.tour?.alert) return s.tour.alert.kind === 'missing' ? 'Alerting: someone is missing from the group' : 'Alerting: the group is not whole';
+  if (m.shuttle) return m.cue;
   if (m.state === 'recovering') return `Recovering: ${Math.ceil(m.recoverIn)} s`;
   if (m.aboard) return 'Riding with the patient';
   return m.cue;
