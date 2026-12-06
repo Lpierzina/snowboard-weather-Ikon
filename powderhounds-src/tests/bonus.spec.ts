@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dist } from '../src/sim/geometry';
+import { add, dist, normalize, scale, sub } from '../src/sim/geometry';
 import { LIFTS } from '../src/sim/lifts';
 import type { LiftId } from '../src/sim/lifts';
 import { HOURGLASS_SEED, TOUR_SEED } from '../src/sim/scenario';
@@ -56,6 +56,22 @@ describe('one more ride after the guided tour', () => {
     expect(run.sim.acceptBonus().ok).toBe(false);
   });
 
+  it('boards the outside guest in the back row of the Summit Express queue', () => {
+    const run = original();
+    const { sim, pilot } = run;
+    const lift = LIFTS['summit-express'];
+    expect(sim.acceptBonus().ok).toBe(true);
+    expect(moveUntil(run, lift.base, 16, () => false, 40)).toBe(true);
+    expect(pilot.runUntil(() => sim.currentInteraction()?.ok === true, 30)).toBe(true);
+    expect(sim.interact().ok).toBe(true);
+    const up = normalize(sub(lift.top, lift.base));
+    const outside = normalize(add(scale(up, -29), scale({ x: -up.y, y: up.x }, -22)));
+    // At this side of the queue, a guest can settle within 2 m of their place but be 38 m from the gate.
+    sim.state.guests[3].pos = add(lift.base, scale(outside, 38.2));
+    expect(pilot.runUntil(() => tourOf(sim).bonus?.stage === 'summit', 50), JSON.stringify(sim.state.lifts[lift.id])).toBe(true);
+    expect(tourOf(sim).bonus?.gathered).toBe(sim.state.guests.length);
+  });
+
   it.each(['summit-express', 'kestrel-tow'] as const)('leads the whole original Kestrel party home again via %s', (route) => {
     const run = route === 'kestrel-tow' ? original(TOUR_SEED, 'homeward', []) : original();
     const { sim } = run;
@@ -68,6 +84,10 @@ describe('one more ride after the guided tour', () => {
     expect(sim.chooseBonusRoute(route).ok).toBe(true);
     if (route !== 'summit-express') {
       board(run, route);
+      // The rope can stop taking passengers in high wind without closing the separate ski-out.
+      sim.state.weather.windKmh = 45;
+      expect(sim.bonusOptions().find((o) => o.id === route)?.reason).toMatch(/wind/);
+      expect(sim.checkLeadBonusOut()).toBeNull();
       expect(sim.leadBonusOut().ok).toBe(true);
       expect(tourOf(sim).hazards).toContainEqual(expect.objectContaining({ name: expect.stringMatching(/^Patrol marker:.*east pocket/) }));
       expect(sim.slow().ok).toBe(true);
@@ -104,6 +124,16 @@ describe('one more ride after the guided tour', () => {
     board(run, 'summit-express');
     expect(sim.chooseBonusRoute('kestrel-tow').ok).toBe(true);
     const lift = LIFTS['kestrel-tow'];
+    const summit = LIFTS['summit-express'].top;
+    expect(sim.state.waypoint?.pos).toEqual(lift.base);
+    expect(sim.setMoveTarget(lift.base).ok).toBe(true);
+    sim.state.zones['kestrel-chutes'].status = 'needs-recheck';
+    pilot.runUntil(() => sim.state.waypoint?.label === 'Summit Station', 2);
+    expect(sim.state.waypoint?.pos).toEqual(summit);
+    expect(sim.state.player.moveTarget).toBeNull();
+    sim.state.zones['kestrel-chutes'].status = 'open';
+    expect(pilot.runUntil(() => sim.state.waypoint?.label === 'Kestrel Tow loading', 2)).toBe(true);
+    expect(sim.state.waypoint?.pos).toEqual(lift.base);
     expect(moveUntil(run, lift.base, 16, () => false, 40)).toBe(true);
     expect(pilot.runUntil(() => sim.currentInteraction()?.ok === true, 30)).toBe(true);
     expect(sim.interact().ok).toBe(true);
@@ -114,6 +144,7 @@ describe('one more ride after the guided tour', () => {
       && !sim.state.moxie.aboard, 30)).toBe(true);
     expect(sim.state.lifts[lift.id].queue).toEqual([]);
     expect(tourOf(sim).bonus?.stage).toBe('transfer');
+    expect(pilot.runUntil(() => sim.state.waypoint?.label === 'Summit Station', 2)).toBe(true);
     expect(sim.leadBonusOut().ok).toBe(false);
     expect(sim.state.lifts['summit-express'].status).toBe('ready');
   });
@@ -132,9 +163,12 @@ describe('one more ride after the guided tour', () => {
       && sim.state.guests.every((g) => dist(g.pos, lift.base) < 85)
       && !sim.state.moxie.aboard, 30)).toBe(true);
     expect(tourOf(sim).bonus?.stage).toBe('transfer');
+    expect(pilot.runUntil(() => sim.state.waypoint?.label === 'Summit Station', 2)).toBe(true);
+    expect(sim.checkCancelBonus()).toMatch(/Regroup.*Summit Station/);
     const summit = LIFTS['summit-express'].top;
     expect(moveUntil(run, summit, 16, () => false, 40)).toBe(true);
     expect(pilot.runUntil(() => sim.state.guests.every((g) => dist(g.pos, summit) < 95), 20)).toBe(true);
+    expect(sim.checkCancelBonus()).toBeNull();
     expect(sim.cancelBonus().ok).toBe(true);
     expect(rideLine(run)).toBe(true);
     expect(finishTour(run)).toBe(true);

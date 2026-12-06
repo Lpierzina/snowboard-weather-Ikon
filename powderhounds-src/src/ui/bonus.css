@@ -239,6 +239,10 @@
 .hud .bonus__status {
   margin-bottom: 6px;
 }
+.hud .bonus__status + .btn {
+  width: 100%;
+  margin-bottom: 6px;
+}
 .hud .panel .bonus__now {
   margin: 8px 0;
 }

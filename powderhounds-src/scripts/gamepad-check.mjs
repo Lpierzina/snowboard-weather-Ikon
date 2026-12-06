@@ -148,12 +148,14 @@ async function bonusRun(pad, original) {
   const stateBefore = await pad.state();
   assert.equal(stateBefore.tour.bonus?.stage, 'offered');
   await pad.until(() => !!document.querySelector('[data-act="bonus-accept"]'));
+  await pad.until(() => /Finish Tour/.test(document.querySelector('.pad-prompts--menu')?.textContent ?? ''));
   await shot('bonus_offer');
   await pad.choose('[data-act="bonus-accept"]');
   await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'transfer');
 
   const transfer = async (id) => {
     await pad.press('up');
+    await pad.until((selector) => /Go to the Lift/.test(document.querySelector(selector)?.textContent ?? ''), command('ride'));
     await pad.choose(command('ride'));
     await pad.until(() => {
       const prompt = document.querySelector('.prompt[data-act="interact"]');
@@ -189,6 +191,10 @@ async function bonusRun(pad, original) {
   assert.equal(summit.tour.bonus.gathered, original.tour.guests.length);
   assert.equal(summit.moxie.shuttle, false);
   assert.notEqual(summit.weather.windKmh, stateBefore.weather.windKmh, 'weather evolves between the tour and summit');
+  await pad.until(() => {
+    const prompts = document.querySelector('.pad-prompts--menu')?.textContent ?? '';
+    return /Pause/.test(prompts) && !/Back/.test(prompts);
+  });
   await shot('bonus_summit_choice');
   const choice = `[data-act="bonus-route"][data-id="${bonusRoute}"]`;
   await pad.until((selector) => document.querySelector(selector)?.getAttribute('aria-disabled') === null, choice, 30000);

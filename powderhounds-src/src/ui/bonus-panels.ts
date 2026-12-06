@@ -58,6 +58,8 @@ export function bonusTransit(app: App): boolean {
 export function bonusPhaseName(app: App): string | null {
   const b = bonusOf(app);
   if (!b || !bonusActive(app)) return null;
+  // The narrow status bar shares space with the headcount. The tracker has the full objective.
+  if (app.layout !== 'wide') return 'Bonus run';
   if (b.stage === 'transfer') return b.liftId ? `Bonus run · to ${LIFTS[b.liftId].name}` : 'Bonus run';
   if (b.stage === 'summit') return 'Bonus run · Summit Station';
   if (b.stage === 'tow-top') return b.route ? `Bonus run · ${TOP_NAME[b.route]}` : 'Bonus run';
@@ -212,7 +214,6 @@ export function bonusDecisionOverlay(app: App): string {
       const hint = `${o.description}${tow ? ` · ${LIFTS[o.id].name}: ${tow.words.toLowerCase()}` : ''}`;
       return button('bonus-route', o.name, { data: { id: o.id, ...(o.id === first ? { 'pad-default': '' } : {}) }, icon: o.id === 'summit-express' ? 'ski' : 'flag', hint, reason: waiting ?? o.reason });
     });
-    const home = list.find((o) => o.id === 'summit-express');
     return `<div class="overlay overlay--bonus" role="dialog" aria-modal="true" aria-labelledby="bonus-summit-title" data-stage="summit"><div class="sheet bonus bonus--decision">
       <header class="bonus__head"><div><p class="board__kicker">Bonus run · Summit Station</p><h2 class="bonus__title" id="bonus-summit-title">Which run, Lead?</h2></div>${countBadge(b.gathered, b.total, 'at the top')}</header>
       <p id="bonus-note">${esc(b.note)}</p>
@@ -221,14 +222,14 @@ export function bonusDecisionOverlay(app: App): string {
       <div class="choice" id="bonus-choices" role="group" aria-label="Bonus runs">${runs.join('')}</div>
       ${conditions(app)}
       <div class="sheet__row">
-        ${button('bonus-cancel', 'Return to Base Lodge', { small: true, icon: 'check', hint: 'no bonus run: everyone rides the Summit Descent home', reason: waiting ?? home?.reason ?? null })}
+        ${button('bonus-cancel', 'Return to Base Lodge', { small: true, icon: 'check', hint: 'no bonus run: everyone rides the Summit Descent home', reason: app.tour?.checkCancelBonus() })}
         ${pauseButton(app)}
       </div>
       <p class="sheet__note">The group holds here until you choose. A run that reads Not available says why, and the lifts above are as they stand this moment.</p>
     </div></div>`;
   }
   const run = b.route ? options(app).find((o) => o.id === b.route) : null;
-  const blocked = waiting ?? run?.reason ?? null;
+  const blocked = waiting ?? app.tour?.checkLeadBonusOut() ?? null;
   return `<div class="overlay overlay--bonus" role="dialog" aria-modal="true" aria-labelledby="bonus-tow-title" data-stage="tow-top"><div class="sheet bonus bonus--decision">
     <header class="bonus__head"><div><p class="board__kicker">Bonus run · ${esc(b.route ? TOP_NAME[b.route] : 'upper terminal')}</p><h2 class="bonus__title" id="bonus-tow-title">${esc(run?.name ?? 'The run')}: ready to drop in</h2></div>${countBadge(b.gathered, b.total, 'at the top')}</header>
     <p id="bonus-note">${esc(b.note)}</p>
@@ -261,12 +262,13 @@ function leadStep(app: App, id: LiftId): LeadStep {
  * Calling the bonus run off while the group is still walking to a lift. Before the chair that is done at the Base
  * Lodge plaza; before a tow, from Summit Station by the Summit Descent. Empty when the simulation has no such call to offer.
  */
-export function bonusCancelButton(app: App): string {
+export function bonusCancelButton(app: App, compact = false): string {
   const b = bonusOf(app);
   if (!b || app.sim.state.phase !== 'tour' || b.stage !== 'transfer' || !b.liftId || leadStep(app, b.liftId) !== 'approach') return '';
+  const reason = app.tour?.checkCancelBonus();
   return b.liftId === 'summit-express'
-    ? button('bonus-cancel', 'Finish at Base Lodge', { small: true, icon: 'check', hint: 'calls the bonus run off: from the plaza, with everyone there' })
-    : button('bonus-cancel', 'Return to Base Lodge', { small: true, icon: 'check', hint: 'no tow: from Summit Station, everyone rides the Summit Descent home' });
+    ? button('bonus-cancel', 'Finish at Base Lodge', { small: true, icon: 'check', hint: compact ? undefined : 'calls the bonus run off: from the plaza, with everyone there', reason })
+    : button('bonus-cancel', 'Return to Base Lodge', { small: true, icon: 'check', hint: compact ? undefined : 'no tow: from Summit Station, everyone rides the Summit Descent home', reason });
 }
 
 /** The bonus run's objectives while it has its own: the walk to the lift, the ride, and the wait at the top. */
@@ -301,7 +303,8 @@ export function bonusObjectives(app: App): { title: string; items: TourObjective
     const next = app.bonusWaypoint();
     const far = next ? dist(next.pos, s.player.pos) : 0;
     const near = far < BOARD_RANGE;
-    const go = `${key(' (G goes there)', ' (D-pad ↑: Ride the Line goes there)', ': Go takes you there')}: ${Math.round(far / 10) * 10} m`;
+    const action = next?.retreat ? 'Walk Back' : 'Go to the Lift';
+    const go = `${key(' (G goes there)', ` (D-pad ↑ → ${action})`, ` (${action} takes you there)`)}: ${Math.round(far / 10) * 10} m`;
     if (next?.retreat) {
       if (service) items.push({ done: false, text: `${service}. It may reopen` });
       items.push({ done: near, text: near ? `Back at ${next.name} with the group` : `Or walk the group back to ${next.name}${go}` });
@@ -309,8 +312,8 @@ export function bonusObjectives(app: App): { title: string; items: TourObjective
       items.push({ done: false, optional: true, text: moxie });
       return { title: `Bonus run: ${lift.name} is not loading`, items, extra: note + bonusCancelButton(app) };
     }
-    const action = tour.currentInteraction();
-    const why = action && !action.ok && !/^Headcount/.test(action.reason) ? `: ${action.reason}` : '';
+    const interaction = tour.currentInteraction();
+    const why = interaction && !interaction.ok && !/^Headcount/.test(interaction.reason) ? `: ${interaction.reason}` : '';
     const hold = s.tour?.order === 'hold' ? s.tour.hold : null;
     if (service) items.push({ done: false, text: `${service}. Wait for it to reopen` });
     items.push({ done: near, text: near ? `At ${lift.name} loading` : `Walk the group to ${lift.name} loading${go}` });
@@ -361,6 +364,6 @@ export function bonusRosterBlock(app: App): string {
   const count = b.stage === 'descent' ? '' : `<b>${b.gathered} of ${b.total}</b>`;
   return `<h3>Bonus run <small>after the tour: the debrief is already recorded</small></h3>
     <div class="rcheck rcheck--ok bonus__status" id="bonus-status" data-stage="${b.stage}" role="status"><div class="rcheck__top"><span>${ICON[icon]}${esc(label)}</span>${count}</div><p class="panel__note">${esc(b.note)}</p></div>
-    ${bonusCancelButton(app)}
+    ${bonusCancelButton(app, true)}
     ${conditions(app)}`;
 }

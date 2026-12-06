@@ -1502,6 +1502,11 @@ export class App {
   cancelBonus(): void {
     const tour = this.tour;
     if (!tour || this.menu || !this.bonus) return;
+    const reason = tour.checkCancelBonus();
+    if (reason) {
+      this.deny(reason);
+      return;
+    }
     // Asked for from the pause sheet: the call is made on the hill, so the clock starts again with it.
     if (this.sim.state.paused) this.sim.setPaused(false);
     if (!this.attempt(tour.cancelBonus(), null)) return;
