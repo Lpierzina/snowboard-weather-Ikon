@@ -1,4 +1,5 @@
 import type { App } from '../app/app';
+import { padGlyph } from '../app/gamepad-ui';
 import type { GamepadSettings } from '../app/gamepad';
 import { rosterWord } from '../app/roster';
 import type { AbilityId } from '../sim/types';
@@ -10,18 +11,23 @@ const TOOL_NAME: Record<AbilityId, string> = {
   snowcat: 'Snowcat · Call Ines', helicopter: 'Helicopter',
 };
 
-export const padGlyph = (key: string): string => key.split('/').map((part) =>
-  `<kbd class="xbox-key${/^[ABXY]$/.test(part) ? ` xbox-key--${part.toLowerCase()}` : ''}">${part}</kbd>`).join('');
+export { padGlyph } from '../app/gamepad-ui';
 
 export function gamepadPrompts(app: App): string {
   if (!app.controllerActive || app.title) return '';
   const { phase, paused, player } = app.sim.state;
   const glyphs = (rows: readonly (readonly [string, string])[]): string =>
     rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');
-  const navigating = app.modal || paused || app.padHud;
-  const controls = navigating
-    ? [['D-pad', 'Navigate'], ['A', 'Select'], ['B', 'Back'], ['RS', 'Scroll']]
-    : app.view === 'ops'
+  if (app.modal || paused || app.padHud) {
+    return `<div class="pad-prompts pad-prompts--menu">
+      <span>${padGlyph('D-pad ↑ ↓')} Navigate</span>
+      <span class="pad-prompts__select">${padGlyph('A')} Select</span>
+      <span class="pad-prompts__adjust">${padGlyph('D-pad ← →')} Adjust</span>
+      <span>${padGlyph('B')} Back</span>
+      <span class="pad-prompts__scroll">${padGlyph('RS')} Scroll</span>
+    </div>`;
+  }
+  const controls = app.view === 'ops'
       ? [['LS', 'Pan'], ['RS', 'Aim'], ['LT/RT', 'Zoom'], ['D-pad', 'Snap'],
         ['A', app.targeting ? 'Target' : app.tourTool || app.tourMove !== null ? 'Place' : 'Select'], ['X', 'HUD'],
         ...(!app.targeting && !app.tourTool && app.tourMove === null ? [['Y', 'Waypoint']] : []), ['B', 'Back']]
@@ -32,7 +38,7 @@ export function gamepadPrompts(app: App): string {
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ['View', 'Map'], ['Menu', 'Pause'],
       ];
-  return `<div class="pad-prompts${navigating ? ' pad-prompts--menu' : ''}">${glyphs(controls as [string, string][])}</div>`;
+  return `<div class="pad-prompts">${glyphs(controls as [string, string][])}</div>`;
 }
 
 const btn = (act: string, label: string, extra = '', note = ''): string =>
@@ -47,7 +53,7 @@ export function gamepadStatus(app: App): string {
   if (!app.controllerActive || app.title || app.modal || app.sim.state.paused || app.padHud) return '';
   if (app.padTool) {
     const tool = app.sim.abilities(app.selection.zone ?? app.sim.state.mark).find((a) => a.id === app.padTool);
-    return `<div class="pad-status" role="status">${esc(TOOL_NAME[app.padTool])}${tool && !tool.ok ? ` · ${esc(tool.reason)}` : ''} <kbd>A</kbd> Use <kbd>B</kbd> Cancel</div>`;
+    return `<div class="pad-status" role="status">${esc(TOOL_NAME[app.padTool])}${tool && !tool.ok ? ` · ${esc(tool.reason)}` : ''} ${padGlyph('A')} Use ${padGlyph('B')} Cancel</div>`;
   }
   const guest = selectedGuestText(app);
   return guest ? `<div class="pad-status" role="status">${esc(guest)}</div>` : '';

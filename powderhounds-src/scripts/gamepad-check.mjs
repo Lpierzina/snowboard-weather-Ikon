@@ -293,12 +293,16 @@ try {
       await pad.choose('.overlay--pause [data-act="settings"]');
       console.log('  Pause settings opened');
       await pad.focus('[data-pad-range="leftDeadZone"]');
+      assert.equal(await page.locator('.pad-prompts__adjust').isVisible(), true, 'the controller legend tells players how to adjust sliders');
+      assert.equal(await page.locator('.pad-prompts__select').isVisible(), false, 'A is not advertised on a slider');
       const range = page.locator('[data-pad-range="leftDeadZone"]');
       const before = Number(await range.inputValue());
       await pad.press('right');
       assert.ok(Number(await range.inputValue()) > before, 'gamepad can adjust and persist a slider');
       const rumble = await page.evaluate(() => window.testPad.rumble.length);
-      await pad.choose('[data-act="pad-vibration-test"]');
+      await pad.focus('[data-act="pad-vibration-test"]');
+      assert.equal(await page.locator('.pad-prompts__select').isVisible(), true, 'the A prompt returns on a button');
+      await pad.press('a');
       await pad.until((n) => window.testPad.rumble.slice(n).some((r) => r.type === 'dual-rumble'), rumble);
       console.log('  Audible/visual alerts unchanged; Settings requested a simulated actuator test');
       await pad.press('b');

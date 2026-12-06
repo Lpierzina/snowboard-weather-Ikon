@@ -173,8 +173,10 @@ export const PAD_KEYS: Readonly<Record<string, string>> = {
 
 /** A controller button as it is drawn in a prompt. The same markup as the legend's, so one style covers both. */
 export function padGlyph(button: string, cls = ''): string {
-  const face = /^[ABXY]$/.test(button) ? ` xbox-key--${button.toLowerCase()}` : '';
-  return `<kbd class="xbox-key${face}${cls ? ` ${cls}` : ''}">${button}</kbd>`;
+  return button.split('/').map((part) => {
+    const face = /^[ABXY]$/.test(part) ? ` xbox-key--${part.toLowerCase()}` : '';
+    return `<kbd class="xbox-key${face}${cls ? ` ${cls}` : ''}">${part}</kbd>`;
+  }).join('');
 }
 
 /**

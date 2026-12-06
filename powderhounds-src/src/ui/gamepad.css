@@ -81,6 +81,10 @@
 
 .pad-prompts--menu { bottom: 4px; }
 .pad-prompts > span { white-space: nowrap; }
+.pad-prompts__adjust, .pad-prompts__scroll { display: none; }
+html:is([data-pad-focus="slider"], [data-pad-focus="select"]) .pad-prompts__adjust,
+html[data-pad-scroll="1"] .pad-prompts__scroll { display: inline; }
+html[data-pad-focus="slider"] .pad-prompts__select { display: none; }
 .xbox-key {
   display: inline-flex;
   min-width: 1.15rem;
