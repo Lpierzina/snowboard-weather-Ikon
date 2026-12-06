@@ -3,12 +3,14 @@
 // marker and debris field is a single object at a single world position.
 
 import Phaser from 'phaser';
-import type { App } from '../app/app';
+import type { App, MapPadAction } from '../app/app';
+import { mapTarget, mapTargets } from '../app/gamepad-map';
+import type { MapTarget } from '../app/gamepad-map';
 import type { PointerKind } from '../app/gestures';
 import { SurfaceGestures } from '../app/gestures';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
-import { tourAlerting } from '../app/camera';
+import { leanWithLook, LookRig, tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
@@ -17,7 +19,7 @@ import { BUILDINGS, DRONE_PAD, EDGES, LANDMARKS, LIFT, LIFT_TOWERS, MANAGED_ZONE
 import { stream } from '../sim/rng';
 import { GUEST_COUNT } from '../sim/guests';
 import { OBSTACLE, nearestObstacle, obstaclesIn } from '../sim/obstacles';
-import { RIDE } from '../sim/riding';
+import { headingVec, RIDE } from '../sim/riding';
 import { MOXIE } from '../sim/search';
 import type { Surface } from '../sim/snow';
 import { SNOW } from '../sim/snow';
@@ -342,6 +344,9 @@ export class WorldScene extends Phaser.Scene {
   private blend = 1;
   private opsZoom = 0.15;
   private opsCenter: Vec = { x: (RESORT_BOUNDS.minX + RESORT_BOUNDS.maxX) / 2, y: (RESORT_BOUNDS.minY + RESORT_BOUNDS.maxY) / 2 };
+  private padMapPoint: Vec | null = null;
+  private padSnap: MapTarget | null = null;
+  private padMapTargeting: App['targeting'] = null;
 
   /**
    * The Dimensional Map. The terrain is built the first time it is wanted and stays null where it cannot be; the
@@ -477,6 +482,7 @@ export class WorldScene extends Phaser.Scene {
   private moxieStride = 0;
   /** The field camera's look ahead of a rider, in world units, and how far it has pulled back (1 is not at all). */
   private ahead: Vec = { x: 0, y: 0 };
+  private readonly lookRig = new LookRig();
   private pull = 1;
   /** 0 to 1: how far the wide field view has settled into the playfield the HUD leaves a rider. */
   private rideView = 0;
@@ -562,6 +568,7 @@ export class WorldScene extends Phaser.Scene {
     this.bindInput();
 
     this.app.project = (world) => this.worldToScreen(world);
+    this.app.padMap = (action, dt) => this.controllerMap(action, dt);
     this.app.fx = (event) => this.onSimEvent(event);
     this.scale.on('resize', () => this.layoutFog());
     this.layoutFog();
@@ -1088,6 +1095,7 @@ export class WorldScene extends Phaser.Scene {
     this.moxieSpeed = 0;
     this.moxieStride = 0;
     this.ahead = { x: 0, y: 0 };
+    this.lookRig.reset();
     this.pull = 1;
     this.cheerUntil = -1;
     this.barkUntil = -1;
@@ -1299,7 +1307,7 @@ export class WorldScene extends Phaser.Scene {
     return { zoom: this.fitZoom(), top: RESORT_BOUNDS.minY, bottom: RESORT_BOUNDS.maxY, adjusted: this.opsAdjusted, box: { ...this.mapResort() } };
   }
 
-  private zoomOps(factor: number, anchor: { x: number; y: number } | null): void {
+  private zoomOps(factor: number, anchor: { x: number; y: number } | null, continuous = false): void {
     const cam = this.cameras.main;
     const before = anchor ? cam.getWorldPoint(anchor.x, anchor.y) : null;
     const fit = this.fitZoom();
@@ -1313,8 +1321,82 @@ export class WorldScene extends Phaser.Scene {
       this.opsCenter = this.clampOps({ x: before.x - (anchor.x - cx) / next + shift.x, y: before.y - (anchor.y - cy) / next + shift.y }, next);
     }
     this.opsZoom = next;
-    this.opsAdjusted = next > fit * 1.02;
+    this.opsAdjusted = next > fit * (continuous ? 1 : 1.02);
     if (!this.opsAdjusted) this.opsCenter = this.fitCenter();
+  }
+
+  private controllerMap(action: MapPadAction, dt: number): void {
+    const app = this.app;
+    if (app.camera.blend < 0.96) return;
+    const p = app.pad;
+    const c = app.clear;
+    const l = c.r - c.l > 48 ? c.l + 14 : 14;
+    const r = c.r - c.l > 48 ? c.r - 14 : this.scale.width - 14;
+    const t = c.b - c.t > 48 ? c.t + 14 : 14;
+    const b = c.b - c.t > 48 ? c.b - 14 : this.scale.height - 14;
+    const visible = (at: Vec): boolean => at.x >= l && at.x <= r && at.y >= t && at.y <= b;
+    if (!this.padMapPoint || app.targeting !== this.padMapTargeting) {
+      this.padMapTargeting = app.targeting;
+      const here = app.targeting === 'moxie' ? this.worldToScreen(app.sim.state.player.pos) : null;
+      this.padMapPoint = here && visible(here) ? here : { x: (l + r) / 2, y: (t + b) / 2 };
+      this.padSnap = null;
+    }
+    let at = this.padMapPoint;
+    if (this.padSnap) {
+      const snapped = this.worldToScreen(this.padSnap.pos);
+      if (visible(snapped)) at = this.padMapPoint = snapped;
+      else this.padSnap = null;
+    }
+    at.x = clamp(at.x, l, r);
+    at.y = clamp(at.y, t, b);
+    const placing = app.tourTool !== null || app.tourMove !== null;
+    if (action === 'move') {
+      const pan = p.left;
+      const look = p.right;
+      const zoom = p.rt - p.lt;
+      if (zoom) this.zoomOps(Math.exp(zoom * dt * 1.6), at, true);
+      if (pan.x || pan.y) {
+        const k = dt * 420 / this.opsZoom;
+        this.opsCenter = this.clampOps({ x: this.opsCenter.x + pan.x * k, y: this.opsCenter.y + pan.y * k }, this.opsZoom);
+        this.opsAdjusted = true;
+        this.refitting = false;
+        this.reveal = null;
+        this.padSnap = null;
+      }
+      if (look.x || look.y) {
+        at.x = clamp(at.x + look.x * dt * 420, l, r);
+        at.y = clamp(at.y + look.y * dt * 420, t, b);
+        this.padSnap = null;
+      }
+      app.padCursor = { x: at.x, y: at.y, label: this.padSnap?.name ?? '' };
+      return;
+    }
+    const candidates = mapTargets(app.sim.state, placing, app.targeting === 'cannon');
+    const project = (pos: Vec): Vec => this.worldToScreen(pos);
+    if (typeof action === 'number') {
+      const next = mapTarget(candidates, project, at, action, this.padSnap?.key ?? null, visible);
+      if (!next) return;
+      this.padSnap = next;
+      const on = this.padMapPoint = project(next.pos);
+      app.padCursor = { x: on.x, y: on.y, label: next.name };
+      return;
+    }
+    // Explicit D-pad targets are not ambiguous through a ridge; free placement uses the same
+    // unprojection and overlap guard as a pointer placement.
+    const snapped = this.padSnap && candidates.find((candidate) => candidate.key === this.padSnap?.key)
+      || (!placing && app.targeting !== 'moxie' ? mapTarget(candidates, project, at, -1, null, visible, 22) : null);
+    const hits = snapped ? [snapped.pos] : this.screenToWorldHits(at.x, at.y);
+    if (!snapped && (placing || action === 'waypoint') && this.tilt > 0.999 && hits.length > 1) {
+      app.toast('Slopes overlap here. Open HUD controls (X) and switch to Classic 2D to place this point.', 'warn');
+      return;
+    }
+    const pos = hits[0];
+    if (!pos || !inWorld(pos)) {
+      app.toast('Aim at a point on the mountain', 'info');
+      return;
+    }
+    const hit = snapped?.hit ?? this.hitTest(pos, at);
+    app.worldClick(pos, action === 'waypoint', hit);
   }
 
   /** How far the map's centre sits from the screen centre, in world units, because HUD panels cover part of the screen. */
@@ -1437,6 +1519,9 @@ export class WorldScene extends Phaser.Scene {
     this.terrain?.renderer.setDetail(app.settings.terrain === 'low' ? 'low' : 'high');
     this.revealSelection(dt);
     this.updateCamera(dt, s);
+    if (!app.controllerActive || app.view !== 'ops') {
+      this.padMapPoint = this.padSnap = app.padCursor = null;
+    } else if (app.modal || s.paused || app.padHud) app.padCursor = null;
     this.syncDetail();
     this.mapActors = useMapActors(this.mapActors, app.camera.blend, this.cameras.main.zoom);
     this.characters.begin(this.animT, app.settings.reducedMotion, this.mapActors, app.touch || app.settings.terrain === 'low');
@@ -1672,9 +1757,25 @@ export class WorldScene extends Phaser.Scene {
   /** A lean toward the group or the dog, giving way to the look ahead of a rider at speed. `room` is how far the camera may lean, in world units. */
   private withAhead(lean: Vec, room: Vec): Vec {
     const m = Math.min(1, Math.hypot(this.ahead.x, this.ahead.y));
-    if (m < 0.001) return lean;
+    if (m < 0.001) return leanWithLook(lean, this.lookRig.look, room);
     const keep = 1 - CINEMA.yield * m;
-    return { x: lean.x * keep + this.ahead.x * room.x * CINEMA.ahead, y: lean.y * keep + this.ahead.y * room.y * CINEMA.ahead };
+    return leanWithLook({
+      x: lean.x * keep + this.ahead.x * room.x * CINEMA.ahead,
+      y: lean.y * keep + this.ahead.y * room.y * CINEMA.ahead,
+    }, this.lookRig.look, room);
+  }
+
+  /** The controller looks relative to the existing follow camera; it never detaches it. */
+  private lookWithController(dt: number, s: MissionState): void {
+    const app = this.app;
+    const enabled = app.controllerActive && !app.modal && !s.paused && !app.padHud && app.view === 'field';
+    const ride = enabled && s.player.mode === 'ski' ? s.player.ride : null;
+    this.lookRig.update(dt, {
+      x: app.pad.right.x, y: app.pad.right.y, enabled,
+      sensitivity: app.settings.gamepad.cameraSensitivity, invertY: app.settings.gamepad.invertY,
+      recenter: app.padCameraCenter, mode: app.settings.camera, reducedMotion: app.settings.reducedMotion,
+      speed: ride?.speed, heading: ride && (app.pad.right.x || app.pad.right.y) ? headingVec(ride) : null,
+    });
   }
 
   private updateCamera(dt: number, s: MissionState): void {
@@ -1704,7 +1805,8 @@ export class WorldScene extends Phaser.Scene {
     }
     this.opsZoom = Math.max(this.opsZoom, fit);
     this.rideLook(dt, s);
-    const fz = this.fieldZoom() * this.pull;
+    this.lookWithController(dt, s);
+    const fz = this.fieldZoom() * this.pull * this.lookRig.look.zoom;
     const zoom = Math.exp(Math.log(fz) * (1 - e) + Math.log(this.opsZoom) * e);
 
     const halfW = cam.width / 2 / fz;
@@ -3118,13 +3220,28 @@ export class WorldScene extends Phaser.Scene {
     if (this.app.targeting === 'moxie') {
       g.lineStyle(Math.max(3, 2 * px), hex(PAL.amber), 0.7);
       this.dashedCircle(g, s.player.pos, MOXIE.maxSendDistance, 48, spin * 0.2);
-      const at = this.app.pointerWorld;
+      const cursor = this.app.padCursor;
+      const at = this.app.controllerActive
+        ? cursor ? this.padSnap?.pos ?? this.screenToWorld(cursor.x, cursor.y) : null
+        : this.app.pointerWorld;
       if (at) {
         const ok = dist(at, s.player.pos) <= MOXIE.maxSendDistance;
         g.lineStyle(Math.max(4, 2.5 * px), ok ? hex(PAL.amber) : 0xe5484d, 1);
         this.dashedCircle(g, at, MOXIE.patternHalfWidth, 16, spin);
         g.lineBetween(at.x - 14, at.y, at.x + 14, at.y);
         g.lineBetween(at.x, at.y - 14, at.x, at.y + 14);
+      }
+    }
+    // Roster selection highlights only a guest still known to be with the group, never a hidden rescue target.
+    const warning = this.app.boundaryGuest;
+    const warned = warning && warning.until > this.app.now ? warning.id : null;
+    const id = warned ?? (this.app.controllerActive ? this.app.selectedGuest : null);
+    const guest = id !== null && s.tour?.guests.find((g) => g.id === id);
+    if (guest && guest.status === 'with-group') {
+      const actor = s.guests[guest.id];
+      if (actor && actor.state !== 'away') {
+        g.lineStyle(Math.max(3, 2.5 * px), hex(warned !== null ? PAL.amber : PAL.teal), 0.9);
+        g.strokeCircle(actor.pos.x, actor.pos.y, Math.max(17, 9 * px));
       }
     }
 

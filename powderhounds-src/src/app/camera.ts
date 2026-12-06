@@ -8,9 +8,14 @@
 //
 // The stills are illustration. They never show where anyone is buried, and nothing in the
 // game reads the camera.
+//
+// At the end of the file is the other camera, the scene's view of the mountain: the look a
+// controller's right stick asks of it. That is arithmetic too. The scene decides where the
+// view points and adds the look to it.
 
 import { droneAirborne, droneStatus } from '../sim/drone';
-import { dist } from '../sim/geometry';
+import type { Vec } from '../sim/geometry';
+import { clamp, dist, smoothstep } from '../sim/geometry';
 import { LANDMARKS, ZONES } from '../sim/resort';
 import { bandWords } from '../sim/search';
 import { TOURS } from '../sim/tours';
@@ -530,4 +535,224 @@ export class CameraDirector {
       pinned: this.pin === subject,
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// The field camera's look
+// ---------------------------------------------------------------------------
+//
+// The scene's field camera follows the player, and on its riding setting looks ahead of them with speed. A
+// controller's right stick leans that view the way the stick is pushed and lets it spring back when the stick is let
+// go. The look is added to what the scene already does, never in place of it: the look ahead of a rider stays under
+// the stick, and the player never leaves the picture.
+//
+// Nothing here smooths the stick itself. The spring is the camera's own weight, worked out exactly for whatever
+// time has passed, so the view moves the same at any frame rate. With reduced motion there is no spring and no
+// pulling back: the view is where the thumb puts it, and back in the middle the moment it lets go.
+
+/** The field camera's settings, as the game's settings name them. */
+export type FieldCameraMode = 'cinematic' | 'classic';
+
+export const FIELD_CAMERAS: readonly FieldCameraMode[] = ['cinematic', 'classic'];
+
+/** What each is called when a controller changes it. */
+export const FIELD_CAMERA_NAME: Record<FieldCameraMode, string> = { cinematic: 'Guided Descent', classic: 'Classic follow' };
+
+/** The setting after this one, for a button that steps through them. */
+export function nextFieldCamera(mode: FieldCameraMode): FieldCameraMode {
+  return FIELD_CAMERAS[(FIELD_CAMERAS.indexOf(mode) + 1) % FIELD_CAMERAS.length];
+}
+
+export interface LookPreset {
+  /** How far the stick leans the view hard over, as a share of the room the scene gives the camera each way. */
+  reach: number;
+  /**
+   * At full speed, looking back the way the player came reaches only this share as far, so the way ahead stays in
+   * the picture. 1 leaves it alone.
+   */
+  behind: number;
+  /** The spring, per second: following a held stick, and coming back once it is let go, at a standstill and at full speed. */
+  follow: number;
+  settle: number;
+  settleFast: number;
+  /** Pull back by this share with the stick hard over, so there is more to see where it points. */
+  widen: number;
+  /** False for reduced motion: no spring. The view is where the stick puts it. */
+  eased: boolean;
+}
+
+/**
+ * Tunable. One for each field camera setting, and `still` in place of either with reduced motion.
+ *
+ * The riding camera gets a softer spring that hurries back at speed, a shorter look behind, and a little room. The
+ * classic one stays what it says: fixed on the player and one zoom, with a quick, plain lean.
+ */
+export const LOOK_PRESETS: Record<FieldCameraMode | 'still', LookPreset> = {
+  cinematic: { reach: 0.48, behind: 0.5, follow: 13, settle: 9, settleFast: 15, widen: 0.05, eased: true },
+  classic: { reach: 0.48, behind: 1, follow: 16, settle: 12, settleFast: 12, widen: 0, eased: true },
+  still: { reach: 0.2, behind: 1, follow: 0, settle: 0, settleFast: 0, widen: 0, eased: false },
+};
+
+export function lookPreset(mode: FieldCameraMode, reducedMotion: boolean): LookPreset {
+  return reducedMotion ? LOOK_PRESETS.still : (LOOK_PRESETS[mode] ?? LOOK_PRESETS.cinematic);
+}
+
+/** Tunable, and the same for every setting. */
+export const LOOK_RULES = {
+  /** The camera never leans further from the player than this share of its room for a look, so they stay in the picture. */
+  margin: 0.78,
+  /** The speeds, in metres a second, between which a rider counts as going from slow to flat out. The scene's riding camera uses the same two. */
+  fromSpeed: 16,
+  fullSpeed: 105,
+  /** Closer to the middle than this, with nothing asked, the look is over. */
+  rest: 0.002,
+} as const;
+
+export interface LookInput {
+  /** The right stick after its dead zone: x toward the right of the screen, y toward the bottom, each -1..1. */
+  x: number;
+  y: number;
+  /** False wherever the stick is not the camera's: a menu, a pause, the operations map, another device in the hand. The look goes back to the middle. */
+  enabled: boolean;
+  /** The player's camera sensitivity: how little of the stick's travel is the whole reach. 1 if left out. */
+  sensitivity?: number;
+  /** Stick up looks down the screen. */
+  invertY?: boolean;
+  /**
+   * Anything that changes when the view should come back to the middle and stay there until the stick has been let
+   * go: a counter bumped when the camera setting changes, say.
+   */
+  recenter?: number;
+  mode: FieldCameraMode;
+  reducedMotion: boolean;
+  /** How fast the player is going, in metres a second, and which way, in world axes. Left out, they are standing. */
+  speed?: number;
+  heading?: Vec | null;
+}
+
+/** What the stick asks of the field camera right now. The scene adds it to its own framing with `leanWithLook`. */
+export interface FieldLook {
+  /** The lean, as a share of the camera's room: x toward the right of the map, y toward the bottom. Both 0 at rest. */
+  x: number;
+  y: number;
+  /** A factor for the field zoom: 1 at rest, a little under it with the stick over. */
+  zoom: number;
+  /** True while the stick is leaning the view or the view is on its way back. */
+  active: boolean;
+}
+
+const finite = (n: number | undefined, fallback: number): number => (typeof n === 'number' && Number.isFinite(n) ? n : fallback);
+
+/**
+ * The right stick's look. One per scene: call `update` every frame, with the stick or without, and read `look`.
+ * It keeps no clock and reads nothing but what it is given.
+ */
+export class LookRig {
+  /** The same object every frame, updated in place. */
+  readonly look: FieldLook = { x: 0, y: 0, zoom: 1, active: false };
+  private vx = 0;
+  private vy = 0;
+  private token: number | undefined;
+  private parked = false;
+
+  /** Back to the middle at once, with nothing remembered: a new shift, a rebuilt scene. */
+  reset(): void {
+    this.look.x = this.look.y = this.vx = this.vy = 0;
+    this.look.zoom = 1;
+    this.look.active = false;
+    this.token = undefined;
+    this.parked = false;
+  }
+
+  update(dt: number, input: LookInput): FieldLook {
+    const look = this.look;
+    const preset = lookPreset(input.mode, input.reducedMotion);
+    const sx = clamp(finite(input.x, 0), -1, 1);
+    const sy = clamp(finite(input.y, 0), -1, 1);
+    const push = Math.hypot(sx, sy);
+
+    // Asked back to the middle: stay there until the stick has been let go, so a held stick does not lean it again.
+    if (input.recenter !== this.token) {
+      // The first one seen is only where the count starts.
+      this.parked = this.token !== undefined;
+      this.token = input.recenter;
+    }
+    if (push === 0) this.parked = false;
+
+    const pace = smoothstep(LOOK_RULES.fromSpeed, LOOK_RULES.fullSpeed, Math.max(0, finite(input.speed, 0)));
+    let tx = 0;
+    let ty = 0;
+    if (input.enabled && !this.parked && push > 0) {
+      // Sensitivity is how soon the stick gets to the whole reach. It never makes the reach longer.
+      const gain = Math.min(Math.max(0, finite(input.sensitivity, 1)), 1 / push);
+      tx = sx * gain;
+      ty = sy * gain * (input.invertY ? -1 : 1);
+      // At speed the look back up the hill is shorter: what is coming matters more than what has gone.
+      const h = input.heading;
+      const hl = h ? Math.hypot(h.x, h.y) : 0;
+      if (h && hl > 1e-6 && pace > 0 && preset.behind < 1) {
+        const hx = h.x / hl;
+        const hy = h.y / hl;
+        const along = tx * hx + ty * hy;
+        if (along < 0) {
+          const cut = along * (1 - preset.behind) * pace;
+          tx -= hx * cut;
+          ty -= hy * cut;
+        }
+      }
+      tx *= preset.reach;
+      ty *= preset.reach;
+    }
+    const asked = tx !== 0 || ty !== 0;
+
+    if (!preset.eased) {
+      look.x = tx;
+      look.y = ty;
+      this.vx = this.vy = 0;
+    } else if (dt > 0) {
+      // A critically damped spring, solved for the whole step: no overshoot from rest, and the same path whether
+      // the step is one long frame or four short ones.
+      const rate = asked ? preset.follow : preset.settle + (preset.settleFast - preset.settle) * pace;
+      const e = Math.exp(-rate * dt);
+      const dx = look.x - tx;
+      const dy = look.y - ty;
+      const jx = (this.vx + rate * dx) * dt;
+      const jy = (this.vy + rate * dy) * dt;
+      look.x = tx + (dx + jx) * e;
+      look.y = ty + (dy + jy) * e;
+      this.vx = (this.vx - rate * jx) * e;
+      this.vy = (this.vy - rate * jy) * e;
+      // A stick thrown from one side to the other carries the view a little past: never past the reach.
+      const far = Math.hypot(look.x, look.y);
+      if (far > preset.reach && far > 0) {
+        look.x *= preset.reach / far;
+        look.y *= preset.reach / far;
+        this.vx = this.vy = 0;
+      }
+      if (!asked && far < LOOK_RULES.rest && Math.hypot(this.vx, this.vy) < LOOK_RULES.rest * Math.max(1, rate)) {
+        look.x = look.y = this.vx = this.vy = 0;
+      }
+    }
+
+    const lean = preset.reach > 0 ? Math.min(1, Math.hypot(look.x, look.y) / preset.reach) : 0;
+    look.zoom = 1 - preset.widen * lean;
+    look.active = asked || look.x !== 0 || look.y !== 0;
+    return look;
+  }
+}
+
+/**
+ * For the scene: the camera's lean from the player with the stick's look added, in world units. `auto` is the lean
+ * the scene worked out on its own, the look ahead of a rider and the lean toward the group or the dog; `room` is
+ * how far the camera may lean each way, in world units. With the look at rest this is `auto`, untouched.
+ *
+ * The sum stops at `LOOK_RULES.margin` of the room, so the player stays in the picture whatever the speed, the
+ * setting or the stick. Where the scene's own lean was already past that, the look can bring it back in and
+ * never takes it further out.
+ */
+export function leanWithLook(auto: Vec, look: Pick<FieldLook, 'x' | 'y'>, room: Vec): Vec {
+  if (look.x === 0 && look.y === 0) return auto;
+  const mx = Math.max(LOOK_RULES.margin * Math.max(0, room.x), Math.abs(auto.x));
+  const my = Math.max(LOOK_RULES.margin * Math.max(0, room.y), Math.abs(auto.y));
+  return { x: clamp(auto.x + look.x * room.x, -mx, mx), y: clamp(auto.y + look.y * room.y, -my, my) };
 }

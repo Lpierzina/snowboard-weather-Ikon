@@ -125,6 +125,22 @@ export interface PlayerState {
   hike: HikeState | null;
 }
 
+/**
+ * What a controller sends along with a movement input. Both are optional, both are used as they are sent, and
+ * neither outlasts the input it came with: a movement input without them is the keys, and rides as it always has.
+ * Nothing here is smoothed, so whatever reads the controller smooths it, once.
+ */
+export interface MotionAnalog {
+  /**
+   * The carve axis for skis and a board: -1 hard over to the left of the map, 1 hard over to the right, 0 straight
+   * down it. Given at all, it is what steers the ride, and the movement input's own direction is left for walking,
+   * hiking and driving. Null or left out, there is no axis and the direction steers everything.
+   */
+  carve?: number | null;
+  /** 0..1: how far down in a tuck to get. It takes drag off a rider at speed and does nothing else. */
+  tuck?: number;
+}
+
 /** What a walk is like right now, for the readout and the figure. */
 export interface HikeState {
   /** Metres a second being made, and the most this ground allows. */

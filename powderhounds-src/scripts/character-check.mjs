@@ -93,7 +93,7 @@ async function gamepad(page) {
   // Swap only the platform input source. Actual App polling and ride physics run normally.
   await page.addInitScript(() => {
     const gamepad = window.testPad = {
-      index: 0, connected: true, axes: [0, 0, 0, 0],
+      index: 0, id: 'Xbox simulated', mapping: 'standard', connected: true, axes: [0, 0, 0, 0],
       buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
     };
     Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [gamepad] });
@@ -102,7 +102,8 @@ async function gamepad(page) {
   await page.waitForFunction(() => window.__powderhounds.state.player.ride, null, { timeout: 20_000 });
   const start = await page.evaluate(() => {
     const p = window.__powderhounds.state.player;
-    window.testPad.axes.splice(0, 2, p.facing.x, p.facing.y);
+    // Keep near the fall line with a gentle X input just above the dead zone.
+    window.testPad.axes[0] = 0.26;
     return { ...p.pos };
   });
   await page.waitForFunction((pos) => {
@@ -110,15 +111,14 @@ async function gamepad(page) {
     return p.ride?.speed > 24 && Math.hypot(p.pos.x - pos.x, p.pos.y - pos.y) > 20;
   }, start, { timeout: 20_000 });
   const rolling = await page.evaluate(() => {
-    const { facing, ride } = window.__powderhounds.state.player;
-    // Rotate the analogue vector without taking the stick back to neutral.
-    const angle = Math.atan2(facing.y, facing.x) + 0.45;
-    window.testPad.axes.splice(0, 2, Math.cos(angle), Math.sin(angle));
+    const { ride } = window.__powderhounds.state.player;
+    // Cross directly into a carve, without taking the stick back to neutral.
+    window.testPad.axes[0] = -0.75;
     return +ride.speed.toFixed(2);
   });
   await page.waitForFunction(() => window.__powderhounds.state.player.ride?.lean > 0.06, null, { timeout: 8000 });
   const beforeBrake = await page.evaluate(() => {
-    window.testPad.buttons[0].pressed = true;
+    window.testPad.buttons[6] = { pressed: true, value: 1 }; // LT
     return window.__powderhounds.state.player.ride.speed;
   });
   await page.waitForFunction((before) => {
@@ -127,7 +127,7 @@ async function gamepad(page) {
   }, beforeBrake, { timeout: 8000 });
   await page.evaluate(() => {
     window.testPad.axes.splice(0, 2, 0, 0);
-    window.testPad.buttons[0].pressed = false;
+    window.testPad.buttons[6] = { pressed: false, value: 0 };
   });
   return { rolling, beforeBrake: +beforeBrake.toFixed(2), simulatedHardwareInput: true, turned: true, braked: true };
 }

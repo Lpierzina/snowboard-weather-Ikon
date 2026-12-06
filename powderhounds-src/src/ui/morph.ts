@@ -18,6 +18,12 @@ function patchAttributes(from: Element, to: Element): void {
     const value = to.getAttribute(name) as string;
     if (from.getAttribute(name) !== value) from.setAttribute(name, value);
   }
+  // A range that has been dragged uses a live value independent of its default attribute.
+  // Keep the live value in sync when settings are reset without replacing the focused slider.
+  if (from instanceof HTMLInputElement && from.type === 'range' && from.hasAttribute('data-pad-range')) {
+    const value = to.getAttribute('value');
+    if (value !== null && from.value !== value) from.value = value;
+  }
 }
 
 function patchChildren(parent: Node, next: Node): void {

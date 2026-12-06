@@ -50,7 +50,7 @@ import type { HitKind } from './obstacles';
 import { OBSTACLE, moveThrough, wayAround } from './obstacles';
 import type { RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
-import { RIDE_RULES, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide } from './riding';
+import { RIDE_RULES, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
@@ -79,6 +79,7 @@ import type {
   Interaction,
   MissionState,
   MitigationRecord,
+  MotionAnalog,
   Observation,
   PatientState,
   Phase,
@@ -178,8 +179,12 @@ export class MissionSim {
   #hidden: Hidden;
   protected events: SimEvent[] = [];
   protected input: Vec = { x: 0, y: 0 };
-  /** Held brake, and whether the click-to-move destination is one to ride through or to stop on. */
+  /** What a controller sent with the movement input: its carve axis, null when there is none, and how far down in a tuck it asks for. */
+  protected carve: number | null = null;
+  protected tuck = 0;
+  /** Held brake, how hard it is held from 0 to 1, and whether the click-to-move destination is one to ride through or to stop on. */
   protected brake = false;
+  protected brakeAmount = 0;
   protected through = false;
   private bumpsSeen = 0;
   /** The snow for this shift: the surface under any point, and where it has been ridden. */
@@ -493,10 +498,28 @@ export class MissionSim {
     this.setPaused(!this.state.paused);
   }
 
-  /** Movement intent from WASD or arrows. Any vector; it is normalised. */
-  setMoveInput(v: Vec): void {
+  /**
+   * Movement intent from WASD, arrows, a thumbstick or a controller's stick. Any vector: its direction is where to
+   * go, in world axes, and a length under 1 is a lighter touch, which is a gentler turn at part speed on skis or a
+   * board and a slower pace on foot or driving. Keys hold a unit or more, which is all of it.
+   *
+   * `analog` is what a controller adds, and it lasts only until the next call: left out, there is none. With a carve
+   * axis in it, the ride is steered on that axis alone and `v` moves the player only off their skis or board.
+   */
+  setMoveInput(v: Vec, analog?: MotionAnalog | null): void {
     this.input = { x: v.x, y: v.y };
-    if (length(v) > 0.01) this.state.player.moveTarget = null;
+    const carve = analog?.carve;
+    const tuck = analog?.tuck;
+    this.carve = typeof carve === 'number' && Number.isFinite(carve) ? clamp(carve, -1, 1) : null;
+    this.tuck = typeof tuck === 'number' && Number.isFinite(tuck) ? clamp(tuck, 0, 1) : 0;
+    const p = this.state.player;
+    const byHand = p.mode === 'ski' && this.carve !== null ? Math.abs(this.carve) >= RIDE_RULES.carveDead : length(v) > 0.01;
+    if (byHand) p.moveTarget = null;
+  }
+
+  /** Whether the ride is being steered by hand: a direction held, or a controller's carve axis off centre. */
+  protected rideSteered(): boolean {
+    return this.carve !== null ? Math.abs(this.carve) >= RIDE_RULES.carveDead : length(this.input) >= 0.01;
   }
 
   /**
@@ -512,9 +535,13 @@ export class MissionSim {
     return OK;
   }
 
-  /** The brake, held or let go. It only means anything on skis or a board. */
-  setBrake(on: boolean): void {
+  /**
+   * The brake, held or let go. It only means anything on skis or a board. `amount` is how hard it is held, 0..1,
+   * for a trigger: left out, held is all of it, as the key and the on-screen button are.
+   */
+  setBrake(on: boolean, amount?: number): void {
     this.brake = on;
+    this.brakeAmount = !on ? 0 : typeof amount === 'number' && Number.isFinite(amount) ? clamp(amount, 0, 1) : 1;
   }
 
   /** Why the player cannot change what they ride right now, or null. */
@@ -671,7 +698,7 @@ export class MissionSim {
     hike.pace = hikeSpeed(hike.grade, hike.surface);
     hike.effort = hikeEffort(hike.grade, hike.surface);
     // A light touch on a stick is a slower walk. Nothing makes it a faster one.
-    const touch = clamp(length(this.input) < 0.01 ? 1 : length(this.input), RIDE_RULES.analogFloor, 1);
+    const touch = walkShare(length(this.input));
     const from = p.pos;
     // The rock that stops a rider stops someone carrying their skis: a hike goes round a cliff band, not up it.
     const next = moveThrough(from, add(from, scale(dir, hike.pace * touch * dt)), OBSTACLE.rider, true).pos;
@@ -692,9 +719,26 @@ export class MissionSim {
     const ride = p.ride as RideState;
     // Anything that put the player somewhere else did it by moving `pos`; the ride follows.
     ride.pos = { ...p.pos };
-    const steer = { x: this.input.x, y: this.input.y };
-    const steering = length(steer) >= 0.01;
-    const out = stepRide(ride, { steer, brake: this.brake, target: steering ? null : p.moveTarget, through: this.through, pace }, this.snow, dt);
+    // With a carve axis the ride is steered on it alone: the direction held is for walking and driving.
+    const steer = this.carve !== null ? { x: 0, y: 0 } : { x: this.input.x, y: this.input.y };
+    const steering = this.rideSteered();
+    // Hands on a patient or a control point: only a deliberate turn of the stick moves the rider, as with the keys.
+    const busy = p.channel !== null;
+    const out = stepRide(
+      ride,
+      {
+        steer,
+        carve: busy && !steering ? null : this.carve,
+        brake: this.brake,
+        brakeAmount: this.brakeAmount,
+        tuck: busy ? 0 : this.tuck,
+        target: steering ? null : p.moveTarget,
+        through: this.through,
+        pace,
+      },
+      this.snow,
+      dt,
+    );
     if (out.arrived) p.moveTarget = null;
     if (out.tumbled) {
       this.emit({ kind: 'ride', cue: 'tumble', at: { ...ride.pos } });
@@ -2014,9 +2058,11 @@ export class MissionSim {
     p.facing = dir;
     const from = p.pos;
     let next = from;
+    // A controller's stick pushed part of the way is that much of the pace, on foot or driving. Keys are all of it.
+    const share = walkShare(length(this.input));
 
     if (p.mode === 'snowmobile') {
-      const wanted = add(from, scale(dir, TUNING.speedSnowmobile * dt));
+      const wanted = add(from, scale(dir, TUNING.speedSnowmobile * share * dt));
       const candidate = constrainToNetwork(wanted, 'snowmobile', TUNING.snowmobileCorridor);
       if (this.inDenseDebris(candidate)) {
         if (s.clock.shift - this.debrisToastAt > 4) {
@@ -2029,7 +2075,7 @@ export class MissionSim {
       s.snowmobile.pos = { ...next };
       s.snowmobile.facing = { ...dir };
     } else if (p.mode === 'snowcat') {
-      const wanted = add(from, scale(dir, EVAC.catDriveSpeed * dt));
+      const wanted = add(from, scale(dir, EVAC.catDriveSpeed * share * dt));
       next = constrainToNetwork(wanted, 'snowcat', EVAC.catCorridor);
       const moved = dist(from, next);
       if (moved > 0.01) s.cat.facing = normalize(sub(next, from));
@@ -2042,7 +2088,7 @@ export class MissionSim {
       if (p.mode === 'towing') speed = packed && !debris ? EVAC.towSpeedPacked : EVAC.towSpeedDeep;
       else speed = debris ? TUNING.speedFootDebris : packed ? TUNING.speedFootPacked : TUNING.speedFoot;
       // On foot a patroller walks round a trunk or a boulder, and climbs over the low rock a rider has to go round.
-      next = moveThrough(from, add(from, scale(dir, speed * dt)), OBSTACLE.rider, false).pos;
+      next = moveThrough(from, add(from, scale(dir, speed * share * dt)), OBSTACLE.rider, false).pos;
       if (p.mode === 'towing') s.facts.towDistance += dist(from, next);
     }
 

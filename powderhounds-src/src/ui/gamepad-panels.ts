@@ -1,0 +1,122 @@
+import type { App } from '../app/app';
+import { padGlyph } from '../app/gamepad-ui';
+import type { GamepadSettings } from '../app/gamepad';
+import { rosterWord } from '../app/roster';
+import type { AbilityId } from '../sim/types';
+import { esc } from './morph';
+
+const TOOL_NAME: Record<AbilityId, string> = {
+  'moxie-search': 'Moxie: Search', 'moxie-recall': 'Moxie: Recall', probe: 'Echo Probe',
+  'patrol-charge': 'Patrol Charge', 'ridge-cannon': 'Ridge Cannon', drone: 'Drone',
+  snowcat: 'Snowcat · Call Ines', helicopter: 'Helicopter',
+};
+
+export { padGlyph } from '../app/gamepad-ui';
+
+export function gamepadPrompts(app: App): string {
+  if (!app.controllerActive || app.title) return '';
+  const { phase, paused, player } = app.sim.state;
+  const glyphs = (rows: readonly (readonly [string, string])[]): string =>
+    rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');
+  if (app.modal || paused || app.padHud) {
+    return `<div class="pad-prompts pad-prompts--menu">
+      <span>${padGlyph('D-pad ↑ ↓')} Navigate</span>
+      <span class="pad-prompts__select">${padGlyph('A')} Select</span>
+      <span class="pad-prompts__adjust">${padGlyph('D-pad ← →')} Adjust</span>
+      <span>${padGlyph('B')} Back</span>
+      <span class="pad-prompts__scroll">${padGlyph('RS')} Scroll</span>
+    </div>`;
+  }
+  const controls = app.view === 'ops'
+      ? [['LS', 'Pan'], ['RS', 'Aim'], ['LT/RT', 'Zoom'], ['D-pad', 'Snap'],
+        ['A', app.targeting ? 'Target' : app.tourTool || app.tourMove !== null ? 'Place' : 'Select'], ['X', 'HUD'],
+        ...(!app.targeting && !app.tourTool && app.tourMove === null ? [['Y', 'Waypoint']] : []), ['B', 'Back']]
+      : [
+        ['LS', player.mode === 'ski' ? 'Carve' : 'Move'], ['RS', 'Look'],
+        ...(player.mode === 'ski' && !player.hike ? [['LT/RT', 'Brake / Tuck'], ['L3', 'Hike']] : player.hike ? [['L3', 'Clip in']] : []),
+        ['A', 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools'],
+        ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
+        ['View', 'Map'], ['Menu', 'Pause'],
+      ];
+  return `<div class="pad-prompts">${glyphs(controls as [string, string][])}</div>`;
+}
+
+const btn = (act: string, label: string, extra = '', note = ''): string =>
+  `<button type="button" class="btn" data-act="${act}" ${extra}><span class="btn__label">${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span></button>`;
+
+export function selectedGuestText(app: App): string {
+  const g = app.sim.state.tour?.guests.find((guest) => guest.id === app.selectedGuest);
+  return g ? `${g.name} · ${rosterWord(g, 'full')} · ${g.line}` : '';
+}
+
+export function gamepadStatus(app: App): string {
+  if (!app.controllerActive || app.title || app.modal || app.sim.state.paused || app.padHud) return '';
+  if (app.padTool) {
+    const tool = app.sim.abilities(app.selection.zone ?? app.sim.state.mark).find((a) => a.id === app.padTool);
+    return `<div class="pad-status" role="status">${esc(TOOL_NAME[app.padTool])}${tool && !tool.ok ? ` · ${esc(tool.reason)}` : ''} ${padGlyph('A')} Use ${padGlyph('B')} Cancel</div>`;
+  }
+  const guest = selectedGuestText(app);
+  return guest ? `<div class="pad-status" role="status">${esc(guest)}</div>` : '';
+}
+
+export function commandsOverlay(app: App): string {
+  const t = app.sim.state.tour;
+  const h = t?.headcount;
+  const guest = selectedGuestText(app);
+  const g = t?.guests.find((q) => q.id === app.selectedGuest);
+  const available = app.sim.abilities(app.selection.zone ?? app.sim.state.mark);
+  const tool = (id: AbilityId): string => {
+    const found = available.find((a) => a.id === id);
+    return btn('pad-command', TOOL_NAME[id], `data-id="${id}"`, found && !found.ok ? found.reason : '');
+  };
+  return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="pad-commands"><div class="sheet sheet--narrow">
+    <h2 id="pad-commands">${h ? 'Group & patrol commands' : 'Patrol commands'}</h2>
+    ${h ? `<p>${h.withGroup} with group · ${h.separated} separated · ${h.awaitingRescue} needing assistance · ${h.atLodge + h.handedOff} home · ${h.total} total</p>
+      <div class="sheet__row">${btn('pad-guest', 'Previous guest', 'data-dir="-1"')}${btn('pad-guest', 'Next guest', 'data-dir="1"')}</div>
+      <p role="status">${guest ? esc(guest) : 'Select a guest to inspect.'}${g && app.sim.state.phase === 'muster' ? `<br>${esc(g.note)} · ${t.beaconsChecked && g.beacon ? 'Beacon checked' : 'Beacon not checked'}` : ''}</p>
+      <div class="sheet__row">${btn('pad-command', 'Hold / Regroup', 'data-id="hold"')}${btn('pad-command', 'Follow Me', 'data-id="follow"')}
+      ${app.tour?.tourDef.pace ? btn('pad-command', 'Slow the Pace', 'data-id="slow"') : ''}</div>` : ''}
+    ${app.playground ? '' : `<h3>Moxie & rescue</h3><div class="sheet__row">${tool('moxie-search')}${tool('moxie-recall')}${tool('probe')}${tool('snowcat')}</div>`}
+    <h3>Riding & HUD</h3>
+    <div class="sheet__row">${app.playground ? '' : btn('pad-command', t ? 'Ride the Line' : 'Follow Route', 'data-id="ride"')}
+    ${app.sim.canHike() ? btn('pad-command', app.sim.state.player.gear === 'board' ? 'Switch to skis' : 'Switch to snowboard', 'data-id="gear"') : ''}
+    ${btn('pad-command', 'Toggle Riding HUD', 'data-id="hud"')}${btn('pad-command', 'Browse all HUD controls', 'data-id="browse"')}</div>
+    ${btn('close-overlay', 'Back to the snow')}
+  </div></div>`;
+}
+
+export const PAD_TOGGLES = ['enabled', 'invertY', 'vibration', 'swapBumpers'] as const;
+export const PAD_RANGES = {
+  steerSensitivity: [0.5, 1.6, 0.05],
+  leftDeadZone: [0.05, 0.4, 0.01],
+  rightDeadZone: [0.05, 0.4, 0.01],
+  cameraSensitivity: [0.5, 1.6, 0.05],
+  intensity: [0, 1, 0.05],
+  ridingIntensity: [0, 1, 0.05],
+  alertIntensity: [0, 1, 0.05],
+} as const satisfies Partial<Record<keyof GamepadSettings, readonly number[]>>;
+
+export function gamepadSettingsPanel(app: App, vibrationStatus: string): string {
+  const gp = app.settings.gamepad;
+  const toggle = (id: typeof PAD_TOGGLES[number], label: string, note: string): string => {
+    const on = gp[id];
+    return `<button type="button" class="toggle${on ? ' is-on' : ''}" role="switch" aria-checked="${on}" data-act="pad-toggle" data-key="${id}" data-value="${on ? '0' : '1'}"><span class="toggle__knob"></span><span><b>${label}</b><small>${note}</small></span></button>`;
+  };
+  const range = (id: keyof typeof PAD_RANGES, label: string): string => {
+    const [min, max, step] = PAD_RANGES[id];
+    return `<label class="pad-range" data-key="${id}"><b>${label} <output>${Math.round(gp[id] * 100)}%</output></b><input type="range" aria-label="${label}" data-pad-range="${id}" min="${min}" max="${max}" step="${step}" value="${gp[id]}"></label>`;
+  };
+  return `<section class="pad-settings" aria-labelledby="gamepad-title">
+    <h3 id="gamepad-title">Gamepad</h3>
+    ${toggle('enabled', 'Xbox controller', 'Turning this off leaves keyboard, mouse and touch enabled')}
+    ${range('steerSensitivity', 'Steering sensitivity')}${range('leftDeadZone', 'Left-stick dead zone')}
+    ${range('rightDeadZone', 'Right-stick dead zone')}${range('cameraSensitivity', 'Camera sensitivity')}
+    ${toggle('invertY', 'Invert camera Y', 'Field camera only; map cursor stays screen-relative')}
+    ${toggle('swapBumpers', 'Swap bumpers', 'Reverse previous and next bindings')}
+    <h4>Vibration</h4>
+    <p class="sheet__note">${esc(vibrationStatus)}. Turning vibration off does not disable visual or audio alerts.</p>
+    ${toggle('vibration', 'Vibration', 'Optional gameplay feedback')}
+    ${range('intensity', 'Master intensity')}${range('ridingIntensity', 'Riding intensity')}${range('alertIntensity', 'Alert intensity')}
+    <div class="sheet__row">${btn('pad-vibration-test', 'Test vibration')}${btn('pad-reset', 'Reset gamepad defaults')}</div>
+  </section>`;
+}

@@ -11,6 +11,12 @@
 //
 // Every number here is a tunable gameplay parameter, and none of it reads a
 // clock: the same inputs give the same run at any frame rate.
+//
+// A controller adds three analog inputs to the keys, and none of them is a new
+// way to ride: a carve axis that picks the same line the keys pick, a brake
+// that can be held part of the way, and a tuck that takes some of the air's
+// drag off and nothing else. What a stick or a trigger sends is used as it is
+// sent: whatever smooths a thumb belongs to the thing reading the controller.
 
 import type { Vec } from './geometry';
 import { clamp, smoothstep } from './geometry';
@@ -49,6 +55,8 @@ export interface RideTuning {
   drag: number;
   settle: number;
   brake: number;
+  /** The share of the air's drag a full tuck takes off. It is all a tuck does: nothing here pushes. */
+  tuck: number;
   /** Turn radius, in metres: this at a standstill plus `radiusPerSpeed` for every metre a second. */
   radius: number;
   radiusPerSpeed: number;
@@ -92,6 +100,7 @@ export const RIDE: Record<RiderKind, RideTuning> = {
     drag: 42,
     settle: 150,
     brake: 300,
+    tuck: 0.26,
     radius: 22,
     radiusPerSpeed: 0.17,
     pivotRate: 8.5,
@@ -107,7 +116,8 @@ export const RIDE: Record<RiderKind, RideTuning> = {
     weaveLength: 150,
   },
   // A board: slower to roll over, a much wider arc, deeper lean, and it floats in deep snow. It keeps its speed well
-  // pointed down the hill, has next to no push of its own, and none at all uphill.
+  // pointed down the hill, has next to no push of its own, and none at all uphill. Standing sideways, its rider has
+  // less to gain from a tuck.
   board: {
     down: 112,
     across: 86,
@@ -122,6 +132,7 @@ export const RIDE: Record<RiderKind, RideTuning> = {
     drag: 34,
     settle: 130,
     brake: 260,
+    tuck: 0.17,
     radius: 38,
     radiusPerSpeed: 0.27,
     pivotRate: 6.5,
@@ -187,6 +198,26 @@ export const RIDE_RULES = {
   strainScrub: 0.86,
   /** A touch of analog stick is a gentle turn at part speed. */
   analogFloor: 0.45,
+  /**
+   * A controller's carve axis: inside `carveDead` it is centred, and hard over is a line `carveReach` radians off
+   * straight down the map, a traverse that still falls a little.
+   */
+  carveDead: 0.01,
+  carveReach: 1.5,
+  /**
+   * With a carve axis centred, or a tuck held and nothing steered, a rider going at least this fast runs on. Any
+   * slower and a centred axis is what letting go of the keys is: they pull up, and stand until they are steered.
+   */
+  standBelow: 14,
+  /**
+   * A trigger's travel to braking: the first part of the squeeze checks speed, the rest stops. All the way is all of
+   * it whatever this is. And how much of the brake has to be on before the rider is skidding to a stop, not riding.
+   */
+  brakeCurve: 1.6,
+  brakeSkid: 0.5,
+  /** A tuck is for running straight: it starts to come up at this much lean and is gone by this much. */
+  tuckLeanFrom: 0.3,
+  tuckLeanTo: 0.75,
   /** Going into something this fast, square on, puts the rider on the snow for `tumbleTime` seconds. Slower or glancing is a bump. */
   tumbleAt: 72,
   tumbleTime: 1.25,
@@ -248,6 +279,8 @@ export interface RideState {
   intensity: number;
   /** 0..1: how hard the rider is skidding to slow down. */
   braking: number;
+  /** 0..1: how far down in a tuck the rider is, after what an edge, a skid or the brake stands them up by. */
+  tuck: number;
   /** The snow and the pitch under the rider, and the grade along their heading: positive downhill, negative uphill. */
   surface: Surface;
   pitch: number;
@@ -275,7 +308,22 @@ export interface RideState {
 export interface RideInput {
   /** Where the rider is asked to go, in world axes. Longer than 1 is treated as 1; shorter is a lighter touch. */
   steer: Vec;
+  /**
+   * A controller's carve axis, for a rider steered on one axis: -1 is hard over to the left of the map, 1 hard over
+   * to the right, and 0 is straight down it. It picks a line the way `steer` does (see `carveLine`) and is read only
+   * while `steer` is at rest. Centred, a rider at `standBelow` or faster runs straight on, so a turn can pass through
+   * the middle without pulling up; any slower they stand. Left out or null there is no such axis.
+   */
+  carve?: number | null;
   brake: boolean;
+  /** How hard the brake is on while it is held, 0..1, for a trigger. Left out, a held brake is all of it. */
+  brakeAmount?: number;
+  /**
+   * 0..1: how far down in a tuck the rider is asked to get. It takes drag off and nothing else: no push and no pull,
+   * so it is worth the most where the hill is steep and nothing standing still. It never starts a ride. Held with
+   * nothing steered, a rider already going holds their line.
+   */
+  tuck?: number;
   /** A spot to ride to when nothing is being steered, and whether it is passed through or stopped on. */
   target: Vec | null;
   through: boolean;
@@ -306,6 +354,7 @@ export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 })
     edge: 0,
     intensity: 0,
     braking: 0,
+    tuck: 0,
     surface: 'groomed',
     pitch: 0,
     grade: 0,
@@ -377,16 +426,22 @@ export function pushOf(kind: RiderKind, speed: number, grade: number): number {
  *
  * Gravity along the heading, less friction, less drag that grows with the square of speed, less the scrub of a
  * carve. With `pushing`, the rider's own push is added. Nothing here caps the speed: uphill, the sum is negative.
+ *
+ * `tuck` is 0..1, how far down the rider is. It takes `RIDE[kind].tuck` of the air's drag off at most and touches
+ * nothing else: not the pull, the push, the friction or the scrub. Standing still there is no drag to take off, so
+ * it gives nothing, and on the flat or uphill it only loses speed a little more slowly.
  */
-export function rideAccel(kind: RiderKind, speed: number, grade: number, surface: Surface, lean = 0, pushing = true, top?: number): number {
+export function rideAccel(kind: RiderKind, speed: number, grade: number, surface: Surface, lean = 0, pushing = true, top?: number, tuck = 0): number {
   const T = RIDE[kind];
   const feel = SNOW[surface];
   const glide = feel.glide + (surface === 'deep' ? T.float : 0);
   const reach = top ?? T.down;
-  const drag = (dragOf(T, reach) * speed * speed) / (glide * glide);
+  const air = (dragOf(T, reach) * speed * speed) / (glide * glide);
+  const drag = tuck > 0 ? air * (1 - T.tuck * tuck) : air;
   const scrub = T.carve * lean * lean * clamp(speed / reach, 0, 1.2);
   const resist = frictionOf(T, feel, surface) + drag + scrub;
-  const drive = T.gravity * grade + (pushing ? pushOf(kind, speed, grade) : 0);
+  const own = pushing ? pushOf(kind, speed, grade) : 0;
+  const drive = T.gravity * grade + own;
   // Standing still, friction holds a rider against any pull it is a match for, and nobody slides backwards.
   if (speed <= 0.01) return Math.max(0, drive - frictionOf(T, feel, surface));
   const a = drive - resist;
@@ -412,6 +467,37 @@ export function steadySpeed(kind: RiderKind, grade: number, surface: Surface, to
   return Math.min(T.pushTo, (-b + Math.sqrt(b * b + 4 * a * (pull + push))) / (2 * a));
 }
 
+/**
+ * How much faster a tuck lets a rider run where the hill is doing the work: the speed at which the pull and the
+ * drag balance goes up as the drag comes down, and the speed the rider holds themselves to goes up by the same
+ * share. 1 standing up; about 1.16 on skis and 1.1 on a board all the way down.
+ */
+export function tuckGain(kind: RiderKind, tuck: number): number {
+  const off = RIDE[kind].tuck * clamp(tuck, 0, 1);
+  return off > 0 ? 1 / Math.sqrt(1 - Math.min(off, 0.9)) : 1;
+}
+
+/**
+ * The line a controller's carve axis asks for, in world axes: straight down the map with the axis centred, swinging
+ * toward the right of the map as it goes to 1 and the left as it goes to -1, as far as `carveReach`. The mountain
+ * falls down the map everywhere, so the middle is always downhill and hard over is always across it. It is a
+ * direction for `steer`, a unit long: the rider turns to it no faster than their edge allows, like any other.
+ */
+export function carveLine(axis: number): Vec {
+  const a = (Number.isFinite(axis) ? clamp(axis, -1, 1) : 0) * RIDE_RULES.carveReach;
+  return { x: Math.sin(a), y: Math.cos(a) };
+}
+
+/**
+ * How much of the brake is on, 0..1: none let go, all of it held with no amount given, and for a trigger its travel
+ * through `brakeCurve`, so a light squeeze checks speed and a full one is the same stop the key makes.
+ */
+export function brakeShare(held: boolean, amount?: number): number {
+  if (!held) return 0;
+  if (amount === undefined || !Number.isFinite(amount) || amount >= 1) return 1;
+  return amount <= 0 ? 0 : Math.pow(amount, RIDE_RULES.brakeCurve);
+}
+
 /** The steepest uphill grade a rider can still creep up under their own push, as a pitch along the heading. 0 for none. */
 export function climbLimit(kind: RiderKind): number {
   const T = RIDE[kind];
@@ -431,7 +517,20 @@ export const HIKE = {
   surface: { groomed: 1, tracked: 0.96, 'wind-packed': 0.94, powder: 0.84, deep: 0.7 } as Record<Surface, number>,
   /** Effort, 0..1: full at this uphill grade. */
   hardAt: 0.6,
+  /** The slowest a stick pushed a little way walks anyone, as a share of the pace the ground allows. */
+  creep: 0.25,
 } as const;
+
+/**
+ * The share of their pace someone on foot, or driving, makes for a movement input `push` long. Keys and a thumbstick
+ * hold a direction a unit long or longer, and that is the whole pace, as is walking to a spot with nothing held. A
+ * controller's stick pushed part of the way is that part of it, down to `HIKE.creep`. Nothing makes it more than 1.
+ */
+export function walkShare(push: number): number {
+  // A unit direction worked out from two numbers can come a hair short of 1: that is still all of it.
+  if (!(push >= 0.01) || push > 1 - 1e-6) return 1;
+  return Math.max(push, HIKE.creep);
+}
 
 /**
  * Walking speed for a heading. `grade` as in `rideAccel`: negative is uphill. Much slower than riding, and it never
@@ -478,6 +577,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     r.lean += (0 - r.lean) * (1 - Math.exp(-8 * dt));
     r.intensity = 0;
     r.braking = 0;
+    r.tuck = 0;
     r.side = 0;
     r.stalled = 0;
     return;
@@ -488,7 +588,20 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   let wy = input.steer.y;
   let touch = Math.min(1, Math.hypot(wx, wy));
   let limit = Infinity;
-  if (touch < 0.01 && input.target) {
+  // A controller's carve axis counts only with no direction held, and a tuck only as far as it is asked for.
+  const axis = touch < 0.01 && typeof input.carve === 'number' && Number.isFinite(input.carve) ? clamp(input.carve, -1, 1) : null;
+  const crouch = typeof input.tuck === 'number' && Number.isFinite(input.tuck) ? clamp(input.tuck, 0, 1) : 0;
+  // 0 with the brake off, 1 with it hard on, and between the two for a trigger part of the way in.
+  const brake = brakeShare(input.brake, input.brakeAmount);
+  // Running on with nothing steered: no line of the rider's own choosing, and no push.
+  let coasting = false;
+  if (axis !== null && Math.abs(axis) >= RIDE_RULES.carveDead) {
+    // Off centre the axis is a line across the hill, steered for like any other.
+    const line = carveLine(axis);
+    wx = line.x;
+    wy = line.y;
+    touch = 1;
+  } else if (touch < 0.01 && input.target) {
     const dx = input.target.x - r.pos.x;
     const dy = input.target.y - r.pos.y;
     const gap = Math.hypot(dx, dy);
@@ -521,16 +634,26 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
         }
       }
     }
+  } else if (touch < 0.01 && brake < 1 && r.speed >= RIDE_RULES.standBelow && (axis !== null || crouch >= 0.01)) {
+    // Nothing steered, and going: a centred axis is straight down the map, the middle of every turn, and a tuck
+    // on its own holds the line the rider is on. Neither lets the run go, and neither is a push. Any slower, or
+    // with the brake hard on, this is what letting go of the keys is.
+    wx = axis !== null ? 0 : Math.cos(r.heading);
+    wy = axis !== null ? 1 : Math.sin(r.heading);
+    touch = 1;
+    coasting = true;
   }
   const steering = touch >= 0.01;
-  const braking = input.brake;
+  const riding = steering && brake < 1;
 
   // Turning. The rider steers toward the line asked for, no faster than the edge will hold at this speed.
   const off = steering ? wrap(Math.atan2(wy, wx) - r.heading) : 0;
   const skid = steering && Math.abs(off) > T.skidFrom && r.speed > T.pivotBelow;
   const firm = RIDE_RULES.analogFloor + (1 - RIDE_RULES.analogFloor) * touch;
   const most = turnLimit(r.kind, r.speed, feel) * (skid ? T.skidTurn : 1);
-  const wanted = steering && !braking ? clamp(off * T.steerGain, -most, most) * firm : 0;
+  // The harder the brake is on, the less of the edge is left to turn with: none at all with it hard on.
+  const steered = riding ? clamp(off * T.steerGain, -most, most) * firm : 0;
+  const wanted = brake > 0 ? steered * (1 - brake) : steered;
   // Stepping round on the spot answers at once; a carve rolls on to its edge at the rider's own rate.
   const slow = 1 - smoothstep(T.pivotBelow, T.pivotAbove, r.speed);
   const answer = T.response + (30 - T.response) * slow;
@@ -551,21 +674,34 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   const downhill = hx * slope.fall.x + hy * slope.fall.y;
   const grade = slope.pitch * downhill;
   r.grade = grade;
-  let hold = steering && !braking ? cruiseSpeed(r.kind, downhill, slope.pitch, feel, surface) * input.pace * firm : 0;
+  // A tuck is a way of running straight at speed. An edge set hard, a skid, the brake, a pace being held down or a
+  // crawl all stand the rider up out of it.
+  const tucked =
+    crouch > 0 && riding && brake <= 0 && !skid && input.pace >= 1
+      ? crouch * (1 - smoothstep(RIDE_RULES.tuckLeanFrom, RIDE_RULES.tuckLeanTo, Math.abs(r.lean))) * smoothstep(RIDE_RULES.standBelow * 0.5, RIDE_RULES.standBelow * 1.5, r.speed)
+      : 0;
+  r.tuck = tucked;
+  let hold = riding ? cruiseSpeed(r.kind, downhill, slope.pitch, feel, surface) * input.pace * firm : 0;
   // Holding the pace down means down from what this ground gives, not from a speed it never would: easing off shows
   // on a gentle run as it does on a steep one.
   if (input.pace < 1 && hold > 0 && grade > 0) hold = Math.min(hold, Math.max(steadySpeed(r.kind, grade, surface), T.pushTo) * input.pace * firm);
   hold *= 1 - RIDE_RULES.strainScrub * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
+  // Down in a tuck the rider lets it run as much faster as the drag they have shed allows, and no faster.
+  if (tucked > 0) hold *= tuckGain(r.kind, tucked);
   hold = Math.min(hold, limit);
   const before = r.speed;
-  if (!steering || braking) {
+  const hard = T.brake * Math.sqrt(feel.drag);
+  const climb = T.gravity * Math.max(0, -grade);
+  if (!riding) {
     // Stopping on purpose: the rider's own edges do the work, and a climb helps. Letting the run go on a steep
-    // pitch still slides further than on the flat.
+    // pitch still slides further than on the flat. A brake part of the way on stops it that much sooner.
     const ease = 1 - 0.35 * slope.pitch * Math.max(0, downhill);
-    const shed = braking ? T.brake * Math.sqrt(feel.drag) : T.settle * feel.drag * ease;
-    r.speed = Math.max(0, r.speed - (shed + T.gravity * Math.max(0, -grade)) * dt);
+    const letGo = T.settle * feel.drag * ease;
+    const shed = brake >= 1 ? hard : brake > 0 ? Math.max(letGo, letGo + (hard - letGo) * brake) : letGo;
+    r.speed = Math.max(0, r.speed - (shed + climb) * dt);
   } else {
-    let v = r.speed + rideAccel(r.kind, r.speed, grade, surface, Math.abs(r.lean)) * dt;
+    // Running on with nothing steered, nobody pushes.
+    let v = r.speed + rideAccel(r.kind, r.speed, grade, surface, Math.abs(r.lean), !coasting, undefined, tucked) * dt;
     if (r.speed > hold) {
       // Carrying more than the rider wants for this line: they check it, and never gain on it.
       const checking = limit < Infinity || input.pace < 1;
@@ -574,12 +710,18 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     } else {
       v = Math.min(v, hold);
     }
+    // The brake part of the way on: that share of what a full stop takes off, and the rest of what the ride would
+    // have done. A light squeeze settles at a lower speed on a pitch that would carry more; a firm one stops, later
+    // than the brake hard on would.
+    if (brake > 0) v = r.speed + (v - r.speed) * (1 - brake) - (hard + climb) * brake * dt;
     r.speed = Math.max(0, v);
   }
   // Asking for speed the ground will not give: pointed up or across, losing speed or stood still with no push left.
-  const spent = steering && !braking && r.speed < RIDE_RULES.stallBelow && r.speed <= before + 1e-9 && pushOf(r.kind, r.speed, grade) + T.gravity * grade < frictionOf(T, feel, surface) + 0.5;
+  const spent = riding && brake <= 0 && r.speed < RIDE_RULES.stallBelow && r.speed <= before + 1e-9 && pushOf(r.kind, r.speed, grade) + T.gravity * grade < frictionOf(T, feel, surface) + 0.5;
   r.stalled = spent ? r.stalled + dt : 0;
-  r.braking += ((braking || skid ? clamp(r.speed / 60, 0, 1) : 0) - r.braking) * (1 - Math.exp(-12 * dt));
+  // Skidding to slow down: all of it thrown sideways or with the brake hard on, and as much as the brake is on short of that.
+  const skidding = skid ? 1 : brake;
+  r.braking += ((skidding > 0 ? clamp(r.speed / 60, 0, 1) * skidding : 0) - r.braking) * (1 - Math.exp(-12 * dt));
 
   // Lean follows the sideways pull of the turn.
   const pullSide = clamp((r.turnRate * r.speed) / T.leanAt, -1, 1);
@@ -596,7 +738,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     r.edge++;
   }
   let phase: TurnPhase;
-  if ((braking || skid) && r.speed > 10) phase = 'brake';
+  if ((brake >= RIDE_RULES.brakeSkid || skid) && r.speed > 10) phase = 'brake';
   else if (side === 0) phase = r.sinceRelease < RIDE_RULES.linkWindow && r.speed > 20 ? 'transition' : 'glide';
   else if (rising) phase = lean < 0.3 ? 'initiate' : lean < 0.58 ? 'engage' : 'carve';
   else if (falling) phase = 'release';
@@ -675,6 +817,7 @@ export function haltRide(r: RideState): void {
   r.lean = 0;
   r.intensity = 0;
   r.braking = 0;
+  r.tuck = 0;
   r.side = 0;
   r.strain = 0;
   r.stalled = 0;

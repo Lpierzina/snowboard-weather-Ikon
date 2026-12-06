@@ -71,6 +71,8 @@ python3 -m http.server 8080
 
 The built game is committed in `powderhounds/`, so the static site serves it with no build step. Its source is the Phaser + TypeScript + Vite project in `powderhounds-src/`.
 
+Xbox controller players can use the [controls and Windows test guide](powderhounds-src/XBOX.md).
+
 The game opens on a title screen, the "Moxie Leads Through the Storm" poster, with one button: **Start Patrol**. That opens the patrol briefing (the storm board), and **Open the operations map** goes on to the map as before. Nothing in the shift runs behind the title screen, so waiting on it costs no recon time, and it is shown once per page load: switching views, pausing and restarting a shift never bring it back. A `?seed=` link opens the title screen too, with that shift already selected in the briefing.
 
 On a desktop, a tablet or a phone on its side the whole poster is shown as one picture, with its own POWDERHOUNDS / FOLLOW HER LEAD. lettering, and any screen left over is filled with the poster's storm blues. An upright phone gets the character side of the poster instead, with the title and tagline as live text under it. If the poster cannot be loaded the title, tagline and button show on the dark background.
