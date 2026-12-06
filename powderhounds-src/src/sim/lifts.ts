@@ -1,9 +1,9 @@
-import { add, dist, normalize, pointAlong, polylineLength, scale, sub } from './geometry';
+import { add, dist, normalize, pointAlong, pointInPolygon, polylineLength, scale, sub } from './geometry';
 import type { Vec } from './geometry';
 import { elevation } from './relief';
 import { ITINERARIES, LANDMARKS, LIFT, LIFT_TOWERS, walkable, zoneAt, ZONES } from './resort';
 import type { ManagedZoneId, ZoneId } from './resort';
-import type { ZoneState } from './types';
+import type { DebrisField, ZoneState } from './types';
 
 export type LiftId = 'summit-express' | 'kestrel-tow' | 'boulder-tow';
 export type LiftStatus = 'closed' | 'ready' | 'running' | 'closing' | 'suspended' | 'out-of-service';
@@ -54,8 +54,8 @@ export const BOARD_RANGE = 70;
 
 /** Authorized public descents, shared by operations, AI and guided route selection. */
 export const LIFT_EXITS: Record<LiftId, readonly Vec[]> = {
-  'summit-express': [LIFT.top, ...ITINERARIES[0].approach],
-  'kestrel-tow': [LIFTS['kestrel-tow'].top, ...ITINERARIES.find((it) => it.id === 'kestrel-chutes')!.descent],
+  'summit-express': [LIFT.top, ...ITINERARIES[0].approach.slice(1)],
+  'kestrel-tow': [LIFTS['kestrel-tow'].top, { x: 2300, y: 645 }, { x: 2450, y: 790 }, ...ITINERARIES.find((it) => it.id === 'kestrel-chutes')!.descent.slice(2)],
   'boulder-tow': [LIFTS['boulder-tow'].top, ...ITINERARIES.find((it) => it.id === 'north-bowl')!.descent.slice(1)],
 };
 
@@ -65,26 +65,30 @@ const ACCESS: Record<LiftId, readonly Vec[]> = {
   'boulder-tow': [LIFT.top, LIFTS['boulder-tow'].base],
 };
 
-function requiredTerrain(lift: LiftDefinition): readonly ZoneId[] {
-  const required = new Set<ZoneId>(lift.requiredZones);
+function corridorSamples(lift: LiftDefinition): Vec[] {
+  const samples: Vec[] = [];
   for (const path of [ACCESS[lift.id], lift.path, LIFT_EXITS[lift.id]]) {
     const length = polylineLength(path);
     for (let d = 0; d <= length + 8; d += 8) {
-      const zone = zoneAt(pointAlong(path, Math.min(d, length)));
-      if (zone) required.add(zone.id);
+      samples.push(pointAlong(path, Math.min(d, length)));
     }
   }
-  return [...required];
+  return samples;
 }
 
-const TERRAIN = Object.fromEntries(LIFT_IDS.map((id) => [id, requiredTerrain(LIFTS[id])])) as Record<LiftId, readonly ZoneId[]>;
+const SAMPLES = Object.fromEntries(LIFT_IDS.map((id): [LiftId, readonly Vec[]] => [id, corridorSamples(LIFTS[id])])) as Record<LiftId, readonly Vec[]>;
+const TERRAIN = Object.fromEntries(LIFT_IDS.map((id): [LiftId, readonly ZoneId[]] => [
+  id, (Object.keys(ZONES) as ZoneId[]).filter((z) => LIFTS[id].requiredZones.some((required) => required === z)
+    || SAMPLES[id].some((p) => pointInPolygon(p, ZONES[z].polygon))),
+])) as Record<LiftId, readonly ZoneId[]>;
 
-export function liftTerrainIssue(id: LiftId, zones: Record<ZoneId, ZoneState>, authorized?: ReadonlySet<ManagedZoneId>): string | null {
+export function liftTerrainIssue(id: LiftId, zones: Record<ZoneId, ZoneState>, authorized?: ReadonlySet<ManagedZoneId>, debris?: readonly DebrisField[]): string | null {
   for (const zoneId of TERRAIN[id]) {
     if (ZONES[zoneId].kind === 'boundary') return `${ZONES[zoneId].name} is out of bounds`;
     if (authorized && !authorized.has(zoneId as ManagedZoneId)) return `${ZONES[zoneId].name} is not authorized for this party`;
     if (zones[zoneId].status !== 'open') return `${ZONES[zoneId].name} ${zones[zoneId].status === 'needs-recheck' ? 'needs recheck' : 'is not open'}`;
   }
+  if (debris?.some((d) => d.coverage > 0.5 && SAMPLES[id].some((p) => pointInPolygon(p, d.polygon)))) return 'Lift access or exit crosses debris';
   return null;
 }
 

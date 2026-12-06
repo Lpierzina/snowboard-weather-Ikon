@@ -1629,7 +1629,7 @@ export class MissionSim {
     if (!s.liftRunning) return s.phase === 'storm'
       ? { status: 'suspended', reason: 'Patrol wind hold' }
       : { status: 'closed', reason: 'Outside operating hours' };
-    const issue = liftTerrainIssue(id, s.zones);
+    const issue = liftTerrainIssue(id, s.zones, undefined, s.debris);
     return issue ? { status: 'closed', reason: issue, returnToBase: true } : null;
   }
 

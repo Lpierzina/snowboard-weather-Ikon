@@ -3,7 +3,8 @@ import { dist, pointAlong, polylineLength } from '../src/sim/geometry';
 import { LIFTS, LIFT_EXITS, LIFT_IDS, LiftNetwork, liftPosition, liftTerrainIssue } from '../src/sim/lifts';
 import type { LiftEvent, LiftId, LiftRider } from '../src/sim/lifts';
 import { MissionSim } from '../src/sim/mission';
-import { LANDMARKS, LIFT, walkable, zoneAt } from '../src/sim/resort';
+import { LANDMARKS, LIFT, MANAGED_ZONE_IDS, NODES, walkable, zoneAt } from '../src/sim/resort';
+import { checkRoute } from '../src/sim/tour-terrain';
 
 describe('resort lift network', () => {
   it('uses the original chair corridor and puts both uphill tows at the requested landmarks', () => {
@@ -30,6 +31,17 @@ describe('resort lift network', () => {
     expect(liftTerrainIssue('boulder-tow', zones)).toMatch(/needs recheck/);
     zones['north-bowl'].status = 'open';
     expect(liftTerrainIssue('boulder-tow', zones)).toBeNull();
+  });
+
+  it('uses exits that pass the existing route checker without any boundary exceptions', () => {
+    const zones = new MissionSim('CLEARING-0907').state.zones;
+    for (const zone of MANAGED_ZONE_IDS) zones[zone].status = 'open';
+    for (const id of LIFT_IDS) {
+      const points = [...LIFT_EXITS[id].slice(0, -1), NODES.plaza].map((pos, i) => ({ pos, name: String(i) }));
+      const check = checkRoute({ points, zones, debris: [], start: LIFTS[id].top, end: NODES.plaza });
+      expect(check.issues, id).toEqual([]);
+      expect(check.ok, id).toBe(true);
+    }
   });
 
   it('queues once, loads four distinct seats per chair and completes every passenger', () => {
