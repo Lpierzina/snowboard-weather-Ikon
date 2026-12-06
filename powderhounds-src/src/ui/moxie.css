@@ -266,9 +266,12 @@
 .mox__keys span {
   white-space: nowrap;
 }
-/* The controller has its own legend along the bottom of the screen. */
+/* The controller has its own legend along the bottom of the screen, and her card stands clear of it. */
 html[data-input='gamepad'] .mox__keys {
   display: none;
+}
+html[data-input='gamepad'] .dock--moxie {
+  margin-bottom: 24px;
 }
 
 .mox--line {
