@@ -194,10 +194,14 @@ function headcountLine(b: BonusRunState, where: string): string {
 }
 
 const pauseButton = (app: App): string => button('pause', 'Pause', { small: true, icon: 'pause', hint: app.controllerActive ? 'Menu' : app.touch ? undefined : 'Space' });
+const playMoxieButton = (app: App): string => button('bonus-play-moxie', 'Play as Moxie', {
+  small: true, icon: 'moxie-search', reason: app.checkSwitch(),
+  hint: 'Stay near the upper terminal while the group waits',
+});
 
 /**
  * The call at the top of a lift, as a dialog the game waits behind: which run from Summit Station, or the word to
- * drop in from a tow. There is no way to close it without making the call, because the group is standing there.
+ * drop in from a tow. Changing to Moxie sets the decision aside without sending the group anywhere.
  */
 export function bonusDecisionOverlay(app: App): string {
   const b = bonusOf(app);
@@ -223,6 +227,7 @@ export function bonusDecisionOverlay(app: App): string {
       ${conditions(app)}
       <div class="sheet__row">
         ${button('bonus-cancel', 'Return to Base Lodge', { small: true, icon: 'check', hint: 'no bonus run: everyone rides the Summit Descent home', reason: app.tour?.checkCancelBonus() })}
+        ${playMoxieButton(app)}
         ${pauseButton(app)}
       </div>
       <p class="sheet__note">The group holds here until you choose. A run that reads Not available says why, and the lifts above are as they stand this moment.</p>
@@ -239,7 +244,7 @@ export function bonusDecisionOverlay(app: App): string {
     ${button('bonus-lead-out', 'Lead Out', { primary: true, icon: 'follow', data: { 'pad-default': '' }, reason: blocked, hint: blocked ? undefined : 'the group drops in behind you' })}
     ${blocked && !waiting ? '<p class="panel__note">The group holds at the terminal until the run can be led. Nobody is sent down a line that is not open.</p>' : ''}
     ${conditions(app)}
-    <div class="sheet__row">${pauseButton(app)}</div>
+    <div class="sheet__row">${playMoxieButton(app)}${pauseButton(app)}</div>
   </div></div>`;
 }
 

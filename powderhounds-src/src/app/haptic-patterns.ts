@@ -17,6 +17,15 @@ export type HapticPatternId =
   | 'guest-fallen'
   | 'moxie-alert'
   | 'moxie-find'
+  | 'moxie-scent'
+  | 'dog-bound'
+  | 'dog-jump'
+  | 'dog-land'
+  | 'dog-dig'
+  | 'dog-bark'
+  | 'control-denied'
+  | 'switch-to-moxie'
+  | 'switch-to-lead'
   | 'avalanche-warning'
   | 'avalanche-active'
   | 'avalanche-impact'
@@ -169,6 +178,76 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
     duck: 0, interrupt: 'lower',
     retrigger: 'restart',
     cooldownMs: 600,
+  }),
+
+  // --- playing as Moxie --------------------------------------------------------
+  // Her own body, felt at the riding level and ranked with the ride: under every alert, so none of it masks one.
+  /** Bounding through deep snow: a soft double footfall, one for each bound. */
+  'dog-bound': pattern('dog-bound', 18, {
+    segments: [{ ms: 35, weak: 0.2 }, { ms: 40 }, { ms: 45, weak: 0.28, strong: 0.08 }],
+    retrigger: 'ignore',
+    cooldownMs: 380,
+  }),
+  /** She leaves the snow: a quick lift that lets go. */
+  'dog-jump': pattern('dog-jump', 21, {
+    segments: [{ ms: 55, weak: 0.5, strong: 0.12, to: { weak: 0.1, strong: 0 } }],
+    retrigger: 'restart',
+    cooldownMs: 150,
+  }),
+  /** Paws in loose snow, one beat of it. */
+  'dog-dig': pattern('dog-dig', 23, {
+    segments: [{ ms: 40, weak: 0.38 }, { ms: 35 }, { ms: 55, weak: 0.3, strong: 0.2 }],
+    retrigger: 'restart',
+    cooldownMs: 200,
+  }),
+  /** All four feet come down. */
+  'dog-land': pattern('dog-land', 24, {
+    segments: [
+      { ms: 50, strong: 0.5, weak: 0.3 },
+      { ms: 70, strong: 0.25, to: { strong: 0 } },
+    ],
+    retrigger: 'restart',
+    cooldownMs: 150,
+  }),
+  /** Her own bark, on the player's press: one sharp tap. Her alert is `moxie-alert`, whoever is playing her. */
+  'dog-bark': pattern('dog-bark', 26, {
+    segments: [
+      { ms: 45, strong: 0.55, weak: 0.5 },
+      { ms: 60, weak: 0.25, to: { weak: 0 } },
+    ],
+    retrigger: 'restart',
+    cooldownMs: 300,
+  }),
+  /** Scent, with her nose down: a slow light swell, fuller the stronger the scent. Nothing like the taps of a find. */
+  'moxie-scent': pattern('moxie-scent', 30, {
+    segments: [
+      { ms: 120, weak: 0.12, to: { weak: 0.42 } },
+      { ms: 140, weak: 0.42, to: { weak: 0 } },
+    ],
+    retrigger: 'ignore',
+    cooldownMs: 1200,
+  }),
+  /** A press that was refused: a low, flat double knock on the heavy motor. */
+  'control-denied': pattern('control-denied', 44, {
+    segments: [{ ms: 45, strong: 0.4 }, { ms: 55 }, { ms: 45, strong: 0.4 }],
+    retrigger: 'ignore',
+    cooldownMs: 400,
+  }),
+  /** Changed places, to Moxie: light, quick and rising. */
+  'switch-to-moxie': pattern('switch-to-moxie', 46, {
+    segments: [{ ms: 50, weak: 0.35 }, { ms: 45 }, { ms: 70, weak: 0.6, strong: 0.12 }],
+    retrigger: 'restart',
+    cooldownMs: 250,
+  }),
+  /** Changed places, back to the Lead: heavier, and settling. */
+  'switch-to-lead': pattern('switch-to-lead', 46, {
+    segments: [
+      { ms: 70, strong: 0.5, weak: 0.3 },
+      { ms: 45 },
+      { ms: 60, strong: 0.3, to: { strong: 0 } },
+    ],
+    retrigger: 'restart',
+    cooldownMs: 250,
   }),
 
   // --- avalanche ---------------------------------------------------------------

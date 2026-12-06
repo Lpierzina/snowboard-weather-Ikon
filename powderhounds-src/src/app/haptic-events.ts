@@ -32,9 +32,10 @@ export interface HapticCue {
   pattern: HapticPatternId;
   /**
    * `event`: a SimEvent. `state`: a change the rules made to the public state. `derived`: read off positions against
-   * the marked line, which the rules do not announce. Only the guest boundary is ever `derived`.
+   * the marked line, which the rules do not announce. Only the guest boundary is ever `derived`. `input`: the
+   * player's own press, refused before it reached the rules: the knock that goes with the refusal on screen.
    */
-  source: 'event' | 'state' | 'derived';
+  source: 'event' | 'state' | 'derived' | 'input';
   /** The event or the field it came from. */
   from: string;
   guestId?: number;
@@ -46,6 +47,7 @@ export interface HapticCue {
 }
 
 type MoxieCue = Extract<SimEvent, { kind: 'moxie' }>['cue'];
+type DogMotion = Extract<SimEvent, { kind: 'moxie-motion' }>['cue'];
 
 /**
  * Moxie's cues that are felt. `alert` is her alert on a buried person; the following reminder barks are audio only.
@@ -56,6 +58,26 @@ export const MOXIE_HAPTICS: Partial<Record<MoxieCue, HapticPatternId>> = {
   alert: 'moxie-alert',
   clue: 'moxie-find',
   interest: 'moxie-find',
+};
+
+/**
+ * Played as Moxie, her own body is felt as well: the bark and the pawing the player asked for, which are sound only
+ * when she does them by herself. Her alert and her finds are the same cues whoever is playing her.
+ */
+export const DOG_HAPTICS: Partial<Record<MoxieCue, HapticPatternId>> = {
+  bark: 'dog-bark',
+  dig: 'dog-dig',
+};
+
+/**
+ * How she is moving, while she is played. `guest` is someone she has signalled to the Lead: a find, like any other.
+ * Leaving the snow has no event: it is read off `control.moxie.jumpHeight`.
+ */
+export const DOG_MOTION_HAPTICS: Record<DogMotion, HapticPatternId> = {
+  bound: 'dog-bound',
+  land: 'dog-land',
+  scent: 'moxie-scent',
+  guest: 'moxie-find',
 };
 
 /**
@@ -187,6 +209,8 @@ export class SimHaptics {
   private completed = false;
   private worst: BoundaryZone = 'inside';
   private alerted = false;
+  private owner: MissionState['control']['owner'] = 'lead';
+  private airborne = false;
 
   constructor(sink: HapticSink) {
     this.sink = sink;
@@ -220,10 +244,12 @@ export class SimHaptics {
     this.completed = state.phase === 'debrief';
     this.worst = 'inside';
     this.alerted = false;
+    this.owner = state.control.owner;
+    this.airborne = state.control.moxie.jumpHeight > 0;
   }
 
   private cue(pattern: HapticPatternId, source: HapticCue['source'], from: string, options?: PlayOptions, guestId?: number): void {
-    const level = pattern.startsWith('ride-') || pattern.startsWith('carve-') ? this.rideIntensity : this.alertIntensity;
+    const level = pattern.startsWith('ride-') || pattern.startsWith('carve-') || pattern.startsWith('dog-') ? this.rideIntensity : this.alertIntensity;
     const gain = options?.gain;
     const scaled = typeof gain === 'object'
       ? { strong: (gain.strong ?? 1) * level, weak: (gain.weak ?? 1) * level, leftTrigger: (gain.leftTrigger ?? 1) * level, rightTrigger: (gain.rightTrigger ?? 1) * level }
@@ -251,8 +277,11 @@ export class SimHaptics {
   /** One event from the rules, in the order they emitted it. `state` is the state after the step that emitted it. */
   handleEvent(event: SimEvent, state: MissionState): void {
     this.attach(state);
+    const dog = state.control.owner === 'moxie';
     switch (event.kind) {
       case 'ride':
+        // The Lead riding by themselves is theirs to feel, not the hands that are on Moxie.
+        if (dog) break;
         if (event.cue === 'tumble') this.cue('ride-tumble', 'event', 'ride:tumble');
         else if (event.cue === 'bump') {
           // How hard it was is the speed the rider had before the hit took it.
@@ -289,10 +318,16 @@ export class SimHaptics {
         break;
       }
       case 'moxie': {
-        const pattern = MOXIE_HAPTICS[event.cue];
+        const pattern = MOXIE_HAPTICS[event.cue] ?? (dog ? DOG_HAPTICS[event.cue] : undefined);
         if (pattern) this.cue(pattern, 'event', `moxie:${event.cue}`);
         break;
       }
+      case 'moxie-motion':
+        if (!dog) break;
+        // Scent is felt by how much of it there is: a trace is barely there, a strong one is unmistakable.
+        if (event.cue === 'scent') this.cue('moxie-scent', 'event', 'moxie-motion:scent', { gain: clamp(0.45 + 0.55 * state.control.moxie.clue, 0, 1) });
+        else this.cue(DOG_MOTION_HAPTICS[event.cue], 'event', `moxie-motion:${event.cue}`);
+        break;
       case 'phase':
         if (event.phase === 'evacuation') this.cue('rescue-complete', 'event', 'phase:evacuation');
         else if (event.phase === 'debrief') this.complete(state, 'event', 'phase:debrief');
@@ -330,6 +365,7 @@ export class SimHaptics {
    */
   observe(state: MissionState): HapticCue[] {
     this.attach(state);
+    this.observeControl(state);
     this.observeRide(state);
     this.observeSlides(state);
     this.observeTour(state, state.clock.shift >= this.nextBoundary);
@@ -338,9 +374,29 @@ export class SimHaptics {
     return out;
   }
 
+  /**
+   * A refusal the player has just been given on screen: a tool Moxie has no hands for, or a switch that cannot happen
+   * yet. It never reaches the rules, so it comes from App and not from an event.
+   */
+  input(pattern: Extract<HapticPatternId, 'control-denied'>): void {
+    this.cue(pattern, 'input', 'refused');
+  }
+
+  /** Who is being played, and whether Moxie has left the snow: both written by the rules, neither announced. */
+  private observeControl(state: MissionState): void {
+    const c = state.control;
+    if (c.owner !== this.owner) {
+      this.owner = c.owner;
+      this.cue(c.owner === 'moxie' ? 'switch-to-moxie' : 'switch-to-lead', 'state', 'control.owner');
+    }
+    const airborne = c.moxie.jumpHeight > 0;
+    if (airborne && !this.airborne && c.owner === 'moxie' && !state.paused) this.cue('dog-jump', 'state', 'control.moxie.jumpHeight');
+    this.airborne = airborne;
+  }
+
   private observeRide(state: MissionState): void {
     const p = state.player;
-    const ride = p.mode === 'ski' && !state.paused && state.phase !== 'debrief' && !findLiftRider(state.lifts, 'lead') ? p.ride : null;
+    const ride = p.mode === 'ski' && state.control.owner === 'lead' && !state.paused && state.phase !== 'debrief' && !findLiftRider(state.lifts, 'lead') ? p.ride : null;
     if (!ride || !this.live || this.rideIntensity <= 0) {
       this.ride = null;
       return;

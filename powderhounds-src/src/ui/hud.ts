@@ -20,7 +20,11 @@ import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
 import './bonus.css';
+import './moxie.css';
 import { morph } from './morph';
+import { characterNotice, moxieCommandsOverlay, moxieDeck, moxieHud, switchCommand, switchHoldStatus } from './moxie-panels';
+import type { DogAction } from '../app/character';
+import { DOG_ACTIONS } from '../app/character';
 import { commandsOverlay, gamepadPrompts, gamepadStatus, PAD_RANGES, PAD_TOGGLES } from './gamepad-panels';
 import * as panels from './panels';
 import { playgroundDeck, playgroundPanel, rideLine, ridePanel, rideTutorial, riderOut } from './playground-panels';
@@ -102,6 +106,9 @@ export class Hud {
   private trayInfo = false;
   /** The pointer that holds the brake button. */
   private brakePointer: number | null = null;
+  /** Playing as Moxie: the pointer that holds Sprint, and when one of her buttons was last pressed on its way down. */
+  private sprintPointer: number | null = null;
+  private dogPressedAt = -1e9;
   /** Riding Playground: the tuning numbers are showing. */
   private tuneOpen = false;
   /**
@@ -217,6 +224,17 @@ export class Hud {
         this.brakePointer = e.pointerId;
         app.holdBrake = true;
       }
+      if (el.dataset.act === 'dog-sprint') {
+        this.sprintPointer = e.pointerId;
+        app.dogHold.sprint = true;
+      }
+      // A jump or a bark goes on the way down, under a finger or a mouse: it is a press of her own, not a choice from a menu.
+      if (el.dataset.act === 'dog') {
+        this.dogPressedAt = performance.now();
+        app.sound.unlock();
+        this.dog(el);
+        return;
+      }
       // Fingers press on the way up, each tracked on its own, so one thumb can use a tool while the other
       // holds the stick. The browser only promises a click to the first finger down.
       if (e.pointerType !== 'mouse') this.presses.set(e.pointerId, { el, x: e.clientX, y: e.clientY });
@@ -233,6 +251,10 @@ export class Hud {
       if (e.pointerId === this.brakePointer) {
         this.brakePointer = null;
         app.holdBrake = false;
+      }
+      if (e.pointerId === this.sprintPointer) {
+        this.sprintPointer = null;
+        app.dogHold.sprint = false;
       }
       const press = this.presses.get(e.pointerId);
       this.presses.delete(e.pointerId);
@@ -349,7 +371,13 @@ export class Hud {
     this.releaseStick();
     this.holdPointer = null;
     this.brakePointer = null;
+    this.sprintPointer = null;
     this.presses.clear();
+  }
+
+  private dog(el: HTMLElement): void {
+    const action = DOG_ACTIONS.find((a): a is DogAction => a === el.dataset.id);
+    if (action) this.app.dogAction(action);
   }
 
   private act(el: HTMLElement): void {
@@ -401,6 +429,10 @@ export class Hud {
           case 'gear': app.setGear(app.sim.state.player.gear === 'board' ? 'ski' : 'board'); break;
           case 'hud': app.toggleRideHud(); break;
           case 'browse': app.padHud = app.controllerActive; break;
+          case 'switch': app.switchCharacter(); break;
+          case 'dog-camera': app.toggleDogCamera(); break;
+          case 'dog-bark': app.dogAction('bark'); break;
+          case 'dog-sit': app.dogAction('cancel'); break;
           default: app.usePadTool(d.id as AbilityId); break;
         }
         break;
@@ -611,6 +643,9 @@ export class Hud {
       case 'bonus-lead-out':
         app.leadBonusOut();
         break;
+      case 'bonus-play-moxie':
+        app.switchCharacter();
+        break;
       case 'bonus-cancel':
         app.cancelBonus();
         break;
@@ -634,7 +669,19 @@ export class Hud {
         app.toggleTraffic();
         break;
       case 'brake':
+      case 'dog-sprint':
         // Held, not pressed: pointerdown and the lift carry it.
+        break;
+      case 'switch-character':
+        app.switchCharacter();
+        this.trayOpen = false;
+        break;
+      case 'dog':
+        // A pointer pressed it on the way down. This is the keyboard's Enter or the controller's A on the focused button.
+        if (performance.now() - this.dogPressedAt > 700) this.dog(el);
+        break;
+      case 'dog-nose':
+        app.toggleDogFocus();
         break;
       case 'select-zone':
         app.selectZone(d.zone as ZoneId);
@@ -731,9 +778,11 @@ export class Hud {
     }
 
     const playing = !app.modal && !briefing && s.phase !== 'debrief';
+    // Moxie is being played: her HUD and her buttons stand where the Lead's tools were. None of those is drawn.
+    const dog = app.playingMoxie;
     const targeting = touch && app.targeting !== null;
     const deckOn = touch && playing;
-    if (!deckOn || targeting) this.trayOpen = false;
+    if (!deckOn || targeting || dog) this.trayOpen = false;
     if (!this.trayOpen) this.trayInfo = false;
     const stickOn = deckOn && !ops;
     if (this.stick.hidden === stickOn) {
@@ -757,7 +806,7 @@ export class Hud {
 
     // --- the Riding HUD -------------------------------------------------------
     // On skis or a board, or walking with them carried: the ride readout is up and the corners carry the controls.
-    const rider = playing && riderOut(app);
+    const rider = playing && !dog && riderOut(app);
     const dtR = Math.min(0.1, Math.max(0, app.now - this.renderedAt));
     this.renderedAt = app.now;
     const rideSpeed = rider && s.player.mode === 'ski' ? (s.player.ride?.speed ?? 0) : 0;
@@ -825,6 +874,7 @@ export class Hud {
       focus ? 'hud--focus' : '',
       dockOn ? 'hud--dock' : '',
       deckOn ? 'hud--deck' : '',
+      dog ? 'hud--moxie' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -852,31 +902,33 @@ export class Hud {
     }
 
     // Someone riding has the riding controls card instead, in its own place.
-    const hint = !app.controllerActive && !rider && !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
+    const hint = !app.controllerActive && !rider && !dog && !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
     const tutorial = tutorialOpen ? rideTutorial(app) : '';
     // A wide screen has a corner for the ride readout. A narrow one keeps it as a single line above the thumbs.
     morph(this.slots.ride, wide && rider ? `${tutorial}${ridePanel(app, tutorialOpen)}` : '');
     const dockShut = dockOn && focus && !app.sim.abilities(app.selection.zone ?? s.mark).some((a) => a.active);
     if (this.dockFolded && dockOn && !dockShut) this.dockOpenedAt = performance.now();
     this.dockFolded = dockShut;
-    morph(this.slots.dock, dockOn ? panels.dock(app, dockShut) : '');
+    morph(this.slots.dock, !dockOn ? '' : dog ? `<div class="dock dock--moxie">${moxieHud(app, 'card')}</div>` : panels.dock(app, dockShut));
     if (this.dockFocus) {
       this.dockFocus = false;
       this.slots.dock.querySelector<HTMLElement>('.ab')?.focus({ preventScroll: true });
     }
     morph(
       this.slots.bottom,
-      `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
+      dog
+        ? `${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
+        : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
     );
     const mapTools = app.modal ? '' : panels.mapTools(app);
     // Stepped back for the ride, the radio is one passing line when someone calls. The riding controls card takes its room while it is up.
     const wideRadio = playground || (wide && tutorialOpen) ? '' : focus ? (app.now < this.radioFreshUntil ? panels.radioFresh(app) : '') : panels.radio(app, this.radioOpen);
     morph(this.slots.radio, narrow ? (logOpen ? panels.radioLog(app) : '') : mapTools + wideRadio);
     const lines = linesTop ? panels.notices(app) : '';
-    morph(this.slots.toasts, panels.toasts(app) + gamepadStatus(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
+    morph(this.slots.toasts, characterNotice(app) + panels.toasts(app) + gamepadStatus(app) + switchHoldStatus(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
     morph(this.slots.maptools, narrow ? mapTools : '');
-    morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : panels.deck(app, this.trayOpen)) : '');
+    morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : dog ? moxieDeck(app) : panels.deck(app, this.trayOpen)) : '');
     morph(this.slots.tray, deckOn && this.trayOpen ? panels.toolsTray(app, this.trayInfo) : '');
 
     let overlay = '';
@@ -897,7 +949,7 @@ export class Hud {
       overlay = panels.settingsOverlay(app);
       key = 'settings';
     } else if (app.overlay === 'commands') {
-      overlay = commandsOverlay(app);
+      overlay = dog ? moxieCommandsOverlay(app) : commandsOverlay(app);
       key = 'commands';
     } else if (s.phase === 'debrief') {
       overlay = panels.debriefOverlay(app);

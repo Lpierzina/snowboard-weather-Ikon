@@ -20,10 +20,13 @@ import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
+import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
 import type { CameraSubject } from './camera';
 import { ABILITY_SUBJECT } from './camera';
+import type { DogAction, DogHold, DogIntent } from './character';
+import { ChaseFrame, DOG_HELD_KEYS, DogPadReader, HoldSwitch, NORTH, dogIdle, dogInput, keyDogIntent, leadOnlyReason, touchDogIntent, withTaps } from './character';
 import type { Layout } from './touch';
 import { XB, XboxInput, browserGamepads, gamepadSettings } from './gamepad';
 import type { GamepadSettings } from './gamepad';
@@ -281,6 +284,29 @@ export class App {
   private padNotified = false;
   private padDigHeld = false;
   private toolIndex = -1;
+  /**
+   * Playing as Moxie. The simulation owns who is being played (`sim.state.control`) and everything she does; these are
+   * the hands. `switchHold` is how far a held D-pad Left has got toward changing places, 0 to 1, for the HUD's ring.
+   * `dogHold` is what the thumbs are holding on a touchscreen, and `charNotice` the NOW PLAYING line while it shows.
+   */
+  switchHold = 0;
+  dogHold: Record<DogHold, boolean> = { sprint: false, focus: false };
+  charNotice: { text: string; until: number } | null = null;
+  /**
+   * The follow camera behind Moxie, as the sticks and the keys understand it: `facing` is the way it looks along the
+   * snow, a world angle (atan2 of y over x, so -PI/2 is up the map), and up on the stick runs her that way. The scene
+   * draws its follow camera from this, or says where its own camera faces with `reportDogCamera`.
+   */
+  dogView = { facing: NORTH };
+  private reportedFacing: { facing: number; at: number } | null = null;
+  private readonly switcher = new HoldSwitch();
+  private guestBeforeHold: number | null = null;
+  private readonly dogPad = new DogPadReader();
+  private readonly chase = new ChaseFrame();
+  private dogTaps: Partial<Record<DogAction, boolean>> = {};
+  private noticeKey = '';
+  private ownerSeen: Character = 'lead';
+  private dogAirborne = false;
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
@@ -352,6 +378,7 @@ export class App {
     this.hybrid = query('(any-pointer: fine)');
     this.sim = createSim(this.seed, this.settings.gear);
     this.sim.drainEvents();
+    this.resetCharacter();
     this.enterPlayground();
     this.bindKeys();
     this.bindPointers();
@@ -365,6 +392,7 @@ export class App {
     this.seed = seed.trim() || DEFAULT_SEED;
     this.sim = createSim(this.seed, this.settings.gear);
     this.sim.drainEvents();
+    this.resetCharacter();
     this.clearTourTools();
     this.view = 'ops';
     this.selection = { zone: null, landmark: null };
@@ -513,6 +541,7 @@ export class App {
     if (this.modal || this.view !== 'field') return;
     const s = this.sim.state;
     if (s.phase === 'briefing' || s.phase === 'muster' || s.phase === 'debrief') return;
+    if (this.leadOnly()) return;
     const reason = this.checkHike();
     if (reason) {
       this.deny(reason);
@@ -591,6 +620,7 @@ export class App {
    * from a tow. The whole group is standing there, so the decision holds the screen until it is made.
    */
   get bonusDecision(): 'summit' | 'tow-top' | null {
+    if (this.playingMoxie) return null;
     const stage = this.sim.state.phase === 'tour' ? this.bonus?.stage : null;
     return stage === 'summit' || stage === 'tow-top' ? stage : null;
   }
@@ -627,6 +657,36 @@ export class App {
     }
     if (this.modal || s.paused) this.keys.clear();
     const manual = !changedContext && !this.modal && !s.paused && (!this.controllerActive || (this.view === 'field' && !this.padHud));
+    // One of them has the controls. The simulation drives the other.
+    if (s.control.owner === 'moxie') this.driveMoxie(manual, dt);
+    else this.driveLead(manual, dt);
+    this.sim.step(dt * this.speed);
+    this.noteCharacter();
+    const speed = s.player.mode === 'ski' ? (s.player.ride?.speed ?? 0) : 0;
+    if (dt > 0 && !s.paused) this.rideHud.accel += ((speed - this.lastSpeed) / (dt * this.speed) - this.rideHud.accel) * Math.min(1, dt * 5);
+    this.lastSpeed = speed;
+    for (const event of this.sim.drainEvents()) this.handle(event);
+    for (const cue of this.haptics.frame(s, dt)) {
+      if (cue.guestId === undefined || (cue.pattern !== 'guest-boundary-outside' && cue.pattern !== 'guest-boundary-margin')) continue;
+      const guest = s.tour?.guests.find((g) => g.id === cue.guestId);
+      if (!guest) continue;
+      this.boundaryGuest = { id: guest.id, until: this.now + 5 };
+      this.toast(`${guest.name} ${cue.pattern === 'guest-boundary-outside' ? 'is outside the marked corridor' : 'is drifting toward the route boundary'}. Hold / Regroup to call them back.`, 'warn');
+      if (cue.source === 'derived') this.sound.play('alarm');
+    }
+    this.toasts = this.toasts.filter((t) => t.until > this.now);
+    if (this.banner && this.banner.until < this.now) this.banner = null;
+    if (this.charNotice && this.charNotice.until < this.now) this.charNotice = null;
+    if (this.targeting === 'moxie' && this.sim.checkMoxieSearch(null)) this.targeting = null;
+    if (s.phase === 'debrief') {
+      this.targeting = null;
+      this.clearTourTools();
+    }
+    if (this.tourMarker !== null && !this.tourMarkerInfo()) this.tourMarker = this.tourMove = null;
+  }
+
+  private driveLead(manual: boolean, dt: number): void {
+    const s = this.sim.state;
     const padManual = manual && this.controllerActive;
     const padRide = padManual && s.player.mode === 'ski' && !s.player.hike;
     const move = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
@@ -648,27 +708,164 @@ export class App {
     if (this.riding && this.route.length === 0 && s.player.moveTarget === null) this.riding = false;
     if (manual && (this.controllerActive ? this.padDigHeld && this.pad.down(XB.a) && !this.pad.hit(XB.a) : this.holdInteract || this.keys.has('KeyE'))
       && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
-    this.sim.step(dt * this.speed);
-    const speed = s.player.mode === 'ski' ? (s.player.ride?.speed ?? 0) : 0;
-    if (dt > 0 && !s.paused) this.rideHud.accel += ((speed - this.lastSpeed) / (dt * this.speed) - this.rideHud.accel) * Math.min(1, dt * 5);
-    this.lastSpeed = speed;
-    for (const event of this.sim.drainEvents()) this.handle(event);
-    for (const cue of this.haptics.frame(s, dt)) {
-      if (cue.guestId === undefined || (cue.pattern !== 'guest-boundary-outside' && cue.pattern !== 'guest-boundary-margin')) continue;
-      const guest = s.tour?.guests.find((g) => g.id === cue.guestId);
-      if (!guest) continue;
-      this.boundaryGuest = { id: guest.id, until: this.now + 5 };
-      this.toast(`${guest.name} ${cue.pattern === 'guest-boundary-outside' ? 'is outside the marked corridor' : 'is drifting toward the route boundary'}. Hold / Regroup to call them back.`, 'warn');
-      if (cue.source === 'derived') this.sound.play('alarm');
+  }
+
+  // --- playing as Moxie ------------------------------------------------------
+
+  get playingMoxie(): boolean {
+    return this.sim.state.control.owner === 'moxie';
+  }
+
+  /** Moxie is being played and the hands are on her: the field view, with nothing over it. */
+  get dogDriving(): boolean {
+    return this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused && !this.padHud;
+  }
+
+  /** The scene's follow camera, when it keeps one of its own: the way it is facing, each frame it draws. See `dogView`. */
+  reportDogCamera(facing: number): void {
+    if (Number.isFinite(facing)) this.reportedFacing = { facing, at: this.now };
+  }
+
+  private resetCharacter(): void {
+    const c = this.sim.state.control;
+    this.switcher.reset();
+    this.switchHold = 0;
+    this.guestBeforeHold = null;
+    this.dogHold = { sprint: false, focus: false };
+    this.dogTaps = {};
+    this.dogPad.reset();
+    this.chase.reset();
+    this.reportedFacing = null;
+    this.dogView.facing = NORTH;
+    this.charNotice = null;
+    this.noticeKey = `${c.notice}|${c.noticeUntil}`;
+    this.ownerSeen = c.owner;
+    this.dogAirborne = false;
+  }
+
+  private driveMoxie(manual: boolean, dt: number): void {
+    const c = this.sim.state.control;
+    // The follow camera is drawn in the mountain's own relief. Where that cannot be had, the tactical camera is the camera.
+    if (c.camera === 'follow' && !this.map.available) c.camera = 'tactical';
+    const own = this.chase.update(c, dt);
+    const reported = this.reportedFacing && this.now - this.reportedFacing.at < 0.25 ? this.reportedFacing.facing : null;
+    this.dogView.facing = reported ?? own;
+    let intent: DogIntent = dogIdle();
+    if (!manual) this.dogPad.reset();
+    else {
+      intent = this.controllerActive ? this.dogPad.read(this.pad, this.settings.gamepad)
+        : this.inputSource === 'touch' ? touchDogIntent(this.stick, this.dogHold)
+        : keyDogIntent(this.keys, this.moveVector());
+      intent = withTaps(intent, this.dogTaps);
+      this.dogTaps = {};
     }
-    this.toasts = this.toasts.filter((t) => t.until > this.now);
-    if (this.banner && this.banner.until < this.now) this.banner = null;
-    if (this.targeting === 'moxie' && this.sim.checkMoxieSearch(null)) this.targeting = null;
-    if (s.phase === 'debrief') {
-      this.targeting = null;
-      this.clearTourTools();
+    // A press from a menu lands on the frame the menu closes, when nothing is read. It is kept for the next one.
+    if (this.modal || this.sim.state.paused) this.dogTaps = {};
+    // Only the follow camera turns. The tactical camera and the map keep north up, as they do for the Lead.
+    this.sim.setDogInput(dogInput(intent, this.view === 'field' && c.camera === 'follow' ? this.dogView.facing : NORTH));
+  }
+
+  /** NOW PLAYING, from the simulation's own notice, for as long as it takes to read on the wall clock. */
+  private noteCharacter(): void {
+    const c = this.sim.state.control;
+    const key = `${c.notice}|${c.noticeUntil}`;
+    if (key !== this.noticeKey) {
+      this.noticeKey = key;
+      this.charNotice = c.notice ? { text: c.notice, until: this.now + 3 } : null;
     }
-    if (this.tourMarker !== null && !this.tourMarkerInfo()) this.tourMarker = this.tourMove = null;
+    // Changed places by the simulation itself, as when the shift ends: nothing of the other's is left held.
+    if (c.owner !== this.ownerSeen) this.handOver();
+    // Leaving the snow has no event of its own. The landing does.
+    const airborne = c.owner === 'moxie' && c.moxie.jumpHeight > 0;
+    if (airborne && !this.dogAirborne) this.sound.play('hop');
+    this.dogAirborne = airborne;
+  }
+
+  private handOver(): void {
+    this.ownerSeen = this.sim.state.control.owner;
+    this.keys.clear();
+    this.releaseHeld();
+    this.pad.suppress();
+    this.padDigHeld = false;
+    this.route = [];
+    this.riding = false;
+    this.targeting = null;
+    this.padTool = null;
+    this.toolIndex = -1;
+    this.selectedGuest = null;
+    this.clearTourTools();
+    this.dogHold = { sprint: false, focus: false };
+    this.dogTaps = {};
+    this.dogPad.reset();
+    this.chase.reset();
+    this.reportedFacing = null;
+    this.switcher.reset();
+    this.switchHold = 0;
+  }
+
+  /** Why the Lead and Moxie cannot change places right now, or null. The same reason Tab gives. */
+  checkSwitch(): string | null {
+    if (this.playground) return 'Moxie is not out on the playground';
+    return this.sim.characterSwitchBlock();
+  }
+
+  /**
+   * Change places: the Lead hands the controls to Moxie, or takes them back. Neither of them moves; whoever is left
+   * carries on by themselves. Tab, a held D-pad Left, the commands menu and the HUD's button all end here.
+   */
+  switchCharacter(): boolean {
+    if (this.title || this.menu) return false;
+    const reason = this.checkSwitch();
+    if (reason) return this.refuse(reason);
+    if (!this.sim.switchCharacter().ok) return this.refuse(this.sim.characterSwitchBlock() ?? 'Not right now');
+    this.handOver();
+    this.wakeHud();
+    this.sound.play('switch');
+    return true;
+  }
+
+  /** A press that Moxie cannot make, or a switch that cannot happen: said, sounded and felt, like any other refusal. */
+  private refuse(reason: string): false {
+    if (!this.playingMoxie) this.haptics.sim.input('control-denied');
+    return this.deny(reason);
+  }
+
+  /**
+   * A patrol tool pressed while Moxie is being played. She has no hands for it: the press is refused, with the way
+   * back to the Lead. True when it was refused.
+   */
+  private leadOnly(): boolean {
+    if (!this.playingMoxie) return false;
+    this.refuse(leadOnlyReason(this.inputSource));
+    return true;
+  }
+
+  /** A press of one of Moxie's own buttons on the HUD. Good for one frame; the simulation takes the edge. */
+  dogAction(action: DogAction): void {
+    if (!this.playingMoxie || this.modal || this.sim.state.paused) return;
+    this.dogTaps[action] = true;
+  }
+
+  /** Touch: nose down stays down until it is pressed again, so the stick thumb is free to work the patch. */
+  toggleDogFocus(): void {
+    if (!this.playingMoxie || this.modal) return;
+    this.dogHold.focus = !this.dogHold.focus;
+    this.sound.play('click');
+  }
+
+  /** Moxie's camera: behind her, or the tactical view from above with north up. */
+  toggleDogCamera(): void {
+    if (!this.playingMoxie || this.modal) return;
+    const c = this.sim.state.control;
+    if (c.camera === 'follow') c.camera = 'tactical';
+    else if (!this.map.available) {
+      this.deny('The follow camera needs WebGL 2, which this browser is not providing. The tactical camera is in use.');
+      return;
+    }
+    else c.camera = 'follow';
+    this.chase.reset();
+    this.toast(c.camera === 'follow' ? 'Camera: Follow Moxie' : 'Camera: Tactical, north up', 'info');
+    this.sound.play('click');
   }
 
   private moveVector(): Vec {
@@ -685,7 +882,7 @@ export class App {
   }
 
   private controlContext(): string {
-    return `${this.generation}|${this.title}|${this.view}|${this.sim.state.phase}|${this.sim.state.paused}|${this.overlay}|${!!this.dialog}|${this.padHud}|${this.targeting}|${this.bonusDecision ?? ''}`;
+    return `${this.generation}|${this.title}|${this.view}|${this.sim.state.phase}|${this.sim.state.paused}|${this.overlay}|${!!this.dialog}|${this.padHud}|${this.targeting}|${this.bonusDecision ?? ''}|${this.sim.state.control.owner}`;
   }
 
   /** Poll exactly once per frame, even on the title screen. All discrete intents use existing App actions. */
@@ -716,7 +913,14 @@ export class App {
     if (!this.controllerActive) return;
     if (!p.down(XB.a)) this.padDigHeld = false;
     const paused = this.sim.state.paused;
-    if (p.hit(XB.b)) {
+    // Out on the snow with nothing over it: the only place a held D-pad Left changes places, and where B is Moxie's own.
+    const afield = this.view === 'field' && !this.modal && !paused && !this.padHud;
+    if (!afield) {
+      this.switcher.reset();
+      this.switchHold = 0;
+    }
+    const dog = this.playingMoxie;
+    if (p.hit(XB.b) && !(dog && afield)) {
       this.padBack();
       return;
     }
@@ -732,7 +936,9 @@ export class App {
       return;
     }
     if (p.hit(XB.rs) && !this.modal && !paused && !this.padHud) {
-      this.cyclePadCamera();
+      if (!dog) this.cyclePadCamera();
+      else if (this.view === 'ops') this.setView('field');
+      else this.toggleDogCamera();
       return;
     }
     if (this.modal || paused || this.padHud) {
@@ -754,6 +960,21 @@ export class App {
       else if (p.hit(XB.y) && !this.targeting && this.tourTool === null && this.tourMove === null) this.padMap?.('waypoint', dt);
       else if (direction !== -1) this.padMap?.(direction, dt);
       else if (cycle) this.cycleMapTool(cycle);
+      return;
+    }
+    // D-pad Left, held: change places. Its tap has already gone to the guest inspector, which is put back as it was.
+    if (p.hit(XB.left)) this.guestBeforeHold = this.selectedGuest;
+    const switching = this.switcher.update(p.down(XB.left), dt);
+    this.switchHold = this.switcher.progress;
+    if (switching) {
+      if (!dog) this.selectedGuest = this.guestBeforeHold;
+      this.switchCharacter();
+      return;
+    }
+    if (dog) {
+      // The sticks, the triggers and the face buttons are hers, read each frame in `driveMoxie`. No patrol tool is on any of them.
+      if (cycle) this.toggleDogCamera();
+      else if (p.hit(XB.up)) this.overlay = 'commands';
       return;
     }
     if (cycle && !this.playground) this.cycleTool(cycle);
@@ -867,6 +1088,7 @@ export class App {
     this.holdInteract = false;
     this.holdBrake = false;
     this.padGlide = false;
+    this.dogHold.sprint = false;
     for (const hook of this.releaseHooks) hook();
   }
 
@@ -950,6 +1172,11 @@ export class App {
       case 'landmark':
         this.banner = { text: event.name, until: this.now + 2.6 };
         break;
+      case 'moxie-motion':
+        // Only while she is played: by herself she makes her own sounds through her own cues.
+        // The guest she signals is heard in her bark, which the rules send as her own cue.
+        if (this.playingMoxie && event.cue !== 'guest') this.sound.play(({ bound: 'paw', land: 'paw', scent: 'sniff' } as const)[event.cue]);
+        break;
       case 'moxie':
         this.sound.play(({ send: 'whistle', resume: 'bark', recall: 'whistle', clue: 'whine', interest: 'whine', alert: 'bark', bark: 'bark', dig: 'dig', 'no-scent': 'whine', tired: 'whine', ready: 'click' } as const)[event.cue]);
         break;
@@ -1013,6 +1240,8 @@ export class App {
   private deny(reason: string): false {
     this.toast(reason, 'warn');
     this.sound.play('deny');
+    // Played as Moxie, a refusal is felt as well as said: most of them are a tool she has no hands for.
+    if (this.playingMoxie) this.haptics.sim.input('control-denied');
     return false;
   }
 
@@ -1111,6 +1340,8 @@ export class App {
   worldClick(pos: Vec, secondary: boolean, hit: MapHit): void {
     if (this.modal || this.sim.state.paused) return;
     this.lastTap = { pos: { x: pos.x, y: pos.y }, serial: (this.lastTap?.serial ?? 0) + 1 };
+    // Moxie is run with the stick and the keys. A click on the snow is the Lead's way of walking, and sends nobody.
+    if (this.playingMoxie && this.view === 'field' && !secondary) return;
     if (secondary) {
       this.setWaypointAt(pos, hit);
       return;
@@ -1237,7 +1468,7 @@ export class App {
   }
 
   rideToWaypoint(): void {
-    if (this.modal) return;
+    if (this.modal || this.leadOnly()) return;
     if (this.tour) {
       this.rideLine();
       return;
@@ -1301,6 +1532,7 @@ export class App {
   tourArm(kind: TourMarkerKind | null): void {
     const tour = this.tour;
     if (!tour) return;
+    if (kind !== null && this.leadOnly()) return;
     const reason = kind === null ? null : tour.checkEdit();
     if (reason) {
       this.deny(reason);
@@ -1329,6 +1561,7 @@ export class App {
           this.sound.play('click');
           return;
         }
+        if (this.leadOnly()) return;
         const reason = tour.checkMoveMarker(id);
         if (reason) {
           this.deny(reason);
@@ -1388,27 +1621,27 @@ export class App {
 
   holdGroup(): void {
     const tour = this.tour;
-    if (!tour || this.modal) return;
+    if (!tour || this.modal || this.leadOnly()) return;
     // A Lead who calls a halt stops too: the group gathers where the Lead is standing, not where the line would have taken them.
     if (this.attempt(tour.hold(), null) && this.riding) this.stopTravel();
   }
 
   followMe(): void {
     const tour = this.tour;
-    if (!tour || this.modal) return;
+    if (!tour || this.modal || this.leadOnly()) return;
     this.attempt(tour.follow(), null);
   }
 
   slowPace(): void {
     const tour = this.tour;
-    if (!tour?.paceControl || this.modal) return;
+    if (!tour?.paceControl || this.modal || this.leadOnly()) return;
     this.attempt(tour.slow(), null);
   }
 
   /** Hold at the top: the group stays where it is and the Lead goes back to the map to work the sector the line crosses. */
   holdAtTop(): void {
     const tour = this.tour;
-    if (!tour || this.modal || this.sim.state.phase !== 'muster') return;
+    if (!tour || this.modal || this.sim.state.phase !== 'muster' || this.leadOnly()) return;
     const zone = tour.tourDef.controlZone;
     this.clearTourTools();
     this.targeting = null;
@@ -1420,7 +1653,7 @@ export class App {
   /** Cancel the Traverse. It ends the tour, so it asks first. */
   cancelTour(): void {
     const tour = this.tour;
-    if (!tour || this.modal) return;
+    if (!tour || this.modal || this.leadOnly()) return;
     const reason = tour.checkCancel();
     if (reason) {
       this.deny(reason);
@@ -1583,7 +1816,7 @@ export class App {
   // --- commands --------------------------------------------------------------
 
   interact(): void {
-    if (this.modal || this.playground) return;
+    if (this.modal || this.playground || this.leadOnly()) return;
     this.stopTravel();
     const before = this.sim.state.player.mode;
     this.attempt(this.sim.interact(), null);
@@ -1608,7 +1841,7 @@ export class App {
   }
 
   useAbility(id: AbilityId): void {
-    if (this.modal || this.playground) return;
+    if (this.modal || this.playground || this.leadOnly()) return;
     // A tool that is about to be refused brings its reason to the camera with it; one that works needs none.
     const refused = this.sim.abilities().some((a) => a.id === id && !a.ok);
     this.cue(ABILITY_SUBJECT[id], refused ? id : null);
@@ -1693,6 +1926,8 @@ export class App {
 
   zoneAction(action: string, zone: ZoneId): void {
     if (this.dialog) return;
+    // Marking a sector and setting a waypoint are the map's, whoever is being played. The rest is patrol work.
+    if (action !== 'mark' && action !== 'waypoint' && this.leadOnly()) return;
     const sim = this.sim;
     switch (action) {
       case 'mark':
@@ -1749,6 +1984,7 @@ export class App {
   }
 
   reportTerrainSet(): void {
+    if (this.leadOnly()) return;
     const reason = this.sim.state.paused ? 'Paused' : this.sim.checkReport();
     if (reason) {
       this.deny(reason);
@@ -1827,6 +2063,11 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
+    if (e.code === 'Tab' && !e.shiftKey && this.tabSwitches()) {
+      e.preventDefault();
+      if (!e.repeat) this.switchCharacter();
+      return;
+    }
     if (MOVE_KEYS[e.code] || e.code === BRAKE_KEY) {
       e.preventDefault();
       if (!e.repeat || this.keys.has(e.code)) this.keys.add(e.code);
@@ -1838,7 +2079,10 @@ export class App {
       return;
     }
     if (e.code === 'Escape') {
-      this.cancelAction();
+      if (this.cancelAction() || e.repeat) return;
+      // Nothing to back out of. For Moxie it is her own cancel; otherwise it hands the keys back from a HUD button to the game.
+      if (this.dogDriving) this.dogAction('cancel');
+      else if (this.view === 'field' && !this.modal && this.focusParked()) (document.activeElement as HTMLElement).blur();
       return;
     }
     if (e.code === 'Enter' && this.dialog && !(target && target.tagName === 'BUTTON')) {
@@ -1865,6 +2109,10 @@ export class App {
       return;
     }
     if (this.sim.state.paused) return;
+    if (this.playingMoxie) {
+      this.dogKey(e.code);
+      return;
+    }
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();
@@ -1908,5 +2156,34 @@ export class App {
       return;
     }
     if (digit) this.useAbility(ABILITY_ORDER[Number(digit[2]) - 1]);
+  }
+
+  /** The keyboard focus is resting on a control: the player is working the HUD with Tab, not the mountain. */
+  private focusParked(): boolean {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && active !== document.body && active.matches('button, a[href], input, select, textarea, summary, [tabindex]');
+  }
+
+  /**
+   * Whether Tab changes places just now, or is left to the browser to move the focus. It changes places out on the
+   * mountain in the field view with nothing over it. On the map, in a menu, at the briefing, and wherever the focus
+   * is already on a HUD control, it is the browser's as it always was; Shift+Tab is the browser's everywhere.
+   */
+  private tabSwitches(): boolean {
+    const s = this.sim.state;
+    if (this.view !== 'field' || this.modal || s.paused || this.playground) return false;
+    if (s.phase === 'briefing' || s.phase === 'debrief') return false;
+    return !this.focusParked();
+  }
+
+  /** A key pressed while Moxie is played. Held keys are read each frame; the rest are hers alone or refused. */
+  private dogKey(code: string): void {
+    if (DOG_HELD_KEYS.has(code)) {
+      this.keys.add(code);
+      return;
+    }
+    if (this.modal) return;
+    if (code === 'KeyV') this.toggleDogCamera();
+    else if (code === 'KeyG' || code === 'KeyR' || code === 'KeyT' || code === 'KeyY' || /^(Digit|Numpad)[1-8]$/.test(code)) this.leadOnly();
   }
 }
