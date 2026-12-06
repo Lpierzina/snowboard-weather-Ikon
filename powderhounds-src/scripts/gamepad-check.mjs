@@ -1,6 +1,7 @@
 // Browser integration with simulated navigator.getGamepads() snapshots. No synthetic DOM input is used
 // to play; the deliberate input-source/focus checks at the end use a key and a window blur.
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { arg, dist, serveRepo } from './tour-check.mjs';
 
@@ -91,10 +92,149 @@ class Pad {
 }
 
 const command = (id) => `[data-act="pad-command"][data-id="${id}"]`;
+const bonusRoute = arg('bonus', null);
+
+async function leadToLodge(pad, heading) {
+  const deadline = Date.now() + 180_000;
+  let notedHold = null;
+  let holdingSince = 0;
+  let lastCall = -Infinity;
+  let lastTrace = -Infinity;
+  const bonus = heading === 'Bonus';
+  if ((await pad.state()).tour.pace !== 'slow') await pad.press('down');
+  while ((await pad.state()).phase === 'tour' && Date.now() < deadline) {
+    const state = await pad.state();
+    const t = state.tour;
+    if (process.argv.includes('--trace') && state.clock.shift - lastTrace >= 20) {
+      lastTrace = state.clock.shift;
+      console.log(`  ${heading} trace:`, JSON.stringify({
+        clock: Math.round(state.clock.shift), lead: state.player.pos, moveTarget: state.player.moveTarget,
+        hold: t.hold, warnings: t.warnings.map((w) => w.kind), next: t.route.find((node) => !node.reached)?.name,
+        guests: t.hold && t.guests.map((g) => [g.name, g.status, Math.round(dist(state.guests[g.id].pos, t.hold.pos))]),
+      }));
+    }
+    if (state.clock.shift > lastCall + 3 && t.guests.some((g) => ['drifting', 'missed-turn', 'stopped', 'refusing', 'hesitating'].includes(g.trouble))) {
+      await pad.press('down');
+      lastCall = state.clock.shift;
+    }
+    if (t.order === 'hold' && t.hold) {
+      if (notedHold !== t.hold.name) {
+        notedHold = t.hold.name;
+        holdingSince = state.clock.shift;
+        console.log(`  Regrouping at ${notedHold}`);
+      }
+      const nearby = t.guests.filter((g) => g.status === 'with-group')
+        .every((g) => dist(state.guests[g.id].pos, t.hold.pos) < 190);
+      const ready = t.hold.gathered >= t.hold.of || !bonus && nearby && state.clock.shift > holdingSince + 8;
+      if (ready && !t.route.at(-1).reached) {
+        await pad.press('y');
+        if (bonus && (await pad.state()).tour.pace !== 'slow') await pad.press('down');
+      } else await pad.update({}, 8);
+    } else if (!(await pad.page.evaluate(() => window.__powderhounds.controls.riding))) {
+      await pad.press('up');
+      await pad.choose(command('ride'));
+    } else await pad.update({}, 8);
+  }
+  const s = await pad.state();
+  assert.equal(s.phase, 'debrief', `${heading} stopped at ${s.tour.hold?.name ?? s.tour.stage}, ${s.tour.hold?.gathered ?? '-'} of ${s.tour.hold?.of ?? '-'} in, next: ${s.tour.route.find((node) => !node.reached)?.name ?? 'home'}, warnings: ${s.tour.warnings.map((w) => w.kind).join(', ') || 'none'}, incidents: ${JSON.stringify(s.tour.incidents)}`);
+  return s;
+}
+
+async function bonusRun(pad, original) {
+  const screenshots = arg('shots', null);
+  const shot = async (name) => {
+    if (screenshots) await pad.page.screenshot({ path: join(screenshots, `${name}.png`) });
+  };
+  const stateBefore = await pad.state();
+  assert.equal(stateBefore.tour.bonus?.stage, 'offered');
+  await pad.until(() => !!document.querySelector('[data-act="bonus-accept"]'));
+  await pad.until(() => /Finish Tour/.test(document.querySelector('.pad-prompts--menu')?.textContent ?? ''));
+  await shot('bonus_offer');
+  await pad.choose('[data-act="bonus-accept"]');
+  await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'transfer');
+
+  const transfer = async (id) => {
+    await pad.press('up');
+    await pad.until((selector) => /Go to the Lift/.test(document.querySelector(selector)?.textContent ?? ''), command('ride'));
+    await pad.choose(command('ride'));
+    await pad.until(() => {
+      const prompt = document.querySelector('.prompt[data-act="interact"]');
+      return !!prompt && !prompt.disabled && prompt.getAttribute('aria-disabled') !== 'true' && /Board/.test(prompt.textContent);
+    }, null, 30000);
+    await pad.page.locator('.prompt[data-act="interact"] .xbox-key--a').waitFor();
+    await pad.press('a');
+    await pad.until((lift) => window.__powderhounds.state.lifts[lift].passengers.some((p) => p.rider === 'lead' && p.elapsed > 1), id, 30000);
+    await shot(`bonus_${id}`);
+  };
+
+  await transfer('summit-express');
+  await pad.update({ connected: false });
+  const paused = await pad.state();
+  assert.ok(paused.paused, 'disconnect pauses the occupied chair');
+  await pad.update({}, 6);
+  assert.deepEqual((await pad.state()).player.pos, paused.player.pos, 'the chair does not move while disconnected and paused');
+  await pad.update({ connected: true, axes: [0, 0, 0, 0] });
+  await pad.press('menu');
+  await pad.until(() => !window.__powderhounds.state.paused, null, 5000);
+  try {
+    await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'summit', null, 40000);
+  } catch (error) {
+    const stuck = await pad.state();
+    console.log('  Summit transfer trace:', JSON.stringify({
+      clock: stuck.clock.shift, paused: stuck.paused, lead: stuck.player.pos, bonus: stuck.tour.bonus,
+      lift: stuck.lifts['summit-express'], dog: [stuck.moxie.pos, stuck.moxie.cue],
+      guests: stuck.guests.map((g) => [g.id, g.state, g.pos]),
+    }));
+    throw error;
+  }
+  const summit = await pad.state();
+  assert.equal(summit.tour.bonus.gathered, original.tour.guests.length);
+  assert.equal(summit.moxie.shuttle, false);
+  assert.notEqual(summit.weather.windKmh, stateBefore.weather.windKmh, 'weather evolves between the tour and summit');
+  await pad.until(() => {
+    const prompts = document.querySelector('.pad-prompts--menu')?.textContent ?? '';
+    return /Pause/.test(prompts) && !/Back/.test(prompts);
+  });
+  await shot('bonus_summit_choice');
+  const choice = `[data-act="bonus-route"][data-id="${bonusRoute}"]`;
+  await pad.until((selector) => document.querySelector(selector)?.getAttribute('aria-disabled') === null, choice, 30000);
+  await pad.choose(choice);
+  if (bonusRoute !== 'summit-express') {
+    await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'transfer');
+    await transfer(bonusRoute);
+    await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'tow-top', null, 30000);
+    await pad.choose('[data-act="bonus-lead-out"]');
+  }
+  const done = await leadToLodge(pad, 'Bonus');
+  assert.equal(done.tour.bonus.stage, 'complete');
+  assert.equal(done.tour.headcount.atLodge, original.tour.guests.length);
+  assert.deepEqual(done.debrief, original.debrief);
+  assert.equal(await pad.page.locator('[data-act="bonus-accept"]').count(), 0);
+  await shot('bonus_final_headcount');
+  const rumble = await pad.page.evaluate(() => window.testPad.rumble.filter((r) => r.type === 'dual-rumble').length);
+  assert.ok(rumble > 0, 'gameplay requested supported dual rumble');
+  console.log(`  Bonus: ${bonusRoute}, disconnect/pause, ${done.tour.headcount.atLodge} home, original result retained (${rumble} simulated actuator calls)`);
+}
+
 async function tour(pad, seed) {
   await pad.press('x'); // map to HUD
   await pad.choose(`[data-act="tour-preset"][data-id="${seed.startsWith('HOUR') ? 'ridge-homeward' : 'homeward'}"]`);
   assert.equal((await pad.state()).tour.check.ok, true, 'the selected in-bounds route must actually be open');
+  if (bonusRoute === 'kestrel-tow') {
+    await pad.choose('.sector[data-zone="kestrel-chutes"]');
+    await pad.until(() => !!document.querySelector('.panel--zone'));
+    await pad.choose('[data-act="zone"][data-action="cannon"]');
+    await pad.choose('[data-act="dialog-ok"]');
+    await pad.until(() => window.__powderhounds.state.cannonCooldown > 0);
+    await pad.choose('[data-act="zone"][data-action="tomas"]');
+    await pad.until(() => window.__powderhounds.state.zones['kestrel-chutes'].status === 'rechecked', null, 60000);
+    await pad.choose('[data-act="zone"][data-action="reopen"]');
+    await pad.until(() => window.__powderhounds.state.zones['kestrel-chutes'].status === 'open');
+    await pad.press('b');
+    await pad.press('b');
+    await pad.press('x');
+    console.log('  Kestrel Chutes: cannon, patrol recheck and reopening via controller');
+  }
   if (seed.startsWith('HOUR') && arg('shot', null)) {
     await pad.focus('[data-act="tour-meet"]');
     await pad.page.screenshot({ path: arg('shot', null) });
@@ -160,50 +300,14 @@ async function tour(pad, seed) {
   await pad.until(() => window.__powderhounds.state.player.gear === 'ski');
   console.log('  Tour: guest selection, hold/follow, hike, camera and gear controls verified');
 
-  if (seed.startsWith('HOUR') && process.argv.includes('--finish-hourglass')) {
-    const deadline = Date.now() + 180_000;
-    let notedHold = null;
-    let holdingSince = 0;
-    let lastCall = -Infinity;
-    let lastTrace = -Infinity;
-    await pad.press('down');
-    while ((await pad.state()).phase === 'tour' && Date.now() < deadline) {
-      const state = await pad.state();
-      const t = state.tour;
-      if (process.argv.includes('--trace') && state.clock.shift - lastTrace >= 20) {
-        lastTrace = state.clock.shift;
-        const hold = t.hold;
-        console.log('  Tour trace:', JSON.stringify({
-          clock: Math.round(state.clock.shift), lead: state.player.pos, moveTarget: state.player.moveTarget,
-          hold, warnings: t.warnings.map((w) => w.kind), next: t.route.find((node) => !node.reached)?.name,
-          guests: hold && t.guests.map((g) => [g.name, g.status, Math.round(dist(state.guests[g.id].pos, hold.pos))]),
-        }));
-      }
-      if (state.clock.shift > lastCall + 3 && t.guests.some((g) => ['drifting', 'missed-turn', 'stopped', 'refusing', 'hesitating'].includes(g.trouble))) {
-        await pad.press('down');
-        lastCall = state.clock.shift;
-      }
-      if (t.order === 'hold' && t.hold) {
-        if (notedHold !== t.hold.name) {
-          notedHold = t.hold.name;
-          holdingSince = state.clock.shift;
-          console.log(`  Regrouping at ${notedHold}`);
-        }
-        // If guests have physically arrived but not found their exact waiting slots, the Lead can still call
-        // the next section. Use the actual actor positions and give them time to settle before doing so.
-        const nearby = t.guests.filter((g) => g.status === 'with-group')
-          .every((g) => dist(state.guests[g.id].pos, t.hold.pos) < 190);
-        const ready = t.hold.gathered >= t.hold.of || nearby && state.clock.shift > holdingSince + 8;
-        if (ready && !t.route.at(-1).reached) await pad.press('y');
-        else await pad.update({}, 8);
-      } else if (!(await pad.page.evaluate(() => window.__powderhounds.controls.riding))) {
-        await pad.press('up');
-        await pad.choose(command('ride'));
-      } else await pad.update({}, 8);
+  if (bonusRoute || seed.startsWith('HOUR') && process.argv.includes('--finish-hourglass')) {
+    const s = await leadToLodge(pad, 'Tour');
+    assert.equal(s.tour.headcount.atLodge, seed.startsWith('HOUR') ? 8 : 7);
+    if (bonusRoute) return bonusRun(pad, s);
+    if (s.tour.bonus?.stage === 'offered') {
+      await pad.press('b');
+      assert.equal((await pad.state()).tour.bonus.stage, 'declined');
     }
-    const s = await pad.state();
-    assert.equal(s.phase, 'debrief', `Tour stopped at ${s.tour.hold?.name ?? s.tour.stage}, ${s.tour.hold?.gathered ?? '-'} of ${s.tour.hold?.of ?? '-'} in, next: ${s.tour.route.find((node) => !node.reached)?.name ?? 'home'}, warnings: ${s.tour.warnings.map((w) => w.kind).join(', ') || 'none'}`);
-    assert.equal(s.tour.headcount.atLodge, 8);
     await pad.press('b');
     await pad.until(() => !!document.querySelector('.overlay--board'));
     console.log('  Hourglass tour: eight guests home, results → scenario board');
@@ -266,7 +370,7 @@ try {
     await page.addInitScript(installController);
     const url = new URL(base);
     url.searchParams.set('map-start', map);
-    url.searchParams.set('speed', seed.startsWith('HOUR') && process.argv.includes('--finish-hourglass') ? '8' : '3');
+    url.searchParams.set('speed', bonusRoute || seed.startsWith('HOUR') && process.argv.includes('--finish-hourglass') ? '8' : '3');
     await page.goto(url.toString());
     const pad = new Pad(page);
     await pad.until(() => !document.querySelector('#start-patrol')?.disabled && !!window.__powderhounds);
@@ -287,7 +391,7 @@ try {
     if (seed.includes('TOUR')) await tour(pad, seed);
     else await shift(pad);
 
-    if ((await pad.state()).phase !== 'briefing') {
+    if (!['briefing', 'debrief'].includes((await pad.state()).phase)) {
       await pad.press('menu', 8);
       assert.equal((await pad.state()).paused, true);
       await pad.choose('.overlay--pause [data-act="settings"]');

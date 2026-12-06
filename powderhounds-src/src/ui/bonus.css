@@ -1,0 +1,271 @@
+/*
+ * The bonus run: the invitation and the result on the debrief, the decision sheets at the top of a lift, and the
+ * few lines it adds to the tracker and the map's group panel. Imported from hud.ts, so it loads ahead of hud.css:
+ * every rule here is prefixed with .hud to outrank the generic sheet and debrief rules it sits inside.
+ */
+
+.hud .bonus {
+  display: grid;
+  gap: 10px;
+}
+.hud .debrief__bonus {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 2px solid var(--amber);
+  background: linear-gradient(180deg, rgba(255, 176, 46, 0.12), rgba(255, 176, 46, 0.04));
+}
+.hud .debrief__bonus.bonus--result {
+  border-color: var(--teal);
+  background: rgba(55, 201, 182, 0.08);
+}
+.hud .bonus__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+}
+.hud .bonus__head > div:first-child {
+  min-width: 0;
+}
+.hud .bonus .bonus__title {
+  font: 700 24px/1.15 var(--title);
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--amber);
+  margin: 4px 0 0;
+  display: block;
+}
+.hud .bonus--result .bonus__title,
+.hud .bonus--decision .bonus__title {
+  color: var(--snow);
+  font-size: 22px;
+}
+.hud .bonus h3 {
+  font: 700 12px var(--body);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+.hud .bonus h3 small {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  margin-left: 6px;
+}
+
+.hud .bonus__count {
+  flex: none;
+  text-align: center;
+  padding: 6px 12px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: rgba(8, 14, 26, 0.35);
+}
+.hud .bonus__count.is-full {
+  border-color: var(--teal);
+  background: rgba(55, 201, 182, 0.1);
+}
+.hud .bonus__count b {
+  display: block;
+  font: 700 30px/1 var(--title);
+  color: var(--snow);
+}
+.hud .bonus__count.is-full b {
+  color: var(--teal);
+}
+.hud .bonus__count i {
+  font-style: normal;
+  opacity: 0.55;
+  margin: 0 2px;
+}
+.hud .bonus__count span {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--snow-dim);
+}
+
+.hud .bonus__guests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hud .bonus__guest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 4px;
+  border: 2px solid var(--teal);
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--snow);
+  background: rgba(8, 14, 26, 0.3);
+}
+.hud .bonus__guest .guest__dot {
+  width: 24px;
+  height: 24px;
+}
+.hud .bonus__guest .tick {
+  margin-top: 0;
+  border-color: var(--teal);
+  color: var(--teal);
+}
+.hud .bonus__guest--out {
+  border-color: var(--line);
+  border-style: dashed;
+  color: var(--snow-dim);
+}
+.hud .bonus__guest--out .tick {
+  border-color: var(--line);
+}
+.hud .bonus__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hud .bonus__actions {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px;
+}
+.hud .bonus__actions .btn {
+  min-height: 58px;
+}
+.hud .bonus__actions .btn--primary {
+  font-size: 20px;
+}
+.hud .bonus__pad {
+  text-align: center;
+}
+
+.hud .bonus__now {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+.hud .bonus__wx {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--snow-dim);
+}
+.hud .bonus__wx .ico {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--amber);
+}
+.hud .bonus__wx b {
+  color: var(--snow);
+}
+.hud .bonus__cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 14px;
+  align-items: start;
+}
+.hud .bonus__list {
+  display: grid;
+  gap: 5px;
+}
+.hud .bonus__list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+.hud .bonus__list > li.bonus__lift {
+  display: grid;
+  gap: 1px;
+}
+.hud .bonus__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.hud .bonus__lift small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--snow-dim);
+}
+.hud .bonus__routes {
+  margin-bottom: 0;
+}
+
+.hud .bonus__gather {
+  display: grid;
+  gap: 5px;
+}
+.hud .bonus__gather .bonus__row {
+  justify-content: flex-start;
+  font-size: 13.5px;
+  color: var(--snow-dim);
+}
+.hud .bonus__gather .bonus__row b {
+  margin-left: auto;
+  color: var(--snow);
+}
+.hud .bonus__gather .ico {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--teal);
+}
+.hud .bonus__moxie {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hud .bonus__moxie .ico {
+  flex: none;
+  margin-right: 0;
+}
+.hud .bonus--decision .choice {
+  margin-top: 0;
+}
+.hud .overlay--bonus {
+  background: rgba(8, 14, 26, 0.55);
+}
+
+.hud .bonus__status {
+  margin-bottom: 6px;
+}
+.hud .bonus__status + .btn {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.hud .panel .bonus__now {
+  margin: 8px 0;
+}
+.hud .panel .bonus__cols {
+  grid-template-columns: 1fr;
+}
+.hud .tracker__note {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--snow-dim);
+}
+.hud .tracker:not(.is-open) .tracker__note {
+  display: none;
+}
+
+.hud--narrow .bonus__actions,
+.hud--narrow .bonus__cols {
+  grid-template-columns: 1fr;
+}
+.hud--narrow .bonus .bonus__title {
+  font-size: 20px;
+}
+.hud--narrow .bonus__count b {
+  font-size: 24px;
+}

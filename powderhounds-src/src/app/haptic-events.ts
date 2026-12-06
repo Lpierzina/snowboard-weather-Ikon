@@ -10,6 +10,7 @@
 // slope will go is hidden until it does, and a rumble that knew would be telling.
 //
 import { clamp, smoothstep } from '../sim/geometry';
+import { findLiftRider, LIFTS } from '../sim/lifts';
 import type { RideState } from '../sim/riding';
 import { RIDE, RIDE_RULES } from '../sim/riding';
 import { SNOW } from '../sim/snow';
@@ -67,6 +68,7 @@ export const TOUR_HAPTICS: Partial<Record<TourCue, HapticPatternId>> = {
   found: 'rescue-found',
   rejoined: 'rescue-complete',
   handover: 'rescue-complete',
+  'bonus-unlocked': 'bonus-unlocked',
 };
 
 /** Tunable. How a ride is felt. Speeds are metres a second, as the ride model has them. */
@@ -259,6 +261,11 @@ export class SimHaptics {
         }
         break;
       case 'tour': {
+        const bonusStage = state.tour?.bonus?.stage;
+        if (event.cue === 'gathered' && (bonusStage === 'summit' || bonusStage === 'tow-top')) {
+          this.cue('regroup', 'event', 'tour:lift-regroup');
+          break;
+        }
         if (event.cue === 'warning' && event.guestId !== undefined) {
           const trouble = state.tour?.guests.find((guest) => guest.id === event.guestId)?.trouble;
           if (trouble === 'drifting' || trouble === 'missed-turn') {
@@ -272,6 +279,13 @@ export class SimHaptics {
         }
         const pattern = TOUR_HAPTICS[event.cue];
         if (pattern) this.cue(pattern, 'event', `tour:${event.cue}`, undefined, event.guestId);
+        break;
+      }
+      case 'lift': {
+        if (event.rider !== 'lead') break;
+        if (event.cue === 'boarded') this.cue(LIFTS[event.liftId].kind === 'tow' ? 'lift-grip' : 'lift-board', 'event', `lift:${event.cue}`);
+        else if (event.cue === 'approaching') this.cue('lift-approach', 'event', `lift:${event.cue}`);
+        else if (event.cue === 'unloaded') this.cue('lift-unload', 'event', `lift:${event.cue}`);
         break;
       }
       case 'moxie': {
@@ -326,7 +340,7 @@ export class SimHaptics {
 
   private observeRide(state: MissionState): void {
     const p = state.player;
-    const ride = p.mode === 'ski' && !state.paused && state.phase !== 'debrief' ? p.ride : null;
+    const ride = p.mode === 'ski' && !state.paused && state.phase !== 'debrief' && !findLiftRider(state.lifts, 'lead') ? p.ride : null;
     if (!ride || !this.live || this.rideIntensity <= 0) {
       this.ride = null;
       return;

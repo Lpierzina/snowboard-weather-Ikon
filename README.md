@@ -143,6 +143,10 @@ Kestrel Chutes starts the morning closed. The Ridge Cannon tests it, Tomas reche
 
 **Headcount.** The glades lane keeps running downhill past the Cache Road turn; a guest who misses it has to be called back or recovered. The tour ends only when every guest is at Base Lodge or handed off at the Base Aid Station. The debrief gives the count, the route and regroup choices, the incidents and a short guest experience summary. The top result is for a clean, well-paced powder run; getting someone back earns credit, and no incident does.
 
+**One more run.** After a clean final headcount at Base Lodge, **Take Another Run** starts an optional second descent without changing the original result. Lead the group to **Summit Express** and board once everyone is in the loading area. At Summit Station, choose the marked Summit Descent or an authorized run via **Kestrel Tow** or **Boulder Tow**. Moxie travels in the patrol's tracked shuttle and rejoins the group for the descent. A closed sector, required recheck, blocked exit, or tow weather hold can change the choices; the lift board shows why. There is only one bonus per tour. **Finish Tour** keeps the original result and leaves everyone at Base Lodge.
+
+The same lifts carry the resort's existing ski and snowboard traffic in patrol shifts. In the field, stop near a loading terminal and press `E` or Xbox **A** when **Board** is available; `Esc` or **B** leaves the queue before boarding. Both maps show lift operations. Weather changes with elapsed game time and the scenario seed, affecting what you can see, guest pace on the bonus descent, and surface lift availability. It does not reopen terrain or trigger an avalanche by itself.
+
 `?fixture=tour-five`, `?fixture=tour-ten` and `?fixture=tour-loaded` open a group of five (`KESTREL-TOUR-FIVE`), a group of ten (`KESTREL-TOUR-TEN`) and a morning when Kestrel Chutes is loaded (`KESTREL-TOUR-LOADED`).
 
 ### The Hourglass Traverse

@@ -19,11 +19,13 @@ export function gamepadPrompts(app: App): string {
   const glyphs = (rows: readonly (readonly [string, string])[]): string =>
     rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');
   if (app.modal || paused || app.padHud) {
+    const bonusDecision = !paused && !app.overlay && !app.dialog && app.bonusDecision;
+    const finishTour = phase === 'debrief' && app.bonus?.stage === 'offered' && !app.overlay && !app.dialog;
     return `<div class="pad-prompts pad-prompts--menu">
       <span>${padGlyph('D-pad ↑ ↓')} Navigate</span>
       <span class="pad-prompts__select">${padGlyph('A')} Select</span>
       <span class="pad-prompts__adjust">${padGlyph('D-pad ← →')} Adjust</span>
-      <span>${padGlyph('B')} Back</span>
+      <span>${bonusDecision ? `${padGlyph('Menu')} Pause` : `${padGlyph('B')} ${finishTour ? 'Finish Tour' : 'Back'}`}</span>
       <span class="pad-prompts__scroll">${padGlyph('RS')} Scroll</span>
     </div>`;
   }
@@ -64,6 +66,7 @@ export function commandsOverlay(app: App): string {
   const h = t?.headcount;
   const guest = selectedGuestText(app);
   const g = t?.guests.find((q) => q.id === app.selectedGuest);
+  const to = app.bonusWaypoint();
   const available = app.sim.abilities(app.selection.zone ?? app.sim.state.mark);
   const tool = (id: AbilityId): string => {
     const found = available.find((a) => a.id === id);
@@ -75,10 +78,10 @@ export function commandsOverlay(app: App): string {
       <div class="sheet__row">${btn('pad-guest', 'Previous guest', 'data-dir="-1"')}${btn('pad-guest', 'Next guest', 'data-dir="1"')}</div>
       <p role="status">${guest ? esc(guest) : 'Select a guest to inspect.'}${g && app.sim.state.phase === 'muster' ? `<br>${esc(g.note)} · ${t.beaconsChecked && g.beacon ? 'Beacon checked' : 'Beacon not checked'}` : ''}</p>
       <div class="sheet__row">${btn('pad-command', 'Hold / Regroup', 'data-id="hold"')}${btn('pad-command', 'Follow Me', 'data-id="follow"')}
-      ${app.tour?.tourDef.pace ? btn('pad-command', 'Slow the Pace', 'data-id="slow"') : ''}</div>` : ''}
+      ${app.tour?.paceControl ? btn('pad-command', 'Slow the Pace', 'data-id="slow"') : ''}</div>` : ''}
     ${app.playground ? '' : `<h3>Moxie & rescue</h3><div class="sheet__row">${tool('moxie-search')}${tool('moxie-recall')}${tool('probe')}${tool('snowcat')}</div>`}
     <h3>Riding & HUD</h3>
-    <div class="sheet__row">${app.playground ? '' : btn('pad-command', t ? 'Ride the Line' : 'Follow Route', 'data-id="ride"')}
+    <div class="sheet__row">${app.playground ? '' : btn('pad-command', to ? to.retreat ? 'Walk Back' : 'Go to the Lift' : t ? 'Ride the Line' : 'Follow Route', 'data-id="ride"')}
     ${app.sim.canHike() ? btn('pad-command', app.sim.state.player.gear === 'board' ? 'Switch to skis' : 'Switch to snowboard', 'data-id="gear"') : ''}
     ${btn('pad-command', 'Toggle Riding HUD', 'data-id="hud"')}${btn('pad-command', 'Browse all HUD controls', 'data-id="browse"')}</div>
     ${btn('close-overlay', 'Back to the snow')}

@@ -20,6 +20,11 @@ export type HapticPatternId =
   | 'avalanche-warning'
   | 'avalanche-active'
   | 'avalanche-impact'
+  | 'lift-board'
+  | 'lift-grip'
+  | 'lift-approach'
+  | 'lift-unload'
+  | 'bonus-unlocked'
   | 'regroup'
   | 'rescue-found'
   | 'rescue-step'
@@ -198,7 +203,23 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
     cooldownMs: 1500,
   }),
 
-  // --- good news ---------------------------------------------------------------
+  // --- lift and good news ----------------------------------------------------
+  'lift-board': pattern('lift-board', 29, {
+    segments: [{ ms: 90, weak: .42, strong: .18, to: { weak: .16, strong: 0 } }],
+  }),
+  'lift-grip': pattern('lift-grip', 29, {
+    segments: [{ ms: 35, weak: .48 }, { ms: 25 }, { ms: 60, weak: .31, strong: .18 }],
+  }),
+  'lift-approach': pattern('lift-approach', 26, {
+    segments: [{ ms: 65, weak: .22 }],
+  }),
+  'lift-unload': pattern('lift-unload', 29, {
+    segments: [{ ms: 75, weak: .44, strong: .12 }],
+  }),
+  'bonus-unlocked': pattern('bonus-unlocked', 32, {
+    segments: [{ ms: 65, weak: .25 }, { ms: 55 }, { ms: 95, weak: .55 }, { ms: 55 }, { ms: 145, weak: .62, strong: .3 }],
+    interrupt: 'lower',
+  }),
   /** Everyone is in at the regroup point: a gentle confirmation. */
   regroup: pattern('regroup', 27, {
     segments: [{ ms: 75, weak: .37 }],

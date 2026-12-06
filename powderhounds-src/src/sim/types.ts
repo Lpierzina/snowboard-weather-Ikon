@@ -3,6 +3,7 @@
 
 import type { RideState } from './riding';
 import type { Vec } from './geometry';
+import type { LiftEvent, LiftId, LiftOperations } from './lifts';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
 import type { Surface } from './snow';
@@ -37,7 +38,7 @@ export const TOUR_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   opening: [],
   storm: [],
   evacuation: [],
-  debrief: [],
+  debrief: ['tour'],
   practice: [],
 };
 
@@ -55,6 +56,10 @@ export interface Weather {
   snowRate: number;
   /** 0..1, 1 is clear. */
   visibility: number;
+  /** 0..1, from clear sunshine to an overcast sky. */
+  cloudCover?: number;
+  /** A brief wind increment, independent of the sustained wind used for operations. */
+  gustKmh?: number;
 }
 
 export type ZoneStatus = 'open' | 'closed' | 'needs-recheck' | 'rechecked';
@@ -171,6 +176,8 @@ export interface MoxieView {
   /** Seconds since the last bark, for the bark icon. */
   barkAge: number;
   aboard: boolean;
+  /** Secured with a handler in the resort's tracked shuttle, not with a patient. */
+  shuttle?: boolean;
   sends: number;
   /** Metres covered while actively searching; deterministic test and debrief instrumentation. */
   searchDistance: number;
@@ -400,6 +407,7 @@ export interface AbilityStatus {
 
 export interface Interaction {
   id:
+    | 'board-lift'
     | 'mount'
     | 'dismount'
     | 'recheck'
@@ -432,6 +440,7 @@ export type SimEvent =
   | { kind: 'stabilize-step'; step: number }
   | { kind: 'rescued'; rescued: number; total: number }
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
+  | LiftEvent
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
   | { kind: 'ride'; cue: 'bump' | 'tumble' | 'hike' | 'clip-in'; at: Vec }
@@ -439,7 +448,7 @@ export type SimEvent =
   | { kind: 'restricted'; zoneId: ZoneId }
   | { kind: 'tour'; cue: TourCue; guestId?: number };
 
-export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'slow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall';
+export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'slow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall' | 'bonus-unlocked';
 
 export type EvacMode = 'snowcat' | 'sled' | 'helicopter';
 
@@ -770,10 +779,21 @@ export interface TourAccess {
   note: string;
 }
 
+export interface BonusRunState {
+  stage: 'offered' | 'unavailable' | 'declined' | 'transfer' | 'summit' | 'tow-top' | 'descent' | 'complete' | 'returned';
+  liftId: LiftId | null;
+  route: LiftId | null;
+  gathered: number;
+  total: number;
+  note: string;
+}
+
 export interface TourState {
   /** Which tour this is. The definition it names lives in sim/tours.ts. */
   tourId: 'kestrel' | 'hourglass';
   stage: 'plan' | 'muster' | 'descent' | 'complete';
+  /** The original result is recorded in MissionState.debrief before an optional run begins. */
+  bonus: BonusRunState | null;
   /** The fictional conditions board for the tour terrain. */
   conditions: string[];
   /** What the guide's notes say needs a marker, and whether a hazard marker is on it yet. */
@@ -928,6 +948,7 @@ export interface MissionState {
   heli: HelicopterState;
   drone: DroneState;
   guests: GuestState[];
+  lifts: LiftOperations;
   liftRunning: boolean;
   slides: SlideState[];
   debris: DebrisField[];

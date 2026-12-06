@@ -11,6 +11,7 @@ import { ZONES } from '../sim/resort';
 import type { TourId } from '../sim/scenario';
 import type { TourDef } from '../sim/tour-terrain';
 import type { TourGuest, TourGuestStatus, TourMarkerKind, TourState } from '../sim/types';
+import { bonusGroupLine, bonusObjectives, bonusRosterBlock } from './bonus-panels';
 import type { IconName } from './icons';
 import { ICON } from './icons';
 import { esc } from './morph';
@@ -293,8 +294,9 @@ export function tourRosterPanel(app: App, min = false): string {
     <header class="panel__head"><div><h2>Your group</h2><span class="chip" id="tour-headcount">${esc(headcountWords(t))}</span></div><div class="panel__btns">${panelToggle(min)}</div></header>
     ${markerPin(app)}
     ${min ? '' : `<div class="panel__scroll">
+      ${bonusRosterBlock(app)}
       ${roster(app, false)}
-      <div class="panel__actions">${button('tour-hold', 'Hold / Regroup', { icon: 'hold', small: true, reason: tour.checkHold() })}${button('tour-follow', 'Follow Me', { icon: 'follow', small: true, reason: tour.checkFollow() })}${tour.tourDef.pace ? button('tour-slow', 'Slow the Pace', { icon: 'slow', small: true, reason: tour.checkSlow() }) : ''}</div>
+      <div class="panel__actions">${button('tour-hold', 'Hold / Regroup', { icon: 'hold', small: true, reason: tour.checkHold() })}${button('tour-follow', 'Follow Me', { icon: 'follow', small: true, reason: tour.checkFollow() })}${tour.paceControl ? button('tour-slow', 'Slow the Pace', { icon: 'slow', small: true, reason: tour.checkSlow() }) : ''}</div>
       ${tour.tourDef.alternates.length > 0 ? `<h3>Alternate exit <small>turn round before the gate</small></h3>${button('tour-alternate', 'Take the Alternate Exit', { icon: 'flag', small: true, reason: tour.checkAlternate(), hint: 'moves the rest of the line inside the resort' })}` : ''}
       <h3>Marked line <small>move a marker if the plan has changed</small></h3>
       ${routeCheck(app)}
@@ -313,7 +315,7 @@ export function tourCommands(app: App): string {
   const hold = tour.checkHold();
   const follow = tour.checkFollow();
   const gathered = !!t.hold && t.order === 'hold' && t.hold.gathered >= t.hold.of && s.phase === 'tour';
-  const slow = tour.tourDef.pace ? cmd('tour-slow', app.controllerActive ? 'D-pad ↓' : 'Y', 'Slow the Pace', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
+  const slow = tour.paceControl ? cmd('tour-slow', app.controllerActive ? 'D-pad ↓' : 'Y', 'Slow the Pace', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
   return `<div class="cmds" role="group" aria-label="Group commands">${cmd('tour-hold', app.controllerActive ? 'X' : 'R', 'Hold / Regroup', 'hold', hold, !!t.alert && !t.alert.held)}${cmd('tour-follow', app.controllerActive ? 'Y' : 'T', 'Follow Me', 'follow', follow, gathered && !follow)}${slow}</div>`;
 }
 
@@ -331,7 +333,7 @@ export function tourDeckCommands(app: App): string {
   const holdButton = qt('tour-hold', 'Hold / Regroup', 'Hold', 'hold', hold, !!t.alert && !t.alert.held);
   // While someone is missing the search tools need the room, and Follow Me has to wait in any case.
   if (s.phase === 'incident') return t.alert && !t.alert.held ? holdButton : '';
-  const slow = tour.tourDef.pace ? qt('tour-slow', 'Slow the Pace', 'Slow', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
+  const slow = tour.paceControl ? qt('tour-slow', 'Slow the Pace', 'Slow', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
   return `${holdButton}${qt('tour-follow', 'Follow Me', 'Follow', 'follow', follow, gathered && !follow)}${slow}`;
 }
 
@@ -412,6 +414,7 @@ export function tourGroupCard(app: App): { line: string; extra: string; cls: str
     .map((g) => `<i class="${g.status === 'separated' ? '' : g.status === 'located' || g.status === 'awaiting-rescue' ? 'half' : 'on'}"></i>`)
     .join('');
   const top = defOf(app)?.startName ?? 'the top';
+  const lift = bonusGroupLine(app);
   const line =
     s.phase === 'muster'
       ? t.beaconsChecked
@@ -419,9 +422,11 @@ export function tourGroupCard(app: App): { line: string; extra: string; cls: str
         : `Waiting at ${top}`
       : t.hold && t.order === 'hold'
         ? `${t.hold.gathered >= t.hold.of ? 'Gathered' : `${t.hold.gathered} of ${t.hold.of} in`}: ${t.hold.name}`
-        : t.headcount.withGroup > 0
-          ? `${t.pace === 'slow' ? 'Following at a slow pace' : 'Following'} · strung out ${Math.round(t.spread / 10) * 10} m`
-          : 'Nobody on the line';
+        : lift
+          ? lift.line
+          : t.headcount.withGroup > 0
+            ? `${t.pace === 'slow' ? 'Following at a slow pace' : 'Following'} · strung out ${Math.round(t.spread / 10) * 10} m`
+            : 'Nobody on the line';
   return {
     name: `Group · ${headcountWords(t)}`,
     line,
@@ -446,6 +451,9 @@ export function tourObjectives(app: App): { title: string; items: TourObjective[
     : app.touch ? tap : key;
   const home = t.headcount.atLodge + t.headcount.handedOff;
   if (s.phase === 'tour') {
+    // Getting the group up the lifts for a bonus run has its own steps. Its descent is led like any other.
+    const bonus = bonusObjectives(app);
+    if (bonus) return bonus;
     const next = t.route.find((p) => !p.reached);
     const hold = t.order === 'hold' ? t.hold : null;
     const gathered = !!hold && hold.gathered >= hold.of;
@@ -467,7 +475,7 @@ export function tourObjectives(app: App): { title: string; items: TourObjective[
     }
     items.push({ done: home === t.headcount.total, text: `Headcount at Base Lodge: ${home} of ${t.headcount.total} accounted for` });
     const title = hold ? (gathered ? `Group gathered: ${hold.name}` : `Regrouping: ${hold.name}`) : next ? `Leading the group to ${next.name}` : 'Bring everyone in to Base Lodge';
-    return { title, items, extra: '' };
+    return { title: t.bonus?.stage === 'descent' ? `Bonus run · ${title}` : title, items, extra: '' };
   }
   if (s.phase === 'incident') {
     const alert = t.alert;
@@ -544,6 +552,6 @@ export function tourDebriefSection(app: App): string {
 /** A bar the group card and the tracker share: how many of the group are in at the regroup point. */
 export function gatherBar(app: App): string {
   const t = app.sim.state.tour;
-  if (!t || !t.hold || t.order !== 'hold') return '';
+  if (!t || !t.hold || t.order !== 'hold') return bonusGroupLine(app)?.bar ?? '';
   return bar(t.hold.of > 0 ? t.hold.gathered / t.hold.of : 1, 'bar--teal', 'Group gathered');
 }

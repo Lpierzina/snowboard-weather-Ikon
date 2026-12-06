@@ -10,13 +10,14 @@
 
 import type { Vec } from './geometry';
 import { add, clamp, dist, normalize, pointAlong, pointInPolygon, polylineLength, roundCorners, scale, smoothstep, sub } from './geometry';
+import { liftAccepting, liftPosition, LIFT_ACCESS, LIFT_EXITS, LIFTS } from './lifts';
+import type { LiftEvent, LiftId, LiftNetwork, LiftRider } from './lifts';
 import type { Itinerary, ManagedZoneId, ZoneId } from './resort';
-import { ITINERARIES, LIFT, NODES, ZONES, inBuilding, inRock, openSnow, walkable, zoneAt } from './resort';
+import { ITINERARIES, NODES, ZONES, inBuilding, inRock, openSnow, walkable, zoneAt } from './resort';
 import type { Rng } from './rng';
 import type { GuestState, RiderKind, ZoneState } from './types';
 
 export const GUEST_COUNT = 12;
-const LIFT_SPEED = 200;
 const QUEUE_SPEED = 70;
 const FIRST_CHAIR_DELAY = 4;
 const CHAIR_SPACING = 3.5;
@@ -59,12 +60,14 @@ export interface RiderLine {
 }
 
 export interface GuestBrain {
-  path: readonly Vec[];
   line: RiderLine | null;
   travelled: number;
   speed: number;
   itinerary: Itinerary;
-  stage: 'lift' | 'approach' | 'descent' | 'bypass';
+  stage: 'lift' | 'approach' | 'descent' | 'bypass' | 'tow-access' | 'tow-return';
+  liftId: LiftId;
+  arrival: LiftId | null;
+  laps: number;
   boardAt: number;
   shakenFor: number;
   /** Where in the S the rider is. One full turn pair per 2π. */
@@ -76,8 +79,6 @@ export interface GuestBrain {
   /** Where the rider actually was when they picked up this line, relative to its start. Eased out over the first turn. */
   join: Vec;
 }
-
-const LIFT_PATH: readonly Vec[] = [LIFT.base, LIFT.top];
 
 function queueSpot(id: number): Vec {
   const base = NODES['lift-base'];
@@ -205,12 +206,14 @@ export function createGuests(rng: Rng, riders: Rng): { guests: GuestState[]; bra
     const style = CARVE[kind];
     guests.push({ id: i, pos: queueSpot(i), state: 'waiting', variant: i % 5, facing: { x: 0, y: -1 }, kind, lean: 0, carve: 0, edge: 0 });
     brains.push({
-      path: LIFT_PATH,
       line: null,
       travelled: 0,
       speed: rng.range(150, 190),
       itinerary: ITINERARIES[0],
       stage: 'lift',
+      liftId: 'summit-express',
+      arrival: null,
+      laps: 0,
       boardAt: FIRST_CHAIR_DELAY + i * CHAIR_SPACING,
       shakenFor: 0,
       join: { x: 0, y: 0 },
@@ -246,7 +249,9 @@ export function turnToward(facing: Vec, wanted: Vec, maxRadians: number): Vec {
 
 function ride(g: GuestState, b: GuestBrain, line: RiderLine, dt: number): void {
   // Quickest through the edge change, when the board or skis run flat; slowest at the apex of the turn.
-  const pace = b.speed * (1 + 0.1 * Math.cos(2 * b.phase));
+  const ramp = b.stage === 'approach' || b.stage === 'tow-access' || b.stage === 'tow-return'
+    ? 0.64 + 0.36 * smoothstep(0, 150, b.travelled) : 1;
+  const pace = b.speed * ramp * (1 + 0.1 * Math.cos(2 * b.phase));
   const wasEngaged = Math.abs(Math.sin(b.phase)) >= CARVE.biteAt;
   b.travelled += pace * dt;
   b.phase += (Math.PI * 2 * pace * dt) / b.wavelength;
@@ -260,7 +265,7 @@ function ride(g: GuestState, b: GuestBrain, line: RiderLine, dt: number): void {
   const offset = (centre + swing * wave) * ease;
 
   const before = g.pos;
-  const joining = 1 - smoothstep(0, CARVE.taper, b.travelled);
+  const joining = 1 - smoothstep(0, Math.min(line.length, Math.max(CARVE.taper, Math.hypot(b.join.x, b.join.y) * 3)), b.travelled);
   g.pos = add(add(at.point, scale({ x: -at.tangent.y, y: at.tangent.x }, offset)), scale(b.join, joining));
   if (dist(before, g.pos) > 0.01) g.facing = turnToward(g.facing, sub(g.pos, before), CARVE.turnRate * dt);
 
@@ -277,32 +282,70 @@ export function stepGuests(
   rng: Rng,
   shiftClock: number,
   liftRunning: boolean,
+  network: LiftNetwork,
   dt: number,
 ): void {
   for (let i = 0; i < guests.length; i++) {
     const g = guests[i];
     const b = brains[i];
 
+    const rider = patrolRider(g.id);
+    const op = network.operations[b.liftId];
+    if (b.arrival) {
+      const arrived = b.arrival;
+      b.arrival = null;
+      if (arrived !== 'summit-express') {
+        enterLine(g, b, 'descent', towLine(arrived, 'exit'));
+        continue;
+      }
+      b.laps++;
+      // Only a few riders on each lap take a side trip; keep the original variety of runs and patrol traffic.
+      const tow = (g.id + b.laps * 2) % 12;
+      const next = tow < 4 ? (tow % 2 === 0 ? 'kestrel-tow' : 'boulder-tow') : null;
+      if (next && liftAccepting(network.operations[next])) {
+        b.liftId = next;
+        enterLine(g, b, 'tow-access', towLine(next, 'access'));
+      } else {
+        b.itinerary = chooseItinerary(rng, zones, liftRunning);
+        enterLine(g, b, 'approach', riderLine(b.itinerary, 'approach'));
+      }
+      if (b.line) g.facing = { ...b.line.tangents[0] };
+      continue;
+    }
+
+    if (g.state === 'lift') {
+      const p = network.locate(rider)?.passenger;
+      if (p) {
+        const next = liftPosition(LIFTS[b.liftId], p.elapsed, p.slot);
+        if (dist(g.pos, next) > 0.001) g.facing = normalize(sub(next, g.pos));
+        g.pos = next;
+      }
+      continue;
+    }
+
     if (g.state === 'waiting' || g.state === 'held') {
       g.lean = 0;
       g.carve = 0;
-      if (liftRunning && shiftClock >= b.boardAt) {
-        g.state = 'lift';
-        b.stage = 'lift';
-        b.path = LIFT_PATH;
-        b.line = null;
-        b.travelled = 0;
-      } else {
-        g.state = liftRunning ? 'waiting' : 'held';
-        // Glide the last few metres into the lift line rather than appearing in it.
-        const spot = queueSpot(g.id);
-        const gap = dist(g.pos, spot);
-        if (gap <= QUEUE_SPEED * dt) g.pos = spot;
-        else {
-          const toward = normalize(sub(spot, g.pos));
-          g.facing = turnToward(g.facing, toward, CARVE.turnRate * dt);
-          g.pos = add(g.pos, scale(toward, QUEUE_SPEED * dt));
-        }
+      const accepting = liftRunning && liftAccepting(op);
+      if (!accepting && b.liftId !== 'summit-express') {
+        enterLine(g, b, 'tow-return', towLine(b.liftId, 'return'));
+        continue;
+      }
+      g.state = accepting ? 'waiting' : 'held';
+      if (accepting && shiftClock >= b.boardAt && !network.locate(rider)) network.join(b.liftId, rider);
+      const queueIndex = op.queue.indexOf(rider);
+      const base = LIFTS[b.liftId].base;
+      const staging = b.liftId === 'summit-express' ? queueSpot(g.id)
+        : add(base, scale(normalize(sub(LIFTS['summit-express'].top, base)), Math.min(42, 12 * (1 + queueIndex))));
+      const capacity = LIFTS[b.liftId].capacity;
+      const spot = queueIndex >= 0 && queueIndex < capacity
+        ? add(base, { x: (queueIndex - (capacity - 1) / 2) * 6, y: 0 }) : staging;
+      const gap = dist(g.pos, spot);
+      if (gap <= QUEUE_SPEED * dt) g.pos = spot;
+      else {
+        const toward = normalize(sub(spot, g.pos));
+        g.facing = turnToward(g.facing, toward, CARVE.turnRate * dt);
+        g.pos = add(g.pos, scale(toward, QUEUE_SPEED * dt));
       }
       continue;
     }
@@ -315,44 +358,65 @@ export function stepGuests(
       continue;
     }
 
-    let finished: boolean;
-    if (b.line) {
-      ride(g, b, b.line, dt);
-      finished = b.travelled >= b.line.length;
-    } else {
-      b.travelled += LIFT_SPEED * dt;
-      const before = g.pos;
-      g.pos = pointAlong(b.path, b.travelled);
-      if (dist(before, g.pos) > 0.01) g.facing = normalize(sub(g.pos, before));
-      finished = b.travelled >= polylineLength(b.path);
-    }
-    if (!finished) continue;
+    if (!b.line) continue;
+    ride(g, b, b.line, dt);
+    if (b.travelled < b.line.length) continue;
 
-    if (b.stage === 'lift') {
-      b.itinerary = chooseItinerary(rng, zones, liftRunning);
-      b.stage = 'approach';
-      b.line = riderLine(b.itinerary, 'approach');
-      b.path = b.itinerary.approach;
-      b.travelled = 0;
-      // Off the chair at the top station and onto the run: no jump to the head of the line.
-      b.join = sub(g.pos, b.line.points[0]);
-      g.state = 'skiing';
-      g.facing = { ...b.line.tangents[0] };
+    if (b.stage === 'tow-access') {
+      standInQueue(g, b, b.liftId, shiftClock + 0.35 + (g.id % 3) * 0.35);
     } else if (b.stage === 'approach' && b.itinerary.zoneId) {
       // The gate decision: a rope across the gate sends them round.
       const open = zones[b.itinerary.zoneId].status === 'open';
-      b.stage = open ? 'descent' : 'bypass';
-      b.line = riderLine(b.itinerary, b.stage);
-      b.path = open ? b.itinerary.descent : b.itinerary.bypass;
-      b.travelled = 0;
-      b.join = sub(g.pos, b.line.points[0]);
+      const stage = open ? 'descent' : 'bypass';
+      enterLine(g, b, stage, riderLine(b.itinerary, stage));
     } else {
-      g.state = liftRunning ? 'waiting' : 'held';
-      g.lean = 0;
-      g.carve = 0;
-      b.line = null;
-      b.boardAt = shiftClock + 1.5 + (g.id % 4) * 0.8;
+      standInQueue(g, b, 'summit-express', shiftClock + 1.5 + (g.id % 4) * 0.8);
     }
+  }
+}
+
+export function patrolRider(id: number): LiftRider {
+  return `patrol:${id}`;
+}
+
+function enterLine(g: GuestState, b: GuestBrain, stage: GuestBrain['stage'], line: RiderLine): void {
+  b.stage = stage;
+  b.line = line;
+  b.travelled = 0;
+  b.join = sub(g.pos, line.points[0]);
+  g.state = 'skiing';
+}
+
+function standInQueue(g: GuestState, b: GuestBrain, id: LiftId, boardAt: number): void {
+  g.state = 'waiting';
+  g.lean = 0;
+  g.carve = 0;
+  b.stage = 'lift';
+  b.line = null;
+  b.liftId = id;
+  b.boardAt = boardAt;
+}
+
+function towLine(id: LiftId, kind: 'exit' | 'access' | 'return'): RiderLine {
+  const key = `${id}/${kind}`;
+  let line = lines.get(key);
+  if (!line) {
+    const path = kind === 'exit' ? LIFT_EXITS[id] : kind === 'access' ? LIFT_ACCESS[id]
+      : [...[...LIFT_ACCESS[id]].reverse(), ...LIFT_EXITS['summit-express'].slice(1)];
+    line = buildRiderLine(path);
+    lines.set(key, line);
+  }
+  return line;
+}
+
+export function patrolLiftEvent(g: GuestState, b: GuestBrain, event: LiftEvent): void {
+  if (event.cue === 'boarded') {
+    g.state = 'lift';
+    g.pos = { ...event.pos };
+  } else if (event.cue === 'unloaded') {
+    g.pos = { ...event.pos };
+    if (dist(g.pos, LIFTS[event.liftId].base) < 70) g.state = 'held';
+    else b.arrival = event.liftId;
   }
 }
 

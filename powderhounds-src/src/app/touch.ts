@@ -43,6 +43,7 @@ export interface ActionLabel {
 }
 
 const ACTION: Record<Interaction['id'], ActionLabel> = {
+  'board-lift': { title: 'Board lift', note: 'Join the queue' },
   mount: { title: 'Mount', note: 'Snowmobile' },
   dismount: { title: 'Dismount', note: 'Snowmobile' },
   recheck: { title: 'Inspect', note: 'Control point' },

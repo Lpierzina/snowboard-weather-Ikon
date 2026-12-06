@@ -112,6 +112,31 @@ const missedOnce = (): ReturnType<typeof missedTurn> => (missed ??= missedTurn(t
 
 const LONG = { timeout: 120000 };
 
+describe('lift haptics', () => {
+  it('distinguishes chair boarding, rope attachment, approaching, unloading, and the bonus invitation', () => {
+    const state = shiftState();
+    const sink = new Sink();
+    const adapter = new SimHaptics(sink);
+    const pos = state.player.pos;
+    adapter.handleEvent({ kind: 'lift', cue: 'boarded', liftId: 'summit-express', rider: 'patrol:0', pos }, state);
+    adapter.handleEvent({ kind: 'lift', cue: 'boarded', liftId: 'summit-express', rider: 'lead', pos }, state);
+    adapter.handleEvent({ kind: 'lift', cue: 'boarded', liftId: 'kestrel-tow', rider: 'lead', pos }, state);
+    adapter.handleEvent({ kind: 'lift', cue: 'approaching', liftId: 'kestrel-tow', rider: 'lead', pos }, state);
+    adapter.handleEvent({ kind: 'lift', cue: 'unloaded', liftId: 'kestrel-tow', rider: 'lead', pos }, state);
+    adapter.handleEvent({ kind: 'tour', cue: 'bonus-unlocked' }, state);
+    expect(sink.ids).toEqual(['lift-board', 'lift-grip', 'lift-approach', 'lift-unload', 'bonus-unlocked']);
+  });
+
+  it('interrupts lift transport feedback with an avalanche impact', () => {
+    const engine = new HapticsEngine({ output: nowhere() });
+    installHapticPatterns(engine);
+    engine.play('lift-grip');
+    expect(engine.diagnostics().voices.map((v) => v.pattern)).toEqual(['lift-grip']);
+    engine.play('avalanche-impact');
+    expect(engine.diagnostics().voices.map((v) => v.pattern)).toEqual(['avalanche-impact']);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The table
 // ---------------------------------------------------------------------------
@@ -462,7 +487,7 @@ describe('a guided tour with nothing going wrong', () => {
     expect(cues.every((c) => c.source !== 'derived')).toBe(true);
     // In the order they happened.
     for (let i = 1; i < cues.length; i++) expect(cues[i].at).toBeGreaterThanOrEqual(cues[i - 1].at);
-    expect(cues[cues.length - 1].pattern).toBe('completion');
+    expect(cues.slice(-2).map((cue) => cue.pattern)).toEqual(['completion', 'bonus-unlocked']);
   });
 
   it('takes a run it joins part-way as it stands, and replays none of it', LONG, () => {

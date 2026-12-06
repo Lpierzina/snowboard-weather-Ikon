@@ -29,7 +29,9 @@ import {
   stepSnowcat,
 } from './evacuation';
 import type { GuestBrain } from './guests';
-import { countGuestsIn, createGuests, guestsNear, shakeGuestsIn, stepGuests } from './guests';
+import { countGuestsIn, createGuests, guestsNear, patrolLiftEvent, shakeGuestsIn, stepGuests } from './guests';
+import { BOARD_RANGE, LIFTS, LIFT_IDS, LiftNetwork, liftAccepting, liftPosition, liftTerrainIssue } from './lifts';
+import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import {
   EDGES,
@@ -55,6 +57,7 @@ import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
 import { SnowField, conditionsOf } from './snow';
+import { patrolWeather } from './weather';
 import type { MoxieBrain, MoxieTruth } from './search';
 import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
 import type { Knowledge, SnowpackTruth } from './snowpack';
@@ -174,6 +177,7 @@ const HIT_WORDS: Record<HitKind, string> = { tree: 'a tree', bush: 'a stunted sp
 
 export class MissionSim {
   readonly state: MissionState;
+  protected readonly liftNetwork = new LiftNetwork();
   readonly scenario: Scenario;
 
   #hidden: Hidden;
@@ -326,6 +330,7 @@ export class MissionSim {
       heli: newHelicopter(),
       drone: newDrone(TUNING.droneBatteries),
       guests: made.guests,
+      lifts: this.liftNetwork.operations,
       liftRunning: false,
       slides: [],
       debris: [],
@@ -529,6 +534,7 @@ export class MissionSim {
   setMoveTarget(target: Vec | null, through = false): Result {
     const blocked = this.guard();
     if (blocked) return blocked;
+    if (this.liftNetwork.locate('lead')) return no('Finish using the lift first');
     if (this.state.phase === 'briefing') return no('Finish the briefing to head out');
     this.state.player.moveTarget = target ? { ...target } : null;
     this.through = target !== null && through;
@@ -546,6 +552,7 @@ export class MissionSim {
 
   /** Why the player cannot change what they ride right now, or null. */
   checkGear(): string | null {
+    if (this.liftNetwork.locate('lead')) return 'Finish using the lift first';
     const ride = this.state.player.ride;
     if (ride && ride.speed > 6) return 'Stop before you change over';
     if (ride && ride.down > 0) return 'Get up first';
@@ -580,12 +587,14 @@ export class MissionSim {
 
   /** Whether stepping out of the skis or off the board is something this player can do at all right now. */
   canHike(): boolean {
+    if (this.liftNetwork.locate('lead')) return false;
     const p = this.state.player;
     return p.hike !== null || (p.mode === 'ski' && p.ride !== null);
   }
 
   /** Why the player cannot change between riding and walking right now, or null. Clipping back in is always allowed. */
   checkHike(): string | null {
+    if (this.liftNetwork.locate('lead')) return 'Finish using the lift first';
     const p = this.state.player;
     if (p.hike) return null;
     if (p.mode !== 'ski' || !p.ride) return 'You are not on skis or a board';
@@ -909,6 +918,7 @@ export class MissionSim {
     );
     this.transition('opening');
     s.liftRunning = true;
+    this.stepLifts(0);
     this.say('Dispatch', 'First chair is loading. Set your terrain before the storm pulse.', 'info');
     this.say('Ines', staged ? 'Cat is parked at Timberline Cache. Call when you need me.' : 'Cat is at Base Lodge. Call when you need me.', 'info');
     return OK;
@@ -1615,9 +1625,110 @@ export class MissionSim {
   // Context interaction (E)
   // -------------------------------------------------------------------------
 
+  protected liftPermission(id: LiftId): LiftPermission | null {
+    const s = this.state;
+    if (!s.liftRunning) return s.phase === 'storm'
+      ? { status: 'suspended', reason: 'Patrol wind hold' }
+      : { status: 'closed', reason: 'Outside operating hours' };
+    const issue = liftTerrainIssue(id, s.zones, undefined, s.debris);
+    return issue ? { status: 'closed', reason: issue, returnToBase: true } : null;
+  }
+
+  protected nearbyLift(): LiftId | null {
+    const p = this.state.player;
+    if (p.mode !== 'foot' && p.mode !== 'ski') return null;
+    return LIFT_IDS.filter((id) => dist(p.pos, LIFTS[id].base) < BOARD_RANGE)
+      .sort((a, b) => dist(p.pos, LIFTS[a].base) - dist(p.pos, LIFTS[b].base))[0] ?? null;
+  }
+
+  protected liftInteraction(): Interaction | null {
+    if (this.liftNetwork.locate('lead')) return null;
+    const id = this.nearbyLift();
+    if (!id) return null;
+    const p = this.state.player;
+    const reason = this.liftPermission(id)?.reason
+      ?? (!liftAccepting(this.state.lifts[id]) ? 'The lift is finishing its recovery cycle' : null)
+      ?? (p.channel || (p.ride?.down ?? 0) > 0 ? 'Finish what you are doing first' : null)
+      ?? ((p.ride?.speed ?? p.hike?.speed ?? (p.moving ? 20 : 0)) > 8 ? 'Slow or stop in the loading area' : '');
+    return { id: 'board-lift', label: `Board ${LIFTS[id].name}`, ok: !reason, reason };
+  }
+
+  cancelLiftQueue(): boolean {
+    if (this.state.paused || !this.liftNetwork.cancel('lead')) return false;
+    this.toast('Left the lift queue', 'info');
+    return true;
+  }
+
+  protected onLiftEvent(event: LiftEvent): void {
+    if (event.rider.startsWith('patrol:')) {
+      const id = Number(event.rider.slice(7));
+      const guest = this.state.guests[id];
+      const brain = this.guestBrains[id];
+      if (guest?.id === id && brain) patrolLiftEvent(guest, brain, event);
+      return;
+    }
+    if (event.rider !== 'lead') return;
+    const p = this.state.player;
+    const lift = LIFTS[event.liftId];
+    if (event.cue === 'boarded') {
+      p.pos = { ...event.pos };
+      p.moving = false;
+      this.toast(`Aboard ${lift.name}`, 'good');
+    } else if (event.cue === 'unloaded') {
+      p.pos = { ...event.pos };
+      p.facing = { x: 0, y: 1 };
+      p.moving = false;
+      if (p.mode === 'ski') this.mount();
+      this.toast(`Unloaded from ${lift.name}`, 'good');
+    } else if (event.cue === 'approaching') {
+      this.toast(`${lift.name}: prepare to unload`, 'info');
+    } else if (event.cue === 'queue-cleared') {
+      this.say('Dispatch', `${lift.name} stopped accepting riders: ${this.state.lifts[event.liftId].reason}.`, 'warn');
+    }
+    this.emit(event);
+  }
+
+  protected liftRiderReady(id: LiftId, rider: LiftRider): boolean {
+    if (rider === 'lead') return dist(this.state.player.pos, LIFTS[id].base) < 14;
+    if (!rider.startsWith('patrol:')) return false;
+    const guest = this.state.guests[Number(rider.slice(7))];
+    return !!guest && guest.state === 'waiting' && dist(guest.pos, LIFTS[id].base) < 12;
+  }
+
+  protected stepGuestTraffic(dt: number): void {
+    const s = this.state;
+    stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, this.liftNetwork, dt);
+  }
+
+  /** Position the Lead before ordinary movement and leave transport authoritative while aboard. */
+  protected stepLifts(dt: number): boolean {
+    const p = this.state.player;
+    const queued = this.liftNetwork.locate('lead');
+    if (queued && !queued.passenger) {
+      const base = LIFTS[queued.id].base;
+      const d = dist(p.pos, base);
+      if (d >= 1) {
+        p.facing = normalize(sub(base, p.pos));
+        p.pos = moveThrough(p.pos, add(p.pos, scale(p.facing, Math.min(d, 54 * dt))), OBSTACLE.rider, false).pos;
+      }
+    }
+    this.liftNetwork.step(dt, (id) => this.liftPermission(id), (e) => this.onLiftEvent(e), (id, rider) => this.liftRiderReady(id, rider));
+    const aboard = this.liftNetwork.locate('lead');
+    if (aboard?.passenger) {
+      const lift = LIFTS[aboard.id];
+      const g = aboard.passenger;
+      const pos = liftPosition(lift, g.elapsed, g.slot);
+      if (dist(pos, p.pos) > 0.001) p.facing = normalize(sub(pos, p.pos));
+      p.pos = pos;
+      p.moving = false;
+    }
+    return !!(queued || aboard);
+  }
+
   currentInteraction(): Interaction | null {
     const s = this.state;
     if (s.phase === 'briefing' || s.phase === 'debrief') return null;
+    if (this.liftNetwork.locate('lead')) return null;
     const p = s.player;
     const good = (id: Interaction['id'], label: string): Interaction => ({ id, label, ok: true, reason: '' });
     const bad = (id: Interaction['id'], label: string, reason: string): Interaction => ({ id, label, ok: false, reason });
@@ -1652,9 +1763,11 @@ export class MissionSim {
       return good('recheck', `Inspect ${ZONES[recheck.zoneId].name} from ${controlPointOf(recheck.zoneId).name}`);
     }
 
+    const lift = this.liftInteraction();
+    if (lift?.ok) return lift;
     if (p.mode === 'snowmobile') return good('dismount', 'Dismount');
     if (p.mode === 'foot' && dist(p.pos, s.snowmobile.pos) < TUNING.mountRange) return good('mount', 'Mount snowmobile');
-    return null;
+    return lift;
   }
 
   interact(): Result {
@@ -1666,6 +1779,15 @@ export class MissionSim {
     if (!action.ok) return no(action.reason);
 
     switch (action.id) {
+      case 'board-lift': {
+        const id = this.nearbyLift();
+        if (!id || !this.liftNetwork.join(id, 'lead')) return no('Lift is unavailable');
+        s.player.moveTarget = null;
+        s.player.channel = null;
+        s.player.moving = false;
+        this.toast(`In line for ${LIFTS[id].name}`, 'info');
+        return OK;
+      }
       case 'mount':
         s.player.mode = 'snowmobile';
         s.player.pos = { ...s.snowmobile.pos };
@@ -1826,9 +1948,10 @@ export class MissionSim {
     s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
 
     this.stepPhase(dt);
-    this.movePlayer(dt);
+    s.weather = patrolWeather(this.scenario, s.clock.shift, TUNING.openingSeconds, s.weather);
+    if (!this.stepLifts(dt)) this.movePlayer(dt);
     this.stepChannel(dt);
-    stepGuests(s.guests, this.guestBrains, s.zones, this.guestRng, s.clock.shift, s.liftRunning, dt);
+    this.stepGuestTraffic(dt);
     for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
     this.stepTomas(dt);
     this.stepDrone(dt);
