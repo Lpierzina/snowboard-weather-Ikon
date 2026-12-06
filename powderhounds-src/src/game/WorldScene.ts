@@ -38,7 +38,7 @@ import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
-import type { Chase, ChaseFrame, ChaseStats, DrawnLayer } from './chase';
+import type { Chase, ChaseFrame, ChaseStats, ChaseTiming, DrawnLayer } from './chase';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
@@ -671,6 +671,7 @@ export class WorldScene extends Phaser.Scene {
       (window as unknown as { __powderhoundsChase?: object }).__powderhoundsChase = {
         info: () => this.chaseInfo(),
         frame: () => this.timeChase(),
+        snap: () => this.chase?.rig.snap(),
         get camera() { return { ...chaseCamera }; },
       };
     }
@@ -887,7 +888,7 @@ export class WorldScene extends Phaser.Scene {
       if (jump !== this.chaseJump) this.chaseRise = jump - this.chaseJump;
       this.chaseJump = jump;
       chase.renderer.setDetail(detail);
-      chase.renderer.adapt(this.frameMs);
+      if (!this.chaseFull) chase.renderer.adapt(this.frameMs);
       chase.rig.step({
         dt,
         width: this.scale.width,
@@ -1118,7 +1119,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** The follow camera's own frame time, measured to the end of the GPU's work. For the browser checks; null while it is not showing. */
-  timeChase(): number | null {
+  timeChase(): ChaseTiming | null {
     const frame = this.chaseFrame;
     if (!this.chase || !frame || !this.chasing) return null;
     return this.chase.renderer.timeFrame(frame);

@@ -26,7 +26,7 @@ export type { DogPose } from './dog';
 export { GroundOverlay, strokes } from './overlay';
 export type { DrawnLayer } from './overlay';
 export { ChaseRenderer, SHEET } from './renderer';
-export type { ChaseDetail, ChaseFrame, ChaseStats } from './renderer';
+export type { ChaseDetail, ChaseFrame, ChaseStats, ChaseTiming } from './renderer';
 
 /**
  * Where the follow camera is looking, for whoever turns a stick into a direction on the mountain. Kept up to date

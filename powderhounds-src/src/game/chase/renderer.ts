@@ -67,6 +67,12 @@ export interface ChaseStats {
 }
 
 /** Which of the scene's pictures a sprite is cut from. */
+/** One frame timed to the end of the GPU's work, and the same for each pass of it, in milliseconds. */
+export interface ChaseTiming {
+  total: number;
+  passes: Record<string, number>;
+}
+
 export const SHEET = { atlas: 0, characters: 1, plain: 2 } as const;
 const QUAD = 22;
 const SPRITE_VERTEX = 9;
@@ -825,6 +831,7 @@ export class ChaseRenderer {
     const range = 230 + 7200 * Math.pow(Math.max(0, Math.min(1, frame.visibility)), 2.2);
     const fog = [0.80 - 0.06 * storm, 0.87 - 0.09 * storm, 0.95 - 0.13 * storm, 1 / range];
 
+    this.mark('upload');
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
@@ -849,6 +856,7 @@ export class ChaseRenderer {
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     calls++;
+    this.mark('sky');
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
 
@@ -865,6 +873,7 @@ export class ChaseRenderer {
     gl.drawElements(gl.TRIANGLES, this.patchCount, gl.UNSIGNED_INT, 0);
     triangles += this.patchCount / 3;
     calls++;
+    this.mark('near');
 
     this.ground(this.grid, frame, fog);
     gl.uniform4f(this.grid.u('uHole'), px, py, half - 7, 1);
@@ -882,17 +891,20 @@ export class ChaseRenderer {
       drawn++;
     }
     calls += drawn;
+    this.mark('middle');
     gl.uniform4f(this.grid.u('uHole'), cx, cy, reach - 40, 1);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.farIndex);
     gl.drawElements(gl.TRIANGLES, this.farCount, gl.UNSIGNED_INT, 0);
     triangles += this.farCount / 3;
     calls++;
+    this.mark('far');
 
     this.common(this.solid, frame, fog);
     gl.bindVertexArray(this.solidVao);
     gl.drawArrays(gl.TRIANGLES, 0, this.solidCount);
     triangles += this.solidCount / 3;
     calls++;
+    this.mark('solids');
 
     const mesh = frame.dog.mesh;
     const dogAt = rig.project(frame.dog.x, frame.dog.y, frame.dog.ground + 16);
@@ -906,6 +918,7 @@ export class ChaseRenderer {
       triangles += mesh.count / 3;
       calls++;
     }
+    this.mark('dog');
 
     const list = this.sprites;
     this.common(this.tree, frame, fog);
@@ -922,6 +935,7 @@ export class ChaseRenderer {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.treeCount);
     triangles += this.treeCount * 2;
     calls++;
+    this.mark('trees');
 
     // The scene's own sprites, far to near, over everything solid.
     gl.enable(gl.BLEND);
@@ -955,6 +969,7 @@ export class ChaseRenderer {
       gl.enable(gl.DEPTH_TEST);
       triangles += list.count * 2;
     }
+    this.mark('sprites');
 
     const flakes = Math.min(MAX_FLAKES, Math.max(0, Math.round(frame.flakes)));
     for (let k = 0; k < 3; k++) this.drift[k] = (this.drift[k] + [frame.drift.x, frame.drift.y, frame.drift.z][k]) % (SNOW_BOX[k] * 64);
@@ -971,6 +986,7 @@ export class ChaseRenderer {
       gl.drawArrays(gl.POINTS, 0, flakes);
       calls++;
     }
+    this.mark('snow');
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
@@ -999,13 +1015,34 @@ export class ChaseRenderer {
     stats.drawMs += (performance.now() - started - stats.drawMs) * (stats.frames < 4 ? 1 : 0.1);
   }
 
-  /** Draws a frame and waits for the GPU to finish it. For the browser checks. */
-  timeFrame(frame: ChaseFrame): number {
-    if (this.lost) return 0;
-    const started = performance.now();
-    this.render(frame);
-    this.gl.finish();
-    return performance.now() - started;
+  /**
+   * Draws a frame and waits for the GPU after each pass, so the time is the work and not the queueing of it. Much
+   * slower than a frame as played: for the browser checks and for finding which pass a slow frame is spent in.
+   */
+  timeFrame(frame: ChaseFrame): ChaseTiming | null {
+    if (this.lost) return null;
+    const passes: Record<string, number> = {};
+    this.passes = passes;
+    this.passAt = performance.now();
+    const started = this.passAt;
+    try {
+      this.render(frame);
+    } finally {
+      this.passes = null;
+    }
+    return { total: performance.now() - started, passes };
+  }
+
+  private passes: Record<string, number> | null = null;
+  private passAt = 0;
+  private readonly pixel = new Uint8Array(4);
+
+  private mark(pass: string): void {
+    if (!this.passes) return;
+    this.gl.readPixels(0, 0, 1, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, this.pixel);
+    const now = performance.now();
+    this.passes[pass] = now - this.passAt;
+    this.passAt = now;
   }
 
   /** Runs of sprites that share a picture and a way of being drawn: sheet, first quad, quads, kind (0 standing, 1 on the snow, 2 on top). */

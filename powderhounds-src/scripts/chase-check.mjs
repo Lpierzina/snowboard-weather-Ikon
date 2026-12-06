@@ -130,15 +130,21 @@ try {
     // The orbit turns the picture and the reported facing together.
     const yawBefore = (await chase()).yaw;
     await page.keyboard.down('KeyC');
-    await page.waitForTimeout(700);
-    await page.keyboard.up('KeyC');
+    try {
+      await until((from) => {
+        const yaw = window.__powderhounds.fieldPerformance.chase.yaw;
+        return Math.abs(Math.atan2(Math.sin(yaw - from), Math.cos(yaw - from))) > 0.3;
+      }, yawBefore);
+    } finally {
+      await page.keyboard.up('KeyC');
+    }
+    await page.waitForTimeout(300);
     const turned = await game(() => ({ yaw: window.__powderhounds.fieldPerformance.chase.yaw, facing: window.__powderhounds.dogFacing }));
-    assert.ok(Math.abs(Math.atan2(Math.sin(turned.yaw - yawBefore), Math.cos(turned.yaw - yawBefore))) > 0.3, 'the camera orbits');
     assert.ok(Math.abs(Math.atan2(Math.sin(turned.yaw - turned.facing), Math.cos(turned.yaw - turned.facing))) < 0.05, 'the sticks read the camera the picture is drawn from');
     await shot('chase-5-orbit');
   }
 
-  const frameMs = await game(() => window.__powderhoundsChase?.frame?.() ?? null);
+  const timing = await game(() => window.__powderhoundsChase?.frame?.() ?? null);
   const stats = await chase();
   const pace = await game(async () => {
     const gaps = [];
@@ -177,7 +183,7 @@ try {
   }
 
   assert.deepEqual(errors, [], 'no browser errors, and nothing from the shaders');
-  console.log(JSON.stringify({ size, seed, stats, frameMs, pace }, null, 2));
+  console.log(JSON.stringify({ size, seed, stats, timing, pace }, null, 2));
   await context.close();
 } finally {
   await browser.close();
