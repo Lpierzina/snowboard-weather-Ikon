@@ -1626,7 +1626,6 @@ export class MissionSim {
 
   protected liftPermission(id: LiftId): LiftPermission | null {
     const s = this.state;
-    if (id !== 'summit-express') return { status: 'out-of-service', reason: 'Surface lift service unavailable' };
     if (!s.liftRunning) return s.phase === 'storm'
       ? { status: 'suspended', reason: 'Patrol wind hold' }
       : { status: 'closed', reason: 'Outside operating hours' };

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { dist } from '../src/sim/geometry';
-import { LIFTS, LIFT_IDS, LiftNetwork, liftPosition, liftTerrainIssue } from '../src/sim/lifts';
+import { dist, pointAlong, polylineLength } from '../src/sim/geometry';
+import { LIFTS, LIFT_EXITS, LIFT_IDS, LiftNetwork, liftPosition, liftTerrainIssue } from '../src/sim/lifts';
 import type { LiftEvent, LiftId, LiftRider } from '../src/sim/lifts';
 import { MissionSim } from '../src/sim/mission';
-import { LANDMARKS, LIFT } from '../src/sim/resort';
+import { LANDMARKS, LIFT, walkable, zoneAt } from '../src/sim/resort';
 
 describe('resort lift network', () => {
   it('uses the original chair corridor and puts both uphill tows at the requested landmarks', () => {
@@ -102,5 +102,37 @@ describe('resort lift network', () => {
     const atTop = { ...sim.state.player.pos };
     sim.step(0.5);
     expect(sim.state.player.pos).not.toEqual(atTop);
+  });
+
+  it.each(['kestrel-tow', 'boulder-tow'] as const)('rides %s only while its operating terrain is open', (id) => {
+    const sim = new MissionSim('CLEARING-0907');
+    const lift = LIFTS[id];
+    const zone = lift.requiredZones[0];
+    for (const path of [lift.path, LIFT_EXITS[id]]) {
+      for (let d = 0; d < polylineLength(path); d += 10) {
+        const p = pointAlong(path, d);
+        expect(walkable(p), `solid terrain under ${id} at ${JSON.stringify(p)}`).toBe(true);
+        expect(zoneAt(p)?.kind).not.toBe('boundary');
+      }
+    }
+
+    sim.state.briefing.catDecision = 'base';
+    sim.state.zones[zone].status = 'needs-recheck';
+    sim.headOut();
+    sim.state.player.pos = { ...lift.base };
+    expect(sim.currentInteraction()).toMatchObject({ id: 'board-lift', ok: false, reason: expect.stringMatching(/recheck/) });
+    expect(sim.state.lifts[id].status).toBe('closed');
+    sim.state.zones[zone].status = 'open';
+    sim.step(0.1);
+    expect(sim.interact().ok).toBe(true);
+    sim.step(0.1);
+    expect(sim.state.lifts[id].status).toBe('running');
+    for (let i = 0; i < lift.duration * 2 + 1; i++) sim.step(0.5);
+    expect(sim.state.player.pos).toEqual(lift.top);
+    expect(sim.state.lifts[id].status).toBe('ready');
+    expect(sim.closeZone(zone).ok).toBe(true);
+    sim.step(0.1);
+    expect(sim.state.lifts[id].status).toBe('closed');
+    expect(sim.state.lifts['summit-express'].status).toBe('ready');
   });
 });
