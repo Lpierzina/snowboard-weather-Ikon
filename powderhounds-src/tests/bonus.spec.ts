@@ -117,6 +117,39 @@ describe('one more ride after the guided tour', () => {
     expect(tourOf(sim).bonus?.stage).toBe('complete');
   });
 
+  it.each(['summit-express', 'kestrel-tow', 'boulder-tow'] as const)('locks ownership during %s travel and restores it on the authorized descent', (route) => {
+    const run = route === 'boulder-tow' ? original(HOURGLASS_SEED, 'ridge-homeward') : original(TOUR_SEED, 'homeward', []);
+    const { sim, pilot } = run;
+    const dog = sim.state.moxie;
+    const lead = sim.state.player;
+    const originalResult = sim.state.debrief;
+    expect(sim.acceptBonus().ok).toBe(true);
+    expect(sim.switchCharacter()).toMatchObject({ ok: false, reason: expect.stringMatching(/lift travel/i) });
+    board(run, 'summit-express');
+    expect(sim.switchCharacter().ok).toBe(true);
+    expect(sim.chooseBonusRoute(route)).toMatchObject({ ok: false, reason: expect.stringMatching(/switch to the lead/i) });
+    expect(sim.switchCharacter().ok).toBe(true);
+    if (route === 'boulder-tow') sim.state.zones['north-bowl'].status = 'open';
+    expect(sim.chooseBonusRoute(route).ok).toBe(true);
+    if (route !== 'summit-express') {
+      board(run, route);
+      expect(sim.switchCharacter().ok).toBe(true);
+      expect(sim.leadBonusOut()).toMatchObject({ ok: false, reason: expect.stringMatching(/switch to the lead/i) });
+      expect(sim.switchCharacter().ok).toBe(true);
+      expect(sim.leadBonusOut().ok).toBe(true);
+    }
+
+    expect(sim.switchCharacter().ok).toBe(true);
+    expect(sim.state.control.owner).toBe('moxie');
+    expect(sim.state.moxie).toBe(dog);
+    expect(sim.state.player).toBe(lead);
+    expect(sim.interact().ok).toBe(false);
+    expect(pilot.runUntil(() => sim.state.phase === 'debrief', 180), sim.state.control.leadStatus).toBe(true);
+    expect(tourOf(sim).bonus).toMatchObject({ stage: 'complete', route, gathered: sim.state.guests.length });
+    expect(sim.state.control.owner).toBe('lead');
+    expect(sim.state.debrief).toBe(originalResult);
+  });
+
   it('reunites a party split between tow terminals when the authorized exit shuts', () => {
     const run = original();
     const { sim, pilot } = run;
@@ -158,11 +191,14 @@ describe('one more ride after the guided tour', () => {
     board(run, 'kestrel-tow');
     sim.state.zones['kestrel-chutes'].status = 'closed';
     expect(sim.leadBonusOut().ok).toBe(false);
+    expect(sim.switchCharacter().ok).toBe(true);
+    expect(sim.state.control.owner).toBe('moxie');
     const lift = LIFTS['kestrel-tow'];
     expect(pilot.runUntil(() => dist(sim.state.player.pos, lift.base) < 28
       && sim.state.guests.every((g) => dist(g.pos, lift.base) < 85)
       && !sim.state.moxie.aboard, 30)).toBe(true);
     expect(tourOf(sim).bonus?.stage).toBe('transfer');
+    expect(sim.state.control.owner).toBe('lead');
     expect(pilot.runUntil(() => sim.state.waypoint?.label === 'Summit Station', 2)).toBe(true);
     expect(sim.checkCancelBonus()).toMatch(/Regroup.*Summit Station/);
     const summit = LIFTS['summit-express'].top;

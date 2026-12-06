@@ -62,6 +62,30 @@ describe('gameplay haptic routing', () => {
     expect(haptic.engine.play('moxie-find')).toMatchObject({ ok: false, reason: 'outranked' });
   });
 
+  it('lets a playable dog find interrupt pawing, and an avalanche interrupt both', () => {
+    const { output, playEffect } = controller();
+    const haptic = new GameHaptics({ output });
+    const { state } = new MissionSim(DEFAULT_SEED);
+    state.control.owner = 'moxie';
+    haptic.prepare(true);
+    haptic.event({ kind: 'moxie', cue: 'dig' }, state);
+    expect(haptic.frame(state, .03)).toMatchObject([{ pattern: 'dog-dig', source: 'event' }]);
+    expect(haptic.engine.isPlaying('dog-dig')).toBe(true);
+    expect(playEffect).toHaveBeenCalled();
+
+    haptic.event({ kind: 'moxie-motion', cue: 'guest' }, state);
+    expect(haptic.frame(state, .03)).toMatchObject([{ pattern: 'moxie-find', source: 'event' }]);
+    expect(haptic.engine.isPlaying('dog-dig')).toBe(false);
+    expect(haptic.engine.isPlaying('moxie-find')).toBe(true);
+
+    expect(haptic.engine.play('avalanche-active')).toMatchObject({ ok: true });
+    expect(haptic.engine.isPlaying('moxie-find')).toBe(false);
+    for (const id of ['dog-bound', 'dog-land', 'moxie-scent', 'dog-bark'] as const) {
+      expect(haptic.engine.play(id)).toMatchObject({ ok: false, reason: 'outranked' });
+    }
+    expect(haptic.engine.play('dog-dig')).toMatchObject({ ok: false });
+  });
+
   it('cancels output for pause and disconnect; does not deliver new disabled effects', () => {
     const pad = controller();
     const haptic = new GameHaptics({ output: pad.output });

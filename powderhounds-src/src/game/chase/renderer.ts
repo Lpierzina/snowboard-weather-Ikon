@@ -1,0 +1,1077 @@
+// Draws the mountain from behind Moxie, on a canvas of its own under the game's. One perspective camera, one
+// depth buffer: the ground, the trees, the buildings, the dog and every figure the scene has out are all placed
+// by their world position and hidden by whatever stands in front of them.
+
+import type { Heightfield, Shading, Sun } from '../terrain3d/heightfield';
+import type { SpriteSheet } from '../terrain3d/sprites';
+import type { Standing } from '../terrain3d/standing';
+import type { Structures } from '../terrain3d/structures';
+import { DOG_VERTEX, type DogMesh } from './dog';
+import type { GroundOverlay } from './overlay';
+import type { ChaseRig, HeightAt } from './rig';
+import { DOG_FRAG, DOG_VERT, GRID_VERT, GROUND_FRAG, PATCH_VERT, SKY_FRAG, SKY_VERT, SNOW_FRAG, SNOW_VERT, SOLID_FRAG, SOLID_VERT, SPRITE_FRAG, SPRITE_VERT, TREE_FRAG, TREE_VERT } from './shaders';
+
+export type ChaseDetail = 'high' | 'low';
+
+export interface ChaseAssets {
+  field: Heightfield;
+  shading: Shading;
+  sun: Sun;
+  standing: readonly Standing[];
+  sheet: SpriteSheet;
+  structures: Structures;
+  /** The painted runs, roads and pads, and the world rectangle the picture covers. */
+  decal: HTMLCanvasElement;
+  drape: { x: number; y: number; w: number; h: number };
+  world: { width: number; height: number };
+  /** The rules' own height under any point. */
+  ground: HeightAt;
+}
+
+export interface ChaseFrame {
+  rig: ChaseRig;
+  time: number;
+  /** 0 clear, 1 the worst of the storm; how far the eye carries, 0..1; cloud, 0..1. */
+  storm: number;
+  visibility: number;
+  cloud: number;
+  /** Flakes to draw, and how far the air has carried them since the last frame: east, south, up. */
+  flakes: number;
+  drift: { x: number; y: number; z: number };
+  dog: { x: number; y: number; ground: number; heading: number; shadow: number; mesh: DogMesh | null };
+  scent: { x: number; y: number; strength: number };
+  dig: { x: number; y: number; progress: number };
+  overlay: GroundOverlay | null;
+  /** Where the ground lattice is centred: a little ahead of her, where the camera looks. */
+  patch: { x: number; y: number };
+}
+
+export interface ChaseStats {
+  /** Milliseconds of this thread spent issuing the frame, and of the GPU drawing it where the browser will say. */
+  drawMs: number;
+  gpuMs: number | null;
+  triangles: number;
+  drawCalls: number;
+  chunks: number;
+  trees: number;
+  sprites: number;
+  flakes: number;
+  /** Height samples taken from the rules this frame for the ground round her, and the time they took. */
+  samples: number;
+  sampleMs: number;
+  /** Drawing surface in device pixels, and the share of full resolution it is held at. */
+  width: number;
+  height: number;
+  scale: number;
+  frames: number;
+}
+
+/** Which of the scene's pictures a sprite is cut from. */
+export const SHEET = { atlas: 0, characters: 1, plain: 2 } as const;
+const QUAD = 22;
+const SPRITE_VERTEX = 9;
+const MAX_QUADS = 2600;
+const CHUNK = 32;
+const MAX_FLAKES = 2200;
+const SNOW_BOX = [560, 560, 280] as const;
+
+class Program {
+  readonly program: WebGLProgram;
+  private readonly uniforms = new Map<string, WebGLUniformLocation | null>();
+  constructor(private readonly gl: WebGL2RenderingContext, vertex: string, fragment: string) {
+    const compile = (type: number, source: string): WebGLShader => {
+      const shader = gl.createShader(type) as WebGLShader;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`Follow camera shader: ${gl.getShaderInfoLog(shader)}`);
+      return shader;
+    };
+    const program = gl.createProgram() as WebGLProgram;
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, vertex));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`Follow camera program: ${gl.getProgramInfoLog(program)}`);
+    this.program = program;
+  }
+  u(name: string): WebGLUniformLocation | null {
+    let at = this.uniforms.get(name);
+    if (at === undefined) {
+      at = this.gl.getUniformLocation(this.program, name);
+      this.uniforms.set(name, at);
+    }
+    return at;
+  }
+}
+
+/** A repeating picture of smooth noise: three independent fields, for snow drift, rock and cloud. */
+function noiseTexture(size: number): Uint8Array {
+  const out = new Uint8Array(size * size * 4);
+  let seed = 0x2f6e2b1;
+  const random = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let channel = 0; channel < 3; channel++) {
+    const sum = new Float32Array(size * size);
+    let weight = 0;
+    for (const [cells, amount] of [[4, 0.5], [8, 0.3], [16, 0.2], [32, 0.13], [64, 0.08]] as const) {
+      const grid = new Float32Array(cells * cells);
+      for (let i = 0; i < grid.length; i++) grid[i] = random();
+      weight += amount;
+      for (let y = 0; y < size; y++) {
+        const v = (y / size) * cells;
+        const j = Math.floor(v);
+        const fy = v - j;
+        const sy = fy * fy * (3 - 2 * fy);
+        for (let x = 0; x < size; x++) {
+          const u = (x / size) * cells;
+          const i = Math.floor(u);
+          const fx = u - i;
+          const sx = fx * fx * (3 - 2 * fx);
+          const a = grid[(j % cells) * cells + (i % cells)];
+          const b = grid[(j % cells) * cells + ((i + 1) % cells)];
+          const c = grid[((j + 1) % cells) * cells + (i % cells)];
+          const d = grid[((j + 1) % cells) * cells + ((i + 1) % cells)];
+          sum[y * size + x] += (a + (b - a) * sx + (c - a + (a - b - c + d) * sx) * sy) * amount;
+        }
+      }
+    }
+    for (let i = 0; i < sum.length; i++) out[i * 4 + channel] = Math.max(0, Math.min(255, Math.round(((sum[i] / weight - 0.5) * 2.1 + 0.5) * 255)));
+  }
+  for (let i = 3; i < out.length; i += 4) out[i] = 255;
+  return out;
+}
+
+/** The scene's sprites for one frame, as quads in the world: four corners, a cut of a picture, a tint. */
+export class SpriteList {
+  readonly quads = new Float32Array(MAX_QUADS * QUAD);
+  count = 0;
+  private right = [1, 0, 0];
+  private up = [0, 0, 1];
+  private eye = [0, 0, 0];
+  private forward = [0, 1, 0];
+  private origin = [0, 0, 0];
+  private matrix: Float32Array | undefined;
+
+  begin(rig: ChaseRig): void {
+    this.count = 0;
+    this.matrix = rig.matrix;
+    // Figures stand upright; seen from high above they lean back to face the lens, as the field view draws them.
+    const lean = Math.min(1, Math.max(0, (Math.asin(Math.min(1, Math.max(-1, -rig.forward[2]))) - 0.75) / 0.6));
+    const steep = lean * lean * (3 - 2 * lean);
+    const flat = Math.hypot(rig.right[0], rig.right[1]) || 1;
+    this.right = [rig.right[0] / flat, rig.right[1] / flat, 0];
+    const ux = rig.up[0] * steep;
+    const uy = rig.up[1] * steep;
+    const uz = 1 - steep + rig.up[2] * steep;
+    const n = Math.hypot(ux, uy, uz) || 1;
+    this.up = [ux / n, uy / n, uz / n];
+    this.eye = [rig.eye[0], rig.eye[1], rig.eye[2]];
+    this.forward = [rig.forward[0], rig.forward[1], rig.forward[2]];
+    this.origin = [rig.origin[0], rig.origin[1], rig.origin[2]];
+  }
+
+  get billboardRight(): readonly number[] { return this.right; }
+  get billboardUp(): readonly number[] { return this.up; }
+
+  private depth(x: number, y: number, h: number): number {
+    return (x - this.eye[0]) * this.forward[0] + (y - this.eye[1]) * this.forward[1] + (h - this.eye[2]) * this.forward[2];
+  }
+
+  private put(sheet: number, key: number, u0: number, v0: number, u1: number, v1: number, tint: number, alpha: number): Float32Array | null {
+    if (this.count >= MAX_QUADS) return null;
+    const q = this.quads;
+    const at = this.count++ * QUAD;
+    q[at + 12] = u0; q[at + 13] = v0; q[at + 14] = u1; q[at + 15] = v1;
+    q[at + 16] = (((tint >> 16) & 255) / 255) * alpha;
+    q[at + 17] = (((tint >> 8) & 255) / 255) * alpha;
+    q[at + 18] = ((tint & 255) / 255) * alpha;
+    q[at + 19] = alpha;
+    q[at + 20] = sheet;
+    q[at + 21] = key;
+    return q;
+  }
+
+  /** Skip only quads entirely on the same outside of a clip plane, including their corners. */
+  private cull(at: number): void {
+    const m = this.matrix;
+    if (!m) return;
+    const q = this.quads;
+    let shared = 31;
+    for (let k = at; k < at + 12 && shared !== 0; k += 3) {
+      const x = q[k], y = q[k + 1], z = q[k + 2];
+      const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      shared &= (cx < -w ? 1 : 0) | (cx > w ? 2 : 0) | (cy < -w ? 4 : 0) | (cy > w ? 8 : 0) | (w < 0 ? 16 : 0);
+    }
+    if (shared) this.count--;
+  }
+
+  /**
+   * A sprite standing at a point of the world: `w` by `h` world units, held at (`ox`, `oy`) of itself, turned by
+   * `rotation` in its own plane. `top` draws it over everything, for a marker that must not be lost behind a tree.
+   */
+  upright(sheet: number, x: number, y: number, height: number, w: number, h: number, ox: number, oy: number, u0: number, v0: number, u1: number, v1: number,
+    rotation: number, tint: number, alpha: number, top: boolean, aside = 0): void {
+    const depth = this.depth(x, y, height);
+    if (depth < 2 || depth > 5200) return;
+    const q = this.put(sheet, top ? -1e6 + depth : depth, u0, v0, u1, v1, tint, alpha);
+    if (!q) return;
+    const at = (this.count - 1) * QUAD;
+    const c = Math.cos(rotation);
+    const s = Math.sin(rotation);
+    const r = this.right;
+    const u = this.up;
+    const ax = x + r[0] * aside - this.origin[0];
+    const ay = y + r[1] * aside - this.origin[1];
+    const az = height - this.origin[2];
+    // Top left, top right, bottom right, bottom left, as the picture has them.
+    for (let k = 0; k < 4; k++) {
+      const lx = (k === 0 || k === 3 ? -ox : 1 - ox) * w;
+      const ly = (k < 2 ? -oy : 1 - oy) * h;
+      const px = lx * c - ly * s;
+      const py = lx * s + ly * c;
+      q[at + k * 3] = ax + r[0] * px - u[0] * py;
+      q[at + k * 3 + 1] = ay + r[1] * px - u[1] * py;
+      q[at + k * 3 + 2] = az + r[2] * px - u[2] * py;
+    }
+    this.cull(at);
+  }
+
+  /** A sprite lying on the snow: a shadow, a print, a pad. `ground` is the rules' height. */
+  flat(sheet: number, x: number, y: number, w: number, h: number, ox: number, oy: number, u0: number, v0: number, u1: number, v1: number,
+    rotation: number, tint: number, alpha: number, ground: HeightAt, lift = 0.35): void {
+    const depth = this.depth(x, y, ground(x, y));
+    if (depth < -80 || depth > 3200) return;
+    const q = this.put(sheet, 1e6 + depth, u0, v0, u1, v1, tint, alpha);
+    if (!q) return;
+    const at = (this.count - 1) * QUAD;
+    const c = Math.cos(rotation);
+    const s = Math.sin(rotation);
+    for (let k = 0; k < 4; k++) {
+      const lx = (k === 0 || k === 3 ? -ox : 1 - ox) * w;
+      const ly = (k < 2 ? -oy : 1 - oy) * h;
+      const px = x + lx * c - ly * s;
+      const py = y + lx * s + ly * c;
+      q[at + k * 3] = px - this.origin[0];
+      q[at + k * 3 + 1] = py - this.origin[1];
+      q[at + k * 3 + 2] = ground(px, py) + lift - this.origin[2];
+    }
+    this.cull(at);
+  }
+
+  /** A length of rope or tape between two points in the air, as wide on the screen as `width` world units. */
+  ribbon(x0: number, y0: number, h0: number, x1: number, y1: number, h1: number, width: number, tint: number, alpha: number): void {
+    const depth = this.depth((x0 + x1) / 2, (y0 + y1) / 2, (h0 + h1) / 2);
+    if (depth < 2 || depth > 2600) return;
+    const q = this.put(SHEET.plain, depth, 0, 0, 1, 1, tint, alpha);
+    if (!q) return;
+    const at = (this.count - 1) * QUAD;
+    const half = width / 2;
+    const o = this.origin;
+    const corners = [x0, y0, h0 + half, x1, y1, h1 + half, x1, y1, h1 - half, x0, y0, h0 - half];
+    for (let k = 0; k < 12; k++) q[at + k] = corners[k] - o[k % 3];
+    this.cull(at);
+  }
+}
+
+export class ChaseRenderer {
+  readonly canvas: HTMLCanvasElement;
+  readonly sprites = new SpriteList();
+  readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
+  lost = false;
+  /** Share of full resolution the surface is drawn at; lowered while frames run long. */
+  scale = 1;
+
+  private readonly gl: WebGL2RenderingContext;
+  private readonly grid: Program;
+  private readonly patch: Program;
+  private readonly solid: Program;
+  private readonly dog: Program;
+  private readonly tree: Program;
+  private readonly sprite: Program;
+  private readonly snow: Program;
+  private readonly sky: Program;
+  private readonly timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
+  private query: WebGLQuery | null = null;
+  private pending: WebGLQuery | null = null;
+
+  private gridVao!: WebGLVertexArrayObject;
+  private gridIndex!: WebGLBuffer;
+  private farIndex!: WebGLBuffer;
+  private farCount = 0;
+  private chunks: { start: number; count: number; x0: number; x1: number; y0: number; y1: number; lo: number; hi: number }[] = [];
+  private patchVao!: WebGLVertexArrayObject;
+  private patchCount = 0;
+  private solidVao!: WebGLVertexArrayObject;
+  private solidCount = 0;
+  private dogVao!: WebGLVertexArrayObject;
+  private dogBuffer!: WebGLBuffer;
+  private treeVao!: WebGLVertexArrayObject;
+  private treeCount = 0;
+  private spriteVao!: WebGLVertexArrayObject;
+  private spriteBuffer!: WebGLBuffer;
+  private readonly spriteData = new Float32Array(MAX_QUADS * 6 * SPRITE_VERTEX);
+  private readonly order = new Uint16Array(MAX_QUADS);
+  private snowVao!: WebGLVertexArrayObject;
+  private emptyVao!: WebGLVertexArrayObject;
+
+  private decal!: WebGLTexture;
+  private shade!: WebGLTexture;
+  private noise!: WebGLTexture;
+  private overlay!: WebGLTexture;
+  private overlayVersion = -1;
+  private heights!: WebGLTexture;
+  private sheet!: WebGLTexture;
+  private readonly sheets: (WebGLTexture | null)[] = [null, null, null];
+  private shadeRect = [0, 0, 1, 1];
+
+  // The ground round Moxie: a wrapping lattice of heights taken straight from the rules.
+  private readonly side = 256;
+  private readonly spacing = 3;
+  private cells = 176;
+  private readonly lattice = new Float32Array(256 * 256);
+  private latticeX = 0;
+  private latticeY = 0;
+  private latticeValid = false;
+  private far = 2;
+  private reach = 1200;
+  private drift = [0, 0, 0];
+  private detail: ChaseDetail;
+
+  static create(assets: ChaseAssets, detail: ChaseDetail, software: boolean): ChaseRenderer | null {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: !software, depth: true, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    if (!gl) return null;
+    return new ChaseRenderer(canvas, gl, assets, detail, software);
+  }
+
+  private constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, private readonly assets: ChaseAssets, detail: ChaseDetail, private readonly software: boolean) {
+    this.canvas = canvas;
+    this.gl = gl;
+    this.detail = detail;
+    canvas.className = 'terrain3d chase3d';
+    canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', visibility: 'hidden' });
+    canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      this.lost = true;
+    });
+    this.grid = new Program(gl, GRID_VERT, GROUND_FRAG);
+    this.patch = new Program(gl, PATCH_VERT, GROUND_FRAG);
+    this.solid = new Program(gl, SOLID_VERT, SOLID_FRAG);
+    this.dog = new Program(gl, DOG_VERT, DOG_FRAG);
+    this.tree = new Program(gl, TREE_VERT, TREE_FRAG);
+    this.sprite = new Program(gl, SPRITE_VERT, SPRITE_FRAG);
+    this.snow = new Program(gl, SNOW_VERT, SNOW_FRAG);
+    this.sky = new Program(gl, SKY_VERT, SKY_FRAG);
+    this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    this.scale = software ? 0.5 : 1;
+    this.applyDetail();
+    this.buildGrid();
+    this.buildPatch();
+    this.buildSolids();
+    this.buildTrees();
+    this.buildDynamic();
+    this.buildTextures();
+  }
+
+  setDetail(detail: ChaseDetail): void {
+    if (detail === this.detail) return;
+    this.detail = detail;
+    this.applyDetail();
+    this.buildFar();
+    this.buildPatch();
+    this.latticeValid = false;
+  }
+
+  private applyDetail(): void {
+    const low = this.detail === 'low';
+    // Keep exact relief under the dog on software WebGL. Use fewer vertices where
+    // a low-resolution drawing surface would not resolve the full mesh anyway.
+    this.far = this.software ? (low ? 8 : 6) : low ? 4 : 2;
+    this.reach = this.software ? (low ? 460 : 600) : low ? 720 : 1200;
+    this.cells = this.software ? (low ? 80 : 104) : low ? 128 : 176;
+  }
+
+  // --- geometry --------------------------------------------------------------
+
+  private buildGrid(): void {
+    const gl = this.gl;
+    const { field, shading } = this.assets;
+    const { nx, ny } = field;
+    const bytes = new ArrayBuffer(nx * ny * 16);
+    const floats = new Float32Array(bytes);
+    const normals = new Int8Array(bytes);
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const v = j * nx + i;
+        floats[v * 4] = field.xs.coords[i];
+        floats[v * 4 + 1] = field.ys.coords[j];
+        floats[v * 4 + 2] = field.heights[v];
+        normals[v * 16 + 12] = shading.normals[v * 3];
+        normals[v * 16 + 13] = shading.normals[v * 3 + 1];
+        normals[v * 16 + 14] = shading.normals[v * 3 + 2];
+      }
+    }
+    this.gridVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.gridVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.BYTE, true, 16, 12);
+
+    // Full resolution, in blocks that can be left out when they are behind the camera or far from her.
+    const indices = new Uint32Array((nx - 1) * (ny - 1) * 6);
+    let at = 0;
+    this.chunks = [];
+    for (let cj = 0; cj < ny - 1; cj += CHUNK) {
+      for (let ci = 0; ci < nx - 1; ci += CHUNK) {
+        const start = at;
+        let lo = Infinity;
+        let hi = -Infinity;
+        const jEnd = Math.min(ny - 1, cj + CHUNK);
+        const iEnd = Math.min(nx - 1, ci + CHUNK);
+        for (let j = cj; j < jEnd; j++) {
+          for (let i = ci; i < iEnd; i++) {
+            const a = j * nx + i;
+            indices[at++] = a; indices[at++] = a + nx; indices[at++] = a + 1;
+            indices[at++] = a + 1; indices[at++] = a + nx; indices[at++] = a + nx + 1;
+          }
+        }
+        for (let j = cj; j <= jEnd; j++) {
+          for (let i = ci; i <= iEnd; i++) {
+            const h = field.heights[j * nx + i];
+            if (h < lo) lo = h;
+            if (h > hi) hi = h;
+          }
+        }
+        this.chunks.push({ start, count: at - start, x0: field.xs.coords[ci], x1: field.xs.coords[iEnd], y0: field.ys.coords[cj], y1: field.ys.coords[jEnd], lo, hi });
+      }
+    }
+    this.gridIndex = gl.createBuffer() as WebGLBuffer;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.gridIndex);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    this.farIndex = gl.createBuffer() as WebGLBuffer;
+    this.buildFar();
+    gl.bindVertexArray(null);
+  }
+
+  /** The whole mountain at a coarser step, for everything beyond the full-resolution blocks. */
+  private buildFar(): void {
+    const gl = this.gl;
+    const { nx, ny } = this.assets.field;
+    const step = this.far;
+    const columns: number[] = [];
+    const rows: number[] = [];
+    for (let i = 0; i < nx - 1; i += step) columns.push(i);
+    columns.push(nx - 1);
+    for (let j = 0; j < ny - 1; j += step) rows.push(j);
+    rows.push(ny - 1);
+    const indices = new Uint32Array((columns.length - 1) * (rows.length - 1) * 6);
+    let at = 0;
+    for (let j = 0; j < rows.length - 1; j++) {
+      for (let i = 0; i < columns.length - 1; i++) {
+        const a = rows[j] * nx + columns[i];
+        const b = rows[j] * nx + columns[i + 1];
+        const c = rows[j + 1] * nx + columns[i];
+        const d = rows[j + 1] * nx + columns[i + 1];
+        indices[at++] = a; indices[at++] = c; indices[at++] = b;
+        indices[at++] = b; indices[at++] = c; indices[at++] = d;
+      }
+    }
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.farIndex);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    this.farCount = at;
+  }
+
+  private buildPatch(): void {
+    const gl = this.gl;
+    const n = this.cells;
+    const cells = new Float32Array((n + 1) * (n + 1) * 2);
+    for (let j = 0; j <= n; j++) {
+      for (let i = 0; i <= n; i++) {
+        cells[(j * (n + 1) + i) * 2] = i;
+        cells[(j * (n + 1) + i) * 2 + 1] = j;
+      }
+    }
+    const indices = new Uint32Array(n * n * 6);
+    let at = 0;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const a = j * (n + 1) + i;
+        indices[at++] = a; indices[at++] = a + n + 1; indices[at++] = a + 1;
+        indices[at++] = a + 1; indices[at++] = a + n + 1; indices[at++] = a + n + 2;
+      }
+    }
+    this.patchVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.patchVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, cells, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    this.patchCount = at;
+  }
+
+  private buildSolids(): void {
+    const gl = this.gl;
+    const vertices = this.assets.structures.vertices;
+    this.solidVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.solidVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 40, 24);
+    gl.bindVertexArray(null);
+    this.solidCount = vertices.length / 10;
+  }
+
+  /**
+   * The trees. Inside the resort only the ones the rules place are stood up, each exactly where the rules have its
+   * trunk: nothing is drawn there that Moxie could run through. Outside it the foothills keep their timber.
+   */
+  private buildTrees(): void {
+    const gl = this.gl;
+    const { standing, sheet, world, ground } = this.assets;
+    const data: number[] = [];
+    for (const tree of standing) {
+      const frame = sheet.frames.get(tree.name);
+      if (!frame) continue;
+      const inside = tree.x > 0 && tree.x < world.width && tree.y > 0 && tree.y < world.height;
+      if (tree.fill !== 0 && inside) continue;
+      data.push(tree.x, tree.y, ground(tree.x, tree.y), tree.scale, frame.w, frame.h, frame.oy, 0, frame.u0, frame.v0, frame.u1, frame.v1);
+    }
+    this.treeCount = data.length / 12;
+    this.treeVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.treeVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+    for (let k = 0; k < 3; k++) {
+      gl.enableVertexAttribArray(1 + k);
+      gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, 48, k * 16);
+      gl.vertexAttribDivisor(1 + k, 1);
+    }
+    gl.bindVertexArray(null);
+  }
+
+  private buildDynamic(): void {
+    const gl = this.gl;
+    this.dogVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.dogVao);
+    this.dogBuffer = gl.createBuffer() as WebGLBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dogBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, 9000 * DOG_VERTEX * 4, gl.DYNAMIC_DRAW);
+    for (let k = 0; k < 3; k++) {
+      gl.enableVertexAttribArray(k);
+      gl.vertexAttribPointer(k, 3, gl.FLOAT, false, DOG_VERTEX * 4, k * 12);
+    }
+
+    this.spriteVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.spriteVao);
+    this.spriteBuffer = gl.createBuffer() as WebGLBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.spriteData.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, SPRITE_VERTEX * 4, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, SPRITE_VERTEX * 4, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, SPRITE_VERTEX * 4, 20);
+
+    const seeds = new Float32Array(MAX_FLAKES * 4);
+    let seed = 0x51ed270b;
+    for (let i = 0; i < seeds.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      seeds[i] = seed / 4294967296;
+    }
+    this.snowVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.snowVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, seeds, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    this.emptyVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(null);
+  }
+
+  private texture(unit: number, filter: number, wrap: number): WebGLTexture {
+    const gl = this.gl;
+    const texture = gl.createTexture() as WebGLTexture;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.NEAREST ? gl.NEAREST : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    return texture;
+  }
+
+  private buildTextures(): void {
+    const gl = this.gl;
+    const { field, shading, decal, sheet } = this.assets;
+    const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
+    const soften = (): void => {
+      if (sharp && !this.software) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
+    };
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    this.decal = this.texture(0, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, decal);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    soften();
+
+    // Occlusion, the mountain's own shadow and bare rock, resampled from the height grid onto an even picture.
+    const size = 512;
+    const x0 = field.xs.coords[0];
+    const y0 = field.ys.coords[0];
+    const w = field.xs.coords[field.nx - 1] - x0;
+    const h = field.ys.coords[field.ny - 1] - y0;
+    const pixels = new Uint8Array(size * size * 4);
+    for (let j = 0; j < size; j++) {
+      const gj = Math.min(field.ny - 1, Math.max(0, Math.round(field.ys.index(y0 + ((j + 0.5) / size) * h))));
+      for (let i = 0; i < size; i++) {
+        const gi = Math.min(field.nx - 1, Math.max(0, Math.round(field.xs.index(x0 + ((i + 0.5) / size) * w))));
+        const v = gj * field.nx + gi;
+        const at = (j * size + i) * 4;
+        pixels[at] = shading.occlusion[v];
+        pixels[at + 1] = shading.sunlight[v];
+        pixels[at + 2] = field.rock[v];
+        pixels[at + 3] = 255;
+      }
+    }
+    this.shadeRect = [x0, y0, 1 / w, 1 / h];
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    this.shade = this.texture(1, gl.LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+    this.noise = this.texture(2, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noiseTexture(256));
+    gl.generateMipmap(gl.TEXTURE_2D);
+    soften();
+
+    this.overlay = this.texture(3, this.software ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    if (!this.software) gl.generateMipmap(gl.TEXTURE_2D);
+    soften();
+
+    this.heights = this.texture(4, gl.NEAREST, gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, this.side, this.side, 0, gl.RED, gl.FLOAT, this.lattice);
+
+    this.sheet = this.texture(5, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet.canvas);
+    gl.generateMipmap(gl.TEXTURE_2D);
+
+    this.sheets[SHEET.plain] = this.texture(6, gl.LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+  }
+
+  /** One of the scene's own pictures, sent across as it stands. Called again when the scene has repainted it. */
+  setSheet(which: number, source: TexImageSource): void {
+    if (this.lost) return;
+    const gl = this.gl;
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    if (this.sheets[which]) {
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, this.sheets[which]);
+    } else this.sheets[which] = this.texture(6, gl.LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  }
+
+  // --- the ground round her --------------------------------------------------
+
+  /** Brings the lattice under a point, sampling the rules' height for whatever ground has newly come into it. */
+  private recentre(x: number, y: number): void {
+    const n = this.cells;
+    const d = this.spacing;
+    const side = this.side;
+    const ox = Math.round((x / d - n / 2) / 4) * 4;
+    const oy = Math.round((y / d - n / 2) / 4) * 4;
+    this.stats.samples = 0;
+    this.stats.sampleMs = 0;
+    if (this.latticeValid && ox === this.latticeX && oy === this.latticeY) return;
+    const started = performance.now();
+    const ground = this.assets.ground;
+    const lattice = this.lattice;
+    const px = this.latticeX;
+    const py = this.latticeY;
+    const had = this.latticeValid;
+    let samples = 0;
+    for (let j = oy - 1; j <= oy + n + 1; j++) {
+      const kept = had && j >= py - 1 && j <= py + n + 1;
+      const row = (((j % side) + side) % side) * side;
+      for (let i = ox - 1; i <= ox + n + 1; i++) {
+        if (kept && i >= px - 1 && i <= px + n + 1) continue;
+        lattice[row + (((i % side) + side) % side)] = ground(i * d, j * d);
+        samples++;
+      }
+    }
+    this.latticeX = ox;
+    this.latticeY = oy;
+    this.latticeValid = true;
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.heights);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, side, side, gl.RED, gl.FLOAT, lattice);
+    this.stats.samples = samples;
+    this.stats.sampleMs = performance.now() - started;
+  }
+
+  // --- frame -----------------------------------------------------------------
+
+  /** Sizes the drawing surface for a view of `width` by `height` CSS pixels. */
+  resize(width: number, height: number, ratio: number): void {
+    const cap = this.software ? 1 : this.detail === 'low' ? 1.5 : 2;
+    const k = Math.min(cap, Math.max(1, ratio)) * this.scale;
+    const w = Math.max(2, Math.round(width * k));
+    const h = Math.max(2, Math.round(height * k));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
+  private adaptTick = 0;
+
+  /** Called once a frame with the game's smoothed frame time: gives up resolution while frames run long, and takes it back. */
+  adapt(frameMs: number): void {
+    if (++this.adaptTick < 24) return;
+    this.adaptTick = 0;
+    const gpu = this.stats.gpuMs;
+    const slow = gpu !== null ? gpu > 13 || frameMs > 30 : frameMs > 24;
+    const quick = gpu !== null ? gpu < 6 && frameMs < 20 : frameMs < 17.6;
+    if (slow) this.scale = Math.max(this.software ? 0.35 : 0.55, this.scale - 0.1);
+    else if (quick) this.scale = Math.min(1, this.scale + 0.05);
+  }
+
+  private common(program: Program, frame: ChaseFrame, fog: readonly number[]): void {
+    const gl = this.gl;
+    const rig = frame.rig;
+    gl.useProgram(program.program);
+    gl.uniformMatrix4fv(program.u('uMatrix'), false, rig.matrix);
+    gl.uniform3f(program.u('uOrigin'), rig.origin[0], rig.origin[1], rig.origin[2]);
+    gl.uniform3f(program.u('uEye'), rig.eye[0] - rig.origin[0], rig.eye[1] - rig.origin[1], rig.eye[2] - rig.origin[2]);
+    gl.uniform4f(program.u('uFog'), fog[0], fog[1], fog[2], fog[3]);
+    gl.uniform1f(program.u('uStorm'), frame.storm);
+    const sun = this.assets.sun;
+    gl.uniform3f(program.u('uSun'), sun.x, sun.y, sun.up);
+  }
+
+  private ground(program: Program, frame: ChaseFrame, fog: readonly number[]): void {
+    const gl = this.gl;
+    this.common(program, frame, fog);
+    gl.uniform1i(program.u('uDecal'), 0);
+    gl.uniform1i(program.u('uShade'), 1);
+    gl.uniform1i(program.u('uNoise'), 2);
+    gl.uniform1i(program.u('uOverlay'), 3);
+    const drape = this.assets.drape;
+    gl.uniform4f(program.u('uDrape'), drape.x, drape.y, 1 / drape.w, 1 / drape.h);
+    gl.uniform4f(program.u('uShadeRect'), this.shadeRect[0], this.shadeRect[1], this.shadeRect[2], this.shadeRect[3]);
+    const o = frame.overlay;
+    gl.uniform4f(program.u('uOverlayRect'), o ? o.x : 0, o ? o.y : 0, o ? 1 / o.span : 1, o ? 1 : 0);
+    gl.uniform4f(program.u('uDog'), frame.dog.x, frame.dog.y, frame.dog.heading, frame.dog.shadow);
+    gl.uniform4f(program.u('uScent'), frame.scent.x, frame.scent.y, frame.scent.strength, frame.time);
+    gl.uniform4f(program.u('uDig'), frame.dig.x, frame.dig.y, frame.dig.progress, frame.dog.heading);
+  }
+
+  render(frame: ChaseFrame): void {
+    if (this.lost) return;
+    const gl = this.gl;
+    const stats = this.stats;
+    const started = performance.now();
+    const rig = frame.rig;
+    this.collect();
+    const timer = this.pending ? null : this.timer;
+    if (timer) {
+      this.query = gl.createQuery();
+      if (this.query) gl.beginQuery(timer.TIME_ELAPSED_EXT, this.query);
+    }
+    let triangles = 0;
+    let calls = 0;
+
+    this.recentre(frame.patch.x, frame.patch.y);
+    const o = frame.overlay;
+    if (o && o.version !== this.overlayVersion) {
+      this.overlayVersion = o.version;
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.overlay);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, o.canvas);
+      if (!this.software) gl.generateMipmap(gl.TEXTURE_2D);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    }
+    const textures = [this.decal, this.shade, this.noise, this.overlay, this.heights, this.sheet];
+    for (let unit = 0; unit < textures.length; unit++) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, textures[unit]);
+    }
+
+    // The air. In a whiteout the far slope is gone a few dozen dog-lengths out; on a clear day the eye carries to the ridge.
+    const storm = frame.storm;
+    const range = 230 + 7200 * Math.pow(Math.max(0, Math.min(1, frame.visibility)), 2.2);
+    const fog = [0.80 - 0.06 * storm, 0.87 - 0.09 * storm, 0.95 - 0.13 * storm, 1 / range];
+
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(true);
+    gl.clearDepth(1);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+
+    gl.disable(gl.DEPTH_TEST);
+    const sky = this.sky;
+    gl.useProgram(sky.program);
+    gl.uniform4f(sky.u('uFog'), fog[0], fog[1], fog[2], fog[3]);
+    gl.uniform1f(sky.u('uStorm'), storm);
+    gl.uniform3f(sky.u('uRight'), rig.right[0], rig.right[1], rig.right[2]);
+    gl.uniform3f(sky.u('uUp'), rig.up[0], rig.up[1], rig.up[2]);
+    gl.uniform3f(sky.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
+    const lens = rig.lens;
+    gl.uniform4f(sky.u('uLens'), 1 / lens.sx, 1 / lens.sy, lens.ox, lens.oy);
+    const sun = this.assets.sun;
+    gl.uniform3f(sky.u('uSun'), sun.x, sun.y, sun.up);
+    gl.uniform4f(sky.u('uCloud'), Math.max(0, Math.min(1, frame.cloud)), frame.time * 0.004, frame.time * 0.0017, frame.time);
+    gl.uniform1i(sky.u('uNoise'), 2);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    calls++;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+
+    // Ground, nearest first: the lattice round her, then the full grid out to `reach`, then the rest of the mountain.
+    const d = this.spacing;
+    const half = (this.cells * d) / 2;
+    const px = (this.latticeX + this.cells / 2) * d;
+    const py = (this.latticeY + this.cells / 2) * d;
+    this.ground(this.patch, frame, fog);
+    gl.uniform1i(this.patch.u('uHeights'), 4);
+    gl.uniform4f(this.patch.u('uLattice'), this.latticeX, this.latticeY, d, this.side);
+    gl.uniform4f(this.patch.u('uHole'), 0, 0, 0, 0);
+    gl.bindVertexArray(this.patchVao);
+    gl.drawElements(gl.TRIANGLES, this.patchCount, gl.UNSIGNED_INT, 0);
+    triangles += this.patchCount / 3;
+    calls++;
+
+    this.ground(this.grid, frame, fog);
+    gl.uniform4f(this.grid.u('uHole'), px, py, half - 7, 1);
+    gl.bindVertexArray(this.gridVao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.gridIndex);
+    const reach = this.reach;
+    const cx = frame.dog.x;
+    const cy = frame.dog.y;
+    let drawn = 0;
+    for (const chunk of this.chunks) {
+      if (chunk.x1 < cx - reach || chunk.x0 > cx + reach || chunk.y1 < cy - reach || chunk.y0 > cy + reach) continue;
+      if (!this.inView(rig, chunk)) continue;
+      gl.drawElements(gl.TRIANGLES, chunk.count, gl.UNSIGNED_INT, chunk.start * 4);
+      triangles += chunk.count / 3;
+      drawn++;
+    }
+    calls += drawn;
+    gl.uniform4f(this.grid.u('uHole'), cx, cy, reach - 40, 1);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.farIndex);
+    gl.drawElements(gl.TRIANGLES, this.farCount, gl.UNSIGNED_INT, 0);
+    triangles += this.farCount / 3;
+    calls++;
+
+    this.common(this.solid, frame, fog);
+    gl.bindVertexArray(this.solidVao);
+    gl.drawArrays(gl.TRIANGLES, 0, this.solidCount);
+    triangles += this.solidCount / 3;
+    calls++;
+
+    const mesh = frame.dog.mesh;
+    const dogAt = rig.project(frame.dog.x, frame.dog.y, frame.dog.ground + 16);
+    if (mesh && mesh.count > 0) {
+      this.common(this.dog, frame, fog);
+      gl.uniform3f(this.dog.u('uBase'), frame.dog.x, frame.dog.y, frame.dog.ground);
+      gl.bindVertexArray(this.dogVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dogBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.data, 0, mesh.count * DOG_VERTEX);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      triangles += mesh.count / 3;
+      calls++;
+    }
+
+    const list = this.sprites;
+    this.common(this.tree, frame, fog);
+    const r = list.billboardRight;
+    const u = list.billboardUp;
+    gl.uniform3f(this.tree.u('uRight'), r[0], r[1], r[2]);
+    gl.uniform3f(this.tree.u('uUp'), u[0], u[1], u[2]);
+    gl.uniform3f(this.tree.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
+    const dpr = this.canvas.height / rig.height;
+    gl.uniform4f(this.tree.u('uDogView'), dogAt.x * dpr, this.canvas.height - dogAt.y * dpr, dogAt.depth, mesh ? 1 : 0);
+    gl.uniform1f(this.tree.u('uPixels'), this.canvas.height);
+    gl.uniform1i(this.tree.u('uSheet'), 5);
+    gl.bindVertexArray(this.treeVao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.treeCount);
+    triangles += this.treeCount * 2;
+    calls++;
+
+    // The scene's own sprites, far to near, over everything solid.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    const runs = this.runs;
+    if (runs.length) {
+      this.common(this.sprite, frame, fog);
+      gl.uniform1i(this.sprite.u('uTexture'), 6);
+      gl.uniform3f(this.sprite.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
+      gl.uniform4f(this.sprite.u('uDogView'), dogAt.x * dpr, this.canvas.height - dogAt.y * dpr, dogAt.depth, mesh ? 1 : 0);
+      gl.uniform3f(this.sprite.u('uNear'), dogAt.depth * 0.16, dogAt.depth * 0.46, this.canvas.height);
+      gl.bindVertexArray(this.spriteVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.spriteData, 0, list.count * 6 * SPRITE_VERTEX);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      for (let i = 0; i < runs.length; i += 4) {
+        const texture = this.sheets[runs[i]];
+        if (!texture) continue;
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        const kind = runs[i + 3];
+        if (kind === 2) gl.disable(gl.DEPTH_TEST);
+        else gl.enable(gl.DEPTH_TEST);
+        gl.polygonOffset(kind === 1 ? -2 : 0, kind === 1 ? -4 : 0);
+        gl.uniform1f(this.sprite.u('uLit'), kind === 2 ? 0 : 1);
+        gl.drawArrays(gl.TRIANGLES, runs[i + 1] * 6, runs[i + 2] * 6);
+        calls++;
+      }
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.enable(gl.DEPTH_TEST);
+      triangles += list.count * 2;
+    }
+
+    const flakes = Math.min(MAX_FLAKES, Math.max(0, Math.round(frame.flakes)));
+    for (let k = 0; k < 3; k++) this.drift[k] = (this.drift[k] + [frame.drift.x, frame.drift.y, frame.drift.z][k]) % (SNOW_BOX[k] * 64);
+    if (flakes > 0) {
+      this.common(this.snow, frame, fog);
+      gl.uniform3f(this.snow.u('uBox'), SNOW_BOX[0], SNOW_BOX[1], SNOW_BOX[2]);
+      gl.uniform3f(this.snow.u('uDrift'), this.drift[0], this.drift[1], this.drift[2]);
+      const ahead = SNOW_BOX[0] * 0.36;
+      gl.uniform3f(this.snow.u('uCentre'), rig.eye[0] + rig.forward[0] * ahead, rig.eye[1] + rig.forward[1] * ahead, rig.eye[2] + rig.forward[2] * ahead);
+      gl.uniform3f(this.snow.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
+      gl.uniform1f(this.snow.u('uPoint'), rig.pixelsPerUnit(1) * dpr);
+      gl.uniform1f(this.snow.u('uStrength'), 0.85 - 0.2 * storm);
+      gl.bindVertexArray(this.snowVao);
+      gl.drawArrays(gl.POINTS, 0, flakes);
+      calls++;
+    }
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+
+    if (timer && this.query) {
+      gl.endQuery(timer.TIME_ELAPSED_EXT);
+      this.pending = this.query;
+      this.query = null;
+    } else if (this.pending && this.timer) {
+      if (gl.getQueryParameter(this.pending, gl.QUERY_RESULT_AVAILABLE)) {
+        if (!gl.getParameter(this.timer.GPU_DISJOINT_EXT)) stats.gpuMs = (gl.getQueryParameter(this.pending, gl.QUERY_RESULT) as number) / 1e6;
+        gl.deleteQuery(this.pending);
+        this.pending = null;
+      }
+    }
+    stats.triangles = triangles;
+    stats.drawCalls = calls;
+    stats.chunks = drawn;
+    stats.trees = this.treeCount;
+    stats.sprites = list.count;
+    stats.flakes = flakes;
+    stats.width = this.canvas.width;
+    stats.height = this.canvas.height;
+    stats.scale = this.scale;
+    stats.frames++;
+    stats.drawMs += (performance.now() - started - stats.drawMs) * (stats.frames < 4 ? 1 : 0.1);
+  }
+
+  /** Draws a frame and waits for the GPU to finish it. For the browser checks. */
+  timeFrame(frame: ChaseFrame): number {
+    if (this.lost) return 0;
+    const started = performance.now();
+    this.render(frame);
+    this.gl.finish();
+    return performance.now() - started;
+  }
+
+  /** Runs of sprites that share a picture and a way of being drawn: sheet, first quad, quads, kind (0 standing, 1 on the snow, 2 on top). */
+  private readonly runs: number[] = [];
+
+  /** Sorts the frame's sprites far to near and lays their vertices out for one upload. */
+  private collect(): void {
+    const list = this.sprites;
+    const q = list.quads;
+    const n = list.count;
+    const order = this.order;
+    for (let i = 0; i < n; i++) order[i] = i;
+    order.subarray(0, n).sort((a, b) => q[b * QUAD + 21] - q[a * QUAD + 21]);
+    const out = this.spriteData;
+    const runs = this.runs;
+    runs.length = 0;
+    const corner = [0, 1, 2, 0, 2, 3];
+    const us = [12, 14, 14, 12];
+    const vs = [13, 13, 15, 15];
+    for (let i = 0; i < n; i++) {
+      const at = order[i] * QUAD;
+      for (let k = 0; k < 6; k++) {
+        const c = corner[k];
+        const o = (i * 6 + k) * SPRITE_VERTEX;
+        out[o] = q[at + c * 3];
+        out[o + 1] = q[at + c * 3 + 1];
+        out[o + 2] = q[at + c * 3 + 2];
+        out[o + 3] = q[at + us[c]];
+        out[o + 4] = q[at + vs[c]];
+        out[o + 5] = q[at + 16];
+        out[o + 6] = q[at + 17];
+        out[o + 7] = q[at + 18];
+        out[o + 8] = q[at + 19];
+      }
+      const sheet = q[at + 20];
+      const key = q[at + 21];
+      const kind = key > 5e5 ? 1 : key < -5e5 ? 2 : 0;
+      const last = runs.length - 4;
+      if (last >= 0 && runs[last] === sheet && runs[last + 3] === kind) runs[last + 2]++;
+      else runs.push(sheet, i, 1, kind);
+    }
+  }
+
+  private inView(rig: ChaseRig, box: { x0: number; x1: number; y0: number; y1: number; lo: number; hi: number }): boolean {
+    const m = rig.matrix;
+    const o = rig.origin;
+    let left = 0, right = 0, below = 0, above = 0, behind = 0;
+    for (let k = 0; k < 8; k++) {
+      const x = (k & 1 ? box.x1 : box.x0) - o[0];
+      const y = (k & 2 ? box.y1 : box.y0) - o[1];
+      const z = (k & 4 ? box.hi : box.lo) - o[2];
+      const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (cx < -cw) left++;
+      if (cx > cw) right++;
+      if (cy < -cw) below++;
+      if (cy > cw) above++;
+      if (cw < 0) behind++;
+    }
+    return left < 8 && right < 8 && below < 8 && above < 8 && behind < 8;
+  }
+
+  dispose(): void {
+    this.canvas.remove();
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.lost = true;
+  }
+}

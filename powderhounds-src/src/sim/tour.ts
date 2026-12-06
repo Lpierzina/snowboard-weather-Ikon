@@ -29,7 +29,7 @@ import { CARVE, countGuestsIn, turnToward } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, liftPosition, liftTerrainIssue } from './lifts';
 import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
 import { MissionSim, TUNING } from './mission';
-import { OBSTACLE, moveThrough, nearestObstacle, wayAround } from './obstacles';
+import { OBSTACLE, inWall, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
 import { EDGES, MANAGED_ZONE_IDS, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, walkable, zoneAt } from './resort';
 import type { Rng } from './rng';
@@ -39,7 +39,7 @@ import { RIDE_RULES, haltRide, hikeSpeed, paceFactor, rideAccel, steadySpeed, wa
 import { elevation, slopeAt } from './relief';
 import { findRoute, followPath, remainingPath } from './routes';
 import { tourGroupSize } from './scenario';
-import { MOXIE, resumeMoxie, stepMoxie } from './search';
+import { MOXIE, resumeMoxie } from './search';
 import { RELEASE_THRESHOLD, bandLabel, describeSurface } from './snowpack';
 import { buildTourDebrief } from './tour-scoring';
 import type { GateState, RouteSeed, TourDef, TourExposure, TourFeature, TourPreset } from './tour-terrain';
@@ -331,6 +331,8 @@ export class TourSim extends MissionSim {
   private arcs: number[] = [];
   private holdArc = 0;
   private gateId: number | null = null;
+  private autoRegroupGate: number | null = null;
+  private dogGuestSignal: { id: number; at: number } | null = null;
   private gates = new Map<number, number>();
   private markerId = 1;
   private pending: Pending[] = [];
@@ -1655,6 +1657,7 @@ export class TourSim extends MissionSim {
 
   private setHold(name: string, arc: number, gate: number | null): void {
     const t = this.t;
+    this.autoRegroupGate = null;
     t.crest = false;
     t.order = 'hold';
     this.holdArc = arc;
@@ -1908,12 +1911,14 @@ export class TourSim extends MissionSim {
   }
 
   /** A straight line someone could ride: on snow all the way, and not into closed terrain they are not already standing in. */
-  private rideableLine(a: Vec, b: Vec): boolean {
+  private rideableLine(a: Vec, b: Vec, onApprovedLeg = false): boolean {
     const here = zoneAt(a)?.id;
     const steps = Math.max(1, Math.ceil(dist(a, b) / 18));
     for (let k = 0; k <= steps; k++) {
       const p = lerp(a, b, k / steps);
-      if (!rideableSpot(p)) return false;
+      // On an approved leg, the coarse timber planning polygon is not a second collision wall:
+      // the actual trunks and boulders are handled by the existing steering and ride physics.
+      if (onApprovedLeg ? !walkable(p) || inWall(p) : !rideableSpot(p)) return false;
       const zone = zoneAt(p);
       if (zone && zone.id !== here && this.shut(zone.id, p)) return false;
     }
@@ -1993,7 +1998,7 @@ export class TourSim extends MissionSim {
    * walking up it, the Lead gathers them at the top before dropping in: nobody leaves their group on a bootpack.
    */
   override strideToward(toward: Vec, gather = true): boolean {
-    if (this.t.bonus?.stage === 'transfer') return false;
+    if (!this.leadAcceptsInput() || this.t.bonus?.stage === 'transfer') return false;
     const walking = this.state.player.hike !== null;
     const t = this.t;
     // Over the top with guests still on the climb: walk on far enough for the whole group to stand on the way down.
@@ -2018,6 +2023,7 @@ export class TourSim extends MissionSim {
 
   /** The group gathered at the top of a climb is called on as soon as everyone is up. Returns true while the Lead should wait. */
   crestWait(): boolean {
+    if (!this.leadAcceptsInput()) return false;
     const t = this.t;
     if (!t.crest) return false;
     if (this.state.phase !== 'tour' || t.order !== 'hold' || !t.hold) {
@@ -2028,6 +2034,149 @@ export class TourSim extends MissionSim {
     if (this.checkFollow() === null) this.follow();
     t.crest = false;
     return false;
+  }
+
+  protected override dogGroundOpen(p: Vec): boolean {
+    const s = this.state;
+    const bonus = this.t.bonus;
+    if (bonus?.stage === 'descent') return this.bonusGroundOpen(p);
+    if ((bonus?.stage === 'summit' || bonus?.stage === 'tow-top') && bonus.liftId) {
+      return dist(p, LIFTS[bonus.liftId].top) < 110 && this.bonusGroundOpen(p);
+    }
+    const zone = zoneAt(p);
+    if (!zone) return true;
+    if (s.phase === 'incident' && s.incident && dist(p, s.incident.searchArea.center) <= s.incident.searchArea.radius + 135) {
+      if (zone.id === 'hourglass' || this.t.alert?.kind === 'avalanche' && zone.id === this.def.slab.zone) return true;
+    }
+    if (s.phase === 'tour' && this.def.backcountry.includes(zone.id) && !this.entered) return false;
+    return !this.shut(zone.id, p);
+  }
+
+  protected override stepInactiveLead(_dt: number): void {
+    const s = this.state;
+    const t = this.t;
+    const p = s.player;
+    if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
+      this.leadStatus('Everyone is gathered. Switch to Lead to authorize the next step.', true);
+      return;
+    }
+    if (s.phase === 'incident') {
+      if (t.alert && !t.alert.held && this.hold().ok) this.say('Lead', 'Group, hold together here while Moxie searches.', 'info');
+      const marker = this.latestMoxieAlert();
+      const visible = t.guests.find((guest) => guest.status === 'located' && guest.incident === 'lost' && s.guests[guest.id].state !== 'away');
+      if (t.hold && t.hold.gathered < t.hold.of) {
+        this.resetLeadNavigation();
+        this.setBrake(true);
+        this.leadStatus('Lead is gathering the group before responding');
+      } else if ((marker || visible) && !s.patient) {
+        const guest = marker?.personId === undefined ? null : this.guestOf(marker.personId);
+        const surface = visible ?? (guest && marker?.personId !== undefined && this.isSurfaceGuest(marker.personId) && s.guests[guest.id].state !== 'away' ? guest : null);
+        const goal = surface ? s.guests[surface.id].pos : marker!.center;
+        if (t.hold && dist(t.hold.pos, goal) > TOUR.earshot) {
+          this.setBrake(true);
+          this.leadStatus('The find is beyond the group. Switch to Lead to coordinate the response.', true);
+        } else this.approachMoxieAlert(goal, surface ? 42 : 55);
+      } else {
+        this.setBrake(true);
+        this.leadStatus(s.patient || t.guests.some((g) => g.incident === 'lost' && g.status === 'located')
+          ? 'Switch to Lead to help the guest and decide what to do.' : 'Lead is holding with the group while Moxie searches', !!s.patient);
+      }
+      return;
+    }
+    if (s.phase !== 'tour') {
+      this.leadStatus('At muster. Switch to Lead to make the departure decision.', true);
+      return;
+    }
+    if (this.dogGuestSignal) {
+      const { id, at } = this.dogGuestSignal;
+      this.dogGuestSignal = null;
+      if (s.clock.shift - at < 1 && t.guests[id].trouble && this.hold().ok) {
+        this.setBrake(true);
+        this.leadStatus(`Moxie signalled ${t.guests[id].name}. Holding the group here for you.`, true);
+        return;
+      }
+    }
+    if (this.crestWait()) {
+      this.resetLeadNavigation();
+      this.setBrake(true);
+      this.leadStatus('Lead is waiting for the group at the top of the climb');
+      return;
+    }
+    if (t.order === 'hold') {
+      this.resetLeadNavigation();
+      const routine = this.autoRegroupGate !== null && this.autoRegroupGate === this.gateId
+        && !!t.hold && t.hold.gathered >= t.hold.of && t.warnings.length === 0;
+      if (routine && this.follow().ok) {
+        this.autoRegroupGate = null;
+        this.say('Lead', 'Headcount complete. Continuing on the approved line.', 'info');
+      }
+    }
+    if (t.order === 'hold') {
+      this.setBrake(true);
+      if (t.route.every((point) => point.reached)) this.leadStatus('Lead is checking the headcount');
+      else if (t.hold && t.hold.gathered < t.hold.of) this.leadStatus(`Lead is gathering the group ${this.holdWords()}`);
+      else if (!s.control.leadStatus.includes('Switch to Lead')) this.leadStatus('Group holding. Switch to Lead to call Follow Me.', true);
+      return;
+    }
+    const index = t.route.findIndex((point) => !point.reached);
+    if (index < 0 || t.stage === 'complete') {
+      this.setBrake(true);
+      this.leadStatus('Lead is checking the headcount');
+      return;
+    }
+    let next = t.route[index];
+    const prev = t.route[index - 1];
+    const from = t.route[index - 2];
+    // The guest-facing marker can count a pass from sixty metres away. The pilot still follows
+    // the actual bend so it does not cut across timber or the inside of a posted boundary.
+    const bendReach = RIDE_RULES.passAt + 2;
+    if (prev && from && !prev.regroup && dist(p.pos, prev.pos) > bendReach) {
+      const leg = sub(prev.pos, from.pos);
+      const progress = sub(p.pos, from.pos);
+      const axis = normalize(leg);
+      if (progress.x * axis.x + progress.y * axis.y < length(leg) - bendReach) next = prev;
+    }
+    if (this.calling() && t.warnings.some((w) => w.kind === 'refusing' || w.kind === 'hesitating' || w.kind === 'stopped')) {
+      this.hold();
+      this.setBrake(true);
+      this.leadStatus('A guest needs attention. Switch to Lead at the regroup.', true);
+      return;
+    }
+    let steerTo = next.pos;
+    if (prev && next !== prev) {
+      const span = dist(prev.pos, next.pos);
+      if (span > 58) {
+        const progress = closestPointOnPolyline(p.pos, [prev.pos, next.pos]).along;
+        const ahead = Math.min(1, (progress + 58) / span);
+        if (ahead < 1) steerTo = lerp(prev.pos, next.pos, ahead);
+      }
+    }
+    const aim = wayAround(p.pos, steerTo);
+    const look = lerp(p.pos, aim, Math.min(1, (20 + (p.ride?.speed ?? 0) * 0.26) / Math.max(1, dist(p.pos, aim))));
+    const entering = !this.entered && this.def.backcountry.some((id) => zoneAt(look)?.id === id);
+    if (entering || t.offRoute || !this.rideableLine(p.pos, look, true) || !this.dogGroundOpen(look) || this.inDenseDebris(look)) {
+      if (this.checkHold() === null) this.hold();
+      this.setBrake(true);
+      this.leadStatus(entering ? 'At the access gate. Switch to Lead to decide whether to enter.'
+        : 'The approved line is blocked or off-route. Switch to Lead to choose the next move.', true);
+      return;
+    }
+    const expected = TOUR.firstGap + Math.max(0, this.withGroup().length - 1) * TOUR.gap;
+    if (t.spread > expected + 130) {
+      this.resetLeadNavigation();
+      this.setBrake(true);
+      this.leadStatus('Lead is slowing for guests to close the gap');
+      return;
+    }
+    if (this.leadNavigationStalled(next.pos)) {
+      if (this.checkHold() === null) this.hold();
+      this.setBrake(true);
+      this.leadStatus('Lead cannot make progress on this line. Switch to Lead to choose the next move.', true);
+      return;
+    }
+    this.strideToward(steerTo);
+    this.setMoveTarget(steerTo, steerTo !== next.pos || !next.regroup);
+    this.leadStatus(`Lead is guiding toward ${next.name || 'the next marker'}`);
   }
 
   private moveLead(dt: number): void {
@@ -2052,7 +2201,8 @@ export class TourSim extends MissionSim {
       p.channel = null;
       this.toast('Interrupted', 'warn');
     }
-    const out = this.ridePlayer(dt, s.phase === 'tour' && this.t.pace === 'slow' ? TOUR.slowPace : 1);
+    const out = this.ridePlayer(dt, s.phase === 'tour' && (this.t.pace === 'slow' || s.control.owner === 'moxie') ? TOUR.slowPace : 1);
+    if (this.stopInactiveLeadAtBoundary(before)) return;
     if (this.stopAtBonusBoundary(before)) return;
     this.t.stats.distance += out.moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
@@ -2072,6 +2222,7 @@ export class TourSim extends MissionSim {
       }
       const before = p.pos;
       const moved = this.hikePlayer(dt);
+      if (this.stopInactiveLeadAtBoundary(before)) return;
       if (this.stopAtBonusBoundary(before)) return;
       this.t.stats.distance += moved;
       if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
@@ -2096,9 +2247,23 @@ export class TourSim extends MissionSim {
     const moved = dist(from, next);
     p.moving = moved > 0.01;
     p.pos = next;
+    if (this.stopInactiveLeadAtBoundary(from)) return;
     if (this.stopAtBonusBoundary(from)) return;
     this.t.stats.distance += moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
+  }
+
+  private stopInactiveLeadAtBoundary(before: Vec): boolean {
+    const s = this.state;
+    if (s.control.owner !== 'moxie' || !this.dogGroundOpen(before) || this.dogGroundOpen(s.player.pos)) return false;
+    const p = s.player;
+    p.pos = before;
+    if (p.ride) {
+      p.ride.pos = { ...before };
+      haltRide(p.ride);
+    }
+    p.moving = false;
+    return true;
   }
 
   private stopAtBonusBoundary(before: Vec): boolean {
@@ -2131,10 +2296,12 @@ export class TourSim extends MissionSim {
     const further = t.route.reduce((best, p, i) => (p.reached ? i : best), 0);
     t.route.forEach((p, i) => {
       if (p.reached) return;
-      const touched = dist(s.player.pos, p.pos) <= (i === last ? TOUR.endReach : TOUR.reach);
+      const piloting = s.control.owner === 'moxie' && s.phase === 'tour' && t.order === 'follow';
+      const reach = i === last ? TOUR.endReach : piloting ? (p.regroup ? 23 : RIDE_RULES.passAt + 2) : TOUR.reach;
+      const touched = dist(s.player.pos, p.pos) <= reach;
       // Ridden past, not over: beside or beyond it along the line. A plain marker with a later one already reached is behind the Lead too.
       const beyond = here.along >= along[i] + (p.regroup ? TOUR.passBeyond : 0) && here.along <= leg;
-      const passed = i !== last && s.phase === 'tour' && (gather < 0 || i <= gather) && ((beyond && here.distance <= (p.regroup ? TOUR.passRegroup : TOUR.passWidth)) || (!p.regroup && i < further));
+      const passed = !piloting && i !== last && s.phase === 'tour' && (gather < 0 || i <= gather) && ((beyond && here.distance <= (p.regroup ? TOUR.passRegroup : TOUR.passWidth)) || (!p.regroup && i < further));
       if (!touched && !passed) return;
       p.reached = true;
       if (!p.regroup) return;
@@ -2142,6 +2309,7 @@ export class TourSim extends MissionSim {
       // A group already gathering at the top of a climb on the Lead's behalf gathers here instead: it is the marked place for it.
       if (s.phase !== 'tour' || (t.order !== 'follow' && !t.crest)) return;
       this.setHold(p.name, this.leadArc, p.id);
+      if (s.control.owner === 'moxie' && i !== last) this.autoRegroupGate = p.id;
       this.emit({ kind: 'tour', cue: 'hold' });
       this.toast(i === last ? 'Base Lodge: the group comes in behind you' : `Regroup point: ${p.name}. The group gathers here`, 'info');
     });
@@ -3009,7 +3177,9 @@ export class TourSim extends MissionSim {
     }
 
     const who = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-    const text = kind === 'avalanche' ? `${slabName} has released. ${who} ${names.length === 1 ? 'is' : 'are'} under the debris.` : `Moxie has broken from the back of the group. ${who} is not with it.`;
+    const direct = s.control.owner === 'moxie';
+    const text = kind === 'avalanche' ? `${slabName} has released. ${who} ${names.length === 1 ? 'is' : 'are'} under the debris.`
+      : direct ? `${who} is missing from the group.` : `Moxie has broken from the back of the group. ${who} is not with it.`;
     const already = t.order === 'hold';
     if (t.alert) {
       t.alert.guestIds.push(...record.guestIds);
@@ -3029,7 +3199,11 @@ export class TourSim extends MissionSim {
     this.dismount();
     this.emit({ kind: 'tour', cue: 'missing', guestId: first.guestId });
     this.log('dispatch', kind === 'avalanche' ? `${slabName} released under the group: ${who} buried.` : `Moxie broke formation: ${who} missing, last seen ${placeName(first.lastSeen)}.`);
-    if (kind === 'avalanche') {
+    if (direct) {
+      this.say('Dispatch', kind === 'avalanche'
+        ? `Slide in ${slabName}. ${who} ${names.length === 1 ? 'is' : 'are'} missing in the debris. Lead, hold the group clear. Work the search area, Moxie.`
+        : `${who} is missing, last seen ${placeName(first.lastSeen)}. Lead, regroup. Moxie, sweep from the last-known area and bark at a find.`, 'warn');
+    } else if (kind === 'avalanche') {
       this.say('Moxie', `Moxie has left the back of the group and is already on the debris, nose down. ${who} ${names.length === 1 ? 'is' : 'are'} not with it.`, 'dog');
       this.say('Dispatch', `Slide in ${slabName} with your group on it. ${who} ${names.length === 1 ? 'is' : 'are'} missing in the debris. Hold the rest of the group clear and search. Every guest is carrying a beacon: use the Echo Probe.`, 'warn');
     } else {
@@ -3071,7 +3245,7 @@ export class TourSim extends MissionSim {
 
   /** Moxie ranges out on her own whenever there is still somebody to find and she is free to look. */
   private stepSearchParty(): void {
-    if (!this.moxieResume) return;
+    if (!this.moxieResume || this.state.control.owner === 'moxie') return;
     const s = this.state;
     const m = s.moxie;
     const missing = s.people.filter((p) => p.status === 'unlocated').length;
@@ -3101,6 +3275,11 @@ export class TourSim extends MissionSim {
   private guestOf(personId: number): TourGuest | null {
     const i = this.riders.findIndex((r) => r.personId === personId);
     return i >= 0 ? this.t.guests[i] : null;
+  }
+
+  private isSurfaceGuest(personId: number): boolean {
+    const rider = this.riders.find((r) => r.personId === personId);
+    return rider?.truth === 'lost' || rider?.truth === 'injury';
   }
 
   private stepIncident(dt: number): void {
@@ -3147,6 +3326,7 @@ export class TourSim extends MissionSim {
         continue;
       }
       if (person.excavated || (r.truth !== 'lost' && r.truth !== 'injury')) continue;
+      if (s.control.owner === 'moxie' && person.status === 'unlocated') continue;
       const at = this.missingAt(r.personId);
       if (!at) continue;
       const range = person.status === 'located' ? TOUR.sightAfterAlert : TOUR.sight;
@@ -3553,7 +3733,7 @@ export class TourSim extends MissionSim {
 
   override currentInteraction(): Interaction | null {
     const s = this.state;
-    if (s.phase === 'briefing' || s.phase === 'debrief' || s.phase === 'muster') return null;
+    if (!this.leadAcceptsInput() || s.phase === 'briefing' || s.phase === 'debrief' || s.phase === 'muster') return null;
     const bonus = this.t.bonus;
     if (bonus?.stage === 'transfer') {
       if (!bonus.liftId || this.nearbyLift() !== bonus.liftId || this.transfer?.boarding) return null;
@@ -3647,6 +3827,7 @@ export class TourSim extends MissionSim {
 
   override abilities(droneTarget: ZoneId | null = null): AbilityStatus[] {
     const list = super.abilities(droneTarget);
+    if (!this.leadAcceptsInput()) return list;
     const cannon = list.find((a) => a.id === 'ridge-cannon');
     if (cannon) {
       const reason = this.checkCannon(this.def.controlZone);
@@ -3719,6 +3900,7 @@ export class TourSim extends MissionSim {
       const tr = this.transfer;
       const issue = liftTerrainIssue(tr.id, s.zones, this.bonusTerrain, s.debris);
       if (issue) {
+        this.reclaimLeadForTransition(true);
         t.bonus.stage = 'transfer';
         t.bonus.note = `${issue}. Patrol is bringing everyone back to the lower terminal.`;
         tr.recovering = true;
@@ -3729,6 +3911,8 @@ export class TourSim extends MissionSim {
     }
     if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
       this.stepLifts(dt);
+      this.driveInactiveLead(dt);
+      this.stepSweep(dt);
       return;
     }
     if (t.bonus?.stage === 'descent') this.stepLifts(dt);
@@ -3736,6 +3920,7 @@ export class TourSim extends MissionSim {
     const descending = s.phase === 'tour' || s.phase === 'incident';
     if (descending) {
       t.clock += dt;
+      this.driveInactiveLead(dt);
       this.moveLead(dt);
       this.stepChannel(dt);
       this.stepMarkers();
@@ -3747,7 +3932,7 @@ export class TourSim extends MissionSim {
       this.stepIncident(dt);
       this.stepClosed(dt);
       this.stepFlow(dt);
-    }
+    } else this.driveInactiveLead(dt);
     this.stepTomas(dt);
     this.stepTransport(dt);
     this.stepDrone(dt);
@@ -3774,11 +3959,13 @@ export class TourSim extends MissionSim {
     let anchor = s.player.pos;
     let facing = s.player.facing;
     let cue: string | null = null;
-    if (s.phase !== 'incident') {
+    if (s.phase !== 'incident' && s.control.owner === 'lead') {
       const line = this.line();
       const rear = line.length > 0 ? line[line.length - 1] : -1;
       const watched = t.warnings.length > 0 ? t.guests[t.warnings[0].guestId] : null;
-      if (s.phase === 'muster') {
+      if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
+        cue = 'Waiting with the group at the lift';
+      } else if (s.phase === 'muster') {
         const rows = musterRows(t.guests.length);
         facing = this.musterDir;
         anchor = sub(s.player.pos, scale(facing, MUSTER.first + rows * MUSTER.row - 38));
@@ -3799,30 +3986,47 @@ export class TourSim extends MissionSim {
         cue = 'With you';
       }
     }
-    stepMoxie(
-      m,
-      this.moxieBrain,
-      {
+    this.stepMoxieControl(dt, {
         playerPos: anchor,
         playerFacing: facing,
         playerMode: 'foot',
         catPos: s.cat.pos,
         truth: this.moxieTruth(),
         emit: (e) => this.emit(e),
-        say: (text) => this.say('Moxie', text.replace('Check it with the Echo Probe.', 'Go to her: someone is in there.'), 'dog'),
+        say: (text) => this.say('Moxie', s.control.owner === 'lead' ? text.replace('Check it with the Echo Probe.', 'Go to her: someone is in there.') : text, 'dog'),
         mark: (kind, center, radius, label, personId) => this.addMarker(kind, center, radius, label, undefined, personId),
         onAlert: (personId) => {
           this.locate(personId, 'moxie');
           s.facts.moxieAlertAt ??= s.clock.shift;
           const g = this.guestOf(personId);
+          if (g && s.control.owner === 'moxie' && this.isSurfaceGuest(personId)) {
+            const at = this.missingAt(personId);
+            if (at) {
+              const gs = s.guests[g.id];
+              gs.pos = { ...at };
+              gs.facing = normalize(sub(m.pos, at));
+              gs.state = 'waiting';
+            }
+          }
           this.log('search', `Moxie alerted ${this.clockText(s.clock.incident ?? 0)} after she broke formation${g ? `: ${g.name}` : ''}.`);
         },
         onInterest: () => {
           s.facts.moxieInterests++;
         },
-      },
-      dt,
-    );
+        guestConcern: (pos) => {
+          if (s.phase !== 'tour') return null;
+          const warning = t.warnings.find((w) => w.kind !== 'lagging' && s.guests[w.guestId].state !== 'away' && dist(s.guests[w.guestId].pos, pos) < 52);
+          if (!warning) return null;
+          const guest = t.guests[warning.guestId];
+          return {
+            name: guest.name,
+            signal: () => {
+              this.dogGuestSignal = { id: guest.id, at: s.clock.shift };
+              this.say('Moxie', `Moxie is barking beside ${guest.name}, who has fallen out of the line.`, 'dog');
+            },
+          };
+        },
+    }, (id) => this.isSurfaceGuest(id) ? this.missingAt(id) : null);
     if (cue && m.state === 'heel') m.cue = cue;
   }
 

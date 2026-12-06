@@ -196,8 +196,20 @@ async function bonusRun(pad, original) {
     return /Pause/.test(prompts) && !/Back/.test(prompts);
   });
   await shot('bonus_summit_choice');
+  await pad.choose('[data-act="bonus-play-moxie"]');
+  await pad.until(() => window.__powderhounds.state.control.owner === 'moxie');
+  assert.equal((await pad.state()).tour.bonus.stage, 'summit', 'Moxie does not approve a run');
+  assert.equal(await pad.page.locator('[data-act="bonus-route"]').count(), 0, 'route decisions stay with the Lead');
+  await pad.update({ button: B.left, value: 1 });
+  try { await pad.until(() => window.__powderhounds.state.control.owner === 'lead'); }
+  finally { await pad.update({ button: B.left, value: 0 }); }
+  assert.deepEqual((await pad.state()).player.pos, summit.player.pos, 'the Lead stayed at the decision point');
   const choice = `[data-act="bonus-route"][data-id="${bonusRoute}"]`;
-  await pad.until((selector) => document.querySelector(selector)?.getAttribute('aria-disabled') === null, choice, 30000);
+  try { await pad.until((selector) => document.querySelector(selector)?.getAttribute('aria-disabled') === null, choice, 30000); }
+  catch (error) {
+    const option = await pad.page.locator(choice).textContent({ timeout: 1000 }).catch(() => 'option missing');
+    throw new Error(`Bonus route did not become available: ${option}`, { cause: error });
+  }
   await pad.choose(choice);
   if (bonusRoute !== 'summit-express') {
     await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'transfer');
@@ -220,20 +232,21 @@ async function tour(pad, seed) {
   await pad.press('x'); // map to HUD
   await pad.choose(`[data-act="tour-preset"][data-id="${seed.startsWith('HOUR') ? 'ridge-homeward' : 'homeward'}"]`);
   assert.equal((await pad.state()).tour.check.ok, true, 'the selected in-bounds route must actually be open');
-  if (bonusRoute === 'kestrel-tow') {
-    await pad.choose('.sector[data-zone="kestrel-chutes"]');
+  if (bonusRoute === 'kestrel-tow' || bonusRoute === 'boulder-tow') {
+    const zone = bonusRoute === 'kestrel-tow' ? 'kestrel-chutes' : 'north-bowl';
+    await pad.choose(`.sector[data-zone="${zone}"]`);
     await pad.until(() => !!document.querySelector('.panel--zone'));
     await pad.choose('[data-act="zone"][data-action="cannon"]');
     await pad.choose('[data-act="dialog-ok"]');
     await pad.until(() => window.__powderhounds.state.cannonCooldown > 0);
     await pad.choose('[data-act="zone"][data-action="tomas"]');
-    await pad.until(() => window.__powderhounds.state.zones['kestrel-chutes'].status === 'rechecked', null, 60000);
+    await pad.until((id) => window.__powderhounds.state.zones[id].status === 'rechecked', zone, 60000);
     await pad.choose('[data-act="zone"][data-action="reopen"]');
-    await pad.until(() => window.__powderhounds.state.zones['kestrel-chutes'].status === 'open');
+    await pad.until((id) => window.__powderhounds.state.zones[id].status === 'open', zone);
     await pad.press('b');
     await pad.press('b');
     await pad.press('x');
-    console.log('  Kestrel Chutes: cannon, patrol recheck and reopening via controller');
+    console.log(`  ${zone}: cannon, patrol recheck and reopening via controller`);
   }
   if (seed.startsWith('HOUR') && arg('shot', null)) {
     await pad.focus('[data-act="tour-meet"]');

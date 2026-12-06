@@ -11,6 +11,8 @@
 
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, normalize, pointInPolygon, scale, sub } from './geometry';
+import { characterSwitchBlock, newControlOwnership } from './control';
+import type { DogInput } from './control';
 import type { BuriedTruth, IncidentTruth } from './dispatch';
 import { classifyEntry, dispatchCall, planIncident } from './dispatch';
 import { droneAirborne, newDrone, planFlight, stepDroneFlight } from './drone';
@@ -45,11 +47,13 @@ import {
   nearestOnNetwork,
   treelineY,
   walkable,
+  zoneAt,
 } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { HitKind } from './obstacles';
-import { OBSTACLE, moveThrough, wayAround } from './obstacles';
+import { OBSTACLE, clearAt, moveThrough, wayAround } from './obstacles';
+import { MoxiePlayer } from './moxie-player';
 import type { RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
 import { RIDE_RULES, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
@@ -58,7 +62,7 @@ import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
 import { SnowField, conditionsOf } from './snow';
 import { patrolWeather } from './weather';
-import type { MoxieBrain, MoxieTruth } from './search';
+import type { MoxieBrain, MoxieContext, MoxieTruth } from './search';
 import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
 import type { Knowledge, SnowpackTruth } from './snowpack';
 import {
@@ -194,6 +198,9 @@ export class MissionSim {
   /** The snow for this shift: the surface under any point, and where it has been ridden. */
   readonly snow: SnowField;
   protected moxieBrain: MoxieBrain = newMoxieBrain();
+  private readonly dogDriver = new MoxiePlayer();
+  private leadAutonomy = false;
+  private leadAttempt: { target: Vec; gap: number; since: number } | null = null;
   protected guestBrains: GuestBrain[];
   protected guestRng: Rng;
   protected nextId = 1;
@@ -299,6 +306,7 @@ export class MissionSim {
       zones,
       mark: null,
       waypoint: null,
+      control: newControlOwnership(),
       player: { pos: { ...START.player }, facing: { x: 0, y: -1 }, mode: 'foot', moving: false, channel: null, moveTarget: null, gear: 'ski', ride: null, hike: null },
       snowmobile: { pos: { ...START.snowmobile }, facing: { x: -0.4, y: -0.9 } },
       moxie: {
@@ -468,6 +476,7 @@ export class MissionSim {
     const s = this.state;
     if (!this.transitions()[s.phase].includes(to)) throw new Error(`Illegal phase transition ${s.phase} -> ${to}`);
     s.phase = to;
+    if (to === 'debrief') this.reclaimLeadForTransition();
     s.clock.phaseElapsed = 0;
     this.emit({ kind: 'phase', phase: to });
   }
@@ -483,9 +492,10 @@ export class MissionSim {
     z.estimate = estimateBand(z.readings, this.#hidden.zones[id], this.#hidden.knowledge[id]);
   }
 
-  protected guard(): Result | null {
+  protected guard(shared = false): Result | null {
     if (this.state.paused) return no('Paused');
     if (this.state.phase === 'debrief') return no('The shift is over');
+    if (!shared && !this.leadAcceptsInput()) return no('Switch to the Lead to do that');
     return null;
   }
 
@@ -496,11 +506,139 @@ export class MissionSim {
   setPaused(paused: boolean): void {
     if (this.state.phase === 'debrief' || this.state.paused === paused) return;
     this.state.paused = paused;
-    if (paused) this.state.facts.pausedCount++;
+    if (paused) {
+      this.state.facts.pausedCount++;
+      this.dogDriver.release();
+    }
   }
 
   togglePause(): void {
     this.setPaused(!this.state.paused);
+  }
+
+  characterSwitchBlock(): string | null {
+    if (this.wrapTimer >= 0) return 'Wait for the mission handover to finish';
+    return this.liftNetwork.locate('lead') ? 'Wait for everyone to unload from transport' : characterSwitchBlock(this.state);
+  }
+
+  /** Swap only the controllers. The existing physical entities, search brain and mission remain in place. */
+  switchCharacter(): Result {
+    const s = this.state;
+    const reason = this.characterSwitchBlock();
+    if (reason) {
+      this.toast(reason, 'warn');
+      return no(reason);
+    }
+    this.clearLeadInput();
+    const c = s.control;
+    c.owner = c.owner === 'lead' ? 'moxie' : 'lead';
+    c.leadStatus = '';
+    this.leadAttempt = null;
+    this.dogDriver.transfer(s);
+    c.notice = `NOW PLAYING: ${c.owner === 'lead' ? 'LEAD' : 'MOXIE'}`;
+    c.noticeUntil = s.clock.shift + 2.4;
+    return OK;
+  }
+
+  setDogInput(input: DogInput): void {
+    if (!this.state.paused && this.state.control.owner === 'moxie') this.dogDriver.setInput(input);
+  }
+
+  protected reclaimLeadForTransition(notice = false): void {
+    const s = this.state;
+    if (s.control.owner !== 'moxie') return;
+    s.control.owner = 'lead';
+    this.clearLeadInput();
+    this.dogDriver.settleForTransition(s);
+    s.control.notice = notice ? 'NOW PLAYING: LEAD' : '';
+    s.control.noticeUntil = notice ? s.clock.shift + 2.4 : 0;
+  }
+
+  protected leadAcceptsInput(): boolean {
+    return this.state.control.owner === 'lead' || this.leadAutonomy;
+  }
+
+  private clearLeadInput(): void {
+    this.input = { x: 0, y: 0 };
+    this.carve = null;
+    this.tuck = 0;
+    this.brake = false;
+    this.brakeAmount = 0;
+    this.through = false;
+    this.state.player.moveTarget = null;
+  }
+
+  protected driveInactiveLead(dt: number): void {
+    if (this.state.control.owner !== 'moxie') return;
+    this.leadAutonomy = true;
+    try {
+      this.clearLeadInput();
+      this.stepInactiveLead(dt);
+    } finally {
+      this.leadAutonomy = false;
+    }
+  }
+
+  protected leadStatus(text: string, radio = false): void {
+    if (this.state.control.leadStatus === text) return;
+    this.state.control.leadStatus = text;
+    if (radio) this.say('Lead', text, 'info');
+  }
+
+  /** Stops a repeating detour that isn't making progress, without affecting manual movement. */
+  protected leadNavigationStalled(target: Vec): boolean {
+    const s = this.state;
+    const gap = dist(s.player.pos, target);
+    const attempt = this.leadAttempt;
+    if (!attempt || dist(attempt.target, target) > 1 || gap < attempt.gap - 8) {
+      this.leadAttempt = { target, gap, since: s.clock.shift };
+      return false;
+    }
+    return s.clock.shift - attempt.since > 4;
+  }
+
+  protected resetLeadNavigation(): void {
+    this.leadAttempt = null;
+  }
+
+  protected stepInactiveLead(_dt: number): void {
+    const s = this.state;
+    const found = this.latestMoxieAlert();
+    if (s.phase === 'incident' && found && !s.patient) {
+      this.approachMoxieAlert(found.center, 55);
+      return;
+    }
+    this.setBrake(true);
+    this.leadStatus(s.phase === 'practice' ? 'Lead is standing by' : 'Lead is holding for your next patrol decision');
+  }
+
+  /** Move only on a visible alert and only across safe ground. Human tools and treatment are never automated. */
+  protected approachMoxieAlert(center: Vec, range: number): void {
+    const p = this.state.player;
+    if (p.mode !== 'foot' || dist(p.pos, center) <= range) {
+      this.setBrake(true);
+      this.leadStatus('At the response point. Switch to Lead to check the find and decide what to do.', true);
+      return;
+    }
+    const aim = wayAround(p.pos, center);
+    const dir = normalize(sub(aim, p.pos));
+    const ahead = add(p.pos, scale(dir, 9));
+    if (this.leadNavigationStalled(center) || length(dir) < 0.01 || !clearAt(ahead, OBSTACLE.rider) || !this.dogGroundOpen(ahead)) {
+      this.leadStatus('The approach is blocked. Switch to Lead to choose a safe way to the find.', true);
+      return;
+    }
+    this.setMoveInput(scale(dir, 0.65));
+    this.leadStatus('I see Moxie’s alert. Approaching to check it.', true);
+  }
+
+  protected latestMoxieAlert() {
+    const s = this.state;
+    for (let i = s.search.markers.length - 1; i >= 0; i--) {
+      const marker = s.search.markers[i];
+      const person = s.people[marker.personId ?? -1];
+      if (marker.kind === 'alert' && person && !person.excavated) return marker;
+    }
+    return null;
   }
 
   /**
@@ -512,6 +650,7 @@ export class MissionSim {
    * axis in it, the ride is steered on that axis alone and `v` moves the player only off their skis or board.
    */
   setMoveInput(v: Vec, analog?: MotionAnalog | null): void {
+    if (!this.leadAcceptsInput()) return;
     this.input = { x: v.x, y: v.y };
     const carve = analog?.carve;
     const tuck = analog?.tuck;
@@ -546,12 +685,14 @@ export class MissionSim {
    * for a trigger: left out, held is all of it, as the key and the on-screen button are.
    */
   setBrake(on: boolean, amount?: number): void {
+    if (!this.leadAcceptsInput()) return;
     this.brake = on;
     this.brakeAmount = !on ? 0 : typeof amount === 'number' && Number.isFinite(amount) ? clamp(amount, 0, 1) : 1;
   }
 
   /** Why the player cannot change what they ride right now, or null. */
   checkGear(): string | null {
+    if (!this.leadAcceptsInput()) return 'Switch to the Lead to change gear';
     if (this.liftNetwork.locate('lead')) return 'Finish using the lift first';
     const ride = this.state.player.ride;
     if (ride && ride.speed > 6) return 'Stop before you change over';
@@ -587,6 +728,7 @@ export class MissionSim {
 
   /** Whether stepping out of the skis or off the board is something this player can do at all right now. */
   canHike(): boolean {
+    if (!this.leadAcceptsInput()) return false;
     if (this.liftNetwork.locate('lead')) return false;
     const p = this.state.player;
     return p.hike !== null || (p.mode === 'ski' && p.ride !== null);
@@ -646,6 +788,7 @@ export class MissionSim {
    * that will not ride and ride the ones that will. `toward` is where the line goes next. Returns true if it changed over.
    */
   strideToward(toward: Vec, _gather = true): boolean {
+    if (!this.leadAcceptsInput()) return false;
     const p = this.state.player;
     // The way there is the way round whatever stands between: a rib of rock is walked round, not through.
     const aim = wayAround(p.pos, toward);
@@ -767,14 +910,14 @@ export class MissionSim {
   // -------------------------------------------------------------------------
 
   markZone(zoneId: ZoneId | null): Result {
-    const blocked = this.guard();
+    const blocked = this.guard(true);
     if (blocked) return blocked;
     this.state.mark = zoneId;
     return OK;
   }
 
   setWaypoint(pos: Vec, label: string, landmarkId: LandmarkId | null = null): Result {
-    const blocked = this.guard();
+    const blocked = this.guard(true);
     if (blocked) return blocked;
     this.state.waypoint = { pos: { ...pos }, label, landmarkId };
     return OK;
@@ -785,7 +928,7 @@ export class MissionSim {
   }
 
   clearWaypoint(): Result {
-    const blocked = this.guard();
+    const blocked = this.guard(true);
     if (blocked) return blocked;
     this.state.waypoint = null;
     return OK;
@@ -1508,7 +1651,7 @@ export class MissionSim {
    * next scent the way she found the first: by crossing it.
    */
   protected stepMoxieResume(): void {
-    if (!this.moxieResume) return;
+    if (!this.moxieResume || this.state.control.owner === 'moxie') return;
     const s = this.state;
     const m = s.moxie;
     const missing = s.people.filter((p) => p.status === 'unlocated').length;
@@ -1534,6 +1677,23 @@ export class MissionSim {
     this.emit({ kind: 'moxie', cue: 'resume' });
     this.log('search', `Moxie ranged out again on her own with ${missing} still missing.`);
     this.say('Moxie', 'Moxie is off again without being asked: nose down, casting across the debris for a new line.', 'dog');
+  }
+
+  protected dogGroundOpen(p: Vec): boolean {
+    const z = zoneAt(p);
+    return !z || !this.isRestricted(z.id);
+  }
+
+  protected stepMoxieControl(dt: number, ctx: MoxieContext, surfaceGuestAt: (id: number) => Vec | null = () => null): void {
+    const s = this.state;
+    const allowed = (p: Vec) => this.dogGroundOpen(p);
+    if (s.control.owner === 'moxie') {
+      this.dogDriver.step(s, this.snow, this.moxieBrain, ctx, dt, allowed, surfaceGuestAt);
+    } else if (!this.dogDriver.coastToAI(s, this.snow, dt, allowed)) {
+      const from = s.moxie.pos;
+      stepMoxie(s.moxie, this.moxieBrain, ctx, dt);
+      this.dogDriver.sampleAI(s, from, dt);
+    }
   }
 
   protected clockText(seconds: number): string {
@@ -1654,7 +1814,7 @@ export class MissionSim {
   }
 
   cancelLiftQueue(): boolean {
-    if (this.state.paused || !this.liftNetwork.cancel('lead')) return false;
+    if (!this.leadAcceptsInput() || this.state.paused || !this.liftNetwork.cancel('lead')) return false;
     this.toast('Left the lift queue', 'info');
     return true;
   }
@@ -1727,7 +1887,7 @@ export class MissionSim {
 
   currentInteraction(): Interaction | null {
     const s = this.state;
-    if (s.phase === 'briefing' || s.phase === 'debrief') return null;
+    if (!this.leadAcceptsInput() || s.phase === 'briefing' || s.phase === 'debrief') return null;
     if (this.liftNetwork.locate('lead')) return null;
     const p = s.player;
     const good = (id: Interaction['id'], label: string): Interaction => ({ id, label, ok: true, reason: '' });
@@ -1885,6 +2045,11 @@ export class MissionSim {
       ...extra,
     });
 
+    if (!this.leadAcceptsInput()) {
+      const tools: AbilityId[] = ['moxie-search', 'moxie-recall', 'probe', 'patrol-charge', 'ridge-cannon', 'drone', 'snowcat', 'helicopter'];
+      return tools.map((id) => make(id, 'Switch to the Lead to do that'));
+    }
+
     const m = s.moxie;
     const cannonReason = ((): string | null => {
       const presets = MANAGED_ZONE_IDS.filter((id) => ZONES[id].cannonPreset);
@@ -1949,7 +2114,10 @@ export class MissionSim {
 
     this.stepPhase(dt);
     s.weather = patrolWeather(this.scenario, s.clock.shift, TUNING.openingSeconds, s.weather);
-    if (!this.stepLifts(dt)) this.movePlayer(dt);
+    if (!this.stepLifts(dt)) {
+      this.driveInactiveLead(dt);
+      this.movePlayer(dt);
+    }
     this.stepChannel(dt);
     this.stepGuestTraffic(dt);
     for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
@@ -1957,29 +2125,24 @@ export class MissionSim {
     this.stepDrone(dt);
     this.stepSlides(dt);
 
-    stepMoxie(
-      s.moxie,
-      this.moxieBrain,
-      {
-        playerPos: s.player.pos,
-        playerFacing: s.player.facing,
-        playerMode: s.player.mode,
-        catPos: s.cat.pos,
-        truth: this.moxieTruth(),
-        emit: (e) => this.emit(e),
-        say: (text) => this.say('Moxie', text, 'dog'),
-        mark: (kind, center, radius, label, personId) => this.addMarker(kind, center, radius, label, undefined, personId),
-        onAlert: (personId) => {
-          this.locate(personId, 'moxie');
-          s.facts.moxieAlertAt ??= s.clock.shift;
-          this.log('search', `Moxie alerted ${this.clockText(s.clock.incident ?? 0)} after dispatch.`);
-        },
-        onInterest: () => {
-          s.facts.moxieInterests++;
-        },
+    this.stepMoxieControl(dt, {
+      playerPos: s.player.pos,
+      playerFacing: s.player.facing,
+      playerMode: s.player.mode,
+      catPos: s.cat.pos,
+      truth: this.moxieTruth(),
+      emit: (e) => this.emit(e),
+      say: (text) => this.say('Moxie', text, 'dog'),
+      mark: (kind, center, radius, label, personId) => this.addMarker(kind, center, radius, label, undefined, personId),
+      onAlert: (personId) => {
+        this.locate(personId, 'moxie');
+        s.facts.moxieAlertAt ??= s.clock.shift;
+        this.log('search', `Moxie alerted ${this.clockText(s.clock.incident ?? 0)} after dispatch.`);
       },
-      dt,
-    );
+      onInterest: () => {
+        s.facts.moxieInterests++;
+      },
+    });
     this.stepMoxieResume();
 
     if (stepSnowcat(s.cat, dt)) {

@@ -1,0 +1,436 @@
+// GLSL for the follow camera. Every vector is (east, south, up), in world units; positions reach the vertex
+// shaders relative to `uOrigin`, a whole-numbered point near Moxie, so 32-bit floats keep sub-unit precision
+// anywhere on the mountain.
+
+const CAMERA = /* glsl */ `
+uniform mat4 uMatrix;
+uniform vec3 uOrigin;
+uniform vec3 uEye;
+`;
+
+const AIR = /* glsl */ `
+uniform vec4 uFog;
+uniform float uStorm;
+vec3 air(vec3 color, float dist) {
+  float f = 1.0 - exp(-pow(dist * uFog.a, 1.35));
+  return mix(color, uFog.rgb, clamp(f, 0.0, 1.0));
+}
+float grain(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+`;
+
+const GROUND_OUT = /* glsl */ `
+out vec3 vWorld;
+out vec3 vNormal;
+out float vDist;
+`;
+
+/** The mountain from the shared height grid: every vertex is a height the rules' own height function gave. */
+export const GRID_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+${GROUND_OUT}
+void main() {
+  vWorld = aPos;
+  vNormal = vec3(aNormal.x, aNormal.z, aNormal.y);
+  vec3 rel = aPos - uOrigin;
+  vDist = distance(rel, uEye);
+  gl_Position = uMatrix * vec4(rel, 1.0);
+}
+`;
+
+/** The ground round Moxie, from a lattice of heights sampled straight from the rules as she moves. */
+export const PATCH_VERT = /* glsl */ `#version 300 es
+precision highp float;
+precision highp sampler2D;
+${CAMERA}
+layout(location = 0) in vec2 aCell;
+uniform sampler2D uHeights;
+uniform vec4 uLattice; // first column, first row, spacing, texture side
+${GROUND_OUT}
+float heightAt(vec2 cell) {
+  vec2 wrapped = mod(cell, uLattice.w);
+  return texelFetch(uHeights, ivec2(wrapped), 0).r;
+}
+void main() {
+  vec2 cell = uLattice.xy + aCell;
+  float d = uLattice.z;
+  float h = heightAt(cell);
+  float east = heightAt(cell + vec2(1.0, 0.0)) - heightAt(cell - vec2(1.0, 0.0));
+  float south = heightAt(cell + vec2(0.0, 1.0)) - heightAt(cell - vec2(0.0, 1.0));
+  vWorld = vec3(cell * d, h);
+  vNormal = normalize(vec3(-east, -south, 2.0 * d));
+  vec3 rel = vWorld - uOrigin;
+  vDist = distance(rel, uEye);
+  gl_Position = uMatrix * vec4(rel, 1.0);
+}
+`;
+
+export const GROUND_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+${AIR}
+uniform sampler2D uDecal;
+uniform sampler2D uShade;
+uniform sampler2D uNoise;
+uniform sampler2D uOverlay;
+uniform vec4 uDrape;      // x, y, 1/w, 1/h of the painted runs and roads
+uniform vec4 uShadeRect;  // x, y, 1/w, 1/h of the occlusion, sunlight and rock picture
+uniform vec4 uOverlayRect; // x, y, 1/span, strength
+uniform vec3 uSun;
+uniform vec4 uHole;       // centre x, y, half side, on: ground a finer level draws instead
+uniform vec4 uDog;        // x, y, heading, shadow strength
+uniform vec4 uScent;      // x, y, strength, time
+uniform vec4 uDig;        // x, y, progress, heading
+in vec3 vWorld;
+in vec3 vNormal;
+in float vDist;
+out vec4 frag;
+void main() {
+  vec2 p = vWorld.xy;
+  if (uHole.w > 0.5 && max(abs(p.x - uHole.x), abs(p.y - uHole.y)) < uHole.z) discard;
+  vec3 n = normalize(vNormal);
+  float slope = 1.0 - n.z;
+  vec4 shade = texture(uShade, (p - uShadeRect.xy) * uShadeRect.zw);
+  float close = 1.0 - smoothstep(60.0, 420.0, vDist);
+
+  vec2 wind = vec2(dot(p, vec2(0.82, 0.57)), dot(p, vec2(-0.57, 0.82)));
+  vec4 macro = texture(uNoise, wind / vec2(1470.0, 960.0) + 0.19);
+  vec4 drift = texture(uNoise, wind / vec2(525.0, 146.0) + macro.r * 0.29);
+  vec4 powder = texture(uNoise, p / 226.0 + vec2(0.67, -0.22));
+  vec4 fine = texture(uNoise, wind / vec2(61.0, 23.0) + 0.41);
+  vec4 crystal = texture(uNoise, p / 11.0);
+  vec2 face = vec2(p.x * 0.86 + p.y * 0.51, vWorld.z + p.x * 0.28 - p.y * 0.17);
+  vec4 slab = texture(uNoise, face / vec2(448.0, 310.0) + macro.r * 0.28);
+  vec4 lamina = texture(uNoise, (face + vec2(68.0, 103.0) * slab.r) / vec2(980.0, 123.0) + 0.52);
+  vec4 crack = texture(uNoise, face / vec2(41.0, 67.0) + 0.13);
+
+  float lip = (lamina.r - 0.5) * 0.18 + (slab.r - 0.5) * 0.21;
+  float hold = mix(0.60, 0.20, shade.b);
+  float rock = smoothstep(hold - 0.045, hold + 0.16, slope + lip);
+  float ledge = (1.0 - smoothstep(0.19, 0.63, slope + lip)) * (0.32 + lamina.r * 0.56);
+
+  vec2 uv = (p - uDrape.xy) * uDrape.zw;
+  float onMap = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+  vec4 decal = texture(uDecal, uv) * onMap;
+  rock *= 1.0 - decal.a * 0.93;
+
+  float alpine = smoothstep(860.0, 1820.0, vWorld.z);
+  float packed = smoothstep(0.25, 0.85, alpine * 0.66 + slope * 0.61 + macro.r * 0.30);
+  vec2 snowNormal = (drift.gb - 0.5) * mix(0.05, 0.13, packed) + (powder.gb - 0.5) * 0.07
+    + ((fine.gb - 0.5) * 0.16 + (crystal.gb - 0.5) * 0.07) * close;
+  vec2 rockNormal = (slab.gb - 0.5) * 0.76 + (lamina.gb - 0.5) * 0.31 + (crack.gb - 0.5) * 0.4 * close;
+  vec2 bump = mix(snowNormal * (1.0 - decal.a * 0.7), rockNormal, rock);
+  vec3 nd = normalize(n + vec3(bump, 0.0));
+
+  vec3 loose = vec3(0.90, 0.943, 0.979) + (powder.r - 0.5) * 0.047;
+  vec3 hard = vec3(0.962, 0.970, 0.978) + (drift.r - 0.5) * 0.076;
+  vec3 snow = mix(loose, hard, packed) + (fine.r - 0.5) * 0.035 * close;
+  snow = snow * (1.0 - decal.a) + decal.rgb;
+  vec3 granite = mix(vec3(0.23, 0.245, 0.275), vec3(0.56, 0.48, 0.40),
+    clamp(0.55 * slab.r + 0.54 * lamina.r + 0.16 * macro.r - 0.05, 0.0, 1.0));
+  granite *= 1.0 - max(0.0, crack.r - 0.55) * 0.9 * close;
+  granite = mix(granite, vec3(0.89, 0.93, 0.99), ledge);
+  vec3 albedo = mix(snow, granite, rock);
+
+  // What the scene has drawn on the snow here: debris, the search area, the route, tracks, the dig.
+  vec2 ov = (p - uOverlayRect.xy) * uOverlayRect.z;
+  vec2 edge = min(ov, 1.0 - ov);
+  float within = smoothstep(0.0, 0.04, min(edge.x, edge.y)) * uOverlayRect.w;
+  vec4 drawn = texture(uOverlay, ov) * within;
+  albedo = albedo * (1.0 - drawn.a) + drawn.rgb;
+
+  // Pawed-out snow under her forefeet, and the scent she has, warm on the snow at her nose.
+  vec2 dug = p - uDig.xy;
+  float pit = (1.0 - smoothstep(0.35, 1.0, length(dug) / (5.0 + 9.0 * uDig.z))) * step(0.001, uDig.z);
+  albedo = mix(albedo, vec3(0.62, 0.70, 0.80), pit * (0.35 + 0.4 * uDig.z));
+  float reach = length(p - uScent.xy);
+  float pulse = 0.5 + 0.5 * sin(uScent.w * 3.6 - reach * 0.22);
+  float scent = uScent.z * (1.0 - smoothstep(6.0, 34.0 + 30.0 * uScent.z, reach)) * (0.45 + 0.55 * pulse);
+  albedo = mix(albedo, vec3(1.0, 0.70, 0.26), scent * 0.42);
+
+  float facing = dot(nd, uSun);
+  float direct = mix(clamp(facing * 1.08 + 0.09, 0.0, 1.0), clamp(facing * 1.16, 0.0, 1.0), rock);
+  // Her own shadow: a soft pool on the snow, thrown a little away from the sun.
+  vec2 off = p - uDog.xy + uSun.xy * 5.0;
+  float c = cos(uDog.z);
+  float s = sin(uDog.z);
+  vec2 local = vec2(off.x * c + off.y * s, -off.x * s + off.y * c) / vec2(25.0, 10.5);
+  float pool = (1.0 - smoothstep(0.35, 1.0, length(local))) * uDog.w;
+  float open = shade.g * (1.0 - pool * mix(0.72, 0.3, uStorm));
+  vec3 sunlight = mix(vec3(0.85, 0.75, 0.62), vec3(0.19, 0.22, 0.27), uStorm);
+  vec3 skyFill = mix(vec3(0.395, 0.49, 0.64), vec3(0.46, 0.51, 0.59), uStorm);
+  vec3 bounce = vec3(0.075, 0.080, 0.081) * clamp(0.7 - facing, 0.0, 1.0);
+  vec3 light = (skyFill * (0.72 + 0.28 * nd.z) + bounce) * mix(0.62, 1.0, shade.r) * (1.0 - pool * 0.22) + sunlight * direct * open;
+  vec3 color = albedo * light;
+  float glint = pow(max(0.0, facing), 18.0) * packed * 0.10 + step(0.93, crystal.r) * close * max(0.0, facing) * 0.22;
+  color += vec3(1.0, 0.95, 0.86) * glint * open * (1.0 - uStorm) * (1.0 - rock) * (1.0 - decal.a);
+  color += vec3(1.0, 0.62, 0.2) * scent * 0.10;
+  color /= 1.0 + max(vec3(0.0), color - 0.84) * 0.78;
+  frag = vec4(air(color, vDist), 1.0);
+}
+`;
+
+/** Buildings, the lift and boulders: the same solids the Dimensional Map stands on the mountain. */
+export const SOLID_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aMaterial;
+out float vDist;
+flat out vec3 vNormal;
+flat out vec4 vMaterial;
+void main() {
+  vec3 rel = aPos - uOrigin;
+  vDist = distance(rel, uEye);
+  vNormal = vec3(aNormal.x, aNormal.z, aNormal.y);
+  vMaterial = aMaterial;
+  gl_Position = uMatrix * vec4(rel, 1.0);
+}
+`;
+
+export const SOLID_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+${AIR}
+uniform vec3 uSun;
+in float vDist;
+flat in vec3 vNormal;
+flat in vec4 vMaterial;
+out vec4 frag;
+void main() {
+  float face = max(0.0, dot(vNormal, uSun));
+  vec3 sky = vec3(0.44, 0.51, 0.60) * (0.82 + 0.18 * max(0.0, vNormal.z));
+  vec3 sun = mix(vec3(0.81, 0.70, 0.56), vec3(0.22, 0.25, 0.30), uStorm);
+  vec3 lit = vMaterial.rgb * (sky + sun * face);
+  lit = mix(lit, vMaterial.rgb, vMaterial.a);
+  frag = vec4(air(lit, vDist), 1.0);
+}
+`;
+
+/** Moxie. Her mesh arrives relative to the snow under her. */
+export const DOG_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
+uniform vec3 uBase;
+out float vDist;
+out vec3 vNormal;
+out vec3 vColor;
+out vec3 vLocal;
+out vec3 vView;
+void main() {
+  vec3 rel = aPos + uBase - uOrigin;
+  vDist = distance(rel, uEye);
+  vNormal = aNormal;
+  vColor = aColor;
+  vLocal = aPos;
+  vView = uEye - rel;
+  gl_Position = uMatrix * vec4(rel, 1.0);
+}
+`;
+
+export const DOG_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+${AIR}
+uniform vec3 uSun;
+in float vDist;
+in vec3 vNormal;
+in vec3 vColor;
+in vec3 vLocal;
+in vec3 vView;
+out vec4 frag;
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 v = normalize(vView);
+  float face = dot(n, uSun);
+  // A coat, not a shell: the light wraps a little and the edge catches the sky.
+  float wrapLight = clamp(face * 0.75 + 0.25, 0.0, 1.0);
+  float rim = pow(1.0 - max(0.0, dot(n, v)), 2.5);
+  float fur = 0.94 + 0.12 * grain(floor(vLocal.xy * 3.1) + floor(vLocal.z * 3.1) * 7.0);
+  vec3 sky = mix(vec3(0.47, 0.55, 0.68), vec3(0.50, 0.54, 0.60), uStorm) * (0.74 + 0.26 * n.z);
+  vec3 sun = mix(vec3(0.84, 0.74, 0.60), vec3(0.20, 0.23, 0.28), uStorm);
+  // Snow-light from below keeps her belly out of black.
+  vec3 bounce = vec3(0.20, 0.22, 0.25) * clamp(-n.z, 0.0, 1.0);
+  vec3 lit = vColor * fur * (sky + bounce + sun * wrapLight) + vec3(0.55, 0.62, 0.72) * rim * 0.12;
+  frag = vec4(air(lit, vDist), 1.0);
+}
+`;
+
+/** Trees: one upright cutout each, turned to the camera, thinned where it would stand between the lens and the dog. */
+export const TREE_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec4 iPlace;  // x, y, ground height, scale
+layout(location = 2) in vec4 iSize;   // width, height, ground contact, sway seed
+layout(location = 3) in vec4 iUv;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uForward;
+uniform vec4 uDogView;  // screen x, y in pixels, depth, on
+out vec2 vUv;
+out float vDist;
+out float vDepth;
+out float vAhead;
+void main() {
+  float down = 1.0 - aCorner.y;
+  vec2 size = iSize.xy * iPlace.w;
+  vec3 rel = iPlace.xyz - uOrigin;
+  vec3 at = rel + uRight * (aCorner.x - 0.5) * size.x + uUp * (iSize.z - down) * size.y;
+  vUv = mix(iUv.xy, iUv.zw, vec2(aCorner.x, down));
+  vDist = distance(rel, uEye);
+  vDepth = dot(rel - uEye, uForward);
+  vAhead = uDogView.w * step(vDepth, uDogView.z - 9.0);
+  gl_Position = uMatrix * vec4(at, 1.0);
+}
+`;
+
+export const TREE_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+${AIR}
+uniform sampler2D uSheet;
+uniform vec4 uDogView;
+uniform float uPixels;
+in vec2 vUv;
+in float vDist;
+in float vDepth;
+in float vAhead;
+out vec4 frag;
+void main() {
+  vec4 tex = texture(uSheet, vUv);
+  if (tex.a < 0.5) discard;
+  // Between the lens and Moxie a crown thins to a lattice, so she is never lost behind the timber she runs through.
+  float away = distance(gl_FragCoord.xy, uDogView.xy) / uPixels;
+  float keep = mix(1.0, 0.16 + 0.84 * smoothstep(0.09, 0.27, away), vAhead);
+  keep *= smoothstep(14.0, 46.0, vDepth);
+  if (keep < 0.999 && grain(gl_FragCoord.xy) > keep) discard;
+  vec3 light = mix(vec3(1.04, 1.0, 0.95), vec3(0.72, 0.75, 0.80), uStorm);
+  frag = vec4(air(tex.rgb / max(tex.a, 0.001) * light, vDist), 1.0);
+}
+`;
+
+/** Everything the scene itself draws as a sprite: riders, guests, vehicles, posts, flags, thrown snow, prints. */
+export const SPRITE_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+uniform vec3 uForward;
+out vec2 vUv;
+out vec4 vColor;
+out float vDist;
+out float vDepth;
+void main() {
+  vUv = aUv;
+  vColor = aColor;
+  vDist = distance(aPos, uEye);
+  vDepth = dot(aPos - uEye, uForward);
+  gl_Position = uMatrix * vec4(aPos, 1.0);
+}
+`;
+
+export const SPRITE_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+${AIR}
+uniform sampler2D uTexture;
+uniform float uLit;
+uniform vec4 uDogView;  // screen x, y in pixels, depth, on
+uniform vec3 uNear;     // gone nearer the lens than x, whole beyond y; z is the picture's height in pixels
+in vec2 vUv;
+in vec4 vColor;
+in float vDist;
+in float vDepth;
+out vec4 frag;
+void main() {
+  vec4 tex = texture(uTexture, vUv) * vColor;
+  // Whatever stands between the lens and Moxie lets her show through, and nothing fills the picture from right against the lens.
+  float away = distance(gl_FragCoord.xy, uDogView.xy) / uNear.z;
+  float before = uDogView.w * step(vDepth, uDogView.z - 9.0);
+  float keep = mix(1.0, 0.22 + 0.78 * smoothstep(0.07, 0.2, away), before) * smoothstep(uNear.x, uNear.y, vDepth);
+  tex *= mix(1.0, keep, uLit);
+  if (tex.a < 0.004) discard;
+  vec3 light = mix(vec3(1.0), mix(vec3(1.0), vec3(0.76, 0.79, 0.84), uStorm), uLit);
+  float f = (1.0 - exp(-pow(vDist * uFog.a, 1.35))) * uLit;
+  frag = vec4(mix(tex.rgb * light, uFog.rgb * tex.a, clamp(f, 0.0, 1.0)), tex.a);
+}
+`;
+
+/** Falling snow: flakes that keep their place in the air as the camera moves through them. */
+export const SNOW_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec4 aSeed;
+uniform vec3 uBox;
+uniform vec3 uDrift;
+uniform vec3 uCentre;
+uniform vec3 uForward;
+uniform float uPoint;
+out float vAlpha;
+void main() {
+  vec3 world = aSeed.xyz * uBox + uDrift * (0.7 + 0.6 * aSeed.w);
+  vec3 rel = mod(world - uCentre + uBox * 0.5, uBox) - uBox * 0.5 + uCentre - uOrigin;
+  float depth = dot(rel - uEye, uForward);
+  gl_Position = uMatrix * vec4(rel, 1.0);
+  float size = (0.9 + 1.5 * aSeed.w) * uPoint / max(depth, 1.0);
+  gl_PointSize = clamp(size, 1.0, 26.0);
+  vec3 edge = 1.0 - smoothstep(0.38, 0.5, abs(mod(world - uCentre + uBox * 0.5, uBox) / uBox - 0.5));
+  vAlpha = smoothstep(8.0, 40.0, depth) * edge.x * edge.y * edge.z * min(1.0, size);
+}
+`;
+
+export const SNOW_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+uniform float uStrength;
+in float vAlpha;
+out vec4 frag;
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float a = (1.0 - smoothstep(0.12, 0.5, length(d))) * vAlpha * uStrength;
+  frag = vec4(vec3(0.97, 0.98, 1.0) * a, a);
+}
+`;
+
+export const SKY_VERT = /* glsl */ `#version 300 es
+precision highp float;
+out vec2 vNdc;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
+  vNdc = p;
+  gl_Position = vec4(p, 1.0, 1.0);
+}
+`;
+
+export const SKY_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+uniform vec4 uFog;
+uniform float uStorm;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uForward;
+uniform vec4 uLens;   // 1/sx, 1/sy, principal point x, y
+uniform vec3 uSun;
+uniform vec4 uCloud;  // cover, drift x, drift y, time
+uniform sampler2D uNoise;
+in vec2 vNdc;
+out vec4 frag;
+void main() {
+  vec3 dir = normalize(uForward + uRight * (vNdc.x - uLens.z) * uLens.x + uUp * (vNdc.y - uLens.w) * uLens.y);
+  float up = dir.z;
+  vec3 zenith = mix(vec3(0.27, 0.47, 0.78), vec3(0.50, 0.54, 0.60), uStorm);
+  vec3 color = mix(uFog.rgb, zenith, pow(clamp(up, 0.0, 1.0), 0.55));
+  vec2 plane = dir.xy / max(up, 0.04);
+  float bank = texture(uNoise, plane * 0.035 + uCloud.yz).r * 0.62 + texture(uNoise, plane * 0.11 - uCloud.yz * 1.7).r * 0.38;
+  float cloud = smoothstep(0.78 - uCloud.x * 0.62, 0.98 - uCloud.x * 0.5, bank) * smoothstep(0.0, 0.16, up);
+  vec3 cloudColor = mix(vec3(0.97, 0.98, 1.0), vec3(0.62, 0.65, 0.70), uStorm);
+  color = mix(color, cloudColor, cloud * 0.85);
+  float glow = pow(max(0.0, dot(dir, uSun)), 90.0) + 0.25 * pow(max(0.0, dot(dir, uSun)), 9.0);
+  color += vec3(1.0, 0.93, 0.80) * glow * (1.0 - uStorm) * (1.0 - cloud * 0.8) * 0.55;
+  frag = vec4(color, 1.0);
+}
+`;

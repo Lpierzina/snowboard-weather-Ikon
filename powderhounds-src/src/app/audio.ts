@@ -23,7 +23,11 @@ export type SoundName =
   | 'whistle'
   | 'alarm'
   | 'bump'
-  | 'tumble';
+  | 'tumble'
+  | 'switch'
+  | 'hop'
+  | 'paw'
+  | 'sniff';
 
 export class Sound {
   enabled = true;
@@ -168,6 +172,21 @@ export class Sound {
       case 'tumble':
         this.tone(150, 60, 0.2, 'sine', 0.6);
         this.hiss(0.34, 1400, 300, 0.5, 0.04, 0.5);
+        break;
+      case 'switch':
+        this.tone(520, 780, 0.09, 'triangle', 0.26);
+        this.tone(780, 1040, 0.12, 'triangle', 0.24, 0.09);
+        break;
+      case 'hop':
+        this.tone(300, 620, 0.09, 'sine', 0.2);
+        break;
+      case 'paw':
+        this.tone(130, 70, 0.07, 'sine', 0.3);
+        this.hiss(0.09, 1100, 400, 0.22, 0, 0.5);
+        break;
+      case 'sniff':
+        this.hiss(0.07, 2600, 3400, 0.16, 0, 1.4);
+        this.hiss(0.09, 2800, 3600, 0.2, 0.11, 1.4);
         break;
       case 'alarm':
         this.tone(740, 740, 0.16, 'square', 0.16);

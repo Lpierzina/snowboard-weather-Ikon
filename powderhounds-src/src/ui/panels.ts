@@ -28,6 +28,8 @@ import { RIDE_RULES } from '../sim/riding';
 import { hikeDeckButton, riderOut } from './playground-panels';
 import { bonusCancelButton, bonusDebriefSection, bonusPhaseName, bonusTransit } from './bonus-panels';
 import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, tourDebriefSection, tourDeckCommands, tourGroupCard, tourNotices, tourObjectives, tourSectorLine } from './tour-panels';
+import { moxieHelp, switchCommand, switchTool } from './moxie-panels';
+import { GAIT_WORD } from '../app/character';
 
 const PHASE_NAME: Record<Phase, string> = {
   briefing: 'Briefing at the Patrol Hut',
@@ -120,8 +122,7 @@ export function statusChip(app: App, id: ZoneId): string {
   return `<span class="chip chip--${status}">${ICON[STATUS_ICON[status]]}${STATUS_LABEL[status]}</span>`;
 }
 
-export function whereAmI(s: MissionState): string {
-  const p = s.player.pos;
+export function whereAmI(s: MissionState, p = s.player.pos): string {
   const zone = zoneAt(p);
   if (zone) return zone.name;
   let best: { name: string; d: number } | null = null;
@@ -163,7 +164,7 @@ export function statusBar(app: App): string {
     ? transit.passenger.returning ? 'Returning to loading terminal' : `Uphill · ${Math.round(transit.passenger.elapsed / lift.duration * 100)}%`
     : app.controllerActive ? 'In lift queue · B to cancel' : 'In lift queue · Esc to cancel';
   return `<div class="status">
-    <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? PHASE_NAME[s.phase])}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s))}</span></div>
+    <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? PHASE_NAME[s.phase])}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s, app.playingMoxie ? s.moxie.pos : s.player.pos))}</span></div>
     ${clock}
     <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
   </div>`;
@@ -266,14 +267,16 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
             ? 'Towing the rescue sled'
             : 'Driving the snowcat';
   const channel = p.channel ? bar(p.channel.elapsed / p.channel.duration, 'bar--amber', p.channel.kind === 'recheck' ? 'Inspecting' : 'Stabilising') : '';
-  const lead = member('lead', 'lead', 'Lead (you)', p.channel ? (p.channel.kind === 'recheck' ? `Inspecting ${p.channel.zoneId ? ZONES[p.channel.zoneId].name : ''}` : 'Stabilising the patient') : mode, channel);
+  // Whoever is being played is "you". The other carries on by themselves, and says what they are doing.
+  const dog = app.playingMoxie;
+  const lead = member('lead', 'lead', dog ? 'Lead' : 'Lead (you)', p.channel ? (p.channel.kind === 'recheck' ? `Inspecting ${p.channel.zoneId ? ZONES[p.channel.zoneId].name : ''}` : 'Stabilising the patient') : dog && s.control.leadStatus ? s.control.leadStatus : mode, channel);
 
   const m = s.moxie;
   const moxieClass = m.state === 'alert' ? 'member--alert' : m.state === 'clue' || m.state === 'interest' ? 'member--clue' : m.state === 'recovering' ? 'member--rest' : '';
   const stateIcon = m.state === 'alert' ? '<span class="badge badge--alert">!</span>' : m.state === 'clue' || m.state === 'interest' ? '<span class="badge badge--clue">?</span>' : m.state === 'recovering' ? '<span class="badge badge--rest">z</span>' : '';
   // In the patrol shuttle she is aboard with her handler, not with a patient, and her cue says where she is.
-  const cue = m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard ? 'Riding with the patient' : m.cue;
-  const moxie = member('moxie', 'moxie', 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
+  const cue = dog ? (m.state === 'alert' ? m.cue : GAIT_WORD[s.control.moxie.gait]) : m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard ? 'Riding with the patient' : m.cue;
+  const moxie = member('moxie', 'moxie', dog ? 'Moxie (you)' : 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
 
   const tomas = member('tomas', 'tomas', 'Tomas', s.tomas.status);
   const cat = member('ines', 'ines', 'Ines · Snowcat', s.cat.state === 'enroute' && !tour ? `Climbing: ${Math.round(s.cat.remaining)} m to Bowl Bench` : s.cat.status);
@@ -319,6 +322,30 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
   const closed = MANAGED_ZONE_IDS.filter((id) => s.zones[id].status !== 'open');
   const pending = MANAGED_ZONE_IDS.filter((id) => s.zones[id].status === 'needs-recheck');
   const tour = tourObjectives(app);
+  if (app.playingMoxie) {
+    const alert = s.tour?.alert;
+    const lead = s.control.leadStatus;
+    if (s.phase === 'incident') {
+      const missing = alert?.kind === 'missing';
+      const indicated = s.moxie.state === 'alert' || s.people.some((p) => p.status === 'located');
+      const items: Objective[] = [
+        { done: s.control.moxie.clue > 0 || indicated, text: missing ? 'Focus and sweep for the missing guest' : 'Focus and sweep for scent at the debris' },
+        { done: indicated, text: missing ? 'Bark nearby to signal the Lead' : 'Investigate the loose snow to mark a strong scent' },
+        { done: false, text: missing ? 'Switch to Lead to check on the guest' : 'Switch to Lead to confirm and treat the patient' },
+      ];
+      if (alert) items.unshift({ done: alert.held, text: alert.held ? `Group holding ${alert.holdName}` : 'Lead is gathering the group' });
+      return { title: tour?.title ?? 'Burial in Hourglass Gully', items, extra: '' };
+    }
+    return {
+      title: tour?.title ?? (s.phase === 'evacuation' ? 'Get the patient to care' : s.phase === 'storm' ? 'Storm pulse' : 'Patrol opening'),
+      items: [
+        { done: false, text: lead || 'Stay near the Lead and look out for the group' },
+        ...(s.tour?.warnings.length ? [{ done: false, text: 'Check on stopped guests and bark nearby to signal the Lead' }] : []),
+        ...(s.phase === 'evacuation' ? [{ done: false, text: 'Switch to Lead to coordinate transport' }] : []),
+      ],
+      extra: '',
+    };
+  }
   if (tour) return tour;
   switch (s.phase) {
     case 'briefing':
@@ -419,15 +446,16 @@ function touchTracker(app: App, open: boolean): string {
         ? `<span class="tracker__moxie tracker__moxie--${m.state}">Moxie: ${esc(m.state === 'recovering' ? `recovering, ${Math.ceil(m.recoverIn)} s` : m.cue)}</span>`
         : '';
   const count = rescueCount(s);
+  const dog = app.playingMoxie;
   // During a bonus-run lift transfer the waypoint is the simulation's, and the route button beside the heading names it.
   const transit = bonusTransit(app);
   const waypoint = wp && !transit
-    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, s.player.pos))} m</span><button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button></div>`
+    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))} m</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
       <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
-      ${(transit ? app.riding || app.bonusWaypoint() : wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
+      ${!dog && (transit ? app.riding || app.bonusWaypoint() : wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
     </div>
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
     ${o.extra}${waypoint}
@@ -439,7 +467,8 @@ export function tracker(app: App, open: boolean): string {
   const o = objectives(app);
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = app.sim.state.waypoint;
-  const p = app.sim.state.player.pos;
+  const dog = app.playingMoxie;
+  const p = dog ? app.sim.state.moxie.pos : app.sim.state.player.pos;
   const count = rescueCount(app.sim.state);
   // On a narrow window the crew strip is portraits only, so the drone's stage is spelled out here.
   const drone = app.sim.state.drone.flight ? `<span class="tracker__drone" data-key="tracker-drone">Drone: ${esc(droneStatus(app.sim.state.drone))}</span>` : '';
@@ -447,7 +476,10 @@ export function tracker(app: App, open: boolean): string {
   const transit = bonusTransit(app);
   const to = transit ? app.bonusWaypoint() : null;
   const next = app.tour && app.sim.state.phase === 'tour' && !transit ? app.sim.state.tour?.route.find((x) => !x.reached) : null;
-  const waypoint = transit
+  const dogWaypoint = next ? { pos: next.pos, label: next.name } : wp;
+  const waypoint = dog
+    ? dogWaypoint ? `<div class="tracker__wp">${ICON.flag}<span>${esc(dogWaypoint.label)} · ${Math.round(dist(dogWaypoint.pos, p))} m</span></div>` : ''
+    : transit
     ? to
       ? `<div class="tracker__wp" id="bonus-waypoint">${ICON.flag}<span>${esc(to.name)} · ${Math.round(dist(to.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop walking to ${esc(to.name)}">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Walk to ${esc(to.name)} (G)">Go <kbd>G</kbd></button>`}</div>`
       : ''
@@ -538,7 +570,7 @@ export function toolsTray(app: App, info = false): string {
   // Info is the touch stand-in for hovering a tool: the next tool pressed shows its photo and is not used.
   return `<section class="tray${info ? ' tray--info' : ''}" aria-label="Tools">
     <header class="tray__head"><h2>Tools</h2><span>${info ? 'Tap a tool to see its photo. Nothing is used' : 'A locked tool says what it is waiting for'}</span><button type="button" class="tbtn tray__info${info ? ' is-on' : ''}" data-act="tray-info" aria-pressed="${info}" aria-label="Info: show a tool's photo without using it">${ICON.info}<span>Info</span></button><button type="button" class="tbtn" data-act="tray-toggle" aria-label="Close the tools tray">${ICON.cross}</button></header>
-    <div class="tray__grid">${ABILITY_ORDER.map(cell).join('')}</div>
+    <div class="tray__grid">${ABILITY_ORDER.map(cell).join('')}${switchTool(app)}</div>
   </section>`;
 }
 
@@ -580,7 +612,8 @@ export function notices(app: App): string {
   const s = app.sim.state;
   const parts: string[] = [];
   const touch = app.touch;
-  const rider = riderOut(app);
+  // Played as Moxie, the Lead's ride is the Lead's own business: none of its hints are for the hands on her.
+  const rider = !app.playingMoxie && riderOut(app);
   const tour = tourNotices(app);
   if (tour) parts.push(tour);
   // The Riding HUD's own readout says a line is being followed; everyone else is told here.
@@ -605,6 +638,7 @@ export function dock(app: App, folded: boolean): string {
   const commands = tourCommands(app);
   const more = `<button type="button" class="dock__more" data-act="hud-show" data-key="more" aria-label="Show all controls: the abilities and every panel (U keeps them up)">${ICON.tools}<span>Abilities and panels</span><kbd>U</kbd></button>`;
   return `<div class="dock${folded ? ' dock--folded' : ''}${commands ? ' dock--cmds' : ''}">
+    ${switchCommand(app)}
     ${commands}
     ${folded ? more : abilityBar(app)}
   </div>`;
@@ -645,6 +679,8 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   if (!touch && (o.commands ?? true)) {
     const commands = tourCommands(app);
     if (commands) parts.push(commands);
+    const change = switchCommand(app);
+    if (change) parts.push(change);
   }
   return `<div class="prompts">${parts.join('')}</div>`;
 }
@@ -744,7 +780,7 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
   if (app.touch) {
     // Pinned under the header, so the route actions stay on screen whether the sheet is open or folded.
     if (flags) actions.push(button('zone', 'Set Waypoint', { data: { ...zd, action: 'waypoint' }, icon: 'flag', small: true, selected: s.waypoint?.landmarkId === id }));
-    if (s.phase !== 'briefing' && !s.tour) actions.push(routeButton(app, false));
+    if (s.phase !== 'briefing' && !s.tour && !app.playingMoxie) actions.push(routeButton(app, false));
     actions.push(button('zone', s.mark === id ? 'Unmark' : 'Mark', { data: { ...zd, action: 'mark' }, icon: 'pin', small: true, selected: s.mark === id }));
   } else {
     actions.push(button('zone', s.mark === id ? 'Unmark zone' : 'Mark zone', { data: { ...zd, action: 'mark' }, icon: 'pin', small: true, selected: s.mark === id }));
@@ -771,6 +807,9 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
     work.push(button('zone', 'Send the drone over the debris', { data: { ...zd, action: 'drone', cam: 'drone' }, icon: 'drone', hint: 'marks surface objects only', reason: sim.checkDrone(id) }));
   }
 
+  // The map is still the map while Moxie is played. Working a sector takes the Lead.
+  if (app.playingMoxie) work.length = 0;
+  const leadWork = app.playingMoxie && !boundary ? '<p class="panel__note">Closing a zone, control work and posting Tomas are the Lead\'s. Switch back to the Lead to work this sector.</p>' : '';
   const onTour = boundary && !!app.tour?.tourDef.backcountry.includes(id);
   const note = onTour
     ? '<p class="panel__note">Outside the resort. Never controlled and never swept, and the Ridge Cannon is not fired out here. The gates are the only ways in, and a gate posted closed stays closed. These readings are what can be seen from the ridge: nothing here says the gully is safe, and whether to go is the Lead\'s call.</p>'
@@ -789,6 +828,7 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
       ${app.touch ? '' : `<div class="panel__actions">${actions.join('')}</div>`}
       ${droneLine(app)}
       <div class="panel__work">${work.join('')}</div>
+      ${leadWork}
       ${note}
       <h3>Observations</h3>
       <ol class="observations">${observations}</ol>
@@ -806,12 +846,12 @@ export function landmarkPanel(app: App, id: LandmarkId, min = false): string {
   if (id === 'bowl-bench' && s.cat.state === 'waiting') here.push('The snowcat is waiting here.');
   if (id === 'bench-lz') here.push(s.heli.status);
   if (id === 'ridge-cannon') here.push(s.cannonCooldown > 0 ? `Crew resetting: ${Math.ceil(s.cannonCooldown)} s` : 'Crew standing by.');
-  const d = Math.round(dist(l.pos, s.player.pos));
+  const d = Math.round(dist(l.pos, app.playingMoxie ? s.moxie.pos : s.player.pos));
   const flags = !s.tour || s.phase === 'incident';
   const setWaypoint = !flags ? '' : button('landmark-waypoint', app.touch ? 'Set Waypoint' : 'Set waypoint', { data: { id }, icon: 'flag', small: app.touch, selected: s.waypoint?.landmarkId === id });
   return `<aside class="panel panel--landmark${min ? ' is-min' : ''}" aria-label="${esc(l.name)}">
     <header class="panel__head"><div><h2>${esc(l.name)}</h2><span class="chip">${kind[l.kind]}${l.memorable ? ' · landmark' : ''}</span></div><div class="panel__btns">${panelToggle(min)}<button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></div></header>
-    ${app.touch && flags ? `<div class="panel__pin">${setWaypoint}${s.phase !== 'briefing' && !s.tour ? routeButton(app, false) : ''}</div>` : ''}
+    ${app.touch && flags ? `<div class="panel__pin">${setWaypoint}${s.phase !== 'briefing' && !s.tour && !app.playingMoxie ? routeButton(app, false) : ''}</div>` : ''}
     ${min ? '' : `<div class="panel__scroll">
       <p>${esc(l.blurb)}</p>
       ${here.map((h) => `<p class="panel__note">${esc(h)}</p>`).join('')}
@@ -1030,7 +1070,7 @@ const CONTROLLER_KEYS: [string, string][] = [
   ['LT / RT', 'Brake progressively / tuck to reduce drag. Zoom out / in on the Operations Map'],
   ['A / B', 'Interact (hold to dig), use a tool or confirm / cancel or browse the field HUD'],
   ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
-  ['D-pad', 'Menus: move focus. Map: snap to features. Field: up for group and Moxie, down for Slow the Pace, left/right to inspect guests'],
+  ['D-pad', 'Menus: move focus. Map: snap to features. Field: up for group and Moxie, down for Slow the Pace, left/right to inspect guests. Hold left to change places with Moxie'],
   ['LB / RB', 'Cycle equipment in the field. Cycle map tools during planning'],
   ['View / Menu', 'Operations Map or field / Pause and Settings'],
 ];
@@ -1061,7 +1101,7 @@ export function helpOverlay(app: App): string {
   }
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title"><div class="sheet">
     <h2 id="help-title">Controls</h2>
-    ${controls}
+    ${app.playingMoxie ? `${moxieHelp(app)}<h3>Playing as the Lead</h3>${controls}` : `${controls}${moxieHelp(app)}`}
     <h3>Your tools</h3>
     <dl class="tools">
       ${tour ? '' : '<div><dt>Snowmobile</dt><dd>Fast solo travel on connected routes. Stops at dense debris and cannot carry a patient.</dd></div>'}

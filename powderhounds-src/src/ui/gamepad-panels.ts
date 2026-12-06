@@ -4,6 +4,7 @@ import type { GamepadSettings } from '../app/gamepad';
 import { rosterWord } from '../app/roster';
 import type { AbilityId } from '../sim/types';
 import { esc } from './morph';
+import { moxiePadRows, switchOffered, switchSheetRow } from './moxie-panels';
 
 const TOOL_NAME: Record<AbilityId, string> = {
   'moxie-search': 'Moxie: Search', 'moxie-recall': 'Moxie: Recall', probe: 'Echo Probe',
@@ -29,7 +30,7 @@ export function gamepadPrompts(app: App): string {
       <span class="pad-prompts__scroll">${padGlyph('RS')} Scroll</span>
     </div>`;
   }
-  const controls = app.view === 'ops'
+  const controls = app.playingMoxie && app.view === 'field' ? moxiePadRows(app) : app.view === 'ops'
       ? [['LS', 'Pan'], ['RS', 'Aim'], ['LT/RT', 'Zoom'], ['D-pad', 'Snap'],
         ['A', app.targeting ? 'Target' : app.tourTool || app.tourMove !== null ? 'Place' : 'Select'], ['X', 'HUD'],
         ...(!app.targeting && !app.tourTool && app.tourMove === null ? [['Y', 'Waypoint']] : []), ['B', 'Back']]
@@ -38,6 +39,7 @@ export function gamepadPrompts(app: App): string {
         ...(player.mode === 'ski' && !player.hike ? [['LT/RT', 'Brake / Tuck'], ['L3', 'Hike']] : player.hike ? [['L3', 'Clip in']] : []),
         ['A', 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools'],
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
+        ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),
         ['View', 'Map'], ['Menu', 'Pause'],
       ];
   return `<div class="pad-prompts">${glyphs(controls as [string, string][])}</div>`;
@@ -84,6 +86,7 @@ export function commandsOverlay(app: App): string {
     <div class="sheet__row">${app.playground ? '' : btn('pad-command', to ? to.retreat ? 'Walk Back' : 'Go to the Lift' : t ? 'Ride the Line' : 'Follow Route', 'data-id="ride"')}
     ${app.sim.canHike() ? btn('pad-command', app.sim.state.player.gear === 'board' ? 'Switch to skis' : 'Switch to snowboard', 'data-id="gear"') : ''}
     ${btn('pad-command', 'Toggle Riding HUD', 'data-id="hud"')}${btn('pad-command', 'Browse all HUD controls', 'data-id="browse"')}</div>
+    ${switchSheetRow(app)}
     ${btn('close-overlay', 'Back to the snow')}
   </div></div>`;
 }

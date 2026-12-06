@@ -86,6 +86,8 @@ try {
         ['Gentle carve', 'carve-gentle'], ['Aggressive carve', 'carve-aggressive'], ['Rough terrain', 'ride-rough'],
         ['Guest near boundary', 'guest-boundary-margin'], ['Guest separated', 'guest-separated'],
         ['Moxie alert', 'moxie-alert'], ['Moxie find', 'moxie-find'],
+        ['Bounding', 'dog-bound'], ['Dog landing', 'dog-land'], ['Scent trace', 'moxie-scent'],
+        ['Pawing at snow', 'dog-dig'], ['Dog bark', 'dog-bark'],
         ['Avalanche warning', 'avalanche-warning'], ['Active avalanche', 'avalanche-active'],
         ['Avalanche impact', 'avalanche-impact'], ['Rescue success', 'rescue-complete'],
       ], (event) => app.previewHaptics(event), () => app.hapticDiagnostics());
@@ -143,9 +145,19 @@ try {
       while (stalls.length && stalls[0].at < now - 10000) stalls.shift();
       const map = app.map;
       const cpu = scene.performanceInfo();
+      const chase = cpu.chase?.active ? cpu.chase : null;
       const gpu = map.gpuMs === null ? 'unsupported/pending' : `${map.gpuMs.toFixed(2)} ms`;
       const longest = stalls.reduce((best, stall) => Math.max(best, stall.ms), 0);
-      panel.textContent = [
+      panel.textContent = (chase ? [
+        'MOXIE FOLLOW · DEV PERF',
+        `Frame ${cpu.frameMs.toFixed(2)} ms · scene ${cpu.updateMs.toFixed(2)} ms · chase submit ${chase.drawMs.toFixed(2)} ms`,
+        `GPU frame ${chase.gpuMs === null ? 'unsupported/pending' : `${chase.gpuMs.toFixed(2)} ms`}`,
+        `${chase.drawCalls} draws · ${chase.triangles.toLocaleString()} triangles · ${chase.flakes} flakes`,
+        `Dog pose ${chase.poseMs.toFixed(2)} ms · ground overlay ${chase.overlayMs.toFixed(2)} ms`,
+        `${chase.width} × ${chase.height} · first build ${chase.buildMs.toFixed(1)} ms`,
+        `main-thread stalls (10 s) ${stalls.length} · longest ${longest.toFixed(1)} ms`,
+        map.gpu || 'GPU renderer unavailable',
+      ] : [
         'DIMENSIONAL MAP · DEV PERF',
         `CPU frame ${cpu.frameMs.toFixed(2)} ms · scene ${cpu.updateMs.toFixed(2)} ms · terrain submit ${map.drawMs.toFixed(2)} ms`,
         `GPU frame ${gpu}`,
@@ -154,7 +166,7 @@ try {
         `main-thread stalls (10 s) ${stalls.length} · longest ${longest.toFixed(1)} ms`,
         `${map.detail} detail · ${map.occludedActors} actors terrain-occluded`,
         map.gpu || 'GPU renderer unavailable',
-      ].join('\n');
+      ]).join('\n');
     }, 500);
   }
 
@@ -196,6 +208,12 @@ try {
     },
     tourMarkers: () => scene.tourMarkerInfo(),
     characterFrames: () => scene.characterInfo(),
+    get fieldPerformance() {
+      return { ...scene.performanceInfo(), characterAtlas: scene.characterInfo(), effects: scene.effectInfo() };
+    },
+    get dogFacing() {
+      return app.dogView.facing;
+    },
     /** How much blown and thrown snow is on screen. */
     effects: () => scene.effectInfo(),
     project: (world: { x: number; y: number }) => app.project(world),
@@ -214,6 +232,10 @@ try {
     /** Milliseconds for one terrain frame, GPU work included. Null on the classic map. */
     terrainFrame: () => scene.timeTerrain(),
   };
+  // Local browser scenario fixtures use the live simulation. This is absent from the shipped game.
+  if (import.meta.env.DEV && new URLSearchParams(location.search).get('fixture') === 'moxie') {
+    Object.defineProperty(window, '__powderhoundsFixture', { get: () => app.sim });
+  }
 } catch (error) {
   fail(`PowderHounds could not start: ${error instanceof Error ? error.message : String(error)}`);
   throw error;
