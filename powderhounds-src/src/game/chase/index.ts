@@ -1,0 +1,125 @@
+// Moxie's follow camera: a ground-level view from behind her, drawn from the same height function, scenery,
+// structures and scene objects as the field view and the Dimensional Map. This file puts it together, a step
+// a frame so the first switch to her does not hold the game up for the whole build.
+
+import { inBuilding, WORLD } from '../../sim/resort';
+import { nearestObstacle } from '../../sim/obstacles';
+import type { Prop } from '../../sim/scenery';
+import { terrainHeight } from '../../sim/terrain-height';
+import { paintSurface } from '../art/ground';
+import type { Heightfield, Shading } from '../terrain3d/heightfield';
+import { buildHeightfield, shadeHeightfield } from '../terrain3d/heightfield';
+import { DAYLIGHT, lightDirection } from '../terrain3d/light';
+import { DRAPE } from '../terrain3d/masks';
+import { buildSpriteSheet, type SpriteSheet } from '../terrain3d/sprites';
+import { buildStanding, type Standing } from '../terrain3d/standing';
+import { buildStructures, type Structures } from '../terrain3d/structures';
+import { DogMesh } from './dog';
+import { GroundOverlay } from './overlay';
+import { ChaseRenderer, type ChaseDetail } from './renderer';
+import { ChaseRig } from './rig';
+
+export { ChaseRig, BOOM, BOOM_SCALE, DOG_BOUND, wrap } from './rig';
+export type { RigInput } from './rig';
+export { DogMesh } from './dog';
+export type { DogPose } from './dog';
+export { GroundOverlay, strokes } from './overlay';
+export type { DrawnLayer } from './overlay';
+export { ChaseRenderer, SHEET } from './renderer';
+export type { ChaseDetail, ChaseFrame, ChaseStats } from './renderer';
+
+/**
+ * Where the follow camera is looking, for whoever turns a stick into a direction on the mountain. Kept up to date
+ * by the scene every frame; `active` is false whenever the field view or the map is what the player sees.
+ *
+ * `yaw` is the map angle the camera looks along, in the convention of `control.moxie.heading` (0 east, +pi/2
+ * south). `mapYaw` is the same turn measured from the top-down map's own axes, where 0 is north up: rotating a
+ * screen-space stick vector by `mapYaw` gives the world direction that is "away from the camera" for up on the stick.
+ */
+export const chaseCamera = { active: false, yaw: -Math.PI / 2, mapYaw: 0 };
+
+export interface Chase {
+  rig: ChaseRig;
+  renderer: ChaseRenderer;
+  mesh: DogMesh;
+  overlay: GroundOverlay;
+  lift: Structures['lift'];
+  /** The rules' height under a point. */
+  ground: (x: number, y: number) => number;
+  buildMs: number;
+}
+
+/** Builds the follow camera over several frames. `step` returns the finished view, null while there is more to do, or 'failed'. */
+export class ChaseBuilder {
+  private stage = 0;
+  private spent = 0;
+  private field: Heightfield | null;
+  private shading: Shading | null = null;
+  private standing: Standing[] = [];
+  private sheet: SpriteSheet | null = null;
+  private structures: Structures | null = null;
+  private decal: HTMLCanvasElement | null = null;
+
+  constructor(private readonly props: readonly Prop[], field: Heightfield | null, private readonly detail: ChaseDetail, private readonly software: boolean) {
+    this.field = field;
+  }
+
+  step(): Chase | null | 'failed' {
+    const started = performance.now();
+    try {
+      const sun = lightDirection(DAYLIGHT);
+      switch (this.stage++) {
+        case 0:
+          this.field ??= buildHeightfield();
+          break;
+        case 1:
+          // True relief: the follow camera draws the mountain at the scale the rules measure it.
+          this.shading = shadeHeightfield(this.field as Heightfield, 1, sun);
+          break;
+        case 2:
+          this.standing = buildStanding(this.props, this.field as Heightfield);
+          this.sheet = buildSpriteSheet();
+          this.structures = buildStructures(this.field as Heightfield, this.props);
+          break;
+        case 3:
+          this.decal = paintSurface(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h, this.detail === 'low' || this.software ? 5 : 2.5);
+          break;
+        default: {
+          const field = this.field as Heightfield;
+          const structures = this.structures as Structures;
+          const renderer = ChaseRenderer.create({
+            field,
+            shading: this.shading as Shading,
+            sun,
+            standing: this.standing,
+            sheet: this.sheet as SpriteSheet,
+            structures,
+            decal: this.decal as HTMLCanvasElement,
+            drape: DRAPE,
+            world: WORLD,
+            ground: terrainHeight,
+          }, this.detail, this.software);
+          if (!renderer) return 'failed';
+          const x0 = field.xs.coords[0] + 1;
+          const x1 = field.xs.coords[field.nx - 1] - 1;
+          const y0 = field.ys.coords[0] + 1;
+          const y1 = field.ys.coords[field.ny - 1] - 1;
+          const coarse = (x: number, y: number): number => field.sample(x < x0 ? x0 : x > x1 ? x1 : x, y < y0 ? y0 : y > y1 ? y1 : y);
+          const rig = new ChaseRig(terrainHeight, coarse, (x, y) => {
+            const point = { x, y };
+            const scenery = nearestObstacle(point, 9);
+            return inBuilding(point, 8) || (scenery !== null && scenery.obstacle.kind !== 'bush');
+          });
+          const low = this.detail === 'low' || this.software;
+          this.spent += performance.now() - started;
+          return { rig, renderer, mesh: new DogMesh(), overlay: new GroundOverlay(low ? 512 : 1024, low ? 768 : 1024), lift: structures.lift, ground: terrainHeight, buildMs: this.spent };
+        }
+      }
+    } catch (error) {
+      console.warn('Follow camera unavailable; using the tactical view.', error);
+      return 'failed';
+    }
+    this.spent += performance.now() - started;
+    return null;
+  }
+}
