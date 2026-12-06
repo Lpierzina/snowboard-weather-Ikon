@@ -897,6 +897,8 @@ export class TourSim extends MissionSim {
   protected override liftRiderReady(id: LiftId, rider: LiftRider): boolean {
     if (rider === 'lead') return super.liftRiderReady(id, rider);
     if (!rider.startsWith('tour:') || this.transfer?.id !== id) return false;
+    // Keep cancellation meaningful until the Lead's first chair/grip departs.
+    if (!this.transfer.departed && !super.liftRiderReady(id, 'lead')) return false;
     const guest = this.state.guests[Number(rider.slice(5))];
     return !!guest && dist(guest.pos, LIFTS[id].base) < 38;
   }
