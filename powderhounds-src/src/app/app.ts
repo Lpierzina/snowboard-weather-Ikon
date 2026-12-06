@@ -9,6 +9,8 @@ import { planDrive } from '../sim/autopilot';
 import type { Vec } from '../sim/geometry';
 import { closestPointOnPolyline, dist, length } from '../sim/geometry';
 import { fixtureSeed } from '../sim/fixtures';
+import { LIFTS, findLiftRider } from '../sim/lifts';
+import type { LiftId } from '../sim/lifts';
 import { MissionSim, edgesUnderDebris } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
@@ -17,7 +19,7 @@ import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
-import type { AbilityId, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
+import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
 import type { CameraSubject } from './camera';
@@ -154,6 +156,7 @@ const TOUR_SOUND: Partial<Record<TourCue, SoundName>> = {
   handoff: 'good',
   lodge: 'good',
   fall: 'deny',
+  'bonus-unlocked': 'good',
 };
 
 const query = (q: string): boolean => typeof window.matchMedia === 'function' && window.matchMedia(q).matches;
@@ -569,8 +572,27 @@ export class App {
     return isTour(this.sim) ? this.sim : null;
   }
 
-  get modal(): boolean {
+  /** The opening screen, a dialog, an overlay or the debrief has the screen. Nothing in the world is being decided. */
+  private get menu(): boolean {
     return this.title || this.dialog !== null || this.overlay !== null || this.sim.state.phase === 'debrief';
+  }
+
+  get modal(): boolean {
+    return this.menu || this.bonusDecision !== null;
+  }
+
+  /** The bonus run a clean tour can earn, in whatever stage it has reached. Null on a tour that did not earn one. */
+  get bonus(): BonusRunState | null {
+    return this.sim.state.tour?.bonus ?? null;
+  }
+
+  /**
+   * The bonus run is waiting on the Lead at the top of a lift: which run from Summit Station, or the word to drop in
+   * from a tow. The whole group is standing there, so the decision holds the screen until it is made.
+   */
+  get bonusDecision(): 'summit' | 'tow-top' | null {
+    const stage = this.sim.state.phase === 'tour' ? this.bonus?.stage : null;
+    return stage === 'summit' || stage === 'tow-top' ? stage : null;
   }
 
   // --- frame -----------------------------------------------------------------
@@ -663,7 +685,7 @@ export class App {
   }
 
   private controlContext(): string {
-    return `${this.generation}|${this.title}|${this.view}|${this.sim.state.phase}|${this.sim.state.paused}|${this.overlay}|${!!this.dialog}|${this.padHud}|${this.targeting}`;
+    return `${this.generation}|${this.title}|${this.view}|${this.sim.state.phase}|${this.sim.state.paused}|${this.overlay}|${!!this.dialog}|${this.padHud}|${this.targeting}|${this.bonusDecision ?? ''}`;
   }
 
   /** Poll exactly once per frame, even on the title screen. All discrete intents use existing App actions. */
@@ -698,7 +720,8 @@ export class App {
       this.padBack();
       return;
     }
-    if (p.hit(XB.menu) && !this.modal) {
+    // A bonus-run decision is made out on the hill with the lifts turning: Menu still stops the clock under it.
+    if (p.hit(XB.menu) && !this.menu) {
       this.padHud = false;
       this.togglePause();
       return;
@@ -768,8 +791,14 @@ export class App {
     if (this.title) return;
     if (this.dialog || this.overlay === 'commands' || this.overlay === 'settings' || this.overlay === 'help') this.cancelAction();
     else if (this.overlay === 'stormboard') this.closeOverlay();
-    else if (this.sim.state.phase === 'debrief') this.restart(this.seed);
+    // B on the invitation turns it down and leaves the debrief up. Only the B after that starts the tour again.
+    else if (this.sim.state.phase === 'debrief') {
+      if (this.bonus?.stage === 'offered') this.declineBonus();
+      else this.restart(this.seed);
+    }
     else if (this.sim.state.paused) this.togglePause();
+    // The group is standing at the top waiting for the call. Backing out of it would leave them there.
+    else if (this.bonusDecision) this.toast(this.bonusDecision === 'summit' ? 'The group is waiting on your call: choose a run, or return to Base Lodge' : 'The group is waiting on your call: lead out when you are ready', 'info');
     else if (this.padHud) this.padHud = false;
     else if (this.padTool) this.padTool = null;
     else if (this.cancelAction()) return;
@@ -1415,10 +1444,88 @@ export class App {
     this.attempt(tour.takeAlternate(), null);
   }
 
+  // --- bonus run -------------------------------------------------------------
+
+  /**
+   * Bonus run: where the Lead walks the group next. The loading station of the lift they are transferring by; or,
+   * while that lift is shut, the place to take them back to. Null once the lift crew has the group.
+   */
+  bonusWaypoint(): { pos: Vec; name: string; liftId: LiftId; retreat: boolean } | null {
+    const bonus = this.bonus;
+    const pos = this.sim.state.phase === 'tour' && bonus?.stage === 'transfer' && bonus.liftId ? this.tour?.bonusTarget() ?? null : null;
+    if (!bonus?.liftId || !pos) return null;
+    const lift = LIFTS[bonus.liftId];
+    const retreat = dist(pos, lift.base) > 1;
+    return { pos: { ...pos }, name: retreat ? (bonus.liftId === 'summit-express' ? 'Base Lodge' : 'Summit Station') : `${lift.name} loading`, liftId: bonus.liftId, retreat };
+  }
+
+  /** Take Another Run, on the debrief: the tour goes on from Base Lodge, on foot, toward Summit Express. */
+  acceptBonus(): void {
+    const tour = this.tour;
+    if (!tour || this.title || this.dialog || this.overlay) return;
+    if (!this.attempt(tour.acceptBonus(), null)) return;
+    this.padHud = false;
+    this.padTool = null;
+    this.clearTourTools();
+    this.selection = { zone: null, landmark: null };
+    this.targeting = null;
+    this.route = [];
+    this.riding = false;
+    this.view = 'field';
+  }
+
+  /** Finish Tour, on the debrief: the invitation goes and the debrief stays exactly as it was. */
+  declineBonus(): void {
+    const tour = this.tour;
+    if (!tour || this.title || this.dialog || this.overlay) return;
+    this.attempt(tour.declineBonus());
+  }
+
+  /** At Summit Station: one of the three runs. A tow means another transfer; the Summit Descent leads straight out. */
+  chooseBonusRoute(id: LiftId): void {
+    const tour = this.tour;
+    if (!tour || this.menu || this.bonusDecision !== 'summit') return;
+    if (this.attempt(tour.chooseBonusRoute(id), null)) this.enterBonusField();
+  }
+
+  /** At the top of a tow: lead the group out on the run that was chosen. */
+  leadBonusOut(): void {
+    const tour = this.tour;
+    if (!tour || this.menu) return;
+    if (this.attempt(tour.leadBonusOut(), null)) this.enterBonusField();
+  }
+
+  /**
+   * Call the bonus run off. From Summit Station that is the Summit Descent home with the whole group; before the
+   * chair it ends at the Base Lodge plaza. Anywhere else the simulation says what has to happen first.
+   */
+  cancelBonus(): void {
+    const tour = this.tour;
+    if (!tour || this.menu || !this.bonus) return;
+    // Asked for from the pause sheet: the call is made on the hill, so the clock starts again with it.
+    if (this.sim.state.paused) this.sim.setPaused(false);
+    if (!this.attempt(tour.cancelBonus(), null)) return;
+    // From the top it is a descent to lead, and the whistle says so. At the plaza the debrief comes straight back.
+    if (this.bonus?.stage === 'descent') this.enterBonusField();
+    else this.sound.play('click');
+  }
+
+  private enterBonusField(): void {
+    this.padHud = false;
+    this.clearTourTools();
+    this.stopTravel();
+    this.view = 'field';
+  }
+
   /** The marked points still ahead of the Lead, as far as the next place the group gathers. */
   private lineAhead(): Vec[] {
     const t = this.sim.state.tour;
     if (!t) return [];
+    // Before the bonus descent there is no marked line to ride: only the walk to the loading station.
+    if (this.bonusBusy) {
+      const next = this.bonusWaypoint();
+      return next ? [next.pos] : [];
+    }
     const out: Vec[] = [];
     for (const point of t.route) {
       if (point.reached) continue;
@@ -1434,8 +1541,18 @@ export class App {
     if (s.phase === 'muster') return 'Lead out to start the descent';
     if (s.phase === 'incident') return 'Someone is missing: the line can wait';
     if (s.paused) return 'Paused';
+    if (this.bonusBusy && !this.bonusWaypoint()) {
+      const lift = findLiftRider(s.lifts, 'lead');
+      return lift ? `You are ${lift.passenger ? 'on' : 'in line for'} ${LIFTS[lift.id].name}` : this.bonusDecision ? 'The group is waiting on your call' : 'Wait here for the group';
+    }
     if (this.lineAhead().length === 0) return 'You are at the end of the marked line';
     return null;
+  }
+
+  /** Bonus run, between the invitation and the descent: the transfer by lift and the decisions at the top. */
+  private get bonusBusy(): boolean {
+    const stage = this.sim.state.phase === 'tour' ? this.bonus?.stage : null;
+    return stage === 'transfer' || stage === 'summit' || stage === 'tow-top';
   }
 
   /** Ride the Line: follow the markers to the next regroup point. The steering stays the player's to take back. */

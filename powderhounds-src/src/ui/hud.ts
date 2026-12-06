@@ -11,12 +11,15 @@ import { PAL } from '../game/art/palette';
 import { characterPortrait } from '../game/characters/atlas';
 import { GUEST_COLORS } from '../game/characters/manifest';
 import { droneAirborne } from '../sim/drone';
+import { LIFT_IDS } from '../sim/lifts';
 import type { LandmarkId, ZoneId } from '../sim/resort';
 import { EDGES, LANDMARKS, MANAGED_ZONE_IDS, WORLD, ZONES } from '../sim/resort';
 import type { RideTuning } from '../sim/riding';
 import type { AbilityId, StationId, TourMarkerKind } from '../sim/types';
 import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
+import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
+import './bonus.css';
 import { morph } from './morph';
 import { commandsOverlay, gamepadPrompts, gamepadStatus, PAD_RANGES, PAD_TOGGLES } from './gamepad-panels';
 import * as panels from './panels';
@@ -594,6 +597,23 @@ export class Hud {
       case 'tour-hold-top':
         app.holdAtTop();
         break;
+      case 'bonus-accept':
+        app.acceptBonus();
+        break;
+      case 'bonus-decline':
+        app.declineBonus();
+        break;
+      case 'bonus-route': {
+        const id = LIFT_IDS.find((x) => x === d.id);
+        if (id) app.chooseBonusRoute(id);
+        break;
+      }
+      case 'bonus-lead-out':
+        app.leadBonusOut();
+        break;
+      case 'bonus-cancel':
+        app.cancelBonus();
+        break;
       case 'gear':
         app.setGear(d.kind === 'board' ? 'board' : 'ski');
         break;
@@ -881,10 +901,14 @@ export class Hud {
       key = 'commands';
     } else if (s.phase === 'debrief') {
       overlay = panels.debriefOverlay(app);
-      key = `debrief:${app.generation}`;
+      // The bonus section coming or going moves the main button, so the focus is put again.
+      key = `debrief:${app.generation}:${bonusDebriefKey(app)}`;
     } else if (s.paused) {
       overlay = panels.pauseOverlay(app);
       key = 'pause';
+    } else if (app.bonusDecision) {
+      overlay = bonusDecisionOverlay(app);
+      key = `bonus:${app.bonusDecision}`;
     }
     // Keep the compact legend out of the panes that define the camera's clear area.
     morph(this.slots.overlay, overlay + gamepadPrompts(app));
@@ -899,7 +923,7 @@ export class Hud {
         this.slots.overlay.querySelector<HTMLElement>('#board-title')?.focus({ preventScroll: true });
         this.slots.overlay.querySelector('.board')?.scrollTo(0, 0);
       } else if (key) {
-        const first = this.slots.overlay.querySelector<HTMLElement>('.btn--primary');
+        const first = this.slots.overlay.querySelector<HTMLElement>('[data-pad-default], .btn--primary');
         // A finger has no use for a focus ring, and focusing can scroll the sheet under it.
         if (!touch) first?.focus({ preventScroll: true });
         this.slots.overlay.querySelector('.debrief, .board, .sheet')?.scrollTo(0, 0);
@@ -1357,7 +1381,8 @@ export class Hud {
     }
     if (s.cat.state !== 'driven') dot(s.cat.pos, 52, PAL.catOrange);
     dot(s.tomas.pos, 44, PAL.heliBlue);
-    if (!s.moxie.aboard) dot(s.moxie.pos, 44, PAL.moxieCoat);
+    // Aboard the patrol shuttle she is still a dot on the map: it is how the Lead sees her coming up.
+    if (!s.moxie.aboard || s.moxie.shuttle) dot(s.moxie.pos, 44, PAL.moxieCoat);
     dot(s.player.pos, 62, PAL.patrolRed, '#ffffff');
   }
 }

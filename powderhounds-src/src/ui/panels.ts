@@ -26,6 +26,7 @@ import { esc } from './morph';
 import { gamepadSettingsPanel, padGlyph } from './gamepad-panels';
 import { RIDE_RULES } from '../sim/riding';
 import { hikeDeckButton, riderOut } from './playground-panels';
+import { bonusCancelButton, bonusDebriefSection, bonusPhaseName, bonusTransit } from './bonus-panels';
 import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, tourDebriefSection, tourDeckCommands, tourGroupCard, tourNotices, tourObjectives, tourSectorLine } from './tour-panels';
 
 const PHASE_NAME: Record<Phase, string> = {
@@ -162,7 +163,7 @@ export function statusBar(app: App): string {
     ? transit.passenger.returning ? 'Returning to loading terminal' : `Uphill · ${Math.round(transit.passenger.elapsed / lift.duration * 100)}%`
     : app.controllerActive ? 'In lift queue · B to cancel' : 'In lift queue · Esc to cancel';
   return `<div class="status">
-    <div class="status__phase"><b>${lift ? esc(lift.name) : PHASE_NAME[s.phase]}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s))}</span></div>
+    <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? PHASE_NAME[s.phase])}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s))}</span></div>
     ${clock}
     <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
   </div>`;
@@ -270,7 +271,8 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
   const m = s.moxie;
   const moxieClass = m.state === 'alert' ? 'member--alert' : m.state === 'clue' || m.state === 'interest' ? 'member--clue' : m.state === 'recovering' ? 'member--rest' : '';
   const stateIcon = m.state === 'alert' ? '<span class="badge badge--alert">!</span>' : m.state === 'clue' || m.state === 'interest' ? '<span class="badge badge--clue">?</span>' : m.state === 'recovering' ? '<span class="badge badge--rest">z</span>' : '';
-  const cue = m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard ? 'Riding with the patient' : m.cue;
+  // In the patrol shuttle she is aboard with her handler, not with a patient, and her cue says where she is.
+  const cue = m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard ? 'Riding with the patient' : m.cue;
   const moxie = member('moxie', 'moxie', 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
 
   const tomas = member('tomas', 'tomas', 'Tomas', s.tomas.status);
@@ -387,6 +389,11 @@ export function routeButton(app: App, withPlace: boolean): string {
   const wp = app.sim.state.waypoint;
   if (app.riding) return button('stop-route', 'Stop', { icon: 'stop', small: true, hint: withPlace ? (app.tour ? 'riding the marked line' : 'following the route') : undefined, selected: true });
   if (app.tour) {
+    // Before a bonus descent the only place to walk the group to is the one the lift transfer names.
+    if (bonusTransit(app)) {
+      const to = app.bonusWaypoint();
+      return button('ride', to?.retreat ? 'Walk Back' : 'Go to the Lift', { icon: 'flag', small: true, hint: to && withPlace ? `${to.name} · ${Math.round(dist(to.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
+    }
     const next = app.sim.state.tour?.route.find((p) => !p.reached);
     return button('ride', 'Ride the Line', { icon: 'flag', small: true, hint: next && withPlace ? `${next.name} · ${Math.round(dist(next.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
   }
@@ -412,13 +419,15 @@ function touchTracker(app: App, open: boolean): string {
         ? `<span class="tracker__moxie tracker__moxie--${m.state}">Moxie: ${esc(m.state === 'recovering' ? `recovering, ${Math.ceil(m.recoverIn)} s` : m.cue)}</span>`
         : '';
   const count = rescueCount(s);
-  const waypoint = wp
+  // During a bonus-run lift transfer the waypoint is the simulation's, and the route button beside the heading names it.
+  const transit = bonusTransit(app);
+  const waypoint = wp && !transit
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, s.player.pos))} m</span><button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button></div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
       <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
-      ${wp || (app.tour && s.phase === 'tour') ? routeButton(app, true) : ''}
+      ${(transit ? app.riding || app.bonusWaypoint() : wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
     </div>
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
     ${o.extra}${waypoint}
@@ -434,8 +443,15 @@ export function tracker(app: App, open: boolean): string {
   const count = rescueCount(app.sim.state);
   // On a narrow window the crew strip is portraits only, so the drone's stage is spelled out here.
   const drone = app.sim.state.drone.flight ? `<span class="tracker__drone" data-key="tracker-drone">Drone: ${esc(droneStatus(app.sim.state.drone))}</span>` : '';
-  const next = app.tour && app.sim.state.phase === 'tour' ? app.sim.state.tour?.route.find((x) => !x.reached) : null;
-  const waypoint = next
+  // During a bonus-run lift transfer the tour's marked line is behind the group: the place to walk to is the transfer's.
+  const transit = bonusTransit(app);
+  const to = transit ? app.bonusWaypoint() : null;
+  const next = app.tour && app.sim.state.phase === 'tour' && !transit ? app.sim.state.tour?.route.find((x) => !x.reached) : null;
+  const waypoint = transit
+    ? to
+      ? `<div class="tracker__wp" id="bonus-waypoint">${ICON.flag}<span>${esc(to.name)} · ${Math.round(dist(to.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop walking to ${esc(to.name)}">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Walk to ${esc(to.name)} (G)">Go <kbd>G</kbd></button>`}</div>`
+      : ''
+    : next
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(next.name)} · ${Math.round(dist(next.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop riding the marked line">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Ride the marked line to the next regroup point (G)">Ride <kbd>G</kbd></button>`}</div>`
     : wp
       ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, p))} m</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
@@ -568,7 +584,10 @@ export function notices(app: App): string {
   const tour = tourNotices(app);
   if (tour) parts.push(tour);
   // The Riding HUD's own readout says a line is being followed; everyone else is told here.
-  if (!rider && (app.route.length > 0 || (app.tour && app.riding))) parts.push(`<div class="hintline">${ICON.flag}${app.tour ? 'Riding the marked line' : 'Following the route'}. ${touch ? 'The stick takes over' : 'Any move key takes over'}</div>`);
+  if (!rider && (app.route.length > 0 || (app.tour && app.riding))) {
+    const to = bonusTransit(app) ? app.bonusWaypoint() : null;
+    parts.push(`<div class="hintline">${ICON.flag}${to ? `Heading for ${esc(to.name)}` : app.tour ? 'Riding the marked line' : 'Following the route'}. ${touch ? 'The stick takes over' : 'Any move key takes over'}</div>`);
+  }
   const ride = s.player.mode === 'ski' ? s.player.ride : null;
   if (rider && ride && ride.down <= 0 && ride.stalled >= RIDE_RULES.stallFor && ride.grade < -0.01) {
     parts.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="stalled">${ICON.hike}<span>Out of momentum: the hill is against you. <b>${touch ? 'Hike' : 'Walk / Hike'}</b>${touch ? '' : ` ${keyHint('V')}`} to carry on up on foot, or turn back down the hill.</span></div>`);
@@ -1083,6 +1102,7 @@ export function pauseOverlay(app: App): string {
     <p>${app.playground ? 'The playground is stopped where you left it.' : `The shift clock, the weather, Moxie, the snowcat and every cooldown are stopped.${s.clock.incident !== null ? ` Incident clock holds at <b>${clockText(s.clock.incident)}</b>.` : ''}`}</p>
     ${button('pause', 'Resume', { primary: true, icon: 'play', hint: app.controllerActive ? 'A or Menu' : app.touch ? undefined : 'Space' })}
     <div class="sheet__row">${button('help', 'Controls', { small: true, icon: 'help' })}${button('settings', 'Settings', { small: true, icon: 'gear' })}${app.playground ? button('restart', 'Back to patrol', { small: true, data: { seed: DEFAULT_SEED } }) : button('restart', 'Restart shift', { small: true, data: { seed: app.seed } })}</div>
+    ${bonusCancelButton(app)}
   </div></div>`;
 }
 
@@ -1127,6 +1147,7 @@ export function debriefOverlay(app: App): string {
       <div><p class="board__kicker">Debrief · seed <code>${esc(d.seed)}</code></p><h1 id="debrief-title">${esc(d.headline)}</h1></div>
       <div class="debrief__total"><b>${Math.round(d.total)}</b><span>${esc(d.rank)}</span></div>
     </header>
+    ${bonusDebriefSection(app)}
     <div class="debrief__again debrief__again--three">
       ${button('restart', 'Play Again', { primary: true, data: { seed: app.seed }, hint: `same seed: ${app.seed}` })}
       ${tour ? button('restart', `Try ${otherTour.title}`, { data: { seed: otherTour.seed }, hint: otherTour.seed }) : ''}
@@ -1149,10 +1170,15 @@ export function edgeMarkers(app: App, width: number, height: number): string {
   const s = app.sim.state;
   if (app.modal) return '';
   const targets: { key: string; label: string; pos: { x: number; y: number }; cls: string }[] = [];
-  if (s.waypoint) targets.push({ key: 'wp', label: s.waypoint.label, pos: s.waypoint.pos, cls: 'wp' });
+  // During a bonus-run lift transfer the one marker is where the group walks next, which is not always the station
+  // the simulation's waypoint names: a lift that shuts sends them back the way they came.
+  const transit = bonusTransit(app);
+  const to = transit ? app.bonusWaypoint() : null;
+  if (to) targets.push({ key: 'wp', label: to.name, pos: to.pos, cls: 'wp' });
+  else if (s.waypoint && !transit) targets.push({ key: 'wp', label: s.waypoint.label, pos: s.waypoint.pos, cls: 'wp' });
   const t = s.tour;
   if (t && s.phase === 'tour') {
-    const next = t.route.find((p) => !p.reached);
+    const next = transit ? null : t.route.find((p) => !p.reached);
     const hold = t.order === 'hold' ? t.hold : null;
     if (hold && dist(hold.pos, s.player.pos) > 160) targets.push({ key: 'grp', label: 'Your group', pos: hold.pos, cls: 'cat' });
     else if (next) targets.push({ key: 'nxt', label: t.nav?.uphill && t.nav.distance > 60 ? `${next.name} · uphill` : next.name, pos: next.pos, cls: 'wp' });
