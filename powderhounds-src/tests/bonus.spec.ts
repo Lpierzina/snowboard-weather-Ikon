@@ -6,8 +6,8 @@ import { HOURGLASS_SEED, TOUR_SEED } from '../src/sim/scenario';
 import { finishTour, guideDown, moveUntil, rideLine, startTour, tourOf } from './tour';
 import type { TourRun } from './tour';
 
-function original(seed = TOUR_SEED, preset?: string): TourRun {
-  const run = startTour(seed, { preset });
+function original(seed = TOUR_SEED, preset?: string, mark?: string[]): TourRun {
+  const run = startTour(seed, { preset, mark });
   expect(run.sim.acceptBonus().ok).toBe(false);
   guideDown(run);
   expect(finishTour(run)).toBe(true);
@@ -42,8 +42,22 @@ describe('one more ride after the guided tour', () => {
     expect(sim.acceptBonus().ok).toBe(false);
   });
 
+  it('records a clean original result and explains why a blocked return lift cannot be used', () => {
+    const run = startTour(TOUR_SEED);
+    guideDown(run);
+    run.sim.state.debris.push({
+      zoneId: 'north-bowl', kind: 'natural', coverage: 1,
+      polygon: [{ x: 1680, y: 1980 }, { x: 1820, y: 1980 }, { x: 1820, y: 2020 }, { x: 1680, y: 2020 }],
+    });
+    expect(finishTour(run)).toBe(true);
+    expect(tourOf(run.sim).headcount.atLodge).toBe(run.sim.state.guests.length);
+    expect(tourOf(run.sim).bonus).toMatchObject({ stage: 'unavailable', note: expect.stringMatching(/debris/i) });
+    expect(run.sim.state.debrief?.tour).toBeDefined();
+    expect(run.sim.acceptBonus().ok).toBe(false);
+  });
+
   it.each(['summit-express', 'kestrel-tow'] as const)('leads the whole original Kestrel party home again via %s', (route) => {
-    const run = original();
+    const run = route === 'kestrel-tow' ? original(TOUR_SEED, 'homeward', []) : original();
     const { sim } = run;
     const originalResult = structuredClone(sim.state.debrief);
     const ids = sim.state.guests.map((g) => [g.id, g.kind, g.variant]);
@@ -55,6 +69,8 @@ describe('one more ride after the guided tour', () => {
     if (route !== 'summit-express') {
       board(run, route);
       expect(sim.leadBonusOut().ok).toBe(true);
+      expect(tourOf(sim).hazards).toContainEqual(expect.objectContaining({ name: expect.stringMatching(/^Patrol marker:.*east pocket/) }));
+      expect(sim.slow().ok).toBe(true);
     }
     expect(tourOf(sim).check.ok).toBe(true);
     expect(rideLine(run)).toBe(true);

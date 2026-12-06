@@ -1007,6 +1007,11 @@ export class TourSim extends MissionSim {
     bonus.note = `All ${bonus.total} guests accounted for. Moxie is back with the group.`;
     s.waypoint = null;
     this.say('Lead', bonus.note, 'good');
+    if (bonus.stage === 'summit') {
+      const report = this.bonusOptions().filter((o) => o.id !== 'summit-express')
+        .map((o) => `${LIFTS[o.id].name}: ${o.reason ?? 'available'}`).join(' · ');
+      this.say('Dispatch', report, 'info');
+    }
     this.emit({ kind: 'tour', cue: 'gathered' });
   }
 
@@ -1178,6 +1183,15 @@ export class TourSim extends MissionSim {
     bonus.liftId = null;
     bonus.note = `${BONUS_ROUTES[id].name}: lead everyone to Base Lodge.`;
     t.route = route;
+    // The resort's marked bonus routes include signs for the known hazards beside that run.
+    // An original plan may have bypassed this sector entirely; its unrelated markers are not a briefing for this line.
+    const marked = route.map((p) => p.pos);
+    for (const feature of this.def.features) {
+      if (featureCovered(feature, t.hazards)) continue;
+      const range = feature.lure ? TOUR.lureRange + 50 : TOUR.rockRange + 70;
+      if (closestPointOnPolyline(feature.lure ?? feature.pos, marked).distance > range) continue;
+      t.hazards.push({ id: this.markerId++, kind: feature.kind, pos: { ...feature.pos }, name: `Patrol marker: ${feature.name}` });
+    }
     t.stage = 'descent';
     t.order = 'follow';
     t.pace = 'normal';
@@ -1691,11 +1705,16 @@ export class TourSim extends MissionSim {
     return OK;
   }
 
+  get paceControl(): boolean {
+    const bonus = this.t.bonus?.stage;
+    return this.def.pace || bonus === 'transfer' || bonus === 'summit' || bonus === 'tow-top' || bonus === 'descent';
+  }
+
   checkSlow(): string | null {
     const s = this.state;
     const t = this.t;
     if (t.bonus?.stage === 'transfer') return this.transfer?.boarding ? 'The lift crew is moving your group' : t.pace === 'slow' ? 'Already at a slow pace' : null;
-    if (!this.def.pace) return 'This tour is ridden at one pace';
+    if (!this.paceControl) return 'This tour is ridden at one pace';
     if (s.phase === 'muster') return 'Lead out to start the descent';
     if (s.phase === 'incident') return 'Finish here first: the group is waiting for you';
     if (s.phase !== 'tour') return 'No group on the hill yet';
@@ -3877,7 +3896,7 @@ export class TourSim extends MissionSim {
         if (!reason) {
           this.emit({ kind: 'tour', cue: 'bonus-unlocked' });
           this.say('Dispatch', t.bonus.note, 'good');
-        }
+        } else this.say('Dispatch', `Tour complete. Another run is unavailable: ${reason}.`, 'info');
       }
     }
     this.transition('debrief');

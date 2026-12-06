@@ -234,7 +234,7 @@ export function bonusDecisionOverlay(app: App): string {
     <p id="bonus-note">${esc(b.note)}</p>
     ${headcountLine(b, 'off the tow')}
     ${moxie}
-    ${run ? `<p class="panel__note">${esc(run.description)}. You lead, the group drops in behind you, and Hold / Regroup, Follow Me${app.tour?.tourDef.pace ? ' and Slow the Pace' : ''} work as they did on the tour.</p>` : ''}
+    ${run ? `<p class="panel__note">${esc(run.description)}. Patrol has marked known hazards on the route. Use Hold / Regroup, Follow Me, and Slow the Pace to keep the group together.</p>` : ''}
     ${button('bonus-lead-out', 'Lead Out', { primary: true, icon: 'follow', data: { 'pad-default': '' }, reason: blocked, hint: blocked ? undefined : 'the group drops in behind you' })}
     ${blocked && !waiting ? '<p class="panel__note">The group holds at the terminal until the run can be led. Nobody is sent down a line that is not open.</p>' : ''}
     ${conditions(app)}

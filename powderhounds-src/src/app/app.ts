@@ -1401,7 +1401,7 @@ export class App {
 
   slowPace(): void {
     const tour = this.tour;
-    if (!tour || !tour.tourDef.pace || this.modal) return;
+    if (!tour?.paceControl || this.modal) return;
     this.attempt(tour.slow(), null);
   }
 

@@ -296,7 +296,7 @@ export function tourRosterPanel(app: App, min = false): string {
     ${min ? '' : `<div class="panel__scroll">
       ${bonusRosterBlock(app)}
       ${roster(app, false)}
-      <div class="panel__actions">${button('tour-hold', 'Hold / Regroup', { icon: 'hold', small: true, reason: tour.checkHold() })}${button('tour-follow', 'Follow Me', { icon: 'follow', small: true, reason: tour.checkFollow() })}${tour.tourDef.pace ? button('tour-slow', 'Slow the Pace', { icon: 'slow', small: true, reason: tour.checkSlow() }) : ''}</div>
+      <div class="panel__actions">${button('tour-hold', 'Hold / Regroup', { icon: 'hold', small: true, reason: tour.checkHold() })}${button('tour-follow', 'Follow Me', { icon: 'follow', small: true, reason: tour.checkFollow() })}${tour.paceControl ? button('tour-slow', 'Slow the Pace', { icon: 'slow', small: true, reason: tour.checkSlow() }) : ''}</div>
       ${tour.tourDef.alternates.length > 0 ? `<h3>Alternate exit <small>turn round before the gate</small></h3>${button('tour-alternate', 'Take the Alternate Exit', { icon: 'flag', small: true, reason: tour.checkAlternate(), hint: 'moves the rest of the line inside the resort' })}` : ''}
       <h3>Marked line <small>move a marker if the plan has changed</small></h3>
       ${routeCheck(app)}
@@ -315,7 +315,7 @@ export function tourCommands(app: App): string {
   const hold = tour.checkHold();
   const follow = tour.checkFollow();
   const gathered = !!t.hold && t.order === 'hold' && t.hold.gathered >= t.hold.of && s.phase === 'tour';
-  const slow = tour.tourDef.pace ? cmd('tour-slow', app.controllerActive ? 'D-pad ↓' : 'Y', 'Slow the Pace', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
+  const slow = tour.paceControl ? cmd('tour-slow', app.controllerActive ? 'D-pad ↓' : 'Y', 'Slow the Pace', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
   return `<div class="cmds" role="group" aria-label="Group commands">${cmd('tour-hold', app.controllerActive ? 'X' : 'R', 'Hold / Regroup', 'hold', hold, !!t.alert && !t.alert.held)}${cmd('tour-follow', app.controllerActive ? 'Y' : 'T', 'Follow Me', 'follow', follow, gathered && !follow)}${slow}</div>`;
 }
 
@@ -333,7 +333,7 @@ export function tourDeckCommands(app: App): string {
   const holdButton = qt('tour-hold', 'Hold / Regroup', 'Hold', 'hold', hold, !!t.alert && !t.alert.held);
   // While someone is missing the search tools need the room, and Follow Me has to wait in any case.
   if (s.phase === 'incident') return t.alert && !t.alert.held ? holdButton : '';
-  const slow = tour.tourDef.pace ? qt('tour-slow', 'Slow the Pace', 'Slow', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
+  const slow = tour.paceControl ? qt('tour-slow', 'Slow the Pace', 'Slow', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
   return `${holdButton}${qt('tour-follow', 'Follow Me', 'Follow', 'follow', follow, gathered && !follow)}${slow}`;
 }
 
