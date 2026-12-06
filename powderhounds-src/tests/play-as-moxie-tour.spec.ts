@@ -15,7 +15,7 @@ import { TOUR, TourSim } from '../src/sim/tour';
 import type { SimEvent } from '../src/sim/types';
 import { DT, STILL, dogHold, dogOf, dogSettle, dogTap, dogTo, playLead, playMoxie } from './dog';
 import type { TourPlan, TourRun } from './tour';
-import { finishTour, guideDown, musterTour, planTour, rejoinGroup, respondToAlert, rideLine, startTour, tourOf } from './tour';
+import { finishTour, guideDown, musterTour, planTour, rejoinGroup, respondToAlert, rideLine, startTour, tourOf, walkBackTo } from './tour';
 
 const TOUR_SEEDS = [TOUR_SEED, HOURGLASS_SEED] as const;
 const SWITCH_TO_LEAD = /switch to (the )?lead/i;
@@ -59,6 +59,44 @@ function toTheTurn(): TourRun {
 }
 
 describe('the Lead guiding the group while Moxie is played', () => {
+  it.each(TOUR_SEEDS)('barks a fully gathered group onto its next approved leg (%s)', (seed) => {
+    const { sim, pilot } = startTour(seed);
+    const s = sim.state;
+    const t = tourOf(sim);
+    expect(t.order).toBe('follow');
+    expect(sim.hold().ok).toBe(true);
+    const next = t.route.find((point) => !point.reached)!;
+    const route = t.route.map(({ id, pos }) => ({ id, pos }));
+    const follows = t.stats.follows;
+    playMoxie(sim);
+    expect(t.hold!.gathered).toBeLessThan(t.hold!.of);
+    expect(sim.moxieContinueWaypoint()).toBeNull();
+    dogTap(sim, 'bark');
+    expect(pilot.runUntil(() => sim.moxieContinueWaypoint() !== null, 30), s.control.leadStatus).toBe(true);
+    dogHold(sim, STILL, 0.5);
+    expect(t.order).toBe('hold'); // The early bark did not queue a release.
+    expect(sim.moxieContinueWaypoint()).toBe(next.name);
+    expect(s.control.leadStatus).toMatch(/bark to continue/i);
+    expect(sim.follow()).toEqual({ ok: false, reason: expect.stringMatching(SWITCH_TO_LEAD) });
+
+    const start = { ...s.player.pos };
+    const guestsAtHold = s.guests.map((g) => ({ ...g.pos }));
+    dogTap(sim, 'bark');
+    dogHold(sim, STILL, 1);
+    expect(t.order).toBe('follow');
+    expect(t.stats.follows).toBe(follows + 1);
+    expect(s.control.owner).toBe('moxie');
+    expect(dist(s.player.pos, start)).toBeGreaterThan(5);
+    expect(dist(s.player.pos, next.pos)).toBeLessThan(dist(start, next.pos));
+    expect(t.route.map(({ id, pos }) => ({ id, pos }))).toEqual(route);
+    expect(t.headcount.withGroup).toBe(t.headcount.total);
+    expect(sim.moxieContinueWaypoint()).toBeNull();
+    expect(s.radio.some((msg) => msg.from === 'Lead' && msg.text.includes(`Continuing toward ${next.name}`))).toBe(true);
+    expect(s.search.markers.filter((mark) => mark.kind === 'alert')).toEqual([]);
+    dogHold(sim, STILL, 2);
+    expect(s.guests.some((g, i) => dist(g.pos, guestsAtHold[i]) > 5)).toBe(true);
+  });
+
   it.each(TOUR_SEEDS)('waits at muster for a person to say go (%s)', (seed) => {
     const sim = new TourSim(seed);
     const run: TourRun = { sim, pilot: new Autopilot(sim) };
@@ -178,6 +216,12 @@ describe('the Lead guiding the group while Moxie is played', () => {
     expect(reachedIt).toBe(false);
     expect(inside).toBe(0);
     dogHold(sim, STILL, 10, nobodyIn);
+    const follows = t.stats.follows;
+    expect(sim.moxieContinueWaypoint()).toBeNull();
+    dogTap(sim, 'bark');
+    dogHold(sim, STILL, 1, nobodyIn);
+    expect(t.order).toBe('hold');
+    expect(t.stats.follows).toBe(follows);
     expect(dist(s.player.pos, leadAt)).toBeLessThan(15);
     // The group closes up on the Lead and stands: nobody goes on down.
     s.guests.forEach((g, i) => expect(dist(g.pos, s.player.pos)).toBeLessThanOrEqual(Math.max(dist(guestsAt[i], leadAt), 120)));
@@ -282,8 +326,8 @@ describe('a guest off the line, with Moxie played', () => {
     expect(guest.status).toBe('with-group');
     expect(t.incidents).toEqual([]);
     expect(t.order).toBe('hold');
-    // Holding is as far as the Lead goes: moving the group on again is the player's call.
-    expect(s.control.leadStatus).toMatch(SWITCH_TO_LEAD);
+    // Holding is as far as the Lead goes until the player calls them on.
+    expect(s.control.leadStatus).toMatch(sim.moxieContinueWaypoint() ? /bark to continue/i : SWITCH_TO_LEAD);
     // A bark is not a search alert: nothing is marked and nobody is being looked for.
     expect(s.search.markers.filter((m) => m.kind === 'alert')).toEqual([]);
     expect(s.people).toEqual([]);
@@ -347,6 +391,7 @@ describe('a guest off the line, with Moxie played', () => {
     expect(s.search.markers.filter((m) => m.kind === 'alert')).toEqual([]);
     expect(s.people[0].status).toBe('unlocated');
     expect(guest.status).toBe('separated');
+    expect(sim.moxieContinueWaypoint()).toBeNull();
 
     // Someone standing on the snow is barked at, not dug for.
     expect(dogSettle(sim)).toBe(true);
@@ -394,7 +439,15 @@ describe('a guest off the line, with Moxie played', () => {
     expect(t.incidents).toHaveLength(1);
     expect(t.incidents[0]).toMatchObject({ kind: 'lost' });
     expect(t.incidents[0].foundBy).toContain('moxie');
-    rejoinGroup(run);
+    expect(t.order).toBe('hold');
+    expect(walkBackTo(run, t.hold!.pos, 30)).toBe(true);
+    playMoxie(sim);
+    expect(trailUntil(sim, () => sim.moxieContinueWaypoint() !== null, 30), s.control.leadStatus).toBe(true);
+    dogTap(sim, 'bark');
+    dogHold(sim, STILL, 0.6);
+    expect(t.order).toBe('follow');
+    expect(s.control.owner).toBe('moxie');
+    playLead(sim);
     expect(rideLine(run)).toBe(true);
     expect(finishTour(run)).toBe(true);
     expect(statuses(sim).every((status) => status === 'at-lodge')).toBe(true);

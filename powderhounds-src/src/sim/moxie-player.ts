@@ -148,7 +148,8 @@ export class MoxiePlayer {
         if (concern) {
           concern.signal();
           ctx.emit({ kind: 'moxie-motion', cue: 'guest' });
-        } else if (brain.alertId !== null) ctx.say('Moxie is holding her alert. The Lead needs to check it.');
+        } else if (existingAlert) ctx.say('Moxie is holding her alert. The Lead needs to check it.');
+        else ctx.onBark?.();
       }
     }
 

@@ -134,6 +134,8 @@ export interface MoxieContext {
   onInterest: () => void;
   /** Visible trouble on a guided tour, never a hidden rescue target. */
   guestConcern?: (pos: Vec) => { name: string; signal: () => void } | null;
+  /** A plain bark can ask the guide to release a safe, completed regroup. */
+  onBark?: () => void;
 }
 
 /**

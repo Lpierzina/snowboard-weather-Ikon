@@ -12,6 +12,7 @@ const canvasOnly = process.argv.includes('--canvas');
 const low = process.argv.includes('--low');
 const exercise = process.argv.includes('--exercise');
 const rescue = process.argv.includes('--rescue');
+const regroup = process.argv.includes('--continue');
 const seed = arg('seed', rescue ? 'STORMLINE-0412' : 'HOURGLASS-TOUR-0801');
 const region = seed.split('-')[0].toLowerCase();
 const hourglass = region === 'hourglass';
@@ -19,6 +20,7 @@ const groupSize = hourglass ? 8 : 7;
 const devUrl = arg('url', null);
 assert.ok(!(rescue || exercise) || devUrl, 'Pass --url for the local Vite server to run a controlled fixture');
 assert.ok(!exercise || (hourglass && !rescue), 'The controlled missing-guest exercise is for the Hourglass tour');
+assert.ok(!regroup || (!rescue && !exercise), '--continue checks the guided-tour regroup without a rescue fixture');
 const B = { a: 0, x: 2, y: 3, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, left: 14 };
 const size = { width: 1200, height: 760 };
 const server = await serveRepo();
@@ -63,7 +65,8 @@ async function record(context, page) {
     if (!save) return;
     assert.ok(frames.length > 10, 'the field recording contains live browser frames');
     const file = join(captures, rescue ? `${region}_moxie_rescue_recording_demo.mp4`
-      : exercise ? 'hourglass_guest_search_recording_demo.mp4' : `${region}_moxie_controller_recording_demo.mp4`);
+      : exercise ? 'hourglass_guest_search_recording_demo.mp4'
+      : regroup ? `${region}_moxie_bark_to_continue_recording_demo.mp4` : `${region}_moxie_controller_recording_demo.mp4`);
     const fps = 20;
     const ff = spawn(process.env.FFMPEG ?? 'ffmpeg', ['-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', `${fps}`,
       '-vcodec', 'mjpeg', '-i', 'pipe:0', '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '2', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', file],
@@ -356,10 +359,43 @@ async function verify() {
   await set({ axes: [0, 0, 0, 0] });
   await press(B.left, 110);
   assert.equal((await state()).control.owner, 'lead', 'a D-pad tap does not switch');
+  if (regroup) {
+    await press(B.x); // Lead's normal Hold / Regroup command.
+    await until(() => window.__powderhounds.state.tour.order === 'hold');
+  }
   const before = await state();
   await switchPad('moxie');
   assert.equal((await state()).control.notice, 'NOW PLAYING: MOXIE');
   await checkDogView();
+  if (regroup) {
+    const prompt = page.locator('.tracker').getByRole('button', { name: /^Bark to continue/ });
+    await prompt.waitFor();
+    const waiting = await state();
+    const next = waiting.tour.route.find((p) => !p.reached);
+    assert.ok(next, 'the tour still has an approved waypoint ahead');
+    assert.match(await prompt.innerText(), /\bY\b/);
+    assert.ok((await prompt.innerText()).includes(next.name), 'the prompt names the next approved waypoint');
+    assert.match(await page.locator('.tracker').innerText(), /All guests accounted for/);
+    if (captures) await page.screenshot({ path: join(captures, `${region}_moxie_bark_prompt.png`) });
+    await press(B.y);
+    await until(({ pos, follows }) => {
+      const { control, player, tour } = window.__powderhounds.state;
+      return control.owner === 'moxie' && tour.order === 'follow' && tour.stats.follows === follows + 1
+        && Math.hypot(player.pos.x - pos.x, player.pos.y - pos.y) > 5;
+    }, { pos: waiting.player.pos, follows: waiting.tour.stats.follows });
+    await prompt.waitFor({ state: 'hidden' });
+    const after = await state();
+    assert.deepEqual(after.tour.route.map((p) => p.pos), waiting.tour.route.map((p) => p.pos));
+    assert.equal(after.tour.headcount.withGroup, groupSize);
+    assert.ok(after.radio.some((msg) => msg.from === 'Lead' && msg.text.includes(`Continuing toward ${next.name}`)));
+    await page.waitForTimeout(1100);
+    await finishRecording(true);
+    finishRecording = async () => {};
+    assert.deepEqual(errors, [], 'no browser exceptions');
+    console.log(JSON.stringify({ scenario: seed, group: groupSize, controlled: after.control.owner, continuedToward: next.name }));
+    await context.close();
+    return;
+  }
   await until(() => window.__powderhounds.state.control.leadStatus.includes('guiding'));
   await until(({ x, y }) => {
     const p = window.__powderhounds.state.player.pos;
