@@ -272,9 +272,16 @@ async function verify() {
     assert.ok(sniffed, 'Moxie sampled the avalanche scent');
     assert.match(interaction, /Investigate/);
     await page.waitForTimeout(200);
-    await press(B.x);
-    await until(() => window.__powderhounds.state.control.moxie.digProgress > 0.25);
-    if (captures) await page.screenshot({ path: join(captures, `${region}_moxie_dig.png`) });
+    await set({ button: B.x, value: 1 });
+    try {
+      await until(() => {
+        const progress = window.__powderhounds.state.control.moxie.digProgress;
+        return progress > 0.25 && progress < 1;
+      });
+      if (captures) await page.screenshot({ path: join(captures, `${region}_moxie_dig.png`) });
+    } finally {
+      await set({ button: B.x, value: 0 });
+    }
     await until(() => window.__powderhounds.state.people.some((p) => p.locatedBy === 'moxie'));
     const indicated = await state();
     assert.equal(indicated.search.strike, null, 'a dog alert cannot confirm a probe strike');
