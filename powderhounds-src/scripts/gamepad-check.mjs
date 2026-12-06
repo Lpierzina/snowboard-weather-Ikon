@@ -173,7 +173,18 @@ async function bonusRun(pad, original) {
   assert.deepEqual((await pad.state()).player.pos, paused.player.pos, 'the chair does not move while disconnected and paused');
   await pad.update({ connected: true, axes: [0, 0, 0, 0] });
   await pad.press('menu');
-  await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'summit', null, 40000);
+  await pad.until(() => !window.__powderhounds.state.paused, null, 5000);
+  try {
+    await pad.until(() => window.__powderhounds.state.tour.bonus?.stage === 'summit', null, 40000);
+  } catch (error) {
+    const stuck = await pad.state();
+    console.log('  Summit transfer trace:', JSON.stringify({
+      clock: stuck.clock.shift, paused: stuck.paused, lead: stuck.player.pos, bonus: stuck.tour.bonus,
+      lift: stuck.lifts['summit-express'], dog: [stuck.moxie.pos, stuck.moxie.cue],
+      guests: stuck.guests.map((g) => [g.id, g.state, g.pos]),
+    }));
+    throw error;
+  }
   const summit = await pad.state();
   assert.equal(summit.tour.bonus.gathered, original.tour.guests.length);
   assert.equal(summit.moxie.shuttle, false);
