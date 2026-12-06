@@ -322,6 +322,30 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
   const closed = MANAGED_ZONE_IDS.filter((id) => s.zones[id].status !== 'open');
   const pending = MANAGED_ZONE_IDS.filter((id) => s.zones[id].status === 'needs-recheck');
   const tour = tourObjectives(app);
+  if (app.playingMoxie) {
+    const alert = s.tour?.alert;
+    const lead = s.control.leadStatus;
+    if (s.phase === 'incident') {
+      const missing = alert?.kind === 'missing';
+      const indicated = s.moxie.state === 'alert' || s.people.some((p) => p.status === 'located');
+      const items: Objective[] = [
+        { done: s.control.moxie.clue > 0 || indicated, text: missing ? 'Focus and sweep for the missing guest' : 'Focus and sweep for scent at the debris' },
+        { done: indicated, text: missing ? 'Bark nearby to signal the Lead' : 'Investigate the loose snow to mark a strong scent' },
+        { done: false, text: missing ? 'Switch to Lead to check on the guest' : 'Switch to Lead to confirm and treat the patient' },
+      ];
+      if (alert) items.unshift({ done: alert.held, text: alert.held ? `Group holding ${alert.holdName}` : 'Lead is gathering the group' });
+      return { title: tour?.title ?? 'Burial in Hourglass Gully', items, extra: '' };
+    }
+    return {
+      title: tour?.title ?? (s.phase === 'evacuation' ? 'Get the patient to care' : s.phase === 'storm' ? 'Storm pulse' : 'Patrol opening'),
+      items: [
+        { done: false, text: lead || 'Stay near the Lead and look out for the group' },
+        ...(s.tour?.warnings.length ? [{ done: false, text: 'Check on stopped guests and bark nearby to signal the Lead' }] : []),
+        ...(s.phase === 'evacuation' ? [{ done: false, text: 'Switch to Lead to coordinate transport' }] : []),
+      ],
+      extra: '',
+    };
+  }
   if (tour) return tour;
   switch (s.phase) {
     case 'briefing':
@@ -422,15 +446,16 @@ function touchTracker(app: App, open: boolean): string {
         ? `<span class="tracker__moxie tracker__moxie--${m.state}">Moxie: ${esc(m.state === 'recovering' ? `recovering, ${Math.ceil(m.recoverIn)} s` : m.cue)}</span>`
         : '';
   const count = rescueCount(s);
+  const dog = app.playingMoxie;
   // During a bonus-run lift transfer the waypoint is the simulation's, and the route button beside the heading names it.
   const transit = bonusTransit(app);
   const waypoint = wp && !transit
-    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, s.player.pos))} m</span><button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button></div>`
+    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))} m</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
       <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
-      ${(transit ? app.riding || app.bonusWaypoint() : wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
+      ${!dog && (transit ? app.riding || app.bonusWaypoint() : wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
     </div>
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
     ${o.extra}${waypoint}
@@ -442,7 +467,8 @@ export function tracker(app: App, open: boolean): string {
   const o = objectives(app);
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = app.sim.state.waypoint;
-  const p = app.sim.state.player.pos;
+  const dog = app.playingMoxie;
+  const p = dog ? app.sim.state.moxie.pos : app.sim.state.player.pos;
   const count = rescueCount(app.sim.state);
   // On a narrow window the crew strip is portraits only, so the drone's stage is spelled out here.
   const drone = app.sim.state.drone.flight ? `<span class="tracker__drone" data-key="tracker-drone">Drone: ${esc(droneStatus(app.sim.state.drone))}</span>` : '';
@@ -450,7 +476,10 @@ export function tracker(app: App, open: boolean): string {
   const transit = bonusTransit(app);
   const to = transit ? app.bonusWaypoint() : null;
   const next = app.tour && app.sim.state.phase === 'tour' && !transit ? app.sim.state.tour?.route.find((x) => !x.reached) : null;
-  const waypoint = transit
+  const dogWaypoint = next ? { pos: next.pos, label: next.name } : wp;
+  const waypoint = dog
+    ? dogWaypoint ? `<div class="tracker__wp">${ICON.flag}<span>${esc(dogWaypoint.label)} · ${Math.round(dist(dogWaypoint.pos, p))} m</span></div>` : ''
+    : transit
     ? to
       ? `<div class="tracker__wp" id="bonus-waypoint">${ICON.flag}<span>${esc(to.name)} · ${Math.round(dist(to.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop walking to ${esc(to.name)}">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Walk to ${esc(to.name)} (G)">Go <kbd>G</kbd></button>`}</div>`
       : ''

@@ -264,6 +264,8 @@ async function verify() {
     finishRecording = await record(context, page);
     await switchPad('moxie');
     await checkDogView();
+    assert.match(await page.locator('.tracker').innerText(), /Focus and sweep for scent/);
+    assert.doesNotMatch(await page.locator('.tracker').innerText(), /Echo Probe|hold E/);
     const approach = await patrolApproach(destination);
     const { sniffed, interaction } = await searchViaPad(destination, 'Strong scent here', approach);
     assert.ok(sniffed, 'Moxie sampled the avalanche scent');
@@ -361,6 +363,7 @@ async function verify() {
   assert.equal(running.phase, 'tour');
   await page.locator('[aria-label="Playing as Moxie"]').first().waitFor();
   assert.equal(await page.locator('[data-act="ability"]').count(), 0, 'the dog HUD does not expose human tools');
+  assert.equal(await page.locator('.tracker [data-act="ride"]').count(), 0, 'the dog objective card does not expose Lead route controls');
 
   await set({ axes: [0, -0.85, 0, 0] });
   await set({ button: B.rt, value: 1 });
