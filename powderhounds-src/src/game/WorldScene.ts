@@ -608,6 +608,11 @@ export class WorldScene extends Phaser.Scene {
     }
     this.characters = new CharacterAtlas(this.textures, GUEST_COUNT + 4);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.textures.remove(CHARACTER_ATLAS.key));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.chase?.renderer.dispose();
+      this.chase = this.chaseBuilder = null;
+      chaseCamera.active = false;
+    });
 
     this.sceneryProps = props;
 
@@ -908,7 +913,7 @@ export class WorldScene extends Phaser.Scene {
     const on = this.chasing;
     cam.setAlpha(1 - this.chaseMix);
     chaseCamera.active = on;
-    chaseCamera.yaw = on && chase ? chase.rig.viewYaw : -Math.PI / 2;
+    chaseCamera.yaw = on && chase ? wrap(chase.rig.viewYaw) : -Math.PI / 2;
     chaseCamera.mapYaw = wrap(chaseCamera.yaw + Math.PI / 2);
     // The sticks are read against the picture the player is actually looking at: north up whenever it is the field view.
     if (played && app.view === 'field') app.reportDogCamera(chaseCamera.yaw);

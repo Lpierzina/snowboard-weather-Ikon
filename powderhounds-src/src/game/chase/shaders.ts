@@ -149,7 +149,7 @@ void main() {
   float reach = length(p - uScent.xy);
   float pulse = 0.5 + 0.5 * sin(uScent.w * 3.6 - reach * 0.22);
   float scent = uScent.z * (1.0 - smoothstep(6.0, 34.0 + 30.0 * uScent.z, reach)) * (0.45 + 0.55 * pulse);
-  albedo = mix(albedo, vec3(1.0, 0.70, 0.26), scent * 0.42);
+  albedo = mix(albedo, vec3(1.0, 0.70, 0.26), scent * 0.58);
 
   float facing = dot(nd, uSun);
   float direct = mix(clamp(facing * 1.08 + 0.09, 0.0, 1.0), clamp(facing * 1.16, 0.0, 1.0), rock);
@@ -167,7 +167,7 @@ void main() {
   vec3 color = albedo * light;
   float glint = pow(max(0.0, facing), 18.0) * packed * 0.10 + step(0.93, crystal.r) * close * max(0.0, facing) * 0.22;
   color += vec3(1.0, 0.95, 0.86) * glint * open * (1.0 - uStorm) * (1.0 - rock) * (1.0 - decal.a);
-  color += vec3(1.0, 0.62, 0.2) * scent * 0.10;
+  color += vec3(1.0, 0.62, 0.2) * scent * 0.18;
   color /= 1.0 + max(vec3(0.0), color - 0.84) * 0.78;
   frag = vec4(air(color, vDist), 1.0);
 }
