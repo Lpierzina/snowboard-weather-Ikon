@@ -14,7 +14,7 @@ import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resor
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
 import type { RideTuning } from '../sim/riding';
-import { resetRideTuning, tuneRide } from '../sim/riding';
+import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
 import type { AbilityId, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
@@ -23,11 +23,20 @@ import { Sound } from './audio';
 import type { CameraSubject } from './camera';
 import { ABILITY_SUBJECT } from './camera';
 import type { Layout } from './touch';
-import { padSteer } from './touch';
+import { XB, XboxInput, browserGamepads, gamepadSettings } from './gamepad';
+import type { GamepadSettings } from './gamepad';
+import { GamepadRumble } from './haptics';
+import { GameHaptics } from './haptic-events';
+import { HAPTIC_PATTERNS } from './haptic-patterns';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
-export type Overlay = null | 'stormboard' | 'help' | 'settings';
+export type Overlay = null | 'stormboard' | 'help' | 'settings' | 'commands';
+export type InputSource = 'keyboard' | 'touch' | 'gamepad';
+export type MapPadAction = 'move' | 'select' | 'waypoint' | number;
+
+const MARKER_ORDER: readonly TourMarkerKind[] = ['waypoint', 'regroup', 'cliff', 'rock', 'no-entry'];
+const ZERO = { x: 0, y: 0 };
 
 export interface Settings {
   sound: boolean;
@@ -48,6 +57,7 @@ export interface Settings {
   mapMode: MapMode | 'auto';
   /** How much the Dimensional Map draws: every tree and the full mesh, or half of each for a slower machine. */
   terrain: 'high' | 'low';
+  gamepad: GamepadSettings;
 }
 
 export type MapMode = 'dimensional' | 'classic';
@@ -96,6 +106,10 @@ export interface ConfirmDialog {
 export interface MapHit {
   landmark: LandmarkId | null;
   zone: ZoneId | null;
+  /** Explicit snapped targets disambiguate overlapping icons in the dimensional projection. */
+  exact?: boolean;
+  marker?: number;
+  targetLabel?: string;
 }
 
 const SETTINGS_KEY = 'powderhounds.settings.v1';
@@ -159,10 +173,14 @@ function loadSettings(): Settings {
     rideHud: true,
     mapMode: 'auto',
     terrain: handheld ? 'low' : 'high',
+    gamepad: gamepadSettings(),
   };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Settings>) };
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<Settings> | null;
+      return { ...base, ...saved, gamepad: gamepadSettings(saved?.gamepad) };
+    }
   } catch {
     // Storage can be blocked; the defaults still work.
   }
@@ -237,10 +255,29 @@ export class App {
   readonly hybrid: boolean;
   /** Which arrangement of the HUD this screen gets. Set by the HUD every frame. */
   layout: Layout = 'wide';
-  /** Direction held on the thumbstick. Added to the movement keys, so the two never fight. */
+  /** Direction held on the touchscreen thumbstick. Only the active device supplies movement. */
   stick: Vec = { x: 0, y: 0 };
-  /** A game controller's left stick and brake, read every frame. Added to the keys and the thumbstick. */
-  readonly pad = { x: 0, y: 0, brake: false, connected: false };
+  readonly pad = new XboxInput();
+  // The haptic output consumes exactly the snapshot the input adapter already polled.
+  private readonly padForRumble: [Gamepad | null] = [null];
+  readonly haptics = new GameHaptics({ output: new GamepadRumble({ getGamepads: () => this.padForRumble }) });
+  private hapticPreview: { pattern: string; until: number; result: string } | null = null;
+  boundaryGuest: { id: number; until: number } | null = null;
+  inputSource: InputSource = 'keyboard';
+  padHud = false;
+  padTool: AbilityId | null = null;
+  selectedGuest: number | null = null;
+  private padGlide = false;
+  /** DOM navigation, wired by the HUD; the scene uses the same spatial hit testing as the mouse. */
+  padNavigate: ((button: number) => void) | null = null;
+  padScroll: ((value: number, dt: number) => void) | null = null;
+  padMap: ((action: MapPadAction, dt: number) => void) | null = null;
+  padCursor: { x: number; y: number; label: string } | null = null;
+  padCameraCenter = 0;
+  private padFocused = true;
+  private padNotified = false;
+  private padDigHeld = false;
+  private toolIndex = -1;
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
@@ -276,12 +313,12 @@ export class App {
   play = { l: 0, t: 0, r: 0, b: 0 };
 
   private keys = new Set<string>();
-  private padHeld = new Set<number>();
   private lastSpeed = 0;
   private nextToast = 1;
   private lastRadioSound = -10;
   private stall = 0;
   private lastTouchAt = -10;
+  private mouseStart: Vec | null = null;
   private heldKey = '';
   private readonly releaseHooks: (() => void)[] = [];
 
@@ -302,7 +339,13 @@ export class App {
     const mapStart = params.get('map-start');
     if (mapStart === 'classic' || mapStart === 'dimensional') this.settings = { ...this.settings, mapMode: mapStart };
     this.sound.enabled = this.settings.sound;
+    this.configureHaptics();
+    this.haptics.engine.definePattern({
+      id: 'settings.test', priority: 2, interrupt: 'lower-and-equal', duck: 0, cooldownMs: 250,
+      segments: [{ ms: 90, weak: 0.6 }, { ms: 70 }, { ms: 120, strong: 0.6, weak: 0.25 }],
+    });
     this.touch = query('(pointer: coarse)') || (query('(hover: none)') && navigator.maxTouchPoints > 0);
+    if (this.touch) this.inputSource = 'touch';
     this.hybrid = query('(any-pointer: fine)');
     this.sim = createSim(this.seed, this.settings.gear);
     this.sim.drainEvents();
@@ -310,6 +353,8 @@ export class App {
     this.bindKeys();
     this.bindPointers();
   }
+
+  get controllerActive(): boolean { return this.inputSource === 'gamepad'; }
 
   // --- lifecycle -------------------------------------------------------------
 
@@ -334,6 +379,16 @@ export class App {
     this.lastTap = null;
     this.keys.clear();
     this.releaseHeld();
+    this.pad.suppress();
+    this.clearHaptics();
+    this.haptics.restart();
+    this.boundaryGuest = null;
+    this.padHud = false;
+    this.padTool = null;
+    this.toolIndex = -1;
+    this.selectedGuest = null;
+    this.padCursor = null;
+    this.padDigHeld = false;
     this.generation++;
     const url = new URL(window.location.href);
     if (this.seed === DEFAULT_SEED) url.searchParams.delete('seed');
@@ -344,12 +399,68 @@ export class App {
 
   saveSettings(patch: Partial<Settings>): void {
     this.settings = { ...this.settings, ...patch };
+    if (patch.gamepad) this.configureHaptics();
+    if (patch.gamepad && !patch.gamepad.enabled && this.controllerActive) this.setInputSource('keyboard');
     this.sound.setEnabled(this.settings.sound);
     try {
       window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
     } catch {
       // Not persisted; still applies for this session.
     }
+  }
+
+  saveGamepadSettings(patch?: Partial<GamepadSettings>): void {
+    this.saveSettings({ gamepad: gamepadSettings(patch ? { ...this.settings.gamepad, ...patch } : undefined) });
+  }
+
+  private configureHaptics(): void {
+    const gp = this.settings.gamepad;
+    this.haptics.setEnabled(gp.enabled && gp.vibration);
+    this.haptics.setIntensity(gp.intensity);
+    this.haptics.sim.setIntensity(gp.ridingIntensity, gp.alertIntensity);
+    if (!gp.enabled || !gp.vibration) this.hapticPreview = null;
+  }
+
+  get vibrationStatus(): string {
+    const state = this.haptics.diagnostics();
+    if (!this.pad.device || state.support.api === 'none') return `Vibration unavailable (${state.support.note})`;
+    if (state.acceptance === 'refused') return 'The browser refused vibration on this connection';
+    return `Vibration supported (${state.support.api})${state.enabled ? '' : ' · Off'}`;
+  }
+
+  testVibration(): void {
+    if (!this.settings.gamepad.enabled || !this.settings.gamepad.vibration) this.toast('Enable vibration to run the test', 'info');
+    else if (!this.pad.device || this.haptics.diagnostics().support.api === 'none') this.toast(this.vibrationStatus, 'info');
+    else this.previewHaptics('settings.test');
+  }
+
+  previewHaptics(pattern: string): void {
+    if (!this.pad.device || !this.padFocused || document.hidden) return;
+    this.haptics.engine.setSuspended(false);
+    const result = this.haptics.engine.play(pattern);
+    this.hapticPreview = { pattern, until: this.now + 3, result: result.ok ? 'requested from mixer' : result.reason };
+  }
+
+  hapticDiagnostics(): string {
+    const d = this.haptics.diagnostics();
+    const cue = this.haptics.recent.at(-1);
+    const id = this.hapticPreview?.pattern ?? cue?.pattern;
+    const def = id ? HAPTIC_PATTERNS[id as keyof typeof HAPTIC_PATTERNS] : undefined;
+    const pad = this.pad.device;
+    const support = d.support;
+    const motors = support.api === 'pulse' ? 'single motor' : [support.dualRumble && 'dual rumble', support.triggerRumble && !d.triggersDemoted && 'trigger rumble'].filter(Boolean).join(', ');
+    return [
+      `Controller: ${pad?.id ?? 'None'} · Mapping: ${pad?.mapping || 'None'}`,
+      `Vibration: ${support.api === 'none' ? 'unavailable' : `${support.api} (${motors})`}${support.note ? ` · ${support.note}` : ''}`,
+      `Last event: ${id ?? 'None'} · Priority: ${def?.priority ?? '—'}`,
+      `Mixer: ${this.hapticPreview?.result ?? (cue ? cue.played ? 'requested from mixer' : cue.refused : 'not requested')}`,
+      `Actuator: ${d.calls.sent} sent · ${d.calls.pending} pending · API ${d.acceptance}${d.lastError ? ` (${d.lastError})` : ''}`,
+    ].join('\n');
+  }
+
+  private clearHaptics(): void {
+    this.hapticPreview = null;
+    this.haptics.engine.cancelAll();
   }
 
   /**
@@ -408,7 +519,7 @@ export class App {
     this.stopTravel();
     if (!this.attempt(this.sim.toggleHiking())) return;
     const gear = s.player.gear === 'board' ? 'board' : 'skis';
-    const key = this.touch ? 'Clip In' : 'V';
+    const key = this.controllerActive ? 'L3' : this.touch ? 'Clip In' : 'V';
     this.toast(walking ? `Clipped in: back on your ${gear}` : `${gear === 'board' ? 'Board' : 'Skis'} off: walking, slower the steeper it climbs. ${key} to ride again`, 'info');
   }
 
@@ -466,31 +577,68 @@ export class App {
 
   frame(dt: number): void {
     this.now += dt;
-    // Nothing in the shift moves behind the opening screen.
-    if (this.title) return;
-    const s = this.sim.state;
     // Whatever changed the view, opened an overlay or paused the shift, nothing stays held across it.
-    const heldKey = `${this.view}|${this.modal}|${s.paused}`;
+    const heldKey = this.controlContext();
     if (heldKey !== this.heldKey) {
+      if (this.heldKey) this.pad.suppress();
       this.heldKey = heldKey;
       this.releaseHeld();
+      this.padDigHeld = false;
     }
-    this.pollPad();
-    const move = this.modal ? { x: 0, y: 0 } : this.moveVector();
-    if (length(move) > 0) {
+    this.pollPad(dt);
+    const changedContext = this.controlContext() !== heldKey;
+    if (changedContext) {
+      this.pad.suppress();
+      this.padDigHeld = false;
+      this.releaseHeld();
+      this.clearHaptics();
+      this.heldKey = this.controlContext();
+    }
+    const s = this.sim.state;
+    const preview = (this.hapticPreview?.until ?? 0) > this.now;
+    const live = !!this.pad.device && this.controllerActive && this.padFocused && !s.paused && !this.title && !this.dialog && !this.overlay && !this.padHud;
+    this.haptics.prepare(live, preview);
+    // Nothing in the shift moves behind the opening screen, but the controller can press Start Patrol.
+    if (this.title) {
+      this.haptics.engine.update(dt);
+      return;
+    }
+    if (this.modal || s.paused) this.keys.clear();
+    const manual = !changedContext && !this.modal && !s.paused && (!this.controllerActive || (this.view === 'field' && !this.padHud));
+    const padManual = manual && this.controllerActive;
+    const padRide = padManual && s.player.mode === 'ski' && !s.player.hike;
+    const move = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
+    const padSteering = padRide && Math.abs(this.pad.steer) >= RIDE_RULES.carveDead;
+    if (length(move) > 0 || padSteering) {
       this.route = [];
       this.riding = false;
     }
-    this.sim.setMoveInput(move);
-    this.sim.setBrake(!this.modal && (this.keys.has(BRAKE_KEY) || this.pad.brake || this.holdBrake));
+    // The automatic line still stops at its endpoint. A centered stick holds downhill momentum
+    // only after the player deliberately takes the skis, not after arriving at a regroup.
+    if (!padRide) this.padGlide = false;
+    else if (padSteering) this.padGlide = true;
+    else if (this.riding || s.player.moveTarget) this.padGlide = false;
+    else if (this.pad.rt > 0) this.padGlide = true;
+    this.sim.setMoveInput(move, padRide ? { carve: this.padGlide ? this.pad.steer : null, tuck: this.pad.rt } : null);
+    this.sim.setBrake(padManual ? this.pad.lt > 0 : manual && (this.holdBrake || this.keys.has(BRAKE_KEY)),
+      padManual ? this.pad.lt : undefined);
     this.feedRoute(dt);
     if (this.riding && this.route.length === 0 && s.player.moveTarget === null) this.riding = false;
-    if (!this.modal && (this.keys.has('KeyE') || this.holdInteract) && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
+    if (manual && (this.controllerActive ? this.padDigHeld && this.pad.down(XB.a) && !this.pad.hit(XB.a) : this.holdInteract || this.keys.has('KeyE'))
+      && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
     this.sim.step(dt * this.speed);
     const speed = s.player.mode === 'ski' ? (s.player.ride?.speed ?? 0) : 0;
     if (dt > 0 && !s.paused) this.rideHud.accel += ((speed - this.lastSpeed) / (dt * this.speed) - this.rideHud.accel) * Math.min(1, dt * 5);
     this.lastSpeed = speed;
     for (const event of this.sim.drainEvents()) this.handle(event);
+    for (const cue of this.haptics.frame(s, dt)) {
+      if (cue.guestId === undefined || (cue.pattern !== 'guest-boundary-outside' && cue.pattern !== 'guest-boundary-margin')) continue;
+      const guest = s.tour?.guests.find((g) => g.id === cue.guestId);
+      if (!guest) continue;
+      this.boundaryGuest = { id: guest.id, until: this.now + 5 };
+      this.toast(`${guest.name} ${cue.pattern === 'guest-boundary-outside' ? 'is outside the marked corridor' : 'is drifting toward the route boundary'}. Hold / Regroup to call them back.`, 'warn');
+      if (cue.source === 'derived') this.sound.play('alarm');
+    }
     this.toasts = this.toasts.filter((t) => t.until > this.now);
     if (this.banner && this.banner.until < this.now) this.banner = null;
     if (this.targeting === 'moxie' && this.sim.checkMoxieSearch(null)) this.targeting = null;
@@ -502,7 +650,8 @@ export class App {
   }
 
   private moveVector(): Vec {
-    const v = { x: this.stick.x + this.pad.x, y: this.stick.y + this.pad.y };
+    if (this.inputSource === 'touch') return this.stick;
+    const v = { x: 0, y: 0 };
     for (const code of this.keys) {
       const d = MOVE_KEYS[code];
       if (d) {
@@ -513,39 +662,163 @@ export class App {
     return v;
   }
 
-  /**
-   * A game controller, when one is plugged in: the left stick steers, as far over as it is pushed, the d-pad
-   * steers like the arrow keys, and A, B or either trigger brakes. X is Walk / Hike and Y shows or hides the whole
-   * HUD while riding. Everything else stays on the keys and the HUD.
-   */
-  private pollPad(): void {
-    const pad = this.pad;
-    pad.x = pad.y = 0;
-    pad.brake = false;
-    pad.connected = false;
-    const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-    for (const gp of pads) {
-      if (!gp || !gp.connected) continue;
-      pad.connected = true;
-      const steer = padSteer(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
-      const pressed = (i: number): boolean => (gp.buttons[i]?.pressed ?? false) || (gp.buttons[i]?.value ?? 0) > 0.35;
-      const dx = (pressed(15) ? 1 : 0) - (pressed(14) ? 1 : 0);
-      const dy = (pressed(13) ? 1 : 0) - (pressed(12) ? 1 : 0);
-      pad.x += steer.x + dx;
-      pad.y += steer.y + dy;
-      if (pressed(0) || pressed(1) || pressed(6) || pressed(7)) pad.brake = true;
-      // X steps out of the skis and back in. Y brings the whole HUD up, or lets it step back again. The right stick wakes it for a moment.
-      for (const [button, press] of [[2, () => this.toggleHike()], [3, () => this.toggleRideHud()]] as const) {
-        const key = gp.index * 32 + button;
-        const down = pressed(button);
-        if (down && !this.padHeld.has(key)) press();
-        if (down) this.padHeld.add(key);
-        else this.padHeld.delete(key);
+  private controlContext(): string {
+    return `${this.generation}|${this.title}|${this.view}|${this.sim.state.phase}|${this.sim.state.paused}|${this.overlay}|${!!this.dialog}|${this.padHud}|${this.targeting}`;
+  }
+
+  /** Poll exactly once per frame, even on the title screen. All discrete intents use existing App actions. */
+  private pollPad(dt: number): void {
+    if (!this.padFocused || document.hidden) return;
+    const p = this.pad;
+    p.poll(browserGamepads(), this.settings.gamepad, dt);
+    const previous = this.padForRumble[0];
+    if (previous && (p.disconnected || !p.device || p.device.index !== previous.index || p.device.id !== previous.id)) this.clearHaptics();
+    this.padForRumble[0] = p.device;
+    if (p.disconnected) {
+      if (this.controllerActive) {
+        this.setInputSource('keyboard');
+        this.pad.suppress();
+        this.pauseForLostInput();
+        this.toast('Controller disconnected', 'warn');
       }
-      if (Math.hypot(gp.axes[2] ?? 0, gp.axes[3] ?? 0) > 0.5 || pressed(8) || pressed(9)) this.wakeHud(4);
+      this.padNotified = false;
     }
-    // A controller in the hand is not a finger on the glass: the thumbstick and the touch hints step aside.
-    if ((pad.x !== 0 || pad.y !== 0 || pad.brake) && this.touch && this.now - this.lastTouchAt > 0.8) this.setTouch(false);
+    if (p.intentional) {
+      this.setInputSource('gamepad');
+      this.sound.unlock();
+      if (!this.padNotified) {
+        this.padNotified = true;
+        this.toast('Xbox Controller Connected — Ready to Ride', 'info');
+      }
+    }
+    if (!this.controllerActive) return;
+    if (!p.down(XB.a)) this.padDigHeld = false;
+    const paused = this.sim.state.paused;
+    if (p.hit(XB.b)) {
+      this.padBack();
+      return;
+    }
+    if (p.hit(XB.menu) && !this.modal) {
+      this.padHud = false;
+      this.togglePause();
+      return;
+    }
+    if (p.hit(XB.view) && !this.modal && !paused) {
+      this.padHud = false;
+      this.toggleView();
+      return;
+    }
+    if (p.hit(XB.rs) && !this.modal && !paused && !this.padHud) {
+      this.cyclePadCamera();
+      return;
+    }
+    if (this.modal || paused || this.padHud) {
+      const direction = p.direction(this.now);
+      if (p.hit(XB.a)) this.padNavigate?.(XB.a);
+      else if (direction !== -1) this.padNavigate?.(direction);
+      else if (p.hit(XB.lb)) this.padNavigate?.(this.settings.gamepad.swapBumpers ? XB.rb : XB.lb);
+      else if (p.hit(XB.rb)) this.padNavigate?.(this.settings.gamepad.swapBumpers ? XB.lb : XB.rb);
+      else if (p.right.y) this.padScroll?.(p.right.y, dt);
+      return;
+    }
+    const bumper = p.hit(XB.lb) ? -1 : p.hit(XB.rb) ? 1 : 0;
+    const cycle = this.settings.gamepad.swapBumpers ? -bumper : bumper;
+    if (this.view === 'ops') {
+      const direction = p.direction(this.now);
+      this.padMap?.('move', dt);
+      if (p.hit(XB.x)) this.padHud = true;
+      else if (p.hit(XB.a)) this.padMap?.('select', dt);
+      else if (p.hit(XB.y) && !this.targeting && this.tourTool === null && this.tourMove === null) this.padMap?.('waypoint', dt);
+      else if (direction !== -1) this.padMap?.(direction, dt);
+      else if (cycle) this.cycleMapTool(cycle);
+      return;
+    }
+    if (cycle && !this.playground) this.cycleTool(cycle);
+    else if (p.hit(XB.up)) this.overlay = 'commands';
+    else if (p.hit(XB.down)) this.slowPace();
+    else if (p.hit(XB.left)) this.cycleGuest(-1);
+    else if (p.hit(XB.right)) this.cycleGuest(1);
+    else if (p.hit(XB.x)) this.holdGroup();
+    else if (p.hit(XB.y)) this.followMe();
+    else if (p.hit(XB.ls)) this.toggleHike();
+    else if (p.hit(XB.a)) {
+      if (this.padTool) this.usePadTool();
+      else {
+        this.padDigHeld = this.sim.currentInteraction()?.id === 'dig';
+        this.interact();
+      }
+    }
+  }
+
+  /** The keyboard's Esc and the controller's B clear the same targeting and selection states. */
+  cancelAction(): boolean {
+    if (this.dialog) this.cancelDialog();
+    else if (this.overlay === 'help' || this.overlay === 'settings' || this.overlay === 'commands') this.closeOverlay();
+    else if (this.targeting) this.cancelTargeting();
+    else if (this.tourMove !== null) this.tourMove = null;
+    else if (this.tourTool !== null) this.tourTool = null;
+    else if (this.tourMarker !== null) this.tourMarker = null;
+    else if (this.selection.zone || this.selection.landmark) this.selection = { zone: null, landmark: null };
+    else return false;
+    return true;
+  }
+
+  private padBack(): void {
+    if (this.title) return;
+    if (this.dialog || this.overlay === 'commands' || this.overlay === 'settings' || this.overlay === 'help') this.cancelAction();
+    else if (this.overlay === 'stormboard') this.closeOverlay();
+    else if (this.sim.state.phase === 'debrief') this.restart(this.seed);
+    else if (this.sim.state.paused) this.togglePause();
+    else if (this.padHud) this.padHud = false;
+    else if (this.padTool) this.padTool = null;
+    else if (this.cancelAction()) return;
+    else if (this.selectedGuest !== null && this.view === 'field') this.selectedGuest = null;
+    else if (this.view === 'ops' && this.sim.state.phase !== 'briefing') this.setView('field');
+    else this.padHud = true;
+  }
+
+  private cyclePadCamera(): void {
+    this.padCameraCenter++;
+    if (this.view === 'ops') {
+      this.saveSettings({ camera: 'cinematic' });
+      this.setView('field');
+      this.toast('Camera: Guided Descent', 'info');
+    } else if (this.settings.camera === 'cinematic') {
+      this.saveSettings({ camera: 'classic' });
+      this.toast('Camera: Classic follow', 'info');
+    } else {
+      this.setView('ops');
+      this.toast('Camera: Tactical Overview', 'info');
+    }
+  }
+
+  private cycleTool(direction: number): void {
+    const count = ABILITY_ORDER.length;
+    this.toolIndex = this.toolIndex < 0 ? (direction < 0 ? count - 1 : 0) : (this.toolIndex + direction + count) % count;
+    this.padTool = ABILITY_ORDER[this.toolIndex];
+    this.wakeHud();
+  }
+
+  usePadTool(id: AbilityId | null = this.padTool): void {
+    this.padTool = null;
+    if (!id) return;
+    this.useAbility(id);
+  }
+
+  private cycleMapTool(direction: number): void {
+    if (this.tour && !this.tour.checkEdit() && !this.targeting) {
+      const index = this.tourTool ? MARKER_ORDER.indexOf(this.tourTool) : (direction < 0 ? 0 : -1);
+      this.tourArm(MARKER_ORDER[(index + direction + MARKER_ORDER.length) % MARKER_ORDER.length]);
+    } else if (direction < 0) this.fitResort();
+    else this.toggleMapMode();
+  }
+
+  cycleGuest(direction: number): void {
+    const g = this.sim.state.tour?.guests;
+    if (!g?.length) return;
+    const index = this.selectedGuest === null ? (direction < 0 ? 0 : -1) : g.findIndex((guest) => guest.id === this.selectedGuest);
+    this.selectedGuest = g[(index + direction + g.length) % g.length].id;
+    this.wakeHud();
   }
 
   // --- held input ------------------------------------------------------------
@@ -563,13 +836,37 @@ export class App {
     this.stick = { x: 0, y: 0 };
     this.holdInteract = false;
     this.holdBrake = false;
+    this.padGlide = false;
     for (const hook of this.releaseHooks) hook();
   }
 
-  setTouch(touch: boolean): void {
-    if (this.touch === touch) return;
-    this.touch = touch;
+  private setInputSource(source: InputSource): void {
+    if (this.inputSource === source) return;
+    if (this.controllerActive) this.clearHaptics();
+    this.inputSource = source;
+    this.touch = source === 'touch';
+    this.keys.clear();
     this.releaseHeld();
+    if (source !== 'gamepad') {
+      this.padHud = false;
+      this.padCursor = null;
+      this.padTool = null;
+      this.padDigHeld = false;
+    }
+  }
+
+  private pauseForLostInput(): void {
+    const s = this.sim.state;
+    if (!this.title && s.phase !== 'briefing' && s.phase !== 'debrief') this.sim.setPaused(true);
+  }
+
+  suspendInput(pause: boolean): void {
+    this.keys.clear();
+    this.releaseHeld();
+    this.pad.suspend();
+    this.clearHaptics();
+    this.padDigHeld = false;
+    if (pause) this.pauseForLostInput();
   }
 
   private feedRoute(dt: number): void {
@@ -605,6 +902,7 @@ export class App {
   }
 
   private handle(event: SimEvent): void {
+    this.haptics.event(event, this.sim.state);
     switch (event.kind) {
       case 'toast':
         this.toast(event.text, event.tone);
@@ -636,6 +934,7 @@ export class App {
         break;
       case 'slide':
         this.sound.play('slide');
+        if (event.slideKind !== 'controlled') this.toast(`Avalanche active — ${ZONES[event.zoneId].name}`, 'warn');
         break;
       case 'found':
         this.sound.play('found');
@@ -698,6 +997,7 @@ export class App {
   setView(view: View): void {
     if (this.overlay === 'stormboard' || this.sim.state.phase === 'debrief') return;
     if (view !== this.view) {
+      this.padHud = false;
       this.releaseHeld();
       this.viewChangedAt = performance.now();
     }
@@ -747,7 +1047,10 @@ export class App {
   togglePause(): void {
     if (this.sim.state.phase === 'debrief' || this.overlay === 'stormboard') return;
     this.releaseHeld();
+    this.pad.suppress();
+    this.padDigHeld = false;
     this.sim.togglePause();
+    if (this.sim.state.paused) this.clearHaptics();
     this.sound.play('click');
   }
 
@@ -776,7 +1079,7 @@ export class App {
   // --- map and world clicks --------------------------------------------------
 
   worldClick(pos: Vec, secondary: boolean, hit: MapHit): void {
-    if (this.modal) return;
+    if (this.modal || this.sim.state.paused) return;
     this.lastTap = { pos: { x: pos.x, y: pos.y }, serial: (this.lastTap?.serial ?? 0) + 1 };
     if (secondary) {
       this.setWaypointAt(pos, hit);
@@ -796,11 +1099,26 @@ export class App {
       this.cannon(hit.zone);
       return;
     }
-    if (this.view === 'ops' && this.tourClick(pos)) return;
+    if (this.view === 'ops' && hit.marker !== undefined && this.tourMove === null && this.tourTool === null) {
+      this.tourMarker = hit.marker;
+      this.selection = { zone: null, landmark: null };
+      this.sound.play('click');
+      return;
+    }
+    if (this.view === 'ops' && (!hit.exact || this.tourTool !== null || this.tourMove !== null) && this.tourClick(pos)) return;
     if (this.view === 'ops') {
       this.tourMarker = null;
       if (hit.landmark) this.selectLandmark(hit.landmark);
       else if (hit.zone) this.selectZone(hit.zone);
+      else if (hit.targetLabel) {
+        this.dialog = {
+          title: 'Set waypoint',
+          body: `Set a waypoint at ${hit.targetLabel}?`,
+          confirm: 'Set waypoint',
+          run: () => this.setWaypointAt(pos, hit),
+          dismiss: 'Keep looking',
+        };
+      }
       else this.selection = { zone: null, landmark: null };
       this.sound.play('click');
       return;
@@ -812,7 +1130,7 @@ export class App {
   setWaypointAt(pos: Vec, hit: MapHit): void {
     const result = hit.landmark
       ? this.sim.setWaypointToLandmark(hit.landmark)
-      : this.sim.setWaypoint(pos, hit.zone ? ZONES[hit.zone].name : 'Map point');
+      : this.sim.setWaypoint(pos, hit.zone ? ZONES[hit.zone].name : hit.targetLabel ?? 'Map point');
     if (this.attempt(result)) this.toast(`Waypoint set: ${this.sim.state.waypoint?.label}`, 'info');
   }
 
@@ -961,6 +1279,7 @@ export class App {
     this.tourTool = kind === null || this.tourTool === kind ? null : kind;
     this.tourMove = null;
     if (this.tourTool) {
+      this.padHud = false;
       this.tourMarker = null;
       this.selection = { zone: null, landmark: null };
       this.targeting = null;
@@ -986,6 +1305,7 @@ export class App {
           return;
         }
         this.tourMove = id;
+        this.padHud = false;
         this.tourTool = null;
         this.sound.play('click');
         return;
@@ -1013,6 +1333,7 @@ export class App {
     const tour = this.tour;
     if (!tour) return;
     if (this.attempt(tour.meetGroup(), null)) {
+      this.padHud = false;
       this.clearTourTools();
       this.selection = { zone: null, landmark: null };
       this.targeting = null;
@@ -1029,6 +1350,7 @@ export class App {
     const tour = this.tour;
     if (!tour) return;
     if (this.attempt(tour.leadOut(), null)) {
+      this.padHud = false;
       this.clearTourTools();
       this.view = 'field';
     }
@@ -1181,7 +1503,12 @@ export class App {
         }
         this.targeting = 'moxie';
         // On touch the targeting bar is on screen with the same instruction and the way out.
-        if (!this.touch) this.toast('Click where Moxie should search. She works a pattern around that point', 'info');
+        if (this.controllerActive) {
+          this.padHud = false;
+          if (this.view === 'field') this.setView('ops');
+          this.toast('Aim on the map and press A to send Moxie', 'info');
+        }
+        else if (!this.touch) this.toast('Click where Moxie should search. She works a pattern around that point', 'info');
         this.sound.play('click');
         return;
       }
@@ -1220,7 +1547,9 @@ export class App {
         }
         this.view = 'ops';
         this.targeting = 'cannon';
-        if (!this.touch) this.toast('Ridge Cannon: pick a preset zone on the map', 'info');
+        this.padHud = false;
+        if (this.controllerActive) this.toast('Ridge Cannon: select a preset zone with A', 'info');
+        else if (!this.touch) this.toast('Ridge Cannon: pick a preset zone on the map', 'info');
         this.sound.play('click');
         return;
       }
@@ -1290,6 +1619,7 @@ export class App {
 
   headOut(): void {
     if (this.attempt(this.sim.headOut())) {
+      this.padHud = false;
       this.view = 'field';
       this.selection = { zone: null, landmark: null };
     }
@@ -1328,8 +1658,12 @@ export class App {
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => {
-      this.keys.clear();
-      this.releaseHeld();
+      this.padFocused = false;
+      this.suspendInput(this.controllerActive);
+    });
+    window.addEventListener('focus', () => { this.padFocused = true; });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.suspendInput(this.controllerActive);
     });
   }
 
@@ -1340,30 +1674,39 @@ export class App {
       (e) => {
         if (e.pointerType === 'mouse') {
           // Not right after a touch: some browsers follow a tap with a mouse event of their own.
-          if (this.now - this.lastTouchAt > 0.8) this.setTouch(false);
+          if (this.now - this.lastTouchAt > 0.8) this.setInputSource('keyboard');
         } else {
           this.lastTouchAt = this.now;
-          this.setTouch(true);
+          this.setInputSource('touch');
         }
       },
       true,
     );
+    window.addEventListener('pointermove', (e) => {
+      if (!this.controllerActive || e.pointerType !== 'mouse') {
+        this.mouseStart = null;
+        return;
+      }
+      this.mouseStart ??= { x: e.clientX, y: e.clientY };
+      if (Math.hypot(e.clientX - this.mouseStart.x, e.clientY - this.mouseStart.y) > 8) this.setInputSource('keyboard');
+    }, { passive: true });
+    window.addEventListener('wheel', () => this.setInputSource('keyboard'), { passive: true });
     // A rotated phone moves every control out from under the thumbs.
     window.addEventListener('orientationchange', () => this.releaseHeld());
   }
 
   private onKeyDown(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!e.repeat && (e.key.length === 1 || /^(Arrow|Numpad|Escape|Enter|Tab|Space)/.test(e.code))) this.setInputSource('keyboard');
     // On the opening screen the keys belong to the page: Enter and Space press Start Patrol, and no game key does anything.
     if (this.title) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
-    if (MOVE_KEYS[e.code] || /^(Key[EMGFHRTYBCVU]|Space|Digit[1-8]|Numpad[1-8])$/.test(e.code)) this.setTouch(false);
     if (MOVE_KEYS[e.code] || e.code === BRAKE_KEY) {
       e.preventDefault();
-      this.keys.add(e.code);
+      if (!e.repeat || this.keys.has(e.code)) this.keys.add(e.code);
       return;
     }
     if (e.code === 'Space') {
@@ -1372,13 +1715,7 @@ export class App {
       return;
     }
     if (e.code === 'Escape') {
-      if (this.dialog) this.cancelDialog();
-      else if (this.overlay === 'help' || this.overlay === 'settings') this.closeOverlay();
-      else if (this.targeting) this.targeting = null;
-      else if (this.tourMove !== null) this.tourMove = null;
-      else if (this.tourTool !== null) this.tourTool = null;
-      else if (this.tourMarker !== null) this.tourMarker = null;
-      else if (this.selection.zone || this.selection.landmark) this.selection = { zone: null, landmark: null };
+      this.cancelAction();
       return;
     }
     if (e.code === 'Enter' && this.dialog && !(target && target.tagName === 'BUTTON')) {
@@ -1386,18 +1723,9 @@ export class App {
       this.confirmDialog();
       return;
     }
-    if (e.repeat && e.code !== 'KeyE') return;
-    if (e.code === 'KeyE') {
-      this.keys.add(e.code);
-      if (!e.repeat) this.interact();
-      return;
-    }
+    if (e.repeat) return;
     if (e.code === 'KeyM') {
       this.toggleView();
-      return;
-    }
-    if (e.code === 'KeyG') {
-      this.rideToWaypoint();
       return;
     }
     if (e.code === 'KeyF') {
@@ -1406,6 +1734,21 @@ export class App {
     }
     if (e.code === 'KeyP' && this.view === 'ops' && !this.modal) {
       this.toggleMapMode();
+      return;
+    }
+    if (e.code === 'KeyH' || (e.code === 'Slash' && e.shiftKey)) {
+      if (this.overlay === null) this.overlay = 'help';
+      else if (this.overlay === 'help') this.overlay = null;
+      return;
+    }
+    if (this.sim.state.paused) return;
+    if (e.code === 'KeyE') {
+      this.keys.add(e.code);
+      this.interact();
+      return;
+    }
+    if (e.code === 'KeyG') {
+      this.rideToWaypoint();
       return;
     }
     if (e.code === 'KeyC' && (this.playground || this.tour) && !this.modal) {
@@ -1434,11 +1777,6 @@ export class App {
     }
     if (e.code === 'KeyY' && this.tour) {
       this.slowPace();
-      return;
-    }
-    if (e.code === 'KeyH' || (e.code === 'Slash' && e.shiftKey)) {
-      if (this.overlay === null) this.overlay = 'help';
-      else if (this.overlay === 'help') this.overlay = null;
       return;
     }
     const digit = /^(Digit|Numpad)([1-8])$/.exec(e.code);

@@ -1,9 +1,12 @@
 import Phaser from 'phaser';
 import { App } from './app/app';
+import { PadNavigation } from './app/gamepad-ui';
 import { WorldScene } from './game/WorldScene';
+import { padGlyph } from './ui/gamepad-panels';
 import { Hud } from './ui/hud';
 import { TitleScreen } from './ui/title';
 import './ui/hud.css';
+import './ui/gamepad.css';
 
 const boot = document.getElementById('boot');
 
@@ -19,6 +22,30 @@ try {
   const hud = new Hud(app, document.getElementById('hud') as HTMLElement);
   const title = new TitleScreen(app, document.getElementById('title') as HTMLElement);
   const scene = new WorldScene(app);
+  const nav = new PadNavigation(() => {
+    if (!app.controllerActive) return null;
+    if (app.title) return document.getElementById('title');
+    if (app.modal || app.sim.state.paused) return document.querySelector<HTMLElement>('.hud-overlay .overlay');
+    return app.padHud ? document.getElementById('hud') : null;
+  });
+  app.padNavigate = (button) => nav.handle(button);
+  app.padScroll = (value, dt) => nav.scroll(value, dt);
+  const cursor = document.createElement('div');
+  cursor.className = 'pad-cursor';
+  cursor.hidden = true;
+  cursor.setAttribute('aria-hidden', 'true');
+  const cursorLabel = cursor.appendChild(document.createElement('span'));
+  document.body.appendChild(cursor);
+  const connection = document.createElement('div');
+  connection.className = 'pad-status pad-connection';
+  connection.hidden = true;
+  connection.setAttribute('role', 'status');
+  document.body.appendChild(connection);
+  const startPrompt = document.createElement('span');
+  startPrompt.className = 'pad-start-prompt';
+  startPrompt.innerHTML = `${padGlyph('A')} Start Patrol`;
+  startPrompt.setAttribute('aria-hidden', 'true');
+  document.querySelector('#start-patrol')?.insertAdjacentElement('afterend', startPrompt);
 
   const game = new Phaser.Game({
     type: Phaser.AUTO,
@@ -36,16 +63,36 @@ try {
   });
 
   // The scene steps the simulation in its update; the HUD reads the result afterwards, in the same frame.
-  game.events.on(Phaser.Core.Events.POST_STEP, () => hud.render());
+  game.events.on(Phaser.Core.Events.POST_STEP, () => {
+    hud.render();
+    if (document.documentElement.dataset.input !== app.inputSource) document.documentElement.dataset.input = app.inputSource;
+    nav.refresh();
+    const at = app.padCursor;
+    cursor.hidden = at === null;
+    if (at) {
+      cursor.style.left = `${Math.round(at.x)}px`;
+      cursor.style.top = `${Math.round(at.y)}px`;
+      if (cursorLabel.textContent !== at.label) cursorLabel.textContent = at.label;
+    }
+    const notice = app.title && app.toasts.find((t) => t.text.startsWith('Xbox Controller Connected') && t.until > app.now);
+    connection.hidden = !notice;
+    if (notice && connection.textContent !== notice.text) connection.textContent = notice.text;
+  });
   // The loading line goes and Start Patrol comes alive once there is a frame behind the opening screen.
   game.events.once(Phaser.Core.Events.POST_STEP, () => title.ready());
-
-  // A hidden tab stops rendering. Pause the shift rather than let a long frame skip ahead on return.
-  document.addEventListener('visibilitychange', () => {
-    const s = app.sim.state;
-    if (document.hidden) app.releaseHeld();
-    if (document.hidden && !s.paused && s.phase !== 'briefing' && s.phase !== 'debrief') app.sim.setPaused(true);
-  });
+  if (import.meta.env.DEV && new URLSearchParams(location.search).get('haptics') === '1') {
+    void import('./dev/haptic-lab').then(({ hapticLab }) => {
+      const render = hapticLab([
+        ['Gentle carve', 'carve-gentle'], ['Aggressive carve', 'carve-aggressive'], ['Rough terrain', 'ride-rough'],
+        ['Guest near boundary', 'guest-boundary-margin'], ['Guest separated', 'guest-separated'],
+        ['Moxie alert', 'moxie-alert'], ['Moxie find', 'moxie-find'],
+        ['Avalanche warning', 'avalanche-warning'], ['Active avalanche', 'avalanche-active'],
+        ['Avalanche impact', 'avalanche-impact'], ['Rescue success', 'rescue-complete'],
+      ], (event) => app.previewHaptics(event), () => app.hapticDiagnostics());
+      window.setInterval(render, 150);
+      render();
+    });
+  }
 
   // Phaser measures its container again on a window resize. On a rotation it redraws at the size it measured before
   // the turn and only then records the new one, so nothing tells it to redraw; and a phone's toolbars can slide in and
@@ -132,6 +179,9 @@ try {
     /** Which controls are showing, where the HUD leaves the world clear, and what the Riding HUD is doing. */
     get controls() {
       return { touch: app.touch, layout: app.layout, clear: { ...app.clear }, play: { ...app.play }, rideHud: { ...app.rideHud }, stick: { ...app.stick }, hold: app.holdInteract, targeting: app.targeting, riding: app.riding, selection: { ...app.selection } };
+    },
+    get controller() {
+      return { active: app.controllerActive, hud: app.padHud, cursor: app.padCursor, guest: app.selectedGuest };
     },
     get renderer() {
       return game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas';

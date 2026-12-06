@@ -14,6 +14,7 @@ import type { TourGuest, TourGuestStatus, TourMarkerKind, TourState } from '../s
 import type { IconName } from './icons';
 import { ICON } from './icons';
 import { esc } from './morph';
+import { padGlyph } from './gamepad-panels';
 import { bar, button, panelToggle, statusChip } from './panels';
 import { gearSwitch } from './playground-panels';
 
@@ -119,14 +120,14 @@ function markerPin(app: App): string {
   const tour = app.tour;
   if (!tour || app.view !== 'ops') return '';
   const info = app.tourMarkerInfo();
-  const tap = app.touch ? 'Tap' : 'Click';
+  const tap = app.controllerActive ? 'Aim at and select' : app.touch ? 'Tap' : 'Click';
   const tools = MARKER_TOOLS.map(
     (m) =>
       `<button type="button" class="mtool mtool--${m.kind}${app.tourTool === m.kind ? ' is-on' : ''}" data-act="tour-tool" data-kind="${m.kind}" aria-pressed="${app.tourTool === m.kind}" aria-label="${esc(m.label)} marker. ${esc(m.note)}">${ICON[m.icon]}<span>${esc(m.label)}</span></button>`,
   ).join('');
   let below: string;
   if (info && app.tourMove === info.id) {
-    below = `<div class="mcard mcard--armed" data-key="mmove" role="status">${ICON.move}<span><b>Move: ${esc(info.name)}</b>${tap} the map where it should go</span>${button('tour-marker', 'Cancel', { data: { action: 'move' }, small: true })}</div>`;
+    below = `<div class="mcard mcard--armed" data-key="mmove" role="status">${ICON.move}<span><b>Move: ${esc(info.name)}</b>${app.controllerActive ? `${padGlyph('RS')} Aim · ${padGlyph('A')} Place` : `${tap} the map where it should go`}</span>${button('tour-marker', 'Cancel', { data: { action: 'move' }, small: true })}</div>`;
   } else if (info) {
     const locked = tour.checkMoveMarker(info.id);
     below = `<div class="mcard" data-key="mcard">
@@ -139,7 +140,7 @@ function markerPin(app: App): string {
     </div>`;
   } else if (app.tourTool) {
     const armed = toolOf(app.tourTool);
-    below = `<div class="mcard mcard--armed" data-key="marm" role="status">${ICON[armed.icon]}<span><b>Place: ${esc(armed.label)}</b>${tap} the map. Each ${tap.toLowerCase()} places one</span>${button('tour-tool-done', 'Done', { small: true, icon: 'check' })}</div>`;
+    below = `<div class="mcard mcard--armed" data-key="marm" role="status">${ICON[armed.icon]}<span><b>Place: ${esc(armed.label)}</b>${app.controllerActive ? `${padGlyph('RS')} Aim · ${padGlyph('A')} Place · ${padGlyph('B')} Done` : `${tap} the map. Each ${tap.toLowerCase()} places one`}</span>${button('tour-tool-done', 'Done', { small: true, icon: 'check' })}</div>`;
   } else {
     below = '';
   }
@@ -234,7 +235,7 @@ export function tourPlanPanel(app: App, min = false): string {
       ${button('tour-meet', copy.meet, { primary: true, icon: 'group', reason: tour.checkMeetGroup() })}
       ${t.check.connected && !t.check.ok ? `<p class="panel__note">You can meet the group with a closed ${def.gates.length > 0 ? 'sector or gate' : 'sector'} on the line, but you cannot lead out until you reroute or it opens.</p>` : ''}
       ${def.canCancel ? `${button('tour-cancel', 'Cancel the Traverse', { icon: 'cross', reason: tour.checkCancel(), hint: 'call it off from here: everyone stays at Base Lodge' })}<p class="panel__note">If the conditions do not support the tour, calling it off or taking a line inside the resort is a sound result, and the debrief treats it as one.</p>` : ''}
-      <p class="panel__note">${app.touch ? 'Tap <b>Field</b>, top right,' : 'Press <kbd>M</kbd>'} to see the same markers on the mountain. They are in the same places in both views.</p>
+      <p class="panel__note">${app.controllerActive ? `Press ${padGlyph('View')}` : app.touch ? 'Tap <b>Field</b>, top right,' : 'Press <kbd>M</kbd>'} to see the same markers on the mountain. They are in the same places in both views.</p>
     </div>`}
   </aside>`;
 }
@@ -307,13 +308,13 @@ export function tourCommands(app: App): string {
   const s = app.sim.state;
   if (!tour || (s.phase !== 'tour' && s.phase !== 'incident')) return '';
   const cmd = (act: string, key: string, label: string, icon: IconName, reason: string | null, urgent: boolean): string =>
-    `<button type="button" class="cmd${reason ? ' cmd--locked' : ''}${urgent ? ' cmd--urgent' : ''}" data-act="${act}"${reason ? ' aria-disabled="true"' : ''} aria-label="${esc(label)} (${key})${reason ? `. ${esc(reason)}` : ''}"><kbd>${key}</kbd>${ICON[icon]}<span>${esc(label)}</span></button>`;
+    `<button type="button" class="cmd${reason ? ' cmd--locked' : ''}${urgent ? ' cmd--urgent' : ''}" data-act="${act}"${reason ? ' aria-disabled="true"' : ''} aria-label="${esc(label)} (${key})${reason ? `. ${esc(reason)}` : ''}">${app.controllerActive ? padGlyph(key) : `<kbd>${key}</kbd>`}${ICON[icon]}<span>${esc(label)}</span></button>`;
   const t = tourOf(app);
   const hold = tour.checkHold();
   const follow = tour.checkFollow();
   const gathered = !!t.hold && t.order === 'hold' && t.hold.gathered >= t.hold.of && s.phase === 'tour';
-  const slow = tour.tourDef.pace ? cmd('tour-slow', 'Y', 'Slow the Pace', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
-  return `<div class="cmds" role="group" aria-label="Group commands">${cmd('tour-hold', 'R', 'Hold / Regroup', 'hold', hold, !!t.alert && !t.alert.held)}${cmd('tour-follow', 'T', 'Follow Me', 'follow', follow, gathered && !follow)}${slow}</div>`;
+  const slow = tour.tourDef.pace ? cmd('tour-slow', app.controllerActive ? 'D-pad ↓' : 'Y', 'Slow the Pace', 'slow', tour.checkSlow(), t.guests.some((g) => g.trouble === 'hesitating') && t.pace !== 'slow') : '';
+  return `<div class="cmds" role="group" aria-label="Group commands">${cmd('tour-hold', app.controllerActive ? 'X' : 'R', 'Hold / Regroup', 'hold', hold, !!t.alert && !t.alert.held)}${cmd('tour-follow', app.controllerActive ? 'Y' : 'T', 'Follow Me', 'follow', follow, gathered && !follow)}${slow}</div>`;
 }
 
 /** The same commands as thumb buttons, beside the action button. */
@@ -342,7 +343,7 @@ export function tourNotices(app: App): string {
   const out: string[] = [];
   if (t.alert) {
     const where = t.hold?.name ?? '';
-    const held = t.alert.held ? `The group is holding ${where.startsWith('where') || where.startsWith('on ') ? where : `at ${where}`}.` : `Tell the group where to wait: <b>Hold / Regroup</b>${app.touch ? '' : ' <kbd>R</kbd>'}.`;
+    const held = t.alert.held ? `The group is holding ${where.startsWith('where') || where.startsWith('on ') ? where : `at ${where}`}.` : `Tell the group where to wait: <b>Hold / Regroup</b>${app.controllerActive ? ` ${padGlyph('X')}` : app.touch ? '' : ' <kbd>R</kbd>'}.`;
     out.push(`<div class="hintline hintline--alert" role="alert" data-key="tour-alert">${ICON['moxie-search']}<span><b>${esc(t.alert.text)}</b> ${held}</span></div>`);
   }
   for (const w of t.warnings.slice(0, 2)) {
@@ -351,7 +352,7 @@ export function tourNotices(app: App): string {
   // The marked line and the Lead: a marker left above, and the way back to it; or a line being drifted away from.
   const nav = t.nav;
   if (nav && s.phase === 'tour' && !t.alert) {
-    const key = app.touch ? '' : ' <kbd>V</kbd>';
+    const key = app.controllerActive ? ` ${padGlyph('L3')}` : app.touch ? '' : ' <kbd>V</kbd>';
     if (nav.uphill && nav.distance > 60) {
       const back = s.player.hike ? 'Keep walking up to it' : `<b>${app.touch ? 'Hike' : 'Walk / Hike'}</b>${key} takes you ${nav.behind ? 'back ' : ''}up to it`;
       const on = nav.rejoin
@@ -367,7 +368,7 @@ export function tourNotices(app: App): string {
     }
   }
   if (t.offRoute && !t.alert) out.push(`<div class="hintline hintline--warn" role="status" data-key="tour-off">${ICON.flag}<span>You are off the marked line. The group follows your track, not the markers.</span></div>`);
-  if (t.pace === 'slow' && s.phase === 'tour' && !t.alert && t.warnings.length === 0) out.push(`<div class="hintline" role="status" data-key="tour-pace">${ICON.slow}<span>Slow pace. <b>Follow Me</b>${app.touch ? '' : ' <kbd>T</kbd>'} picks it back up.</span></div>`);
+  if (t.pace === 'slow' && s.phase === 'tour' && !t.alert && t.warnings.length === 0) out.push(`<div class="hintline" role="status" data-key="tour-pace">${ICON.slow}<span>Slow pace. <b>Follow Me</b>${app.controllerActive ? ` ${padGlyph('Y')}` : app.touch ? '' : ' <kbd>T</kbd>'} picks it back up.</span></div>`);
   return out.join('');
 }
 
@@ -440,7 +441,9 @@ export function tourObjectives(app: App): { title: string; items: TourObjective[
   const s = app.sim.state;
   const t = s.tour;
   if (!tour || !t) return null;
-  const how = (key: string, tap: string): string => (app.touch ? tap : key);
+  const how = (key: string, tap: string): string => app.controllerActive
+    ? key.replace(/\(R\)/g, '(X)').replace(/\(Y\)/g, '(D-pad ↓)').replace(/\(T\)/g, '(Y)').replace(/\(G\)/g, '(D-pad ↑ menu)')
+    : app.touch ? tap : key;
   const home = t.headcount.atLodge + t.headcount.handedOff;
   if (s.phase === 'tour') {
     const next = t.route.find((p) => !p.reached);

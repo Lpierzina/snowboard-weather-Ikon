@@ -18,6 +18,7 @@ import type { AbilityId, StationId, TourMarkerKind } from '../sim/types';
 import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { morph } from './morph';
+import { commandsOverlay, gamepadPrompts, gamepadStatus, PAD_RANGES, PAD_TOGGLES } from './gamepad-panels';
 import * as panels from './panels';
 import { playgroundDeck, playgroundPanel, rideLine, ridePanel, rideTutorial, riderOut } from './playground-panels';
 import { tourMusterPanel, tourPlanPanel, tourRosterPanel } from './tour-panels';
@@ -184,6 +185,12 @@ export class Hud {
     const root = this.root;
     const target = (e: Event): HTMLElement | null => (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
 
+    root.addEventListener('input', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) return;
+      const key = e.target.dataset.padRange as keyof typeof PAD_RANGES | undefined;
+      if (key && Object.hasOwn(PAD_RANGES, key)) app.saveGamepadSettings({ [key]: e.target.valueAsNumber });
+    });
+
     root.addEventListener('click', (e) => {
       const el = target(e);
       if (!el) return;
@@ -274,8 +281,10 @@ export class Hud {
     });
     root.addEventListener('focusin', (e) => {
       const hit = camOf(e.target);
-      this.camFocus = hit && hit.el.matches(':focus-visible') ? hit : null;
-      this.hudFocus = e.target instanceof Element && e.target.matches(':focus-visible') && onPanel(e.target);
+      // The controller's focus is drawn however it arrived, so it counts as one the player can see.
+      const seen = (el: Element): boolean => app.controllerActive || el.matches(':focus-visible');
+      this.camFocus = hit && seen(hit.el) ? hit : null;
+      this.hudFocus = e.target instanceof Element && seen(e.target) && onPanel(e.target);
     });
     root.addEventListener('focusout', () => {
       this.camFocus = null;
@@ -354,13 +363,43 @@ export class Hud {
         if (app.overlay !== 'stormboard') app.overlay = 'help';
         break;
       case 'settings':
-        if (app.overlay !== 'stormboard') app.overlay = 'settings';
+        if (app.overlay !== 'stormboard') {
+          if (app.controllerActive && !app.sim.state.paused && app.sim.state.phase !== 'briefing') app.togglePause();
+          app.overlay = 'settings';
+        }
         break;
       case 'close-overlay':
         app.closeOverlay();
         break;
       case 'restart':
         app.restart(d.seed ?? app.seed);
+        break;
+      case 'pad-guest':
+        app.cycleGuest(d.dir === '-1' ? -1 : 1);
+        break;
+      case 'pad-toggle': {
+        const key = PAD_TOGGLES.find((k) => d.key === k);
+        if (key) app.saveGamepadSettings({ [key]: d.value === '1' });
+        break;
+      }
+      case 'pad-reset':
+        app.saveGamepadSettings();
+        break;
+      case 'pad-vibration-test':
+        app.testVibration();
+        break;
+      case 'pad-command':
+        app.closeOverlay();
+        switch (d.id) {
+          case 'hold': app.holdGroup(); break;
+          case 'follow': app.followMe(); break;
+          case 'slow': app.slowPace(); break;
+          case 'ride': app.rideToWaypoint(); break;
+          case 'gear': app.setGear(app.sim.state.player.gear === 'board' ? 'ski' : 'board'); break;
+          case 'hud': app.toggleRideHud(); break;
+          case 'browse': app.padHud = app.controllerActive; break;
+          default: app.usePadTool(d.id as AbilityId); break;
+        }
         break;
       case 'ability': {
         const id = d.id as AbilityId;
@@ -481,7 +520,7 @@ export class Hud {
       case 'hud-show':
         app.wakeHud(8);
         // Pressed from the keyboard, focus goes on to the abilities it opens.
-        this.dockFocus = el.matches(':focus-visible');
+        this.dockFocus = app.controllerActive || el.matches(':focus-visible');
         break;
       case 'ride':
         app.rideToWaypoint();
@@ -720,7 +759,7 @@ export class Hud {
     }
     this.riderWas = rider;
     if (!rider) app.rideHud.tutorial = false;
-    const tutorialOpen = rider && !this.trayOpen && !targeting && (app.rideHud.tutorial || app.now < this.tutorialUntil);
+    const tutorialOpen = !app.controllerActive && rider && !this.trayOpen && !targeting && (app.rideHud.tutorial || app.now < this.tutorialUntil);
     // Nothing steps back while there is something urgent on screen or someone to help within reach.
     const urgent = !!s.tour?.alert || (s.tour?.warnings.length ?? 0) > 0 || s.phase === 'incident' || s.phase === 'evacuation' || app.targeting !== null || s.player.channel !== null || app.sim.currentInteraction() !== null;
     // A hover that would hold the HUD up is looked at again now and then: the panel may have gone from under a still mouse.
@@ -731,7 +770,7 @@ export class Hud {
         this.hudHover = this.mouseAt !== null && this.onPanel(document.elementFromPoint(this.mouseAt.x, this.mouseAt.y));
       }
     }
-    const awake = app.now < app.rideHud.wakeUntil || this.hudHover || this.hudFocus || this.trayOpen || this.camOpen || logOpen || tutorialOpen;
+    const awake = app.padHud || app.now < app.rideHud.wakeUntil || this.hudHover || this.hudFocus || this.trayOpen || this.camOpen || logOpen || tutorialOpen;
     const calm = rider && app.settings.rideHud;
     const focus = calm && this.cruising && !urgent && !awake && !s.paused;
     app.rideHud.rider = rider;
@@ -793,7 +832,7 @@ export class Hud {
     }
 
     // Someone riding has the riding controls card instead, in its own place.
-    const hint = !rider && !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
+    const hint = !app.controllerActive && !rider && !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
     const tutorial = tutorialOpen ? rideTutorial(app) : '';
     // A wide screen has a corner for the ride readout. A narrow one keeps it as a single line above the thumbs.
     morph(this.slots.ride, wide && rider ? `${tutorial}${ridePanel(app, tutorialOpen)}` : '');
@@ -814,7 +853,7 @@ export class Hud {
     const wideRadio = playground || (wide && tutorialOpen) ? '' : focus ? (app.now < this.radioFreshUntil ? panels.radioFresh(app) : '') : panels.radio(app, this.radioOpen);
     morph(this.slots.radio, narrow ? (logOpen ? panels.radioLog(app) : '') : mapTools + wideRadio);
     const lines = linesTop ? panels.notices(app) : '';
-    morph(this.slots.toasts, panels.toasts(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
+    morph(this.slots.toasts, panels.toasts(app) + gamepadStatus(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
     morph(this.slots.maptools, narrow ? mapTools : '');
     morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : panels.deck(app, this.trayOpen)) : '');
@@ -837,6 +876,9 @@ export class Hud {
     } else if (app.overlay === 'settings') {
       overlay = panels.settingsOverlay(app);
       key = 'settings';
+    } else if (app.overlay === 'commands') {
+      overlay = commandsOverlay(app);
+      key = 'commands';
     } else if (s.phase === 'debrief') {
       overlay = panels.debriefOverlay(app);
       key = `debrief:${app.generation}`;
@@ -844,7 +886,8 @@ export class Hud {
       overlay = panels.pauseOverlay(app);
       key = 'pause';
     }
-    morph(this.slots.overlay, overlay);
+    // Keep the compact legend out of the panes that define the camera's clear area.
+    morph(this.slots.overlay, overlay + gamepadPrompts(app));
     if (key !== this.overlayKey) {
       const fromTitle = this.overlayKey === 'title';
       this.overlayKey = key;

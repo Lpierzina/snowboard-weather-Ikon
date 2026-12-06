@@ -1,0 +1,42 @@
+# PowderHounds on an Xbox controller
+
+The browser build uses the Gamepad API's `standard` layout. Connect an Xbox Series X|S or Xbox One controller by USB or Bluetooth, focus the game tab, and press a button. `Xbox Controller Connected — Ready to Ride` means the game received usable input. Chrome and Edge may withhold a controller until the tab is focused and a button is pressed. A connected device is not necessarily a device with working vibration.
+
+## Controls
+
+| Input | Field | Operations Map |
+|---|---|---|
+| Left stick | X carves on skis/board; both axes move while walking, hiking or driving | Pan |
+| Right stick | Look around the Lead; release to recenter | Aim the map cursor |
+| LT / RT | Progressive brake / tuck to reduce drag | Zoom out / in |
+| A | Interact or use the selected tool; hold to dig when prompted | Open the aimed feature, place an armed marker, or confirm a target |
+| B | Back/cancel; with nothing to cancel, browse HUD controls | Back, cancel an armed tool, close the selected feature, or return to the field |
+| X / Y | Hold / Regroup; Follow Me | Browse HUD controls; set waypoint at cursor (when not targeting/placing a marker) |
+| LB / RB | Previous / next equipment; A uses it | Previous / next marker tool during route editing; otherwise Fit Resort / switch map style |
+| D-pad | Up: group/headcount and Moxie menu. Down: Slow the Pace when offered. Left/right: inspect the previous/next guest | Snap to a nearby selectable feature in that direction |
+| Left stick click (L3) | Walk / Hike or clip back in, where available | — |
+| Right stick click (R3) | Cycle Guided Descent, Classic follow and Tactical Overview | Return to Guided Descent |
+| View / Menu | Operations Map / pause | Field / pause |
+
+Use the **D-pad**, **A**, and **B** in menus and while browsing HUD controls. Up/down moves through controls, left/right adjusts sliders, and the **right stick** scrolls read-only text. To pick a route preset, inspect the zone you selected, or select `Meet the Group`, open HUD controls with **X** on the map. **B** puts the focus back on the map without changing the route. `Classic 2D` is always the fallback when the Dimensional Map cannot show the ground under a ridge.
+
+At the muster point, use **B** to browse the HUD and select `Check beacons`, then `Proceed`/`Lead Out`. In the field, **D-pad Up** opens the guest roster and quick commands, including `Ride the Line`, `Moxie: Search`, `Moxie: Recall`, and `Echo Probe`. Aim the map cursor after choosing Search. **View** brings you back to the field for on-the-snow interactions. **X**, **Y** and the quick commands are requests: the tour can still refuse to release the group before a regroup, an inspection, or a required route check. Ines's existing assignments are snowcat staging and pickup; there is no separate advance-guide order to issue.
+
+Pause → Settings → Gamepad has sensitivity, both dead zones, camera Y inversion, bumper swap, vibration levels, a test pulse, and Reset. Turning controller input off requires keyboard, mouse or touch to turn it on again. Turning vibration off leaves on-screen and audio alerts enabled. Browser autoplay settings may require a browser gesture or explicit site sound permission before Web Audio can play.
+
+## What the integration reuses
+
+- Phaser renders and ticks `App.frame`; keyboard input is handled by `App`, not Phaser's input plugin. Pointer/touch gestures share the scene's world projection, hit test and `App.worldClick`. Touch buttons and desktop panels share the HUD action dispatcher; the controller also activates these controls.
+- WASD/arrows move, B brakes, V switches Walk / Hike, E interacts (hold for digging), and U switches between Auto/Riding and full HUD. R/T/Y request Hold, Follow and Slow respectively on tours. M switches map/field; F fits, P changes map style, G follows the route, Space pauses, and 1–8 use the existing equipment.
+- Controller input selects the same zones, places the same marker types, and invokes the same abilities and simulation checks. It does not create patrol tools, search locations, mission gates or guest behavior. Analog riding uses the same ski and snowboard model; option changes do not change keyboard bindings.
+
+## Windows acceptance
+
+1. In a checkout with Node installed, run `npm ci` and `npm run dev` in `powderhounds-src`. Open `http://localhost:5173/powderhounds/` in Chrome or Edge. Test both a fresh tab with the pad already connected and plugging the pad in after the tab is open. Repeat with Bluetooth if you normally play wirelessly.
+2. With the pad only, start patrol, select `HOURGLASS-TOUR-0801`, review the briefing, select a permitted route and complete the beacon check. Verify a closed route is refused. Guide the eight guests home, use the roster and Moxie menu, stop at regroup points, and navigate the debrief back to the scenario board. Repeat planning and authorized rescue equipment checks on `STORMLINE-0412`, `CLEARING-0907`, and `KESTREL-TOUR-0601`.
+3. Use the Riding Playground to compare a small stick input to a full carve, partial LT to full LT, and RT on a downhill slope versus the flat. Switch between skis and a snowboard. Walk back uphill, clip back in, look around with the right stick, and release it to recenter. Check that the Lead stays visible as speed and camera mode change.
+4. Test vibration in Settings before testing gameplay. Compare gentle and aggressive carves, rough snow and impacts. In a tour that develops an actual guest warning, check for two pulses, the named alert, and its recommended response. In a rescue, compare Moxie's three quick pulses to her find confirmation. Run a slide scenario and check the interrupted active-avalanche burst. The simulation does not emit a predicted slide warning or a physical impact on the Lead, so those two patterns are available for diagnostics only. A storm forecast or being inside a zone polygon does not count as either event. Vibration should never be needed to see the warning or know who needs help.
+5. In Vite development mode, add `?haptics=1` to open the pattern test panel (append `&haptics=1` when there is already a query). Request Carving, then Active Avalanche immediately; the critical pattern should interrupt riding feedback. Check Diagnostics for request and API result. An accepted API result means the browser accepted the request; it does not prove the motors moved.
+6. During an active ride, hold steering or brake and disconnect. Check the game pauses and rumble stops; reconnect, release held controls and resume. Repeat with focus loss, and turn vibration off mid-pattern. Confirm keyboard and touch still work with gamepad input disabled.
+
+Automated browser tests drive simulated standard Gamepad snapshots, not Windows Xbox drivers or physical vibration. Run them with `npm run gamepad-check` after `npm run build`; add `-- --finish-hourglass` to run the controller-only Hourglass completion path. `--canvas` runs the same controls on the Classic map without WebGL, and `--trace` reports the Lead and regroup positions on the completion path. For a test with an actual actuator, use the Windows checks above.

@@ -10,6 +10,7 @@ import { DEFAULT_SEED } from '../sim/scenario';
 import { SNOW } from '../sim/snow';
 import type { RiderKind } from '../sim/types';
 import { ICON } from './icons';
+import { keyHint } from '../app/gamepad-ui';
 import { esc } from './morph';
 import { button, panelToggle } from './panels';
 
@@ -84,7 +85,7 @@ function hikeButton(app: App, cls: string): string {
   const urgent = walking ? p.hike !== null && p.hike.grade > 0.1 && p.hike.speed > 1 : !!ride && ride.stalled >= RIDE_RULES.stallFor && ride.grade < -0.01;
   const label = walking ? 'Clip In' : 'Walk / Hike';
   const about = walking ? `Clip back in to your ${p.gear === 'board' ? 'board' : 'skis'}` : `Walk / Hike: carry your ${p.gear === 'board' ? 'board' : 'skis'} and walk, uphill included`;
-  return `<button type="button" class="${cls}${why ? ` ${cls.split(' ')[0]}--locked` : ''}${urgent ? ' is-urgent' : ''}${walking ? ' is-on' : ''}" data-act="hike" data-key="hike" aria-pressed="${walking}" aria-label="${esc(about)}${app.touch ? '' : ' (V)'}${why ? `. ${esc(why)}` : ''}"${why ? ' aria-disabled="true"' : ''}>${app.touch ? '' : '<kbd>V</kbd>'}${ICON[walking ? p.gear : 'hike']}<span>${label}</span></button>`;
+  return `<button type="button" class="${cls}${why ? ` ${cls.split(' ')[0]}--locked` : ''}${urgent ? ' is-urgent' : ''}${walking ? ' is-on' : ''}" data-act="hike" data-key="hike" aria-pressed="${walking}" aria-label="${esc(about)}${app.touch ? '' : ' (V)'}${why ? `. ${esc(why)}` : ''}"${why ? ' aria-disabled="true"' : ''}>${app.touch ? '' : keyHint('V')}${ICON[walking ? p.gear : 'hike']}<span>${label}</span></button>`;
 }
 
 /** The thumb version, beside the brake. */
@@ -271,7 +272,7 @@ export function playgroundPanel(app: App, min: boolean, tune: boolean): string {
       ${tune ? tuning(app) : ''}
       ${button('pg-tune-toggle', tune ? 'Hide the tuning numbers' : 'Show the tuning numbers', { small: true })}
       ${perf(app)}
-      <div class="panel__actions">${button('pg-station', 'Back to the top of this station', { small: true, data: { id: pg.station }, hint: app.touch ? undefined : 'R' })}${button('restart', 'Back to patrol', { small: true, data: { seed: DEFAULT_SEED } })}</div>
+      <div class="panel__actions">${button('pg-station', 'Back to the top of this station', { small: true, data: { id: pg.station }, hint: app.touch || app.controllerActive ? undefined : 'R' })}${button('restart', 'Back to patrol', { small: true, data: { seed: DEFAULT_SEED } })}</div>
       <p class="panel__note">A practice slope on the same mountain, snow and rules as every scenario. Invented conditions, no forecast, no score.</p>
     </div>`}
   </aside>`;

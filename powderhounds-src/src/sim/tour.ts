@@ -32,7 +32,7 @@ import { EDGES, NODES, NODE_NAMES, ZONES, edgeAllows, flowLineX, nearestNode, zo
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { RideState } from './riding';
-import { RIDE_RULES, haltRide, hikeSpeed, paceFactor, rideAccel, steadySpeed } from './riding';
+import { RIDE_RULES, haltRide, hikeSpeed, paceFactor, rideAccel, steadySpeed, walkShare } from './riding';
 import { elevation, slopeAt } from './relief';
 import { findRoute, followPath, remainingPath } from './routes';
 import { tourGroupSize } from './scenario';
@@ -1494,8 +1494,7 @@ export class TourSim extends MissionSim {
     const ride = p.ride as RideState;
     // Anything that put the Lead somewhere else did it by moving `pos`; the ride follows.
     ride.pos = { ...p.pos };
-    const steer = { x: this.input.x, y: this.input.y };
-    const steering = length(steer) >= 0.01;
+    const steering = this.rideSteered();
     if (s.phase === 'muster') {
       p.moving = false;
       haltRide(ride);
@@ -1540,7 +1539,8 @@ export class TourSim extends MissionSim {
     }
     p.facing = dir;
     const from = p.pos;
-    const next = moveThrough(from, add(from, scale(dir, TOUR.leadFoot * dt)), OBSTACLE.rider, false).pos;
+    // A controller's stick pushed part of the way is that much of the pace. Keys are all of it.
+    const next = moveThrough(from, add(from, scale(dir, TOUR.leadFoot * walkShare(length(this.input)) * dt)), OBSTACLE.rider, false).pos;
     const moved = dist(from, next);
     p.moving = moved > 0.01;
     p.pos = next;

@@ -5143,3 +5143,48 @@ button.member:hover,
   top: 0;
   width: auto;
 }
+
+/* --- Controller ------------------------------------------------------------------------------------------------
+   Everything here hangs off <html data-input="gamepad">, which follows the input in use, and off the attributes the
+   menu navigator keeps beside it (data-pad-focus, data-pad-scroll). Nothing is redrawn when a player picks up or
+   puts down the controller, and none of it applies to a keyboard, a mouse or a finger. */
+
+/* A prompt names the key or the controller button, never both. `keyHint()` writes the pair. */
+html:not([data-input='gamepad']) .if-pad {
+  display: none;
+}
+html[data-input='gamepad'] .if-keys,
+html[data-input='gamepad'] #hud kbd:not(.xbox-key):not(.pad-status kbd),
+html[data-input='gamepad'] #hud .ab__key {
+  display: none;
+}
+/* In a sentence the button sits on the text's line like the key it stands in for. */
+kbd.xbox-key.if-pad {
+  vertical-align: baseline;
+  line-height: 1.5;
+}
+
+/* What the pointer shows on hover and the keyboard on focus, the controller shows on the control it is on. */
+html[data-input='gamepad'] .ab:focus .ab__tip {
+  display: block;
+}
+html[data-input='gamepad'] .cam__photo:focus .cam__more {
+  opacity: 1;
+}
+/* A slider is worked with left and right, not pressed: its track says so while the controller is on it. */
+html[data-input='gamepad'] #hud input[type='range']:focus {
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::before,
+html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::after {
+  color: var(--amber);
+  font-size: 0.75em;
+  vertical-align: 0.1em;
+}
+html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::before {
+  content: '◀\00a0';
+}
+html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::after {
+  content: '\00a0▶';
+}

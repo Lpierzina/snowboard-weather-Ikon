@@ -1,0 +1,250 @@
+// Gameplay's finite dual-rumble palette. The light motor supplies texture and the heavy motor
+// gives impacts weight. Alerts keep the gaps between pulses silent so riding never masks their signature.
+
+import type { HapticPattern, HapticsEngine } from './haptics';
+
+export type HapticPatternId =
+  | 'carve-gentle'
+  | 'carve-aggressive'
+  | 'ride-brush'
+  | 'ride-rough'
+  | 'ride-impact'
+  | 'ride-tumble'
+  | 'guest-boundary-margin'
+  | 'guest-boundary-outside'
+  | 'guest-boundary-clear'
+  | 'guest-separated'
+  | 'guest-fallen'
+  | 'moxie-alert'
+  | 'moxie-find'
+  | 'avalanche-warning'
+  | 'avalanche-active'
+  | 'avalanche-impact'
+  | 'regroup'
+  | 'rescue-found'
+  | 'rescue-step'
+  | 'rescue-complete'
+  | 'completion';
+
+const pattern = (id: HapticPatternId, priority: number, rest: Omit<HapticPattern, 'id' | 'priority'>): HapticPattern => ({ id, priority, ...rest });
+
+export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
+  // --- the ride ---------------------------------------------------------------
+  /** A new edge bites: one light tick, under the finger on the side of the turn. */
+  'carve-gentle': pattern('carve-gentle', 20, {
+    segments: [{ ms: 45, weak: 0.22, leftTrigger: 0.3, rightTrigger: 0.3, to: { weak: 0.08, leftTrigger: 0.1, rightTrigger: 0.1 } }],
+    retrigger: 'restart',
+    cooldownMs: 90,
+  }),
+  /** The carve is laid right over: the heavy motor comes in behind the edge. */
+  'carve-aggressive': pattern('carve-aggressive', 22, {
+    segments: [
+      { ms: 50, strong: 0.42, weak: 0.4, leftTrigger: 0.6, rightTrigger: 0.6 },
+      { ms: 90, strong: 0.42, weak: 0.3, leftTrigger: 0.5, rightTrigger: 0.5, to: { strong: 0.12, weak: 0.1, leftTrigger: 0.15, rightTrigger: 0.15 } },
+    ],
+    retrigger: 'restart',
+    cooldownMs: 440,
+  }),
+  'ride-rough': pattern('ride-rough', 19, {
+    segments: [{ ms: 40, weak: .27 }, { ms: 45 }, { ms: 65, weak: .37, strong: .12 }],
+    cooldownMs: 600, retrigger: 'ignore',
+  }),
+  /** A branch brushed past at speed. */
+  'ride-brush': pattern('ride-brush', 25, {
+    segments: [
+      { ms: 30, weak: 0.5 },
+      { ms: 25, weak: 0 },
+      { ms: 40, weak: 0.3, to: { weak: 0.05 } },
+    ],
+    retrigger: 'restart',
+    cooldownMs: 150,
+  }),
+  /** Into something solid, and still standing. */
+  'ride-impact': pattern('ride-impact', 40, {
+    segments: [
+      { ms: 60, strong: 0.85, weak: 0.6 },
+      { ms: 110, strong: 0.6, weak: 0.3, to: { strong: 0, weak: 0 } },
+    ],
+    retrigger: 'restart',
+    cooldownMs: 120,
+  }),
+  /** Into something solid, and down: the hit, then the tumble. */
+  'ride-tumble': pattern('ride-tumble', 60, {
+    segments: [
+      { ms: 130, strong: 1, weak: 0.9, leftTrigger: 0.6, rightTrigger: 0.6 },
+      { ms: 90, strong: 0.25 },
+      { ms: 90, strong: 0.7, weak: 0.4 },
+      { ms: 80, strong: 0.15 },
+      { ms: 90, strong: 0.5, weak: 0.25 },
+      { ms: 260, strong: 0.35, to: { strong: 0 } },
+    ],
+    retrigger: 'restart',
+    cooldownMs: 300,
+  }),
+
+  // --- the group --------------------------------------------------------------
+  /** A guest is well off the marked line: two soft taps. */
+  'guest-boundary-margin': pattern('guest-boundary-margin', 55, {
+    segments: [
+      { ms: 50, weak: 0.4 },
+      { ms: 80, weak: 0 },
+      { ms: 50, weak: 0.4 },
+    ],
+    duck: 0, interrupt: 'lower',
+    retrigger: 'ignore',
+    cooldownMs: 1500,
+  }),
+  /** A guest is outside the line's corridor: three escalating taps. */
+  'guest-boundary-outside': pattern('guest-boundary-outside', 65, {
+    segments: [
+      { ms: 60, weak: 0.45, strong: 0.2 },
+      { ms: 70, weak: 0 },
+      { ms: 60, weak: 0.6, strong: 0.35 },
+      { ms: 70, weak: 0 },
+      { ms: 90, weak: 0.75, strong: 0.55 },
+    ],
+    duck: 0, interrupt: 'lower', cooldownMs: 2200,
+    retrigger: 'ignore',
+  }),
+  /** Everyone is back by the line: one tap that lets go. */
+  'guest-boundary-clear': pattern('guest-boundary-clear', 42, {
+    segments: [{ ms: 90, weak: 0.3, to: { weak: 0 } }],
+    retrigger: 'ignore',
+    cooldownMs: 1500,
+  }),
+  /** Somebody is not with the group: two deliberate pulses, then a firm third. */
+  'guest-separated': pattern('guest-separated', 80, {
+    segments: [
+      { ms: 150, strong: 0.8, weak: 0.3 },
+      { ms: 100, strong: 0 },
+      { ms: 150, strong: 0.8, weak: 0.3 },
+      { ms: 100, strong: 0 },
+      { ms: 320, strong: 0.95, weak: 0.6, to: { strong: 0.5, weak: 0.2 } },
+    ],
+    interrupt: 'lower',
+    duck: 0,
+    retrigger: 'restart',
+    cooldownMs: 1000,
+  }),
+  /** A guest has gone down: two medium pulses, followed by a strong pulse. */
+  'guest-fallen': pattern('guest-fallen', 70, {
+    segments: [
+      { ms: 85, strong: 0.46, weak: 0.32 },
+      { ms: 65 },
+      { ms: 85, strong: 0.46, weak: 0.32 },
+      { ms: 65 },
+      { ms: 120, strong: 0.8, weak: 0.4 },
+    ],
+    duck: 0, interrupt: 'lower',
+    retrigger: 'restart',
+    cooldownMs: 500,
+  }),
+
+  // --- Moxie -------------------------------------------------------------------
+  /** Three quick light pulses distinguish her alert from a guest warning. */
+  'moxie-alert': pattern('moxie-alert', 75, {
+    segments: [
+      { ms: 60, weak: 0.8 },
+      { ms: 45 },
+      { ms: 60, weak: 0.8 },
+      { ms: 45 },
+      { ms: 80, weak: 0.8, strong: 0.18 },
+    ],
+    duck: 0, interrupt: 'lower',
+    retrigger: 'restart',
+    cooldownMs: 800,
+  }),
+  /** She has found something: scent, or a thing on the surface. Nose up, a short double tap. */
+  'moxie-find': pattern('moxie-find', 68, {
+    segments: [
+      { ms: 95, weak: 0.55, strong: .35 },
+      { ms: 80 },
+      { ms: 115, weak: 0.64, strong: .44 },
+    ],
+    duck: 0, interrupt: 'lower',
+    retrigger: 'restart',
+    cooldownMs: 600,
+  }),
+
+  // --- avalanche ---------------------------------------------------------------
+  /** Escalating advance warning, reserved for an explicit simulation warning. */
+  'avalanche-warning': pattern('avalanche-warning', 85, {
+    segments: [
+      { ms: 120, strong: .46 }, { ms: 95 },
+      { ms: 150, strong: .67, weak: .25 }, { ms: 95 },
+      { ms: 190, strong: .95, weak: .38 },
+    ],
+    duck: 0, interrupt: 'lower',
+    retrigger: 'ignore',
+    cooldownMs: 3000,
+  }),
+  'avalanche-active': pattern('avalanche-active', 90, {
+    segments: [
+      { ms: 210, strong: .83, weak: .48 }, { ms: 105 },
+      { ms: 160, strong: .69, weak: .44 }, { ms: 95 },
+      { ms: 130, strong: .56, weak: .28 },
+    ],
+    duck: 0, interrupt: 'lower', retrigger: 'ignore', cooldownMs: 1800,
+  }),
+  /** A slide has caught someone. Everything else stops for it. */
+  'avalanche-impact': pattern('avalanche-impact', 100, {
+    segments: [
+      { ms: 145, strong: 1, weak: .95 },
+      { ms: 100, strong: .7, weak: .4, to: { strong: .14, weak: .08 } },
+    ],
+    interrupt: 'lower-and-equal',
+    duck: 0,
+    retrigger: 'restart',
+    cooldownMs: 1500,
+  }),
+
+  // --- good news ---------------------------------------------------------------
+  /** Everyone is in at the regroup point: a gentle confirmation. */
+  regroup: pattern('regroup', 27, {
+    segments: [{ ms: 75, weak: .37 }],
+    retrigger: 'ignore',
+    cooldownMs: 1500,
+  }),
+  /** Someone is out of the snow, or in sight. */
+  'rescue-found': pattern('rescue-found', 50, {
+    segments: [
+      { ms: 80, strong: 0.35, weak: 0.3 },
+      { ms: 70, strong: 0 },
+      { ms: 130, weak: 0.55, strong: 0.2, to: { weak: 0.15, strong: 0 } },
+    ],
+    duck: 0.6,
+    retrigger: 'ignore',
+    cooldownMs: 600,
+  }),
+  /** One step of stabilising done. */
+  'rescue-step': pattern('rescue-step', 35, {
+    segments: [{ ms: 60, weak: 0.3 }],
+    retrigger: 'restart',
+    cooldownMs: 200,
+  }),
+  /** Somebody is safe: stable, handed over, delivered, or back with the group. */
+  'rescue-complete': pattern('rescue-complete', 50, {
+    segments: [
+      { ms: 85, weak: .5, strong: .18 }, { ms: 85 },
+      { ms: 140, weak: .65, strong: .36 },
+    ],
+    duck: 0.6,
+    retrigger: 'ignore',
+    cooldownMs: 600,
+  }),
+  /** The day is done and everyone is counted. */
+  completion: pattern('completion', 28, {
+    segments: [
+      { ms: 65, weak: .26 }, { ms: 55 }, { ms: 85, weak: .38 }, { ms: 60 },
+      { ms: 125, weak: .5, strong: .18 },
+    ],
+    duck: 0.5,
+    retrigger: 'ignore',
+    cooldownMs: 5000,
+  }),
+};
+
+/** Give an engine the whole table. */
+export function installHapticPatterns(engine: HapticsEngine): void {
+  for (const p of Object.values(HAPTIC_PATTERNS)) engine.definePattern(p);
+}

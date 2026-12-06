@@ -20,7 +20,9 @@ import { HAZARD_LABELS, bandLabel, loadLabel, slopeLabel, trendLabel } from '../
 import type { AbilityId, AbilityStatus, MissionState, Observation, PersonState, Phase, ZoneStatus } from '../sim/types';
 import type { IconName } from './icons';
 import { ICON } from './icons';
+import { keyHint } from '../app/gamepad-ui';
 import { esc } from './morph';
+import { gamepadSettingsPanel, padGlyph } from './gamepad-panels';
 import { RIDE_RULES } from '../sim/riding';
 import { hikeDeckButton, riderOut } from './playground-panels';
 import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, tourDebriefSection, tourDeckCommands, tourGroupCard, tourNotices, tourObjectives, tourSectorLine } from './tour-panels';
@@ -176,7 +178,7 @@ export function topButtons(app: App, radio: { open: boolean; unread: boolean } =
     </div>`;
   }
   return `<div class="topbtns">
-    <button type="button" class="tbtn tbtn--wide" data-act="view" aria-label="${ops ? 'Switch to field view' : 'Open the operations map'} (M)">${ICON[ops ? 'field' : 'map']}<span>${ops ? 'Field' : 'Map'}</span><kbd>M</kbd></button>
+    <button type="button" class="tbtn tbtn--wide" data-act="view" aria-label="${ops ? 'Switch to field view' : 'Open the operations map'} (M)">${ICON[ops ? 'field' : 'map']}<span>${ops ? 'Field' : 'Map'}</span>${keyHint('M')}</button>
     <button type="button" class="tbtn${s.paused ? ' is-on' : ''}" data-act="pause" aria-label="${s.paused ? 'Resume' : 'Pause'} (Space)" aria-pressed="${s.paused}">${ICON[s.paused ? 'play' : 'pause']}</button>
     <button type="button" class="tbtn" data-act="help" aria-label="Controls and help (H)">${ICON.help}</button>
     <button type="button" class="tbtn" data-act="settings" aria-label="Settings">${ICON.gear}</button>
@@ -563,7 +565,7 @@ export function notices(app: App): string {
   if (!rider && (app.route.length > 0 || (app.tour && app.riding))) parts.push(`<div class="hintline">${ICON.flag}${app.tour ? 'Riding the marked line' : 'Following the route'}. ${touch ? 'The stick takes over' : 'Any move key takes over'}</div>`);
   const ride = s.player.mode === 'ski' ? s.player.ride : null;
   if (rider && ride && ride.down <= 0 && ride.stalled >= RIDE_RULES.stallFor && ride.grade < -0.01) {
-    parts.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="stalled">${ICON.hike}<span>Out of momentum: the hill is against you. <b>${touch ? 'Hike' : 'Walk / Hike'}</b>${touch ? '' : ' <kbd>V</kbd>'} to carry on up on foot, or turn back down the hill.</span></div>`);
+    parts.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="stalled">${ICON.hike}<span>Out of momentum: the hill is against you. <b>${touch ? 'Hike' : 'Walk / Hike'}</b>${touch ? '' : ` ${keyHint('V')}`} to carry on up on foot, or turn back down the hill.</span></div>`);
   }
   return parts.join('');
 }
@@ -588,8 +590,8 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   const parts: string[] = [];
   // On a touchscreen the target bar and the action button carry these, so the lines here are the readouts alone.
   const touch = app.touch;
-  if (app.targeting === 'moxie' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['moxie-search']}Click where Moxie should search, within ${MOXIE.maxSendDistance} m of you. <kbd>Esc</kbd> cancels</div>`);
-  if (app.targeting === 'cannon' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['ridge-cannon']}Pick a preset zone on the map: ${cannonTargets(app)}. <kbd>Esc</kbd> cancels</div>`);
+  if (app.targeting === 'moxie' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['moxie-search']}${app.controllerActive ? `${padGlyph('RS')} Aim · ${padGlyph('A')} Send Moxie` : 'Click where Moxie should search'}, within ${MOXIE.maxSendDistance} m of you. ${app.controllerActive ? padGlyph('B') : '<kbd>Esc</kbd>'} cancels</div>`);
+  if (app.targeting === 'cannon' && !touch) parts.push(`<div class="hintline hintline--target">${ICON['ridge-cannon']}Pick a preset zone${app.controllerActive ? ` with ${padGlyph('A')}` : ' on the map'}: ${cannonTargets(app)}. ${app.controllerActive ? padGlyph('B') : '<kbd>Esc</kbd>'} cancels</div>`);
   if (o.lines ?? true) {
     const lines = notices(app);
     if (lines) parts.push(lines);
@@ -613,7 +615,7 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   const action = app.sim.currentInteraction();
   if (action && !channel && !touch) {
     const label = action.id === 'dig' ? 'Dig (hold)' : action.label;
-    parts.push(`<button type="button" class="prompt${action.ok ? '' : ' prompt--locked'}" data-act="interact"${action.ok ? '' : ' aria-disabled="true"'}><kbd>E</kbd><span>${esc(label)}</span>${action.ok ? '' : `<em>${ICON.lock}${esc(action.reason)}</em>`}</button>`);
+    parts.push(`<button type="button" class="prompt${action.ok ? '' : ' prompt--locked'}" data-act="interact"${action.ok ? '' : ' aria-disabled="true"'}>${app.controllerActive ? padGlyph('A') : '<kbd>E</kbd>'}<span>${esc(label)}</span>${action.ok ? '' : `<em>${ICON.lock}${esc(action.reason)}</em>`}</button>`);
   }
   if (!touch && (o.commands ?? true)) {
     const commands = tourCommands(app);
@@ -866,7 +868,9 @@ export function stormBoard(app: App): string {
           : ''
       }
       ${
-        tour
+        app.controllerActive
+          ? `<p class="board__controls">${padGlyph('D-pad')} Choose a scenario or read the briefing · ${padGlyph('A')} Select · ${padGlyph('B')} Open the map</p>`
+          : tour
           ? tourBoardControls(app)
           : app.touch
           ? '<p class="board__controls">Left thumb on the stick to move · the big button on the right is named for what it does · <b>Tools</b> holds every ability · <b>Map</b> to plan, set a waypoint and follow the route</p>'
@@ -896,7 +900,7 @@ export function briefingPanel(app: App, min = false): string {
       <div class="budget"><div class="budget__top"><span>Recon time before first chair</span><b>${left} of ${s.briefing.budgetTotal} min left</b></div>${bar(left / s.briefing.budgetTotal, 'bar--amber', 'Recon time left')}</div>
       ${droneLine(app)}
       <ol class="steps">
-        ${step(1, s.mark !== null && s.waypoint !== null, 'Mark a zone and set a waypoint', `<p>${app.touch ? 'Tap a zone on the map, then <b>Mark</b> and <b>Set Waypoint</b>. Fold this sheet with the arrow to see more of the mountain.' : 'Click a zone on the map.'} Both marks show in the field view too: it is the same mountain.</p>`)}
+        ${step(1, s.mark !== null && s.waypoint !== null, 'Mark a zone and set a waypoint', `<p>${app.controllerActive ? 'Aim at a zone and press <b>A</b>, then <b>X</b> to browse its panel. Choose <b>Mark</b> and <b>Set Waypoint</b>.' : app.touch ? 'Tap a zone on the map, then <b>Mark</b> and <b>Set Waypoint</b>. Fold this sheet with the arrow to see more of the mountain.' : 'Click a zone on the map.'} Both marks show in the field view too: it is the same mountain.</p>`)}
         ${step(2, s.facts.recon.length > 0, 'Look before you decide <small>optional</small>', `<p>Uninspected zones show a wide range, not a score. A <b>field site visit</b> (${TUNING.fieldMinutes} min) narrows it most. The <b>drone</b> (${TUNING.droneMinutes} min) is a quicker surface look and cannot fly in strong ridge wind. Both are in the zone panel.</p>`)}
         ${step(
           3,
@@ -911,7 +915,7 @@ export function briefingPanel(app: App, min = false): string {
         ${step(4, MANAGED_ZONE_IDS.some((id) => s.zones[id].status !== 'open'), 'Close terrain <small>optional now</small>', '<p>You can close zones from here or once you are on the hill. Guests stay out of closed zones.</p>')}
       </ol>
       ${button('head-out', 'Head out for first chair', { primary: true, reason: sim.checkHeadOut() })}
-      <p class="panel__note">${app.touch ? 'Tap <b>Field</b>, top right,' : 'Press <kbd>M</kbd>'} to look at the hut in the field view. Your marks will be there.</p>
+      <p class="panel__note">${app.touch ? 'Tap <b>Field</b>, top right,' : `Press ${keyHint('M')}`} to look at the hut in the field view. Your marks will be there.</p>
     </div>`}
   </aside>`;
 }
@@ -957,7 +961,6 @@ const RIDE_KEYS: [string, string][] = [
   ['V', 'Walk / Hike: step out and carry your skis or board. Uphill the hill takes your speed until you stop; this is the way on up, slowly, and the way back to a marker you rode past. V again clips you back in. You have to be stopped'],
   ['C', 'Change between skis and a snowboard. You have to be stopped'],
   ['U', 'Riding HUD: let the panels step back while you ride, or keep the whole HUD up. Resting the pointer on a panel brings it back'],
-  ['Controller', 'Left stick steers, as far over as you push it. A, B or a trigger brakes. X is Walk / Hike. Y keeps the whole HUD up or lets it step back; the right stick brings it up for a moment'],
 ];
 
 const RIDE_TOUCH: [string, string][] = [
@@ -992,6 +995,17 @@ const TOUR_TOUCH: [string, string][] = [
 const PACE_KEY: [string, string] = ['Y', 'Slow the Pace: you ease off, the back of the group closes up, and a rider who has stopped above something steep gets moving again'];
 const PACE_TOUCH: [string, string] = ['Slow', 'Beside Hold and Follow. Eases the pace so the back of the group closes up and a rider who has stopped gets moving again. Follow picks the pace back up'];
 
+const CONTROLLER_KEYS: [string, string][] = [
+  ['Left stick / L3', 'Steer gently or carve hard; click to Walk / Hike or clip back in. Move in any direction when on foot'],
+  ['Right stick / R3', 'Look around the Lead; let go to recenter. Click to switch field camera modes'],
+  ['LT / RT', 'Brake progressively / tuck to reduce drag. Zoom out / in on the Operations Map'],
+  ['A / B', 'Interact (hold to dig), use a tool or confirm / cancel or browse the field HUD'],
+  ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
+  ['D-pad', 'Menus: move focus. Map: snap to features. Field: up for group and Moxie, down for Slow the Pace, left/right to inspect guests'],
+  ['LB / RB', 'Cycle equipment in the field. Cycle map tools during planning'],
+  ['View / Menu', 'Operations Map or field / Pause and Settings'],
+];
+
 export function helpOverlay(app: App): string {
   const table = (rows: [string, string][]): string => `<dl class="keys">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
   const tour = !!app.sim.state.tour;
@@ -1006,7 +1020,7 @@ export function helpOverlay(app: App): string {
       ? [...RIDE_TOUCH, ...tourTaps, ...TOUCH_CONTROLS.filter(([k]) => k !== 'Follow Route' && k !== 'Stick, lower left')]
       : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
-  const controls = app.touch ? `${table(taps)}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}` : table(keys);
+  const controls = app.controllerActive ? table(CONTROLLER_KEYS) : app.touch ? `${table(taps)}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}` : table(keys);
   const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
   if (playground) {
     return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title"><div class="sheet">
@@ -1047,6 +1061,7 @@ export function settingsOverlay(app: App): string {
           toggle('terrain', st.terrain === 'high', 'Terrain detail', st.terrain === 'high' ? 'High: the full mountain mesh and every tree' : 'Low: a lighter mesh and forest, for a slower machine')
         : '<p class="sheet__note">Dimensional map: not available. This browser is not providing WebGL 2, so the classic top-down map is in use.</p>'
     }
+    ${gamepadSettingsPanel(app, app.vibrationStatus)}
     ${button('close-overlay', 'Done', { primary: true })}
   </div></div>`;
 }
@@ -1056,7 +1071,7 @@ export function pauseOverlay(app: App): string {
   return `<div class="overlay overlay--pause" role="dialog" aria-modal="true" aria-labelledby="pause-title"><div class="sheet sheet--narrow">
     <h2 id="pause-title">${ICON.pause}Paused</h2>
     <p>${app.playground ? 'The playground is stopped where you left it.' : `The shift clock, the weather, Moxie, the snowcat and every cooldown are stopped.${s.clock.incident !== null ? ` Incident clock holds at <b>${clockText(s.clock.incident)}</b>.` : ''}`}</p>
-    ${button('pause', 'Resume', { primary: true, icon: 'play', hint: app.touch ? undefined : 'Space' })}
+    ${button('pause', 'Resume', { primary: true, icon: 'play', hint: app.controllerActive ? 'A or Menu' : app.touch ? undefined : 'Space' })}
     <div class="sheet__row">${button('help', 'Controls', { small: true, icon: 'help' })}${button('settings', 'Settings', { small: true, icon: 'gear' })}${app.playground ? button('restart', 'Back to patrol', { small: true, data: { seed: DEFAULT_SEED } }) : button('restart', 'Restart shift', { small: true, data: { seed: app.seed } })}</div>
   </div></div>`;
 }
