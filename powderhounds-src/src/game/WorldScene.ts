@@ -57,7 +57,7 @@ const CABLE_HEIGHT = 166;
  * draws it; riders sit this far below the grip, their skis or board a little lower; riders who boarded together
  * share the one chair, this far apart along its bench, and the chair is drawn this much wider for each of them.
  */
-const CHAIR = { cable: 27, seat: 62, gear: 63, pitch: 11, widen: 0.3 } as const;
+const CHAIR = { cable: 27, seat: 62, gear: 63, pitch: 13, widen: 0.36 } as const;
 const ALONE = { index: 0, count: 1 } as const;
 /** How a tow's name reads on the map while it is not taking riders. */
 const TOW_TINT: Record<LiftOperation['status'], string> = {

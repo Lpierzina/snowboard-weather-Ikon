@@ -28,16 +28,16 @@ type Img = Phaser.GameObjects.Image;
 
 /** The tow's own measurements, in world units. */
 export const TOW = {
-  /** Height of the haul rope above the snow: over a rider's head. */
-  rope: 38,
+  /** Height of the haul rope above the snow: a rider passes under it. */
+  rope: 58,
   /** Height of a support. */
-  mast: 46,
+  mast: 66,
   /** Half the gap between the rope going up and the rope coming back. The supports stand in the middle of it. */
   arm: 12,
   /** How far the rope runs past each end of the tow line to its wheel. */
   tail: 10,
   /** Height a rider holds a handle at, and how far up the line from their feet. */
-  grip: 19,
+  grip: 24,
   reach: 5,
   /** Longest piece of rope laid over the terrain on the Dimensional Map. */
   piece: 26,
@@ -171,7 +171,7 @@ const HOUSING = 0x2f4a78;
 const SAFETY = 0xe8641f;
 const HANDLE = 'tow-handle';
 /** The handle sprite: its size in world units and where on it the rope runs. */
-const HANDLE_ART = { w: 14, h: 24, top: 3, bar: 20.4 } as const;
+const HANDLE_ART = { w: 14, h: 34, top: 3, bar: 30.4 } as const;
 
 export interface TowHost {
   /** Shared with every overlay: how far the map has turned, and the projection it turns through. */
@@ -618,13 +618,13 @@ export class TowLifts {
       c.stroke();
     };
     const cx = HANDLE_ART.w / 2;
-    line([cx, HANDLE_ART.top, cx, 19], PAL.ink, 3.4);
-    line([cx, HANDLE_ART.top, cx, 19], '#c8d2e2', 1.3);
+    line([cx, HANDLE_ART.top, cx, HANDLE_ART.bar - 1.4], PAL.ink, 3.4);
+    line([cx, HANDLE_ART.top, cx, HANDLE_ART.bar - 1.4], '#c8d2e2', 1.3);
     line([cx - 2.2, HANDLE_ART.top, cx + 2.2, HANDLE_ART.top], PAL.ink, 4.6);
     line([cx - 2, HANDLE_ART.top, cx + 2, HANDLE_ART.top], PAL.steelDark, 2.4);
     line([2.8, HANDLE_ART.bar, HANDLE_ART.w - 2.8, HANDLE_ART.bar], PAL.ink, 5.2);
     line([2.8, HANDLE_ART.bar, HANDLE_ART.w - 2.8, HANDLE_ART.bar], '#e8641f', 3);
-    line([4, 19.8, 6.4, 19.8], '#ffb37a', 1);
+    line([4, HANDLE_ART.bar - 0.6, 6.4, HANDLE_ART.bar - 0.6], '#ffb37a', 1);
     texture.refresh();
   }
 
@@ -656,8 +656,8 @@ export class TowLifts {
         }
         held++;
         // From the rope a little ahead of the rider, back and down to their hands.
-        const ax = pos.x + dir.x * (TOW.reach + 7);
-        const ay = pos.y + dir.y * (TOW.reach + 7);
+        const ax = pos.x + dir.x * (TOW.reach + 12);
+        const ay = pos.y + dir.y * (TOW.reach + 12);
         const dx = pos.x + dir.x * TOW.reach - ax;
         const dy = pos.y + dir.y * TOW.reach - TOW.grip - (ay - TOW.rope);
         img
