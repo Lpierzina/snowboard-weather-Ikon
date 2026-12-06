@@ -1,0 +1,11 @@
+[package]
+name = "powderhounds"
+version = "0.1.0"
+description = "PowderHounds — ski patrol and guided tours on Stormline Ridge"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.0", features = [] }
