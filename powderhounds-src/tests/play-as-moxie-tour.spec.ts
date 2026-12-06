@@ -442,7 +442,11 @@ describe('a guest off the line, with Moxie played', () => {
     expect(t.order).toBe('hold');
     expect(walkBackTo(run, t.hold!.pos, 30)).toBe(true);
     playMoxie(sim);
-    expect(trailUntil(sim, () => sim.moxieContinueWaypoint() !== null, 30), s.control.leadStatus).toBe(true);
+    const regrouped = trailUntil(sim, () => sim.moxieContinueWaypoint() !== null, 30);
+    expect(regrouped, JSON.stringify({
+      status: s.control.leadStatus, follow: sim.checkFollow(), hold: t.hold,
+      lead: dist(s.player.pos, t.hold!.pos), escort: dist(s.guests[guest.id].pos, t.hold!.pos),
+    })).toBe(true);
     dogTap(sim, 'bark');
     dogHold(sim, STILL, 0.6);
     expect(t.order).toBe('follow');

@@ -2077,10 +2077,10 @@ export class TourSim extends MissionSim {
     }
     if (legBlock) return legBlock;
     if (!hold || hold.gathered < hold.of) return `Lead is gathering the group ${this.holdWords()}`;
-    // Escorts are not in the trail's gathered count. They must be back with the group too.
-    if (dist(s.player.pos, hold.pos) > TOUR.rejoinRange
-      || this.withGroup().some((i) => this.riders[i].mode === 'escort' && dist(s.guests[i].pos, hold.pos) > TOUR.rejoinRange)
-      || this.checkFollow()) return 'Switch to Lead to get back together at the regroup.';
+    if (dist(s.player.pos, hold.pos) > TOUR.rejoinRange || this.checkFollow()) return 'Switch to Lead to get back together at the regroup.';
+    // Escorts follow the Lead rather than the trail's hold marker and are not in its gathered count.
+    if (this.withGroup().some((i) => this.riders[i].mode === 'escort' && dist(s.guests[i].pos, s.player.pos) > TOUR.rejoinRange))
+      return 'Lead is waiting for the returning guest to catch up';
     return null;
   }
 
