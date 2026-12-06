@@ -64,6 +64,8 @@ export function switchHoldStatus(app: App): string {
 
 interface DogRead {
   gait: string;
+  /** What is under her paws, when she is on them and moving. */
+  snow: string;
   nose: boolean;
   bars: number;
   scent: string;
@@ -78,7 +80,8 @@ function read(app: App): DogRead {
   const d = s.control.moxie;
   const nose = d.gait === 'sniff' || d.gait === 'dig' || d.clue > 0;
   return {
-    gait: `${GAIT_WORD[d.gait]}${d.gait === 'idle' || d.gait === 'sit' || d.gait === 'jump' || d.gait === 'bound' ? '' : ` · ${SNOW[d.surface].label}`}`,
+    gait: GAIT_WORD[d.gait],
+    snow: d.gait === 'idle' || d.gait === 'sit' || d.gait === 'jump' || d.gait === 'bound' ? '' : SNOW[d.surface].label,
     nose,
     bars: scentBars(d.clue),
     scent: scentWord(d.clue, nose),
@@ -100,7 +103,7 @@ const KEY_HINTS: readonly (readonly [string, string, string])[] = [
   ['Q', 'LT', 'Nose'],
   ['X', 'A', 'Jump'],
   ['E', 'X', 'Investigate'],
-  ['R', 'Y', 'Bark'],
+  ['B', 'Y', 'Bark'],
   ['Esc', 'B', 'Sit'],
   ['V', 'RB', 'Camera'],
 ];
@@ -115,7 +118,7 @@ export function moxieHud(app: App, form: 'card' | 'line'): string {
   const say = r.say ? `<span class="mox__say">${esc(r.say)}</span>` : '';
   if (form === 'line') {
     return `<div class="mox mox--line" data-key="mox" role="group" aria-label="Playing as Moxie">
-      <span class="mox__tag">${ICON['moxie-search']}<b>Moxie</b><span class="mox__gait">${esc(r.gait)}</span></span>${stamina}${scentMeter(r)}${digBar(r)}
+      <span class="mox__tag">${ICON['moxie-search']}<b>Moxie</b><span class="mox__gait">${esc(r.snow ? `${r.gait} · ${r.snow}` : r.gait)}</span></span>${stamina}${scentMeter(r)}${digBar(r)}
       <span class="mox__status" role="status">${say}</span>
     </div>`;
   }
@@ -123,7 +126,7 @@ export function moxieHud(app: App, form: 'card' | 'line'): string {
   return `<section class="mox mox--card" data-key="mox" aria-label="Playing as Moxie">
     <header class="mox__head"><span class="portrait portrait--moxie"></span><span class="mox__who"><b>Moxie</b><span class="mox__gait">${esc(r.gait)}</span></span>${switchCommand(app)}</header>
     <div class="mox__row"><span class="mox__label">Stamina</span>${stamina}</div>
-    <div class="mox__row">${scentMeter(r)}</div>
+    <div class="mox__row">${scentMeter(r)}<span class="mox__snow">${esc(r.snow)}</span></div>
     ${digBar(r)}
     <p class="mox__status" role="status">${say}</p>
     ${r.lead ? `<p class="mox__lead"><b>Lead</b> ${esc(r.lead)}</p>` : ''}

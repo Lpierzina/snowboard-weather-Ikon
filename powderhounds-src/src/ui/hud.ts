@@ -798,7 +798,7 @@ export class Hud {
     }
     const logOpen = compactTouch && this.radioOpen && !app.modal;
     // An open photo is put away by anything that changes what the screen is for.
-    const camScene = `${layout}|${app.view}|${app.targeting ?? ''}|${infoKey}|${s.phase}`;
+    const camScene = `${layout}|${app.view}|${app.targeting ?? ''}|${infoKey}|${s.phase}|${app.playingMoxie}`;
     if (camScene !== this.camScene || app.modal || this.trayOpen || logOpen || this.camForm !== 'compact') this.camOpen = false;
     this.camScene = camScene;
     if (logOpen) this.radioSeen = lastRadio;
@@ -1091,8 +1091,8 @@ export class Hud {
     let placement = none;
     let dock = false;
 
-    if (this.app.playground) {
-      // Nobody to photograph: the playground has no crew strip and no Patrol Camera.
+    if (this.app.playground || (this.app.playingMoxie && this.app.view === 'field')) {
+      // The playground has no crew; Moxie's field view uses this space for terrain.
     } else if (layout === 'wide') {
       const column = slots.left.getBoundingClientRect();
       if (party && column.width > 0) {

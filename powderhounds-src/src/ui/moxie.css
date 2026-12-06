@@ -167,6 +167,13 @@
 .mox__scent.is-on b {
   color: var(--amber);
 }
+.mox__snow {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--snow-dim);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .mox__status {
   margin: 0;
   font-size: 12.5px;

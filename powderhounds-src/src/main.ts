@@ -86,6 +86,8 @@ try {
         ['Gentle carve', 'carve-gentle'], ['Aggressive carve', 'carve-aggressive'], ['Rough terrain', 'ride-rough'],
         ['Guest near boundary', 'guest-boundary-margin'], ['Guest separated', 'guest-separated'],
         ['Moxie alert', 'moxie-alert'], ['Moxie find', 'moxie-find'],
+        ['Bounding', 'dog-bound'], ['Dog landing', 'dog-land'], ['Scent trace', 'moxie-scent'],
+        ['Pawing at snow', 'dog-dig'], ['Dog bark', 'dog-bark'],
         ['Avalanche warning', 'avalanche-warning'], ['Active avalanche', 'avalanche-active'],
         ['Avalanche impact', 'avalanche-impact'], ['Rescue success', 'rescue-complete'],
       ], (event) => app.previewHaptics(event), () => app.hapticDiagnostics());
