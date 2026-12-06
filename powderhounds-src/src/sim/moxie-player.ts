@@ -44,6 +44,19 @@ export class MoxiePlayer {
     this.pressed = {};
   }
 
+  /** Clear direct locomotion when the mission itself takes over the party (not on an ordinary switch). */
+  settleForTransition(s: MissionState): void {
+    this.release();
+    this.handoff = this.jumpSpeed = 0;
+    this.sitting = false;
+    const c = s.control.moxie;
+    this.clearDig(c);
+    c.jumpHeight = c.speed = c.clue = 0;
+    c.velocity = { x: 0, y: 0 };
+    c.gait = 'idle';
+    c.interaction = '';
+  }
+
   transfer(s: MissionState): void {
     this.release();
     this.sitting = false;

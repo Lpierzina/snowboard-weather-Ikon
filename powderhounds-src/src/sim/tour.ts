@@ -2038,7 +2038,11 @@ export class TourSim extends MissionSim {
 
   protected override dogGroundOpen(p: Vec): boolean {
     const s = this.state;
-    if (this.t.bonus?.stage === 'descent') return this.bonusGroundOpen(p);
+    const bonus = this.t.bonus;
+    if (bonus?.stage === 'descent') return this.bonusGroundOpen(p);
+    if ((bonus?.stage === 'summit' || bonus?.stage === 'tow-top') && bonus.liftId) {
+      return dist(p, LIFTS[bonus.liftId].top) < 110 && this.bonusGroundOpen(p);
+    }
     const zone = zoneAt(p);
     if (!zone) return true;
     if (s.phase === 'incident' && s.incident && dist(p, s.incident.searchArea.center) <= s.incident.searchArea.radius + 135) {
@@ -2052,20 +2056,26 @@ export class TourSim extends MissionSim {
     const s = this.state;
     const t = this.t;
     const p = s.player;
+    if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
+      this.leadStatus('Everyone is gathered. Switch to Lead to authorize the next step.', true);
+      return;
+    }
     if (s.phase === 'incident') {
       if (t.alert && !t.alert.held && this.hold().ok) this.say('Lead', 'Group, hold together here while Moxie searches.', 'info');
       const marker = this.latestMoxieAlert();
+      const visible = t.guests.find((guest) => guest.status === 'located' && guest.incident === 'lost' && s.guests[guest.id].state !== 'away');
       if (t.hold && t.hold.gathered < t.hold.of) {
         this.resetLeadNavigation();
         this.setBrake(true);
         this.leadStatus('Lead is gathering the group before responding');
-      } else if (marker && !s.patient) {
-        const guest = marker.personId === undefined ? null : this.guestOf(marker.personId);
-        const surface = !!guest && this.isSurfaceGuest(marker.personId!);
-        if (t.hold && dist(t.hold.pos, marker.center) > TOUR.earshot) {
+      } else if ((marker || visible) && !s.patient) {
+        const guest = marker?.personId === undefined ? null : this.guestOf(marker.personId);
+        const surface = visible ?? (guest && marker?.personId !== undefined && this.isSurfaceGuest(marker.personId) && s.guests[guest.id].state !== 'away' ? guest : null);
+        const goal = surface ? s.guests[surface.id].pos : marker!.center;
+        if (t.hold && dist(t.hold.pos, goal) > TOUR.earshot) {
           this.setBrake(true);
           this.leadStatus('The find is beyond the group. Switch to Lead to coordinate the response.', true);
-        } else this.approachMoxieAlert(marker.center, surface ? 42 : 55);
+        } else this.approachMoxieAlert(goal, surface ? 42 : 55);
       } else {
         this.setBrake(true);
         this.leadStatus(s.patient || t.guests.some((g) => g.incident === 'lost' && g.status === 'located')
@@ -3890,6 +3900,7 @@ export class TourSim extends MissionSim {
       const tr = this.transfer;
       const issue = liftTerrainIssue(tr.id, s.zones, this.bonusTerrain, s.debris);
       if (issue) {
+        this.reclaimLeadForTransition(true);
         t.bonus.stage = 'transfer';
         t.bonus.note = `${issue}. Patrol is bringing everyone back to the lower terminal.`;
         tr.recovering = true;
@@ -3900,6 +3911,8 @@ export class TourSim extends MissionSim {
     }
     if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
       this.stepLifts(dt);
+      this.driveInactiveLead(dt);
+      this.stepSweep(dt);
       return;
     }
     if (t.bonus?.stage === 'descent') this.stepLifts(dt);
@@ -3950,7 +3963,9 @@ export class TourSim extends MissionSim {
       const line = this.line();
       const rear = line.length > 0 ? line[line.length - 1] : -1;
       const watched = t.warnings.length > 0 ? t.guests[t.warnings[0].guestId] : null;
-      if (s.phase === 'muster') {
+      if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
+        cue = 'Waiting with the group at the lift';
+      } else if (s.phase === 'muster') {
         const rows = musterRows(t.guests.length);
         facing = this.musterDir;
         anchor = sub(s.player.pos, scale(facing, MUSTER.first + rows * MUSTER.row - 38));

@@ -54,8 +54,7 @@ export function newControlOwnership(): ControlOwnership {
 export function characterSwitchBlock(s: MissionState): string | null {
   if (s.paused) return 'Resume play to switch characters';
   if (s.phase === 'briefing' || s.phase === 'debrief') return 'Switch once you are on the mountain';
-  if (s.tour?.bonus && ['transfer', 'summit', 'tow-top'].includes(s.tour.bonus.stage))
-    return 'Wait for lift travel and the group regroup to finish';
+  if (s.tour?.bonus?.stage === 'transfer') return 'Wait for lift travel and the group regroup to finish';
   if (Object.values(s.lifts).some((lift) => lift?.queue.includes('lead') || lift?.passengers.some((p) => p.rider === 'lead'))
       || s.moxie.aboard || s.moxie.shuttle)
     return 'Wait for everyone to unload from transport';

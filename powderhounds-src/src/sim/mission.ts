@@ -476,11 +476,7 @@ export class MissionSim {
     const s = this.state;
     if (!this.transitions()[s.phase].includes(to)) throw new Error(`Illegal phase transition ${s.phase} -> ${to}`);
     s.phase = to;
-    if (to === 'debrief' && s.control.owner === 'moxie') {
-      s.control.owner = 'lead';
-      this.clearLeadInput();
-      this.dogDriver.release();
-    }
+    if (to === 'debrief') this.reclaimLeadForTransition();
     s.clock.phaseElapsed = 0;
     this.emit({ kind: 'phase', phase: to });
   }
@@ -546,6 +542,18 @@ export class MissionSim {
 
   setDogInput(input: DogInput): void {
     if (!this.state.paused && this.state.control.owner === 'moxie') this.dogDriver.setInput(input);
+  }
+
+  protected reclaimLeadForTransition(notice = false): void {
+    const s = this.state;
+    if (s.control.owner !== 'moxie') return;
+    s.control.owner = 'lead';
+    this.clearLeadInput();
+    this.dogDriver.settleForTransition(s);
+    if (notice) {
+      s.control.notice = 'NOW PLAYING: LEAD';
+      s.control.noticeUntil = s.clock.shift + 2.4;
+    }
   }
 
   protected leadAcceptsInput(): boolean {
