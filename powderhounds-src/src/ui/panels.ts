@@ -9,6 +9,7 @@ import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
 import { ENCOUNTER_FIXTURES } from '../sim/fixtures';
+import { findLiftRider, LIFTS } from '../sim/lifts';
 import { STABILIZE_STEPS, TUNING, rescueProgress } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { LANDMARKS, MANAGED_ZONE_IDS, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
@@ -155,8 +156,13 @@ export function statusBar(app: App): string {
   }
   const ceiling = s.weather.ceiling;
   const heli = ceiling === 'grounded' ? 'Helicopter grounded' : ceiling === 'flyable' ? 'Helicopter flyable' : 'Helicopter on standby';
+  const transit = findLiftRider(s.lifts, 'lead');
+  const lift = transit ? LIFTS[transit.id] : null;
+  const liftStatus = transit?.passenger && lift
+    ? transit.passenger.returning ? 'Returning to loading terminal' : `Uphill · ${Math.round(transit.passenger.elapsed / lift.duration * 100)}%`
+    : app.controllerActive ? 'In lift queue · B to cancel' : 'In lift queue · Esc to cancel';
   return `<div class="status">
-    <div class="status__phase"><b>${PHASE_NAME[s.phase]}</b><span id="where">${esc(whereAmI(s))}</span></div>
+    <div class="status__phase"><b>${lift ? esc(lift.name) : PHASE_NAME[s.phase]}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s))}</span></div>
     ${clock}
     <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
   </div>`;

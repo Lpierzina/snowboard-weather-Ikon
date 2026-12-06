@@ -755,6 +755,7 @@ export class App {
     if (this.dialog) this.cancelDialog();
     else if (this.overlay === 'help' || this.overlay === 'settings' || this.overlay === 'commands') this.closeOverlay();
     else if (this.targeting) this.cancelTargeting();
+    else if (this.sim.cancelLiftQueue()) return true;
     else if (this.tourMove !== null) this.tourMove = null;
     else if (this.tourTool !== null) this.tourTool = null;
     else if (this.tourMarker !== null) this.tourMarker = null;

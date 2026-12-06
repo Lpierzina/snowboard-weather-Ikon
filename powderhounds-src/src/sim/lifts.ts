@@ -137,6 +137,15 @@ export interface LiftPermission {
   returnToBase?: boolean;
 }
 
+export function findLiftRider(operations: LiftOperations, rider: LiftRider): { id: LiftId; passenger: LiftPassenger | null } | null {
+  for (const id of LIFT_IDS) {
+    const op = operations[id];
+    const passenger = op.passengers.find((p) => p.rider === rider);
+    if (passenger || op.queue.includes(rider)) return { id, passenger: passenger ?? null };
+  }
+  return null;
+}
+
 /** Simulation-owned; no rendering, actor references, wall clock or random input. */
 export class LiftNetwork {
   readonly operations = Object.fromEntries(LIFT_IDS.map((id): [LiftId, LiftOperation] => [id, {
@@ -144,12 +153,7 @@ export class LiftNetwork {
   }])) as LiftOperations;
 
   locate(rider: LiftRider): { id: LiftId; passenger: LiftPassenger | null } | null {
-    for (const id of LIFT_IDS) {
-      const op = this.operations[id];
-      const passenger = op.passengers.find((p) => p.rider === rider);
-      if (passenger || op.queue.includes(rider)) return { id, passenger: passenger ?? null };
-    }
-    return null;
+    return findLiftRider(this.operations, rider);
   }
 
   join(id: LiftId, rider: LiftRider): boolean {
@@ -167,7 +171,7 @@ export class LiftNetwork {
     return true;
   }
 
-  step(dt: number, permission: (id: LiftId) => LiftPermission | null, emit: (event: LiftEvent) => void, atStation: (id: LiftId, rider: LiftRider) => boolean = () => true): void {
+  step(dt: number, permission: (id: LiftId) => LiftPermission | null, emit: (event: LiftEvent) => void, ready: (id: LiftId, rider: LiftRider) => boolean = () => true): void {
     for (const id of LIFT_IDS) {
       const lift = LIFTS[id];
       const op = this.operations[id];
@@ -177,11 +181,6 @@ export class LiftNetwork {
       if (stop) {
         const displaced = op.queue.splice(0);
         for (const rider of displaced) emit({ kind: 'lift', cue: 'queue-cleared', liftId: id, rider, pos: lift.base });
-      } else {
-        for (const rider of op.queue.filter((rider) => !atStation(id, rider))) {
-          this.cancel(rider);
-          emit({ kind: 'lift', cue: 'cancelled', liftId: id, rider, pos: lift.base });
-        }
       }
 
       for (let i = op.passengers.length - 1; i >= 0; i--) {
@@ -198,9 +197,12 @@ export class LiftNetwork {
         }
       }
 
-      if (!stop && !op.passengers.some((p) => p.returning) && op.departureIn === 0 && op.queue.length > 0) {
+      const boarding = stop || op.departureIn > 0 || op.passengers.some((p) => p.returning)
+        ? [] : op.queue.filter((rider) => ready(id, rider)).slice(0, lift.capacity);
+      if (boarding.length) {
         op.departureIn = lift.interval;
-        for (const [slot, rider] of op.queue.splice(0, lift.capacity).entries()) {
+        for (const [slot, rider] of boarding.entries()) {
+          op.queue.splice(op.queue.indexOf(rider), 1);
           op.passengers.push({ rider, slot, elapsed: 0, returning: false });
           emit({ kind: 'lift', cue: 'boarded', liftId: id, rider, pos: liftPosition(lift, 0, slot) });
         }

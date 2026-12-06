@@ -74,4 +74,33 @@ describe('resort lift network', () => {
     expect(network.operations[id].status).toBe('closed');
     expect(events.at(-1)).toMatchObject({ cue: 'unloaded', rider: 'lead', pos: lift.base });
   });
+
+  it('lets the Lead line up, cancel, board, pause and unload in a patrol shift', () => {
+    const sim = new MissionSim('CLEARING-0907');
+    const lift = LIFTS['summit-express'];
+    sim.state.briefing.catDecision = 'base';
+    expect(sim.headOut().ok).toBe(true);
+    sim.state.player.pos = { x: lift.base.x - 42, y: lift.base.y + 32 };
+    expect(sim.currentInteraction()).toMatchObject({ id: 'board-lift', ok: true });
+    expect(sim.interact().ok).toBe(true);
+    expect(sim.interact().ok).toBe(false);
+    expect(sim.cancelLiftQueue()).toBe(true);
+    expect(sim.interact().ok).toBe(true);
+    for (let i = 0; i < 10; i++) sim.step(0.1);
+    expect(sim.state.lifts[lift.id].passengers[0]?.rider).toBe('lead');
+    expect(sim.cancelLiftQueue()).toBe(false);
+    expect(sim.setMoveTarget({ x: 0, y: 0 }).ok).toBe(false);
+    sim.setMoveInput({ x: 1, y: 1 });
+    const boardingPosition = { ...sim.state.player.pos };
+    sim.setPaused(true);
+    sim.step(0.5);
+    expect(sim.state.player.pos).toEqual(boardingPosition);
+    sim.setPaused(false);
+    for (let i = 0; i < 34; i++) sim.step(0.5);
+    expect(sim.state.lifts[lift.id].passengers).toHaveLength(0);
+    expect(dist(sim.state.player.pos, lift.top)).toBeLessThan(75);
+    const atTop = { ...sim.state.player.pos };
+    sim.step(0.5);
+    expect(sim.state.player.pos).not.toEqual(atTop);
+  });
 });

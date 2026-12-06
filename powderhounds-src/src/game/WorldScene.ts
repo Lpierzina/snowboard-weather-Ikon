@@ -12,6 +12,7 @@ import type { Vec } from '../sim/geometry';
 import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
 import { leanWithLook, LookRig, tourAlerting } from '../app/camera';
 import { droneAirborne } from '../sim/drone';
+import { findLiftRider, LIFTS } from '../sim/lifts';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { slopeAt } from '../sim/relief';
@@ -2465,6 +2466,23 @@ export class WorldScene extends Phaser.Scene {
   private syncLead(s: MissionState, dt: number, gk: number, budget: { spacing: number; points: number; perBite: number }, cap: number, fx: boolean): void {
     const p = s.player;
     const rider = this.leadRider;
+    const transit = findLiftRider(s.lifts, 'lead');
+    const chair = !!transit?.passenger && LIFTS[transit.id].kind === 'chair';
+    rider.chair.setVisible(chair && !this.mapActors);
+    if (chair) {
+      const lift = this.cableLift(p.pos.y);
+      this.place(rider.chair, p.pos, 1, false, lift);
+      this.characters.rider(rider.body, 'lead', 'foot', Math.PI / 3, 'seated');
+      this.place(rider.body, p.pos, 0.88, false, lift - 62);
+      rider.body.setRotation(0).setDepth(p.pos.y + 2);
+      rider.gear.setVisible(!this.mapActors);
+      rider.gear2.setVisible(false);
+      this.setFrame(rider.gear, p.gear === 'board' ? 'deck-lead' : 'skis');
+      this.place(rider.gear, { x: p.pos.x + 8, y: p.pos.y }, 0.74, false, lift - 63);
+      rider.gear.setRotation(0.35).setDepth(p.pos.y + 3);
+      this.breakTrack(rider);
+      return;
+    }
     const ride = p.mode === 'ski' ? p.ride : null;
     if (!ride) {
       rider.gear.setVisible(false);
