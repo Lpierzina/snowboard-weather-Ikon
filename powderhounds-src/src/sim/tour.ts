@@ -332,6 +332,7 @@ export class TourSim extends MissionSim {
   private holdArc = 0;
   private gateId: number | null = null;
   private autoRegroupGate: number | null = null;
+  private dogGuestSignal: { id: number; at: number } | null = null;
   private gates = new Map<number, number>();
   private markerId = 1;
   private pending: Pending[] = [];
@@ -2075,6 +2076,15 @@ export class TourSim extends MissionSim {
     if (s.phase !== 'tour') {
       this.leadStatus('At muster. Switch to Lead to make the departure decision.', true);
       return;
+    }
+    if (this.dogGuestSignal) {
+      const { id, at } = this.dogGuestSignal;
+      this.dogGuestSignal = null;
+      if (s.clock.shift - at < 1 && t.guests[id].trouble && this.hold().ok) {
+        this.setBrake(true);
+        this.leadStatus(`Moxie signalled ${t.guests[id].name}. Holding the group here for you.`, true);
+        return;
+      }
     }
     if (this.crestWait()) {
       this.resetLeadNavigation();
@@ -3987,6 +3997,19 @@ export class TourSim extends MissionSim {
         },
         onInterest: () => {
           s.facts.moxieInterests++;
+        },
+        guestConcern: (pos) => {
+          if (s.phase !== 'tour') return null;
+          const warning = t.warnings.find((w) => w.kind !== 'lagging' && s.guests[w.guestId].state !== 'away' && dist(s.guests[w.guestId].pos, pos) < 52);
+          if (!warning) return null;
+          const guest = t.guests[warning.guestId];
+          return {
+            name: guest.name,
+            signal: () => {
+              this.dogGuestSignal = { id: guest.id, at: s.clock.shift };
+              this.say('Moxie', `Moxie is barking beside ${guest.name}, who has fallen out of the line.`, 'dog');
+            },
+          };
         },
     }, (id) => this.isSurfaceGuest(id));
     if (cue && m.state === 'heel') m.cue = cue;

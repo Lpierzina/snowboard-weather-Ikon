@@ -96,12 +96,14 @@ export class MoxiePlayer {
     const target = ctx.truth?.targets.reduce<ScentTarget | null>((nearest, t) =>
       !nearest || dist(before, t.alertPoint) < dist(before, nearest.alertPoint) ? t : nearest, null) ?? null;
     const close = target && dist(before, target.alertPoint) <= ALERT_REACH ? target : null;
+    const concern = ctx.guestConcern?.(before);
     const surfaceClue = ctx.truth?.clues.find((p) => !brain.indicated.includes(p.id) && dist(before, p.pos) < 30);
     const existingAlert = brain.alertId !== null && s.people[brain.alertId]?.status === 'located';
     const focusing = !!input.focus || !!this.digTarget;
     c.clue = focusing ? this.scent(s, ctx) : 0;
     c.interaction = this.digTarget ? 'Pawing at loose surface snow • Cancel to stop'
       : close ? (isSurfaceGuest(close.id) ? 'Someone is nearby • Bark to alert the Lead' : 'Strong scent here • Investigate')
+      : concern ? `${concern.name} needs attention • Bark to signal the Lead`
       : surfaceClue && focusing ? 'A surface trace • Investigate'
       : existingAlert && !focusing ? 'Alert area marked • Lead must confirm'
       : c.clue > 0.58 ? 'Strong scent • Sweep nearby'
@@ -114,13 +116,16 @@ export class MoxiePlayer {
 
     if (pressed.bark && m.barkAge >= 0.45) {
       if (close && isSurfaceGuest(close.id)) {
-        holdMoxieAlert(m, brain, ctx, close, 'Moxie found someone above the snow. The Lead will check on them.');
+        holdMoxieAlert(m, brain, ctx, close, 'Moxie found someone above the snow. The Lead will check on them.', false);
         c.interaction = 'Guest indicated • Wait for the Lead';
         ctx.emit({ kind: 'moxie-motion', cue: 'guest' });
       } else {
         m.barkAge = 0;
         ctx.emit({ kind: 'moxie', cue: 'bark' });
-        if (brain.alertId !== null) ctx.say('Moxie is holding her alert. The Lead needs to check it.');
+        if (concern) {
+          concern.signal();
+          ctx.emit({ kind: 'moxie-motion', cue: 'guest' });
+        } else if (brain.alertId !== null) ctx.say('Moxie is holding her alert. The Lead needs to check it.');
       }
     }
 

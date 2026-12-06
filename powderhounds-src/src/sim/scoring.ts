@@ -154,7 +154,8 @@ function rescue(state: MissionState): ScoreCard {
       max: 20,
     };
   } else if (f.moxieAlertAt !== null && f.strikeInsideAlert) {
-    teamwork = { text: `Moxie alerted after ${f.moxieSends} send${f.moxieSends === 1 ? '' : 's'}; the Echo Probe confirmed inside her area in ${f.pings} ping${f.pings === 1 ? '' : 's'}.`, points: 20, max: 20 };
+    const sent = f.moxieSends ? ` after ${f.moxieSends} send${f.moxieSends === 1 ? '' : 's'}` : '';
+    teamwork = { text: `Moxie alerted${sent}; the Echo Probe confirmed inside her area in ${f.pings} ping${f.pings === 1 ? '' : 's'}.`, points: 20, max: 20 };
   } else if (f.moxieAlertAt !== null) {
     teamwork = { text: `Moxie alerted, but the strike came outside her area after ${f.pings} pings.`, points: 12, max: 20 };
   } else {
@@ -333,11 +334,11 @@ function pickSuggestion(state: MissionState): { title: string; text: string } {
     });
   }
 
-  if (f.moxieSends === 0) {
+  if (f.moxieSends === 0 && f.moxieAlertAt === null) {
     options.push({
       impact: 45,
       title: 'Let Moxie narrow the search first',
-      text: `You found the guest with ${f.pings} probe pings and no dog. Press 1 and send Moxie into the middle of the search area: her alert area is 170 m across, against a ${f.searchRadius * 2} m search circle.`,
+      text: `You found the guest with ${f.pings} probe pings and no dog alert. Send Moxie into the search area or play as her to investigate it: her alert area is 170 m across, against a ${f.searchRadius * 2} m search circle.`,
     });
   }
 

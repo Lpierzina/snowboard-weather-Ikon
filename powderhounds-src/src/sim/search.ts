@@ -13,7 +13,7 @@
 import type { Vec } from './geometry';
 import { add, dist, normalize, pointInPolygon, scale, sub } from './geometry';
 import type { SurfaceClue } from './dispatch';
-import { moveThrough } from './obstacles';
+import { moveThrough, wayAround } from './obstacles';
 import { ZONES, flowLineX } from './resort';
 import type { MoxieView, PlayerMode, ProbeBand, ProbeReading, SearchMarker, SearchMarkerKind, SimEvent } from './types';
 
@@ -80,6 +80,8 @@ export interface MoxieBrain {
   /** Whose scent she is working in, and whose find she is holding. Indexes into the public list of people. */
   targetId: number | null;
   alertId: number | null;
+  alertStand: Vec | null;
+  alertInSnow: boolean;
   /** Pockets still to work on a search she started herself. */
   pockets: Vec[];
   /** True while she is ranging on her own after a rescue rather than on a send. */
@@ -99,6 +101,8 @@ export function newMoxieBrain(): MoxieBrain {
     digBeat: false,
     targetId: null,
     alertId: null,
+    alertStand: null,
+    alertInSnow: true,
     pockets: [],
     auto: false,
   };
@@ -128,6 +132,8 @@ export interface MoxieContext {
   mark: (kind: SearchMarkerKind, center: Vec, radius: number, label: string, personId?: number) => void;
   onAlert: (personId: number) => void;
   onInterest: () => void;
+  /** Visible trouble on a guided tour, never a hidden rescue target. */
+  guestConcern?: (pos: Vec) => { name: string; signal: () => void } | null;
 }
 
 /**
@@ -254,12 +260,14 @@ export function recallMoxie(m: MoxieView): void {
 }
 
 /** A find belongs to the mission, regardless of who drove Moxie to it. */
-export function holdMoxieAlert(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, target: ScentTarget, text: string): void {
+export function holdMoxieAlert(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, target: ScentTarget, text: string, inSnow = true): void {
   m.state = 'alert';
-  m.cue = 'ALERT: barking and digging';
+  m.cue = inSnow ? 'ALERT: barking and digging' : 'ALERT: barking beside the guest';
   m.barkAge = 0;
   brain.barkTimer = 1.5;
   brain.alertId = target.id;
+  brain.alertStand = { ...m.pos };
+  brain.alertInSnow = inSnow;
   brain.targetId = null;
   brain.auto = false;
   brain.pockets = [];
@@ -413,11 +421,17 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
     }
 
     case 'alert': {
+      if (brain.alertStand && dist(m.pos, brain.alertStand) > 40) {
+        stepToward(m, wayAround(m.pos, brain.alertStand, MOXIE.girth), MOXIE.speedWorking, dt, true);
+        m.cue = 'Returning to hold the marked alert';
+        break;
+      }
+      m.cue = brain.alertInSnow ? 'ALERT: barking and digging' : 'ALERT: barking beside the guest';
       brain.barkTimer -= dt;
       if (brain.barkTimer <= 0) {
         brain.barkTimer = 1.5;
         brain.digBeat = !brain.digBeat;
-        if (brain.digBeat) {
+        if (brain.digBeat || !brain.alertInSnow) {
           m.barkAge = 0;
           ctx.emit({ kind: 'moxie', cue: 'bark' });
         } else {
