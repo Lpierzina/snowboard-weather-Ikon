@@ -164,7 +164,7 @@ export class SpriteList {
     this.matrix = rig.matrix;
     // Figures stand upright; seen from high above they lean back to face the lens, as the field view draws them.
     const lean = Math.min(1, Math.max(0, (Math.asin(Math.min(1, Math.max(-1, -rig.forward[2]))) - 0.75) / 0.6));
-    const steep = lean * lean * (3 - 2 * lean);
+    const steep = (this.lean = lean * lean * (3 - 2 * lean));
     const flat = Math.hypot(rig.right[0], rig.right[1]) || 1;
     this.right = [rig.right[0] / flat, rig.right[1] / flat, 0];
     const ux = rig.up[0] * steep;
@@ -176,6 +176,9 @@ export class SpriteList {
     this.forward = [rig.forward[0], rig.forward[1], rig.forward[2]];
     this.origin = [rig.origin[0], rig.origin[1], rig.origin[2]];
   }
+
+  /** 0 while figures stand upright, 1 where they lie back to face a lens looking straight down. */
+  lean = 0;
 
   get billboardRight(): readonly number[] { return this.right; }
   get billboardUp(): readonly number[] { return this.up; }
@@ -229,9 +232,12 @@ export class SpriteList {
     const s = Math.sin(rotation);
     const r = this.right;
     const u = this.up;
-    const ax = x + r[0] * aside - this.origin[0];
-    const ay = y + r[1] * aside - this.origin[1];
-    const az = height - this.origin[2];
+    // Leaning back on a slope would put its head under the snow uphill: it comes toward the lens by as much as it leans.
+    const off = this.lean * h * 0.7;
+    const f = this.forward;
+    const ax = x + r[0] * aside - this.origin[0] - f[0] * off;
+    const ay = y + r[1] * aside - this.origin[1] - f[1] * off;
+    const az = height - this.origin[2] - f[2] * off;
     // Top left, top right, bottom right, bottom left, as the picture has them.
     for (let k = 0; k < 4; k++) {
       const lx = (k === 0 || k === 3 ? -ox : 1 - ox) * w;
@@ -927,6 +933,7 @@ export class ChaseRenderer {
     gl.uniform3f(this.tree.u('uRight'), r[0], r[1], r[2]);
     gl.uniform3f(this.tree.u('uUp'), u[0], u[1], u[2]);
     gl.uniform3f(this.tree.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
+    gl.uniform1f(this.tree.u('uLean'), list.lean);
     const dpr = this.canvas.height / rig.height;
     gl.uniform4f(this.tree.u('uDogView'), dogAt.x * dpr, this.canvas.height - dogAt.y * dpr, dogAt.depth, mesh ? 1 : 0);
     gl.uniform1f(this.tree.u('uPixels'), this.canvas.height);

@@ -273,6 +273,7 @@ uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
 uniform vec4 uDogView;  // screen x, y in pixels, depth, on
+uniform float uLean;    // how far the cutouts lie back to face a lens looking down
 out vec2 vUv;
 out float vDist;
 out float vDepth;
@@ -281,7 +282,7 @@ void main() {
   float down = 1.0 - aCorner.y;
   vec2 size = iSize.xy * iPlace.w;
   vec3 rel = iPlace.xyz - uOrigin;
-  vec3 at = rel + uRight * (aCorner.x - 0.5) * size.x + uUp * (iSize.z - down) * size.y;
+  vec3 at = rel + uRight * (aCorner.x - 0.5) * size.x + uUp * (iSize.z - down) * size.y - uForward * uLean * size.y * 0.7;
   vUv = mix(iUv.xy, iUv.zw, vec2(aCorner.x, down));
   vDist = distance(rel, uEye);
   vDepth = dot(rel - uEye, uForward);
