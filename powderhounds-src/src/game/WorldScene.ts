@@ -1038,8 +1038,14 @@ export class WorldScene extends Phaser.Scene {
       // those same sizes would put a wall of snow in front of the camera as Moxie bounds.
       const puff = sheet === SHEET.atlas && frame.name === 'puff';
       const effectScale = puff ? 0.53 : sheet === SHEET.atlas && frame.name === 'paw' ? 0.52 : 1;
-      const w = frame.cutWidth * Math.abs(obj.scaleX) * effectScale;
-      const h = frame.cutHeight * Math.abs(obj.scaleY) * effectScale;
+      let w = frame.cutWidth * Math.abs(obj.scaleX) * effectScale;
+      let h = frame.cutHeight * Math.abs(obj.scaleY) * effectScale;
+      if (sheet === SHEET.atlas && typeof frame.name === 'string' && frame.name.startsWith('bubble-')) {
+        const depth = rig.project(gx, gy, ground(gx, gy) + (up?.h ?? lift)).depth;
+        const scale = Math.min(1, 44 / (Math.max(w, h) * rig.pixelsPerUnit(depth)));
+        w *= scale;
+        h *= scale;
+      }
       const alpha = obj.alpha * (puff ? 0.66 : 1);
       let ox = obj.originX;
       if (obj.scaleX < 0 !== obj.flipX) {

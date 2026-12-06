@@ -128,7 +128,7 @@ export class MoxiePlayer {
       : close ? (surfaceGuest ? 'Someone is nearby • Bark to alert the Lead' : 'Strong scent here • Investigate')
       : concern ? `${concern.name} needs attention • Bark to signal the Lead`
       : surfaceClue && focusing ? 'A surface trace • Investigate'
-      : existingAlert && !focusing ? 'Alert area marked • Lead must confirm'
+      : existingAlert && !focusing ? (brain.alertInSnow ? 'Alert area marked • Lead must confirm' : 'Guest indicated • Wait for the Lead')
       : c.clue > 0.58 ? 'Strong scent • Sweep nearby'
       : c.clue > 0 ? 'Trace scent • Compare patches of snow'
       : focusing ? 'Nose down • No scent here' : 'Focus to sample for scent';
