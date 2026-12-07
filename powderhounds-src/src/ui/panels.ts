@@ -336,6 +336,15 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
       if (alert) items.unshift({ done: alert.held, text: alert.held ? `Group holding ${alert.holdName}` : 'Lead is gathering the group' });
       return { title: tour?.title ?? 'Burial in Hourglass Gully', items, extra: '' };
     }
+    const next = app.view === 'field' ? app.tour?.moxieContinueWaypoint() : null;
+    if (next) return {
+      title: tour?.title ?? 'Group gathered',
+      items: [{ done: true, text: 'All guests accounted for' }],
+      extra: button('dog', 'Bark to continue', {
+        data: { id: 'bark', key: 'dog-continue' }, icon: 'sound', small: true,
+        hint: `${app.controllerActive ? 'Y · ' : app.touch ? '' : 'B · '}${next}`,
+      }),
+    };
     return {
       title: tour?.title ?? (s.phase === 'evacuation' ? 'Get the patient to care' : s.phase === 'storm' ? 'Storm pulse' : 'Patrol opening'),
       items: [

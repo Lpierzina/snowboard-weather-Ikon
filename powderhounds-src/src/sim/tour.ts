@@ -69,6 +69,8 @@ import type {
 } from './types';
 import { OK, TOUR_TRANSITIONS, no } from './types';
 
+const LEAD_ACCESS_DECISION = 'At the access gate. Switch to Lead to decide whether to enter.';
+
 export const TOUR = {
   /** The Lead on skis: straight down the fall line, across it, and climbing back up it. */
   leadDown: 110,
@@ -333,6 +335,9 @@ export class TourSim extends MissionSim {
   private gateId: number | null = null;
   private autoRegroupGate: number | null = null;
   private dogGuestSignal: { id: number; at: number } | null = null;
+  private dogContinue = false;
+  private leadAccessDecision: { waypoint: TourState['route'][number]; stop: Vec } | null = null;
+  private stalledLeadAt: number | null = null;
   private gates = new Map<number, number>();
   private markerId = 1;
   private pending: Pending[] = [];
@@ -2052,10 +2057,38 @@ export class TourSim extends MissionSim {
     return !this.shut(zone.id, p);
   }
 
+  /** The bark prompt and the AI use the same release checks. It is not a general Follow Me command. */
+  moxieContinueWaypoint(): string | null {
+    const s = this.state;
+    const t = this.t;
+    if (s.control.owner !== 'moxie' || s.paused || s.phase !== 'tour' || t.order !== 'hold'
+      || (t.bonus && t.bonus.stage !== 'descent') || s.control.moxie.digProgress > 0) return null;
+    const leg = this.inactiveLeadLeg();
+    return leg && !this.regroupReleaseBlock(leg.block) ? leg.waypoint.name || 'the next waypoint' : null;
+  }
+
+  private regroupReleaseBlock(legBlock: string | null): string | null {
+    const s = this.state;
+    const t = this.t;
+    const hold = t.hold;
+    if (t.alert || s.patient || this.pending.length || t.warnings.length || t.guests.some((g) =>
+      g.trouble || (g.status !== 'with-group' && g.status !== 'at-lodge' && g.status !== 'handed-off'))) {
+      return 'A guest needs attention. Switch to Lead at the regroup.';
+    }
+    if (legBlock) return legBlock;
+    if (!hold || hold.gathered < hold.of) return `Lead is gathering the group ${this.holdWords()}`;
+    if (dist(s.player.pos, hold.pos) > TOUR.rejoinRange || this.checkFollow()) return 'Switch to Lead to get back together at the regroup.';
+    // Escorts follow the Lead rather than the trail's hold marker and are not in its gathered count.
+    if (this.withGroup().some((i) => this.riders[i].mode === 'escort' && dist(s.guests[i].pos, s.player.pos) > TOUR.rejoinRange))
+      return 'Lead is waiting for the returning guest to catch up';
+    return null;
+  }
+
   protected override stepInactiveLead(_dt: number): void {
     const s = this.state;
     const t = this.t;
-    const p = s.player;
+    const bark = this.dogContinue;
+    this.dogContinue = false;
     if (t.bonus?.stage === 'summit' || t.bonus?.stage === 'tow-top') {
       this.leadStatus('Everyone is gathered. Switch to Lead to authorize the next step.', true);
       return;
@@ -2096,35 +2129,69 @@ export class TourSim extends MissionSim {
         return;
       }
     }
-    if (this.crestWait()) {
+    const leg = this.inactiveLeadLeg();
+    if (t.order === 'hold' && leg) {
       this.resetLeadNavigation();
-      this.setBrake(true);
-      this.leadStatus('Lead is waiting for the group at the top of the climb');
-      return;
-    }
-    if (t.order === 'hold') {
-      this.resetLeadNavigation();
-      const routine = this.autoRegroupGate !== null && this.autoRegroupGate === this.gateId
-        && !!t.hold && t.hold.gathered >= t.hold.of && t.warnings.length === 0;
-      if (routine && this.follow().ok) {
+      const block = this.regroupReleaseBlock(leg.block);
+      const routine = t.crest || (this.autoRegroupGate !== null && this.autoRegroupGate === this.gateId);
+      const name = leg.waypoint.name || 'the next waypoint';
+      if (!block && (routine || bark) && this.follow().ok) {
         this.autoRegroupGate = null;
-        this.say('Lead', 'Headcount complete. Continuing on the approved line.', 'info');
+        this.say('Lead', bark ? `Copy, Moxie. Everyone is accounted for. Continuing toward ${name}.`
+          : 'Headcount complete. Continuing on the approved line.', 'info');
+      }
+      if (t.order === 'hold') {
+        this.setBrake(true);
+        const status = block ?? `All guests accounted for. Bark to continue toward ${name}.`;
+        this.leadStatus(status, !block || status.includes('Switch to Lead'));
+        return;
       }
     }
-    if (t.order === 'hold') {
-      this.setBrake(true);
-      if (t.route.every((point) => point.reached)) this.leadStatus('Lead is checking the headcount');
-      else if (t.hold && t.hold.gathered < t.hold.of) this.leadStatus(`Lead is gathering the group ${this.holdWords()}`);
-      else if (!s.control.leadStatus.includes('Switch to Lead')) this.leadStatus('Group holding. Switch to Lead to call Follow Me.', true);
-      return;
-    }
-    const index = t.route.findIndex((point) => !point.reached);
-    if (index < 0 || t.stage === 'complete') {
+    if (!leg) {
       this.setBrake(true);
       this.leadStatus('Lead is checking the headcount');
       return;
     }
-    let next = t.route[index];
+    const { next, steerTo, block } = leg;
+    if (this.calling() && t.warnings.some((w) => w.kind === 'refusing' || w.kind === 'hesitating' || w.kind === 'stopped')) {
+      this.hold();
+      this.setBrake(true);
+      this.leadStatus('A guest needs attention. Switch to Lead at the regroup.', true);
+      return;
+    }
+    if (block) {
+      if (block === LEAD_ACCESS_DECISION) this.leadAccessDecision = { waypoint: leg.waypoint, stop: { ...s.player.pos } };
+      if (this.checkHold() === null) this.hold();
+      this.setBrake(true);
+      this.leadStatus(block, true);
+      return;
+    }
+    const expected = TOUR.firstGap + Math.max(0, this.withGroup().length - 1) * TOUR.gap;
+    if (t.spread > expected + 130) {
+      this.resetLeadNavigation();
+      this.setBrake(true);
+      this.leadStatus('Lead is slowing for guests to close the gap');
+      return;
+    }
+    if (this.leadNavigationStalled(next.pos)) {
+      this.stalledLeadAt = next.id;
+      if (this.checkHold() === null) this.hold();
+      this.setBrake(true);
+      this.leadStatus('Lead cannot make progress on this line. Switch to Lead to choose the next move.', true);
+      return;
+    }
+    this.strideToward(steerTo);
+    this.setMoveTarget(steerTo, steerTo !== next.pos || !next.regroup);
+    this.leadStatus(`Lead is guiding toward ${next.name || 'the next marker'}`);
+  }
+
+  private inactiveLeadLeg() {
+    const t = this.t;
+    const p = this.state.player;
+    const index = t.route.findIndex((point) => !point.reached);
+    if (index < 0 || t.stage === 'complete') return null;
+    const waypoint = t.route[index];
+    let next = waypoint;
     const prev = t.route[index - 1];
     const from = t.route[index - 2];
     // The guest-facing marker can count a pass from sixty metres away. The pilot still follows
@@ -2135,12 +2202,6 @@ export class TourSim extends MissionSim {
       const progress = sub(p.pos, from.pos);
       const axis = normalize(leg);
       if (progress.x * axis.x + progress.y * axis.y < length(leg) - bendReach) next = prev;
-    }
-    if (this.calling() && t.warnings.some((w) => w.kind === 'refusing' || w.kind === 'hesitating' || w.kind === 'stopped')) {
-      this.hold();
-      this.setBrake(true);
-      this.leadStatus('A guest needs attention. Switch to Lead at the regroup.', true);
-      return;
     }
     let steerTo = next.pos;
     if (prev && next !== prev) {
@@ -2153,30 +2214,14 @@ export class TourSim extends MissionSim {
     }
     const aim = wayAround(p.pos, steerTo);
     const look = lerp(p.pos, aim, Math.min(1, (20 + (p.ride?.speed ?? 0) * 0.26) / Math.max(1, dist(p.pos, aim))));
-    const entering = !this.entered && this.def.backcountry.some((id) => zoneAt(look)?.id === id);
-    if (entering || t.offRoute || !this.rideableLine(p.pos, look, true) || !this.dogGroundOpen(look) || this.inDenseDebris(look)) {
-      if (this.checkHold() === null) this.hold();
-      this.setBrake(true);
-      this.leadStatus(entering ? 'At the access gate. Switch to Lead to decide whether to enter.'
-        : 'The approved line is blocked or off-route. Switch to Lead to choose the next move.', true);
-      return;
-    }
-    const expected = TOUR.firstGap + Math.max(0, this.withGroup().length - 1) * TOUR.gap;
-    if (t.spread > expected + 130) {
-      this.resetLeadNavigation();
-      this.setBrake(true);
-      this.leadStatus('Lead is slowing for guests to close the gap');
-      return;
-    }
-    if (this.leadNavigationStalled(next.pos)) {
-      if (this.checkHold() === null) this.hold();
-      this.setBrake(true);
-      this.leadStatus('Lead cannot make progress on this line. Switch to Lead to choose the next move.', true);
-      return;
-    }
-    this.strideToward(steerTo);
-    this.setMoveTarget(steerTo, steerTo !== next.pos || !next.regroup);
-    this.leadStatus(`Lead is guiding toward ${next.name || 'the next marker'}`);
+    // Letting go of the brake changes the lookahead distance, not the need to authorize an entry.
+    const waitingAtGate = this.leadAccessDecision?.waypoint === waypoint && dist(p.pos, this.leadAccessDecision.stop) < TOUR.rejoinRange;
+    const entering = !this.entered && (waitingAtGate || this.def.backcountry.some((id) => zoneAt(look)?.id === id));
+    const block = entering ? LEAD_ACCESS_DECISION
+      : t.offRoute || !this.rideableLine(p.pos, look, true) || !this.dogGroundOpen(look) || this.inDenseDebris(look)
+        ? 'The approved line is blocked or off-route. Switch to Lead to choose the next move.'
+        : this.stalledLeadAt === next.id ? 'Lead cannot make progress on this line. Switch to Lead to choose the next move.' : null;
+    return { waypoint, next, steerTo, block };
   }
 
   private moveLead(dt: number): void {
@@ -3920,6 +3965,10 @@ export class TourSim extends MissionSim {
     const descending = s.phase === 'tour' || s.phase === 'incident';
     if (descending) {
       t.clock += dt;
+      if (s.control.owner === 'lead') {
+        this.dogContinue = false;
+        this.stalledLeadAt = null;
+      }
       this.driveInactiveLead(dt);
       this.moveLead(dt);
       this.stepChannel(dt);
@@ -4012,6 +4061,9 @@ export class TourSim extends MissionSim {
         },
         onInterest: () => {
           s.facts.moxieInterests++;
+        },
+        onBark: () => {
+          this.dogContinue = this.moxieContinueWaypoint() !== null;
         },
         guestConcern: (pos) => {
           if (s.phase !== 'tour') return null;

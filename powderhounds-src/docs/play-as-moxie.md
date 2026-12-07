@@ -27,7 +27,11 @@ follow camera; minus/equal adjust distance and V selects Follow or Tactical.
 See the [Xbox guide](../XBOX.md) for controller controls.
 
 AI Lead follows the approved route, slows for gaps in the line, and waits for
-headcount at regroups. It holds for a player decision at a backcountry access
+headcount at regroups. If a gathered group is still holding, press **B** on
+keyboard or **Y** on Xbox, or tap **Bark to continue** in the objective card
+when prompted. The Lead calls the guests onto the next approved leg without
+changing who you play. Routine AI regroups still resume on their own.
+The Lead holds for a player decision at a backcountry access
 gate, a blocked route, or a rescue decision. On a tour it gathers the guests
 before approaching a nearby indicated find. It won't move the party down a
 new line or use human rescue tools by itself. On a patrol shift it holds for
