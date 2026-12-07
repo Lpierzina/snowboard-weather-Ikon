@@ -124,8 +124,11 @@ try {
     const deadline = performance.now() + 90_000;
     while (!(window.__powderhounds.leadCamera.shown && window.__powderhounds.leadCamera.mix === 1 && window.__powderhounds.state.player.pos.y > 885)) {
       await new Promise(requestAnimationFrame);
-      if (performance.now() > deadline) throw new Error('The Lead did not reach the clear track below Summit Station in Follow');
       const c = window.__powderhounds.leadCamera;
+      if (performance.now() > deadline) {
+        const { pos, ride } = window.__powderhounds.state.player;
+        throw new Error(`The Lead did not reach the clear track below Summit Station in Follow: y ${pos.y.toFixed(0)}, speed ${(ride?.speed ?? 0).toFixed(0)}, shown ${c.shown}, mix ${c.mix.toFixed(2)}, hold "${c.hold}"`);
+      }
       if (c.hold) seen.hold = c.hold;
       // Handing back, the follow picture is never gone one frame and all there the next.
       if (last === 0 && c.mix === 1) seen.pops++;
