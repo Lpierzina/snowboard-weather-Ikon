@@ -112,20 +112,29 @@ try {
 
   if (!flag('force')) {
     // Forward on the keys runs her away from the camera, whichever way it faces: up the screen.
-    const before = await game(() => ({ pos: window.__powderhounds.state.moxie.pos, facing: window.__powderhounds.dogFacing }));
+    const before = await game(() => {
+      const { state, dogFacing } = window.__powderhounds;
+      return { pos: state.moxie.pos, facing: dogFacing, shift: state.clock.shift };
+    });
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(900);
-    await shot('chase-3-running');
-    await page.keyboard.down('KeyX');
-    await page.waitForTimeout(140);
-    await shot('chase-4-jump');
-    await page.keyboard.up('KeyX');
-    await page.keyboard.up('KeyW');
-    const after = await game(() => window.__powderhounds.state.moxie.pos);
-    const moved = { x: after.x - before.pos.x, y: after.y - before.pos.y };
-    const along = moved.x * Math.cos(before.facing) + moved.y * Math.sin(before.facing);
-    assert.ok(Math.hypot(moved.x, moved.y) > 15, 'she ran');
-    assert.ok(along > 0.7 * Math.hypot(moved.x, moved.y), 'forward is away from the camera');
+    try {
+      // On software WebGL, a wall-clock key hold may only advance a handful of simulation frames.
+      await until(({ pos, shift }) => {
+        const state = window.__powderhounds.state;
+        return Math.hypot(state.moxie.pos.x - pos.x, state.moxie.pos.y - pos.y) > 15 || state.clock.shift - shift > 1.1;
+      }, before, 45_000);
+      const after = await game(() => window.__powderhounds.state.moxie.pos);
+      const moved = { x: after.x - before.pos.x, y: after.y - before.pos.y };
+      const along = moved.x * Math.cos(before.facing) + moved.y * Math.sin(before.facing);
+      assert.ok(Math.hypot(moved.x, moved.y) > 15, 'she ran');
+      assert.ok(along > 0.7 * Math.hypot(moved.x, moved.y), 'forward is away from the camera');
+      await shot('chase-3-running');
+      await page.keyboard.press('KeyX');
+      await until(() => window.__powderhounds.state.control.moxie.jumpHeight > 0, null, 45_000);
+      await shot('chase-4-jump');
+    } finally {
+      await page.keyboard.up('KeyW');
+    }
 
     // The orbit turns the picture and the reported facing together.
     const yawBefore = (await chase()).yaw;
