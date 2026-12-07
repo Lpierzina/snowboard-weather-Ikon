@@ -95,6 +95,20 @@ describe('Lead chase camera', () => {
     expect(rig.boom).toBeGreaterThan(62 + rig.near);
   });
 
+  it('gives the Lead lens clearance from a wall that the centre ray misses', () => {
+    let active = false;
+    const wall = (x: number, y: number, h: number, pad: number) =>
+      active && x < -150 + pad && y > 13 - pad && h < 155 + pad;
+    const rig = new ChaseRig(() => 0, () => 0, wall);
+    rig.step(view);
+    active = true;
+    expect(wall(rig.eye[0], rig.eye[1], rig.eye[2], 6)).toBe(false);
+    expect(wall(rig.eye[0], rig.eye[1], rig.eye[2], 24)).toBe(true);
+    rig.step(view);
+    expect(rig.safe).toBe(true);
+    expect(wall(rig.eye[0], rig.eye[1], rig.eye[2], 24)).toBe(false);
+  });
+
   it('keeps the eye outside an overlapping spawn column without tunnelling through the next solid', () => {
     const blocked = (x: number, _y: number, _h: number, pad: number) => Math.abs(x) < 6 + pad || (x < -56 + pad && x > -68 - pad);
     const rig = new ChaseRig(() => 0, () => 0, blocked);

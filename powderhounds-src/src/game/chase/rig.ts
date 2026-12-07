@@ -5,6 +5,8 @@
 // the map's own plane, the same convention as `control.moxie.heading`: 0 looks east (+x), +pi/2 looks south (+y).
 // The camera sits behind Moxie on that line, raised by a pitch, and looks at a point over her back.
 
+import { CAMERA_SOLID_PAD } from './collision';
+
 export interface V2 { x: number; y: number }
 export type HeightAt = (x: number, y: number) => number;
 export type SolidAt = (x: number, y: number, h: number, margin: number) => boolean;
@@ -195,6 +197,20 @@ export class ChaseRig {
     const body = (lead?.vehicle ?? 0) > 0 ? SLED_BOUND : LEAD_BOUND;
     const bodyH = ground + body.height + input.jump;
     const minBoom = lead ? (body.radius + NEAR + Math.abs(this.focusH - bodyH)) / 0.97 : 24;
+    const reachAt = (yaw: number, tilt: number, distance: number, trace = true): number => {
+      const dx = -Math.cos(yaw) * Math.cos(tilt), dy = -Math.sin(yaw) * Math.cos(tilt), dz = Math.sin(tilt);
+      let end = trace ? this.clearDistance(pos, this.focusH, dx, dy, dz, distance, 6) : distance;
+      // The centre ray can miss a nearby wall even when it fills the edge of the
+      // image. Give the lens room, including during eased outward recovery.
+      if (lead && end >= minBoom) {
+        let checks = 0;
+        while (this.tightLens(pos.x + dx * end, pos.y + dy * end, this.focusH + dz * end)) {
+          if (++checks > 4 || end - 8 < minBoom) return Math.min(end, minBoom - 0.01);
+          end -= 8;
+        }
+      }
+      return end;
+    };
 
     // Test the whole boom, not just its end. Close obstructions retract it immediately;
     // seek a higher shot when otherwise pinned against the subject. Outward recovery is eased.
@@ -205,11 +221,8 @@ export class ChaseRig {
       return (this.ground(pos.x + cy * 40, pos.y + sy * 40) - this.ground(pos.x - cy * 40, pos.y - sy * 40)) / 80;
     };
     const shot = (yaw: number, slope: number): { pitch: number; limit: number } => {
-      const cy = Math.cos(yaw);
-      const sy = Math.sin(yaw);
       let pitch = clamp((lead ? 0.48 - 0.05 * sled + lead.pitch : PITCH.rest) - Math.atan(slope) * (lead ? 0.64 : 0.9), PITCH.min, PITCH.steep);
-      const reach = (tilt: number): number =>
-        this.clearDistance(pos, this.focusH, -cy * Math.cos(tilt), -sy * Math.cos(tilt), Math.sin(tilt), want, 6);
+      const reach = (tilt: number): number => reachAt(yaw, tilt, want);
       let limit = reach(pitch);
       if (limit < want * 0.72) {
         for (let tilt = pitch + 0.13; tilt <= PITCH.max + 0.13; tilt += 0.13) {
@@ -250,16 +263,14 @@ export class ChaseRig {
       }
     } else this.swing = 0;
     const yaw = view;
-    const cy = Math.cos(yaw);
-    const sy = Math.sin(yaw);
-    const reach = (tilt: number, distance: number): number =>
-      this.clearDistance(pos, this.focusH, -cy * Math.cos(tilt), -sy * Math.cos(tilt), Math.sin(tilt), distance, 6);
     const pitch = found.pitch;
     const limit = found.limit;
     let shown = this.pitch + (pitch - this.pitch) * ease(pitch > this.pitch ? 12 : 2.2);
-    let available = shown === pitch ? limit : reach(shown, want);
+    let available = shown === pitch ? limit : reachAt(yaw, shown, want);
     if (available < Math.max(28, minBoom) && limit > available) { shown = pitch; available = limit; }
-    this.boom = Math.min(available, Math.max(minBoom, this.boom + (want - this.boom) * ease(4.5)));
+    const distance = Math.min(available, Math.max(minBoom, this.boom + (want - this.boom) * ease(4.5)));
+    const eased = lead && distance < available ? reachAt(yaw, shown, distance, false) : distance;
+    this.boom = eased < minBoom && available >= minBoom ? available : eased;
     // A standing rider starting inside a lift column has no useful full-body shot.
     // Moxie can stand under/alongside a prop at the Kestrel regroup: if the boom
     // escaped that initial overlap, keep her controls in the clear follow view.
@@ -282,7 +293,8 @@ export class ChaseRig {
       const high = h / 2 / Math.tan(base / 2) / Math.max(0.05, input.field.zoom);
       const d = Math.exp(Math.log(high) * (1 - e) + Math.log(this.boom) * e);
       const dx = -Math.cos(py) * Math.cos(pp), dy = -Math.sin(py) * Math.cos(pp), dz = Math.sin(pp);
-      const tooClose = lead && Math.hypot(xy.x + dx * d - pos.x, xy.y + dy * d - pos.y, z + dz * d - bodyH) < body.radius + clamp(d * .03, NEAR, 40);
+      const ex = xy.x + dx * d, ey = xy.y + dy * d, ez = z + dz * d;
+      const tooClose = lead && (this.tightLens(ex, ey, ez) || Math.hypot(ex - pos.x, ey - pos.y, ez - bodyH) < body.radius + clamp(d * .03, NEAR, 40));
       if (tooClose || this.clearDistance(xy, z, dx, dy, dz, d, 4) < d) e = 1;
     }
     const top = e < 1;
@@ -298,6 +310,10 @@ export class ChaseRig {
     this.anchor.x = top ? w / 2 + (ax - w / 2) * e : ax;
     this.anchor.y = top ? h / 2 + (ay - h / 2) * e : ay;
     this.place(fx, fy, fz, y, p, dist, f, aspect, reduced ? 0 : this.roll * e);
+  }
+
+  private tightLens(x: number, y: number, z: number): boolean {
+    return z < this.ground(x, y) + 12 || this.blocked(x, y, z, CAMERA_SOLID_PAD);
   }
 
   /** Nearest obstruction along a ray. Features stay solid; only foliage shading can thin. */
