@@ -175,13 +175,14 @@ An advanced tour on the same mountain, out of bounds and back in: Bowl Shoulder,
 
 ### Riding
 
-On a tour the Lead rides on skis or a snowboard (chosen at the summit, or with `C` while stopped), and the ride carries momentum. Pointing down the hill picks up speed, turning across it checks it, letting go glides to a stop, and a turn takes time to make: tighter when slow, longer when fast. The hill works both ways: turned uphill the rider carries a little way on the speed they had, slows and stops, and no key climbs it. Going back up is done on foot, with **Walk / Hike**. On a patrol shift the patroller still walks and rides the snowmobile, as before.
+On a tour the Lead rides on skis or a snowboard (chosen at the summit, or with `N` while stopped), and the ride carries momentum. Pointing down the hill picks up speed, turning across it checks it, letting go glides to a stop, and a turn takes time to make: tighter when slow, longer when fast. The hill works both ways: turned uphill the rider carries a little way on the speed they had, slows and stops, and no key climbs it. Going back up is done on foot, with **Walk / Hike**. On a patrol shift the patroller still walks and rides the snowmobile, as before.
 
 | Input | Riding |
 | --- | --- |
 | `W` `A` `S` `D` or arrows, or the thumbstick | Steer. A light push on a stick is a gentle turn |
 | `B`, or the Brake thumb button | Hold to skid to a stop |
-| `C` | Change between skis and a snowboard, when stopped |
+| `N` | Change between skis and a snowboard, when stopped |
+| `C`, a click of the right stick, or the Camera button on a touchscreen | Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. `K` goes straight to Third-Person Follow and back; `J` looks behind |
 | `V`, or the Hike / Clip In thumb button (it takes the Brake button's place when stopped) | Walk / Hike: step out and carry the skis or board, uphill included. Again to clip back in. Only from a near standstill |
 | `U`, the HUD button in the ride panel, or the eye button on a touchscreen | Riding HUD: let the panels step back while riding (Auto), or keep them all up (Full). Also in Settings |
 | Controls, in the ride panel, or the `?` button on a touchscreen | The riding controls card |
