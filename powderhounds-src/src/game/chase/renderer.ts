@@ -9,7 +9,10 @@ import type { Structures } from '../terrain3d/structures';
 import { DOG_VERTEX, type DogMesh } from './dog';
 import type { GroundOverlay } from './overlay';
 import type { ChaseRig, HeightAt } from './rig';
-import { DOG_FRAG, DOG_VERT, GRID_VERT, GROUND_FRAG, PATCH_VERT, SKY_FRAG, SKY_VERT, SNOW_FRAG, SNOW_VERT, SOLID_FRAG, SOLID_VERT, SPRITE_FRAG, SPRITE_VERT, TREE_FRAG, TREE_VERT } from './shaders';
+import { DOG_FRAG, DOG_VERT, GRID_VERT, GROUND_FRAG, PATCH_VERT, SKY_FRAG, SKY_VERT, SLED_FRAG, SLED_VERT, SNOW_FRAG, SNOW_VERT, SOLID_FRAG, SOLID_VERT, SPRITE_FRAG, SPRITE_VERT, TREE_FRAG, TREE_VERT } from './shaders';
+import { SLED_MAX_VERTICES, SLED_VERTEX, type SnowmobilePose } from './snowmobile';
+import { FX, FX_SHEET, fxPixels } from './snowmobile-effects';
+import { MAX_SLEDS, SnowmobileVisuals } from './snowmobile-visuals';
 
 export type ChaseDetail = 'high' | 'low';
 
@@ -45,6 +48,12 @@ export interface ChaseFrame {
   overlay: GroundOverlay | null;
   /** Where the ground lattice is centred: a little ahead of her, where the camera looks. */
   patch: { x: number; y: number };
+  /**
+   * Snowmobiles to stand on the mountain as solid machines, with their drivers, their shadows and the snow they
+   * throw. The scene leaves its own sprite of each out of the list, as it does Moxie's when she is solid. Up to
+   * three are drawn; left out or empty, nothing changes.
+   */
+  vehicles?: readonly SnowmobilePose[];
 }
 
 export interface ChaseStats {
@@ -68,7 +77,7 @@ export interface ChaseStats {
 }
 
 /** Which of the scene's pictures a sprite is cut from. */
-export const SHEET = { atlas: 0, characters: 1, plain: 2 } as const;
+export const SHEET = { atlas: 0, characters: 1, plain: 2, fx: FX_SHEET } as const;
 const QUAD = 22;
 const SPRITE_VERTEX = 9;
 const MAX_QUADS = 2600;
@@ -262,6 +271,22 @@ export class SpriteList {
     this.cull(at);
   }
 
+  /**
+   * A piece of the snow's own surface between four points already on it: a length of pressed track, the hollow of
+   * a landing. `corners` holds x, y and height for the top left, top right, bottom right and bottom left of the
+   * picture, from `at`; nothing is asked of the ground.
+   */
+  patch(sheet: number, corners: ArrayLike<number>, at: number, u0: number, v0: number, u1: number, v1: number, tint: number, alpha: number): void {
+    const depth = this.depth((corners[at] + corners[at + 6]) / 2, (corners[at + 1] + corners[at + 7]) / 2, (corners[at + 2] + corners[at + 8]) / 2);
+    if (depth < -80 || depth > 3200) return;
+    const q = this.put(sheet, 1e6 + depth, u0, v0, u1, v1, tint, alpha);
+    if (!q) return;
+    const to = (this.count - 1) * QUAD;
+    const o = this.origin;
+    for (let k = 0; k < 12; k++) q[to + k] = corners[at + k] - o[k % 3];
+    this.cull(to);
+  }
+
   /** A length of rope or tape between two points in the air, as wide on the screen as `width` world units. */
   ribbon(x0: number, y0: number, h0: number, x1: number, y1: number, h1: number, width: number, tint: number, alpha: number): void {
     const depth = this.depth((x0 + x1) / 2, (y0 + y1) / 2, (h0 + h1) / 2);
@@ -280,6 +305,8 @@ export class SpriteList {
 export class ChaseRenderer {
   readonly canvas: HTMLCanvasElement;
   readonly sprites = new SpriteList();
+  /** The snowmobiles in the picture: what each is doing, and what drawing them costs. */
+  readonly vehicles = new SnowmobileVisuals();
   readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
   lost = false;
   /** Share of full resolution the surface is drawn at; lowered while frames run long. */
@@ -290,6 +317,7 @@ export class ChaseRenderer {
   private readonly patch: Program;
   private readonly solid: Program;
   private readonly dog: Program;
+  private readonly sled: Program;
   private readonly tree: Program;
   private readonly sprite: Program;
   private readonly snow: Program;
@@ -309,6 +337,12 @@ export class ChaseRenderer {
   private solidCount = 0;
   private dogVao!: WebGLVertexArrayObject;
   private dogBuffer!: WebGLBuffer;
+  private sledVao!: WebGLVertexArrayObject;
+  private sledBuffer!: WebGLBuffer;
+  /** The build of each machine's mesh that the GPU holds, and where their shadows fall this frame. */
+  private readonly sledSent = new Int32Array(MAX_SLEDS).fill(-1);
+  private readonly sledPools = new Float32Array(MAX_SLEDS * 4);
+  private readonly sledAxes = new Float32Array(MAX_SLEDS * 4);
   private treeVao!: WebGLVertexArrayObject;
   private treeCount = 0;
   private spriteVao!: WebGLVertexArrayObject;
@@ -325,7 +359,7 @@ export class ChaseRenderer {
   private overlayVersion = -1;
   private heights!: WebGLTexture;
   private sheet!: WebGLTexture;
-  private readonly sheets: (WebGLTexture | null)[] = [null, null, null];
+  private readonly sheets: (WebGLTexture | null)[] = [null, null, null, null];
   private shadeRect = [0, 0, 1, 1];
 
   // The ground round Moxie: a wrapping lattice of heights taken straight from the rules.
@@ -363,6 +397,7 @@ export class ChaseRenderer {
     this.patch = new Program(gl, PATCH_VERT, GROUND_FRAG);
     this.solid = new Program(gl, SOLID_VERT, SOLID_FRAG);
     this.dog = new Program(gl, DOG_VERT, DOG_FRAG);
+    this.sled = new Program(gl, SLED_VERT, SLED_FRAG);
     this.tree = new Program(gl, TREE_VERT, TREE_FRAG);
     this.sprite = new Program(gl, SPRITE_VERT, SPRITE_FRAG);
     this.snow = new Program(gl, SNOW_VERT, SNOW_FRAG);
@@ -582,6 +617,18 @@ export class ChaseRenderer {
       gl.vertexAttribPointer(k, 3, gl.FLOAT, false, DOG_VERTEX * 4, k * 12);
     }
 
+    this.sledVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.sledVao);
+    this.sledBuffer = gl.createBuffer() as WebGLBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sledBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, MAX_SLEDS * SLED_MAX_VERTICES * SLED_VERTEX * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, SLED_VERTEX * 4, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, SLED_VERTEX * 4, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, SLED_VERTEX * 4, 24);
+
     this.spriteVao = gl.createVertexArray() as WebGLVertexArrayObject;
     gl.bindVertexArray(this.spriteVao);
     this.spriteBuffer = gl.createBuffer() as WebGLBuffer;
@@ -678,6 +725,10 @@ export class ChaseRenderer {
 
     this.sheets[SHEET.plain] = this.texture(6, gl.LINEAR, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+
+    // Thrown snow and pressed track: drawn here, so they are there whether or not the scene has sent its pictures.
+    this.sheets[SHEET.fx] = this.texture(6, gl.LINEAR, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FX.size, FX.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, fxPixels());
   }
 
   /** One of the scene's own pictures, sent across as it stands. Called again when the scene has repainted it. */
@@ -787,6 +838,63 @@ export class ChaseRenderer {
     gl.uniform4f(program.u('uDog'), frame.dog.x, frame.dog.y, frame.dog.heading, frame.dog.shadow);
     gl.uniform4f(program.u('uScent'), frame.scent.x, frame.scent.y, frame.scent.strength, frame.time);
     gl.uniform4f(program.u('uDig'), frame.dig.x, frame.dig.y, frame.dig.progress, frame.dog.heading);
+    gl.uniform4fv(program.u('uSled'), this.sledPools);
+    gl.uniform4fv(program.u('uSledAxis'), this.sledAxes);
+  }
+
+  /** Brings the snowmobiles up to this frame, adds the snow they throw to the sprites, and places their shadows. */
+  private stage(frame: ChaseFrame): void {
+    const rig = frame.rig;
+    const vehicles = this.vehicles;
+    vehicles.update(frame.vehicles, frame.time, this.detail === 'low' || this.software, this.assets.ground, rig.eye);
+    vehicles.draw(this.sprites, rig.eye, rig.forward);
+    const pools = this.sledPools.fill(0);
+    const axes = this.sledAxes.fill(0);
+    const sun = this.assets.sun;
+    vehicles.shown.forEach((sled, i) => {
+      // Thrown a little away from the sun, and further, wider and fainter the higher it is off the snow.
+      const cast = 4 + sled.air * 0.5;
+      const length = 58 + sled.air * 0.3;
+      const width = 27 + sled.air * 0.3;
+      const cos = Math.cos(sled.heading);
+      const sin = Math.sin(sled.heading);
+      pools[i * 4] = sled.x - sun.x * cast;
+      pools[i * 4 + 1] = sled.y - sun.y * cast;
+      pools[i * 4 + 2] = 0.95 * (1 - Math.min(0.7, sled.air / 80));
+      axes[i * 4] = cos / length;
+      axes[i * 4 + 1] = sin / length;
+      axes[i * 4 + 2] = -sin / width;
+      axes[i * 4 + 3] = cos / width;
+    });
+  }
+
+  /** The machines themselves, or on the second pass the glass of their screens. */
+  private drawSleds(frame: ChaseFrame, fog: readonly number[], glass: boolean): number {
+    const gl = this.gl;
+    const sleds = this.vehicles.shown;
+    if (!sleds.length) return 0;
+    const program = this.sled;
+    this.common(program, frame, fog);
+    gl.bindVertexArray(this.sledVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sledBuffer);
+    let triangles = 0;
+    for (const sled of sleds) {
+      const slot = this.vehicles.actors.indexOf(sled);
+      const mesh = sled.mesh;
+      if (this.sledSent[slot] !== sled.version) {
+        this.sledSent[slot] = sled.version;
+        gl.bufferSubData(gl.ARRAY_BUFFER, slot * SLED_MAX_VERTICES * SLED_VERTEX * 4, mesh.data, 0, mesh.count * SLED_VERTEX);
+      }
+      const first = glass ? mesh.opaque : 0;
+      const count = glass ? mesh.count - mesh.opaque : mesh.opaque;
+      if (count <= 0) continue;
+      gl.uniform3f(program.u('uBase'), sled.x, sled.y, sled.ground);
+      gl.uniform3f(program.u('uPack'), sled.pack, sled.reach, glass ? 1 : 0);
+      gl.uniform3f(program.u('uPlane'), sled.plane[0], sled.plane[1], sled.plane[2]);
+      gl.drawArrays(gl.TRIANGLES, slot * SLED_MAX_VERTICES + first, count);
+      triangles += count / 3;
+    }
+    return triangles;
   }
 
   render(frame: ChaseFrame): void {
@@ -795,6 +903,9 @@ export class ChaseRenderer {
     const stats = this.stats;
     const started = performance.now();
     const rig = frame.rig;
+    // The snow the machines throw goes in with the scene's sprites for this frame only: drawn twice, it is added twice.
+    const own = this.sprites.count;
+    this.stage(frame);
     this.collect();
     const timer = this.pending ? null : this.timer;
     if (timer) {
@@ -908,6 +1019,12 @@ export class ChaseRenderer {
       calls++;
     }
 
+    const sledTriangles = this.drawSleds(frame, fog, false);
+    if (sledTriangles) {
+      triangles += sledTriangles;
+      calls += this.vehicles.shown.length;
+    }
+
     const list = this.sprites;
     this.common(this.tree, frame, fog);
     const r = list.billboardRight;
@@ -928,6 +1045,11 @@ export class ChaseRenderer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
+    const glassTriangles = this.drawSleds(frame, fog, true);
+    if (glassTriangles) {
+      triangles += glassTriangles;
+      calls += this.vehicles.shown.length;
+    }
     const runs = this.runs;
     if (runs.length) {
       this.common(this.sprite, frame, fog);
@@ -990,6 +1112,7 @@ export class ChaseRenderer {
     stats.chunks = drawn;
     stats.trees = this.treeCount;
     stats.sprites = list.count;
+    list.count = own;
     stats.flakes = flakes;
     stats.width = this.canvas.width;
     stats.height = this.canvas.height;

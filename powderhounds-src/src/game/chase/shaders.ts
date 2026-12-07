@@ -84,6 +84,8 @@ uniform vec4 uHole;       // centre x, y, half side, on: ground a finer level dr
 uniform vec4 uDog;        // x, y, heading, shadow strength
 uniform vec4 uScent;      // x, y, strength, time
 uniform vec4 uDig;        // x, y, progress, heading
+uniform vec4 uSled[3];     // where each snowmobile's shadow falls: x, y, strength
+uniform vec4 uSledAxis[3]; // its length and its width as map directions, each over its half extent
 in vec3 vWorld;
 in vec3 vNormal;
 in float vDist;
@@ -159,6 +161,13 @@ void main() {
   float s = sin(uDog.z);
   vec2 local = vec2(off.x * c + off.y * s, -off.x * s + off.y * c) / vec2(25.0, 10.5);
   float pool = (1.0 - smoothstep(0.35, 1.0, length(local))) * uDog.w;
+  // A snowmobile's: squarer than hers, and nearly as dark as the machine under its tunnel.
+  for (int i = 0; i < 3; i++) {
+    vec2 from = p - uSled[i].xy;
+    vec2 q = vec2(dot(from, uSledAxis[i].xy), dot(from, uSledAxis[i].zw));
+    q *= q;
+    pool = max(pool, (1.0 - smoothstep(0.16, 1.0, dot(q, q))) * uSled[i].z);
+  }
   float open = shade.g * (1.0 - pool * mix(0.72, 0.3, uStorm));
   vec3 sunlight = mix(vec3(0.85, 0.75, 0.62), vec3(0.19, 0.22, 0.27), uStorm);
   vec3 skyFill = mix(vec3(0.395, 0.49, 0.64), vec3(0.46, 0.51, 0.59), uStorm);
@@ -258,6 +267,70 @@ void main() {
   vec3 bounce = vec3(0.20, 0.22, 0.25) * clamp(-n.z, 0.0, 1.0);
   vec3 lit = vColor * fur * (sky + bounce + sun * wrapLight) + vec3(0.55, 0.62, 0.72) * rim * 0.12;
   frag = vec4(air(lit, vDist), 1.0);
+}
+`;
+
+/** A snowmobile and whoever is on it. The mesh arrives relative to the snow under the machine. */
+export const SLED_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aPaint;  // colour, and what it is made of: 0 matt to 1 polished, 2 a lamp
+uniform vec3 uBase;
+out float vDist;
+out vec3 vNormal;
+out vec4 vPaint;
+out vec3 vLocal;
+out vec3 vView;
+void main() {
+  vec3 rel = aPos + uBase - uOrigin;
+  vDist = distance(rel, uEye);
+  vNormal = aNormal;
+  vPaint = aPaint;
+  vLocal = aPos;
+  vView = uEye - rel;
+  gl_Position = uMatrix * vec4(rel, 1.0);
+}
+`;
+
+export const SLED_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+${AIR}
+uniform vec3 uSun;
+uniform vec3 uPack;   // snow packed onto the running gear: how much, the height it reaches, 1 for the glass pass
+uniform vec3 uPlane;  // the snow round the machine: its rise east and south, and its height under the middle
+in float vDist;
+in vec3 vNormal;
+in vec4 vPaint;
+in vec3 vLocal;
+in vec3 vView;
+out vec4 frag;
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 v = normalize(vView);
+  // Panels, skis and the flap are single sheets: whichever side is seen is the lit one.
+  if (dot(n, v) < 0.0) n = -n;
+  float gloss = clamp(vPaint.a, 0.0, 1.0);
+  float lamp = step(1.5, vPaint.a);
+  vec3 paint = vPaint.rgb;
+  float over = vLocal.z - dot(uPlane.xy, vLocal.xy) - uPlane.z;
+  float packed = uPack.x * (1.0 - smoothstep(0.0, uPack.y, over)) * (0.55 + 0.45 * grain(floor(vLocal.xy * 1.7) + floor(vLocal.z * 1.7) * 5.0));
+  packed = max(packed, uPack.x * 0.5 * smoothstep(0.55, 0.95, n.z) * (1.0 - smoothstep(uPack.y, uPack.y * 2.6, over)));
+  packed *= 1.0 - lamp;
+  paint = mix(paint, vec3(0.93, 0.955, 0.985), packed);
+  gloss *= 1.0 - packed;
+  float face = dot(n, uSun);
+  float direct = clamp(face * 0.86 + 0.14, 0.0, 1.0);
+  vec3 sky = mix(vec3(0.47, 0.55, 0.68), vec3(0.50, 0.54, 0.60), uStorm) * (0.72 + 0.28 * n.z);
+  vec3 sun = mix(vec3(0.84, 0.74, 0.60), vec3(0.20, 0.23, 0.28), uStorm);
+  vec3 bounce = vec3(0.22, 0.24, 0.27) * clamp(-n.z, 0.0, 1.0);
+  float shine = pow(max(0.0, dot(n, normalize(uSun + v))), mix(10.0, 64.0, gloss)) * gloss * step(0.0, face) * (1.0 - 0.8 * uStorm);
+  float rim = pow(1.0 - max(0.0, dot(n, v)), 3.0);
+  vec3 lit = paint * (sky + bounce + sun * direct) + vec3(1.0, 0.95, 0.86) * shine * 0.6 + sky * rim * gloss * 0.22;
+  lit = mix(lit, vPaint.rgb, lamp);
+  float alpha = mix(1.0, clamp(0.30 + rim * 0.4 + shine, 0.0, 0.92), uPack.z);
+  frag = vec4(air(lit, vDist) * alpha, alpha);
 }
 `;
 
