@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Autopilot } from '../src/sim/autopilot';
-import { LEAD_RESPONSE } from '../src/sim/control';
+import { LEAD_RESPONSE, type LeadResponse } from '../src/sim/control';
 import { dist, type Vec } from '../src/sim/geometry';
 import { leadGroundBlock, planLeadRoute, PointTracker, type LeadTarget } from '../src/sim/lead-response';
 import { MissionSim } from '../src/sim/mission';
@@ -30,10 +30,15 @@ class LeadRules extends MissionSim {
 
 class TourRules extends TourSim {
   reportedPoint: LeadTarget | null = null;
+  closedPatch: Vec | null = null;
   canStage = (p: Vec) => this.responseGroundOpen(p);
 
   protected override moxieTarget() {
     return this.reportedPoint;
+  }
+
+  protected override responseGroundOpen(p: Vec, group: LeadResponse['group'] = null): boolean {
+    return (!this.closedPatch || dist(p, this.closedPatch) > 5) && super.responseGroundOpen(p, group);
   }
 }
 
@@ -158,6 +163,14 @@ describe('Lead response safeguards', () => {
     expect(point).toBeDefined();
     sim.reportedPoint = { basis: 'clue', at: point!, confidence: .75, range: LEAD_RESPONSE.standoff };
     s.tomas.state = 'transport';
+    const edge = s.guests.find((g) => t.guests[g.id].status === 'with-group' && dist(g.pos, hold) > 15)!;
+    sim.closedPatch = { ...edge.pos };
+    expect(sim.canStage(hold)).toBe(true);
+    dogHold(sim, STILL, 0.4);
+    expect(s.control.leadResponse).toMatchObject({ phase: 'blocked', block: 'closure' });
+    expect(s.player.pos).toEqual(lead);
+
+    sim.closedPatch = null;
     dogHold(sim, STILL, 1);
     expect(s.player.pos).toEqual(lead);
     expect(s.control.leadResponse).toMatchObject({

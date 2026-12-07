@@ -2119,10 +2119,11 @@ export class TourSim extends MissionSim {
         this.setBrake(true);
         if (target) this.reportLeadResponse('securing-group', target, null, group('not-needed'));
         this.leadStatus('Lead is gathering the group before responding');
-      } else if (target && count && t.hold && (this.inDenseDebris(t.hold.pos) || leadGroundBlock(t.hold.pos, (p) => this.responseGroundOpen(p)))) {
+      } else if (target && count && t.hold && !this.responseHoldSafe(t.hold.pos, members)) {
+        this.resetLeadNavigation();
         this.setBrake(true);
         this.reportLeadResponse('blocked', target, 'closure', group('not-needed'));
-        this.leadStatus('The current hold is not on open ground. Switch to Lead to move the group to a safe hold.', true);
+        this.leadStatus('Not everyone at the hold is on open ground. Switch to Lead to move the group to a safe hold.', true);
       } else if (target && !s.patient) {
         const cover = this.groupCover(target);
         if (cover === 'requested') {
@@ -2231,6 +2232,12 @@ export class TourSim extends MissionSim {
     const hold = this.t.hold;
     return !!hold && dist(hold.pos, p) <= TOUR.earshot &&
       this.withGroup().every((i) => dist(this.state.guests[i].pos, p) <= TOUR.earshot);
+  }
+
+  private responseHoldSafe(at: Vec, members: readonly number[]): boolean {
+    const open = (p: Vec) => this.responseGroundOpen(p);
+    const safe = (p: Vec) => !this.inDenseDebris(p) && !leadGroundBlock(p, open);
+    return safe(at) && members.every((i) => safe(this.state.guests[i].pos));
   }
 
   protected override responseGroundOpen(p: Vec, group: LeadResponse['group'] = null): boolean {
