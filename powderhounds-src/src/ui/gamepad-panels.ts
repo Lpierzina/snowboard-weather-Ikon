@@ -102,6 +102,7 @@ export const PAD_RANGES = {
   followDistance: [0.8, 1.45, 0.05],
   recenterSpeed: [0.5, 1.6, 0.05],
   recenterDelay: [0.5, 2.5, 0.05],
+  rearGlanceTime: [1, 2, 0.05],
   intensity: [0, 1, 0.05],
   ridingIntensity: [0, 1, 0.05],
   alertIntensity: [0, 1, 0.05],
@@ -127,6 +128,7 @@ export function gamepadSettingsPanel(app: App, vibrationStatus: string): string 
     ${toggle('autoRecenter', 'Recenter the follow camera', gp.autoRecenter ? 'Goes back behind the Lead once you let the stick go and are moving' : 'Off: the view stays where the stick leaves it. Click R3 to put it back')}
     ${range('followDistance', 'Lead follow distance')}
     ${range('recenterSpeed', 'Lead recenter speed')}${range('recenterDelay', 'Lead recenter delay')}
+    ${range('rearGlanceTime', 'Rear glance duration (tap)')}
     ${toggle('swapBumpers', 'Swap bumpers', 'Reverse previous and next bindings')}
     <h4>Vibration</h4>
     <p class="sheet__note">${esc(vibrationStatus)}. Turning vibration off does not disable visual or audio alerts.</p>

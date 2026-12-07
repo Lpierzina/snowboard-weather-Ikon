@@ -2,7 +2,7 @@
 
 The Operations Map is separate from the Lead's field cameras. Press **C** or click **R3** to cycle Third-Person Follow, Elevated Guided View, and Tactical Top-Down. Gear selection moved from **C** to **N**. If the right stick has turned Follow away from center, the first R3 click recenters it. Use the right stick to orbit and tilt; press or hold **J**, or hold **R3** in Follow, to look behind. Touch has Camera and Look Behind buttons. Rear glance does not steer the rider or change the selected camera. Moxie keeps her own controls and camera.
 
-The last selected camera is saved. Settings lets you adjust Follow distance, recenter delay and speed, sensitivity, and camera inversion, or turn off auto-recenter to leave the view where the stick puts it.
+The last selected camera is saved. Settings lets you adjust Follow distance, recenter delay and speed, sensitivity, camera inversion, and how long a tapped rear glance lasts. Turn off auto-recenter to leave the view where the stick puts it.
 
 ## Snowmobile
 

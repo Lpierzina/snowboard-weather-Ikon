@@ -1030,7 +1030,9 @@ export class App {
 
   /** Look behind for a moment: the touch button, and a tap of J. J and a held R3 go on looking for as long as they are held. */
   glanceLead(seconds = 1.45): void {
-    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) this.rearUntil = Math.max(this.rearUntil, this.now + seconds);
+    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) {
+      this.rearUntil = Math.max(this.rearUntil, this.now + seconds * this.settings.gamepad.rearGlanceTime);
+    }
   }
 
   /** The player is looking behind the Lead. It turns the picture and nothing else: no direction held is read against it. */

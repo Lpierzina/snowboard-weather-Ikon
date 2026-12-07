@@ -495,10 +495,10 @@ describe('Controller settings for the follow camera', () => {
     expect(gamepadSettings({ invertX: 'yes', autoRecenter: 0 } as never)).toMatchObject({ invertX: false, autoRecenter: true });
   });
 
-  it('keeps bounded Lead distance and recenter settings from storage', () => {
-    expect(gamepadSettings(undefined)).toMatchObject({ followDistance: 1, recenterSpeed: 1, recenterDelay: 1 });
-    expect(gamepadSettings({ followDistance: 1.3, recenterSpeed: .65, recenterDelay: 8 }))
-      .toMatchObject({ followDistance: 1.3, recenterSpeed: .65, recenterDelay: 2.5 });
+  it('keeps bounded Lead distance, recenter, and rear glance settings from storage', () => {
+    expect(gamepadSettings(undefined)).toMatchObject({ followDistance: 1, recenterSpeed: 1, recenterDelay: 1, rearGlanceTime: 1 });
+    expect(gamepadSettings({ followDistance: 1.3, recenterSpeed: .65, recenterDelay: 8, rearGlanceTime: 3 }))
+      .toMatchObject({ followDistance: 1.3, recenterSpeed: .65, recenterDelay: 2.5, rearGlanceTime: 2 });
   });
 });
 

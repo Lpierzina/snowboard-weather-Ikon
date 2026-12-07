@@ -18,6 +18,7 @@ export interface GamepadSettings {
   followDistance: number;
   recenterSpeed: number;
   recenterDelay: number;
+  rearGlanceTime: number;
   vibration: boolean;
   intensity: number;
   ridingIntensity: number;
@@ -28,7 +29,7 @@ export interface GamepadSettings {
 export const GAMEPAD_DEFAULTS: Readonly<GamepadSettings> = {
   enabled: true, steerSensitivity: 1, leftDeadZone: 0.18, rightDeadZone: 0.2,
   cameraSensitivity: 1, invertY: false, invertX: false, autoRecenter: true, vibration: true, intensity: 0.7,
-  followDistance: 1, recenterSpeed: 1, recenterDelay: 1,
+  followDistance: 1, recenterSpeed: 1, recenterDelay: 1, rearGlanceTime: 1,
   ridingIntensity: 0.65, alertIntensity: 1, swapBumpers: false,
 };
 
@@ -49,6 +50,7 @@ export function gamepadSettings(saved?: Partial<GamepadSettings>): GamepadSettin
     followDistance: clamp(finite(saved?.followDistance, d.followDistance), .8, 1.45),
     recenterSpeed: clamp(finite(saved?.recenterSpeed, d.recenterSpeed), .5, 1.6),
     recenterDelay: clamp(finite(saved?.recenterDelay, d.recenterDelay), .5, 2.5),
+    rearGlanceTime: clamp(finite(saved?.rearGlanceTime, d.rearGlanceTime), 1, 2),
     vibration: typeof saved?.vibration === 'boolean' ? saved.vibration : d.vibration,
     intensity: clamp(finite(saved?.intensity, d.intensity)),
     ridingIntensity: clamp(finite(saved?.ridingIntensity, d.ridingIntensity)),
