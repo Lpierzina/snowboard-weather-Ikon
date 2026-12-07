@@ -4,7 +4,7 @@
 import type { App } from '../app/app';
 import { ABILITY_ORDER } from '../app/app';
 import type { CameraSubject } from '../app/camera';
-import { ABILITY_SUBJECT, CAMERA, ROSTER_SUBJECT } from '../app/camera';
+import { ABILITY_SUBJECT, CAMERA, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, ROSTER_SUBJECT } from '../app/camera';
 import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
@@ -275,7 +275,7 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
   const moxieClass = m.state === 'alert' ? 'member--alert' : m.state === 'clue' || m.state === 'interest' ? 'member--clue' : m.state === 'recovering' ? 'member--rest' : '';
   const stateIcon = m.state === 'alert' ? '<span class="badge badge--alert">!</span>' : m.state === 'clue' || m.state === 'interest' ? '<span class="badge badge--clue">?</span>' : m.state === 'recovering' ? '<span class="badge badge--rest">z</span>' : '';
   // In the patrol shuttle she is aboard with her handler, not with a patient, and her cue says where she is.
-  const cue = dog ? (m.state === 'alert' ? m.cue : GAIT_WORD[s.control.moxie.gait]) : m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard ? 'Riding with the patient' : m.cue;
+  const cue = dog ? (m.state === 'alert' ? m.cue : GAIT_WORD[s.control.moxie.gait]) : m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard && s.player.mode !== 'snowmobile' ? 'Riding with the patient' : m.cue;
   const moxie = member('moxie', 'moxie', dog ? 'Moxie (you)' : 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
 
   const tomas = member('tomas', 'tomas', 'Tomas', s.tomas.status);
@@ -556,7 +556,8 @@ export function deck(app: App, trayOpen: boolean): string {
   const ride = s.player.mode === 'ski' ? s.player.ride : null;
   // Under way there is something to brake. At a standstill the same thumb gets Walk / Hike instead.
   const moving = !!ride && (ride.speed > RIDE_RULES.hikeBelow || app.holdBrake);
-  const brake = field && ride && moving && (s.phase === 'tour' || s.phase === 'incident') ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
+  const sledMoving = s.player.mode === 'snowmobile' && ((s.snowmobile.motion?.speed ?? 0) > 14 || app.holdBrake);
+  const brake = field && (sledMoving || (ride && moving && (s.phase === 'tour' || s.phase === 'incident'))) ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
   const hike = riderOut(app) && (s.player.hike || (ride && !moving)) ? hikeDeckButton(app) : '';
   return `<div class="deck" role="toolbar" aria-label="Actions and tools">
     ${tools.length || commands || brake || hike ? `<div class="deck__quick">${brake}${hike}${commands}${tools.map(quick).join('')}</div>` : ''}
@@ -681,6 +682,11 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   }
 
   const action = app.sim.currentInteraction();
+  if (app.view === 'field' && s.player.mode === 'snowmobile' && !channel) {
+    const surface = app.sim.snow.surfaceAt(s.player.pos);
+    const label = surface === 'deep' ? 'Deep powder' : surface === 'powder' ? 'Soft powder' : surface === 'wind-packed' ? 'Wind-packed' : 'Packed trail';
+    parts.push(`<div class="hintline">${ICON.snowmobile}<span>${label}</span></div>`);
+  }
   if (action && !channel && !touch) {
     const label = action.id === 'dig' ? 'Dig (hold)' : action.label;
     parts.push(`<button type="button" class="prompt${action.ok ? '' : ' prompt--locked'}" data-act="interact"${action.ok ? '' : ' aria-disabled="true"'}>${app.controllerActive ? padGlyph('A') : '<kbd>E</kbd>'}<span>${esc(label)}</span>${action.ok ? '' : `<em>${ICON.lock}${esc(action.reason)}</em>`}</button>`);
@@ -1001,11 +1007,12 @@ export function briefingPanel(app: App, min = false): string {
 // --- overlays ----------------------------------------------------------------
 
 const CONTROLS: [string, string][] = [
-  ['W A S D / arrows', 'Move. On the snowmobile and snowcat you stay on the route network'],
+  ['W A S D / arrows', 'Move. Snowmobile and snowcat travel is limited to authorized patrol routes'],
+  ['Snowmobile: W / S / A D', 'Throttle / brake (reverse from rest) / steer. Let go to coast. Stop before dismounting'],
   ['Click', 'Field: move there. Map: select a zone or landmark'],
   ['Right-click / Shift-click', 'Set a waypoint'],
   ['G', 'Follow the route to the waypoint'],
-  ['E', 'Interact: mount, inspect, investigate, dig (hold), stabilise, load, hand off, deliver'],
+  ['E', 'Interact: mount, dismount at a stop, right or push the snowmobile, inspect, dig (hold), stabilise, load or deliver'],
   ['1 – 8', 'Abilities, left to right'],
   ['Hover / click a crew card', 'Patrol Camera: preview that photo, or pin it. Illustrative stills, not a live feed'],
   ['M', 'Operations map / field view'],
@@ -1017,7 +1024,7 @@ const CONTROLS: [string, string][] = [
 ];
 
 const TOUCH_CONTROLS: [string, string][] = [
-  ['Stick, lower left', 'Field view: move. On the snowmobile and snowcat you stay on the route network'],
+  ['Stick, lower left', 'Field view: move. On a snowmobile the stick guides the sled; release it to coast. Use the action button to recover or dismount at a stop'],
   ['Tap the snow', 'Field: go there'],
   ['Action button, lower right', 'Named for what it does: Mount, Inspect, Investigate, Excavate (hold), Stabilise, Load Patient, Hand Off, Unload'],
   ['Search · Recall · Probe', 'Beside the action button during a search. Search, then tap the snow to send Moxie. Cancel backs out'],
@@ -1037,7 +1044,7 @@ const RIDE_KEYS: [string, string][] = [
   ['W A S D / arrows', 'Steer. You ride on momentum: point down the hill to pick up speed, across it to check it. Let go and you glide to a stop'],
   ['B', 'Brake: hold to throw the skis or the board sideways and stop'],
   ['V', 'Walk / Hike: step out and carry your skis or board. Uphill the hill takes your speed until you stop; this is the way on up, slowly, and the way back to a marker you rode past. V again clips you back in. You have to be stopped'],
-  ['C', 'Change between skis and a snowboard. You have to be stopped'],
+  ['N', 'Change between skis and a snowboard. You have to be stopped'],
   ['U', 'Riding HUD: let the panels step back while you ride, or keep the whole HUD up. Resting the pointer on a panel brings it back'],
 ];
 
@@ -1075,13 +1082,16 @@ const PACE_TOUCH: [string, string] = ['Slow', 'Beside Hold and Follow. Eases the
 
 const CONTROLLER_KEYS: [string, string][] = [
   ['Left stick / L3', 'Steer gently or carve hard; click to Walk / Hike or clip back in. Move in any direction when on foot'],
-  ['Right stick / R3', 'Look around the Lead; release the stick to recenter. Hold R3 to enter Third-Person Follow; hold again to look behind. Tap R3 to return or cycle elevated/map views'],
+  ['Right stick', 'Turn and tip the follow camera round the Lead. It stays where you leave it, and goes back behind them by itself once you are moving. It never changes which way the left stick steers'],
+  ['R3 (click)', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. With the view turned, the first click puts it back behind the Lead'],
+  ['R3 (hold)', 'Look behind for as long as it is held. From either view above, brings the camera down to Third-Person Follow'],
   ['LT / RT', 'Brake progressively / tuck to reduce drag. Zoom out / in on the Operations Map'],
   ['A / B', 'Interact (hold to dig), use a tool or confirm / cancel or browse the field HUD'],
   ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
   ['D-pad', 'Menus: move focus. Map: snap to features. Field: up for group and Moxie, down for Slow the Pace, left/right to inspect guests. Hold left to change places with Moxie'],
   ['LB / RB', 'Cycle equipment in the field. Cycle map tools during planning'],
   ['View / Menu', 'Operations Map or field / Pause and Settings'],
+  ['Snowmobile: LS · RT · LT · A · X', 'Steer · throttle · brake or reverse from rest · mount or dismount at a stop · right or push the sled'],
 ];
 
 export function helpOverlay(app: App): string {
@@ -1093,7 +1103,8 @@ export function helpOverlay(app: App): string {
   const playground = app.playground !== null;
   const keys: [string, string][] = [
     ...(playground ? [...RIDE_KEYS, ...PLAYGROUND_KEYS] : tour ? [...RIDE_KEYS, ...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G' && k !== 'W A S D / arrows')] : CONTROLS),
-    ['K / J', 'Switch Lead camera / look behind in Third-Person Follow. Movement is relative to the downhill view, even when you look back'],
+    ['C', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. K goes straight to Third-Person Follow and back'],
+    ['J', 'Look behind in Third-Person Follow: tap for a glance, hold to keep looking. It never changes which way the keys steer'],
   ];
   const taps = playground
     ? [...RIDE_TOUCH, ['Skis / Board', 'Beside the brake. Changes what you ride. You have to be stopped'] as [string, string], ['Stations', 'Open the sheet and tap a station to be set down there'] as [string, string]]
@@ -1102,7 +1113,7 @@ export function helpOverlay(app: App): string {
       : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
   const controls = app.controllerActive ? table(CONTROLLER_KEYS) : app.touch
-    ? `${table([...taps, ['Lead camera', 'Choose Third-Person Follow in Settings. Tap Look behind while riding']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
+    ? `${table([...taps, ['Camera', 'Top of the screen, out on the snow. Tap to step through Third-Person Follow, Elevated Guided View and Tactical Top-Down. Look behind is beside it in Third-Person Follow']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
     : table(keys);
   const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
   if (playground) {
@@ -1118,7 +1129,7 @@ export function helpOverlay(app: App): string {
     ${app.playingMoxie ? `${moxieHelp(app)}<h3>Playing as the Lead</h3>${controls}` : `${controls}${moxieHelp(app)}`}
     <h3>Your tools</h3>
     <dl class="tools">
-      ${tour ? '' : '<div><dt>Snowmobile</dt><dd>Fast solo travel on connected routes. Stops at dense debris and cannot carry a patient.</dd></div>'}
+      ${tour ? '' : '<div><dt>Snowmobile</dt><dd>Fast patrol travel on connected routes. Moxie can board while stopped. Dense debris stops the sled, and it cannot carry a patient.</dd></div>'}
       ${ABILITY_ORDER.filter((id) => id !== 'moxie-recall').map((id) => `<div><dt>${ABILITY_INFO[id].name}</dt><dd>${text(id)}</dd></div>`).join('')}
     </dl>
     ${button('close-overlay', tour ? 'Back to the tour' : 'Back to the shift', { primary: true })}
@@ -1136,9 +1147,10 @@ export function settingsOverlay(app: App): string {
     ${toggle('sound', st.sound, 'Sound', 'Every sound cue also has a visible cue')}
     ${toggle('reducedMotion', st.reducedMotion, 'Reduced motion', 'Instant view changes, less snow, no shake')}
     ${toggle('shake', st.shake === 'subtle', 'Camera shake', st.shake === 'subtle' ? 'Subtle' : 'Off')}
-    ${app.dogFollowAvailable ? toggle('leadView', st.leadView === 'follow', 'Third-Person Follow (Lead)', st.leadView === 'follow' ? 'Behind the Lead. Turn off for Elevated Guided View' : 'Elevated Guided View is selected') : ''}
-    ${toggle('camera', st.camera === 'cinematic' && !st.reducedMotion, 'Elevated riding camera', st.reducedMotion ? 'Off with reduced motion: the classic view, fixed on you' : st.camera === 'cinematic' ? 'Looks ahead of you and eases back with speed' : 'Classic: fixed on you, one zoom')}
+    ${leadCameraPicker(app)}
     ${toggle('rideHud', st.rideHud, 'Riding HUD', st.rideHud ? 'Panels step back while you ride. Hover, focus or U brings them up' : 'Off: every panel stays up while you ride')}
+    ${toggle('sledPreset', st.sledPreset === 'sim-lite', 'Snowmobile handling', st.sledPreset === 'sim-lite' ? 'Simulation Lite: more drift and powder resistance' : 'Arcade (recommended): more stability and grip')}
+    ${button('sled-vibration', `Snowmobile vibration: ${st.sledVibration >= .75 ? 'Full' : st.sledVibration > 0 ? 'Half' : 'Off'}`, { hint: 'Relative to your controller riding vibration setting' })}
     ${
       app.map.available
         ? toggle('mapMode', app.mapMode === 'dimensional', 'Dimensional map', app.mapMode === 'dimensional' ? 'The operations map shows the mountain in relief. Off for the classic top-down map' : 'Off: the classic top-down map. Does not change the field camera') +
@@ -1150,12 +1162,39 @@ export function settingsOverlay(app: App): string {
   </div></div>`;
 }
 
-export function leadCameraStrip(app: App): string {
-  if (!app.leadFollowActive || app.view !== 'field' || app.playingMoxie || app.modal) return '';
-  return `<div class="lead-camera-strip" data-key="lead-camera-strip">
-    ${app.leadAwareness ? `<span aria-label="Off-screen group">${esc(app.leadAwareness)}</span>` : ''}
-    ${app.touch ? button('lead-rear', 'Look behind', { small: true }) : ''}
+/** The Lead's three cameras, in Settings: one is always on, and the one that cannot be drawn here says so. */
+function leadCameraPicker(app: App): string {
+  const now = app.leadCamera;
+  const options = LEAD_CAMERAS.map((mode) => button('lead-camera', LEAD_CAMERA_NAME[mode], {
+    small: true,
+    selected: mode === now,
+    data: { mode },
+    hint: mode === 'elevated' && app.settings.reducedMotion ? 'From above, fixed on you with reduced motion' : LEAD_CAMERA_NOTE[mode],
+    reason: mode === 'follow' && !app.dogFollowAvailable ? 'Needs WebGL 2' : null,
+  })).join('');
+  return `<div class="camera-pick" role="group" aria-labelledby="camera-pick-title" data-key="camera-pick">
+    <b id="camera-pick-title">Camera</b>
+    <small>${app.touch ? 'Also on the Camera button, out on the snow' : `Also on ${app.controllerActive ? 'a click of the right stick' : 'C'}, out on the snow`}</small>
+    <div class="camera-pick__row">${options}</div>
   </div>`;
+}
+
+/**
+ * Over the field view, as the Lead: who is out of the picture, why the follow camera is not the one on screen when
+ * it is the one picked, and on a touchscreen the two camera controls that a keyboard and a controller have keys for.
+ */
+export function leadCameraStrip(app: App): string {
+  if (app.view !== 'field' || app.playingMoxie || app.modal) return '';
+  const s = app.sim.state;
+  if (s.phase === 'briefing' || s.phase === 'debrief') return '';
+  const follow = app.leadFollowActive;
+  const parts = [
+    follow && app.leadAwareness ? `<span aria-label="Off-screen group">${esc(app.leadAwareness)}</span>` : '',
+    app.leadFollowHold ? `<span role="status" data-key="lead-camera-hold">${esc(app.leadFollowHold)}</span>` : '',
+    app.touch ? button('lead-camera-next', 'Camera', { small: true, hint: LEAD_CAMERA_NAME[app.leadCamera] }) : '',
+    app.touch && follow ? button('lead-rear', 'Look behind', { small: true }) : '',
+  ].filter(Boolean);
+  return parts.length ? `<div class="lead-camera-strip" data-key="lead-camera-strip">${parts.join('')}</div>` : '';
 }
 
 export function pauseOverlay(app: App): string {

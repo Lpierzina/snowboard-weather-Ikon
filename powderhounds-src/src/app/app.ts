@@ -11,7 +11,8 @@ import { clamp, closestPointOnPolyline, dist, length } from '../sim/geometry';
 import { fixtureSeed } from '../sim/fixtures';
 import { LIFTS, findLiftRider } from '../sim/lifts';
 import type { LiftId } from '../sim/lifts';
-import { MissionSim, edgesUnderDebris } from '../sim/mission';
+import { MissionSim } from '../sim/mission';
+import type { SnowmobileMode } from '../sim/snowmobile';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
@@ -23,8 +24,11 @@ import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, 
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
-import type { CameraSubject } from './camera';
-import { ABILITY_SUBJECT } from './camera';
+import type { CameraSubject, LeadCameraMode } from './camera';
+import {
+  ABILITY_SUBJECT, ControlFrame, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, LeadFollowRig, NORTH_UP, carveSide, leadCameraPatch,
+  nextLeadCamera, resolveLeadCamera, savedLeadCamera, steerToWorld,
+} from './camera';
 import type { DogAction, DogHold, DogIntent } from './character';
 import { ChaseFrame, DOG_HELD_KEYS, DogPadReader, HoldSwitch, NORTH, dogIdle, dogInput, keyDogIntent, leadOnlyReason, touchDogIntent, withTaps } from './character';
 import type { Layout } from './touch';
@@ -42,6 +46,10 @@ export type MapPadAction = 'move' | 'select' | 'waypoint' | number;
 
 const MARKER_ORDER: readonly TourMarkerKind[] = ['waypoint', 'regroup', 'cliff', 'rock', 'no-entry'];
 const ZERO = { x: 0, y: 0 };
+/** R3 held this long, in seconds, is a hold and not a click. */
+const PAD_CAMERA_HOLD = 0.26;
+/** A tap of the look-behind key looks behind for this long, in seconds. */
+const REAR_TAP = 0.5;
 
 export interface Settings {
   sound: boolean;
@@ -49,7 +57,13 @@ export interface Settings {
   shake: 'off' | 'subtle';
   /** The field camera on a rider: looking ahead and pulling back with speed, or fixed on the Lead as it always was. */
   camera: 'cinematic' | 'classic';
+  /**
+   * With `camera`, which of the Lead's three cameras is in use: Third-Person Follow, or one of the two views from
+   * above (`camera` says which). Read it through `App.leadCamera`, which knows where follow cannot be drawn.
+   */
   leadView: 'elevated' | 'follow';
+  /** True once the player has picked a camera. Until then it is the one the game opens on. */
+  cameraChosen: boolean;
   /** What the player rides on a tour and in the playground. */
   gear: RiderKind;
   hintSeen: boolean;
@@ -64,6 +78,8 @@ export interface Settings {
   /** How much the Dimensional Map draws: every tree and the full mesh, or half of each for a slower machine. */
   terrain: 'high' | 'low';
   gamepad: GamepadSettings;
+  sledPreset: SnowmobileMode;
+  sledVibration: number;
 }
 
 export type MapMode = 'dimensional' | 'classic';
@@ -174,7 +190,8 @@ function loadSettings(): Settings {
     reducedMotion: prefersReduced,
     shake: prefersReduced ? 'off' : 'subtle',
     camera: 'cinematic',
-    leadView: 'elevated',
+    leadView: 'follow',
+    cameraChosen: false,
     gear: 'ski',
     hintSeen: false,
     touchHintSeen: false,
@@ -182,12 +199,21 @@ function loadSettings(): Settings {
     mapMode: 'auto',
     terrain: handheld ? 'low' : 'high',
     gamepad: gamepadSettings(),
+    sledPreset: 'arcade',
+    sledVibration: 1,
   };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<Settings> | null;
-      return { ...base, ...saved, leadView: saved?.leadView === 'follow' ? 'follow' : 'elevated', gamepad: gamepadSettings(saved?.gamepad) };
+      return {
+        ...base, ...saved,
+        // Third-Person Follow unless the save holds a camera the player picked. See `savedLeadCamera`.
+        ...savedLeadCamera(saved),
+        gamepad: gamepadSettings(saved?.gamepad),
+        sledPreset: saved?.sledPreset === 'sim-lite' ? 'sim-lite' : 'arcade',
+        sledVibration: typeof saved?.sledVibration === 'number' ? clamp(saved.sledVibration, 0, 1) : 1,
+      };
     }
   } catch {
     // Storage can be blocked; the defaults still work.
@@ -200,6 +226,9 @@ export class App {
   seed: string;
   /** Debug time multiplier from ?speed=. 1 in normal play. */
   readonly speed: number;
+  /** Total simulation step time, isolated from the camera and rendering (only sampled with ?perf=1). */
+  simulationMs = 0;
+  private readonly profileSimulation: boolean;
   /**
    * The opening screen is up: the poster and Start Patrol, in front of the briefing. Once per page load. Restarting
    * a shift, pausing or changing view never brings it back.
@@ -282,11 +311,25 @@ export class App {
   padMap: ((action: MapPadAction, dt: number) => void) | null = null;
   padCursor: { x: number; y: number; label: string } | null = null;
   padCameraCenter = 0;
+  /**
+   * Third-Person Follow as the scene has it this frame. `leadFollowActive`: it is in the picture, wholly or on its
+   * way in or out. `leadFollowMix`: how much of the picture it is, 0..1. `leadFollowSwing`: how far the camera has
+   * swung round the Lead to get out from behind something. `leadFollowHold`: why it is wanted and not showing, in
+   * words for the HUD, or empty. All four are the scene's to set; the picture the hands are read against comes from them.
+   */
   leadFollowActive = false;
+  leadFollowMix = 0;
+  leadFollowSwing = 0;
+  leadFollowHold = '';
   leadAwareness = '';
-  private cameraPress: { at: number; follow: boolean; held: boolean } | null = null;
+  /** Where the Lead's follow camera looks: behind the Lead, and what the right stick and a rear glance add. The scene draws from it. */
+  readonly leadRig = new LeadFollowRig();
+  /** From ?camera=follow|elevated|tactical: open on that camera this visit, whatever is saved. For checks and screenshots. */
+  readonly cameraPin: LeadCameraMode | null;
+  private cameraPress: { at: number; held: boolean; rear: boolean } | null = null;
   private rearUntil = 0;
-  private leadControlFollow = false;
+  /** The direction on the mountain that up on the stick means for the Lead just now. See `ControlFrame`. */
+  private readonly leadFrame = new ControlFrame();
   private padFocused = true;
   private padNotified = false;
   private padDigHeld = false;
@@ -362,6 +405,7 @@ export class App {
 
   constructor() {
     const params = new URLSearchParams(window.location.search);
+    this.profileSimulation = params.get('perf') === '1';
     // ?fixture=one|two|three is shorthand for a seed known to draw that many buried people.
     this.seed = (params.get('seed') ?? '').trim() || fixtureSeed(params.get('fixture')) || DEFAULT_SEED;
     this.qa = params.has('fixture');
@@ -376,6 +420,9 @@ export class App {
     // Classic/Dimensional switch (the fallback for ground hidden behind a ridge).
     const mapStart = params.get('map-start');
     if (mapStart === 'classic' || mapStart === 'dimensional') this.settings = { ...this.settings, mapMode: mapStart };
+    const camera = params.get('camera');
+    this.cameraPin = LEAD_CAMERAS.find((mode) => mode === camera) ?? null;
+    if (this.cameraPin) this.settings = { ...this.settings, ...leadCameraPatch(this.cameraPin) };
     this.sound.enabled = this.settings.sound;
     this.configureHaptics();
     this.haptics.engine.definePattern({
@@ -386,6 +433,7 @@ export class App {
     if (this.touch) this.inputSource = 'touch';
     this.hybrid = query('(any-pointer: fine)');
     this.sim = createSim(this.seed, this.settings.gear);
+    this.sim.setSnowmobilePreset(this.settings.sledPreset);
     this.sim.drainEvents();
     this.resetCharacter();
     this.enterPlayground();
@@ -400,6 +448,7 @@ export class App {
   restart(seed: string): void {
     this.seed = seed.trim() || DEFAULT_SEED;
     this.sim = createSim(this.seed, this.settings.gear);
+    this.sim.setSnowmobilePreset(this.settings.sledPreset);
     this.sim.drainEvents();
     this.resetCharacter();
     this.clearTourTools();
@@ -439,7 +488,8 @@ export class App {
 
   saveSettings(patch: Partial<Settings>): void {
     this.settings = { ...this.settings, ...patch };
-    if (patch.gamepad) this.configureHaptics();
+    if (patch.gamepad || patch.sledVibration !== undefined) this.configureHaptics();
+    if (patch.sledPreset) this.sim.setSnowmobilePreset(patch.sledPreset);
     if (patch.gamepad && !patch.gamepad.enabled && this.controllerActive) this.setInputSource('keyboard');
     this.sound.setEnabled(this.settings.sound);
     try {
@@ -457,7 +507,7 @@ export class App {
     const gp = this.settings.gamepad;
     this.haptics.setEnabled(gp.enabled && gp.vibration);
     this.haptics.setIntensity(gp.intensity);
-    this.haptics.sim.setIntensity(gp.ridingIntensity, gp.alertIntensity);
+    this.haptics.sim.setIntensity(gp.ridingIntensity, gp.alertIntensity, this.settings.sledVibration);
     if (!gp.enabled || !gp.vibration) this.hapticPreview = null;
   }
 
@@ -669,7 +719,10 @@ export class App {
     // One of them has the controls. The simulation drives the other.
     if (s.control.owner === 'moxie') this.driveMoxie(manual, dt);
     else this.driveLead(manual, dt);
+    const simStart = this.profileSimulation ? performance.now() : 0;
     this.sim.step(dt * this.speed);
+    if (this.profileSimulation) this.simulationMs = performance.now() - simStart;
+    this.stepLeadCamera(dt);
     this.noteCharacter();
     const speed = s.player.mode === 'ski' ? (s.player.ride?.speed ?? 0) : 0;
     if (dt > 0 && !s.paused) this.rideHud.accel += ((speed - this.lastSpeed) / (dt * this.speed) - this.rideHud.accel) * Math.min(1, dt * 5);
@@ -697,14 +750,17 @@ export class App {
   private driveLead(manual: boolean, dt: number): void {
     const s = this.sim.state;
     const padManual = manual && this.controllerActive;
+    if (s.player.mode === 'snowmobile') {
+      this.driveSnowmobile(manual, padManual, dt);
+      return;
+    }
     const padRide = padManual && s.player.mode === 'ski' && !s.player.hike;
     const raw = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
-    // The Chase view faces down the fall line. Use its fixed downhill reference, never its
-    // turning/orbit/rear-look yaw. Keep a held steer in the frame it started in until neutral.
-    const follow = this.leadFollowActive && this.settings.leadView === 'follow' && this.view === 'field';
     const padSteering = padRide && Math.abs(this.pad.steer) >= RIDE_RULES.carveDead;
-    if (!padSteering && length(raw) === 0) this.leadControlFollow = follow;
-    const move = this.leadControlFollow ? { x: -raw.x, y: -raw.y } : raw;
+    // What is held is read against the picture on screen when it was first held, never against the camera's orbit
+    // or a rear glance, and it keeps that reading until the hands change direction. See `ControlFrame`.
+    const facing = this.leadFrame.update(this.leadReference(), padSteering ? this.pad.steer : raw.x, padSteering ? 0 : raw.y);
+    const move = steerToWorld(raw, facing);
     if (length(move) > 0 || padSteering) {
       this.route = [];
       this.riding = false;
@@ -715,13 +771,32 @@ export class App {
     else if (padSteering) this.padGlide = true;
     else if (this.riding || s.player.moveTarget) this.padGlide = false;
     else if (this.pad.rt > 0) this.padGlide = true;
-    this.sim.setMoveInput(move, padRide ? { carve: this.padGlide ? this.pad.steer * (this.leadControlFollow ? -1 : 1) : null, tuck: this.pad.rt } : null);
+    this.sim.setMoveInput(move, padRide ? { carve: this.padGlide ? this.pad.steer * carveSide(facing) : null, tuck: this.pad.rt } : null);
     this.sim.setBrake(padManual ? this.pad.lt > 0 : manual && (this.holdBrake || this.keys.has(BRAKE_KEY)),
       padManual ? this.pad.lt : undefined);
     this.feedRoute(dt);
     if (this.riding && this.route.length === 0 && s.player.moveTarget === null) this.riding = false;
     if (manual && (this.controllerActive ? this.padDigHeld && this.pad.down(XB.a) && !this.pad.hit(XB.a) : this.holdInteract || this.keys.has('KeyE'))
       && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
+  }
+
+  private driveSnowmobile(manual: boolean, pad: boolean, dt: number): void {
+    const raw = manual && !pad ? this.moveVector() : ZERO;
+    const direct = pad
+      ? { throttle: this.pad.rt, brake: this.pad.lt, steer: this.pad.left.x }
+      : manual && this.inputSource === 'keyboard'
+        ? { throttle: Math.max(0, -raw.y), brake: Math.max(0, raw.y, this.keys.has(BRAKE_KEY) ? 1 : 0), steer: raw.x }
+        : manual && this.holdBrake ? { throttle: 0, brake: 1, steer: 0 } : null;
+    const compass = manual && !direct ? raw : ZERO;
+    if (length(compass) > .01 || (direct && Math.max(direct.throttle, direct.brake, Math.abs(direct.steer)) > .01)) {
+      this.route = [];
+      this.riding = false;
+    }
+    // A thumbstick's compass direction is read against the picture, as walking is. Pedals and handlebar are the sled's own.
+    this.sim.setMoveInput(steerToWorld(compass, this.leadFrame.update(this.leadReference(), compass.x, compass.y)));
+    this.sim.setSnowmobileControls(direct);
+    this.sim.setBrake(false);
+    this.feedRoute(dt);
   }
 
   // --- playing as Moxie ------------------------------------------------------
@@ -744,7 +819,8 @@ export class App {
     const c = this.sim.state.control;
     this.cameraPress = null;
     this.rearUntil = 0;
-    this.leadControlFollow = false;
+    this.leadFrame.reset();
+    this.leadRig.reset();
     this.switcher.reset();
     this.switchHold = 0;
     this.guestBeforeHold = null;
@@ -886,34 +962,108 @@ export class App {
     this.sound.play('click');
   }
 
-  /** Visual-only setting: does not issue any simulation command. */
-  toggleLeadView(): void {
-    if (this.settings.leadView !== 'follow' && !this.dogFollowAvailable) {
-      this.deny('The WebGL follow camera is unavailable. The elevated view is in use.');
-      return;
+  // --- the Lead's camera -----------------------------------------------------
+
+  /**
+   * The camera the Lead has: Third-Person Follow, the Elevated Guided View or the Tactical Top-Down view. It is the
+   * one in the settings, except where Third-Person Follow cannot be drawn, where it is the view from above that
+   * stands in for it. Everything that asks which camera is in use asks here.
+   */
+  get leadCamera(): LeadCameraMode {
+    return resolveLeadCamera(this.settings, { available: this.dogFollowAvailable, software: this.map.software });
+  }
+
+  /** Third-Person Follow is the picture the Lead is being seen in right now, not a view from above standing in for it. */
+  get leadFollowShown(): boolean {
+    return this.leadFollowActive && this.leadFollowMix > 0.5 && this.view === 'field' && !this.playingMoxie;
+  }
+
+  /**
+   * The way the picture the Lead is seen in faces, for reading a direction off the stick: north for every view from
+   * above, and under Third-Person Follow down the hill for a rider and the way the camera looks for anyone else.
+   * It follows what is on screen, so when a view from above stands in for the follow camera the hands go with it.
+   */
+  private leadReference(): number {
+    if (!this.leadFollowShown) return NORTH_UP;
+    const rig = this.leadRig;
+    return rig.travel === 'ride' ? rig.reference : rig.reference + this.leadFollowSwing;
+  }
+
+  /** Pick one of the Lead's cameras. Visual only: no simulation command is issued, and it is remembered. */
+  setLeadCamera(mode: LeadCameraMode): boolean {
+    if (mode === 'follow' && !this.dogFollowAvailable) {
+      this.deny('Third-Person Follow needs WebGL 2, which this browser is not providing. The view from above is in use.');
+      return false;
     }
-    const follow = this.settings.leadView !== 'follow';
-    this.saveSettings({ leadView: follow ? 'follow' : 'elevated' });
+    const changed = mode !== this.leadCamera;
+    this.saveSettings(leadCameraPatch(mode));
     this.padCameraCenter++;
     this.rearUntil = 0;
-    this.toast(follow ? 'Camera: Third-Person Follow' : 'Camera: Elevated Guided View', 'info');
-    this.haptics.sim.input('camera-change');
-    this.sound.play('click');
+    this.cameraToast(mode);
+    if (changed) {
+      this.haptics.sim.input('camera-change');
+      this.sound.play('click');
+    }
+    return true;
   }
 
-  glanceLead(): void {
-    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) this.rearUntil = this.now + 1.45;
+  /** The next of the Lead's cameras: C, a click of the right stick, and the Camera button all end here. */
+  cycleLeadCamera(): void {
+    if (this.modal || this.sim.state.paused) return;
+    if (this.playingMoxie) {
+      this.toggleDogCamera();
+      return;
+    }
+    this.setLeadCamera(nextLeadCamera(this.leadCamera, this.dogFollowAvailable));
   }
 
-  get leadCameraLook(): { x: number; y: number; rear: boolean } {
-    if (this.view !== 'field' || this.modal || this.padHud || this.sim.state.paused) return { x: 0, y: 0, rear: false };
+  /** Third-Person Follow on or off, going back to whichever view from above was last in use. */
+  toggleLeadView(): void {
+    this.setLeadCamera(this.leadCamera === 'follow' ? (this.settings.camera === 'classic' ? 'tactical' : 'elevated') : 'follow');
+  }
+
+  /** One line for the camera, replacing the last one: stepping through three cameras leaves one toast, not three. */
+  private cameraToast(mode: LeadCameraMode): void {
+    this.toasts = this.toasts.filter((t) => !t.text.startsWith('Camera: '));
+    this.toast(`Camera: ${LEAD_CAMERA_NAME[mode]} · ${LEAD_CAMERA_NOTE[mode]}`, 'info');
+  }
+
+  /** Look behind for a moment: the touch button, and a tap of J. J and a held R3 go on looking for as long as they are held. */
+  glanceLead(seconds = 1.45): void {
+    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) this.rearUntil = Math.max(this.rearUntil, this.now + seconds);
+  }
+
+  /** The player is looking behind the Lead. It turns the picture and nothing else: no direction held is read against it. */
+  get leadRear(): boolean {
+    return this.now < this.rearUntil || this.keys.has('KeyJ') || (!!this.cameraPress?.rear && this.pad.down(XB.rs));
+  }
+
+  /** Once a frame, after the simulation: where the Lead's follow camera looks. The scene draws from `leadRig`. */
+  private stepLeadCamera(dt: number): void {
+    const s = this.sim.state;
+    if (s.paused) return;
+    const p = s.player;
+    const hands = this.view === 'field' && !this.modal && !this.padHud && !this.playingMoxie;
     const cfg = this.settings.gamepad;
-    const stick = this.controllerActive ? this.pad.right : ZERO;
-    return {
-      x: clamp(stick.x * cfg.cameraSensitivity, -1, 1),
-      y: clamp(stick.y * cfg.cameraSensitivity * (cfg.invertY ? -1 : 1), -1, 1),
-      rear: this.now < this.rearUntil || !!(this.cameraPress?.follow && this.cameraPress.held && this.pad.down(XB.rs)),
-    };
+    const stick = hands && this.controllerActive && this.leadFollowShown ? this.pad.right : ZERO;
+    const riding = p.mode === 'ski' && !p.hike;
+    this.leadRig.step({
+      dt,
+      reducedMotion: this.settings.reducedMotion,
+      pos: p.pos,
+      facing: p.facing,
+      travel: riding ? 'ride' : p.mode === 'snowmobile' ? 'drive' : 'walk',
+      speed: riding ? (p.ride?.speed ?? 0) : undefined,
+      look: {
+        x: clamp(stick.x * cfg.cameraSensitivity * (cfg.invertX ? -1 : 1), -1, 1),
+        y: clamp(stick.y * cfg.cameraSensitivity * (cfg.invertY ? -1 : 1), -1, 1),
+      },
+      rear: hands && this.leadFollowActive && this.leadRear,
+      recenter: this.padCameraCenter,
+      autoRecenter: cfg.autoRecenter,
+      recenterSpeed: cfg.recenterSpeed,
+      recenterDelay: cfg.recenterDelay,
+    });
   }
 
   private moveVector(): Vec {
@@ -984,13 +1134,12 @@ export class App {
       this.toggleView();
       return;
     }
+    // R3 is the camera. Out on the snow as the Lead, a click steps to the next camera, or first puts a turned view
+    // back behind them; held, it looks behind, or from above brings the camera down to Third-Person Follow.
     if (p.hit(XB.rs) && !this.modal && !paused && !this.padHud) {
-      if (!dog && afield && (this.leadFollowActive || this.dogFollowAvailable)) {
-        this.cameraPress = { at: this.now, follow: this.settings.leadView === 'follow', held: false };
-      }
-      else if (!dog) this.cyclePadCamera();
-      else if (this.view === 'ops') this.setView('field');
-      else this.toggleDogCamera();
+      if (this.view === 'ops') this.setView('field');
+      else if (dog) this.toggleDogCamera();
+      else this.cameraPress = { at: this.now, held: false, rear: false };
       return;
     }
     const press = this.cameraPress;
@@ -1001,9 +1150,10 @@ export class App {
           this.cyclePadCamera();
           return;
         }
-      } else if (!press.held && this.now - press.at >= 0.26) {
+      } else if (!press.held && this.now - press.at >= PAD_CAMERA_HOLD) {
         press.held = true;
-        if (!press.follow) this.toggleLeadView();
+        if (this.leadFollowActive) press.rear = true;
+        else if (this.leadCamera !== 'follow' && this.dogFollowAvailable) this.setLeadCamera('follow');
       }
     }
     if (this.modal || paused || this.padHud) {
@@ -1047,11 +1197,15 @@ export class App {
     else if (p.hit(XB.down)) this.slowPace();
     else if (p.hit(XB.left)) this.cycleGuest(-1);
     else if (p.hit(XB.right)) this.cycleGuest(1);
-    else if (p.hit(XB.x)) this.holdGroup();
+    else if (p.hit(XB.x)) {
+      if (this.sim.state.player.mode === 'snowmobile' || this.sim.currentInteraction()?.id === 'recover-snowmobile')
+        this.attempt(this.sim.recoverSnowmobile(), null);
+      else this.holdGroup();
+    }
     else if (p.hit(XB.y)) this.followMe();
     else if (p.hit(XB.ls)) this.toggleHike();
     else if (p.hit(XB.a)) {
-      if (this.padTool) this.usePadTool();
+      if (this.padTool && this.sim.state.player.mode !== 'snowmobile') this.usePadTool();
       else {
         this.padDigHeld = this.sim.currentInteraction()?.id === 'dig';
         this.interact();
@@ -1093,21 +1247,15 @@ export class App {
     else this.padHud = true;
   }
 
+  /** A click of R3: a view the right stick has left turned goes back behind the Lead; one already there steps to the next camera. */
   private cyclePadCamera(): void {
-    this.padCameraCenter++;
-    if (this.view === 'ops') {
-      this.saveSettings({ camera: 'cinematic' });
-      this.setView('field');
-      this.toast('Camera: Guided Descent', 'info');
-    } else if (this.settings.leadView === 'follow') {
-      this.toggleLeadView();
-    } else if (this.settings.camera === 'cinematic') {
-      this.saveSettings({ camera: 'classic' });
-      this.toast('Camera: Classic follow', 'info');
-    } else {
-      this.setView('ops');
-      this.toast('Camera: Tactical Overview', 'info');
+    if (this.leadFollowShown && this.leadRig.turned) {
+      this.padCameraCenter++;
+      this.rearUntil = 0;
+      this.haptics.sim.input('camera-change');
+      return;
     }
+    this.cycleLeadCamera();
   }
 
   private cycleTool(direction: number): void {
@@ -1477,7 +1625,7 @@ export class App {
       return true;
     }
     const mode: TravelMode = p.mode === 'snowcat' ? 'snowcat' : 'snowmobile';
-    const avoid = p.mode === 'snowmobile' ? new Set(edgesUnderDebris(s)) : undefined;
+    const avoid = p.mode === 'snowmobile' ? this.sim.blockedSnowmobileEdges() : undefined;
     const goal = nearestOnNetwork(target, mode, avoid);
     if (!goal) return this.deny('No route there');
     if (dist(p.pos, goal.point) < 260) {
@@ -2184,8 +2332,14 @@ export class App {
       this.toggleLeadView();
       return;
     }
+    if (e.code === 'KeyC' && this.view === 'field' && !this.modal) {
+      this.cycleLeadCamera();
+      return;
+    }
     if (e.code === 'KeyJ') {
-      this.glanceLead();
+      // Held, the look behind lasts as long as the key: `leadRear` reads it. A tap is long enough to see something.
+      if (this.view === 'field' && !this.modal) this.keys.add(e.code);
+      this.glanceLead(REAR_TAP);
       return;
     }
     if (e.code === 'KeyE') {
@@ -2197,7 +2351,8 @@ export class App {
       this.rideToWaypoint();
       return;
     }
-    if (e.code === 'KeyC' && (this.playground || this.tour) && !this.modal) {
+    // C is the camera, everywhere. The gear swap it used to be is on N.
+    if (e.code === 'KeyN' && (this.playground || this.tour) && !this.modal) {
       this.setGear(this.sim.state.player.gear === 'ski' ? 'board' : 'ski');
       return;
     }

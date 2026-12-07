@@ -111,6 +111,6 @@ describe('Lead chase camera', () => {
     expect(groupAwareness([
       rider(-1, 0, { dog: true }), rider(-2, 0, { lagging: true }), rider(2, 2, { offRoute: true }),
       rider(-3, 0, { lagging: true, offRoute: true }),
-    ], (p) => p.x === -3 ? null : p.x < 0 ? 'behind' : 'off-screen')).toBe('Moxie behind · 1 guest behind · 1 falling behind · 1 off route');
+    ], (p) => p.x === -3 ? null : p.x < 0 ? 'behind' : 'right')).toBe('Moxie behind · 1 guest behind · 1 guest right · 1 falling behind · 1 off route');
   });
 });

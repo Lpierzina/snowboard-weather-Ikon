@@ -46,6 +46,7 @@ const ACTION: Record<Interaction['id'], ActionLabel> = {
   'board-lift': { title: 'Board lift', note: 'Join the queue' },
   mount: { title: 'Mount', note: 'Snowmobile' },
   dismount: { title: 'Dismount', note: 'Snowmobile' },
+  'recover-snowmobile': { title: 'Recover', note: 'Snowmobile' },
   recheck: { title: 'Inspect', note: 'Control point' },
   investigate: { title: 'Investigate', note: "Moxie's find" },
   dig: { title: 'Excavate', note: 'Hold' },
@@ -62,6 +63,9 @@ const ACTION: Record<Interaction['id'], ActionLabel> = {
 export function actionLabel(action: Interaction | null, s: MissionState): ActionLabel {
   if (!action) return { title: 'No action', note: 'Nothing in reach' };
   const base = ACTION[action.id];
+  if (action.id === 'recover-snowmobile' || (action.id === 'dismount' && s.snowmobile.motion?.status === 'bogged')) {
+    return { title: action.label, note: 'Snowmobile' };
+  }
   if (action.id === 'stabilize' && s.patient) {
     return { title: base.title, note: s.player.channel ? 'Hold still' : `Step ${Math.min(s.patient.stabilizeStep + 1, TUNING.stabilizeSteps)} of ${TUNING.stabilizeSteps}` };
   }

@@ -1078,19 +1078,28 @@ def('moxie-sit', 64, 46, 0.45, 40 / 46, (c) => dog(c, { legs: 'sit', head: 'leve
 // --- vehicles ---------------------------------------------------------------
 
 function snowmobile(c: Ctx, base: number): void {
-  // Track and ski.
+  // The field sprite retains paired skis and a separate track assembly when chase rendering is unavailable.
+  seg(c, [60, base - 7, 86, base - 7, 92, base - 12], PAL.steelDark, 3.8);
   rr(c, 8, base - 14, 50, 12, 6, INK, 0);
-  for (let x = 14; x < 54; x += 8) ell(c, x, base - 8, 2.4, 2.4, PAL.steel, 0);
+  rr(c, 11, base - 12, 44, 8, 4, '#323f50', 0);
+  for (let x = 14; x < 54; x += 8) {
+    ell(c, x, base - 8, 2.2, 2.2, PAL.steel, 0);
+    seg(c, [x + 2, base - 3, x + 4, base - 2], '#8292a7', .7);
+  }
   seg(c, [62, base - 2, 92, base - 2, 97, base - 7], INK, 6);
   seg(c, [62, base - 2, 92, base - 2, 97, base - 7], PAL.steel, 2.6);
   seg(c, [76, base - 3, 72, base - 16], INK, 5);
+  seg(c, [72, base - 14, 78, base - 8, 72, base - 5], PAL.steel, 1.8);
   // Body.
   poly(c, [10, base - 16, 14, base - 28, 46, base - 30, 60, base - 38, 80, base - 30, 88, base - 16], PAL.patrolRed, 2.5);
   poly(c, [46, base - 30, 60, base - 38, 80, base - 30, 88, base - 16, 54, base - 16], PAL.patrolRedDark, 0);
   poly(c, [60, base - 26, 86, base - 22, 87, base - 18, 58, base - 20], PAL.amber, 0);
   rr(c, 14, base - 34, 34, 8, 4, '#1d2638', 2.2);
+  seg(c, [15, base - 30, 11, base - 36, 20, base - 36], INK, 1.8);
+  rr(c, 9, base - 25, 4, 3, 1, '#ff7156', 0);
   poly(c, [58, base - 38, 64, base - 52, 70, base - 50, 72, base - 34], 'rgba(190,225,255,0.85)', 2.2);
   ell(c, 86, base - 22, 3.4, 3.4, PAL.windowHot, 2);
+  seg(c, [75, base - 29, 82, base - 26], '#e78162', 1.9);
   poly(c, [10, base - 16, 14, base - 28, 46, base - 30, 60, base - 38, 80, base - 30, 88, base - 16], null, 2.5);
 }
 

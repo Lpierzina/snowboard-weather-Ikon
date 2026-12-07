@@ -204,6 +204,7 @@ export class SimHaptics {
   private live = true;
   private rideIntensity = 1;
   private alertIntensity = 1;
+  private sledIntensity = 1;
   private moment = '';
   private stage = '';
   private completed = false;
@@ -221,9 +222,10 @@ export class SimHaptics {
 
   setLive(live: boolean): void { this.live = live; }
 
-  setIntensity(riding: number, alerts: number): void {
+  setIntensity(riding: number, alerts: number, snowmobile = 1): void {
     this.rideIntensity = riding;
     this.alertIntensity = alerts;
+    this.sledIntensity = snowmobile;
   }
 
   /** Forget the run. The next state shown is taken as it stands, and nothing already in it is played. */
@@ -255,7 +257,8 @@ export class SimHaptics {
   }
 
   private cue(pattern: HapticPatternId, source: HapticCue['source'], from: string, options?: PlayOptions, guestId?: number): void {
-    const level = pattern.startsWith('ride-') || pattern.startsWith('carve-') || pattern.startsWith('dog-') ? this.rideIntensity : this.alertIntensity;
+    const level = pattern.startsWith('sled-') ? this.rideIntensity * this.sledIntensity
+      : pattern.startsWith('ride-') || pattern.startsWith('carve-') || pattern.startsWith('dog-') ? this.rideIntensity : this.alertIntensity;
     const gain = options?.gain;
     const scaled = typeof gain === 'object'
       ? { strong: (gain.strong ?? 1) * level, weak: (gain.weak ?? 1) * level, leftTrigger: (gain.leftTrigger ?? 1) * level, rightTrigger: (gain.rightTrigger ?? 1) * level }
@@ -285,6 +288,9 @@ export class SimHaptics {
     this.attach(state);
     const dog = state.control.owner === 'moxie';
     switch (event.kind) {
+      case 'snowmobile':
+        if (!dog) this.cue(`sled-${event.cue}`, 'event', `snowmobile:${event.cue}`, { gain: clamp(event.strength, 0, 1) });
+        break;
       case 'ride':
         // The Lead riding by themselves is theirs to feel, not the hands that are on Moxie.
         if (dog) break;

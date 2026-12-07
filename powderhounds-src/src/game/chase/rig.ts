@@ -12,6 +12,15 @@ export type SolidAt = (x: number, y: number, h: number, margin: number) => boole
 /** Moxie as the camera needs her: a sphere that holds the whole dog, nose to tail tip and paws to ears. */
 export const DOG_BOUND = { radius: 31, height: 18 } as const;
 export const LEAD_BOUND = { radius: 48, height: 33 } as const;
+/** The Lead on the snowmobile: longer than a standing rider, and seated lower. */
+export const SLED_BOUND = { radius: 62, height: 29 } as const;
+/**
+ * With the boom pinned straight behind and no higher shot to be had, the camera swings round the Lead to the first
+ * of these that gives it room: a turn each way, nearest first. It comes back once straight behind is clear again.
+ * Only for a Lead going slower than `below`: at speed whatever is behind them is gone in a frame or two, and a
+ * camera that jumped aside for every trunk would be worse than one that pulled in for it.
+ */
+const ESCAPE = { turns: [0.5, 1, 1.5, 2], pinned: 28, enough: 0.6, clear: 0.72, back: 2.2, below: 14 } as const;
 /**
  * The contract's `cameraDistance` is in the simulation's own small units (18..60, 34 unless set). The dog is about
  * 58 world units from nose to tail tip, so the boom is that figure times this.
@@ -42,8 +51,14 @@ export interface RigInput {
   swoop: number;
   /** The field camera this one rises to and comes down from. */
   field: { x: number; y: number; zoom: number };
-  /** Omitted for the original Moxie framing. Lead controls never read this visual yaw. */
-  lead?: { groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number };
+  /**
+   * Omitted for the original Moxie framing.
+   *
+   * `direct`: `heading` is already where the camera should look, eased by whoever worked it out, and is taken as it
+   * is. Left out, the rig comes round to `heading` by its own law. `vehicle` is 0..1: how far the framing has gone
+   * from a standing rider's to the snowmobile's.
+   */
+  lead?: { groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number; direct?: boolean; vehicle?: number; distance?: number };
 }
 
 export const wrap = (a: number): number => {
@@ -92,7 +107,18 @@ export class ChaseRig {
   private room = 0;
   private side = 0;
   private ahead = 0;
+  private sled = 0;
   private ready = false;
+  /**
+   * How far the camera has swung round the subject to get out from behind something, in radians: 0 with a clear
+   * shot from straight behind. It is part of `yaw`, so whoever reads a stick against the picture sees it too.
+   */
+  swing = 0;
+
+  /** Where the camera looks with nothing added: behind the subject, before the orbit and before any swing. */
+  get followYaw(): number {
+    return this.follow;
+  }
 
   constructor(
     /** The ground under any point, exactly as the rules have it. */
@@ -106,6 +132,7 @@ export class ChaseRig {
   /** Forget the last frame: the next step starts from behind her, with nothing easing in. */
   snap(): void {
     this.ready = false;
+    this.swing = 0;
   }
 
   static boomFor(distance: number | undefined): number {
@@ -115,8 +142,13 @@ export class ChaseRig {
 
   step(input: RigInput): void {
     const { dt, pos, reduced, lead } = input;
-    const bound = lead ? LEAD_BOUND : DOG_BOUND;
     const ease = (rate: number): number => (this.ready ? 1 - Math.exp(-dt * rate) : 1);
+    this.sled += (clamp(lead?.vehicle ?? 0, 0, 1) - this.sled) * ease(3);
+    const sled = lead ? this.sled : 0;
+    const bound = !lead ? DOG_BOUND : sled <= 0 ? LEAD_BOUND : {
+      radius: LEAD_BOUND.radius + (SLED_BOUND.radius - LEAD_BOUND.radius) * sled,
+      height: LEAD_BOUND.height + (SLED_BOUND.height - LEAD_BOUND.height) * sled,
+    };
     const w = (this.width = Math.max(1, input.width));
     const h = (this.height = Math.max(1, input.height));
     const aspect = w / h;
@@ -127,7 +159,7 @@ export class ChaseRig {
     this.room += ((lead?.groupRoom ?? 0) - this.room) * ease(3);
     this.side += ((lead?.groupSide ?? 0) - this.side) * ease(3);
     this.ahead += ((lead?.groupAhead ?? 0) - this.ahead) * ease(3);
-    const sprint = reduced ? 0 : lead ? 0.105 * pace + this.room * 0.045 : 0.07 * smooth(120, 205, input.speed);
+    const sprint = reduced ? 0 : lead ? (0.105 + 0.03 * sled) * pace + this.room * 0.045 : 0.07 * smooth(120, 205, input.speed);
     this.kick += (sprint - this.kick) * ease(2.5);
     const fov = base + (reduced ? 0 : this.kick);
 
@@ -137,8 +169,8 @@ export class ChaseRig {
     let rate = reduced ? 2.3 : lead ? 3.2 : 4.2;
     rate *= 1 - 0.82 * smooth(2.0, 3.0, Math.abs(delta));
     if (input.speed < 1) rate *= 0.35;
-    this.follow = this.ready ? wrap(this.follow + delta * ease(rate)) : input.heading;
-    const yaw = wrap(this.follow + input.orbit);
+    this.follow = this.ready && !lead?.direct ? wrap(this.follow + delta * ease(rate)) : wrap(input.heading);
+    const behind = wrap(this.follow + input.orbit);
 
     const c = input.clear;
     const usable = c.r - c.l >= 80 && c.b - c.t >= 80 ? c : { l: 0, t: 0, r: w, b: h };
@@ -151,33 +183,74 @@ export class ChaseRig {
     const focal = h / 2 / Math.tan(fov / 2);
     const room = Math.max(40, Math.min(ax - usable.l, usable.r - ax, ay - usable.t, usable.b - ay) - 10);
     const fit = (bound.radius * focal) / room;
-    const want = Math.max(lead ? 200 + (reduced ? 0 : 58 * pace + 36 * this.room) : ChaseRig.boomFor(input.distance), fit);
+    const want = Math.max(lead ? (200 + 34 * sled) * (lead.distance ?? 1)
+      + (reduced ? 0 : (58 + 26 * sled) * pace + 36 * this.room) : ChaseRig.boomFor(input.distance), fit);
 
     const ground = this.ground(pos.x, pos.y);
     const fh = ground + bound.height + input.jump * (reduced ? 0.25 : 0.55);
     this.focusH = this.ready && Math.abs(fh - this.focusH) < 160 ? this.focusH + (fh - this.focusH) * ease(reduced ? 7 : 13) : fh;
     this.focusH = Math.max(ground + bound.height * 0.7, this.focusH);
 
-    const cy = Math.cos(yaw);
-    const sy = Math.sin(yaw);
-    // The hill along the line of sight: the camera rides parallel to it, so a descent is seen down the slope.
-    const grade = (this.ground(pos.x + cy * 40, pos.y + sy * 40) - this.ground(pos.x - cy * 40, pos.y - sy * 40)) / 80;
-    this.grade += (grade - this.grade) * ease(3.2);
-    let pitch = clamp((lead ? 0.48 + lead.pitch : PITCH.rest) - Math.atan(this.grade) * (lead ? 0.64 : 0.9), PITCH.min, PITCH.steep);
-
     // Test the whole boom, not just its end. Close obstructions retract it immediately;
     // seek a higher shot when otherwise pinned against the subject. Outward recovery is eased.
+    // The hill along a line of sight: the camera rides parallel to it, so a descent is seen down the slope.
+    const gradeAlong = (yaw: number): number => {
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      return (this.ground(pos.x + cy * 40, pos.y + sy * 40) - this.ground(pos.x - cy * 40, pos.y - sy * 40)) / 80;
+    };
+    const shot = (yaw: number, slope: number): { pitch: number; limit: number } => {
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      let pitch = clamp((lead ? 0.48 - 0.05 * sled + lead.pitch : PITCH.rest) - Math.atan(slope) * (lead ? 0.64 : 0.9), PITCH.min, PITCH.steep);
+      const reach = (tilt: number): number =>
+        this.clearDistance(pos, this.focusH, -cy * Math.cos(tilt), -sy * Math.cos(tilt), Math.sin(tilt), want, 6);
+      let limit = reach(pitch);
+      if (limit < want * 0.72) {
+        for (let tilt = pitch + 0.13; tilt <= PITCH.max + 0.13; tilt += 0.13) {
+          const raised = Math.min(tilt, PITCH.max);
+          const room = reach(raised);
+          if (room > limit) { pitch = raised; limit = room; }
+          if (limit >= want * 0.94 || raised === PITCH.max) break;
+        }
+      }
+      return { pitch, limit };
+    };
+    // Pinned from straight behind, at every height: look for room to one side, the side already swung to first.
+    // Only the Lead's camera does this. Moxie's is turned by the player and stays where it is put.
+    let view = wrap(behind + this.swing);
+    this.grade += (gradeAlong(view) - this.grade) * ease(3.2);
+    let found = shot(view, this.grade);
+    if (lead) {
+      const was = this.swing;
+      const straight = was === 0 ? found : shot(behind, gradeAlong(behind));
+      if (straight.limit >= want * ESCAPE.clear) {
+        this.swing = Math.abs(was) < 0.004 ? 0 : was * (1 - ease(ESCAPE.back));
+      } else if (found.limit < ESCAPE.pinned && input.speed < ESCAPE.below) {
+        const first = was < 0 ? -1 : 1;
+        search: for (const turn of ESCAPE.turns) {
+          for (const side of [first, -first]) {
+            const tried = shot(wrap(behind + side * turn), gradeAlong(wrap(behind + side * turn)));
+            if (tried.limit < want * ESCAPE.enough) continue;
+            // A camera with nowhere to be is not eased out of it: it is put where there is room.
+            this.swing = side * turn;
+            this.grade = gradeAlong(wrap(behind + this.swing));
+            break search;
+          }
+        }
+      }
+      if (this.swing !== was) {
+        view = wrap(behind + this.swing);
+        found = shot(view, this.grade);
+      }
+    } else this.swing = 0;
+    const yaw = view;
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
     const reach = (tilt: number, distance: number): number =>
       this.clearDistance(pos, this.focusH, -cy * Math.cos(tilt), -sy * Math.cos(tilt), Math.sin(tilt), distance, 6);
-    let limit = reach(pitch, want);
-    if (limit < want * 0.72) {
-      for (let tilt = pitch + 0.13; tilt <= PITCH.max + 0.13; tilt += 0.13) {
-        const raised = Math.min(tilt, PITCH.max);
-        const room = reach(raised, want);
-        if (room > limit) { pitch = raised; limit = room; }
-        if (limit >= want * 0.94 || raised === PITCH.max) break;
-      }
-    }
+    const pitch = found.pitch;
+    const limit = found.limit;
     let shown = this.pitch + (pitch - this.pitch) * ease(pitch > this.pitch ? 12 : 2.2);
     let available = shown === pitch ? limit : reach(shown, want);
     if (available < 28 && limit > available) { shown = pitch; available = limit; }

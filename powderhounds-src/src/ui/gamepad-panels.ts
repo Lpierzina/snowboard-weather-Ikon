@@ -35,9 +35,11 @@ export function gamepadPrompts(app: App): string {
         ['A', app.targeting ? 'Target' : app.tourTool || app.tourMove !== null ? 'Place' : 'Select'], ['X', 'HUD'],
         ...(!app.targeting && !app.tourTool && app.tourMove === null ? [['Y', 'Waypoint']] : []), ['B', 'Back']]
       : [
-        ['LS', player.mode === 'ski' ? 'Carve' : 'Move'], ['RS', 'Look'],
+        ['LS', player.mode === 'snowmobile' ? 'Steer' : player.mode === 'ski' ? 'Carve' : 'Move'],
+        ['RS', 'Look'], ['R3', app.leadFollowShown && app.leadRig.turned ? 'Recenter' : 'Camera'],
         ...(player.mode === 'ski' && !player.hike ? [['LT/RT', 'Brake / Tuck'], ['L3', 'Hike']] : player.hike ? [['L3', 'Clip in']] : []),
-        ['A', 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools'],
+        ...(player.mode === 'snowmobile' ? [['RT', 'Throttle'], ['LT', 'Brake / Reverse'], ['X', 'Recover'], ['A', 'Dismount stopped']]
+          : [['A', 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),
         ['View', 'Map'], ['Menu', 'Pause'],
@@ -91,12 +93,15 @@ export function commandsOverlay(app: App): string {
   </div></div>`;
 }
 
-export const PAD_TOGGLES = ['enabled', 'invertY', 'vibration', 'swapBumpers'] as const;
+export const PAD_TOGGLES = ['enabled', 'invertY', 'invertX', 'autoRecenter', 'vibration', 'swapBumpers'] as const;
 export const PAD_RANGES = {
   steerSensitivity: [0.5, 1.6, 0.05],
   leftDeadZone: [0.05, 0.4, 0.01],
   rightDeadZone: [0.05, 0.4, 0.01],
   cameraSensitivity: [0.5, 1.6, 0.05],
+  followDistance: [0.8, 1.45, 0.05],
+  recenterSpeed: [0.5, 1.6, 0.05],
+  recenterDelay: [0.5, 2.5, 0.05],
   intensity: [0, 1, 0.05],
   ridingIntensity: [0, 1, 0.05],
   alertIntensity: [0, 1, 0.05],
@@ -113,11 +118,15 @@ export function gamepadSettingsPanel(app: App, vibrationStatus: string): string 
     return `<label class="pad-range" data-key="${id}"><b>${label} <output>${Math.round(gp[id] * 100)}%</output></b><input type="range" aria-label="${label}" data-pad-range="${id}" min="${min}" max="${max}" step="${step}" value="${gp[id]}"></label>`;
   };
   return `<section class="pad-settings" aria-labelledby="gamepad-title">
-    <h3 id="gamepad-title">Gamepad</h3>
+    <h3 id="gamepad-title">Gamepad &amp; follow camera</h3>
     ${toggle('enabled', 'Xbox controller', 'Turning this off leaves keyboard, mouse and touch enabled')}
     ${range('steerSensitivity', 'Steering sensitivity')}${range('leftDeadZone', 'Left-stick dead zone')}
     ${range('rightDeadZone', 'Right-stick dead zone')}${range('cameraSensitivity', 'Camera sensitivity')}
     ${toggle('invertY', 'Invert camera Y', 'Field camera only; map cursor stays screen-relative')}
+    ${toggle('invertX', 'Invert camera X', 'Third-Person Follow only: stick right turns the view left')}
+    ${toggle('autoRecenter', 'Recenter the follow camera', gp.autoRecenter ? 'Goes back behind the Lead once you let the stick go and are moving' : 'Off: the view stays where the stick leaves it. Click R3 to put it back')}
+    ${range('followDistance', 'Lead follow distance')}
+    ${range('recenterSpeed', 'Lead recenter speed')}${range('recenterDelay', 'Lead recenter delay')}
     ${toggle('swapBumpers', 'Swap bumpers', 'Reverse previous and next bindings')}
     <h4>Vibration</h4>
     <p class="sheet__note">${esc(vibrationStatus)}. Turning vibration off does not disable visual or audio alerts.</p>

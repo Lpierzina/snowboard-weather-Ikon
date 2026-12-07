@@ -11,6 +11,13 @@ export interface GamepadSettings {
   rightDeadZone: number;
   cameraSensitivity: number;
   invertY: boolean;
+  /** Stick right turns the follow camera left. */
+  invertX: boolean;
+  /** The follow camera goes back behind the Lead by itself once the stick is let go and they are moving. */
+  autoRecenter: boolean;
+  followDistance: number;
+  recenterSpeed: number;
+  recenterDelay: number;
   vibration: boolean;
   intensity: number;
   ridingIntensity: number;
@@ -20,7 +27,8 @@ export interface GamepadSettings {
 
 export const GAMEPAD_DEFAULTS: Readonly<GamepadSettings> = {
   enabled: true, steerSensitivity: 1, leftDeadZone: 0.18, rightDeadZone: 0.2,
-  cameraSensitivity: 1, invertY: false, vibration: true, intensity: 0.7,
+  cameraSensitivity: 1, invertY: false, invertX: false, autoRecenter: true, vibration: true, intensity: 0.7,
+  followDistance: 1, recenterSpeed: 1, recenterDelay: 1,
   ridingIntensity: 0.65, alertIntensity: 1, swapBumpers: false,
 };
 
@@ -36,6 +44,11 @@ export function gamepadSettings(saved?: Partial<GamepadSettings>): GamepadSettin
     rightDeadZone: clamp(finite(saved?.rightDeadZone, d.rightDeadZone), 0.05, 0.4),
     cameraSensitivity: clamp(finite(saved?.cameraSensitivity, d.cameraSensitivity), 0.5, 1.6),
     invertY: saved?.invertY === true,
+    invertX: saved?.invertX === true,
+    autoRecenter: typeof saved?.autoRecenter === 'boolean' ? saved.autoRecenter : d.autoRecenter,
+    followDistance: clamp(finite(saved?.followDistance, d.followDistance), .8, 1.45),
+    recenterSpeed: clamp(finite(saved?.recenterSpeed, d.recenterSpeed), .5, 1.6),
+    recenterDelay: clamp(finite(saved?.recenterDelay, d.recenterDelay), .5, 2.5),
     vibration: typeof saved?.vibration === 'boolean' ? saved.vibration : d.vibration,
     intensity: clamp(finite(saved?.intensity, d.intensity)),
     ridingIntensity: clamp(finite(saved?.ridingIntensity, d.ridingIntensity)),

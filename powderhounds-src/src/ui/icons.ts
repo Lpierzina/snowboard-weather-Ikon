@@ -11,6 +11,7 @@ export const ICON = {
   'ridge-cannon': svg('<path d="M4 17.5 16.5 6l3 3L8 21"/><path d="M15 4.5 19.5 9"/><circle cx="6" cy="19" r="2.6"/><path d="M19 3l2-1M21 6h2M17.5 1.5v-1"/>'),
   drone: svg('<rect x="9" y="10" width="6" height="5" rx="1.5"/><path d="M9 12H5M15 12h4"/><path d="M2 8.5h6M16 8.5h6"/><path d="M5 12V8.5M19 12V8.5"/><circle cx="12" cy="17.5" r="1.2" fill="currentColor"/>'),
   snowcat: svg('<rect x="2" y="15" width="17" height="5" rx="2.5"/><path d="M4 15V9h6l3 6"/><path d="M10 9h4l3 6"/><path d="M19 13l3-2v8"/><circle cx="6" cy="17.5" r="0.8" fill="currentColor"/><circle cx="10.5" cy="17.5" r="0.8" fill="currentColor"/><circle cx="15" cy="17.5" r="0.8" fill="currentColor"/>'),
+  snowmobile: svg('<path d="M3 16h10a2 2 0 0 1 0 4H4a2 2 0 0 1 0-4zm0 0 2-4h5l4-3 5 3 2 4H3m14 0 1 4h3l2-2m-9-9 1-4h3"/>'),
   helicopter: svg('<path d="M3 5h16"/><path d="M11 5v3"/><path d="M6 8h7c4 0 6 3 6 5.5S17.5 17 15 17H9c-2 0-3-1.5-3-3Z"/><path d="M6 11H2l-.5-3"/><path d="M8 20h9M10 17v3M15 17v3"/>'),
   map: svg('<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2Z"/><path d="M9 4v14M15 6v14"/>'),
   field: svg('<path d="M2 20 9 7l4 7 3-4 6 10Z"/><circle cx="17.5" cy="5.5" r="1.8"/>'),
