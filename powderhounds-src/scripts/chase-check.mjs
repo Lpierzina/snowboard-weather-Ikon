@@ -163,6 +163,7 @@ try {
     await page.keyboard.press('m');
     await until(() => window.__powderhounds.view === 'ops' && window.__powderhounds.fieldPerformance.chase.active === false);
     assert.equal(await page.getByRole('group', { name: 'Marker tools' }).count(), 0, 'Moxie does not get the Lead’s map editing tools');
+    assert.equal(await page.locator('.cmd--switch:visible').count(), 0, 'the field switch button does not cover the operations map');
     await shot('chase-6-map');
     await page.keyboard.press('m');
     await until(() => window.__powderhounds.view === 'field' && window.__powderhounds.fieldPerformance.chase.mix === 1);
