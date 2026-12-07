@@ -5,7 +5,8 @@ import { ChaseRig, SLED_BOUND } from '../src/game/chase/rig';
 import { SHEET, SpriteList } from '../src/game/chase/renderer';
 import { SLED, SLED_MAX_VERTICES, SLED_VERTEX, SNOWMOBILE, SnowmobileMesh, snowmobileRack, type SnowmobileBuild, type SnowmobilePose } from '../src/game/chase/snowmobile';
 import { FX, FX_BUDGET, FX_SHEET, FxTrace, SnowmobileEffects, fxPixels, type FxList, type FxSource } from '../src/game/chase/snowmobile-effects';
-import { MAX_SLEDS, SLED_RANGE, SnowmobileVisuals } from '../src/game/chase/snowmobile-visuals';
+import { leadSnowmobileLoad, MAX_SLEDS, SLED_RANGE, SnowmobileVisuals } from '../src/game/chase/snowmobile-visuals';
+import { newSnowmobile } from '../src/sim/snowmobile';
 
 const flat = (): number => 0;
 const FRAME = 1 / 60;
@@ -533,6 +534,21 @@ describe('snowmobile actors', () => {
   };
   const parked = (id: string, x = 0): SnowmobilePose => ({ id, x, y: 0, heading: 0, speed: 0 });
 
+  it('uses the full suspension range and keeps a dismounted sled settled without spinning its track', () => {
+    const motion = newSnowmobile({ x: 0, y: 0 });
+    expect(leadSnowmobileLoad(motion, true)).toEqual({ suspension: 0, spin: 0, bog: 0 });
+    expect(leadSnowmobileLoad({ ...motion, suspension: 1 }, true).suspension).toBe(1);
+    const loaded = { suspension: 0, spin: .85, bog: 1 };
+    expect(leadSnowmobileLoad(loaded, true)).toEqual({ suspension: -1, spin: .85, bog: 1 });
+    expect(leadSnowmobileLoad(undefined, false)).toEqual({ suspension: 0, spin: 0, bog: 0 });
+
+    const visuals = new SnowmobileVisuals();
+    run(visuals, { ...parked('lead'), powder: 1, ...leadSnowmobileLoad(loaded, false) }, 120);
+    expect(visuals.find('lead')!.dug).toBeCloseTo(1, 1);
+    expect(visuals.find('lead')!.track).toBe(0);
+    expect(visuals.effects.stats.particles).toBe(0);
+  });
+
   it('draws a machine from no more than where it is, and builds one standing still only once', () => {
     const visuals = new SnowmobileVisuals();
     visuals.update([parked('a')], 0, false, flat, eye);
@@ -719,7 +735,7 @@ describe('snowmobile actors', () => {
     const free = new SnowmobileVisuals();
     run(free, { id: 'a', x: 0, y: 0, heading: 0, speed: 0, throttle: 0, powder: 1 }, 120);
     const stuck = new SnowmobileVisuals();
-    run(stuck, { id: 'a', x: 0, y: 0, heading: 0, speed: 0, throttle: 1, powder: 1, spin: 1, bog: 1 }, 120);
+    run(stuck, { id: 'a', x: 0, y: 0, heading: 0, speed: 0, throttle: 1, powder: 1, ...leadSnowmobileLoad({ suspension: .3, spin: 1, bog: 1 }, true) }, 120);
     expect(stuck.find('a')!.dug).toBeCloseTo(1, 1);
     expect(stuck.find('a')!.mesh.marks.tail[2]).toBeLessThan(free.find('a')!.mesh.marks.tail[2] - 2);
     // Going nowhere with the track spinning, it is still throwing snow.

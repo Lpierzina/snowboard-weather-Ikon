@@ -41,6 +41,7 @@ import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
 import type { Chase, ChaseFrame, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { snowmobileRack, type SnowmobilePose } from './chase/snowmobile';
+import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
@@ -1063,7 +1064,7 @@ export class WorldScene extends Phaser.Scene {
       speed: mounted ? motion?.forward ?? 0 : 0, rider: mounted ? 'lead' : null,
       roll: parked || !motion ? undefined : motion.status === 'tipped' ? motion.tipped * 1.48 : clamp(motion.roll, -.68, .68),
       pitch: parked || !motion ? undefined : clamp(motion.pitch, -.66, .66),
-      suspension: mounted && motion ? clamp((motion.suspension - .3) / .7, -1, 1) : 0,
+      ...leadSnowmobileLoad(parked ? undefined : motion, mounted),
       steering: mounted ? motion?.steer : 0, airHeight: mounted ? motion?.clearance : 0,
       throttle: mounted ? motion?.throttle : 0, brake: mounted ? motion?.brake : 0,
       powder: motion?.snow === 'deep' ? 1 : motion?.snow === 'soft' ? .5 : 0,

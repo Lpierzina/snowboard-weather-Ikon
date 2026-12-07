@@ -4,6 +4,7 @@
 // given and never answers back: the machine goes where the rules put it.
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
+import { SNOWMOBILE as SLED_PHYSICS, type SnowmobileState } from '../../sim/snowmobile';
 import { SnowmobileMesh, type SnowmobileBuild, type SnowmobilePose } from './snowmobile';
 import { FxTrace, SnowmobileEffects, type FxList, type FxSource } from './snowmobile-effects';
 
@@ -13,6 +14,22 @@ export const MAX_SLEDS = 3;
 export const SLED_RANGE = { detail: 520, far: 2600 } as const;
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+/** Match the rendered suspension and track load to the Lead sled's simulated state. */
+export function leadSnowmobileLoad(
+  motion: Pick<SnowmobileState, 'suspension' | 'spin' | 'bog'> | undefined,
+  mounted: boolean,
+): Pick<SnowmobilePose, 'suspension' | 'spin' | 'bog'> {
+  const rest = SLED_PHYSICS.suspensionRest;
+  const travel = mounted ? (motion?.suspension ?? rest) - rest : 0;
+  return {
+    suspension: clamp(travel / (travel < 0 ? rest : 1 - rest), -1, 1),
+    spin: mounted ? (motion?.spin ?? 0) : 0,
+    // A dismounted sled can still be bogged, but its belt has stopped.
+    bog: motion?.bog ?? 0,
+  };
+}
+
 /** Eases toward a target and arrives, so a machine that has stopped changing stops being rebuilt. */
 const toward = (value: number, target: number, k: number): number => {
   const next = value + (target - value) * k;
