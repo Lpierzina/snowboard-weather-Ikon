@@ -7,9 +7,11 @@
 
 export interface V2 { x: number; y: number }
 export type HeightAt = (x: number, y: number) => number;
+export type SolidAt = (x: number, y: number, h: number, margin: number) => boolean;
 
 /** Moxie as the camera needs her: a sphere that holds the whole dog, nose to tail tip and paws to ears. */
 export const DOG_BOUND = { radius: 31, height: 18 } as const;
+export const LEAD_BOUND = { radius: 48, height: 33 } as const;
 /**
  * The contract's `cameraDistance` is in the simulation's own small units (18..60, 34 unless set). The dog is about
  * 58 world units from nose to tail tip, so the boom is that figure times this.
@@ -40,6 +42,8 @@ export interface RigInput {
   swoop: number;
   /** The field camera this one rises to and comes down from. */
   field: { x: number; y: number; zoom: number };
+  /** Omitted for the original Moxie framing. Lead controls never read this visual yaw. */
+  lead?: { groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number };
 }
 
 export const wrap = (a: number): number => {
@@ -78,11 +82,16 @@ export class ChaseRig {
   readonly anchor = { x: 0, y: 0 };
   near = NEAR;
   far = FAR;
+  safe = true;
   /** The lens: focal scale across and up, and where on the picture (-1..1) the line of sight lands. */
   readonly lens = { sx: 1, sy: 1, ox: 0, oy: 0 };
   private grade = 0;
   private focusH = 0;
   private kick = 0;
+  private roll = 0;
+  private room = 0;
+  private side = 0;
+  private ahead = 0;
   private ready = false;
 
   constructor(
@@ -91,7 +100,7 @@ export class ChaseRig {
     /** A cheaper ground for long rays. */
     private readonly coarse: HeightAt = ground,
     /** True where solid scenery stands: the camera does not go inside it. */
-    private readonly blocked: (x: number, y: number) => boolean = () => false,
+    private readonly blocked: SolidAt = () => false,
   ) {}
 
   /** Forget the last frame: the next step starts from behind her, with nothing easing in. */
@@ -105,7 +114,8 @@ export class ChaseRig {
   }
 
   step(input: RigInput): void {
-    const { dt, pos, reduced } = input;
+    const { dt, pos, reduced, lead } = input;
+    const bound = lead ? LEAD_BOUND : DOG_BOUND;
     const ease = (rate: number): number => (this.ready ? 1 - Math.exp(-dt * rate) : 1);
     const w = (this.width = Math.max(1, input.width));
     const h = (this.height = Math.max(1, input.height));
@@ -113,14 +123,18 @@ export class ChaseRig {
 
     // Wide enough across on a tall phone, without stretching the edges on a wide desktop.
     const base = clamp(2 * Math.atan(Math.tan(0.4) / Math.min(1.9, aspect)) * 1.02, 0.86, 1.3);
-    const sprint = reduced ? 0 : 0.07 * smooth(120, 205, input.speed);
+    const pace = lead ? smooth(10, 106, input.speed) : 0;
+    this.room += ((lead?.groupRoom ?? 0) - this.room) * ease(3);
+    this.side += ((lead?.groupSide ?? 0) - this.side) * ease(3);
+    this.ahead += ((lead?.groupAhead ?? 0) - this.ahead) * ease(3);
+    const sprint = reduced ? 0 : lead ? 0.105 * pace + this.room * 0.045 : 0.07 * smooth(120, 205, input.speed);
     this.kick += (sprint - this.kick) * ease(2.5);
-    const fov = base + this.kick;
+    const fov = base + (reduced ? 0 : this.kick);
 
     // The camera swings round behind her as she turns. Running straight at it she is left to come: the view does
     // not whip round through her, it comes round once she has turned away.
     const delta = wrap(input.heading - this.follow);
-    let rate = reduced ? 2.3 : 4.2;
+    let rate = reduced ? 2.3 : lead ? 3.2 : 4.2;
     rate *= 1 - 0.82 * smooth(2.0, 3.0, Math.abs(delta));
     if (input.speed < 1) rate *= 0.35;
     this.follow = this.ready ? wrap(this.follow + delta * ease(rate)) : input.heading;
@@ -128,82 +142,113 @@ export class ChaseRig {
 
     const c = input.clear;
     const usable = c.r - c.l >= 80 && c.b - c.t >= 80 ? c : { l: 0, t: 0, r: w, b: h };
-    const ax = (usable.l + usable.r) / 2;
-    const ay = usable.t + (usable.b - usable.t) * 0.6;
+    const ax = (usable.l + usable.r) / 2 - (lead && !reduced ? this.side * (usable.r - usable.l) * 0.08 : 0);
+    // At speed, leave more of the picture above the Lead for the line they are riding into.
+    const trail = this.ahead * (this.ahead < 0 ? 1 - pace : 1) * 0.035;
+    const ay = usable.t + (usable.b - usable.t) * (lead ? 0.64 + (reduced ? 0 : pace * 0.08 + trail) : 0.6);
 
     // Far enough back that all of her is inside what the HUD leaves clear.
     const focal = h / 2 / Math.tan(fov / 2);
     const room = Math.max(40, Math.min(ax - usable.l, usable.r - ax, ay - usable.t, usable.b - ay) - 10);
-    const fit = (DOG_BOUND.radius * focal) / room;
-    let want = Math.max(ChaseRig.boomFor(input.distance), fit);
+    const fit = (bound.radius * focal) / room;
+    const want = Math.max(lead ? 200 + (reduced ? 0 : 58 * pace + 36 * this.room) : ChaseRig.boomFor(input.distance), fit);
 
     const ground = this.ground(pos.x, pos.y);
-    const fh = ground + DOG_BOUND.height + input.jump * (reduced ? 0.25 : 0.55);
+    const fh = ground + bound.height + input.jump * (reduced ? 0.25 : 0.55);
     this.focusH = this.ready && Math.abs(fh - this.focusH) < 160 ? this.focusH + (fh - this.focusH) * ease(reduced ? 7 : 13) : fh;
+    this.focusH = Math.max(ground + bound.height * 0.7, this.focusH);
 
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     // The hill along the line of sight: the camera rides parallel to it, so a descent is seen down the slope.
     const grade = (this.ground(pos.x + cy * 40, pos.y + sy * 40) - this.ground(pos.x - cy * 40, pos.y - sy * 40)) / 80;
     this.grade += (grade - this.grade) * ease(3.2);
-    let pitch = clamp(PITCH.rest - Math.atan(this.grade) * 0.9, PITCH.min, PITCH.steep);
+    let pitch = clamp((lead ? 0.48 + lead.pitch : PITCH.rest) - Math.atan(this.grade) * (lead ? 0.64 : 0.9), PITCH.min, PITCH.steep);
 
-    // Retract on contact; ease back out when the ground behind her clears.
-    const obstructed = (distance: number, tilt: number) => {
-      const reach = distance * Math.cos(tilt);
-      return this.blocked(pos.x - cy * reach, pos.y - sy * reach);
-    };
-    for (let i = 0; i < 6 && want > BOOM.min * 0.6; i++) {
-      if (!obstructed(want, pitch)) break;
-      want *= 0.82;
+    // Test the whole boom, not just its end. Close obstructions retract it immediately;
+    // seek a higher shot when otherwise pinned against the subject. Outward recovery is eased.
+    const reach = (tilt: number, distance: number): number =>
+      this.clearDistance(pos, this.focusH, -cy * Math.cos(tilt), -sy * Math.cos(tilt), Math.sin(tilt), distance, 6);
+    let limit = reach(pitch, want);
+    if (limit < want * 0.72) {
+      for (let tilt = pitch + 0.13; tilt <= PITCH.max + 0.13; tilt += 0.13) {
+        const raised = Math.min(tilt, PITCH.max);
+        const room = reach(raised, want);
+        if (room > limit) { pitch = raised; limit = room; }
+        if (limit >= want * 0.94 || raised === PITCH.max) break;
+      }
     }
-    if (want < this.boom && obstructed(this.boom, pitch)) this.boom = want;
-    else this.boom += (want - this.boom) * ease(want < this.boom ? 9 : 4);
-    // The fit is a promise, not a preference.
-    if (this.boom < fit) this.boom = fit;
-
-    // Not under the snow, and not with a ridge between the lens and the dog.
-    while (pitch < PITCH.max && !this.clear(pos, this.focusH, cy, sy, pitch, this.boom, 1)) pitch += 0.05;
-    this.pitch += (pitch - this.pitch) * ease(pitch > this.pitch ? 14 : 2.2);
-    let shown = this.pitch;
-    while (shown < PITCH.max && (!this.clear(pos, this.focusH, cy, sy, shown, this.boom, 0.45) || obstructed(this.boom, shown))) shown += 0.03;
+    let shown = this.pitch + (pitch - this.pitch) * ease(pitch > this.pitch ? 12 : 2.2);
+    let available = shown === pitch ? limit : reach(shown, want);
+    if (available < 28 && limit > available) { shown = pitch; available = limit; }
+    this.boom = Math.min(available, this.boom + (want - this.boom) * ease(4.5));
+    // A standing rider starting inside a lift column has no useful full-body shot.
+    // Moxie can stand under/alongside a prop at the Kestrel regroup: if the boom
+    // escaped that initial overlap, keep her controls in the clear follow view.
+    this.safe = this.boom >= 24 && (!lead || !this.blocked(pos.x, pos.y, ground + bound.height, 0));
     this.pitch = shown;
+    this.roll += ((reduced ? 0 : clamp(lead?.bank ?? 0, -0.035, 0.035)) - this.roll) * ease(4);
     this.yaw = yaw;
     this.fov = fov;
     this.ready = true;
 
     // The way in and out: up to where the field view looks straight down, north at the top, and back.
-    const e = smooth(0, 1, input.swoop);
+    let e = smooth(0, 1, input.swoop);
+    // A transitional pose can sweep into a bank even when both endpoint poses are clear.
+    // If so, finish its visual dissolve from a safe follow position.
+    if (e > 0 && e < 1 && this.safe) {
+      const xy = { x: input.field.x + (pos.x - input.field.x) * e, y: input.field.y + (pos.y - input.field.y) * e };
+      const z = this.ground(input.field.x, input.field.y) * (1 - e) + this.focusH * e;
+      const pp = Math.PI / 2 + (shown - Math.PI / 2) * e;
+      const py = TOP_YAW + wrap(yaw - TOP_YAW) * e;
+      const high = h / 2 / Math.tan(base / 2) / Math.max(0.05, input.field.zoom);
+      const d = Math.exp(Math.log(high) * (1 - e) + Math.log(this.boom) * e);
+      if (this.clearDistance(xy, z, -Math.cos(py) * Math.cos(pp), -Math.sin(py) * Math.cos(pp), Math.sin(pp), d, 4) < d) e = 1;
+    }
     const top = e < 1;
     const fieldFocal = h / 2 / Math.tan(base / 2);
     const high = fieldFocal / Math.max(0.05, input.field.zoom);
     const fx = top ? input.field.x + (pos.x - input.field.x) * e : pos.x;
     const fy = top ? input.field.y + (pos.y - input.field.y) * e : pos.y;
     const fz = top ? this.ground(input.field.x, input.field.y) * (1 - e) + this.focusH * e : this.focusH;
-    const dist = top ? Math.exp(Math.log(high) * (1 - e) + Math.log(this.boom) * e) : this.boom;
+    const dist = top ? Math.exp(Math.log(high) * (1 - e) + Math.log(Math.max(24, this.boom)) * e) : Math.max(24, this.boom);
     const p = top ? Math.PI / 2 + (shown - Math.PI / 2) * e : shown;
     const y = top ? TOP_YAW + wrap(yaw - TOP_YAW) * e : yaw;
     const f = top ? base + (fov - base) * e : fov;
     this.anchor.x = top ? w / 2 + (ax - w / 2) * e : ax;
     this.anchor.y = top ? h / 2 + (ay - h / 2) * e : ay;
-    this.place(fx, fy, fz, y, p, dist, f, aspect);
+    this.place(fx, fy, fz, y, p, dist, f, aspect, reduced ? 0 : this.roll * e);
   }
 
-  /** The boom from the dog to the lens stays this far above the snow all the way along. */
-  private clear(pos: V2, focusH: number, cy: number, sy: number, pitch: number, boom: number, margin: number): boolean {
-    const flat = Math.cos(pitch);
-    const rise = Math.sin(pitch);
-    for (let i = 1; i <= 10; i++) {
-      const t = i / 10;
-      const d = boom * t;
-      const hh = focusH + rise * d;
-      const need = (2 + 7 * t) * margin + 1.5;
-      if (hh < this.ground(pos.x - cy * flat * d, pos.y - sy * flat * d) + need) return false;
+  /** Nearest obstruction along a ray. Features stay solid; only foliage shading can thin. */
+  private clearDistance(at: V2, h: number, dx: number, dy: number, dz: number, length: number, margin: number): number {
+    const steps = Math.max(1, Math.ceil(length * Math.max(Math.hypot(dx, dy) / 8, Math.abs(dz) / 12)));
+    // The existing summit spawn can overlap a visual lift column. A boom may start
+    // there, but its lens must stand outside it; never skip a second obstruction.
+    let leaving = margin > 0 && this.blocked(at.x, at.y, h, 0);
+    for (let i = 1; i <= steps; i++) {
+      const d = length * i / steps;
+      const x = at.x + dx * d, y = at.y + dy * d, z = h + dz * d;
+      // The rider can stand next to a trunk or wall. Build clearance along the boom,
+      // keeping full clearance at the lens even when it retracts all the way in.
+      const pad = margin * Math.min(1, d / 22);
+      if (z < this.ground(x, y) + pad + 1) return leaving ? 0 : length * (i - 1) / steps;
+      if (this.blocked(x, y, z, pad)) {
+        if (leaving && d <= 24) continue;
+        return leaving ? 0 : length * (i - 1) / steps;
+      }
+      leaving = false;
     }
-    return true;
+    return leaving ? 0 : length;
   }
 
-  private place(fx: number, fy: number, fz: number, yaw: number, pitch: number, dist: number, fov: number, aspect: number): void {
+  lineVisible(at: V2, h: number, to: V2, z: number): boolean {
+    const dx = to.x - at.x, dy = to.y - at.y, dz = z - h;
+    const d = Math.hypot(dx, dy, dz);
+    return d === 0 || this.clearDistance(at, h, dx / d, dy / d, dz / d, d, 0) === d;
+  }
+
+  private place(fx: number, fy: number, fz: number, yaw: number, pitch: number, dist: number, fov: number, aspect: number, roll: number): void {
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const cp = Math.cos(pitch);
@@ -214,6 +259,15 @@ export class ChaseRig {
     f[0] = cp * cy; f[1] = cp * sy; f[2] = -sp;
     r[0] = -sy; r[1] = cy; r[2] = 0;
     u[0] = sp * cy; u[1] = sp * sy; u[2] = cp;
+    if (roll !== 0) {
+      const cr = Math.cos(roll);
+      const sr = Math.sin(roll);
+      for (let i = 0; i < 3; i++) {
+        const x = r[i];
+        r[i] = x * cr + u[i] * sr;
+        u[i] = u[i] * cr - x * sr;
+      }
+    }
     this.focus[0] = fx; this.focus[1] = fy; this.focus[2] = fz;
     this.viewYaw = yaw;
     const e = this.eye;

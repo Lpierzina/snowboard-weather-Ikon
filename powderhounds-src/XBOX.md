@@ -15,7 +15,7 @@ The browser build uses the Gamepad API's `standard` layout. Connect an Xbox Seri
 | LB / RB | Previous / next equipment; A uses it | Previous / next marker tool during route editing; otherwise Fit Resort / switch map style |
 | D-pad | Up: group/headcount and Moxie menu. Down: Slow the Pace when offered. Left/right: inspect the previous/next guest | Snap to a nearby selectable feature in that direction |
 | Left stick click (L3) | Walk / Hike or clip back in, where available | — |
-| Right stick click (R3) | Cycle Guided Descent, Classic follow and Tactical Overview | Return to Guided Descent |
+| Right stick click (R3) | Tap to cycle elevated views and Tactical Overview; hold to enter Third-Person Follow. While following, hold to look behind or tap to return to elevated | Return to the field |
 | View / Menu | Operations Map / pause | Field / pause |
 
 Use the **D-pad**, **A**, and **B** in menus and while browsing HUD controls. Up/down moves through controls, left/right adjusts sliders, and the **right stick** scrolls read-only text. To pick a route preset, inspect the zone you selected, or select `Meet the Group`, open HUD controls with **X** on the map. **B** puts the focus back on the map without changing the route. `Classic 2D` is always the fallback when the Dimensional Map cannot show the ground under a ridge.
@@ -47,6 +47,7 @@ Pause → Settings → Gamepad has sensitivity, both dead zones, camera Y invers
 
 - Phaser renders and ticks `App.frame`; keyboard input is handled by `App`, not Phaser's input plugin. Pointer/touch gestures share the scene's world projection, hit test and `App.worldClick`. Touch buttons and desktop panels share the HUD action dispatcher; the controller also activates these controls.
 - WASD/arrows move, B brakes, V switches Walk / Hike, E interacts (hold for digging), and U switches between Auto/Riding and full HUD. R/T/Y request Hold, Follow and Slow respectively on tours. M switches map/field; F fits, P changes map style, G follows the route, Space pauses, and 1–8 use the existing equipment.
+- **K** toggles the Lead's Third-Person Follow, and **J** gives a quick rear glance. You can also enable follow under Pause → Settings and tap **Look behind** in the touch HUD. In follow, movement uses a fixed downhill reference: right steers toward screen-right in the forward view, even during a rear glance. A held input stays in its original frame until released. The right stick's sensitivity and Y inversion apply to follow look.
 - Controller input selects the same zones, places the same marker types, and invokes the same abilities and simulation checks. It does not create patrol tools, search locations, mission gates or guest behavior. Analog riding uses the same ski and snowboard model; option changes do not change keyboard bindings.
 
 ## Windows acceptance

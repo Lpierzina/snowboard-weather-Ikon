@@ -183,10 +183,18 @@
 .mox--card .mox__status {
   min-height: 2.6em;
 }
-.mox__lead {
+.mox__lead,
+.mox__lead-detail {
   margin: 0;
   font-size: 12px;
   color: var(--snow-dim);
+}
+.mox--line .mox__lead {
+  flex-basis: 100%;
+  text-align: center;
+}
+.mox__lead-detail {
+  color: var(--muted);
 }
 .mox__lead b {
   margin-right: 4px;

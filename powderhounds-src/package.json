@@ -13,6 +13,7 @@
     "e2e": "node scripts/e2e.mjs",
     "gamepad-check": "node scripts/gamepad-check.mjs",
     "moxie-check": "node scripts/moxie-check.mjs",
+    "lead-follow-check": "node scripts/lead-follow-check.mjs",
     "map-check": "node scripts/map-check.mjs",
     "touch-check": "node scripts/touch-check.mjs",
     "camera-check": "node scripts/camera-check.mjs",

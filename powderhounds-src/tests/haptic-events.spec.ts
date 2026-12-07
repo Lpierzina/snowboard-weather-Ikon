@@ -137,6 +137,35 @@ describe('lift haptics', () => {
   });
 });
 
+describe('Lead search teamwork haptics', () => {
+  it('pulses at discrete milestones, without buzzing as the Lead advances', () => {
+    const state = shiftState();
+    const sink = new Sink();
+    const adapter = new SimHaptics(sink);
+    state.control.owner = 'moxie';
+    adapter.observe(state);
+    const r = state.control.leadResponse;
+    Object.assign(r, { basis: 'clue', phase: 'securing-group', since: state.clock.shift });
+    expect(adapter.observe(state).map((c) => c.pattern)).toEqual(['lead-copy']);
+    r.phase = 'approaching';
+    expect(adapter.observe(state)).toEqual([]);
+    r.distance = 100;
+    expect(adapter.observe(state)).toEqual([]);
+    r.phase = 'staged';
+    expect(adapter.observe(state).map((c) => c.pattern)).toEqual(['lead-staged']);
+    expect(adapter.observe(state)).toEqual([]);
+    r.basis = 'alert';
+    r.phase = 'approaching';
+    expect(adapter.observe(state).map((c) => c.pattern)).toEqual(['lead-response']);
+    r.phase = 'staged';
+    expect(adapter.observe(state)).toEqual([]);
+    for (const id of ['camera-change', 'lead-copy', 'lead-staged', 'lead-response'] as const) {
+      expect(HAPTIC_PATTERNS[id].priority).toBeLessThan(HAPTIC_PATTERNS['guest-boundary-outside'].priority);
+      expect(HAPTIC_PATTERNS[id].priority).toBeLessThan(HAPTIC_PATTERNS['avalanche-active'].priority);
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The table
 // ---------------------------------------------------------------------------

@@ -1075,7 +1075,7 @@ const PACE_TOUCH: [string, string] = ['Slow', 'Beside Hold and Follow. Eases the
 
 const CONTROLLER_KEYS: [string, string][] = [
   ['Left stick / L3', 'Steer gently or carve hard; click to Walk / Hike or clip back in. Move in any direction when on foot'],
-  ['Right stick / R3', 'Look around the Lead; let go to recenter. Click to switch field camera modes'],
+  ['Right stick / R3', 'Look around the Lead; release the stick to recenter. Hold R3 to enter Third-Person Follow; hold again to look behind. Tap R3 to return or cycle elevated/map views'],
   ['LT / RT', 'Brake progressively / tuck to reduce drag. Zoom out / in on the Operations Map'],
   ['A / B', 'Interact (hold to dig), use a tool or confirm / cancel or browse the field HUD'],
   ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
@@ -1091,14 +1091,19 @@ export function helpOverlay(app: App): string {
   const tourKeys = pace ? [...TOUR_KEYS.slice(0, 2), PACE_KEY, ...TOUR_KEYS.slice(2)] : TOUR_KEYS;
   const tourTaps = pace ? [TOUR_TOUCH[0], PACE_TOUCH, ...TOUR_TOUCH.slice(1)] : TOUR_TOUCH;
   const playground = app.playground !== null;
-  const keys = playground ? [...RIDE_KEYS, ...PLAYGROUND_KEYS] : tour ? [...RIDE_KEYS, ...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G' && k !== 'W A S D / arrows')] : CONTROLS;
+  const keys: [string, string][] = [
+    ...(playground ? [...RIDE_KEYS, ...PLAYGROUND_KEYS] : tour ? [...RIDE_KEYS, ...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G' && k !== 'W A S D / arrows')] : CONTROLS),
+    ['K / J', 'Switch Lead camera / look behind in Third-Person Follow. Movement is relative to the downhill view, even when you look back'],
+  ];
   const taps = playground
     ? [...RIDE_TOUCH, ['Skis / Board', 'Beside the brake. Changes what you ride. You have to be stopped'] as [string, string], ['Stations', 'Open the sheet and tap a station to be set down there'] as [string, string]]
     : tour
       ? [...RIDE_TOUCH, ...tourTaps, ...TOUCH_CONTROLS.filter(([k]) => k !== 'Follow Route' && k !== 'Stick, lower left')]
       : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
-  const controls = app.controllerActive ? table(CONTROLLER_KEYS) : app.touch ? `${table(taps)}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}` : table(keys);
+  const controls = app.controllerActive ? table(CONTROLLER_KEYS) : app.touch
+    ? `${table([...taps, ['Lead camera', 'Choose Third-Person Follow in Settings. Tap Look behind while riding']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
+    : table(keys);
   const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
   if (playground) {
     return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title"><div class="sheet">
@@ -1131,17 +1136,26 @@ export function settingsOverlay(app: App): string {
     ${toggle('sound', st.sound, 'Sound', 'Every sound cue also has a visible cue')}
     ${toggle('reducedMotion', st.reducedMotion, 'Reduced motion', 'Instant view changes, less snow, no shake')}
     ${toggle('shake', st.shake === 'subtle', 'Camera shake', st.shake === 'subtle' ? 'Subtle' : 'Off')}
-    ${toggle('camera', st.camera === 'cinematic' && !st.reducedMotion, 'Riding camera', st.reducedMotion ? 'Off with reduced motion: the classic view, fixed on you' : st.camera === 'cinematic' ? 'Looks ahead of you and eases back with speed' : 'Classic: fixed on you, one zoom')}
+    ${app.dogFollowAvailable ? toggle('leadView', st.leadView === 'follow', 'Third-Person Follow (Lead)', st.leadView === 'follow' ? 'Behind the Lead. Turn off for Elevated Guided View' : 'Elevated Guided View is selected') : ''}
+    ${toggle('camera', st.camera === 'cinematic' && !st.reducedMotion, 'Elevated riding camera', st.reducedMotion ? 'Off with reduced motion: the classic view, fixed on you' : st.camera === 'cinematic' ? 'Looks ahead of you and eases back with speed' : 'Classic: fixed on you, one zoom')}
     ${toggle('rideHud', st.rideHud, 'Riding HUD', st.rideHud ? 'Panels step back while you ride. Hover, focus or U brings them up' : 'Off: every panel stays up while you ride')}
     ${
       app.map.available
-        ? toggle('mapMode', app.mapMode === 'dimensional', 'Dimensional map', app.mapMode === 'dimensional' ? 'The operations map shows the mountain in relief. Off for the classic top-down map' : 'Off: the classic top-down map. The field view is top-down either way') +
+        ? toggle('mapMode', app.mapMode === 'dimensional', 'Dimensional map', app.mapMode === 'dimensional' ? 'The operations map shows the mountain in relief. Off for the classic top-down map' : 'Off: the classic top-down map. Does not change the field camera') +
           toggle('terrain', st.terrain === 'high', 'Terrain detail', st.terrain === 'high' ? 'High: the full mountain mesh and every tree' : 'Low: a lighter mesh and forest, for a slower machine')
         : '<p class="sheet__note">Dimensional map: not available. This browser is not providing WebGL 2, so the classic top-down map is in use.</p>'
     }
     ${gamepadSettingsPanel(app, app.vibrationStatus)}
     ${button('close-overlay', 'Done', { primary: true })}
   </div></div>`;
+}
+
+export function leadCameraStrip(app: App): string {
+  if (!app.leadFollowActive || app.view !== 'field' || app.playingMoxie || app.modal) return '';
+  return `<div class="lead-camera-strip" data-key="lead-camera-strip">
+    ${app.leadAwareness ? `<span aria-label="Off-screen group">${esc(app.leadAwareness)}</span>` : ''}
+    ${app.touch ? button('lead-rear', 'Look behind', { small: true }) : ''}
+  </div>`;
 }
 
 export function pauseOverlay(app: App): string {

@@ -236,6 +236,24 @@ async function verify() {
       rumbleCalls: window.moxiePad.rumble.length,
     };
   });
+  const waitForClueResponse = async () => {
+    // Keep sniffing in place using the normal gamepad binding. No bark, dig, or test
+    // position is passed to the actual rescue response.
+    await set({ button: B.lt, value: 1 });
+    try {
+      await until(() => window.__powderhounds.state.control.leadResponse.basis === 'clue');
+    } finally {
+      await set({ button: B.lt, value: 0 });
+    }
+    const snapshot = await state();
+    assert.equal(snapshot.control.owner, 'moxie');
+    assert.ok(snapshot.control.leadResponse.confidence >= 0.52);
+    assert.ok(dist(snapshot.moxie.pos, snapshot.control.leadResponse.destination) < 3, 'the first destination is Moxie’s reported point');
+    assert.ok(snapshot.radio.some((r) => r.from === 'Lead' && r.text.startsWith('Copy, Moxie. Strong scent')));
+    assert.ok(!snapshot.people.some((p) => p.locatedBy === 'moxie'), 'Lead responds before the find');
+    assert.equal(snapshot.patient, null);
+    return snapshot;
+  };
 
   await click('#start-patrol');
   if ((await state()).seed !== seed) await click(`.seed[data-seed="${seed}"]`);
@@ -274,7 +292,10 @@ async function verify() {
     const { sniffed, interaction } = await searchViaPad(destination, 'Strong scent here', approach);
     assert.ok(sniffed, 'Moxie sampled the avalanche scent');
     assert.match(interaction, /Investigate/);
-    await page.waitForTimeout(200);
+    const clue = await waitForClueResponse();
+    assert.equal(clue.search.strike, null);
+    assert.equal(clue.control.leadResponse.group, null, 'patrol does not invent a tour group');
+    if (captures) await page.screenshot({ path: join(captures, `${region}_moxie_clue_response.png`) });
     await set({ button: B.x, value: 1 });
     try {
       await until(() => {
@@ -353,7 +374,7 @@ async function verify() {
     });
   }
 
-  finishRecording = await record(context, page);
+  if (!exercise) finishRecording = await record(context, page);
   await set({ axes: [0, 0.75, 0, 0] });
   await page.waitForTimeout(330);
   await set({ axes: [0, 0, 0, 0] });
@@ -441,10 +462,22 @@ async function verify() {
     const destination = await page.evaluate(() => window.moxieExercise());
     await until(() => window.__powderhounds.state.phase === 'incident');
     assert.equal((await state()).tour.headcount.separated, 1);
+    finishRecording = await record(context, page);
     await page.waitForTimeout(140);
     const { sniffed, interaction } = await searchViaPad(destination, 'Bark');
     assert.ok(sniffed, 'the fictional scent cue was readable during the search');
     assert.match(interaction, /Bark/);
+    const clue = await waitForClueResponse();
+    await until((pos) => {
+      const { control, player, tour } = window.__powderhounds.state;
+      const r = control.leadResponse;
+      return control.owner === 'moxie' && r.basis === 'clue' && r.group?.gathered === r.group?.of
+        && tour.headcount.withGroup === 7 && Math.hypot(player.pos.x - pos.x, player.pos.y - pos.y) > 5
+        && (r.phase === 'approaching' || r.phase === 'staged');
+    }, clue.player.pos);
+    if (captures) await page.screenshot({ path: join(captures, 'hourglass_moxie_lead_approaching.png') });
+    await until(() => window.__powderhounds.state.control.leadResponse.phase === 'staged');
+    if (captures) await page.screenshot({ path: join(captures, 'hourglass_moxie_lead_staged.png') });
     await press(B.y);
     await until(() => window.__powderhounds.state.people.some((p) => p.locatedBy === 'moxie'));
     await until(() => window.__powderhounds.state.tour.alert?.held);
@@ -455,20 +488,21 @@ async function verify() {
   }
 
   // Collect display pacing and the game's own renderer counters without recording overhead.
+  const handoff = exercise ? (await state()).player.pos : null;
   await switchPad('lead');
   if (exercise) {
+    assert.ok(dist((await state()).player.pos, handoff) < 1, 'handoff keeps the Lead at the response point');
     await press(B.a);
     await until(() => window.__powderhounds.state.phase === 'tour' && window.__powderhounds.state.tour.headcount.withGroup === 8);
     await page.waitForTimeout(700);
+    await finishRecording(true);
+    finishRecording = async () => {};
     assert.ok(await page.evaluate(() => window.moxieFinishTour()), 'the original route still completes after rejoining the guest');
     await until(() => window.__powderhounds.state.phase === 'debrief');
     const finished = await state();
     const home = finished.debrief.tour.headcount.filter((guest) => guest.status === 'at-lodge').length;
     assert.equal(home, 8);
     assert.ok(finished.tour.incidents.some((incident) => incident.foundBy.includes('moxie')));
-    await page.waitForTimeout(1300);
-    await finishRecording(true);
-    finishRecording = async () => {};
     assert.deepEqual(errors, [], 'no browser exceptions');
     console.log(JSON.stringify({ scenario: seed, group: home, reunitedBy: 'Moxie and Lead' }));
     await context.close();

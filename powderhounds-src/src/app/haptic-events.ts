@@ -211,6 +211,9 @@ export class SimHaptics {
   private alerted = false;
   private owner: MissionState['control']['owner'] = 'lead';
   private airborne = false;
+  private responsePhase: MissionState['control']['leadResponse']['phase'] = 'idle';
+  private responseBasis: MissionState['control']['leadResponse']['basis'] = null;
+  private responseSince: number | null = null;
 
   constructor(sink: HapticSink) {
     this.sink = sink;
@@ -246,6 +249,9 @@ export class SimHaptics {
     this.alerted = false;
     this.owner = state.control.owner;
     this.airborne = state.control.moxie.jumpHeight > 0;
+    this.responsePhase = state.control.leadResponse.phase;
+    this.responseBasis = state.control.leadResponse.basis;
+    this.responseSince = state.control.leadResponse.since;
   }
 
   private cue(pattern: HapticPatternId, source: HapticCue['source'], from: string, options?: PlayOptions, guestId?: number): void {
@@ -375,11 +381,10 @@ export class SimHaptics {
   }
 
   /**
-   * A refusal the player has just been given on screen: a tool Moxie has no hands for, or a switch that cannot happen
-   * yet. It never reaches the rules, so it comes from App and not from an event.
+   * A camera change or refused input is visible feedback from App, not a simulation event.
    */
-  input(pattern: Extract<HapticPatternId, 'control-denied'>): void {
-    this.cue(pattern, 'input', 'refused');
+  input(pattern: Extract<HapticPatternId, 'control-denied' | 'camera-change'>): void {
+    this.cue(pattern, 'input', pattern === 'camera-change' ? 'camera mode' : 'refused');
   }
 
   /** Who is being played, and whether Moxie has left the snow: both written by the rules, neither announced. */
@@ -392,6 +397,19 @@ export class SimHaptics {
     const airborne = c.moxie.jumpHeight > 0;
     if (airborne && !this.airborne && c.owner === 'moxie' && !state.paused) this.cue('dog-jump', 'state', 'control.moxie.jumpHeight');
     this.airborne = airborne;
+    const r = c.leadResponse;
+    if (c.owner === 'moxie' && !state.paused) {
+      if (r.basis === 'clue' && r.since !== null && r.since !== this.responseSince)
+        this.cue('lead-copy', 'state', 'control.leadResponse.clue');
+      if (r.basis === 'clue' && r.phase === 'staged' && this.responsePhase !== 'staged')
+        this.cue('lead-staged', 'state', 'control.leadResponse.staged');
+      if (r.basis === 'alert' && (r.phase === 'approaching' || r.phase === 'staged')
+        && (this.responseBasis !== 'alert' || (this.responsePhase !== 'approaching' && this.responsePhase !== 'staged')))
+        this.cue('lead-response', 'state', 'control.leadResponse.alert');
+    }
+    this.responsePhase = r.phase;
+    this.responseBasis = r.basis;
+    this.responseSince = r.since;
   }
 
   private observeRide(state: MissionState): void {

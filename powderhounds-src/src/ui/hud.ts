@@ -519,12 +519,16 @@ export class Hud {
       case 'dialog-cancel':
         app.cancelDialog();
         break;
+      case 'lead-rear':
+        app.glanceLead();
+        break;
       case 'set': {
         const on = d.value === '1';
         if (d.key === 'sound') app.saveSettings({ sound: on });
         else if (d.key === 'reducedMotion') app.saveSettings({ reducedMotion: on, ...(on ? { shake: 'off' as const } : {}) });
         else if (d.key === 'shake') app.saveSettings({ shake: on ? 'subtle' : 'off' });
         else if (d.key === 'camera') app.saveSettings({ camera: on ? 'cinematic' : 'classic' });
+        else if (d.key === 'leadView' && on !== (app.settings.leadView === 'follow')) app.toggleLeadView();
         else if (d.key === 'rideHud') app.saveSettings({ rideHud: on });
         else if (d.key === 'mapMode') app.setMapMode(on ? 'dimensional' : 'classic');
         else if (d.key === 'terrain') app.saveSettings({ terrain: on ? 'high' : 'low' });
@@ -918,7 +922,7 @@ export class Hud {
       this.slots.bottom,
       dog
         ? `${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
-        : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
+        : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.leadCameraStrip(app)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
     );
     const mapTools = app.modal ? '' : panels.mapTools(app);
     // Stepped back for the ride, the radio is one passing line when someone calls. The riding controls card takes its room while it is up.

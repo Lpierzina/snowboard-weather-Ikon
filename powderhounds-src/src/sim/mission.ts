@@ -11,8 +11,8 @@
 
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, normalize, pointInPolygon, scale, sub } from './geometry';
-import { characterSwitchBlock, newControlOwnership } from './control';
-import type { DogInput } from './control';
+import { LEAD_RESPONSE, characterSwitchBlock, idleLeadResponse, newControlOwnership } from './control';
+import type { DogInput, LeadResponse, LeadResponseBlock, LeadResponsePhase } from './control';
 import type { BuriedTruth, IncidentTruth } from './dispatch';
 import { classifyEntry, dispatchCall, planIncident } from './dispatch';
 import { droneAirborne, newDrone, planFlight, stepDroneFlight } from './drone';
@@ -31,6 +31,8 @@ import {
   stepSnowcat,
 } from './evacuation';
 import type { GuestBrain } from './guests';
+import { PointTracker, leadGroundBlock, leadResponseWords, leadSegmentBlock, lookBlock, planLeadRoute, LEAD_WALK } from './lead-response';
+import type { GroundOpen, LeadTarget } from './lead-response';
 import { countGuestsIn, createGuests, guestsNear, patrolLiftEvent, shakeGuestsIn, stepGuests } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, LiftNetwork, liftAccepting, liftPosition, liftTerrainIssue } from './lifts';
 import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
@@ -52,7 +54,7 @@ import {
 import type { Rng } from './rng';
 import { stream } from './rng';
 import type { HitKind } from './obstacles';
-import { OBSTACLE, clearAt, moveThrough, wayAround } from './obstacles';
+import { OBSTACLE, moveThrough, wayAround } from './obstacles';
 import { MoxiePlayer } from './moxie-player';
 import type { RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
@@ -201,6 +203,13 @@ export class MissionSim {
   private readonly dogDriver = new MoxiePlayer();
   private leadAutonomy = false;
   private leadAttempt: { target: Vec; gap: number; since: number } | null = null;
+  /** Where Moxie has stood on strong scent while she is played. Her own position and reading, nothing else. */
+  private readonly moxiePoint = new PointTracker();
+  /** The Lead's checked way to what Moxie has found: the turn to walk to first, or what is wrong with it. */
+  private leadRoute: { goal: Vec; range: number; via: Vec | null; block: LeadResponseBlock | null; stuck: boolean; checked: number | null } | null = null;
+  private leadTook: { basis: LeadTarget['basis']; at: Vec; since: number } | null = null;
+  private readonly leadCalls = new Set<string>();
+  private leadReported = false;
   protected guestBrains: GuestBrain[];
   protected guestRng: Rng;
   protected nextId = 1;
@@ -533,7 +542,7 @@ export class MissionSim {
     const c = s.control;
     c.owner = c.owner === 'lead' ? 'moxie' : 'lead';
     c.leadStatus = '';
-    this.leadAttempt = null;
+    this.standDownLead();
     this.dogDriver.transfer(s);
     c.notice = `NOW PLAYING: ${c.owner === 'lead' ? 'LEAD' : 'MOXIE'}`;
     c.noticeUntil = s.clock.shift + 2.4;
@@ -549,6 +558,7 @@ export class MissionSim {
     if (s.control.owner !== 'moxie') return;
     s.control.owner = 'lead';
     this.clearLeadInput();
+    this.standDownLead();
     this.dogDriver.settleForTransition(s);
     s.control.notice = notice ? 'NOW PLAYING: LEAD' : '';
     s.control.noticeUntil = notice ? s.clock.shift + 2.4 : 0;
@@ -568,12 +578,24 @@ export class MissionSim {
     this.state.player.moveTarget = null;
   }
 
+  /** Whoever is at the Lead's controls now starts clean: nothing of Moxie's is being answered. */
+  protected standDownLead(): void {
+    this.leadAttempt = null;
+    this.leadRoute = null;
+    this.leadTook = null;
+    this.leadCalls.clear();
+    this.moxiePoint.clear();
+    Object.assign(this.state.control.leadResponse, idleLeadResponse());
+  }
+
   protected driveInactiveLead(dt: number): void {
     if (this.state.control.owner !== 'moxie') return;
     this.leadAutonomy = true;
+    this.leadReported = false;
     try {
       this.clearLeadInput();
       this.stepInactiveLead(dt);
+      if (!this.leadReported) this.reportLeadResponse('idle', null);
     } finally {
       this.leadAutonomy = false;
     }
@@ -599,36 +621,169 @@ export class MissionSim {
 
   protected resetLeadNavigation(): void {
     this.leadAttempt = null;
+    this.leadRoute = null;
   }
 
   protected stepInactiveLead(_dt: number): void {
     const s = this.state;
-    const found = this.latestMoxieAlert();
-    if (s.phase === 'incident' && found && !s.patient) {
-      this.approachMoxieAlert(found.center, 55);
+    const target = this.moxieTarget();
+    if (target && !s.patient) {
+      this.respondToMoxie(target);
       return;
     }
     this.setBrake(true);
+    // With a patient in hand the Lead does not walk away from them, whatever Moxie has.
+    if (target) this.reportLeadResponse('blocked', target, 'patient');
     this.leadStatus(s.phase === 'practice' ? 'Lead is standing by' : 'Lead is holding for your next patrol decision');
   }
 
-  /** Move only on a visible alert and only across safe ground. Human tools and treatment are never automated. */
-  protected approachMoxieAlert(center: Vec, range: number): void {
-    const p = this.state.player;
-    if (p.mode !== 'foot' || dist(p.pos, center) <= range) {
-      this.setBrake(true);
-      this.leadStatus('At the response point. Switch to Lead to check the find and decide what to do.', true);
+  /**
+   * What of Moxie's there is for the Lead to answer: her marked alert first, and failing that the point she is
+   * holding on scent. Both are places every view already has. A marked alert is the newer word, so it ends the point.
+   */
+  protected moxieTarget(): LeadTarget | null {
+    if (this.state.phase !== 'incident') return null;
+    const found = this.alertTarget();
+    if (found) {
+      this.moxiePoint.clear();
+      return found;
+    }
+    const point = this.moxiePoint.current;
+    return point ? { basis: 'clue', at: point.at, range: LEAD_RESPONSE.standoff, confidence: point.strength } : null;
+  }
+
+  protected alertTarget(): LeadTarget | null {
+    const found = this.latestMoxieAlert();
+    return found ? { basis: 'alert', at: found.center, range: 55, confidence: null } : null;
+  }
+
+  /** What the Lead is doing about Moxie, for the HUD and the input layer. The words are `leadStatus`. */
+  protected reportLeadResponse(phase: LeadResponsePhase, target: LeadTarget | null, block: LeadResponseBlock | null = null, group: LeadResponse['group'] = null): void {
+    const s = this.state;
+    const r = s.control.leadResponse;
+    this.leadReported = true;
+    if (!target) {
+      this.leadRoute = null;
+      this.leadTook = null;
+      if (r.phase !== 'idle' || r.basis !== null) Object.assign(r, idleLeadResponse());
       return;
     }
-    const aim = wayAround(p.pos, center);
-    const dir = normalize(sub(aim, p.pos));
-    const ahead = add(p.pos, scale(dir, 9));
-    if (this.leadNavigationStalled(center) || length(dir) < 0.01 || !clearAt(ahead, OBSTACLE.rider) || !this.dogGroundOpen(ahead)) {
-      this.leadStatus('The approach is blocked. Switch to Lead to choose a safe way to the find.', true);
-      return;
+    let took = this.leadTook;
+    if (!took || took.basis !== target.basis || dist(took.at, target.at) > 1) {
+      took = this.leadTook = { basis: target.basis, at: { ...target.at }, since: s.clock.shift };
+      if (target.basis === 'clue') this.say('Lead', 'Copy, Moxie. Strong scent received; checking access.', 'info');
     }
-    this.setMoveInput(scale(dir, 0.65));
-    this.leadStatus('I see Moxie’s alert. Approaching to check it.', true);
+    r.phase = phase;
+    r.basis = target.basis;
+    r.confidence = target.confidence;
+    r.destination = took.at;
+    r.distance = dist(s.player.pos, target.at);
+    r.standoff = target.range;
+    r.block = block;
+    r.since = took.since;
+    r.group = group;
+  }
+
+  /** The Lead's line, and the same line on the radio the first time each stage of one response is reached. */
+  private leadSays(target: LeadTarget, phase: LeadResponsePhase, block: LeadResponseBlock | null): void {
+    const text = leadResponseWords(target.basis, phase, block);
+    const key = `${target.basis}:${Math.round(target.at.x)}:${Math.round(target.at.y)}:${phase}`;
+    const first = !this.leadCalls.has(key);
+    this.leadCalls.add(key);
+    if (this.state.control.leadStatus === text) return;
+    this.state.control.leadStatus = text;
+    if (first && phase !== 'preparing') this.say('Lead', text, 'info');
+  }
+
+  /** Responders do not inherit the dog's incident access exceptions or reopen a rechecked sector. */
+  protected responseGroundOpen(q: Vec, _group: LeadResponse['group'] = null): boolean {
+    const z = zoneAt(q);
+    return !z || (z.kind !== 'boundary' && this.state.zones[z.id].status === 'open');
+  }
+
+  /**
+   * Go to what Moxie has found, on foot, and stop short of it. Only across ground that has been checked the whole
+   * way: on the map, off rock, and open to crew. Everything after arriving is the player's: the probe, the shovel,
+   * treatment and the way out are never automated.
+   */
+  protected respondToMoxie(target: LeadTarget, group: LeadResponse['group'] = null): void {
+    const { player: p, control } = this.state;
+    const was = control.leadResponse;
+    const open: GroundOpen = (q) => this.responseGroundOpen(q, group);
+    let phase: LeadResponsePhase = 'approaching';
+    let block = p.mode === 'foot' ? leadGroundBlock(p.pos, open) : 'transport' as const;
+    if (!block) {
+      if (dist(p.pos, target.at) <= target.range) phase = 'staged';
+      else {
+        block = this.walkToMoxie(target, open);
+        const same = was.basis === target.basis && was.destination && dist(was.destination, target.at) <= 1;
+        if (!p.moving || !same) phase = 'preparing';
+      }
+    }
+    if (block) phase = 'blocked';
+    if (phase !== 'approaching' && phase !== 'preparing') this.setBrake(true);
+    this.reportLeadResponse(phase, target, block, group);
+    this.leadSays(target, phase, block);
+  }
+
+  /** Take the next step of a checked way. Returns what is wrong with it when there is none. */
+  private walkToMoxie(target: LeadTarget, open: GroundOpen): LeadResponseBlock | null {
+    const s = this.state;
+    const p = s.player;
+    const now = s.clock.shift;
+    let route = this.leadRoute;
+    if (!route || dist(route.goal, target.at) > 1 || route.range !== target.range) {
+      route = this.leadRoute = { goal: { ...target.at }, range: target.range, via: null, block: null, stuck: false, checked: null };
+      this.leadAttempt = null;
+    }
+    // A thicket that stopped the Lead once is not walked into again and again.
+    if (route.stuck) return 'no-progress';
+    if (route.via && dist(p.pos, route.via) <= LEAD_WALK.viaReach) {
+      route.via = null;
+      route.checked = null;
+    }
+    if (route.checked === null || (route.block && now - route.checked >= LEAD_RESPONSE.retry)) {
+      const plan = planLeadRoute(p.pos, route.goal, route.range, open);
+      route.checked = now;
+      route.via = plan.via;
+      route.block = plan.block;
+    }
+    if (route.block) return route.block;
+    const leg = route.via ?? route.goal;
+    if (this.leadNavigationStalled(leg)) {
+      route.stuck = true;
+      return 'no-progress';
+    }
+    const dir = normalize(sub(wayAround(p.pos, leg), p.pos));
+    const stop = length(dir) < 0.01 ? 'no-progress' : lookBlock(p.pos, dir, open);
+    if (stop) {
+      route.block = stop;
+      route.via = null;
+      route.checked = now;
+      return stop;
+    }
+    this.setMoveInput(scale(dir, LEAD_RESPONSE.pace));
+    return null;
+  }
+
+  /** The Lead under their own direction never ends a step on ground they would not have started across. */
+  protected keepLeadOnOpenGround(before: Vec): boolean {
+    const s = this.state;
+    const p = s.player;
+    const response = s.control.leadResponse;
+    if (s.control.owner !== 'moxie' || p.mode !== 'foot' || p.pos === before
+      || (response.phase !== 'preparing' && response.phase !== 'approaching')) return false;
+    const open: GroundOpen = (q) => this.responseGroundOpen(q, response.group);
+    const block = leadSegmentBlock(before, p.pos, open);
+    if (!block) return false;
+    p.pos = before;
+    p.moving = false;
+    if (this.leadRoute) {
+      this.leadRoute.block = block;
+      this.leadRoute.via = null;
+      this.leadRoute.checked = s.clock.shift;
+    }
+    return true;
   }
 
   protected latestMoxieAlert() {
@@ -1689,6 +1844,9 @@ export class MissionSim {
     const allowed = (p: Vec) => this.dogGroundOpen(p);
     if (s.control.owner === 'moxie') {
       this.dogDriver.step(s, this.snow, this.moxieBrain, ctx, dt, allowed, surfaceGuestAt);
+      const c = s.control.moxie;
+      if (s.phase === 'incident') this.moxiePoint.note(s.moxie.pos, c.clue, c.speed <= 1 && c.jumpHeight === 0, s.clock.shift, dt);
+      else this.moxiePoint.clear();
     } else if (!this.dogDriver.coastToAI(s, this.snow, dt, allowed)) {
       const from = s.moxie.pos;
       stepMoxie(s.moxie, this.moxieBrain, ctx, dt);
@@ -2115,8 +2273,10 @@ export class MissionSim {
     this.stepPhase(dt);
     s.weather = patrolWeather(this.scenario, s.clock.shift, TUNING.openingSeconds, s.weather);
     if (!this.stepLifts(dt)) {
+      const before = s.player.pos;
       this.driveInactiveLead(dt);
       this.movePlayer(dt);
+      this.keepLeadOnOpenGround(before);
     }
     this.stepChannel(dt);
     this.stepGuestTraffic(dt);

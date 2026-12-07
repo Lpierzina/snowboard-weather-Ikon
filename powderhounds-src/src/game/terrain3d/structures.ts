@@ -19,16 +19,29 @@ const AMBER: RGB = [0.95, 0.53, 0.15];
 const TEAL: RGB = [0.12, 0.62, 0.54];
 
 export interface StructureShadow { x: number; y: number; half: number; height: number }
+export interface CameraSolid { x0: number; x1: number; y0: number; y1: number; lo: number; hi: number }
 export interface Structures {
   /** Position, face normal (east, up, south), sRGB albedo, emissive. */
   vertices: Float32Array;
   shadows: StructureShadow[];
+  cameraSolids: CameraSolid[];
   lift: ReturnType<typeof liftModel>;
 }
 
 export function buildStructures(field: Heightfield, props: readonly Prop[]): Structures {
   const vertices: number[] = [];
   const shadows: StructureShadow[] = [];
+  const cameraSolids: CameraSolid[] = [];
+  const recordSolid = (start: number): void => {
+    if (start === vertices.length) return;
+    const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, lo: Infinity, hi: -Infinity };
+    for (let i = start; i < vertices.length; i += 10) {
+      b.x0 = Math.min(b.x0, vertices[i]); b.x1 = Math.max(b.x1, vertices[i]);
+      b.y0 = Math.min(b.y0, vertices[i + 1]); b.y1 = Math.max(b.y1, vertices[i + 1]);
+      b.lo = Math.min(b.lo, vertices[i + 2]); b.hi = Math.max(b.hi, vertices[i + 2]);
+    }
+    cameraSolids.push(b);
+  };
   const faces = (points: readonly Point[], color: RGB, glow = 0): void => {
     const [a, b, c] = points;
     const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2];
@@ -43,6 +56,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
   };
   const box = (x: number, y: number, w: number, d: number, lo: number, hi: number, color: RGB, glow = 0): void => {
     const a = x - w / 2, b = x + w / 2, c = y - d / 2, e = y + d / 2;
+    cameraSolids.push({ x0: a, x1: b, y0: c, y1: e, lo, hi });
     faces([[a, c, hi], [b, c, hi], [b, e, hi], [a, e, hi]], color, glow);
     faces([[b, e, lo], [a, e, lo], [a, e, hi], [b, e, hi]], color, glow);
     faces([[a, c, lo], [b, c, lo], [b, c, hi], [a, c, hi]], color, glow);
@@ -79,6 +93,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
     box(x, y, w, d, below, floor + 5, STONE);
     box(x, y, w, d, floor, eave, siding);
     const l = x - w / 2 - 7, r = x + w / 2 + 7, n = y - d / 2 - 8, s = y + d / 2 + 8;
+    cameraSolids.push({ x0: l, x1: r, y0: n, y1: s, lo: eave, hi: peak });
     faces([[x + w / 2, y + d / 2, eave], [x - w / 2, y + d / 2, eave], [x, y + d / 2, peak]], siding);
     faces([[x - w / 2, y - d / 2, eave], [x + w / 2, y - d / 2, eave], [x, y - d / 2, peak]], TIMBER);
     faces([[l, s, eave], [l, n, eave], [x, n, peak], [x, s, peak]], SNOW);
@@ -165,6 +180,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
   // is sunk into its footing and has irregular facets and a comparatively flat snow cap.
   for (const prop of props) {
     if (prop.kind !== 'rock') continue;
+    const start = vertices.length;
     const { x, y } = prop.pos;
     const seed = Math.round(x * 13 + y * 7);
     const w = 19 + hash2(seed, 13) * 13;
@@ -187,6 +203,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
       faces([mid[i], mid[j], cap[j], cap[i]], i % 3 === prop.variant ? SNOW : [tone, tone * 0.95, tone * 0.91]);
     }
     shadows.push({ x, y, half: w * 0.72, height: h });
+    recordSolid(start);
   }
-  return { vertices: new Float32Array(vertices), shadows, lift };
+  return { vertices: new Float32Array(vertices), shadows, cameraSolids, lift };
 }
