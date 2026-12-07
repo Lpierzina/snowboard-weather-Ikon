@@ -315,7 +315,13 @@ void main() {
   float lamp = step(1.5, vPaint.a);
   vec3 paint = vPaint.rgb;
   float over = vLocal.z - dot(uPlane.xy, vLocal.xy) - uPlane.z;
-  float packed = uPack.x * (1.0 - smoothstep(0.0, uPack.y, over)) * (0.55 + 0.45 * grain(floor(vLocal.xy * 1.7) + floor(vLocal.z * 1.7) * 5.0));
+  // Clumps a hand across, soft at the edges: a checker of single cells reads as noise on a ski a few pixels wide.
+  vec2 cell = vLocal.xy * 0.42 + vLocal.z * 0.29;
+  vec2 into = fract(cell);
+  into = into * into * (3.0 - 2.0 * into);
+  cell = floor(cell);
+  float clump = mix(mix(grain(cell), grain(cell + vec2(1.0, 0.0)), into.x), mix(grain(cell + vec2(0.0, 1.0)), grain(cell + vec2(1.0)), into.x), into.y);
+  float packed = uPack.x * (1.0 - smoothstep(0.0, uPack.y, over)) * (0.6 + 0.4 * clump);
   packed = max(packed, uPack.x * 0.5 * smoothstep(0.55, 0.95, n.z) * (1.0 - smoothstep(uPack.y, uPack.y * 2.6, over)));
   packed *= 1.0 - lamp;
   paint = mix(paint, vec3(0.93, 0.955, 0.985), packed);
