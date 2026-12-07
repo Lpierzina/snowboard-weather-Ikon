@@ -162,6 +162,7 @@ try {
     // The map still opens over her, and the follow camera is back when it closes.
     await page.keyboard.press('m');
     await until(() => window.__powderhounds.view === 'ops' && window.__powderhounds.fieldPerformance.chase.active === false);
+    assert.equal(await page.getByRole('group', { name: 'Marker tools' }).count(), 0, 'Moxie does not get the Lead’s map editing tools');
     await shot('chase-6-map');
     await page.keyboard.press('m');
     await until(() => window.__powderhounds.view === 'field' && window.__powderhounds.fieldPerformance.chase.mix === 1);

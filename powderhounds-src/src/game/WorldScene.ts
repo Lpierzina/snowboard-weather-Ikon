@@ -1452,7 +1452,7 @@ export class WorldScene extends Phaser.Scene {
       this.labels.push(label);
       this.towLabels.push({ id: def.id, label, shown: 'ready' });
     }
-    for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen', 'Group', 'Sled', 'tour-selected', 'tour-next']) {
+    for (const key of ['You', 'Lead', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen', 'Group', 'Sled', 'tour-selected', 'tour-next']) {
       this.actorLabels.set(key, this.makeText(key, 11.5, '#ffe2a8'));
     }
   }
@@ -4131,7 +4131,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     // You are here.
-    const p = s.player.pos;
+    const p = s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos;
     const pulse = still ? 0.5 : (Math.sin(this.animT * 3) + 1) / 2;
     g.lineStyle(2.4 * px, 0xffffff, 0.95);
     g.strokeCircle(p.x, p.y - 8 * px, (17 + pulse * 5) * px);
@@ -4492,11 +4492,15 @@ export class WorldScene extends Phaser.Scene {
     actor('Search area', area ? { x: area.center.x, y: area.center.y + area.radius } : null, 0, 4, 0);
     actor('Last seen', s.incident && !s.patient ? s.incident.lastKnown : null, 0, 14, 0.1);
     actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
-    actor('You', s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
+    const playingMoxie = s.control.owner === 'moxie';
+    const leadHeight = s.player.mode === 'snowcat' ? 58 : 46;
+    const separated = dist(s.moxie.pos, s.player.pos) >= apart;
+    actor('You', playingMoxie ? s.moxie.pos : s.player.pos, playingMoxie ? 30 : leadHeight, 3, 1.5);
+    actor('Lead', playingMoxie && separated ? s.player.pos : null, leadHeight, 3, 4.1);
     actor('Helicopter', s.heli.state === 'inbound' || s.heli.state === 'landed' ? s.heli.pos : null, 50, 3, 1.6);
     actor('Drone', droneAirborne(s.drone) ? s.drone.pos : null, 0, 8, 1.7);
     actor('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 58, 3, 4);
-    actor('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
+    actor('Moxie', !playingMoxie && !s.moxie.aboard && separated ? s.moxie.pos : null, 30, 3, 4.1);
     actor('Tomas', dist(s.tomas.pos, s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
     const tour = s.tour;
     if (tour) {
