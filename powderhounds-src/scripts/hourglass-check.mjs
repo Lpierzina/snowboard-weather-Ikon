@@ -285,11 +285,12 @@ async function slow(p) {
 /** How fast the Lead is riding the marked line, in metres a game second. */
 async function leadSpeed(p) {
   // The Lead carries momentum: read the pace once it has stopped changing, and well before the next regroup point.
-  const speed = async () => (await p.state()).player.ride?.speed ?? 0;
-  let last = await speed();
+  let state = await p.state();
+  let last = state.player.ride?.speed ?? 0;
   for (let i = 0; i < 8; i++) {
-    await p.simWait(0.5);
-    const now = await speed();
+    const at = state.clock.shift;
+    state = await p.until((s) => s.clock.shift >= at + .5, { timeout: 15, label: 'a half-second of ski travel' });
+    const now = state.player.ride?.speed ?? 0;
     if (now > 5 && Math.abs(now - last) < Math.max(1, last * 0.03)) return now;
     last = now;
   }
@@ -582,14 +583,16 @@ async function clean(browser, origin, plan, check) {
       did.pace = true;
       const full = await leadSpeed(p);
       await slow(p);
-      let now = await p.state();
+      let now = await p.until((v) => v.tour.pace === 'slow', { timeout: 10, label: 'slow pace' });
+      await p.page.waitForFunction(() => [...document.querySelectorAll('.hintline')].some((el) => /Slow pace/.test(el.textContent ?? '')));
       const hint = (await p.texts('.hintline')).join(' | ');
       check.ok(now.tour.pace === 'slow' && now.tour.order === 'follow' && /Slow pace/.test(hint), 'Slow the Pace: the group keeps following, at a slow pace, and the HUD says so in a line', hint);
       // On the same stretch of snow, in the moments after: further down, the hill itself changes what any pace comes to.
       let eased = now.player.ride?.speed ?? full;
       for (let i = 0; i < 5; i++) {
-        await p.simWait(0.4);
-        eased = Math.min(eased, (await p.state()).player.ride?.speed ?? eased);
+        const at = now.clock.shift;
+        now = await p.until((s) => s.clock.shift >= at + .4, { timeout: 15, label: 'slow-pace braking' });
+        eased = Math.min(eased, now.player.ride?.speed ?? eased);
       }
       check.ok(eased > 5 && eased < full * 0.85, 'The descent really is slower', `the Lead eases to ${Math.round((eased / full) * 100)}% of full pace`);
       await p.follow();

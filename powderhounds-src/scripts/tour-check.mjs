@@ -580,8 +580,8 @@ export async function open(browser, origin, { seed, fixture = null, width, heigh
   else params.set('seed', seed);
   if (SPEED !== 1) params.set('speed', String(SPEED));
   const url = `${origin}/powderhounds/?${params}`;
-  await page.goto(withMap(url));
-  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 30000 });
+  await page.goto(withMap(url), { waitUntil: 'commit' });
+  await page.waitForFunction(() => window.__powderhounds && !document.getElementById('boot'), null, { timeout: 60000 });
   const cdp = await context.newCDPSession(page);
   const player = new Player(page, cdp, check, tag, touch, prefix);
   // The opening screen is the same one every scenario starts from.
