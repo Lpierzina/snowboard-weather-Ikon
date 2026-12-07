@@ -4,15 +4,15 @@ import type { CameraSolid } from '../terrain3d/structures';
 import type { HeightAt, SolidAt } from './rig';
 
 const CELL = 64;
-const KEEP_CLEAR = 8;
+export const CAMERA_SOLID_PAD = 24;
 const key = (x: number, y: number): number => x * 4096 + y;
 
 /** Spatial index of rendered solids. Only tree trunks are solid here; crowns may thin in the foliage shader. */
 export function cameraBlocker(solids: readonly CameraSolid[], trees: readonly Standing[], sheet: SpriteSheet, ground: HeightAt): SolidAt {
   const cells = new Map<number, CameraSolid[]>();
   const insert = (solid: CameraSolid): void => {
-    for (let x = Math.floor((solid.x0 - KEEP_CLEAR) / CELL); x <= Math.floor((solid.x1 + KEEP_CLEAR) / CELL); x++) {
-      for (let y = Math.floor((solid.y0 - KEEP_CLEAR) / CELL); y <= Math.floor((solid.y1 + KEEP_CLEAR) / CELL); y++) {
+    for (let x = Math.floor((solid.x0 - CAMERA_SOLID_PAD) / CELL); x <= Math.floor((solid.x1 + CAMERA_SOLID_PAD) / CELL); x++) {
+      for (let y = Math.floor((solid.y0 - CAMERA_SOLID_PAD) / CELL); y <= Math.floor((solid.y1 + CAMERA_SOLID_PAD) / CELL); y++) {
         const k = key(x, y);
         const cell = cells.get(k);
         if (cell) cell.push(solid);

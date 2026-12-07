@@ -3,13 +3,13 @@ import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from '../sr
 import { ChaseRig, type RigInput, wrap } from '../src/game/chase/rig';
 import { TourSim } from '../src/sim/tour';
 
-const view: RigInput = {
+const view = {
   dt: 1 / 60, width: 1280, height: 800, clear: { l: 180, r: 1110, t: 85, b: 708 },
   pos: { x: 0, y: 0 }, heading: 0, speed: 0, jump: 0,
   orbit: 0, distance: undefined, reduced: false, swoop: 1,
   field: { x: 0, y: 0, zoom: 1 },
   lead: { pitch: 0, bank: 0, groupRoom: 0, groupSide: 0 },
-};
+} satisfies RigInput;
 
 const rider = (x: number, y: number, flags: Partial<NearbyRider> = {}): NearbyRider =>
   ({ pos: { x, y }, dog: false, lagging: false, offRoute: false, ...flags });
@@ -78,6 +78,37 @@ describe('Lead chase camera', () => {
     expect(rig.project(170, 0, bank(170)).visible).toBe(true);
   });
 
+  it('does not draw a follow shot with the lens inside the newly mounted sled', () => {
+    let enclosed = false;
+    const chamber = (x: number, y: number, h: number, pad: number) =>
+      enclosed && Math.hypot(x, y, h - 33) >= 60 - pad;
+    const rig = new ChaseRig(() => 0, () => 0, chamber);
+    rig.step(view);
+    expect(rig.safe).toBe(true);
+    enclosed = true;
+    rig.step({ ...view, lead: { ...view.lead, vehicle: 1 } });
+    expect(rig.boom).toBeGreaterThan(24); // Physically outside scenery, but still too close to the vehicle.
+    expect(rig.safe).toBe(false);
+    enclosed = false;
+    rig.step({ ...view, lead: { ...view.lead, vehicle: 1 } });
+    expect(rig.safe).toBe(true);
+    expect(rig.boom).toBeGreaterThan(62 + rig.near);
+  });
+
+  it('gives the Lead lens clearance from a wall that the centre ray misses', () => {
+    let active = false;
+    const wall = (x: number, y: number, h: number, pad: number) =>
+      active && x < -150 + pad && y > 13 - pad && h < 155 + pad;
+    const rig = new ChaseRig(() => 0, () => 0, wall);
+    rig.step(view);
+    active = true;
+    expect(wall(rig.eye[0], rig.eye[1], rig.eye[2], 6)).toBe(false);
+    expect(wall(rig.eye[0], rig.eye[1], rig.eye[2], 24)).toBe(true);
+    rig.step(view);
+    expect(rig.safe).toBe(true);
+    expect(wall(rig.eye[0], rig.eye[1], rig.eye[2], 24)).toBe(false);
+  });
+
   it('keeps the eye outside an overlapping spawn column without tunnelling through the next solid', () => {
     const blocked = (x: number, _y: number, _h: number, pad: number) => Math.abs(x) < 6 + pad || (x < -56 + pad && x > -68 - pad);
     const rig = new ChaseRig(() => 0, () => 0, blocked);
@@ -111,6 +142,6 @@ describe('Lead chase camera', () => {
     expect(groupAwareness([
       rider(-1, 0, { dog: true }), rider(-2, 0, { lagging: true }), rider(2, 2, { offRoute: true }),
       rider(-3, 0, { lagging: true, offRoute: true }),
-    ], (p) => p.x === -3 ? null : p.x < 0 ? 'behind' : 'off-screen')).toBe('Moxie behind · 1 guest behind · 1 falling behind · 1 off route');
+    ], (p) => p.x === -3 ? null : p.x < 0 ? 'behind' : 'right')).toBe('Moxie behind · 1 guest behind · 1 guest right · 1 falling behind · 1 off route');
   });
 });

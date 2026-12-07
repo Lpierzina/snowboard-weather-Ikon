@@ -49,7 +49,8 @@ describe('Moxie follows', () => {
     pilot.rideTo('tower-three');
     pilot.run(1.5);
     expect(dist(sim.state.moxie.pos, sim.state.player.pos)).toBeLessThan(140);
-    expect(sim.state.moxie.cue).toBe('At heel');
+    expect(sim.state.moxie.aboard).toBe(true);
+    expect(sim.state.moxie.cue).toBe('Riding on the rear pad');
   });
 
   test('she cannot be sent before dispatch, and the reason says why', () => {

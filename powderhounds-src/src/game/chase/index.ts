@@ -27,6 +27,8 @@ export { GroundOverlay, strokes } from './overlay';
 export type { DrawnLayer } from './overlay';
 export { ChaseRenderer, SHEET } from './renderer';
 export type { ChaseDetail, ChaseFrame, ChaseStats } from './renderer';
+export { SNOWMOBILE, snowmobileRack } from './snowmobile';
+export type { SnowmobilePose, SnowmobileRider } from './snowmobile';
 
 /**
  * Where the follow camera is looking, for whoever turns a stick into a direction on the mountain. Kept up to date

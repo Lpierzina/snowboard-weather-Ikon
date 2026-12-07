@@ -112,6 +112,25 @@ const missedOnce = (): ReturnType<typeof missedTurn> => (missed ??= missedTurn(t
 
 const LONG = { timeout: 120000 };
 
+describe('snowmobile haptics', () => {
+  it('scales vehicle cues independently and keeps the alert priorities', () => {
+    const state = shiftState();
+    const sink = new Sink();
+    const adapter = new SimHaptics(sink);
+    adapter.setIntensity(.6, 1, .5);
+    adapter.handleEvent({ kind: 'snowmobile', cue: 'impact', strength: .8, at: state.player.pos }, state);
+    adapter.handleEvent({ kind: 'moxie', cue: 'alert' }, state);
+    expect(sink.ids).toEqual(['sled-impact', 'moxie-alert']);
+    expect(sink.plays[0].options?.gain).toBeCloseTo(.24);
+    expect(sink.plays[1].options?.gain).toBe(1);
+    expect(HAPTIC_PATTERNS['sled-tip'].priority).toBeLessThan(HAPTIC_PATTERNS['guest-separated'].priority);
+    expect(HAPTIC_PATTERNS['sled-impact'].priority).toBeLessThan(HAPTIC_PATTERNS['avalanche-active'].priority);
+    adapter.setIntensity(.6, 1, 0);
+    adapter.handleEvent({ kind: 'snowmobile', cue: 'recovered', strength: 1, at: state.player.pos }, state);
+    expect(sink.ids).toHaveLength(2);
+  });
+});
+
 describe('lift haptics', () => {
   it('distinguishes chair boarding, rope attachment, approaching, unloading, and the bonus invitation', () => {
     const state = shiftState();

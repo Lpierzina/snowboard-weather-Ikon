@@ -36,13 +36,14 @@ export const MOXIE = {
   pocketWorked: 110,
   maxSendDistance: 650,
   speedHeel: 195,
+  /** Upper bound for discarding invalid inherited velocity when switching to Moxie. */
+  speedHeelVehicle: 345,
   /** At heel she eases in: a trot at `heelTrot` when she is nearly there, faster by `heelGain` for each metre further off than `heelNear`. */
   heelTrot: 30,
   heelNear: 20,
   heelGain: 5,
   /** Coming to heel she goes round trunks and boulders the way a rider does. Her width, in metres. */
   girth: 3.5,
-  speedHeelVehicle: 345,
   speedRanging: 200,
   speedWorking: 135,
   speedReturning: 245,
@@ -125,6 +126,8 @@ export interface MoxieContext {
   playerFacing: Vec;
   playerMode: PlayerMode;
   catPos: Vec;
+  /** Rear passenger pad and whether a nearby dog can safely hop aboard this tick. */
+  snowmobile?: { seat: Vec; boarding: boolean };
   /** Null until there is something to find, and again once everyone has been located. */
   truth: MoxieTruth | null;
   emit: (event: SimEvent) => void;
@@ -281,6 +284,7 @@ export function holdMoxieAlert(m: MoxieView, brain: MoxieBrain, ctx: MoxieContex
 
 export function stepMoxie(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: number): void {
   const before = { ...m.pos };
+  const rodeSnowmobile = !!ctx.snowmobile && m.aboard;
   const working = m.state === 'ranging' || m.state === 'clue' || m.state === 'interest';
   m.moving = false;
   m.barkAge += dt;
@@ -289,25 +293,34 @@ export function stepMoxie(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt
   if (m.state !== 'ranging' && m.state !== 'clue') {
     m.stamina = Math.min(100, m.stamina + MOXIE.regenPerSecond * dt);
   }
-  stepMoxieState(m, brain, ctx, dt);
+  stepMoxieState(m, brain, ctx, dt, rodeSnowmobile);
   if (working) m.searchDistance += dist(before, m.pos);
   m.recoverIn = m.state === 'recovering' ? Math.max(0, (MOXIE.recoverTo - m.stamina) / MOXIE.regenPerSecond) : 0;
 }
 
-function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: number): void {
+function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: number, rodeSnowmobile: boolean): void {
   switch (m.state) {
     case 'heel':
     case 'recovering': {
       if (ctx.playerMode === 'snowcat') {
         m.pos = { ...ctx.catPos };
         m.aboard = true;
+      } else if (ctx.snowmobile) {
+        const { seat, boarding } = ctx.snowmobile;
+        if (rodeSnowmobile || (boarding && dist(m.pos, seat) <= 45)) {
+          m.pos = { ...seat };
+          m.aboard = true;
+          m.facing = { ...ctx.playerFacing };
+          if (!rodeSnowmobile) ctx.say('Moxie hops onto the rear pad of the snowmobile.');
+        } else if (boarding) {
+          stepToward(m, seat, 100, dt, true);
+        }
       } else {
         const side = { x: -ctx.playerFacing.y, y: ctx.playerFacing.x };
         const slot = add(sub(ctx.playerPos, scale(ctx.playerFacing, 44)), scale(side, 26));
         const gap = dist(m.pos, slot);
         if (gap > 26) {
-          const top = ctx.playerMode === 'snowmobile' ? MOXIE.speedHeelVehicle : MOXIE.speedHeel;
-          stepToward(m, slot, Math.min(top, Math.max(MOXIE.heelTrot, (gap - MOXIE.heelNear) * MOXIE.heelGain)), dt, true);
+          stepToward(m, slot, Math.min(MOXIE.speedHeel, Math.max(MOXIE.heelTrot, (gap - MOXIE.heelNear) * MOXIE.heelGain)), dt, true);
         }
       }
       if (m.state === 'recovering') {
@@ -319,7 +332,8 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
           ctx.say('Moxie is back on her feet and ready to search.');
         }
       } else {
-        m.cue = m.aboard ? 'Riding in the snowcat' : 'At heel';
+        m.cue = ctx.snowmobile ? m.aboard ? 'Riding on the rear pad' : ctx.snowmobile.boarding ? 'Coming to the snowmobile' : 'Waiting for the snowmobile to stop'
+          : m.aboard ? 'Riding in the snowcat' : 'At heel';
       }
       break;
     }
@@ -444,6 +458,10 @@ function stepMoxieState(m: MoxieView, brain: MoxieBrain, ctx: MoxieContext, dt: 
     }
 
     case 'returning': {
+      if (ctx.snowmobile && !ctx.snowmobile.boarding) {
+        m.cue = 'Waiting for the snowmobile to stop';
+        break;
+      }
       if (ctx.playerMode === 'snowcat' || stepToward(m, ctx.playerPos, MOXIE.speedReturning, dt, true) || dist(m.pos, ctx.playerPos) < 60) {
         if (m.stamina < MOXIE.minToSend) {
           m.state = 'recovering';

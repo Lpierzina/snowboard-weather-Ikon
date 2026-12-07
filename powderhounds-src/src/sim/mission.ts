@@ -63,6 +63,10 @@ import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
 import { SnowField, conditionsOf } from './snow';
+import { haltSnowmobile, newSnowmobile, recoverSnowmobile, snowmobileSnow, stepSnowmobile } from './snowmobile';
+import type { SnowmobileEvent, SnowmobileInput, SnowmobileMode } from './snowmobile';
+import { sledAssist } from './snowmobile-assist';
+import { sledAccess, sledAim, sledBlocksEdge, sledGroundHeight, sledSolid } from './snowmobile-ground';
 import { patrolWeather } from './weather';
 import type { MoxieBrain, MoxieContext, MoxieTruth } from './search';
 import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
@@ -125,9 +129,10 @@ export const TUNING = {
   speedFoot: 95,
   speedFootPacked: 118,
   speedFootDebris: 62,
-  speedSnowmobile: 300,
-  snowmobileCorridor: 60,
   mountRange: 78,
+  dismountSpeed: 14,
+  /** The patrol route clearance used to audit historic route geometry. */
+  snowmobileCorridor: 60,
   controlPointRange: 100,
   cannonArc: 150,
   slideSeconds: 5,
@@ -218,9 +223,12 @@ export class MissionSim {
   protected wrapTimer = -1;
   protected wasRestricted: Partial<Record<ZoneId, boolean>> = {};
   protected landmarkSeen: Partial<Record<LandmarkId, number>> = {};
-  protected debrisToastAt = -10;
   protected briefingOrder = 0;
   protected inDebrisBefore = false;
+  private sledInput: SnowmobileInput | null = null;
+  private sledPreset: SnowmobileMode = 'arcade';
+  private sledNextLimitAt = 0;
+  private readonly sledRestricted = (id: ZoneId): boolean => this.isRestricted(id);
   /** Set when a rescue leaves people still unlocated: Moxie goes back out as soon as she is able. */
   protected moxieResume = false;
 
@@ -317,7 +325,8 @@ export class MissionSim {
       waypoint: null,
       control: newControlOwnership(),
       player: { pos: { ...START.player }, facing: { x: 0, y: -1 }, mode: 'foot', moving: false, channel: null, moveTarget: null, gear: 'ski', ride: null, hike: null },
-      snowmobile: { pos: { ...START.snowmobile }, facing: { x: -0.4, y: -0.9 } },
+      // Park facing along Base Flats toward the plaza, away from the hut entrance.
+      snowmobile: { pos: { ...START.snowmobile }, facing: normalize(sub({ x: 1290, y: 4352 }, START.snowmobile)) },
       moxie: {
         pos: { ...START.moxie },
         facing: { x: 0, y: -1 },
@@ -527,6 +536,7 @@ export class MissionSim {
 
   characterSwitchBlock(): string | null {
     if (this.wrapTimer >= 0) return 'Wait for the mission handover to finish';
+    if (this.state.player.mode === 'snowmobile' && !this.snowmobileCanDismount()) return 'Stop the snowmobile before switching characters';
     return this.liftNetwork.locate('lead') ? 'Wait for everyone to unload from transport' : characterSwitchBlock(this.state);
   }
 
@@ -541,6 +551,10 @@ export class MissionSim {
     this.clearLeadInput();
     const c = s.control;
     c.owner = c.owner === 'lead' ? 'moxie' : 'lead';
+    if (c.owner === 'moxie' && s.player.mode === 'snowmobile') {
+      if (s.snowmobile.motion) haltSnowmobile(s.snowmobile.motion);
+      this.unloadSnowmobileDog();
+    }
     c.leadStatus = '';
     this.standDownLead();
     this.dogDriver.transfer(s);
@@ -570,6 +584,7 @@ export class MissionSim {
 
   private clearLeadInput(): void {
     this.input = { x: 0, y: 0 };
+    this.sledInput = null;
     this.carve = null;
     this.tuck = 0;
     this.brake = false;
@@ -814,6 +829,33 @@ export class MissionSim {
     const p = this.state.player;
     const byHand = p.mode === 'ski' && this.carve !== null ? Math.abs(this.carve) >= RIDE_RULES.carveDead : length(v) > 0.01;
     if (byHand) p.moveTarget = null;
+  }
+
+  /** Direct pedals and handlebar; null hands control back to the compass/route assist. */
+  setSnowmobileControls(input: { throttle: number; brake: number; steer: number } | null): void {
+    const active = !this.state.paused && this.state.player.mode === 'snowmobile' && this.leadAcceptsInput();
+    this.sledInput = active ? input : null;
+    if (active && input && Math.max(input.throttle, input.brake, Math.abs(input.steer)) > .01) {
+      this.state.player.moveTarget = null;
+      this.through = false;
+    }
+  }
+
+  /** Route planning is advisory; the vehicle also checks each actual step as conditions change. */
+  blockedSnowmobileEdges(): Set<string> {
+    const blocked = new Set(edgesUnderDebris(this.state));
+    for (const edge of EDGES) if (sledBlocksEdge(edge, this.sledRestricted)) blocked.add(edge.id);
+    return blocked;
+  }
+
+  setSnowmobilePreset(preset: SnowmobileMode): void {
+    this.sledPreset = preset;
+    if (this.state.snowmobile.motion) this.state.snowmobile.motion.mode = preset;
+  }
+
+  /** Inspecting from the road is enough; the sled need not climb to the top of an amber marker. */
+  snowmobileTargetRange(target: Vec): number {
+    return MANAGED_ZONE_IDS.some((id) => dist(target, controlPointOf(id).pos) < 10) ? TUNING.controlPointRange - 8 : 10;
   }
 
   /** Whether the ride is being steered by hand: a direction held, or a controller's carve axis off centre. */
@@ -1614,6 +1656,7 @@ export class MissionSim {
     if (s.phase === 'evacuation' || s.people.every((p) => p.excavated)) return s.people.length > 1 ? 'Her work is done: everyone is out' : 'Her work is done: the guest is out';
     if (s.patient) return `Moxie stays close until ${s.patient.name} is stable`;
     if (s.player.mode === 'snowcat') return 'Not from inside the snowcat';
+    if (s.player.mode === 'snowmobile' && s.moxie.aboard && !this.snowmobileCanDismount()) return 'Stop the snowmobile before sending Moxie';
     const m = s.moxie;
     if (m.state === 'recovering') return `Moxie is recovering: ${Math.ceil(m.recoverIn)} s`;
     if (m.state === 'ranging' || m.state === 'clue' || m.state === 'interest') return 'Moxie is working. Recall her first';
@@ -2076,6 +2119,14 @@ export class MissionSim {
       if (s.phase === 'incident' && !s.patient && this.clueNear(p.pos)) return good('investigate', "Investigate what Moxie found");
     }
 
+    const nearSled = p.mode === 'snowmobile' || (p.mode === 'foot' && !s.tour && !s.playground && dist(p.pos, s.snowmobile.pos) < TUNING.mountRange);
+    const status = s.snowmobile.motion?.status;
+    if (nearSled && status === 'tipped') return good('recover-snowmobile', 'Right Snowmobile');
+    if (nearSled && status === 'bogged') return p.mode === 'snowmobile'
+      ? good('dismount', 'Dismount to Push')
+      : good('recover-snowmobile', 'Push Snowmobile Free');
+    if (p.mode === 'snowmobile' && !this.snowmobileCanDismount()) return bad('dismount', 'Dismount', 'Slow to a stop before dismounting');
+
     const recheck = this.checkRecheckHere();
     if (recheck.zoneId && !recheck.reason && (p.mode === 'foot' || p.mode === 'snowmobile') && s.phase === 'opening') {
       return good('recheck', `Inspect ${ZONES[recheck.zoneId].name} from ${controlPointOf(recheck.zoneId).name}`);
@@ -2084,7 +2135,7 @@ export class MissionSim {
     const lift = this.liftInteraction();
     if (lift?.ok) return lift;
     if (p.mode === 'snowmobile') return good('dismount', 'Dismount');
-    if (p.mode === 'foot' && dist(p.pos, s.snowmobile.pos) < TUNING.mountRange) return good('mount', 'Mount snowmobile');
+    if (nearSled) return good('mount', 'Mount snowmobile');
     return lift;
   }
 
@@ -2109,17 +2160,17 @@ export class MissionSim {
       case 'mount':
         s.player.mode = 'snowmobile';
         s.player.pos = { ...s.snowmobile.pos };
+        s.player.facing = normalize(s.snowmobile.facing);
         s.player.moveTarget = null;
+        this.sledInput = null;
+        this.sledNextLimitAt = s.clock.shift;
         this.emit({ kind: 'vehicle', what: 'mount' });
         return OK;
       case 'dismount':
-        s.player.mode = 'foot';
-        s.snowmobile.pos = { ...s.player.pos };
-        s.snowmobile.facing = { ...s.player.facing };
-        s.player.moveTarget = null;
-        this.stepOffVehicle();
-        this.emit({ kind: 'vehicle', what: 'dismount' });
+        this.leaveSnowmobile(s.snowmobile.motion?.status === 'bogged');
         return OK;
+      case 'recover-snowmobile':
+        return this.recoverSnowmobile();
       case 'recheck': {
         const zoneId = this.controlPointZoneNear(s.player.pos) as ManagedZoneId;
         s.player.channel = { kind: 'recheck', zoneId, elapsed: 0, duration: TUNING.recheckSeconds, origin: { ...s.player.pos } };
@@ -2179,10 +2230,30 @@ export class MissionSim {
     const side = { x: -p.facing.y, y: p.facing.x };
     for (const k of [34, -34]) {
       const spot = add(p.pos, scale(side, k));
-      if (walkable(spot)) {
+      if (walkable(spot) && !moveThrough(p.pos, spot, OBSTACLE.rider, false).hit) {
         p.pos = spot;
         return;
       }
+    }
+  }
+
+  private leaveSnowmobile(parkIncident: boolean): void {
+    const s = this.state;
+    s.player.mode = 'foot';
+    s.player.moving = false;
+    s.player.moveTarget = null;
+    this.sledInput = null;
+    if (!parkIncident) s.snowmobile.motion = undefined;
+    this.stepOffVehicle();
+    this.unloadSnowmobileDog();
+    this.emit({ kind: 'vehicle', what: 'dismount' });
+  }
+
+  private unloadSnowmobileDog(): void {
+    const s = this.state;
+    if (s.moxie.aboard) {
+      s.moxie.aboard = false;
+      s.moxie.cue = 'Hopped off the snowmobile';
     }
   }
 
@@ -2290,6 +2361,11 @@ export class MissionSim {
       playerFacing: s.player.facing,
       playerMode: s.player.mode,
       catPos: s.cat.pos,
+      snowmobile: s.player.mode === 'snowmobile' ? {
+        seat: sub(s.snowmobile.pos, scale(s.snowmobile.facing, 11)),
+        boarding: this.snowmobileCanDismount() && s.snowmobile.motion?.status !== 'tipped'
+          && s.snowmobile.motion?.status !== 'crashed',
+      } : undefined,
       truth: this.moxieTruth(),
       emit: (e) => this.emit(e),
       say: (text) => this.say('Moxie', text, 'dog'),
@@ -2485,9 +2561,104 @@ export class MissionSim {
     return this.state.debris.some((d) => d.coverage > 0.5 && pointInPolygon(p, d.polygon));
   }
 
+  /** A known debris edge immediately ahead of the sled's current approach. */
+  snowmobileDebrisAhead(target: Vec): boolean {
+    const pos = this.state.snowmobile.pos;
+    return this.inDenseDebris(add(pos, scale(normalize(sub(target, pos)), Math.min(12, dist(pos, target)))));
+  }
+
+  private snowmobileCanDismount(): boolean {
+    const motion = this.state.snowmobile.motion;
+    return !motion || (motion.speed <= TUNING.dismountSpeed && motion.clearance < 1);
+  }
+
+  recoverSnowmobile(): Result {
+    const guard = this.guard();
+    if (guard) return guard;
+    const s = this.state;
+    const p = s.player;
+    const motion = s.snowmobile.motion;
+    if (!motion || (motion.status !== 'tipped' && motion.status !== 'bogged' && motion.status !== 'crashed')) return no('The snowmobile does not need recovery');
+    if (p.mode !== 'snowmobile' && (p.mode !== 'foot' || dist(p.pos, s.snowmobile.pos) >= TUNING.mountRange)) return no('Walk up to the snowmobile first');
+    const event = recoverSnowmobile(motion);
+    if (!event) return no('The snowmobile does not need recovery');
+    this.sledInput = null;
+    p.moveTarget = null;
+    this.onSnowmobileEvent(event);
+    return OK;
+  }
+
+  private readonly sledGround = {
+    heightAt: sledGroundHeight,
+    snowAt: (x: number, y: number) => snowmobileSnow(this.snow.surfaceAt({ x, y })),
+    solid: sledSolid,
+    blocked: (_from: Vec, to: Vec) => this.sledLimit(to),
+  };
+
+  private sledLimit(pos: Vec): string | null {
+    if (this.inDenseDebris(pos)) return 'Dense debris: the snowmobile cannot cross. Dismount and continue on foot.';
+    const status = sledAccess(pos, this.sledRestricted);
+    return status === 'open' ? null : status === 'closed'
+      ? 'This route is closed to the snowmobile.'
+      : 'Stay on an authorized patrol route.';
+  }
+
+  private moveSnowmobile(dt: number): void {
+    const s = this.state;
+    const p = s.player;
+    const sled = s.snowmobile;
+    const motion = sled.motion ??= newSnowmobile(p.pos, Math.atan2(sled.facing.y, sled.facing.x), this.sledPreset);
+    const pedal = this.sledInput;
+    const driven = pedal && Math.max(pedal.throttle, pedal.brake, Math.abs(pedal.steer)) > .01;
+    if (p.moveTarget && dist(p.pos, p.moveTarget) < (this.through ? 19 : this.snowmobileTargetRange(p.moveTarget))) p.moveTarget = null;
+    const target = p.moveTarget;
+    const aim = target ? wayAround(p.pos, sledAim(p.pos, target), 8) : null;
+    const input = (driven || !target ? pedal : null) ?? sledAssist(p.pos, sled.facing, motion.speed, this.input, aim, this.through);
+    if (p.channel) {
+      if (input.throttle <= .01 && input.brake <= .01) {
+        p.moving = false;
+        haltSnowmobile(motion);
+        return;
+      }
+      p.channel = null;
+      this.toast('Interrupted', 'warn');
+    }
+    const from = p.pos;
+    const { events, moved } = stepSnowmobile(motion, input, this.sledGround, dt);
+    sled.pos = p.pos = { x: motion.x, y: motion.y };
+    sled.facing = p.facing = { x: Math.cos(motion.heading), y: Math.sin(motion.heading) };
+    p.moving = moved > .01;
+    if (p.moving && motion.clearance < .5) this.snow.ride(from, p.pos);
+    for (const event of events) this.onSnowmobileEvent(event);
+  }
+
+  private onSnowmobileEvent(event: SnowmobileEvent): void {
+    const s = this.state;
+    if (event.kind === 'blocked') {
+      if (s.clock.shift < this.sledNextLimitAt) return;
+      this.toast(event.reason, 'warn');
+      this.sledNextLimitAt = s.clock.shift + 3;
+      return;
+    }
+    const cue = event.kind;
+    if (cue === 'rock' || cue === 'launch') return;
+    if (cue === 'tip' || (cue === 'impact' && event.crash)) this.unloadSnowmobileDog();
+    if (cue === 'tip') this.toast('Snowmobile tipped. Right it to continue.', 'warn');
+    if (cue === 'bog') this.toast('Bogged down. Rock gently forward and back, or dismount to push.', 'warn');
+    if (cue === 'impact' && event.strength > .28) this.toast(`Snowmobile hit ${event.what === 'terrain' ? 'a steep bank' : `a ${event.what}`}.${event.crash ? ' Stop and recover.' : ''}`, 'warn');
+    if (cue === 'recovered') this.toast('Snowmobile free', 'good');
+    this.emit({ kind: 'snowmobile', cue, at: event.at, strength: event.strength });
+  }
+
   protected movePlayer(dt: number): void {
     const s = this.state;
     const p = s.player;
+    const from = p.pos;
+    if (p.mode === 'snowmobile') {
+      this.moveSnowmobile(dt);
+      this.trackResponseMovement(dist(from, p.pos));
+      return;
+    }
     let dir = normalize(this.input);
     if (length(dir) < 0.01 && p.moveTarget) {
       const gap = dist(p.pos, p.moveTarget);
@@ -2502,25 +2673,11 @@ export class MissionSim {
       this.toast('Interrupted', 'warn');
     }
     p.facing = dir;
-    const from = p.pos;
     let next = from;
     // A controller's stick pushed part of the way is that much of the pace, on foot or driving. Keys are all of it.
     const share = walkShare(length(this.input));
 
-    if (p.mode === 'snowmobile') {
-      const wanted = add(from, scale(dir, TUNING.speedSnowmobile * share * dt));
-      const candidate = constrainToNetwork(wanted, 'snowmobile', TUNING.snowmobileCorridor);
-      if (this.inDenseDebris(candidate)) {
-        if (s.clock.shift - this.debrisToastAt > 4) {
-          this.debrisToastAt = s.clock.shift;
-          this.toast('Dense debris: the snowmobile cannot cross. Dismount (E) and go on foot', 'warn');
-        }
-      } else {
-        next = candidate;
-      }
-      s.snowmobile.pos = { ...next };
-      s.snowmobile.facing = { ...dir };
-    } else if (p.mode === 'snowcat') {
+    if (p.mode === 'snowcat') {
       const wanted = add(from, scale(dir, EVAC.catDriveSpeed * share * dt));
       next = constrainToNetwork(wanted, 'snowcat', EVAC.catCorridor);
       const moved = dist(from, next);
@@ -2541,7 +2698,12 @@ export class MissionSim {
     const moved = dist(from, next);
     p.moving = moved > 0.01;
     p.pos = next;
+    this.trackResponseMovement(moved);
+  }
 
+  private trackResponseMovement(moved: number): void {
+    const s = this.state;
+    const p = s.player;
     if (s.phase === 'incident' && s.facts.response.arrivedAt === null) {
       s.facts.response.distance += moved;
       const inDebris = pointInPolygon(p.pos, ZONES.hourglass.debrisPolygon);

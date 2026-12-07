@@ -9,9 +9,13 @@
 // The stills are illustration. They never show where anyone is buried, and nothing in the
 // game reads the camera.
 //
-// At the end of the file is the other camera, the scene's view of the mountain: the look a
-// controller's right stick asks of it. That is arithmetic too. The scene decides where the
-// view points and adds the look to it.
+// After it is the other camera, the scene's view of the mountain: the look a controller's
+// right stick asks of the view from above. That is arithmetic too. The scene decides where
+// the view points and adds the look to it.
+//
+// Last are the Lead's field cameras: which of the three is in use and what a saved game
+// comes back with, where Third-Person Follow looks, and which way on the mountain a
+// direction on the stick means under it. Arithmetic again: the scene draws from it.
 
 import { droneAirborne, droneStatus } from '../sim/drone';
 import type { Vec } from '../sim/geometry';
@@ -756,4 +760,398 @@ export function leanWithLook(auto: Vec, look: Pick<FieldLook, 'x' | 'y'>, room: 
   const mx = Math.max(LOOK_RULES.margin * Math.max(0, room.x), Math.abs(auto.x));
   const my = Math.max(LOOK_RULES.margin * Math.max(0, room.y), Math.abs(auto.y));
   return { x: clamp(auto.x + look.x * room.x, -mx, mx), y: clamp(auto.y + look.y * room.y, -my, my) };
+}
+
+// ---------------------------------------------------------------------------
+// The Lead's field cameras
+// ---------------------------------------------------------------------------
+//
+// Three ways of seeing the Lead out on the snow, stepped through with one button:
+//
+//   follow    Third-Person Follow: down on the snow behind the Lead, drawn in the mountain's own relief.
+//   elevated  Elevated Guided View: from above, north up, looking ahead of a rider and easing back with speed.
+//   tactical  Tactical Top-Down: from above, north up, fixed on the Lead and pulled back to show the ground round them.
+//
+// The settings keep two older fields and this reads the mode out of them, so everything that already asks "is the
+// follow camera wanted" or "does the field camera look ahead" goes on asking the same question.
+
+export type LeadCameraMode = 'follow' | 'elevated' | 'tactical';
+
+/** The order one button steps through them. */
+export const LEAD_CAMERAS: readonly LeadCameraMode[] = ['follow', 'elevated', 'tactical'];
+
+export const LEAD_CAMERA_NAME: Record<LeadCameraMode, string> = {
+  follow: 'Third-Person Follow',
+  elevated: 'Elevated Guided View',
+  tactical: 'Tactical Top-Down',
+};
+
+/** A line about each for the toast, the settings and the help. */
+export const LEAD_CAMERA_NOTE: Record<LeadCameraMode, string> = {
+  follow: 'Behind the Lead, down on the snow',
+  elevated: 'From above, looking ahead as you ride',
+  tactical: 'From above, north up, pulled back',
+};
+
+/** How far the tactical camera pulls back from the field view's own zoom. */
+export const TACTICAL_ZOOM = 0.78;
+
+/** The part of the game's settings that says which camera the Lead has. */
+export interface LeadCameraSettings {
+  leadView: 'elevated' | 'follow';
+  camera: FieldCameraMode;
+  /** True once the player has picked a camera themselves. Until then the camera is whatever the game opens on. */
+  cameraChosen: boolean;
+}
+
+export function leadCameraOf(s: Pick<LeadCameraSettings, 'leadView' | 'camera'>): LeadCameraMode {
+  return s.leadView === 'follow' ? 'follow' : s.camera === 'classic' ? 'tactical' : 'elevated';
+}
+
+/** The settings that make `mode` the camera, as a choice the player made. Follow leaves the view from above as it was, for where it stands in. */
+export function leadCameraPatch(mode: LeadCameraMode): Partial<LeadCameraSettings> & { cameraChosen: true } {
+  if (mode === 'follow') return { leadView: 'follow', cameraChosen: true };
+  return { leadView: 'elevated', camera: mode === 'tactical' ? 'classic' : 'cinematic', cameraChosen: true };
+}
+
+/**
+ * The camera a saved game comes back with.
+ *
+ * Third-Person Follow is what a new player gets. A saved choice is kept: follow, the top-down classic camera, and
+ * anything picked since choices were recorded (`cameraChosen`). The one thing not kept is an old save's
+ * `leadView: 'elevated'` with the riding camera untouched. Every save wrote that pair whether or not anyone had
+ * picked it, because it was the default, so it says nothing about what the player wants and gets the new default.
+ */
+export function savedLeadCamera(saved: { leadView?: unknown; camera?: unknown; cameraChosen?: unknown } | null | undefined): LeadCameraSettings {
+  const camera: FieldCameraMode = saved?.camera === 'classic' ? 'classic' : 'cinematic';
+  const view = saved?.leadView;
+  if (saved?.cameraChosen === true && (view === 'follow' || view === 'elevated')) return { leadView: view, camera, cameraChosen: true };
+  if (view === 'follow') return { leadView: 'follow', camera, cameraChosen: true };
+  if (camera === 'classic') return { leadView: 'elevated', camera, cameraChosen: true };
+  return { leadView: 'follow', camera, cameraChosen: false };
+}
+
+export interface LeadCameraSupport {
+  /** False where the follow camera cannot be drawn at all: no WebGL 2, or its context was lost. */
+  available: boolean;
+  /** WebGL is being run on the processor: the follow camera works, a frame at a time. */
+  software: boolean;
+}
+
+/**
+ * The camera the Lead actually has: the one in the settings, or what stands in for Third-Person Follow where it
+ * cannot be drawn. Without graphics hardware follow is still there to be picked, but it is not what the game opens on.
+ */
+export function resolveLeadCamera(s: LeadCameraSettings, support: LeadCameraSupport): LeadCameraMode {
+  const mode = leadCameraOf(s);
+  if (mode !== 'follow') return mode;
+  if (support.available && (s.cameraChosen || !support.software)) return 'follow';
+  return s.camera === 'classic' ? 'tactical' : 'elevated';
+}
+
+/** The camera after this one. Third-Person Follow is stepped over where it cannot be drawn. */
+export function nextLeadCamera(mode: LeadCameraMode, followAvailable = true): LeadCameraMode {
+  const order = followAvailable ? LEAD_CAMERAS : LEAD_CAMERAS.filter((m) => m !== 'follow');
+  return order[(order.indexOf(mode) + 1) % order.length];
+}
+
+// ---------------------------------------------------------------------------
+// Third-Person Follow: where the camera looks, and what a direction on the stick means
+// ---------------------------------------------------------------------------
+//
+// Angles are map angles, atan2 of y over x with y down the map: 0 looks east, +PI/2 looks south, down the mountain,
+// and -PI/2 looks north, up it, which is the way every view from above faces.
+//
+// Two things are worked out here, with no scene and no DOM, and they are kept apart on purpose.
+//
+// `LeadFollowRig` is the camera: where "behind the Lead" is, and what the right stick, a rear glance and the
+// recentring have added to it. Riding, behind is up the hill: the camera looks down the fall line and swings a
+// little with the rider's line. Walking, hiking or driving, behind is behind: the camera comes round to look the
+// way the Lead is going, so nobody walks or drives toward the lens for long.
+//
+// `ControlFrame` is the hands: the direction on the mountain that "up on the stick" means. It is read from the
+// picture on screen when a direction is first held, and held with it, so a view that turns, changes or looks behind
+// under a held key never turns the Lead. Any new direction is read against the picture as it is by then, so the
+// hands and the eyes cannot stay apart for longer than one held direction.
+
+export const NORTH_UP = -Math.PI / 2;
+
+export const wrapAngle = (a: number): number => {
+  let r = (a + Math.PI) % (Math.PI * 2);
+  if (r < 0) r += Math.PI * 2;
+  return r - Math.PI;
+};
+
+/** How the Lead is getting about, as far as the camera cares. */
+export type LeadTravel = 'ride' | 'drive' | 'walk';
+
+/** Tunable. */
+export const LEAD_FOLLOW = {
+  /** Down the mountain. The rules lay every fall line down the map, so this is the same everywhere. */
+  downhill: Math.PI / 2,
+  /** Riding, the camera swings this far each way with the rider's line, from `rideFrom` to `rideTo` metres a second. */
+  rideSwing: 0.82,
+  rideFrom: 4,
+  rideTo: 45,
+  /** The share of the angle left that the camera closes each second, coming round behind the Lead. */
+  rate: { ride: 3.2, drive: 3.4, walk: 2.6 } as Record<LeadTravel, number>,
+  /** The same, with reduced motion; and a turn wider than `cut` is not swung through at all. */
+  reducedRate: 2.3,
+  cut: 1.2,
+  /** Walking straight at the lens the camera is left to come: this much of its rate is held back between the two angles. */
+  reverse: 0.82,
+  turnback: [2, 3] as readonly [number, number],
+  /** Standing, it turns at this share: a slow settle, not a swing. */
+  standing: { ride: 0.6, drive: 0.5, walk: 0.35 } as Record<LeadTravel, number>,
+  /** On foot the camera only follows a direction the Lead is actually walking in, faster than this. */
+  walkFrom: 3,
+  /** Further than this in one step is not travel: a lift, a station, a restart. The camera is put behind at once. */
+  jump: 260,
+  /** The right stick hard over turns the view this fast, in radians a second, and tips it this fast. */
+  orbitRate: 2.5,
+  tiltRate: 0.8,
+  /** How far the stick can turn the view each way, and tip it down (negative, toward the horizon) and up. */
+  orbitMost: Math.PI,
+  tilt: [-0.2, 0.42] as readonly [number, number],
+  /** With reduced motion the stick turns the view at this share of the rate. */
+  reducedLook: 0.6,
+  /** The view goes back behind the Lead once the stick has been at rest this long while they travel: slow, and flat out. */
+  recenterAfter: 1.1,
+  recenterAfterFast: 0.4,
+  /** The share of the way back it closes each second, slow and flat out; and how fast the Lead has to be going for it to start. */
+  recenterRate: 2.6,
+  recenterRateFast: 5,
+  recenterFrom: 12,
+  /** Closer to the middle than this the view counts as behind the Lead again. */
+  rest: 0.004,
+  /** Turned or tipped further than this, the view counts as turned: a click of the stick puts it back first. */
+  turned: [0.12, 0.06] as readonly [number, number],
+  /** The rear glance: the share of the swing closed each second, and the fastest it turns, in radians a second. */
+  rearRate: 11,
+  rearSpeed: 9,
+  /** The stick's own turn is smoothed this much, so a dead zone's edge does not show. */
+  lookEase: 22,
+} as const;
+
+export interface LeadFollowInput {
+  /** Real seconds. */
+  dt: number;
+  reducedMotion: boolean;
+  pos: Vec;
+  /** The way the Lead faces, a unit vector in world axes. */
+  facing: Vec;
+  travel: LeadTravel;
+  /** Metres a second, where the rules keep it. Left out, it is measured from where the Lead was last step. */
+  speed?: number;
+  /** The right stick after its dead zone, its sensitivity and its inversions: x turns the view right, y tips it up over the Lead. Each -1..1. */
+  look?: Vec | null;
+  /** True while the player is looking behind. */
+  rear?: boolean;
+  /** Bumped to put the view back behind the Lead. A stick that is still held then waits to be let go. */
+  recenter?: number;
+  /** False where the player has turned automatic recentring off: the view stays where the stick put it. */
+  autoRecenter?: boolean;
+  recenterSpeed?: number;
+  recenterDelay?: number;
+}
+
+/**
+ * Where the Lead's follow camera looks. One per game: call `step` every frame the Lead is in the field and read
+ * the rest. The scene gives `yaw`, `orbit` and `pitch` to the camera that draws; `App` reads `reference`.
+ */
+export class LeadFollowRig {
+  /** The way the camera looks with the stick at rest: behind the Lead. */
+  yaw: number = LEAD_FOLLOW.downhill;
+  /** What the stick and a rear glance add to `yaw`, as it is shown this frame. */
+  orbit = 0;
+  /** What the stick adds to the camera's own pitch, in radians: positive looks down from higher. */
+  pitch = 0;
+  /** Metres a second the Lead is covering, as given or as measured. */
+  speed = 0;
+  /** True while a rear glance is in the picture, on its way out or back. */
+  glancing = false;
+  travel: LeadTravel = 'walk';
+  private target: number = LEAD_FOLLOW.downhill;
+  private ready = false;
+  private last: Vec | null = null;
+  private want = 0;
+  private tilt = 0;
+  private idle = 0;
+  private token: number | undefined;
+  private parked = false;
+  private rearSide = 1;
+  private rear = false;
+
+  /** Forget everything: the next step puts the camera straight behind the Lead with the stick's turn undone. */
+  reset(): void {
+    this.ready = false;
+    this.last = null;
+    this.want = this.tilt = this.orbit = this.pitch = this.idle = this.speed = 0;
+    this.token = undefined;
+    this.parked = this.rear = this.glancing = false;
+  }
+
+  /** The direction on the mountain that "up on the stick" means in this picture: down the hill for a rider, the way the camera looks for anyone else. */
+  get reference(): number {
+    return this.travel === 'ride' ? LEAD_FOLLOW.downhill : this.yaw;
+  }
+
+  /** The stick has left the view turned or tipped away from behind the Lead. */
+  get turned(): boolean {
+    return Math.abs(this.want) > LEAD_FOLLOW.turned[0] || Math.abs(this.tilt) > LEAD_FOLLOW.turned[1];
+  }
+
+  /** The way the camera is looking along the snow this frame, the stick and any glance included. */
+  get viewYaw(): number {
+    return wrapAngle(this.yaw + this.orbit);
+  }
+
+  step(input: LeadFollowInput): void {
+    const F = LEAD_FOLLOW;
+    const dt = Math.max(0, finite(input.dt, 0));
+    const reduced = input.reducedMotion;
+    const moved = this.last ? Math.hypot(input.pos.x - this.last.x, input.pos.y - this.last.y) : 0;
+    // Set down somewhere else, or on something else: the camera starts again from behind.
+    if (moved > F.jump) this.ready = false;
+    const measured = dt > 0 && this.ready ? moved / dt : 0;
+    this.last = { x: input.pos.x, y: input.pos.y };
+    if (typeof input.speed === 'number' && Number.isFinite(input.speed)) this.speed = Math.max(0, input.speed);
+    else this.speed = this.ready ? this.speed + (measured - this.speed) * Math.min(1, dt * 10) : 0;
+    const travel = input.travel;
+    const speed = this.speed;
+    // On foot it is this step's own movement that counts: someone who has just stopped is not still walking.
+    const afoot = typeof input.speed === 'number' ? speed : Math.min(speed, measured);
+    const facing = Math.atan2(input.facing.y, input.facing.x);
+
+    // Where behind is.
+    if (travel === 'ride') {
+      this.target = F.downhill + clamp(wrapAngle(facing - F.downhill), -F.rideSwing, F.rideSwing) * smoothstep(F.rideFrom, F.rideTo, speed);
+    } else if (travel === 'drive' || !this.ready || travel !== this.travel || afoot > F.walkFrom) {
+      // A sled points where it is going whether or not it is moving. Someone on foot may turn on the spot to look at
+      // something: the camera waits until they walk that way.
+      if (Number.isFinite(facing)) this.target = facing;
+    }
+    this.travel = travel;
+    const delta = wrapAngle(this.target - this.yaw);
+    if (!this.ready || (reduced && Math.abs(delta) > F.cut)) this.yaw = wrapAngle(this.target);
+    else {
+      let rate = reduced ? F.reducedRate : F.rate[travel];
+      if (travel === 'walk') rate *= 1 - F.reverse * smoothstep(F.turnback[0], F.turnback[1], Math.abs(delta));
+      if (speed < 1) rate *= F.standing[travel];
+      this.yaw = wrapAngle(this.yaw + delta * -Math.expm1(-dt * rate));
+    }
+
+    // What the stick adds. It turns the view and leaves it there; it is never read as a place to spring back from.
+    const lx = clamp(finite(input.look?.x, 0), -1, 1);
+    const ly = clamp(finite(input.look?.y, 0), -1, 1);
+    const asked = lx !== 0 || ly !== 0;
+    if (input.recenter !== this.token) {
+      // The first one seen is only where the count starts.
+      if (this.token !== undefined) {
+        this.want = this.tilt = 0;
+        this.parked = asked;
+      }
+      this.token = input.recenter;
+    }
+    if (!asked) this.parked = false;
+    const pace = smoothstep(LOOK_RULES.fromSpeed, LOOK_RULES.fullSpeed, speed);
+    if (asked && !this.parked) {
+      const share = reduced ? F.reducedLook : 1;
+      this.want = clamp(this.want + lx * F.orbitRate * share * dt, -F.orbitMost, F.orbitMost);
+      this.tilt = clamp(this.tilt + ly * F.tiltRate * share * dt, F.tilt[0], F.tilt[1]);
+      this.idle = 0;
+    } else {
+      this.idle += dt;
+      const after = (F.recenterAfter + (F.recenterAfterFast - F.recenterAfter) * pace) * clamp(finite(input.recenterDelay, 1), .5, 2.5);
+      if (input.autoRecenter !== false && !input.rear && speed >= F.recenterFrom && this.idle >= after && (this.want !== 0 || this.tilt !== 0)) {
+        const keep = reduced ? 0 : Math.exp(-dt * (F.recenterRate + (F.recenterRateFast - F.recenterRate) * pace)
+          * clamp(finite(input.recenterSpeed, 1), .5, 1.6));
+        this.want *= keep;
+        this.tilt *= keep;
+        if (Math.abs(this.want) < F.rest && Math.abs(this.tilt) < F.rest) this.want = this.tilt = 0;
+      }
+    }
+
+    // The rear glance turns the picture the shorter way round from where it is, and back the way it came.
+    const rear = input.rear === true;
+    if (rear && !this.rear) this.rearSide = this.orbit < 0 ? -1 : 1;
+    this.rear = rear;
+    const goal = rear ? this.rearSide * Math.PI : this.want;
+    if (!this.ready || reduced) {
+      this.orbit = goal;
+      this.pitch = this.tilt;
+    } else {
+      const gap = goal - this.orbit;
+      const glance = rear || this.glancing;
+      const step = gap * -Math.expm1(-dt * (glance ? F.rearRate : F.lookEase));
+      this.orbit += glance ? clamp(step, -F.rearSpeed * dt, F.rearSpeed * dt) : step;
+      if (Math.abs(goal - this.orbit) < F.rest) this.orbit = goal;
+      this.pitch += (this.tilt - this.pitch) * -Math.expm1(-dt * F.lookEase);
+      if (Math.abs(this.tilt - this.pitch) < F.rest) this.pitch = this.tilt;
+    }
+    this.glancing = rear || (this.glancing && this.orbit !== goal);
+    this.ready = true;
+  }
+}
+
+/** A direction has to change by more than this, in radians, to count as a new one. */
+export const CONTROL_RELATCH = 0.6;
+
+/**
+ * The direction on the mountain that "up on the stick" means, for the Lead. Give it the picture's own direction
+ * (`LeadFollowRig.reference` under the follow camera, `NORTH_UP` under any view from above) and what the hands are
+ * holding, every frame; it returns the direction to read them against.
+ *
+ * With nothing held it is the picture's. A held direction keeps the one it began with. A direction that changes,
+ * a second key going down, a stick swung round, is a new one and is read against the picture as it is now. So the
+ * picture can turn, change camera or glance behind without turning the Lead, and nothing stays reversed: the next
+ * thing the hands do agrees with the screen.
+ */
+export class ControlFrame {
+  yaw: number = NORTH_UP;
+  private held = false;
+  private angle = 0;
+
+  reset(yaw: number = NORTH_UP): void {
+    this.yaw = yaw;
+    this.held = false;
+  }
+
+  update(reference: number, x: number, y: number): number {
+    if (!(Math.hypot(x, y) > 1e-6)) {
+      this.held = false;
+      this.yaw = reference;
+      return this.yaw;
+    }
+    const angle = Math.atan2(y, x);
+    if (!this.held) {
+      this.held = true;
+      this.angle = angle;
+      this.yaw = reference;
+    } else if (Math.abs(wrapAngle(angle - this.angle)) > CONTROL_RELATCH) {
+      this.angle = angle;
+      this.yaw = reference;
+    }
+    return this.yaw;
+  }
+}
+
+/**
+ * Screen axes to world axes for a picture facing `yaw`: up on the stick is away from the camera and right is to its
+ * right. Facing north the two are the same axes, exactly, and facing south they are each other's opposites, exactly.
+ */
+export function steerToWorld(v: Vec, yaw: number): Vec {
+  if (yaw === NORTH_UP) return { x: v.x, y: v.y };
+  if (yaw === LEAD_FOLLOW.downhill) return { x: -v.x || 0, y: -v.y || 0 };
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return { x: -v.x * s - v.y * c, y: v.x * c - v.y * s };
+}
+
+/**
+ * A rider's carve axis is laid along the map: 1 is hard over toward the right of the map. This is the sign that
+ * makes right on the stick the right of the picture: 1 looking up the map, -1 looking down the mountain.
+ */
+export function carveSide(yaw: number): 1 | -1 {
+  return Math.sin(yaw) > 0 ? -1 : 1;
 }

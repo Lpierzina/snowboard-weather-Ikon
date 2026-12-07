@@ -11,7 +11,7 @@ export interface NearbyRider {
 
 export function groupRiders(s: MissionState): NearbyRider[] {
   const riders: NearbyRider[] = [];
-  for (const guest of s.guests) {
+  for (const guest of s.tour ? s.guests : []) {
     if (guest.state !== 'held' && guest.state !== 'skiing' && guest.state !== 'waiting' && guest.state !== 'shaken') continue;
     const roster = s.tour?.guests[guest.id];
     if (roster && roster.status !== 'with-group') continue;
@@ -52,22 +52,26 @@ export function groupFrame(at: Vec, heading: number, riders: readonly NearbyRide
 }
 
 /** Summary, not an X-ray marker: projection and line of sight are decided by the scene. */
-export function groupAwareness(riders: readonly NearbyRider[], classify: (pos: Vec, dog: boolean) => 'behind' | 'off-screen' | null): string {
-  let guests = 0, lagging = 0, offRoute = 0;
-  let moxie = false;
+type Direction = 'behind' | 'left' | 'right' | 'ahead';
+
+export function groupAwareness(riders: readonly NearbyRider[], classify: (pos: Vec, dog: boolean) => Direction | null): string {
+  const guests = { behind: 0, left: 0, right: 0, ahead: 0 };
+  let lagging = 0, offRoute = 0;
+  let moxie: Direction | null = null;
   for (const r of riders) {
     const where = classify(r.pos, r.dog);
     if (!where) continue;
-    if (r.dog) moxie ||= where === 'behind';
+    if (r.dog) moxie = where;
     else {
-      if (where === 'behind') guests++;
+      guests[where]++;
       if (r.lagging) lagging++;
       if (r.offRoute) offRoute++;
     }
   }
   return [
-    moxie ? 'Moxie behind' : '',
-    guests ? `${guests} ${guests === 1 ? 'guest' : 'guests'} behind` : '',
+    moxie ? `Moxie ${moxie}` : '',
+    ...(Object.entries(guests) as [Direction, number][]).filter(([, count]) => count > 0)
+      .map(([where, count]) => `${count} ${count === 1 ? 'guest' : 'guests'} ${where}`),
     lagging ? `${lagging} falling behind` : '',
     offRoute ? `${offRoute} off route` : '',
   ].filter(Boolean).join(' · ');

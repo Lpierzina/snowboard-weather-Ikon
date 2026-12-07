@@ -164,6 +164,7 @@ export const PAD_KEYS: Readonly<Record<string, string>> = {
   Esc: 'B',
   B: 'LT',
   V: 'L3',
+  C: 'R3',
   R: 'X',
   T: 'Y',
   Y: 'D-pad ↓',

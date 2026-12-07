@@ -3,7 +3,7 @@
 
 import type { App } from '../app/app';
 import type { CameraFrame, CameraPreview, CameraSubject, PhotoSubject } from '../app/camera';
-import { ABILITY_SUBJECT, CAMERA_TIMING, CameraDirector, SUBJECT_ORDER, shotFor } from '../app/camera';
+import { ABILITY_SUBJECT, CAMERA_TIMING, CameraDirector, LEAD_CAMERAS, SUBJECT_ORDER, shotFor } from '../app/camera';
 import type { Layout } from '../app/touch';
 import { layoutOf, stickVector } from '../app/touch';
 import { spriteCanvas } from '../game/art/atlas';
@@ -522,13 +522,23 @@ export class Hud {
       case 'lead-rear':
         app.glanceLead();
         break;
+      case 'lead-camera-next':
+        app.cycleLeadCamera();
+        break;
+      case 'lead-camera': {
+        const mode = LEAD_CAMERAS.find((m) => m === d.mode);
+        if (mode) app.setLeadCamera(mode);
+        break;
+      }
+      case 'sled-vibration':
+        app.saveSettings({ sledVibration: app.settings.sledVibration >= .75 ? .5 : app.settings.sledVibration > 0 ? 0 : 1 });
+        break;
       case 'set': {
         const on = d.value === '1';
         if (d.key === 'sound') app.saveSettings({ sound: on });
         else if (d.key === 'reducedMotion') app.saveSettings({ reducedMotion: on, ...(on ? { shake: 'off' as const } : {}) });
         else if (d.key === 'shake') app.saveSettings({ shake: on ? 'subtle' : 'off' });
-        else if (d.key === 'camera') app.saveSettings({ camera: on ? 'cinematic' : 'classic' });
-        else if (d.key === 'leadView' && on !== (app.settings.leadView === 'follow')) app.toggleLeadView();
+        else if (d.key === 'sledPreset') app.saveSettings({ sledPreset: on ? 'sim-lite' : 'arcade' });
         else if (d.key === 'rideHud') app.saveSettings({ rideHud: on });
         else if (d.key === 'mapMode') app.setMapMode(on ? 'dimensional' : 'classic');
         else if (d.key === 'terrain') app.saveSettings({ terrain: on ? 'high' : 'low' });

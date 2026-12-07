@@ -10,6 +10,14 @@ export type HapticPatternId =
   | 'ride-rough'
   | 'ride-impact'
   | 'ride-tumble'
+  | 'sled-engine'
+  | 'sled-rough'
+  | 'sled-traction'
+  | 'sled-landing'
+  | 'sled-impact'
+  | 'sled-tip'
+  | 'sled-bog'
+  | 'sled-recovered'
   | 'guest-boundary-margin'
   | 'guest-boundary-outside'
   | 'guest-boundary-clear'
@@ -47,6 +55,15 @@ export type HapticPatternId =
 const pattern = (id: HapticPatternId, priority: number, rest: Omit<HapticPattern, 'id' | 'priority'>): HapticPattern => ({ id, priority, ...rest });
 
 export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
+  // Vehicle cues are short, sparse and below operational alerts.
+  'sled-engine': pattern('sled-engine', 15, { segments: [{ ms: 65, weak: .14 }], cooldownMs: 1200, retrigger: 'ignore' }),
+  'sled-rough': pattern('sled-rough', 17, { segments: [{ ms: 37, weak: .19 }, { ms: 39 }, { ms: 60, weak: .24 }], cooldownMs: 900, retrigger: 'ignore' }),
+  'sled-traction': pattern('sled-traction', 24, { segments: [{ ms: 50, weak: .32 }, { ms: 33 }, { ms: 67, weak: .26 }], cooldownMs: 950, retrigger: 'ignore' }),
+  'sled-landing': pattern('sled-landing', 28, { segments: [{ ms: 56, strong: .46, weak: .24 }, { ms: 74, strong: .19, to: { strong: 0 } }], cooldownMs: 250 }),
+  'sled-impact': pattern('sled-impact', 36, { segments: [{ ms: 54, strong: .76, weak: .54 }, { ms: 74, strong: .3, to: { strong: 0 } }], cooldownMs: 320 }),
+  'sled-tip': pattern('sled-tip', 40, { segments: [{ ms: 80, strong: .85, weak: .64 }, { ms: 50 }, { ms: 95, strong: .4 }], cooldownMs: 700 }),
+  'sled-bog': pattern('sled-bog', 32, { segments: [{ ms: 55, weak: .3 }, { ms: 55 }, { ms: 95, strong: .28 }], cooldownMs: 700 }),
+  'sled-recovered': pattern('sled-recovered', 26, { segments: [{ ms: 47, weak: .23 }, { ms: 53 }, { ms: 82, weak: .45 }], cooldownMs: 500 }),
   'camera-change': pattern('camera-change', 26, {
     segments: [{ ms: 42, weak: .24 }], retrigger: 'ignore', cooldownMs: 180,
   }),

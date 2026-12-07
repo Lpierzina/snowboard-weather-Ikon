@@ -133,7 +133,7 @@ export function characterSwitchBlock(s: MissionState): string | null {
   if (s.phase === 'briefing' || s.phase === 'debrief') return 'Switch once you are on the mountain';
   if (s.tour?.bonus?.stage === 'transfer') return 'Wait for lift travel and the group regroup to finish';
   if (Object.values(s.lifts).some((lift) => lift?.queue.includes('lead') || lift?.passengers.some((p) => p.rider === 'lead'))
-      || s.moxie.aboard || s.moxie.shuttle)
+      || (s.moxie.aboard && s.player.mode !== 'snowmobile') || s.moxie.shuttle)
     return 'Wait for everyone to unload from transport';
   if (s.player.mode === 'towing' || s.player.mode === 'snowcat') return 'Finish transporting the patient first';
   if (s.player.channel) return 'Finish the current interaction first';

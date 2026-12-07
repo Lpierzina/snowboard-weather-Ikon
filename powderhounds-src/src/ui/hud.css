@@ -60,6 +60,26 @@ body {
 .lead-camera-strip .btn {
   pointer-events: auto;
 }
+.lead-camera-strip {
+  flex-wrap: wrap;
+}
+/* The Lead's three cameras in Settings: one of them is always the one in use. */
+.camera-pick {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 2px solid var(--line);
+  border-radius: 9px;
+}
+.camera-pick > small {
+  color: var(--snow-dim);
+}
+.camera-pick__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
 /* The Dimensional Map's terrain: its own canvas, under the game's, which is clear wherever the map is tilted. */
 #game canvas.terrain3d {
   position: absolute;

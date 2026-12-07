@@ -195,6 +195,14 @@ try {
     get controller() {
       return { active: app.controllerActive, hud: app.padHud, cursor: app.padCursor, guest: app.selectedGuest };
     },
+    /** The Lead's camera: which of the three is in use, whether the player picked it, and where the follow camera looks. */
+    get leadCamera() {
+      const rig = app.leadRig;
+      return {
+        mode: app.leadCamera, chosen: app.settings.cameraChosen, shown: app.leadFollowShown, mix: app.leadFollowMix, hold: app.leadFollowHold,
+        yaw: rig.yaw, orbit: rig.orbit, pitch: rig.pitch, turned: rig.turned, glancing: rig.glancing, travel: rig.travel, swing: app.leadFollowSwing,
+      };
+    },
     get renderer() {
       return game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas';
     },
@@ -209,7 +217,7 @@ try {
     tourMarkers: () => scene.tourMarkerInfo(),
     characterFrames: () => scene.characterInfo(),
     get fieldPerformance() {
-      return { ...scene.performanceInfo(), characterAtlas: scene.characterInfo(), effects: scene.effectInfo() };
+      return { ...scene.performanceInfo(), simulationMs: app.simulationMs, characterAtlas: scene.characterInfo(), effects: scene.effectInfo() };
     },
     get dogFacing() {
       return app.dogView.facing;
