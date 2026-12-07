@@ -315,6 +315,12 @@ async function rosterOnMap(p, check, where) {
   check.ok(onMap.length === marks.length && onMap.every((m, i) => dist(m.world, marks[i].world) < 0.01), 'On the map the markers are at the same world coordinates as in the field view');
   await p.shot(`map-${where.toLowerCase().replace(/[^a-z]+/g, '-')}`);
   await p.setView('field');
+  // The mapped HUD can leave the pointer over an ability when the field opens.
+  // Move it back to the snow so we observe automatic Patrol Camera set pieces.
+  if (!p.touch) {
+    const { width, height } = p.page.viewportSize();
+    await p.page.mouse.move(width / 2, height / 2);
+  }
   const after = await p.state();
   check.ok(after.phase === before.phase && after.tour.order === before.tour.order && after.guests.every((g, i) => dist(g.pos, before.guests[i].pos) < 80) && after.tour.route.filter((x) => x.reached).length === before.tour.route.filter((x) => x.reached).length, 'Back in the field view the group is where it was: nothing reset');
   await p.dismissHint();
