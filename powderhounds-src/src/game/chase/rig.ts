@@ -190,6 +190,11 @@ export class ChaseRig {
     const fh = ground + bound.height + input.jump * (reduced ? 0.25 : 0.55);
     this.focusH = this.ready && Math.abs(fh - this.focusH) < 160 ? this.focusH + (fh - this.focusH) * ease(reduced ? 7 : 13) : fh;
     this.focusH = Math.max(ground + bound.height * 0.7, this.focusH);
+    // The model changes immediately on mounting. Its clipping guard must cover the
+    // actual rider and sled even while the more generous vehicle framing eases in.
+    const body = (lead?.vehicle ?? 0) > 0 ? SLED_BOUND : LEAD_BOUND;
+    const bodyH = ground + body.height + input.jump;
+    const minBoom = lead ? (body.radius + NEAR + Math.abs(this.focusH - bodyH)) / 0.97 : 24;
 
     // Test the whole boom, not just its end. Close obstructions retract it immediately;
     // seek a higher shot when otherwise pinned against the subject. Outward recovery is eased.
@@ -226,7 +231,7 @@ export class ChaseRig {
       const straight = was === 0 ? found : shot(behind, gradeAlong(behind));
       if (straight.limit >= want * ESCAPE.clear) {
         this.swing = Math.abs(was) < 0.004 ? 0 : was * (1 - ease(ESCAPE.back));
-      } else if (found.limit < ESCAPE.pinned && input.speed < ESCAPE.below) {
+      } else if (found.limit < Math.max(ESCAPE.pinned, minBoom) && input.speed < ESCAPE.below) {
         const first = was < 0 ? -1 : 1;
         search: for (const turn of ESCAPE.turns) {
           for (const side of [first, -first]) {
@@ -253,12 +258,12 @@ export class ChaseRig {
     const limit = found.limit;
     let shown = this.pitch + (pitch - this.pitch) * ease(pitch > this.pitch ? 12 : 2.2);
     let available = shown === pitch ? limit : reach(shown, want);
-    if (available < 28 && limit > available) { shown = pitch; available = limit; }
-    this.boom = Math.min(available, this.boom + (want - this.boom) * ease(4.5));
+    if (available < Math.max(28, minBoom) && limit > available) { shown = pitch; available = limit; }
+    this.boom = Math.min(available, Math.max(minBoom, this.boom + (want - this.boom) * ease(4.5)));
     // A standing rider starting inside a lift column has no useful full-body shot.
     // Moxie can stand under/alongside a prop at the Kestrel regroup: if the boom
     // escaped that initial overlap, keep her controls in the clear follow view.
-    this.safe = this.boom >= 24 && (!lead || !this.blocked(pos.x, pos.y, ground + bound.height, 0));
+    this.safe = this.boom >= minBoom && (!lead || !this.blocked(pos.x, pos.y, ground + bound.height, 0));
     this.pitch = shown;
     this.roll += ((reduced ? 0 : clamp(lead?.bank ?? 0, -0.035, 0.035)) - this.roll) * ease(4);
     this.yaw = yaw;
@@ -276,7 +281,9 @@ export class ChaseRig {
       const py = TOP_YAW + wrap(yaw - TOP_YAW) * e;
       const high = h / 2 / Math.tan(base / 2) / Math.max(0.05, input.field.zoom);
       const d = Math.exp(Math.log(high) * (1 - e) + Math.log(this.boom) * e);
-      if (this.clearDistance(xy, z, -Math.cos(py) * Math.cos(pp), -Math.sin(py) * Math.cos(pp), Math.sin(pp), d, 4) < d) e = 1;
+      const dx = -Math.cos(py) * Math.cos(pp), dy = -Math.sin(py) * Math.cos(pp), dz = Math.sin(pp);
+      const tooClose = lead && Math.hypot(xy.x + dx * d - pos.x, xy.y + dy * d - pos.y, z + dz * d - bodyH) < body.radius + clamp(d * .03, NEAR, 40);
+      if (tooClose || this.clearDistance(xy, z, dx, dy, dz, d, 4) < d) e = 1;
     }
     const top = e < 1;
     const fieldFocal = h / 2 / Math.tan(base / 2);

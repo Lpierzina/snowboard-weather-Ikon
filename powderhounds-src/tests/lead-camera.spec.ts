@@ -3,13 +3,13 @@ import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from '../sr
 import { ChaseRig, type RigInput, wrap } from '../src/game/chase/rig';
 import { TourSim } from '../src/sim/tour';
 
-const view: RigInput = {
+const view = {
   dt: 1 / 60, width: 1280, height: 800, clear: { l: 180, r: 1110, t: 85, b: 708 },
   pos: { x: 0, y: 0 }, heading: 0, speed: 0, jump: 0,
   orbit: 0, distance: undefined, reduced: false, swoop: 1,
   field: { x: 0, y: 0, zoom: 1 },
   lead: { pitch: 0, bank: 0, groupRoom: 0, groupSide: 0 },
-};
+} satisfies RigInput;
 
 const rider = (x: number, y: number, flags: Partial<NearbyRider> = {}): NearbyRider =>
   ({ pos: { x, y }, dog: false, lagging: false, offRoute: false, ...flags });
@@ -76,6 +76,23 @@ describe('Lead chase camera', () => {
     expect(rig.project(0, 0, bank(0)).visible).toBe(true);
     expect(rig.project(0, 0, bank(0) + 60).visible).toBe(true);
     expect(rig.project(170, 0, bank(170)).visible).toBe(true);
+  });
+
+  it('does not draw a follow shot with the lens inside the newly mounted sled', () => {
+    let enclosed = false;
+    const chamber = (x: number, y: number, h: number, pad: number) =>
+      enclosed && Math.hypot(x, y, h - 33) >= 60 - pad;
+    const rig = new ChaseRig(() => 0, () => 0, chamber);
+    rig.step(view);
+    expect(rig.safe).toBe(true);
+    enclosed = true;
+    rig.step({ ...view, lead: { ...view.lead, vehicle: 1 } });
+    expect(rig.boom).toBeGreaterThan(24); // Physically outside scenery, but still too close to the vehicle.
+    expect(rig.safe).toBe(false);
+    enclosed = false;
+    rig.step({ ...view, lead: { ...view.lead, vehicle: 1 } });
+    expect(rig.safe).toBe(true);
+    expect(rig.boom).toBeGreaterThan(62 + rig.near);
   });
 
   it('keeps the eye outside an overlapping spawn column without tunnelling through the next solid', () => {
