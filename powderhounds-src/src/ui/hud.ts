@@ -917,7 +917,7 @@ export class Hud {
     morph(
       this.slots.bottom,
       dog
-        ? `${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${touch && app.view === 'ops' ? '' : moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
+        ? `${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${app.view === 'ops' ? '' : moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
         : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
     );
     const mapTools = app.modal ? '' : panels.mapTools(app);
