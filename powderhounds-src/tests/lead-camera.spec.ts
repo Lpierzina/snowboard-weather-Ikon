@@ -66,6 +66,18 @@ describe('Lead chase camera', () => {
     }
   });
 
+  it('keeps the standing rider and working distance clear above a steep snowbank', () => {
+    const bank = (x: number) => -x * 0.26 + 100 * Math.max(0, 1 - Math.abs(x + 95) / 37);
+    const rig = new ChaseRig(bank);
+    rig.step({ ...view, speed: 80 });
+    expect(rig.safe).toBe(true);
+    expect(rig.eye[2]).toBeGreaterThan(bank(rig.eye[0]) + 6);
+    expect(rig.lineVisible(view.pos, rig.focus[2], { x: rig.eye[0], y: rig.eye[1] }, rig.eye[2])).toBe(true);
+    expect(rig.project(0, 0, bank(0)).visible).toBe(true);
+    expect(rig.project(0, 0, bank(0) + 60).visible).toBe(true);
+    expect(rig.project(170, 0, bank(170)).visible).toBe(true);
+  });
+
   it('keeps the eye out of solids and suppresses follow when an authored spawn overlaps a column', () => {
     const blocked = (x: number, _y: number, _h: number, pad: number) => Math.abs(x) < 6 + pad || (x < -56 + pad && x > -68 - pad);
     const rig = new ChaseRig(() => 0, () => 0, blocked);
