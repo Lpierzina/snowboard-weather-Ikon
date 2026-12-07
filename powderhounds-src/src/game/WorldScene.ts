@@ -877,7 +877,7 @@ export class WorldScene extends Phaser.Scene {
       // A step a frame, so the game keeps moving; the toast gets a frame to show before the first of them.
       if (!this.chaseBuilder) {
         this.chaseBuilder = new ChaseBuilder(this.sceneryProps, this.terrain?.field ?? null, detail, this.terrainProbe.software && !this.chaseFull);
-        app.toast(`Bringing the camera down behind ${want === 'lead' ? 'the Lead' : 'Moxie'}…`, 'info');
+        if (want === 'moxie') app.toast('Bringing the camera down behind Moxie…', 'info');
       } else {
         const built = this.chaseBuilder.step();
         if (built === 'failed') {
@@ -996,6 +996,7 @@ export class WorldScene extends Phaser.Scene {
     // Why the camera the player picked is not the one on screen, where that is so and is not about to change by itself.
     app.leadFollowHold = c.owner === 'moxie' || app.view !== 'field' || app.leadCamera !== 'follow' ? ''
       : want !== 'lead' ? (s.phase === 'briefing' || s.phase === 'debrief' || this.chaseFailed ? '' : 'Riding along: the follow camera is back when you step off.')
+      : !chase && this.chaseBuilder ? 'Preparing the follow camera…'
       : held ? 'No room for the follow camera here: it is back as soon as there is.' : '';
     if (!app.leadFollowActive) {
       app.leadAwareness = '';
@@ -1170,7 +1171,15 @@ export class WorldScene extends Phaser.Scene {
         w *= scale;
         h *= scale;
       }
-      const alpha = obj.alpha * (puff ? 0.66 : 1);
+      let alpha = obj.alpha * (puff ? 0.66 : 1);
+      if (obj === this.cat) {
+        // The snowcat is a camera-facing sprite, not a solid mesh. At the lens a
+        // whole side of it can fill the image even when the terrain boom is clear.
+        // Thin just this foreground sprite; never fade buildings, ropes or signs.
+        const depth = rig.project(gx, gy, ground(gx, gy) + h * .45).depth;
+        alpha *= smoothstep(h * .52, h * 1.15, depth);
+        if (alpha <= .004) continue;
+      }
       let ox = obj.originX;
       if (obj.scaleX < 0 !== obj.flipX) {
         const swap = u0;
