@@ -1113,7 +1113,7 @@ export function helpOverlay(app: App): string {
       : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
   const controls = app.controllerActive ? table(CONTROLLER_KEYS) : app.touch
-    ? `${table([...taps, ['Camera', 'Top of the screen, out on the snow. Tap to step through Third-Person Follow, Elevated Guided View and Tactical Top-Down. Look behind is beside it in Third-Person Follow']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
+    ? `${table([...taps, ['Camera', 'Above the prompt line, out on the snow. Tap to step through Third-Person Follow, Elevated Guided View and Tactical Top-Down. Look behind is beside it in Third-Person Follow']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
     : table(keys);
   const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
   if (playground) {

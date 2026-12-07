@@ -9,9 +9,13 @@
 // The stills are illustration. They never show where anyone is buried, and nothing in the
 // game reads the camera.
 //
-// At the end of the file is the other camera, the scene's view of the mountain: the look a
-// controller's right stick asks of it. That is arithmetic too. The scene decides where the
-// view points and adds the look to it.
+// After it is the other camera, the scene's view of the mountain: the look a controller's
+// right stick asks of the view from above. That is arithmetic too. The scene decides where
+// the view points and adds the look to it.
+//
+// Last are the Lead's field cameras: which of the three is in use and what a saved game
+// comes back with, where Third-Person Follow looks, and which way on the mountain a
+// direction on the stick means under it. Arithmetic again: the scene draws from it.
 
 import { droneAirborne, droneStatus } from '../sim/drone';
 import type { Vec } from '../sim/geometry';
