@@ -129,9 +129,13 @@ try {
       assert.ok(Math.hypot(moved.x, moved.y) > 15, 'she ran');
       assert.ok(along > 0.7 * Math.hypot(moved.x, moved.y), 'forward is away from the camera');
       await shot('chase-3-running');
-      await page.keyboard.press('KeyX');
-      await until(() => window.__powderhounds.state.control.moxie.jumpHeight > 0, null, 45_000);
-      await shot('chase-4-jump');
+      await page.keyboard.down('KeyX');
+      try {
+        await until(() => window.__powderhounds.state.control.moxie.jumpHeight > 0, null, 45_000);
+        await shot('chase-4-jump');
+      } finally {
+        await page.keyboard.up('KeyX');
+      }
     } finally {
       await page.keyboard.up('KeyW');
     }
