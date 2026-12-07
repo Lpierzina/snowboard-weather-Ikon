@@ -12,6 +12,8 @@ While playing Moxie, hold **Q** or **LT** and pause on strong scent. After half 
 
 On a tour, the Lead first stops and counts the guests. The Lead either stays within earshot of the whole held group or waits until Tomas is actually there to take over. If the hold or approach is unsafe, the HUD and radio explain the delay. The AI won't open terrain, cross the resort boundary, or probe, excavate, treat, or evacuate a patient. Switch back to the Lead to do those things from the Lead's current position.
 
+The route check allows a direct approach or one detour on open ground. Switch back to Lead if a longer or player-authorized approach is needed. The live browser rescue checks use the same controller inputs for Moxie as an Xbox pad: `npm run moxie-check -- --url http://127.0.0.1:5173/powderhounds/ --exercise` for a controlled Hourglass separation, or replace `--exercise` with `--rescue --seed STORMLINE-0412` or `--rescue --seed CLEARING-0907` for the patrol scenarios.
+
 ## Browser checks and rendering cost
 
 Run `npm run lead-follow-check` from `powderhounds-src` with the Vite game running. `npm run lead-follow-check -- --low --reduced` exercises Low detail with reduced motion. `--captures <directory>` saves gameplay screenshots and a short MP4 using system `ffmpeg`.

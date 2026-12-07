@@ -4,10 +4,11 @@ import { LEAD_RESPONSE } from '../src/sim/control';
 import { dist, type Vec } from '../src/sim/geometry';
 import { leadGroundBlock, planLeadRoute, PointTracker, type LeadTarget } from '../src/sim/lead-response';
 import { MissionSim } from '../src/sim/mission';
-import { PLAY_BOUNDS, ZONES } from '../src/sim/resort';
-import { DEFAULT_SEED, TOUR_SEED } from '../src/sim/scenario';
+import { PLAY_BOUNDS, ZONES, zoneAt } from '../src/sim/resort';
+import { ALTERNATE_SEED, DEFAULT_SEED, TOUR_SEED } from '../src/sim/scenario';
 import { TOUR, TourSim } from '../src/sim/tour';
-import { dogHold, playMoxie, STILL } from './dog';
+import { dogHold, dogSettle, dogTo, playMoxie, STILL } from './dog';
+import { respond } from './shift';
 import { musterTour, planTour, rideLine, tourOf } from './tour';
 
 class LeadRules extends MissionSim {
@@ -95,6 +96,39 @@ describe('Lead response safeguards', () => {
     sim.tickLead();
     expect(s.player.pos).toEqual(handoff);
     expect(s.control.leadResponse.phase).toBe('idle');
+  });
+
+  it.each([DEFAULT_SEED, ALTERNATE_SEED])('uses the played dog’s reported scent before a find in %s', (seed) => {
+    const sim = new MissionSim(seed);
+    const pilot = new Autopilot(sim);
+    const s = sim.state;
+    expect(sim.decideSnowcat(false).ok).toBe(true);
+    expect(sim.headOut().ok).toBe(true);
+    sim.reportTerrainSet();
+    expect(pilot.runUntil(() => s.phase === 'incident', 30)).toBe(true);
+    respond({ sim, pilot }, { stageCat: false, evac: 'snowcat' });
+    const { alertPoint, buried } = sim.debugReveal(); // Test route only, never provided to Lead.
+    const lead = { ...s.player.pos };
+    playMoxie(sim);
+    expect(dogTo(sim, alertPoint!, { tolerance: 20, focusWithin: 170, maxSeconds: 120 })).toBe(true);
+    expect(dogSettle(sim, { focus: true })).toBe(true);
+    dogHold(sim, { ...STILL, focus: true }, 1.2);
+    const { leadResponse: response } = s.control;
+    expect(response.basis).toBe('clue');
+    expect(response.destination).not.toEqual(buried);
+    expect(dist(response.destination!, s.moxie.pos)).toBeLessThan(3);
+    expect(s.people.every((p) => p.status === 'unlocated')).toBe(true);
+    expect(s.search.strike).toBeNull();
+    expect(s.patient).toBeNull();
+    if (zoneAt(lead)?.kind === 'boundary') {
+      expect(s.player.pos).toEqual(lead);
+      expect(response.block).toBe('closure');
+    } else {
+      expect(zoneAt(s.player.pos)?.kind).not.toBe('boundary');
+    }
+    const reported = response.destination;
+    dogHold(sim, STILL, 1);
+    expect(s.control.leadResponse.destination).toEqual(reported);
   });
 
   it('keeps the Kestrel group covered until an available Tomas physically reaches the hold', () => {
