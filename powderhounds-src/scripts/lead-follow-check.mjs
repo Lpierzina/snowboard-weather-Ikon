@@ -105,12 +105,15 @@ try {
   await shot('lead_rear_glance');
   await until(() => Math.sin(window.__powderhounds.fieldPerformance.chase?.yaw) > .65);
   assert.ok((await ride()).ride.odometer > ski.ride.odometer, 'Rear glance leaves the rider moving down the line');
+  if (endVideo) {
+    await page.waitForTimeout(600);
+    await endVideo();
+  }
   await page.keyboard.press('k');
   await until(() => window.__powderhounds.fieldPerformance.chase?.active === false);
   const back = await ride();
   assert.deepEqual(back.route, before.route, 'Changing camera during a descent does not replace the tour route');
   assert.ok(back.ride.odometer > ski.ride.odometer && back.ride.speed > 0, 'Camera changes neither reset the descent nor stop the rider');
-  if (endVideo) await endVideo();
 
   // Hold R3 to enter, use the right stick alone to look, and hold R3 to check the rear.
   await pad({ r3: 1 }, 28);
@@ -143,6 +146,7 @@ try {
   await until(() => window.__powderhounds.state.playground.station === 'powder');
   await page.keyboard.press('k');
   await until(() => window.__powderhounds.fieldPerformance.chase?.mix === 1);
+  if (captures) await page.waitForTimeout(2100);
   await page.keyboard.down('w');
   await until(() => window.__powderhounds.state.player.ride?.speed > 29 && window.__powderhounds.state.player.ride.odometer > 22);
   await page.keyboard.up('w');

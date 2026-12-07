@@ -8,13 +8,13 @@ The camera widens moderately for nearby riders, with a small framing bias toward
 
 ## Browser checks and rendering cost
 
-Run `node scripts/lead-follow-check.mjs` from `powderhounds-src` with the Vite game running. `--low --reduced` exercises Low detail with reduced motion. `--captures <directory>` saves gameplay screenshots and a short MP4 using system `ffmpeg`.
+Run `npm run lead-follow-check` from `powderhounds-src` with the Vite game running. `npm run lead-follow-check -- --low --reduced` exercises Low detail with reduced motion. `--captures <directory>` saves gameplay screenshots and a short MP4 using system `ffmpeg`.
 
-A headless Chrome run at a 1200×760 viewport used ANGLE/SwiftShader (software WebGL). For each setting, the check sampled 32 consecutive callbacks in the same Hourglass standstill, first elevated and then in steady follow. The scene's measured frame time is a rolling average; the table summarizes that metric, not individual raw GPU frames:
+A headless Chrome run at a 1200×760 viewport used ANGLE/SwiftShader (software WebGL). The perspective renderer's adaptive resolution was 600×380 in the High capture. For each setting, the check sampled 32 consecutive callbacks in the same Hourglass standstill, first elevated and then in steady follow. The scene's measured frame time is a rolling average; the table summarizes that metric, not individual raw GPU frames:
 
 | Settings | Elevated median | Follow median | Follow rig median / p95 | Follow draw submission median |
 |---|---:|---:|---:|---:|
-| High, normal motion | 81.4 ms | 145.2 ms | 0.1 / 0.5 ms | 0.47 ms |
+| High, normal motion | 74.6 ms | 137.0 ms | 0.1 / 0.4 ms | 0.44 ms |
 | Low, reduced motion | 94.2 ms | 132.0 ms | 0.2 / 0.3 ms | 0.44 ms |
 
 The shared terrain renderer took about 0.6 seconds of build work spread over its first use. These results show that full perspective rendering costs more on this software path, while the camera calculations themselves are small. GPU timer queries were unavailable; the table does not estimate discrete-GPU or Windows/Steam performance.
