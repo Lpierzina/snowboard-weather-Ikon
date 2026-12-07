@@ -8,6 +8,7 @@ import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
 import type { HazardBand, PublicReadings } from './snowpack';
 import type { Surface } from './snow';
 import type { ControlOwnership } from './control';
+import type { SnowmobileState } from './snowmobile';
 
 /**
  * A patrol shift runs briefing, opening, storm, incident, evacuation, debrief.
@@ -411,6 +412,7 @@ export interface Interaction {
     | 'board-lift'
     | 'mount'
     | 'dismount'
+    | 'recover-snowmobile'
     | 'recheck'
     | 'investigate'
     | 'dig'
@@ -442,6 +444,7 @@ export type SimEvent =
   | { kind: 'stabilize-step'; step: number }
   | { kind: 'rescued'; rescued: number; total: number }
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
+  | { kind: 'snowmobile'; cue: 'engine' | 'rough' | 'traction' | 'landing' | 'impact' | 'tip' | 'bog' | 'recovered'; at: Vec; strength: number }
   | LiftEvent
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
@@ -944,7 +947,7 @@ export interface MissionState {
   waypoint: Waypoint | null;
   control: ControlOwnership;
   player: PlayerState;
-  snowmobile: { pos: Vec; facing: Vec };
+  snowmobile: { pos: Vec; facing: Vec; motion?: SnowmobileState };
   moxie: MoxieView;
   tomas: TomasState;
   cat: SnowcatState;

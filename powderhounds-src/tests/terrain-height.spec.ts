@@ -184,10 +184,11 @@ describe('the height model leaves the mountain as it was', () => {
     }
   });
 
-  test('the riding rules do not read the height model: slope and fall line still come from the relief alone', () => {
+  test('only the snowmobile reads the height model: ski slope and fall line still come from the relief alone', () => {
     const sim = join(import.meta.dirname, '..', 'src', 'sim');
+    expect(readFileSync(join(sim, 'snowmobile-ground.ts'), 'utf8')).toMatch(/terrain-height/);
     for (const name of readdirSync(sim)) {
-      if (!name.endsWith('.ts') || name === 'terrain-height.ts') continue;
+      if (!name.endsWith('.ts') || name === 'terrain-height.ts' || name === 'snowmobile-ground.ts') continue;
       expect(readFileSync(join(sim, name), 'utf8'), name).not.toMatch(/terrain-height/);
     }
   });

@@ -29,16 +29,19 @@ export function planDrive(from: Vec, to: NodeId, mode: TravelMode, avoid?: Reado
     }
     const viaA = findRoute(e.a, to, mode, avoid);
     const viaB = findRoute(e.b, to, mode, avoid);
+    // A snowmobile already in the lane can merge toward the next point. Forcing it to cross
+    // the shoulder perpendicularly can point it up a surveyed bank on Ridge Road.
+    const join = mode === 'snowmobile' && hit.distance <= 50 ? [] : [hit.point];
     if (viaA) {
-      const lead = [hit.point, ...[...before].reverse()];
+      const lead = [...join, ...[...before].reverse()];
       const points = [...lead, ...viaA.points.slice(1)];
-      const total = polylineLength(points);
+      const total = mode === 'snowmobile' ? polylineLength([from, ...points]) : polylineLength(points);
       if (!best || total < best.length) best = { points, length: total };
     }
     if (viaB) {
-      const lead = [hit.point, ...after];
+      const lead = [...join, ...after];
       const points = [...lead, ...viaB.points.slice(1)];
-      const total = polylineLength(points);
+      const total = mode === 'snowmobile' ? polylineLength([from, ...points]) : polylineLength(points);
       if (!best || total < best.length) best = { points, length: total };
     }
   }
@@ -87,6 +90,7 @@ export class Autopilot {
 
   /** Hold a movement input toward a point until close. Returns false on timeout. */
   moveTo(target: Vec, tolerance = 14, maxSeconds = 120): boolean {
+    if (this.mode() === 'snowmobile') return this.sledTo(target, tolerance, maxSeconds);
     let lastGap = Infinity;
     let stalled = 0;
     const ok = this.runUntilWith(
@@ -102,6 +106,29 @@ export class Autopilot {
     );
     this.sim.setMoveInput({ x: 0, y: 0 });
     return ok && dist(this.pos, target) <= tolerance;
+  }
+
+  private sledTo(target: Vec, tolerance: number, maxSeconds: number, through = false): boolean {
+    this.sim.setMoveInput({ x: 0, y: 0 });
+    if (!this.sim.setMoveTarget(target, through).ok) return false;
+    let best = Infinity;
+    let stalled = 0;
+    this.runUntilWith(() => {
+      const gap = dist(this.pos, target);
+      if (gap <= tolerance) return true;
+      if (gap < best - 1) {
+        best = gap;
+        stalled = 0;
+      }
+      const motion = this.sim.state.snowmobile.motion;
+      if (motion?.status === 'tipped' || motion?.status === 'bogged' || motion?.status === 'crashed') {
+        if (this.sim.recoverSnowmobile().ok) this.sim.setMoveTarget(target, through);
+      }
+      if (motion && motion.fenced > 0 && motion.speed < 9 && this.sim.snowmobileDebrisAhead(target)) return true;
+      return ++stalled > 4 / this.dt;
+    }, maxSeconds);
+    this.sim.setMoveTarget(null);
+    return dist(this.pos, target) <= tolerance;
   }
 
   private runUntilWith(tick: () => boolean, maxSeconds: number): boolean {
@@ -133,16 +160,36 @@ export class Autopilot {
 
   dismount(): boolean {
     if (this.mode() !== 'snowmobile') return true;
+    this.parkSled();
     // The interact key prefers an inspection when one is on offer, so only
     // press it when it really means "dismount".
     if (this.sim.currentInteraction()?.id !== 'dismount') return false;
     return this.sim.interact().ok;
   }
 
-  /** Ride the snowmobile to a route node. */
+  /** Ride to a route node. Finish a steep inspection approach on foot, like the patrol. */
   rideTo(node: NodeId, avoid?: ReadonlySet<string>): boolean {
     if (!this.mount()) return false;
-    return this.follow(planDrive(this.pos, node, 'snowmobile', avoid), 24);
+    const route = planDrive(this.pos, node, 'snowmobile', avoid);
+    const reached = route.every((point, i) => {
+      const next = route[i + 1];
+      const a = { x: point.x - this.pos.x, y: point.y - this.pos.y };
+      const b = next && { x: next.x - point.x, y: next.y - point.y };
+      const through = !!b && a.x * b.x + a.y * b.y > .9 * Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y);
+      return this.sledTo(point, next ? 24 : Math.max(24, this.sim.snowmobileTargetRange(point)), 120, through);
+    });
+    this.parkSled();
+    const inspection = this.sim.snowmobileTargetRange(NODES[node]);
+    if (!reached && inspection > 10 && dist(this.pos, NODES[node]) < 240 && this.dismount()) {
+      return this.moveTo(NODES[node], inspection);
+    }
+    return reached;
+  }
+
+  private parkSled(): void {
+    this.sim.setSnowmobileControls({ throttle: 0, brake: 1, steer: 0 });
+    this.runUntil(() => (this.sim.state.snowmobile.motion?.speed ?? 0) <= 12, 4);
+    this.sim.setSnowmobileControls(null);
   }
 
   /** Drive the loaded snowcat to a route node. */
