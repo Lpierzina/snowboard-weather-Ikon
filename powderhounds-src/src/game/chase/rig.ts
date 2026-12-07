@@ -182,9 +182,10 @@ export class ChaseRig {
     let available = shown === pitch ? limit : reach(shown, want);
     if (available < 28 && limit > available) { shown = pitch; available = limit; }
     this.boom = Math.min(available, this.boom + (want - this.boom) * ease(4.5));
-    // At an authored spawn overlapping a visual prop, there is no clear shot of the subject.
-    // Fall back to the elevated picture until they leave it.
-    this.safe = this.boom >= 24 && !this.blocked(pos.x, pos.y, ground + bound.height, 0);
+    // A standing rider starting inside a lift column has no useful full-body shot.
+    // Moxie can stand under/alongside a prop at the Kestrel regroup: if the boom
+    // escaped that initial overlap, keep her controls in the clear follow view.
+    this.safe = this.boom >= 24 && (!lead || !this.blocked(pos.x, pos.y, ground + bound.height, 0));
     this.pitch = shown;
     this.roll += ((reduced ? 0 : clamp(lead?.bank ?? 0, -0.035, 0.035)) - this.roll) * ease(4);
     this.yaw = yaw;

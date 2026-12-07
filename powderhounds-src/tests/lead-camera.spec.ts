@@ -78,7 +78,7 @@ describe('Lead chase camera', () => {
     expect(rig.project(170, 0, bank(170)).visible).toBe(true);
   });
 
-  it('keeps the eye out of solids and suppresses follow when an authored spawn overlaps a column', () => {
+  it('keeps the eye outside an overlapping spawn column without tunnelling through the next solid', () => {
     const blocked = (x: number, _y: number, _h: number, pad: number) => Math.abs(x) < 6 + pad || (x < -56 + pad && x > -68 - pad);
     const rig = new ChaseRig(() => 0, () => 0, blocked);
     rig.step(view);
@@ -89,6 +89,12 @@ describe('Lead chase camera', () => {
     rig.snap();
     rig.step({ ...view, pos: { x: 120, y: 0 } });
     expect(rig.safe).toBe(true);
+    rig.snap();
+    rig.step({ ...view, lead: undefined });
+    expect(rig.safe).toBe(true);
+    expect(rig.eye[0]).toBeLessThan(-12);
+    expect(rig.eye[0]).toBeGreaterThan(-56);
+    expect(blocked(rig.eye[0], rig.eye[1], rig.eye[2], 6)).toBe(false);
   });
 
   it('adds only moderate framing for nearby riders, leaving off-camera or hidden guests untracked', () => {
