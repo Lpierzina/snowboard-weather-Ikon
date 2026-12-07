@@ -6,6 +6,12 @@ The right stick looks around the Lead and recenters when released. It uses the e
 
 The camera widens moderately for nearby riders, with a small framing bias toward the visible group. Off-screen text describes known group members beyond the frame, not missing victims; terrain and solid geometry can suppress a cue. The chase camera temporarily retracts around obstructions. If there's no safe shot, it uses the elevated view until one is available. The classic map and elevated view also remain available without WebGL2 and during lift or snowcat travel.
 
+## Coordinating a rescue
+
+While playing Moxie, hold **Q** or **LT** and pause on strong scent. After half a second on a strong reading, the Lead radios back and checks an approach near where Moxie was standing. The Lead doesn't see the buried person or follow the scent meter from step to step. The Lead stops short of the search area so Moxie can keep looking. A marked alert takes precedence over the scent point.
+
+On a tour, the Lead first stops and counts the guests. The Lead either stays within earshot of the whole held group or waits until Tomas is actually there to take over. If the hold or approach is unsafe, the HUD and radio explain the delay. The AI won't open terrain, cross the resort boundary, or probe, excavate, treat, or evacuate a patient. Switch back to the Lead to do those things from the Lead's current position.
+
 ## Browser checks and rendering cost
 
 Run `npm run lead-follow-check` from `powderhounds-src` with the Vite game running. `npm run lead-follow-check -- --low --reduced` exercises Low detail with reduced motion. `--captures <directory>` saves gameplay screenshots and a short MP4 using system `ffmpeg`.

@@ -1,4 +1,5 @@
 import type { DogInput } from './control';
+import { LEAD_RESPONSE } from './control';
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, scale, sub } from './geometry';
 import { clearAt, moveThrough } from './obstacles';
@@ -132,7 +133,7 @@ export class MoxiePlayer {
       : c.clue > 0.58 ? 'Strong scent • Sweep nearby'
       : c.clue > 0 ? 'Trace scent • Compare patches of snow'
       : focusing ? 'Nose down • No scent here' : 'Focus to sample for scent';
-    if (c.clue >= 0.52 && s.clock.shift >= this.nextClue) {
+    if (c.clue >= LEAD_RESPONSE.clue && s.clock.shift >= this.nextClue) {
       this.nextClue = s.clock.shift + 2.4;
       ctx.emit({ kind: 'moxie-motion', cue: 'scent' });
     }

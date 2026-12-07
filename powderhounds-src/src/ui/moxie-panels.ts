@@ -98,6 +98,21 @@ const scentMeter = (r: DogRead): string =>
 const digBar = (r: DogRead): string =>
   r.dig > 0 ? `<div class="mox__dig" role="progressbar" aria-valuenow="${Math.round(r.dig * 100)}" aria-valuemin="0" aria-valuemax="100"><span>Pawing</span>${meter(r.dig, 'bar--amber', 'Pawing at the snow')}</div>` : '';
 
+function leadResponseLabel(app: App): string {
+  const s = app.sim.state;
+  if (s.phase !== 'incident') return '';
+  const r = s.control.leadResponse;
+  switch (r.phase) {
+    case 'securing-group':
+    case 'preparing': return 'Preparing response';
+    case 'awaiting-supervision': return 'Holding group · waiting for support';
+    case 'approaching': return r.basis === 'alert' ? 'Responding to find' : 'Moving to search area';
+    case 'staged': return r.basis === 'alert' ? 'Near the alert · Lead needed' : 'Waiting at staging point';
+    case 'blocked': return 'Holding · approach unavailable';
+    default: return s.tour ? 'Holding group' : 'Standing by';
+  }
+}
+
 const KEY_HINTS: readonly (readonly [string, string, string])[] = [
   ['Shift', 'RT', 'Sprint'],
   ['Q', 'LT', 'Nose'],
@@ -116,10 +131,13 @@ export function moxieHud(app: App, form: 'card' | 'line'): string {
   const r = read(app);
   const stamina = meter(r.stamina, r.stamina < 0.3 ? 'bar--low' : 'bar--teal', 'Stamina');
   const say = r.say ? `<span class="mox__say">${esc(r.say)}</span>` : '';
+  const response = leadResponseLabel(app);
+  const lead = response ? `<p class="mox__lead" role="status" data-key="lead-response"><b>Lead</b> ${esc(response)}</p>` : '';
   if (form === 'line') {
     return `<div class="mox mox--line" data-key="mox" role="group" aria-label="Playing as Moxie">
       <span class="mox__tag">${ICON['moxie-search']}<b>Moxie</b><span class="mox__gait">${esc(r.snow ? `${r.gait} · ${r.snow}` : r.gait)}</span></span>${stamina}${scentMeter(r)}${digBar(r)}
       <span class="mox__status" role="status">${say}</span>
+      ${lead}
     </div>`;
   }
   const keys = KEY_HINTS.map(([key, pad, what]) => `<span>${hint(key, pad)} ${what}</span>`).join('');
@@ -129,7 +147,8 @@ export function moxieHud(app: App, form: 'card' | 'line'): string {
     <div class="mox__row">${scentMeter(r)}<span class="mox__snow">${esc(r.snow)}</span></div>
     ${digBar(r)}
     <p class="mox__status" role="status">${say}</p>
-    ${r.lead ? `<p class="mox__lead"><b>Lead</b> ${esc(r.lead)}</p>` : ''}
+    ${lead || (r.lead ? `<p class="mox__lead"><b>Lead</b> ${esc(r.lead)}</p>` : '')}
+    ${lead && r.lead ? `<p class="mox__lead-detail">${esc(r.lead)}</p>` : ''}
     <div class="mox__keys" aria-hidden="true">${keys}</div>
   </section>`;
 }

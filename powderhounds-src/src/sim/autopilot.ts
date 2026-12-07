@@ -172,8 +172,8 @@ export class Autopilot {
   }
 
   /**
-   * Home in on a signal using only what the probe reports: step, ping, keep
-   * going if it says closer, otherwise back up and try another heading.
+   * Home in on a signal using only what the probe reports. If the player took
+   * over outside signal range, walk to Moxie's public alert area first.
    */
   homeIn(maxPings = 80): boolean {
     const headings: Vec[] = [
@@ -185,7 +185,15 @@ export class Autopilot {
     let stride = 34;
     let heading = 0;
     let failures = 0;
-    this.ping();
+    if (this.ping() === 0 && !this.sim.state.search.strike && this.sim.state.control.owner === 'lead') {
+      const { search, people } = this.sim.state;
+      const alert = [...search.markers].reverse().find((m) =>
+        m.kind === 'alert' && m.personId !== undefined && !people[m.personId]?.excavated);
+      if (alert && dist(this.pos, alert.center) > 24) {
+        this.moveTo(alert.center, 18, 30);
+        this.ping();
+      }
+    }
     for (let i = 0; i < maxPings && !this.sim.state.search.strike; i++) {
       const origin = { ...this.pos };
       const h = headings[heading];

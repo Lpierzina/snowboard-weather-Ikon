@@ -22,12 +22,15 @@
 
 import type { Vec } from './geometry';
 import { add, clamp, closestPointOnPolyline, dist, length, lerp, normalize, pointInPolygon, scale, sub } from './geometry';
+import type { LeadResponse, LeadSupervision } from './control';
+import { LEAD_RESPONSE } from './control';
 import { GUEST_NAMES } from './dispatch';
 import { BONUS_ROUTES, bonusLine } from './bonus-routes';
 import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, liftPosition, liftTerrainIssue } from './lifts';
 import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
+import { leadGroundBlock, lookBlock, planLeadRoute, LEAD_WALK, type LeadTarget } from './lead-response';
 import { MissionSim, TUNING } from './mission';
 import { OBSTACLE, inWall, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
@@ -78,6 +81,8 @@ export const TOUR = {
   leadUp: 56,
   /** The Lead on foot during a rescue. */
   leadFoot: 104,
+  /** How near the hold Tomas stands when he has the group for the Lead. */
+  watchReach: 60,
   /** A guest's top speed is this plus `guestPerAbility` times their ability. */
   guestBase: 88,
   guestPerAbility: 62,
@@ -361,6 +366,11 @@ export class TourSim extends MissionSim {
   private carried: PatientState | null = null;
   private catCarrying = false;
   private tomasQueued: Vec | null = null;
+  /**
+   * Tomas asked to stand with the held group so the Lead can go to a point Moxie is holding out of its earshot.
+   * `with` once he has walked there. He is where the map shows him the whole time.
+   */
+  private groupWatch: { askedAt: number; with: boolean; via: Vec | null; retryAt: number; blocked: boolean } | null = null;
   private shortToastAt = -100;
   private farToastAt = -100;
   private open: TourIncidentRecord | null = null;
@@ -2095,22 +2105,37 @@ export class TourSim extends MissionSim {
     }
     if (s.phase === 'incident') {
       if (t.alert && !t.alert.held && this.hold().ok) this.say('Lead', 'Group, hold together here while Moxie searches.', 'info');
-      const marker = this.latestMoxieAlert();
-      const visible = t.guests.find((guest) => guest.status === 'located' && guest.incident === 'lost' && s.guests[guest.id].state !== 'away');
-      if (t.hold && t.hold.gathered < t.hold.of) {
+      const target = this.moxieTarget();
+      const members = this.withGroup();
+      const held = (i: number): boolean => {
+        const g = s.guests[i];
+        return !!t.hold && (g.state === 'waiting' || g.state === 'held') && dist(g.pos, t.hold.pos) <= TOUR.earshot;
+      };
+      const count = members.length ? { gathered: members.filter(held).length, of: members.length } : null;
+      const group = (supervision: LeadSupervision): LeadResponse['group'] => count && { ...count, supervision };
+      if (count && (!t.hold || t.order !== 'hold' || t.hold.gathered < t.hold.of || count.gathered < count.of)) {
+        // An open headcount comes first, whatever Moxie has.
         this.resetLeadNavigation();
         this.setBrake(true);
+        if (target) this.reportLeadResponse('securing-group', target, null, group('not-needed'));
         this.leadStatus('Lead is gathering the group before responding');
-      } else if ((marker || visible) && !s.patient) {
-        const guest = marker?.personId === undefined ? null : this.guestOf(marker.personId);
-        const surface = visible ?? (guest && marker?.personId !== undefined && this.isSurfaceGuest(marker.personId) && s.guests[guest.id].state !== 'away' ? guest : null);
-        const goal = surface ? s.guests[surface.id].pos : marker!.center;
-        if (t.hold && dist(t.hold.pos, goal) > TOUR.earshot) {
-          this.setBrake(true);
-          this.leadStatus('The find is beyond the group. Switch to Lead to coordinate the response.', true);
-        } else this.approachMoxieAlert(goal, surface ? 42 : 55);
-      } else {
+      } else if (target && count && t.hold && (this.inDenseDebris(t.hold.pos) || leadGroundBlock(t.hold.pos, (p) => this.responseGroundOpen(p)))) {
         this.setBrake(true);
+        this.reportLeadResponse('blocked', target, 'closure', group('not-needed'));
+        this.leadStatus('The current hold is not on open ground. Switch to Lead to move the group to a safe hold.', true);
+      } else if (target && !s.patient) {
+        const cover = this.groupCover(target);
+        if (cover === 'requested') {
+          this.resetLeadNavigation();
+          this.setBrake(true);
+          this.reportLeadResponse('awaiting-supervision', target, null, group(cover));
+          this.leadStatus(target.basis === 'alert' ? 'The find is beyond the group. Dispatch, I need supervision. Switch to Lead to coordinate the response.'
+            : 'Moxie’s clue is beyond the group’s earshot. Support requested; staying with the guests.', target.basis === 'alert');
+        } else this.respondToMoxie(target, group(cover));
+      } else {
+        this.groupWatch = null;
+        this.setBrake(true);
+        if (target) this.reportLeadResponse('blocked', target, 'patient', group('not-needed'));
         this.leadStatus(s.patient || t.guests.some((g) => g.incident === 'lost' && g.status === 'located')
           ? 'Switch to Lead to help the guest and decide what to do.' : 'Lead is holding with the group while Moxie searches', !!s.patient);
       }
@@ -2183,6 +2208,114 @@ export class TourSim extends MissionSim {
     this.strideToward(steerTo);
     this.setMoveTarget(steerTo, steerTo !== next.pos || !next.regroup);
     this.leadStatus(`Lead is guiding toward ${next.name || 'the next marker'}`);
+  }
+
+  /** A marked alert, or a guest Moxie found standing on the snow: the Lead goes to the guest when there is one to see. */
+  protected override alertTarget(): LeadTarget | null {
+    const s = this.state;
+    const marker = this.latestMoxieAlert();
+    const visible = this.t.guests.find((guest) => guest.status === 'located' && guest.incident === 'lost' && s.guests[guest.id].state !== 'away');
+    if (!marker && !visible) return null;
+    const guest = marker?.personId === undefined ? null : this.guestOf(marker.personId);
+    const surface = visible ?? (guest && marker?.personId !== undefined && this.isSurfaceGuest(marker.personId) && s.guests[guest.id].state !== 'away' ? guest : null);
+    return { basis: 'alert', at: surface ? s.guests[surface.id].pos : marker!.center, range: surface ? 42 : 55, confidence: null };
+  }
+
+  protected override standDownLead(): void {
+    super.standDownLead();
+    // Taking the controls cancels Lead movement, not an actual handoff to Tomas.
+    if (!this.groupWatch?.with) this.groupWatch = null;
+  }
+
+  private withinHeldGroup(p: Vec): boolean {
+    const hold = this.t.hold;
+    return !!hold && dist(hold.pos, p) <= TOUR.earshot &&
+      this.withGroup().every((i) => dist(this.state.guests[i].pos, p) <= TOUR.earshot);
+  }
+
+  protected override responseGroundOpen(p: Vec, group: LeadResponse['group'] = null): boolean {
+    return super.responseGroundOpen(p) && (group?.supervision !== 'in-earshot' ||
+      this.withinHeldGroup(p));
+  }
+
+  /**
+   * Who has the held guests if the Lead goes to this. Within a shout of the hold, the Lead still does. Farther,
+   * somebody has to be standing with them, and the only somebody is Tomas, on his own feet.
+   */
+  private groupCover(target: LeadTarget): LeadSupervision {
+    const s = this.state;
+    const hold = this.t.hold;
+    if (!hold || this.withGroup().length === 0) {
+      this.groupWatch = null;
+      return 'not-needed';
+    }
+    if (this.withinHeldGroup(s.player.pos) && this.withinHeldGroup(target.at)) {
+      this.groupWatch = null;
+      return 'in-earshot';
+    }
+    const tm = s.tomas;
+    if (this.groupWatch?.with && tm.state === 'on-scene' && dist(tm.pos, hold.pos) <= TOUR.watchReach) return 'tomas';
+    // A marked find is where Tomas is needed with the sled. He is not called off it to mind the group: the Lead
+    // stays with the guests and leaving them for it is the player's call, as it has always been.
+    if (this.groupWatch || target.basis === 'alert') return 'requested';
+    this.groupWatch = { askedAt: s.clock.shift, with: false, via: null, retryAt: 0, blocked: false };
+    this.say('Lead', `Tomas, the response is out of earshot of my group. I need you with the guests ${this.holdWords()} before I go to Moxie.`, 'info');
+    this.say('Tomas', tm.state === 'on-scene' ? 'Copy. Coming to your group on foot.'
+      : tm.state === 'responding' ? 'Copy. I will walk to your group as soon as I am off the snowmobile.'
+      : 'Copy. I will come to your group as soon as I am clear here.', 'info');
+    this.log('tour', `Lead asked Tomas to stand with the group ${this.holdWords()} before leaving it for Moxie’s point.`);
+    return 'requested';
+  }
+
+  /** Tomas walking to the held group, or standing with it, because the Lead asked. False when he is not doing that. */
+  private stepGroupWatch(dt: number): boolean {
+    const watch = this.groupWatch;
+    if (!watch) return false;
+    const s = this.state;
+    const hold = this.t.hold;
+    const tm = s.tomas;
+    // A confirmed human probe or patient puts Tomas back on rescue support.
+    // A control switch alone does not leave the group unsupervised.
+    const returned = s.control.owner === 'lead' && (!watch.with || this.withinHeldGroup(s.player.pos));
+    if (returned || s.phase !== 'incident' || !hold || s.patient || s.search.strike || this.awaiting().length > 0) {
+      this.groupWatch = null;
+      return false;
+    }
+    if (tm.state !== 'on-scene') return false;
+    const gap = dist(tm.pos, hold.pos);
+    const open = (p: Vec) => this.responseGroundOpen(p);
+    if (gap > TOUR.watchReach || leadGroundBlock(tm.pos, open)) {
+      watch.with = false;
+      if (watch.via && dist(tm.pos, watch.via) <= LEAD_WALK.viaReach) {
+        watch.via = null;
+        watch.retryAt = 0;
+      }
+      if (!watch.retryAt || (watch.blocked && s.clock.shift >= watch.retryAt)) {
+        const plan = planLeadRoute(tm.pos, hold.pos, TOUR.watchReach, open);
+        watch.via = plan.via;
+        watch.blocked = !!plan.block;
+        watch.retryAt = s.clock.shift + LEAD_RESPONSE.retry;
+      }
+      const aim = wayAround(tm.pos, watch.via ?? hold.pos);
+      const dir = normalize(sub(aim, tm.pos));
+      const next = moveThrough(tm.pos, add(tm.pos, scale(dir, TUNING.tomasFootSpeed * dt)), OBSTACLE.rider, false).pos;
+      if (watch.blocked || leadGroundBlock(tm.pos, open) || lookBlock(tm.pos, dir, open) || leadGroundBlock(next, open) || dist(next, tm.pos) < .01) {
+        watch.blocked = true;
+        tm.status = 'Waiting for an open approach to the group';
+        return true;
+      }
+      tm.facing = dir;
+      tm.pos = next;
+      tm.status = 'On foot, going to your group';
+      return true;
+    }
+    if (!watch.with) {
+      watch.with = true;
+      this.say('Tomas', `With your group ${this.holdWords()}. I have them. Go to her.`, 'good');
+      this.log('tour', `Tomas took the group ${this.holdWords()} ${this.clockText(s.clock.shift - watch.askedAt)} after the Lead asked.`);
+    }
+    tm.status = `With the group ${this.holdWords()}`;
+    return true;
   }
 
   private inactiveLeadLeg() {
@@ -2267,7 +2400,7 @@ export class TourSim extends MissionSim {
       }
       const before = p.pos;
       const moved = this.hikePlayer(dt);
-      if (this.stopInactiveLeadAtBoundary(before)) return;
+      if (this.keepLeadOnOpenGround(before) || this.stopInactiveLeadAtBoundary(before)) return;
       if (this.stopAtBonusBoundary(before)) return;
       this.t.stats.distance += moved;
       if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
@@ -2292,7 +2425,7 @@ export class TourSim extends MissionSim {
     const moved = dist(from, next);
     p.moving = moved > 0.01;
     p.pos = next;
-    if (this.stopInactiveLeadAtBoundary(from)) return;
+    if (this.keepLeadOnOpenGround(from) || this.stopInactiveLeadAtBoundary(from)) return;
     if (this.stopAtBonusBoundary(from)) return;
     this.t.stats.distance += moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
@@ -3913,6 +4046,7 @@ export class TourSim extends MissionSim {
   protected override stepTomas(dt: number): void {
     const tm = this.state.tomas;
     if (tm.state === 'transport') return;
+    if (this.stepGroupWatch(dt)) return;
     const was = tm.state;
     super.stepTomas(dt);
     if (was === 'responding' && tm.state === 'on-scene') this.t.parkedSled = { pos: { ...tm.pos }, name: placeName(tm.pos) };
