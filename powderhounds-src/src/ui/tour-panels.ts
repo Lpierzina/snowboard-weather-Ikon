@@ -115,11 +115,12 @@ function roster(app: App, muster: boolean): string {
 
 /**
  * The marker tools and the card for the selected marker, pinned under a tour panel's header so they stay on screen
- * while the sheet is folded and the map is being tapped. Map only: markers are placed and moved there.
+ * while the sheet is folded and the map is being tapped. Map only: markers are placed and moved there, and only by
+ * the Lead: the line is not Moxie's to mark.
  */
 function markerPin(app: App): string {
   const tour = app.tour;
-  if (!tour || app.view !== 'ops') return '';
+  if (!tour || app.view !== 'ops' || app.playingMoxie) return '';
   const info = app.tourMarkerInfo();
   const tap = app.controllerActive ? 'Aim at and select' : app.touch ? 'Tap' : 'Click';
   const tools = MARKER_TOOLS.map(

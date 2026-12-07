@@ -148,7 +148,7 @@ describe('the stick against the camera', () => {
     expect(facing).toBeCloseTo(1.6, 2);
   });
 
-  it('adds the orbit the simulation keeps, and is slow to swing when she runs at the lens', () => {
+  it('adds the orbit the simulation keeps, and holds still when she runs at the lens', () => {
     const control = newControlOwnership();
     const chase = new ChaseFrame();
     control.moxie.heading = 0;
@@ -165,7 +165,8 @@ describe('the stick against the camera', () => {
     const turned = Math.abs(side.update(control, 0.1));
     control.moxie.heading = 3.1;
     const reversed = Math.abs(back.update(control, 0.1));
-    expect(reversed).toBeLessThan(turned);
+    expect(turned).toBeGreaterThan(0.1);
+    expect(reversed).toBeCloseTo(0, 6);
   });
 
   it('starts again from behind her after a reset', () => {

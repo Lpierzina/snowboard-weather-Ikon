@@ -42,9 +42,9 @@ export function switchCommand(app: App): string {
 export function switchTool(app: App): string {
   if (!switchOffered(app) || app.playingMoxie) return '';
   const why = app.checkSwitch();
-  return `<button type="button" class="tool tool--switch${why ? ' tool--locked' : ''}" data-act="switch-character" data-key="switch"${why ? ' aria-disabled="true"' : ''}>
-    <span class="tool__icon">${ICON['moxie-search']}</span>
-    <span class="tool__body"><b>Play as Moxie</b><span class="tool__state ${why ? 'no' : 'ok'}">${why ? `${ICON.lock}${esc(why)}` : 'Run, jump, sniff and bark. The Lead carries on'}</span></span>
+  return `<button type="button" class="swtool${why ? ' swtool--locked' : ''}" data-act="switch-character" data-key="switch"${why ? ' aria-disabled="true"' : ''}>
+    <span class="swtool__icon">${ICON['moxie-search']}</span>
+    <span class="swtool__body"><b>Play as Moxie</b><span class="swtool__state ${why ? 'no' : 'ok'}">${why ? `${ICON.lock}${esc(why)}` : 'Run, jump, sniff and bark. The Lead carries on'}</span></span>
   </button>`;
 }
 

@@ -149,7 +149,7 @@ void main() {
   float reach = length(p - uScent.xy);
   float pulse = 0.5 + 0.5 * sin(uScent.w * 3.6 - reach * 0.22);
   float scent = uScent.z * (1.0 - smoothstep(6.0, 34.0 + 30.0 * uScent.z, reach)) * (0.45 + 0.55 * pulse);
-  albedo = mix(albedo, vec3(1.0, 0.70, 0.26), scent * 0.42);
+  albedo = mix(albedo, vec3(1.0, 0.70, 0.26), scent * 0.58);
 
   float facing = dot(nd, uSun);
   float direct = mix(clamp(facing * 1.08 + 0.09, 0.0, 1.0), clamp(facing * 1.16, 0.0, 1.0), rock);
@@ -167,7 +167,7 @@ void main() {
   vec3 color = albedo * light;
   float glint = pow(max(0.0, facing), 18.0) * packed * 0.10 + step(0.93, crystal.r) * close * max(0.0, facing) * 0.22;
   color += vec3(1.0, 0.95, 0.86) * glint * open * (1.0 - uStorm) * (1.0 - rock) * (1.0 - decal.a);
-  color += vec3(1.0, 0.62, 0.2) * scent * 0.10;
+  color += vec3(1.0, 0.62, 0.2) * scent * 0.18;
   color /= 1.0 + max(vec3(0.0), color - 0.84) * 0.78;
   frag = vec4(air(color, vDist), 1.0);
 }
@@ -273,6 +273,7 @@ uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
 uniform vec4 uDogView;  // screen x, y in pixels, depth, on
+uniform float uLean;    // how far the cutouts lie back to face a lens looking down
 out vec2 vUv;
 out float vDist;
 out float vDepth;
@@ -281,7 +282,7 @@ void main() {
   float down = 1.0 - aCorner.y;
   vec2 size = iSize.xy * iPlace.w;
   vec3 rel = iPlace.xyz - uOrigin;
-  vec3 at = rel + uRight * (aCorner.x - 0.5) * size.x + uUp * (iSize.z - down) * size.y;
+  vec3 at = rel + uRight * (aCorner.x - 0.5) * size.x + uUp * (iSize.z - down) * size.y - uForward * uLean * size.y * 0.7;
   vUv = mix(iUv.xy, iUv.zw, vec2(aCorner.x, down));
   vDist = distance(rel, uEye);
   vDepth = dot(rel - uEye, uForward);
@@ -307,8 +308,10 @@ void main() {
   // Between the lens and Moxie a crown thins to a lattice, so she is never lost behind the timber she runs through.
   float away = distance(gl_FragCoord.xy, uDogView.xy) / uPixels;
   float keep = mix(1.0, 0.16 + 0.84 * smoothstep(0.09, 0.27, away), vAhead);
-  keep *= smoothstep(14.0, 46.0, vDepth);
-  if (keep < 0.999 && grain(gl_FragCoord.xy) > keep) discard;
+  // Timber right against the lens would be all the picture: it thins out toward the camera and is gone beside it.
+  keep *= smoothstep(14.0, 46.0, vDepth) * mix(1.0, smoothstep(uDogView.z * 0.25, uDogView.z * 0.7, vDepth), uDogView.w);
+  // A crown is whole, a lattice, or gone: a few stray dots of one, or a few holes in one, only read as noise.
+  if (keep < 0.1 || (keep < 0.86 && grain(gl_FragCoord.xy) > keep)) discard;
   vec3 light = mix(vec3(1.04, 1.0, 0.95), vec3(0.72, 0.75, 0.80), uStorm);
   frag = vec4(air(tex.rgb / max(tex.a, 0.001) * light, vDist), 1.0);
 }
@@ -377,7 +380,7 @@ void main() {
   vec3 rel = mod(world - uCentre + uBox * 0.5, uBox) - uBox * 0.5 + uCentre - uOrigin;
   float depth = dot(rel - uEye, uForward);
   gl_Position = uMatrix * vec4(rel, 1.0);
-  float size = (0.9 + 1.5 * aSeed.w) * uPoint / max(depth, 1.0);
+  float size = (1.3 + 2.1 * aSeed.w) * uPoint / max(depth, 1.0);
   gl_PointSize = clamp(size, 1.0, 26.0);
   vec3 edge = 1.0 - smoothstep(0.38, 0.5, abs(mod(world - uCentre + uBox * 0.5, uBox) / uBox - 0.5));
   vAlpha = smoothstep(8.0, 40.0, depth) * edge.x * edge.y * edge.z * min(1.0, size);

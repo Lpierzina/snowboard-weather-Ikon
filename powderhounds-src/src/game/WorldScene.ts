@@ -38,7 +38,7 @@ import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
-import type { Chase, ChaseFrame, ChaseStats, DrawnLayer } from './chase';
+import type { Chase, ChaseFrame, ChaseStats, ChaseTiming, DrawnLayer } from './chase';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
@@ -356,7 +356,7 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
  * flakes fill the air round a ground-level camera for each one the top-down view lays over the screen, and `sprites`
  * how far from her, in world units, the scene's figures are still stood up.
  */
-const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700 } as const;
+const CHASE = { swoop: 0.9, handover: 0.34, flakes: 14, sprites: 1700 } as const;
 const EMPTY_CHASE = {
   drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
   active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
@@ -608,6 +608,11 @@ export class WorldScene extends Phaser.Scene {
     }
     this.characters = new CharacterAtlas(this.textures, GUEST_COUNT + 4);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.textures.remove(CHARACTER_ATLAS.key));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.chase?.renderer.dispose();
+      this.chase = this.chaseBuilder = null;
+      chaseCamera.active = false;
+    });
 
     this.sceneryProps = props;
 
@@ -671,6 +676,7 @@ export class WorldScene extends Phaser.Scene {
       (window as unknown as { __powderhoundsChase?: object }).__powderhoundsChase = {
         info: () => this.chaseInfo(),
         frame: () => this.timeChase(),
+        snap: () => this.chase?.rig.snap(),
         get camera() { return { ...chaseCamera }; },
       };
     }
@@ -887,7 +893,7 @@ export class WorldScene extends Phaser.Scene {
       if (jump !== this.chaseJump) this.chaseRise = jump - this.chaseJump;
       this.chaseJump = jump;
       chase.renderer.setDetail(detail);
-      chase.renderer.adapt(this.frameMs);
+      if (!this.chaseFull) chase.renderer.adapt(this.frameMs);
       chase.rig.step({
         dt,
         width: this.scale.width,
@@ -907,7 +913,7 @@ export class WorldScene extends Phaser.Scene {
     const on = this.chasing;
     cam.setAlpha(1 - this.chaseMix);
     chaseCamera.active = on;
-    chaseCamera.yaw = on && chase ? chase.rig.viewYaw : -Math.PI / 2;
+    chaseCamera.yaw = on && chase ? wrap(chase.rig.viewYaw) : -Math.PI / 2;
     chaseCamera.mapYaw = wrap(chaseCamera.yaw + Math.PI / 2);
     // The sticks are read against the picture the player is actually looking at: north up whenever it is the field view.
     if (played && app.view === 'field') app.reportDogCamera(chaseCamera.yaw);
@@ -1118,7 +1124,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** The follow camera's own frame time, measured to the end of the GPU's work. For the browser checks; null while it is not showing. */
-  timeChase(): number | null {
+  timeChase(): ChaseTiming | null {
     const frame = this.chaseFrame;
     if (!this.chase || !frame || !this.chasing) return null;
     return this.chase.renderer.timeFrame(frame);
@@ -1446,7 +1452,7 @@ export class WorldScene extends Phaser.Scene {
       this.labels.push(label);
       this.towLabels.push({ id: def.id, label, shown: 'ready' });
     }
-    for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen', 'Group', 'Sled', 'tour-selected', 'tour-next']) {
+    for (const key of ['You', 'Lead', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen', 'Group', 'Sled', 'tour-selected', 'tour-next']) {
       this.actorLabels.set(key, this.makeText(key, 11.5, '#ffe2a8'));
     }
   }
@@ -4125,7 +4131,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     // You are here.
-    const p = s.player.pos;
+    const p = s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos;
     const pulse = still ? 0.5 : (Math.sin(this.animT * 3) + 1) / 2;
     g.lineStyle(2.4 * px, 0xffffff, 0.95);
     g.strokeCircle(p.x, p.y - 8 * px, (17 + pulse * 5) * px);
@@ -4486,11 +4492,15 @@ export class WorldScene extends Phaser.Scene {
     actor('Search area', area ? { x: area.center.x, y: area.center.y + area.radius } : null, 0, 4, 0);
     actor('Last seen', s.incident && !s.patient ? s.incident.lastKnown : null, 0, 14, 0.1);
     actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
-    actor('You', s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
+    const playingMoxie = s.control.owner === 'moxie';
+    const leadHeight = s.player.mode === 'snowcat' ? 58 : 46;
+    const separated = dist(s.moxie.pos, s.player.pos) >= apart;
+    actor('You', playingMoxie ? s.moxie.pos : s.player.pos, playingMoxie ? 30 : leadHeight, 3, 1.5);
+    actor('Lead', playingMoxie && separated ? s.player.pos : null, leadHeight, 3, 4.1);
     actor('Helicopter', s.heli.state === 'inbound' || s.heli.state === 'landed' ? s.heli.pos : null, 50, 3, 1.6);
     actor('Drone', droneAirborne(s.drone) ? s.drone.pos : null, 0, 8, 1.7);
     actor('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 58, 3, 4);
-    actor('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
+    actor('Moxie', !playingMoxie && !s.moxie.aboard && separated ? s.moxie.pos : null, 30, 3, 4.1);
     actor('Tomas', dist(s.tomas.pos, s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
     const tour = s.tour;
     if (tour) {

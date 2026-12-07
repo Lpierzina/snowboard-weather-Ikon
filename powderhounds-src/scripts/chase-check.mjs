@@ -112,33 +112,52 @@ try {
 
   if (!flag('force')) {
     // Forward on the keys runs her away from the camera, whichever way it faces: up the screen.
-    const before = await game(() => ({ pos: window.__powderhounds.state.moxie.pos, facing: window.__powderhounds.dogFacing }));
+    const before = await game(() => {
+      const { state, dogFacing } = window.__powderhounds;
+      return { pos: state.moxie.pos, facing: dogFacing, shift: state.clock.shift };
+    });
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(900);
-    await shot('chase-3-running');
-    await page.keyboard.down('KeyX');
-    await page.waitForTimeout(140);
-    await shot('chase-4-jump');
-    await page.keyboard.up('KeyX');
-    await page.keyboard.up('KeyW');
-    const after = await game(() => window.__powderhounds.state.moxie.pos);
-    const moved = { x: after.x - before.pos.x, y: after.y - before.pos.y };
-    const along = moved.x * Math.cos(before.facing) + moved.y * Math.sin(before.facing);
-    assert.ok(Math.hypot(moved.x, moved.y) > 15, 'she ran');
-    assert.ok(along > 0.7 * Math.hypot(moved.x, moved.y), 'forward is away from the camera');
+    try {
+      // On software WebGL, a wall-clock key hold may only advance a handful of simulation frames.
+      await until(({ pos, shift }) => {
+        const state = window.__powderhounds.state;
+        return Math.hypot(state.moxie.pos.x - pos.x, state.moxie.pos.y - pos.y) > 15 || state.clock.shift - shift > 1.1;
+      }, before, 45_000);
+      const after = await game(() => window.__powderhounds.state.moxie.pos);
+      const moved = { x: after.x - before.pos.x, y: after.y - before.pos.y };
+      const along = moved.x * Math.cos(before.facing) + moved.y * Math.sin(before.facing);
+      assert.ok(Math.hypot(moved.x, moved.y) > 15, 'she ran');
+      assert.ok(along > 0.7 * Math.hypot(moved.x, moved.y), 'forward is away from the camera');
+      await shot('chase-3-running');
+      await page.keyboard.down('KeyX');
+      try {
+        await until(() => window.__powderhounds.state.control.moxie.jumpHeight > 0, null, 45_000);
+        await shot('chase-4-jump');
+      } finally {
+        await page.keyboard.up('KeyX');
+      }
+    } finally {
+      await page.keyboard.up('KeyW');
+    }
 
     // The orbit turns the picture and the reported facing together.
     const yawBefore = (await chase()).yaw;
     await page.keyboard.down('KeyC');
-    await page.waitForTimeout(700);
-    await page.keyboard.up('KeyC');
+    try {
+      await until((from) => {
+        const yaw = window.__powderhounds.fieldPerformance.chase.yaw;
+        return Math.abs(Math.atan2(Math.sin(yaw - from), Math.cos(yaw - from))) > 0.3;
+      }, yawBefore);
+    } finally {
+      await page.keyboard.up('KeyC');
+    }
+    await page.waitForTimeout(300);
     const turned = await game(() => ({ yaw: window.__powderhounds.fieldPerformance.chase.yaw, facing: window.__powderhounds.dogFacing }));
-    assert.ok(Math.abs(Math.atan2(Math.sin(turned.yaw - yawBefore), Math.cos(turned.yaw - yawBefore))) > 0.3, 'the camera orbits');
     assert.ok(Math.abs(Math.atan2(Math.sin(turned.yaw - turned.facing), Math.cos(turned.yaw - turned.facing))) < 0.05, 'the sticks read the camera the picture is drawn from');
     await shot('chase-5-orbit');
   }
 
-  const frameMs = await game(() => window.__powderhoundsChase?.frame?.() ?? null);
+  const timing = await game(() => window.__powderhoundsChase?.frame?.() ?? null);
   const stats = await chase();
   const pace = await game(async () => {
     const gaps = [];
@@ -156,6 +175,8 @@ try {
     // The map still opens over her, and the follow camera is back when it closes.
     await page.keyboard.press('m');
     await until(() => window.__powderhounds.view === 'ops' && window.__powderhounds.fieldPerformance.chase.active === false);
+    assert.equal(await page.getByRole('group', { name: 'Marker tools' }).count(), 0, 'Moxie does not get the Lead’s map editing tools');
+    assert.equal(await page.locator('.cmd--switch:visible').count(), 0, 'the field switch button does not cover the operations map');
     await shot('chase-6-map');
     await page.keyboard.press('m');
     await until(() => window.__powderhounds.view === 'field' && window.__powderhounds.fieldPerformance.chase.mix === 1);
@@ -177,7 +198,7 @@ try {
   }
 
   assert.deepEqual(errors, [], 'no browser errors, and nothing from the shaders');
-  console.log(JSON.stringify({ size, seed, stats, frameMs, pace }, null, 2));
+  console.log(JSON.stringify({ size, seed, stats, timing, pace }, null, 2));
   await context.close();
 } finally {
   await browser.close();

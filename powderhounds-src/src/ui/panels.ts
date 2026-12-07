@@ -688,7 +688,8 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   if (!touch && (o.commands ?? true)) {
     const commands = tourCommands(app);
     if (commands) parts.push(commands);
-    const change = switchCommand(app);
+    // On the snow only. Over the map this stack sits on the mountain's lower slopes, and every row of it covers ground.
+    const change = app.view === 'field' ? switchCommand(app) : '';
     if (change) parts.push(change);
   }
   return `<div class="prompts">${parts.join('')}</div>`;

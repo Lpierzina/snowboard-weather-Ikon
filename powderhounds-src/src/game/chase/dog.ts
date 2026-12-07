@@ -67,7 +67,7 @@ export class DogMesh {
   /** Vertices written by the last build. */
   count = 0;
   poseMs = 0;
-  /** Where her nose and her forepaws are, relative to the snow under her: the scent and the digging are drawn there. */
+  /** Her nose, in her own frame: `x` ahead of her and `z` above the snow under her. The scent and the digging are drawn out there. */
   readonly nose = { x: 0, y: 0, z: 0 };
   /** The highest and furthest she reaches, for the checks: the whole dog is inside these. */
   readonly extent = { front: 0, back: 0, top: 0 };

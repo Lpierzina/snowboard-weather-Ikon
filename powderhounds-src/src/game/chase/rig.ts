@@ -117,11 +117,11 @@ export class ChaseRig {
     this.kick += (sprint - this.kick) * ease(2.5);
     const fov = base + this.kick;
 
-    // The camera swings round behind her as she turns. Running straight at it she is left to come: the view does
-    // not whip round through her, it comes round once she has turned away.
+    // The camera swings round behind her as she turns. Running straight at it she is left to come: the stick is
+    // read against this view, so a view that turned to get behind her would turn her with it, round and round.
     const delta = wrap(input.heading - this.follow);
     let rate = reduced ? 2.3 : 4.2;
-    rate *= 1 - 0.82 * smooth(2.0, 3.0, Math.abs(delta));
+    rate *= 1 - smooth(2.0, 2.9, Math.abs(delta));
     if (input.speed < 1) rate *= 0.35;
     this.follow = this.ready ? wrap(this.follow + delta * ease(rate)) : input.heading;
     const yaw = wrap(this.follow + input.orbit);
