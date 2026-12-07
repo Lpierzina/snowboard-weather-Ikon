@@ -7,7 +7,7 @@
 
 import { planDrive } from '../sim/autopilot';
 import type { Vec } from '../sim/geometry';
-import { closestPointOnPolyline, dist, length } from '../sim/geometry';
+import { clamp, closestPointOnPolyline, dist, length } from '../sim/geometry';
 import { fixtureSeed } from '../sim/fixtures';
 import { LIFTS, findLiftRider } from '../sim/lifts';
 import type { LiftId } from '../sim/lifts';
@@ -49,6 +49,7 @@ export interface Settings {
   shake: 'off' | 'subtle';
   /** The field camera on a rider: looking ahead and pulling back with speed, or fixed on the Lead as it always was. */
   camera: 'cinematic' | 'classic';
+  leadView: 'elevated' | 'follow';
   /** What the player rides on a tour and in the playground. */
   gear: RiderKind;
   hintSeen: boolean;
@@ -173,6 +174,7 @@ function loadSettings(): Settings {
     reducedMotion: prefersReduced,
     shake: prefersReduced ? 'off' : 'subtle',
     camera: 'cinematic',
+    leadView: 'elevated',
     gear: 'ski',
     hintSeen: false,
     touchHintSeen: false,
@@ -185,7 +187,7 @@ function loadSettings(): Settings {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<Settings> | null;
-      return { ...base, ...saved, gamepad: gamepadSettings(saved?.gamepad) };
+      return { ...base, ...saved, leadView: saved?.leadView === 'follow' ? 'follow' : 'elevated', gamepad: gamepadSettings(saved?.gamepad) };
     }
   } catch {
     // Storage can be blocked; the defaults still work.
@@ -280,6 +282,11 @@ export class App {
   padMap: ((action: MapPadAction, dt: number) => void) | null = null;
   padCursor: { x: number; y: number; label: string } | null = null;
   padCameraCenter = 0;
+  leadFollowActive = false;
+  leadAwareness = '';
+  private cameraPress: { at: number; follow: boolean; held: boolean } | null = null;
+  private rearUntil = 0;
+  private leadControlFollow = false;
   private padFocused = true;
   private padNotified = false;
   private padDigHeld = false;
@@ -691,8 +698,13 @@ export class App {
     const s = this.sim.state;
     const padManual = manual && this.controllerActive;
     const padRide = padManual && s.player.mode === 'ski' && !s.player.hike;
-    const move = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
+    const raw = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
+    // The Chase view faces down the fall line. Use its fixed downhill reference, never its
+    // turning/orbit/rear-look yaw. Keep a held steer in the frame it started in until neutral.
+    const follow = this.leadFollowActive && this.settings.leadView === 'follow' && this.view === 'field';
     const padSteering = padRide && Math.abs(this.pad.steer) >= RIDE_RULES.carveDead;
+    if (!padSteering && length(raw) === 0) this.leadControlFollow = follow;
+    const move = this.leadControlFollow ? { x: -raw.x, y: -raw.y } : raw;
     if (length(move) > 0 || padSteering) {
       this.route = [];
       this.riding = false;
@@ -703,7 +715,7 @@ export class App {
     else if (padSteering) this.padGlide = true;
     else if (this.riding || s.player.moveTarget) this.padGlide = false;
     else if (this.pad.rt > 0) this.padGlide = true;
-    this.sim.setMoveInput(move, padRide ? { carve: this.padGlide ? this.pad.steer : null, tuck: this.pad.rt } : null);
+    this.sim.setMoveInput(move, padRide ? { carve: this.padGlide ? this.pad.steer * (this.leadControlFollow ? -1 : 1) : null, tuck: this.pad.rt } : null);
     this.sim.setBrake(padManual ? this.pad.lt > 0 : manual && (this.holdBrake || this.keys.has(BRAKE_KEY)),
       padManual ? this.pad.lt : undefined);
     this.feedRoute(dt);
@@ -730,6 +742,9 @@ export class App {
 
   private resetCharacter(): void {
     const c = this.sim.state.control;
+    this.cameraPress = null;
+    this.rearUntil = 0;
+    this.leadControlFollow = false;
     this.switcher.reset();
     this.switchHold = 0;
     this.guestBeforeHold = null;
@@ -867,7 +882,38 @@ export class App {
     else c.camera = 'follow';
     this.chase.reset();
     this.toast(c.camera === 'follow' ? 'Camera: Follow Moxie' : 'Camera: Tactical, north up', 'info');
+    this.haptics.sim.input('camera-change');
     this.sound.play('click');
+  }
+
+  /** Visual-only setting: does not issue any simulation command. */
+  toggleLeadView(): void {
+    if (this.settings.leadView !== 'follow' && !this.dogFollowAvailable) {
+      this.deny('The WebGL follow camera is unavailable. The elevated view is in use.');
+      return;
+    }
+    const follow = this.settings.leadView !== 'follow';
+    this.saveSettings({ leadView: follow ? 'follow' : 'elevated' });
+    this.padCameraCenter++;
+    this.rearUntil = 0;
+    this.toast(follow ? 'Camera: Third-Person Follow' : 'Camera: Elevated Guided View', 'info');
+    this.haptics.sim.input('camera-change');
+    this.sound.play('click');
+  }
+
+  glanceLead(): void {
+    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) this.rearUntil = this.now + 1.05;
+  }
+
+  get leadCameraLook(): { x: number; y: number; rear: boolean } {
+    if (this.view !== 'field' || this.modal || this.padHud || this.sim.state.paused) return { x: 0, y: 0, rear: false };
+    const cfg = this.settings.gamepad;
+    const stick = this.controllerActive ? this.pad.right : ZERO;
+    return {
+      x: clamp(stick.x * cfg.cameraSensitivity, -1, 1),
+      y: clamp(stick.y * cfg.cameraSensitivity * (cfg.invertY ? -1 : 1), -1, 1),
+      rear: this.now < this.rearUntil || !!(this.cameraPress?.follow && this.cameraPress.held && this.pad.down(XB.rs)),
+    };
   }
 
   private moveVector(): Vec {
@@ -922,6 +968,7 @@ export class App {
       this.switchHold = 0;
     }
     const dog = this.playingMoxie;
+    if (!afield || dog) this.cameraPress = null;
     if (p.hit(XB.b) && !(dog && afield)) {
       this.padBack();
       return;
@@ -938,10 +985,25 @@ export class App {
       return;
     }
     if (p.hit(XB.rs) && !this.modal && !paused && !this.padHud) {
-      if (!dog) this.cyclePadCamera();
+      if (!dog && afield && (this.leadFollowActive || this.dogFollowAvailable)) {
+        this.cameraPress = { at: this.now, follow: this.settings.leadView === 'follow', held: false };
+      }
+      else if (!dog) this.cyclePadCamera();
       else if (this.view === 'ops') this.setView('field');
       else this.toggleDogCamera();
       return;
+    }
+    const press = this.cameraPress;
+    if (press) {
+      if (!press.held && this.now - press.at >= 0.26) {
+        press.held = true;
+        if (!press.follow && p.down(XB.rs)) this.toggleLeadView();
+      }
+      if (!p.down(XB.rs)) {
+        this.cameraPress = null;
+        if (!press.held) this.cyclePadCamera();
+        if (!press.held) return;
+      }
     }
     if (this.modal || paused || this.padHud) {
       const direction = p.direction(this.now);
@@ -1036,6 +1098,8 @@ export class App {
       this.saveSettings({ camera: 'cinematic' });
       this.setView('field');
       this.toast('Camera: Guided Descent', 'info');
+    } else if (this.settings.leadView === 'follow') {
+      this.toggleLeadView();
     } else if (this.settings.camera === 'cinematic') {
       this.saveSettings({ camera: 'classic' });
       this.toast('Camera: Classic follow', 'info');
@@ -2113,6 +2177,14 @@ export class App {
     if (this.sim.state.paused) return;
     if (this.playingMoxie) {
       this.dogKey(e.code);
+      return;
+    }
+    if (e.code === 'KeyK' && this.view === 'field' && !this.modal) {
+      this.toggleLeadView();
+      return;
+    }
+    if (e.code === 'KeyJ') {
+      this.glanceLead();
       return;
     }
     if (e.code === 'KeyE') {

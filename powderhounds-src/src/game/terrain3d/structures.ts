@@ -19,16 +19,29 @@ const AMBER: RGB = [0.95, 0.53, 0.15];
 const TEAL: RGB = [0.12, 0.62, 0.54];
 
 export interface StructureShadow { x: number; y: number; half: number; height: number }
+export interface CameraSolid { x0: number; x1: number; y0: number; y1: number; lo: number; hi: number }
 export interface Structures {
   /** Position, face normal (east, up, south), sRGB albedo, emissive. */
   vertices: Float32Array;
   shadows: StructureShadow[];
+  cameraSolids: CameraSolid[];
   lift: ReturnType<typeof liftModel>;
 }
 
 export function buildStructures(field: Heightfield, props: readonly Prop[]): Structures {
   const vertices: number[] = [];
   const shadows: StructureShadow[] = [];
+  const cameraSolids: CameraSolid[] = [];
+  const recordSolid = (start: number): void => {
+    if (start === vertices.length) return;
+    const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, lo: Infinity, hi: -Infinity };
+    for (let i = start; i < vertices.length; i += 10) {
+      b.x0 = Math.min(b.x0, vertices[i]); b.x1 = Math.max(b.x1, vertices[i]);
+      b.y0 = Math.min(b.y0, vertices[i + 1]); b.y1 = Math.max(b.y1, vertices[i + 1]);
+      b.lo = Math.min(b.lo, vertices[i + 2]); b.hi = Math.max(b.hi, vertices[i + 2]);
+    }
+    cameraSolids.push(b);
+  };
   const faces = (points: readonly Point[], color: RGB, glow = 0): void => {
     const [a, b, c] = points;
     const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2];
@@ -106,6 +119,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
     }
   };
   for (const { id, width, height } of BUILDINGS) {
+    const start = vertices.length;
     const { x, y } = LANDMARKS[id].pos;
     if (id === 'base-lodge') {
       // Low wings and a taller central lodge share a stone podium.
@@ -126,10 +140,12 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
       cabin(x, y, width * 0.94, height * 0.92, cache ? 42 : 33, cache ? 28 : 33, cache ? STONE : SIDING, aid ? 3 : 2, aid);
       shadows.push({ x, y, half: width * 0.37, height: 65 });
     }
+    recordSolid(start);
   }
 
   const lift = liftModel(field);
   for (const [i, { x, y, h, head }] of lift.supports.entries()) {
+    const start = vertices.length;
     if (i === 0 || i === lift.supports.length - 1) {
       const summit = i !== 0;
       const w = summit ? 130 : 104, d = summit ? 112 : 93;
@@ -151,6 +167,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
       for (const side of [-1, 1]) box(x + side * CABLE_OFFSET, y, 12, 17, h + head - 4, h + head + 2, FASCIA);
       shadows.push({ x, y, half: 8, height: head });
     }
+    recordSolid(start);
   }
   for (const side of [-1, 1]) for (let i = 1; i < lift.supports.length; i++) {
     const north = lift.supports[i].y, south = lift.supports[i - 1].y;
@@ -165,6 +182,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
   // is sunk into its footing and has irregular facets and a comparatively flat snow cap.
   for (const prop of props) {
     if (prop.kind !== 'rock') continue;
+    const start = vertices.length;
     const { x, y } = prop.pos;
     const seed = Math.round(x * 13 + y * 7);
     const w = 19 + hash2(seed, 13) * 13;
@@ -187,6 +205,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
       faces([mid[i], mid[j], cap[j], cap[i]], i % 3 === prop.variant ? SNOW : [tone, tone * 0.95, tone * 0.91]);
     }
     shadows.push({ x, y, half: w * 0.72, height: h });
+    recordSolid(start);
   }
-  return { vertices: new Float32Array(vertices), shadows, lift };
+  return { vertices: new Float32Array(vertices), shadows, cameraSolids, lift };
 }

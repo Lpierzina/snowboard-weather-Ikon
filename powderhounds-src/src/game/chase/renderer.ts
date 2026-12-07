@@ -38,6 +38,7 @@ export interface ChaseFrame {
   /** Flakes to draw, and how far the air has carried them since the last frame: east, south, up. */
   flakes: number;
   drift: { x: number; y: number; z: number };
+  subject: { x: number; y: number; h: number };
   dog: { x: number; y: number; ground: number; heading: number; shadow: number; mesh: DogMesh | null };
   scent: { x: number; y: number; strength: number };
   dig: { x: number; y: number; progress: number };
@@ -871,8 +872,8 @@ export class ChaseRenderer {
     gl.bindVertexArray(this.gridVao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.gridIndex);
     const reach = this.reach;
-    const cx = frame.dog.x;
-    const cy = frame.dog.y;
+    const cx = frame.subject.x;
+    const cy = frame.subject.y;
     let drawn = 0;
     for (const chunk of this.chunks) {
       if (chunk.x1 < cx - reach || chunk.x0 > cx + reach || chunk.y1 < cy - reach || chunk.y0 > cy + reach) continue;
@@ -895,7 +896,7 @@ export class ChaseRenderer {
     calls++;
 
     const mesh = frame.dog.mesh;
-    const dogAt = rig.project(frame.dog.x, frame.dog.y, frame.dog.ground + 16);
+    const subjectAt = rig.project(cx, cy, frame.subject.h);
     if (mesh && mesh.count > 0) {
       this.common(this.dog, frame, fog);
       gl.uniform3f(this.dog.u('uBase'), frame.dog.x, frame.dog.y, frame.dog.ground);
@@ -915,7 +916,7 @@ export class ChaseRenderer {
     gl.uniform3f(this.tree.u('uUp'), u[0], u[1], u[2]);
     gl.uniform3f(this.tree.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
     const dpr = this.canvas.height / rig.height;
-    gl.uniform4f(this.tree.u('uDogView'), dogAt.x * dpr, this.canvas.height - dogAt.y * dpr, dogAt.depth, mesh ? 1 : 0);
+    gl.uniform4f(this.tree.u('uDogView'), subjectAt.x * dpr, this.canvas.height - subjectAt.y * dpr, subjectAt.depth, subjectAt.visible ? 1 : 0);
     gl.uniform1f(this.tree.u('uPixels'), this.canvas.height);
     gl.uniform1i(this.tree.u('uSheet'), 5);
     gl.bindVertexArray(this.treeVao);
@@ -932,8 +933,6 @@ export class ChaseRenderer {
       this.common(this.sprite, frame, fog);
       gl.uniform1i(this.sprite.u('uTexture'), 6);
       gl.uniform3f(this.sprite.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
-      gl.uniform4f(this.sprite.u('uDogView'), dogAt.x * dpr, this.canvas.height - dogAt.y * dpr, dogAt.depth, mesh ? 1 : 0);
-      gl.uniform3f(this.sprite.u('uNear'), dogAt.depth * 0.16, dogAt.depth * 0.46, this.canvas.height);
       gl.bindVertexArray(this.spriteVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.spriteData, 0, list.count * 6 * SPRITE_VERTEX);

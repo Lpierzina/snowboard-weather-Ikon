@@ -39,6 +39,7 @@ import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
 import type { Chase, ChaseFrame, ChaseStats, DrawnLayer } from './chase';
+import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
@@ -577,6 +578,12 @@ export class WorldScene extends Phaser.Scene {
   private chaseFrame: ChaseFrame | null = null;
   /** `?chase=1` shows the follow camera on Moxie whoever is being played, for the checks. */
   private readonly chaseForced = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).get('chase') === '1';
+  private chaseSubject: 'lead' | 'moxie' = 'moxie';
+  private leadOrbit = 0;
+  private leadPitch = 0;
+  private nearbyRiders: NearbyRider[] = [];
+  private groupSampleAt = -Infinity;
+  private chaseRigMs = 0;
   /** `?chase-quality=full` draws it at full quality on a software renderer too, so a headless check sees what a GPU would. */
   private readonly chaseFull = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).get('chase-quality') === 'full';
   /** The scenery the follow camera stands up itself: trees, towers, buildings. */
@@ -815,11 +822,14 @@ export class WorldScene extends Phaser.Scene {
   // --- Moxie's follow camera -------------------------------------------------
 
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
-  private chaseWanted(s: MissionState): boolean {
+  private chaseWanted(s: MissionState): 'lead' | 'moxie' | null {
     const m = s.moxie;
-    if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return false;
-    if (this.app.view !== 'field' || m.aboard || m.shuttle || s.phase === 'briefing' || s.phase === 'debrief') return false;
-    return this.chaseForced || (s.control.owner === 'moxie' && s.control.camera === 'follow');
+    if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return null;
+    if (this.app.view !== 'field' || s.phase === 'briefing' || s.phase === 'debrief') return null;
+    if (this.chaseForced || s.control.owner === 'moxie') {
+      return !m.aboard && !m.shuttle && (this.chaseForced || s.control.camera === 'follow') ? 'moxie' : null;
+    }
+    return this.app.settings.leadView === 'follow' && s.player.mode !== 'snowcat' && !this.leadTransit?.passenger ? 'lead' : null;
   }
 
   /** The follow camera is in the picture this frame, wholly or on its way in or out. */
@@ -840,15 +850,22 @@ export class WorldScene extends Phaser.Scene {
       this.chaseFailed = true;
       app.dogFollowAvailable = false;
       c.camera = 'tactical';
-      app.toast('The follow camera is not available here. Moxie is followed from above.', 'info');
+      app.toast('The follow camera is not available here. Using the elevated view.', 'info');
     }
     const want = this.chaseWanted(s);
+    if (want && want !== this.chaseSubject) {
+      this.chaseSubject = want;
+      this.chase?.rig.snap();
+      this.chaseSwoop = this.chaseMix = this.leadOrbit = this.leadPitch = 0;
+      this.chaseTick = 0;
+      this.groupSampleAt = -Infinity;
+    }
     const detail = app.settings.terrain === 'low' ? 'low' : 'high';
     if (want && !this.chase) {
       // A step a frame, so the game keeps moving; the toast gets a frame to show before the first of them.
       if (!this.chaseBuilder) {
         this.chaseBuilder = new ChaseBuilder(this.sceneryProps, this.terrain?.field ?? null, detail, this.terrainProbe.software && !this.chaseFull);
-        app.toast('Bringing the camera down behind Moxie…', 'info');
+        app.toast(`Bringing the camera down behind ${want === 'lead' ? 'the Lead' : 'Moxie'}…`, 'info');
       } else {
         const built = this.chaseBuilder.step();
         if (built === 'failed') {
@@ -856,7 +873,7 @@ export class WorldScene extends Phaser.Scene {
           this.chaseBuilder = null;
           app.dogFollowAvailable = false;
           c.camera = 'tactical';
-          app.toast('The follow camera is not available here. Moxie is followed from above.', 'info');
+          app.toast('The follow camera is not available here. Using the elevated view.', 'info');
         } else if (built) {
           this.chase = built;
           this.chaseBuilder = null;
@@ -881,36 +898,76 @@ export class WorldScene extends Phaser.Scene {
 
     const cam = this.cameras.main;
     const played = c.owner === 'moxie';
+    const lead = this.chaseSubject === 'lead';
     if (chase && (ready || this.chaseMix > 0)) {
+      const rigStart = performance.now();
       const d = c.moxie;
-      const jump = played ? d.jumpHeight : 0;
-      if (jump !== this.chaseJump) this.chaseRise = jump - this.chaseJump;
-      this.chaseJump = jump;
+      const jump = played && !lead ? d.jumpHeight : 0;
+      const dogJump = played ? d.jumpHeight : 0;
+      if (dogJump !== this.chaseJump) this.chaseRise = dogJump - this.chaseJump;
+      this.chaseJump = dogJump;
       chase.renderer.setDetail(detail);
       chase.renderer.adapt(this.frameMs);
+      const p = s.player;
+      const speed = lead ? (p.mode === 'ski' ? p.ride?.speed ?? 0 : 0) : played ? d.speed : this.moxieSpeed;
+      const downhill = Math.PI / 2;
+      const facing = Math.atan2(p.facing.y, p.facing.x);
+      const heading = downhill + clamp(wrap(facing - downhill), -0.62, 0.62) * smoothstep(5, 65, speed);
+      const sampleGroup = lead && app.now >= this.groupSampleAt;
+      let group = { room: 0, side: 0 };
+      if (lead) {
+        const look = app.leadCameraLook;
+        const orbit = look.rear ? Math.PI : look.x * (reduced ? 0.32 : 0.72);
+        this.leadOrbit += (orbit - this.leadOrbit) * (reduced ? 1 : 1 - Math.exp(-dt * (look.rear ? 8 : 6)));
+        this.leadPitch += (look.y * 0.16 - this.leadPitch) * (reduced ? 1 : 1 - Math.exp(-dt * 8));
+        if (sampleGroup) {
+          this.groupSampleAt = app.now + 0.14;
+          const h = chase.ground(p.pos.x, p.pos.y) + 35;
+          const range = 350 + 330 * s.weather.visibility;
+          this.nearbyRiders = groupRiders(s).filter(({ pos, dog }) =>
+            dist(p.pos, pos) <= range && chase.rig.lineVisible(p.pos, h, pos, chase.ground(pos.x, pos.y) + (dog ? 17 : 32)));
+        }
+        group = groupFrame(p.pos, heading + this.leadOrbit, this.nearbyRiders);
+      }
       chase.rig.step({
         dt,
         width: this.scale.width,
         height: this.scale.height,
         clear: app.clear,
-        pos: m.pos,
-        heading: played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
-        speed: played ? d.speed : this.moxieSpeed,
+        pos: lead ? p.pos : m.pos,
+        heading: lead ? heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
+        speed,
         jump,
-        orbit: played ? d.cameraYaw : 0,
-        distance: played ? d.cameraDistance : undefined,
+        orbit: lead ? this.leadOrbit : played ? d.cameraYaw : 0,
+        distance: !lead && played ? d.cameraDistance : undefined,
+        lead: lead ? { groupRoom: group.room, groupSide: group.side, pitch: this.leadPitch, bank: (p.ride?.lean ?? 0) * 0.028 } : undefined,
         reduced,
         swoop: this.chaseSwoop,
         field: { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom },
       });
+      if (!chase.rig.safe) this.chaseMix = 0;
+      if (sampleGroup) app.leadAwareness = this.chaseSwoop > 0.85 && chase.rig.safe ? groupAwareness(this.nearbyRiders, (pos, dog) => {
+        const rig = chase.rig;
+        const z = chase.ground(pos.x, pos.y) + (dog ? 17 : 32);
+        const projected = rig.project(pos.x, pos.y, z);
+        if (projected.visible || !rig.lineVisible({ x: rig.eye[0], y: rig.eye[1] }, rig.eye[2], pos, z)) return null;
+        const behind = (pos.x - p.pos.x) * Math.cos(rig.viewYaw) + (pos.y - p.pos.y) * Math.sin(rig.viewYaw) < 0;
+        return behind ? 'behind' : 'off-screen';
+      }) : '';
+      this.chaseRigMs = performance.now() - rigStart;
     } else chase?.rig.snap();
     const on = this.chasing;
+    app.leadFollowActive = on && lead && want === 'lead';
+    if (!app.leadFollowActive) {
+      app.leadAwareness = '';
+      this.groupSampleAt = -Infinity;
+    }
     cam.setAlpha(1 - this.chaseMix);
     chaseCamera.active = on;
     chaseCamera.yaw = on && chase ? chase.rig.viewYaw : -Math.PI / 2;
     chaseCamera.mapYaw = wrap(chaseCamera.yaw + Math.PI / 2);
     // The sticks are read against the picture the player is actually looking at: north up whenever it is the field view.
-    if (played && app.view === 'field') app.reportDogCamera(chaseCamera.yaw);
+    if (played && app.view === 'field') app.reportDogCamera(lead ? -Math.PI / 2 : chaseCamera.yaw);
   }
 
   /** Her gait for the solid figure: the rules' own while she is played, read off her state while she works by herself. */
@@ -952,9 +1009,11 @@ export class WorldScene extends Phaser.Scene {
     const reduced = app.settings.reducedMotion;
     const low = app.settings.terrain === 'low' || this.terrainProbe.software;
     const ground = chase.ground;
+    const lead = this.chaseSubject === 'lead';
+    const at = lead ? s.player.pos : m.pos;
     const base = ground(m.pos.x, m.pos.y);
     const heading = played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
-    const solid = !m.aboard;
+    const solid = !m.aboard && dist(at, m.pos) < CHASE.sprites;
     const jump = played ? d.jumpHeight : 0;
     if (solid) {
       chase.mesh.build({
@@ -976,9 +1035,9 @@ export class WorldScene extends Phaser.Scene {
     }
     // Whatever the field view has drawn on the snow, laid on the ground round her.
     if (this.chaseTick++ % (low ? 4 : 2) === 0) {
-      chase.overlay.draw(m.pos.x, m.pos.y, [this.decals, this.rutLayer, this.tracks, this.trails, this.tourLine] as unknown as DrawnLayer[]);
+      chase.overlay.draw(at.x, at.y, [this.decals, this.rutLayer, this.tracks, this.trails, this.tourLine] as unknown as DrawnLayer[]);
     }
-    this.mirrorScene(chase, solid);
+    this.mirrorScene(chase, solid, at);
 
     const cos = Math.cos(heading);
     const sin = Math.sin(heading);
@@ -994,11 +1053,12 @@ export class WorldScene extends Phaser.Scene {
       cloud: s.weather.cloudCover ?? 0,
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
+      subject: { x: at.x, y: at.y, h: lead ? ground(at.x, at.y) + 35 : base + 16 },
       dog: { x: m.pos.x, y: m.pos.y, ground: base, heading, shadow: solid ? Math.max(0.25, 1 - jump * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
       dig: { x: m.pos.x + cos * 13, y: m.pos.y + sin * 13, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
       overlay: chase.overlay,
-      patch: { x: m.pos.x + chase.rig.forward[0] * 46, y: m.pos.y + chase.rig.forward[1] * 46 },
+      patch: { x: at.x + chase.rig.forward[0] * (lead ? 86 : 46), y: at.y + chase.rig.forward[1] * (lead ? 86 : 46) },
     };
   }
 
@@ -1007,12 +1067,11 @@ export class WorldScene extends Phaser.Scene {
    * guests, vehicles, chairs, posts, flags, thrown snow, shadows and prints. Nothing is drawn a second way, so what
    * the field view shows of the shift, this shows.
    */
-  private mirrorScene(chase: Chase, solidDog: boolean): void {
+  private mirrorScene(chase: Chase, solidDog: boolean, at: Vec): void {
     const list = chase.renderer.sprites;
     const rig = chase.rig;
     const ground = chase.ground;
     list.begin(rig);
-    const at = this.app.sim.state.moxie.pos;
     const turn = rig.viewYaw + Math.PI / 2;
     for (const child of this.children.list) {
       const obj = child as Img;
@@ -1036,13 +1095,15 @@ export class WorldScene extends Phaser.Scene {
       const v1 = (frame.cutY + frame.cutHeight) / th;
       // The elevated view exaggerates paw marks and spray to read at a distance. In perspective,
       // those same sizes would put a wall of snow in front of the camera as Moxie bounds.
-      const puff = sheet === SHEET.atlas && frame.name === 'puff';
+      const puff = sheet === SHEET.atlas && (frame.name === 'puff' || frame.name === 'plume' || frame.name === 'clump');
       const effectScale = puff ? 0.53 : sheet === SHEET.atlas && frame.name === 'paw' ? 0.52 : 1;
       let w = frame.cutWidth * Math.abs(obj.scaleX) * effectScale;
       let h = frame.cutHeight * Math.abs(obj.scaleY) * effectScale;
-      if (sheet === SHEET.atlas && typeof frame.name === 'string' && frame.name.startsWith('bubble-')) {
+      const sign = frame.name === 'boundary-sign' || frame.name === 'closed-sign';
+      if (sheet === SHEET.atlas && typeof frame.name === 'string' && (sign || frame.name.startsWith('bubble-'))) {
         const depth = rig.project(gx, gy, ground(gx, gy) + (up?.h ?? lift)).depth;
-        const scale = Math.min(1, 44 / (Math.max(w, h) * rig.pixelsPerUnit(depth)));
+        const cap = sign ? clamp(Math.min(rig.width, rig.height) * 0.14, 48, 96) : 44;
+        const scale = Math.min(1, cap / (Math.max(w, h) * rig.pixelsPerUnit(depth)));
         w *= scale;
         h *= scale;
       }
@@ -1110,11 +1171,11 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; mix: number; swoop: number; yaw: number; pitch: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie'; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
-    return { ...chase.renderer.stats, active: this.chasing, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, failed: this.chaseFailed };
+    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, failed: this.chaseFailed };
   }
 
   /** The follow camera's own frame time, measured to the end of the GPU's work. For the browser checks; null while it is not showing. */
@@ -2475,7 +2536,10 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private actorInView(pos: Vec): boolean {
-    if (this.chasing) return dist(pos, this.app.sim.state.moxie.pos) < CHASE.sprites;
+    if (this.chasing) {
+      const s = this.app.sim.state;
+      return dist(pos, this.chaseSubject === 'lead' ? s.player.pos : s.moxie.pos) < CHASE.sprites;
+    }
     const view = this.cameras.main.worldView;
     const at = this.onMap(pos);
     return at.x > view.x - 160 && at.x < view.right + 160 && at.y > view.y - 160 && at.y < view.bottom + 160;

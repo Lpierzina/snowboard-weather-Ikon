@@ -2,8 +2,7 @@
 // structures and scene objects as the field view and the Dimensional Map. This file puts it together, a step
 // a frame so the first switch to her does not hold the game up for the whole build.
 
-import { inBuilding, WORLD } from '../../sim/resort';
-import { nearestObstacle } from '../../sim/obstacles';
+import { WORLD } from '../../sim/resort';
 import type { Prop } from '../../sim/scenery';
 import { terrainHeight } from '../../sim/terrain-height';
 import { paintSurface } from '../art/ground';
@@ -18,6 +17,7 @@ import { DogMesh } from './dog';
 import { GroundOverlay } from './overlay';
 import { ChaseRenderer, type ChaseDetail } from './renderer';
 import { ChaseRig } from './rig';
+import { cameraBlocker } from './collision';
 
 export { ChaseRig, BOOM, BOOM_SCALE, DOG_BOUND, wrap } from './rig';
 export type { RigInput } from './rig';
@@ -105,11 +105,7 @@ export class ChaseBuilder {
           const y0 = field.ys.coords[0] + 1;
           const y1 = field.ys.coords[field.ny - 1] - 1;
           const coarse = (x: number, y: number): number => field.sample(x < x0 ? x0 : x > x1 ? x1 : x, y < y0 ? y0 : y > y1 ? y1 : y);
-          const rig = new ChaseRig(terrainHeight, coarse, (x, y) => {
-            const point = { x, y };
-            const scenery = nearestObstacle(point, 9);
-            return inBuilding(point, 8) || (scenery !== null && scenery.obstacle.kind !== 'bush');
-          });
+          const rig = new ChaseRig(terrainHeight, coarse, cameraBlocker(structures.cameraSolids, this.standing, this.sheet as SpriteSheet, terrainHeight));
           const low = this.detail === 'low' || this.software;
           this.spent += performance.now() - started;
           return { rig, renderer, mesh: new DogMesh(), overlay: new GroundOverlay(low ? 512 : 1024, low ? 768 : 1024), lift: structures.lift, ground: terrainHeight, buildMs: this.spent };

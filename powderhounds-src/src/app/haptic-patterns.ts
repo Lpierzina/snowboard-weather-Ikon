@@ -24,6 +24,10 @@ export type HapticPatternId =
   | 'dog-dig'
   | 'dog-bark'
   | 'control-denied'
+  | 'camera-change'
+  | 'lead-copy'
+  | 'lead-staged'
+  | 'lead-response'
   | 'switch-to-moxie'
   | 'switch-to-lead'
   | 'avalanche-warning'
@@ -43,6 +47,18 @@ export type HapticPatternId =
 const pattern = (id: HapticPatternId, priority: number, rest: Omit<HapticPattern, 'id' | 'priority'>): HapticPattern => ({ id, priority, ...rest });
 
 export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
+  'camera-change': pattern('camera-change', 26, {
+    segments: [{ ms: 42, weak: .24 }], retrigger: 'ignore', cooldownMs: 180,
+  }),
+  'lead-copy': pattern('lead-copy', 46, {
+    segments: [{ ms: 46, weak: .22 }, { ms: 45 }, { ms: 46, weak: .34 }], retrigger: 'ignore', cooldownMs: 800,
+  }),
+  'lead-staged': pattern('lead-staged', 47, {
+    segments: [{ ms: 94, weak: .28, strong: .12 }], retrigger: 'ignore', cooldownMs: 800,
+  }),
+  'lead-response': pattern('lead-response', 50, {
+    segments: [{ ms: 64, strong: .24 }, { ms: 50 }, { ms: 84, weak: .26 }], retrigger: 'ignore', cooldownMs: 1000,
+  }),
   // --- the ride ---------------------------------------------------------------
   /** A new edge bites: one light tick, under the finger on the side of the turn. */
   'carve-gentle': pattern('carve-gentle', 20, {

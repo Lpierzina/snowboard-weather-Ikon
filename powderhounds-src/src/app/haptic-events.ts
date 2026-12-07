@@ -378,8 +378,8 @@ export class SimHaptics {
    * A refusal the player has just been given on screen: a tool Moxie has no hands for, or a switch that cannot happen
    * yet. It never reaches the rules, so it comes from App and not from an event.
    */
-  input(pattern: Extract<HapticPatternId, 'control-denied'>): void {
-    this.cue(pattern, 'input', 'refused');
+  input(pattern: Extract<HapticPatternId, 'control-denied' | 'camera-change'>): void {
+    this.cue(pattern, 'input', pattern === 'camera-change' ? 'camera mode' : 'refused');
   }
 
   /** Who is being played, and whether Moxie has left the snow: both written by the rules, neither announced. */

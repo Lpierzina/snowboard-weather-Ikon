@@ -42,6 +42,24 @@ body {
   display: block;
   touch-action: none;
 }
+
+.lead-camera-strip {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+.lead-camera-strip > span {
+  padding: 3px 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: #0f1a2cde;
+  color: var(--snow);
+  font-size: 0.81rem;
+}
+.lead-camera-strip .btn {
+  pointer-events: auto;
+}
 /* The Dimensional Map's terrain: its own canvas, under the game's, which is clear wherever the map is tilted. */
 #game canvas.terrain3d {
   position: absolute;

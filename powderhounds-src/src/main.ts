@@ -149,11 +149,11 @@ try {
       const gpu = map.gpuMs === null ? 'unsupported/pending' : `${map.gpuMs.toFixed(2)} ms`;
       const longest = stalls.reduce((best, stall) => Math.max(best, stall.ms), 0);
       panel.textContent = (chase ? [
-        'MOXIE FOLLOW · DEV PERF',
+        `${chase.subject === 'lead' ? 'LEAD' : 'MOXIE'} FOLLOW · DEV PERF`,
         `Frame ${cpu.frameMs.toFixed(2)} ms · scene ${cpu.updateMs.toFixed(2)} ms · chase submit ${chase.drawMs.toFixed(2)} ms`,
         `GPU frame ${chase.gpuMs === null ? 'unsupported/pending' : `${chase.gpuMs.toFixed(2)} ms`}`,
         `${chase.drawCalls} draws · ${chase.triangles.toLocaleString()} triangles · ${chase.flakes} flakes`,
-        `Dog pose ${chase.poseMs.toFixed(2)} ms · ground overlay ${chase.overlayMs.toFixed(2)} ms`,
+        `Camera rig ${(chase.rigMs ?? 0).toFixed(2)} ms · dog pose ${chase.poseMs.toFixed(2)} ms · ground overlay ${chase.overlayMs.toFixed(2)} ms`,
         `${chase.width} × ${chase.height} · first build ${chase.buildMs.toFixed(1)} ms`,
         `main-thread stalls (10 s) ${stalls.length} · longest ${longest.toFixed(1)} ms`,
         map.gpu || 'GPU renderer unavailable',

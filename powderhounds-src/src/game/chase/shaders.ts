@@ -340,8 +340,6 @@ precision highp float;
 ${AIR}
 uniform sampler2D uTexture;
 uniform float uLit;
-uniform vec4 uDogView;  // screen x, y in pixels, depth, on
-uniform vec3 uNear;     // gone nearer the lens than x, whole beyond y; z is the picture's height in pixels
 in vec2 vUv;
 in vec4 vColor;
 in float vDist;
@@ -349,11 +347,6 @@ in float vDepth;
 out vec4 frag;
 void main() {
   vec4 tex = texture(uTexture, vUv) * vColor;
-  // Whatever stands between the lens and Moxie lets her show through, and nothing fills the picture from right against the lens.
-  float away = distance(gl_FragCoord.xy, uDogView.xy) / uNear.z;
-  float before = uDogView.w * step(vDepth, uDogView.z - 9.0);
-  float keep = mix(1.0, 0.22 + 0.78 * smoothstep(0.07, 0.2, away), before) * smoothstep(uNear.x, uNear.y, vDepth);
-  tex *= mix(1.0, keep, uLit);
   if (tex.a < 0.004) discard;
   vec3 light = mix(vec3(1.0), mix(vec3(1.0), vec3(0.76, 0.79, 0.84), uStorm), uLit);
   float f = (1.0 - exp(-pow(vDist * uFog.a, 1.35))) * uLit;
