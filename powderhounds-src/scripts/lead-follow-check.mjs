@@ -17,7 +17,8 @@ url.searchParams.set('perf', '1');
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 760 }, reducedMotion: reduced ? 'reduce' : 'no-preference' });
-  page.setDefaultTimeout(45_000);
+  // Software WebGL under a loaded machine draws the follow camera at a few frames a second, and the game's clock runs with the frames.
+  page.setDefaultTimeout(120_000);
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   page.on('console', (m) => { if (m.type() === 'error' || /GL_INVALID|shader.*(fail|invalid)/i.test(m.text())) errors.push(m.text()); });
@@ -149,9 +150,12 @@ try {
   await page.keyboard.up('j');
   await until(() => Math.sin(window.__powderhounds.fieldPerformance.chase?.yaw) > .65);
   assert.ok((await ride()).ride.odometer > ski.ride.odometer, 'Rear glance leaves the rider moving down the line');
+  let clipSaved;
   if (endVideo) {
     await page.waitForTimeout(600);
-    await endVideo();
+    // Saving is CPU work outside the game. Keep testing while it finishes so
+    // the rider does not reach the next waypoint during video encoding.
+    clipSaved = endVideo().then(() => null, (error) => error);
   }
   await page.keyboard.press('k');
   await until(() => window.__powderhounds.fieldPerformance.chase?.active === false);
@@ -276,6 +280,8 @@ try {
   await page.keyboard.up('w');
   assert.ok(turn(Math.atan2(on.pos.y - still.pos.y, on.pos.x - still.pos.x), way) < .5, 'With the camera behind a walker, up on the keys is the way they are going');
   assert.deepEqual(errors, [], 'No browser or shader errors');
+  const clipError = await clipSaved;
+  if (clipError) throw clipError;
   console.log(JSON.stringify({ reduced, detail, renderer: first.renderer, elevated, follow, resolution: [first.chase.width, first.chase.height], firstBuildMs: first.chase.buildMs,
     gpuTimer: first.chase.gpuMs, draws: first.chase.drawCalls, triangles: first.chase.triangles }, null, 2));
 } finally {
