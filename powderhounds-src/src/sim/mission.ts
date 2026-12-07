@@ -31,7 +31,7 @@ import {
   stepSnowcat,
 } from './evacuation';
 import type { GuestBrain } from './guests';
-import { PointTracker, leadGroundBlock, leadResponseWords, lookBlock, planLeadRoute, LEAD_WALK } from './lead-response';
+import { PointTracker, leadGroundBlock, leadResponseWords, leadSegmentBlock, lookBlock, planLeadRoute, LEAD_WALK } from './lead-response';
 import type { GroundOpen, LeadTarget } from './lead-response';
 import { countGuestsIn, createGuests, guestsNear, patrolLiftEvent, shakeGuestsIn, stepGuests } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, LiftNetwork, liftAccepting, liftPosition, liftTerrainIssue } from './lifts';
@@ -774,9 +774,15 @@ export class MissionSim {
     if (s.control.owner !== 'moxie' || p.mode !== 'foot' || p.pos === before
       || (response.phase !== 'preparing' && response.phase !== 'approaching')) return false;
     const open: GroundOpen = (q) => this.responseGroundOpen(q, response.group);
-    if (!leadGroundBlock(p.pos, open)) return false;
+    const block = leadSegmentBlock(before, p.pos, open);
+    if (!block) return false;
     p.pos = before;
     p.moving = false;
+    if (this.leadRoute) {
+      this.leadRoute.block = block;
+      this.leadRoute.via = null;
+      this.leadRoute.checked = s.clock.shift;
+    }
     return true;
   }
 

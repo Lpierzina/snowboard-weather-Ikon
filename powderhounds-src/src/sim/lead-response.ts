@@ -51,8 +51,7 @@ export class PointTracker {
     const point = this.point;
     if (!point || (now - point.since >= LEAD_RESPONSE.retargetAfter && dist(pos, point.at) > LEAD_RESPONSE.reanchor)) {
       this.point = { at: { ...pos }, strength, since: now };
-    }
-    else if (strength > point.strength) point.strength = strength;
+    } else if (strength > point.strength) point.strength = strength;
   }
 
   clear(): void {
@@ -74,9 +73,19 @@ export function leadGroundBlock(p: Vec, open: GroundOpen): LeadResponseBlock | n
 /** The walk is tried a stride at a time, looking this far ahead: the same look the Lead takes on the real one. */
 export const LEAD_WALK = { stride: 6, look: 9, viaReach: 14 } as const;
 
+/** Also check between endpoints so a short step cannot cut across the tip of a closure. */
+export function leadSegmentBlock(from: Vec, to: Vec, open: GroundOpen): LeadResponseBlock | null {
+  const steps = Math.max(1, Math.ceil(dist(from, to) / 3));
+  for (let i = 1; i <= steps; i++) {
+    const block = leadGroundBlock(lerp(from, to, i / steps), open);
+    if (block) return block;
+  }
+  return null;
+}
+
 /** What is wrong with the ground a few metres on in the direction the Lead is about to walk, or null. */
 export function lookBlock(pos: Vec, dir: Vec, open: GroundOpen): LeadResponseBlock | null {
-  return leadGroundBlock(add(pos, scale(dir, LEAD_WALK.look)), open);
+  return leadSegmentBlock(pos, add(pos, scale(dir, LEAD_WALK.look)), open);
 }
 
 /**
@@ -96,7 +105,7 @@ export function scoutLeg(from: Vec, goal: Vec, range: number, open: GroundOpen):
     const ahead = lookBlock(pos, dir, open);
     if (ahead) return ahead;
     const next = moveThrough(pos, add(pos, scale(dir, Math.min(LEAD_WALK.stride, gap))), OBSTACLE.rider, false).pos;
-    const landed = leadGroundBlock(next, open);
+    const landed = leadSegmentBlock(pos, next, open);
     if (landed) return landed;
     stuck = dist(next, pos) < 0.5 ? stuck + 1 : 0;
     if (stuck >= 3) return 'no-progress';

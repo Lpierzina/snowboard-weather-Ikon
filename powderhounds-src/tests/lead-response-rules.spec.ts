@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { Autopilot } from '../src/sim/autopilot';
 import { LEAD_RESPONSE } from '../src/sim/control';
 import { dist, type Vec } from '../src/sim/geometry';
 import { leadGroundBlock, planLeadRoute, PointTracker, type LeadTarget } from '../src/sim/lead-response';
 import { MissionSim } from '../src/sim/mission';
 import { PLAY_BOUNDS, ZONES } from '../src/sim/resort';
-import { DEFAULT_SEED } from '../src/sim/scenario';
+import { DEFAULT_SEED, TOUR_SEED } from '../src/sim/scenario';
+import { TOUR, TourSim } from '../src/sim/tour';
+import { dogHold, playMoxie, STILL } from './dog';
+import { musterTour, planTour, rideLine, tourOf } from './tour';
 
 class LeadRules extends MissionSim {
   target: LeadTarget | null = null;
@@ -20,6 +24,15 @@ class LeadRules extends MissionSim {
     this.driveInactiveLead(1 / 30);
     this.movePlayer(1 / 30);
     this.keepLeadOnOpenGround(before);
+  }
+}
+
+class TourRules extends TourSim {
+  reportedPoint: LeadTarget | null = null;
+  canStage = (p: Vec) => this.responseGroundOpen(p);
+
+  protected override moxieTarget() {
+    return this.reportedPoint;
   }
 }
 
@@ -82,5 +95,57 @@ describe('Lead response safeguards', () => {
     sim.tickLead();
     expect(s.player.pos).toEqual(handoff);
     expect(s.control.leadResponse.phase).toBe('idle');
+  });
+
+  it('keeps the Kestrel group covered until an available Tomas physically reaches the hold', () => {
+    const sim = new TourRules(TOUR_SEED);
+    const pilot = new Autopilot(sim);
+    const run = { sim, pilot };
+    const s = sim.state;
+    const t = tourOf(sim);
+    planTour(run, {});
+    expect(sim.toggleRegroup(t.route.find((p) => p.name === 'Cache Road turn')!.id).ok).toBe(true);
+    musterTour(run);
+    expect(sim.leadOut().ok).toBe(true);
+    rideLine(run, {}, () => t.warnings.some((w) => w.kind === 'missed-turn'));
+    rideLine(run);
+    expect(s.phase).toBe('incident');
+    playMoxie(sim);
+    expect(pilot.runUntil(() => !!t.hold && t.hold.gathered === t.hold.of, 40)).toBe(true);
+    const hold = t.hold!.pos;
+    const lead = { ...s.player.pos };
+    const points = (r: number) => Array.from({ length: 16 }, (_, i) => ({
+      x: hold.x + Math.cos(i * Math.PI / 8) * r,
+      y: hold.y + Math.sin(i * Math.PI / 8) * r,
+    }));
+    // Test a report on a walkable leg, without using the missing person's truth.
+    const point = points(TOUR.earshot + 90).find((p) => sim.canStage(p) &&
+      !planLeadRoute(lead, p, LEAD_RESPONSE.standoff, sim.canStage).block);
+    expect(point).toBeDefined();
+    sim.reportedPoint = { basis: 'clue', at: point!, confidence: .75, range: LEAD_RESPONSE.standoff };
+    s.tomas.state = 'transport';
+    dogHold(sim, STILL, 1);
+    expect(s.player.pos).toEqual(lead);
+    expect(s.control.leadResponse).toMatchObject({
+      phase: 'awaiting-supervision',
+      group: { gathered: 6, of: 6, supervision: 'requested' },
+    });
+
+    // Set up a real approach by an available on-foot Tomas. His watch must not
+    // become active on the request or on his initial step.
+    const staffStart = points(TOUR.watchReach + 50).find((p) => !leadGroundBlock(p, sim.canStage) &&
+      !planLeadRoute(p, hold, TOUR.watchReach, sim.canStage).block);
+    expect(staffStart).toBeDefined();
+    s.tomas.pos = staffStart!;
+    s.tomas.state = 'on-scene';
+    dogHold(sim, STILL, .15);
+    expect(dist(s.tomas.pos, hold)).toBeGreaterThan(TOUR.watchReach);
+    expect(dist(s.tomas.pos, staffStart!)).toBeGreaterThan(0);
+    expect(s.player.pos).toEqual(lead);
+    expect(pilot.runUntil(() => s.control.leadResponse.group?.supervision === 'tomas' && dist(s.player.pos, lead) > 10, 20)).toBe(true);
+    expect(dist(s.tomas.pos, hold)).toBeLessThanOrEqual(TOUR.watchReach);
+    expect(t.headcount.withGroup).toBe(6);
+    expect(s.control.owner).toBe('moxie');
+    expect(s.patient).toBeNull();
   });
 });

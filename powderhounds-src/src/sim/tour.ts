@@ -30,7 +30,7 @@ import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, liftPosition, liftTerrainIssue } from './lifts';
 import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
-import { leadGroundBlock, lookBlock, planLeadRoute, LEAD_WALK, type LeadTarget } from './lead-response';
+import { leadGroundBlock, leadSegmentBlock, lookBlock, planLeadRoute, LEAD_WALK, type LeadTarget } from './lead-response';
 import { MissionSim, TUNING } from './mission';
 import { OBSTACLE, inWall, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
@@ -2299,7 +2299,7 @@ export class TourSim extends MissionSim {
       const aim = wayAround(tm.pos, watch.via ?? hold.pos);
       const dir = normalize(sub(aim, tm.pos));
       const next = moveThrough(tm.pos, add(tm.pos, scale(dir, TUNING.tomasFootSpeed * dt)), OBSTACLE.rider, false).pos;
-      if (watch.blocked || leadGroundBlock(tm.pos, open) || lookBlock(tm.pos, dir, open) || leadGroundBlock(next, open) || dist(next, tm.pos) < .01) {
+      if (watch.blocked || leadGroundBlock(tm.pos, open) || lookBlock(tm.pos, dir, open) || leadSegmentBlock(tm.pos, next, open) || dist(next, tm.pos) < .01) {
         watch.blocked = true;
         tm.status = 'Waiting for an open approach to the group';
         return true;
