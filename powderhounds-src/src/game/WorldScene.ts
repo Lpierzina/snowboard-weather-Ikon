@@ -918,7 +918,10 @@ export class WorldScene extends Phaser.Scene {
       if (lead) {
         const look = app.leadCameraLook;
         const orbit = look.rear ? Math.PI : look.x * (reduced ? 0.32 : 0.72);
-        this.leadOrbit += (orbit - this.leadOrbit) * (reduced ? 1 : 1 - Math.exp(-dt * (look.rear ? 8 : 6)));
+        const swing = reduced ? orbit - this.leadOrbit : (orbit - this.leadOrbit) * (1 - Math.exp(-dt * 6));
+        // Avoid a large single-frame turn if rendering stalls. The rear glance uses
+        // the same arc back to center and never changes the rider's input reference.
+        this.leadOrbit += reduced ? swing : clamp(swing, -3.8 * dt, 3.8 * dt);
         this.leadPitch += (look.y * 0.16 - this.leadPitch) * (reduced ? 1 : 1 - Math.exp(-dt * 8));
         if (sampleGroup) {
           this.groupSampleAt = app.now + 0.14;

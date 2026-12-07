@@ -902,7 +902,7 @@ export class App {
   }
 
   glanceLead(): void {
-    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) this.rearUntil = this.now + 1.05;
+    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) this.rearUntil = this.now + 1.45;
   }
 
   get leadCameraLook(): { x: number; y: number; rear: boolean } {
