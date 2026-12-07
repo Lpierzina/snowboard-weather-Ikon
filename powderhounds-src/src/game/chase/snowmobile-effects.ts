@@ -18,7 +18,10 @@ const smooth = (a: number, b: number, v: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
-/** The sheet itself: white, with its shapes in the alpha, already multiplied through. Built once. */
+/**
+ * The sheet itself, already multiplied through by its alpha. Built once. The ground marks are white, to be tinted;
+ * thrown snow is white on top and the blue of snow in shade underneath, so it reads as a body against lit snow.
+ */
 export function fxPixels(): Uint8Array {
   const out = new Uint8Array(SIZE * SIZE * 4);
   const hash = (x: number, y: number): number => {
@@ -45,7 +48,7 @@ export function fxPixels(): Uint8Array {
       const v = ((j % CELL) + 0.5) / CELL;
       const r = Math.hypot(u - 0.5, v - 0.5) * 2;
       let a: number;
-      if (j < CELL && i < CELL) a = (1 - smooth(0.2, 1, r)) * (0.72 + 0.28 * noise(u * 7, v * 7));
+      if (j < CELL && i < CELL) a = (1 - smooth(0.34, 1, r)) * (0.74 + 0.26 * noise(u * 7, v * 7));
       else if (j < CELL) {
         a = 0;
         for (let k = 0; k < clods.length; k += 3) a = Math.max(a, 1 - smooth(0.55, 1, Math.hypot(u - clods[k], v - clods[k + 1]) / clods[k + 2]));
@@ -59,8 +62,12 @@ export function fxPixels(): Uint8Array {
         a = Math.max(groove, band * bar);
       }
       const at = (j * SIZE + i) * 4;
-      const byte = Math.round(clamp(a, 0, 1) * 255);
-      out[at] = out[at + 1] = out[at + 2] = out[at + 3] = byte;
+      const alpha = clamp(a, 0, 1) * 255;
+      const shade = j < CELL ? smooth(0.3, 0.86, v + (u - 0.5) * 0.18) : 0;
+      out[at] = Math.round(alpha * (1 - 0.4 * shade));
+      out[at + 1] = Math.round(alpha * (1 - 0.29 * shade));
+      out[at + 2] = Math.round(alpha * (1 - 0.12 * shade));
+      out[at + 3] = Math.round(alpha);
     }
   }
   return out;
@@ -201,7 +208,7 @@ export class SnowmobileEffects {
         s.x + cos * from + sin * across, s.y + sin * from - cos * across, s.ground + 2.5,
         cos * along + sin * side, sin * along - cos * side, 28 + 52 * s.throttle * (0.4 + 0.6 * s.powder) + this.random() * 22,
         clod ? 0.42 + this.random() * 0.2 : 0.46 + this.random() * 0.38 + 0.25 * s.powder,
-        clod ? 2.6 + this.random() * 1.8 : 4.2 + this.random() * 3, clod ? 0.2 : 2.2 + s.powder, clod ? 0.9 : 0.5 + 0.25 * s.powder, clod ? 1 : 0,
+        clod ? 2.6 + this.random() * 1.8 : 5.2 + this.random() * 3.6, clod ? 0.2 : 2.2 + s.powder, clod ? 0.9 : 0.6 + 0.25 * s.powder, clod ? 1 : 0,
       );
     }
 
@@ -375,7 +382,7 @@ export class SnowmobileEffects {
       if (alpha < 0.012) continue;
       const size = p[o + 8] * (1 + p[o + 9] * t);
       const cell = clod ? FX.clod : FX.puff;
-      list.upright(FX_SHEET, p[o], p[o + 1], p[o + 2], size * 2, size * 2, 0.5, 0.5, cell[0], cell[1], cell[2], cell[3], (o * 0.37) % 6.283, SNOW, alpha, false);
+      list.upright(FX_SHEET, p[o], p[o + 1], p[o + 2], size * 2, size * 2, 0.5, 0.5, cell[0], cell[1], cell[2], cell[3], ((o * 0.37) % 1.1) - 0.55, SNOW, alpha, false);
     }
     this.stats.quads = list.count - before;
   }
