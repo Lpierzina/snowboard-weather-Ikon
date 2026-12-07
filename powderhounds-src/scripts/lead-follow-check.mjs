@@ -32,6 +32,7 @@ try {
     } });
   }, { detail });
   await page.goto(url.href);
+  if (captures) await page.addStyleTag({ content: '.dev-perf { visibility: hidden }' });
   const until = (fn, value = null) => page.waitForFunction(fn, value);
   const pad = async ({ axes, r3 }, frames = 1) => {
     const target = await page.evaluate(({ axes, r3, frames }) => {
@@ -124,19 +125,26 @@ try {
   await until(() => Math.sin(window.__powderhounds.fieldPerformance.chase?.yaw) < -.65);
   await pad({ r3: 0 });
   await until(() => Math.sin(window.__powderhounds.fieldPerformance.chase?.yaw) > .65);
+  console.log('Hourglass: ski run, group framing, camera continuity, keyboard and Xbox rear look verified');
 
   // Practice station starts stopped, so the existing gear control accepts a board.
   const boardUrl = new URL(url);
   boardUrl.searchParams.set('seed', 'RIDING-PLAYGROUND');
   await page.goto(boardUrl.href);
-  await page.locator('#start-patrol').click();
-  await until(() => window.__powderhounds.state.phase === 'practice');
+  if (captures) await page.addStyleTag({ content: '.dev-perf { visibility: hidden }' });
+  await until(() => !!window.__powderhounds);
+  if (await page.evaluate(() => window.__powderhounds.title)) await page.locator('#start-patrol').click();
+  await until(() => !window.__powderhounds.title && window.__powderhounds.state.phase === 'practice'
+    && window.__powderhounds.state.player.ride?.speed <= 6 && !document.querySelector('.overlay'));
+  await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('c');
   await until(() => window.__powderhounds.state.player.gear === 'board');
+  await page.keyboard.press('4');
+  await until(() => window.__powderhounds.state.playground.station === 'powder');
   await page.keyboard.press('k');
   await until(() => window.__powderhounds.fieldPerformance.chase?.mix === 1);
   await page.keyboard.down('w');
-  await until(() => window.__powderhounds.state.player.ride?.speed > 23);
+  await until(() => window.__powderhounds.state.player.ride?.speed > 29 && window.__powderhounds.state.player.ride.odometer > 22);
   await page.keyboard.up('w');
   await shot('lead_follow_snowboard');
   assert.deepEqual(errors, [], 'No browser or shader errors');

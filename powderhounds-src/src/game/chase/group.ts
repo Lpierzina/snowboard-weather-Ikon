@@ -31,11 +31,12 @@ export function groupRiders(s: MissionState): NearbyRider[] {
 }
 
 /** A bounded composition bias from nearby riders; no tracking a farthest rider. */
-export function groupFrame(at: Vec, heading: number, riders: readonly NearbyRider[]): { room: number; side: number } {
+export function groupFrame(at: Vec, heading: number, riders: readonly NearbyRider[]): { room: number; side: number; ahead: number } {
   const cos = Math.cos(heading);
   const sin = Math.sin(heading);
   let spread = 0;
   let side = 0;
+  let ahead = 0;
   let weight = 0;
   for (const { pos, dog } of riders) {
     const x = pos.x - at.x;
@@ -45,8 +46,9 @@ export function groupFrame(at: Vec, heading: number, riders: readonly NearbyRide
     weight += w;
     spread += smoothstep(35, 185, d) * w;
     side += clamp((-x * sin + y * cos) / 170, -1, 1) * w;
+    ahead += clamp((x * cos + y * sin) / 140, -1, 1) * w;
   }
-  return { room: spread / Math.max(1, weight), side: side / Math.max(2, weight) };
+  return { room: spread / Math.max(1, weight), side: side / Math.max(2, weight), ahead: ahead / Math.max(2, weight) };
 }
 
 /** Summary, not an X-ray marker: projection and line of sight are decided by the scene. */

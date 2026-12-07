@@ -56,6 +56,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
   };
   const box = (x: number, y: number, w: number, d: number, lo: number, hi: number, color: RGB, glow = 0): void => {
     const a = x - w / 2, b = x + w / 2, c = y - d / 2, e = y + d / 2;
+    cameraSolids.push({ x0: a, x1: b, y0: c, y1: e, lo, hi });
     faces([[a, c, hi], [b, c, hi], [b, e, hi], [a, e, hi]], color, glow);
     faces([[b, e, lo], [a, e, lo], [a, e, hi], [b, e, hi]], color, glow);
     faces([[a, c, lo], [b, c, lo], [b, c, hi], [a, c, hi]], color, glow);
@@ -92,6 +93,7 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
     box(x, y, w, d, below, floor + 5, STONE);
     box(x, y, w, d, floor, eave, siding);
     const l = x - w / 2 - 7, r = x + w / 2 + 7, n = y - d / 2 - 8, s = y + d / 2 + 8;
+    cameraSolids.push({ x0: l, x1: r, y0: n, y1: s, lo: eave, hi: peak });
     faces([[x + w / 2, y + d / 2, eave], [x - w / 2, y + d / 2, eave], [x, y + d / 2, peak]], siding);
     faces([[x - w / 2, y - d / 2, eave], [x + w / 2, y - d / 2, eave], [x, y - d / 2, peak]], TIMBER);
     faces([[l, s, eave], [l, n, eave], [x, n, peak], [x, s, peak]], SNOW);
@@ -119,7 +121,6 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
     }
   };
   for (const { id, width, height } of BUILDINGS) {
-    const start = vertices.length;
     const { x, y } = LANDMARKS[id].pos;
     if (id === 'base-lodge') {
       // Low wings and a taller central lodge share a stone podium.
@@ -140,12 +141,10 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
       cabin(x, y, width * 0.94, height * 0.92, cache ? 42 : 33, cache ? 28 : 33, cache ? STONE : SIDING, aid ? 3 : 2, aid);
       shadows.push({ x, y, half: width * 0.37, height: 65 });
     }
-    recordSolid(start);
   }
 
   const lift = liftModel(field);
   for (const [i, { x, y, h, head }] of lift.supports.entries()) {
-    const start = vertices.length;
     if (i === 0 || i === lift.supports.length - 1) {
       const summit = i !== 0;
       const w = summit ? 130 : 104, d = summit ? 112 : 93;
@@ -167,7 +166,6 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
       for (const side of [-1, 1]) box(x + side * CABLE_OFFSET, y, 12, 17, h + head - 4, h + head + 2, FASCIA);
       shadows.push({ x, y, half: 8, height: head });
     }
-    recordSolid(start);
   }
   for (const side of [-1, 1]) for (let i = 1; i < lift.supports.length; i++) {
     const north = lift.supports[i].y, south = lift.supports[i - 1].y;

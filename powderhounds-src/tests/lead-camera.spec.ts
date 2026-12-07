@@ -66,6 +66,19 @@ describe('Lead chase camera', () => {
     }
   });
 
+  it('keeps the eye out of solids and suppresses follow when an authored spawn overlaps a column', () => {
+    const blocked = (x: number, _y: number, _h: number, pad: number) => Math.abs(x) < 6 + pad || (x < -56 + pad && x > -68 - pad);
+    const rig = new ChaseRig(() => 0, () => 0, blocked);
+    rig.step(view);
+    expect(rig.safe).toBe(false);
+    expect(rig.eye[0]).toBeLessThan(-12);
+    expect(rig.eye[0]).toBeGreaterThan(-56);
+    expect(blocked(rig.eye[0], rig.eye[1], rig.eye[2], 6)).toBe(false);
+    rig.snap();
+    rig.step({ ...view, pos: { x: 120, y: 0 } });
+    expect(rig.safe).toBe(true);
+  });
+
   it('adds only moderate framing for nearby riders, leaving off-camera or hidden guests untracked', () => {
     const sim = new TourSim('HOURGLASS-TOUR-0801');
     const others = sim.state.guests;

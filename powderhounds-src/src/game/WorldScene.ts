@@ -912,9 +912,9 @@ export class WorldScene extends Phaser.Scene {
       const speed = lead ? (p.mode === 'ski' ? p.ride?.speed ?? 0 : 0) : played ? d.speed : this.moxieSpeed;
       const downhill = Math.PI / 2;
       const facing = Math.atan2(p.facing.y, p.facing.x);
-      const heading = downhill + clamp(wrap(facing - downhill), -0.62, 0.62) * smoothstep(5, 65, speed);
+      const heading = downhill + clamp(wrap(facing - downhill), -0.82, 0.82) * smoothstep(4, 45, speed);
       const sampleGroup = lead && app.now >= this.groupSampleAt;
-      let group = { room: 0, side: 0 };
+      let group = { room: 0, side: 0, ahead: 0 };
       if (lead) {
         const look = app.leadCameraLook;
         const orbit = look.rear ? Math.PI : look.x * (reduced ? 0.32 : 0.72);
@@ -940,7 +940,7 @@ export class WorldScene extends Phaser.Scene {
         jump,
         orbit: lead ? this.leadOrbit : played ? d.cameraYaw : 0,
         distance: !lead && played ? d.cameraDistance : undefined,
-        lead: lead ? { groupRoom: group.room, groupSide: group.side, pitch: this.leadPitch, bank: (p.ride?.lean ?? 0) * 0.028 } : undefined,
+        lead: lead ? { groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: this.leadPitch, bank: (p.ride?.lean ?? 0) * 0.028 } : undefined,
         reduced,
         swoop: this.chaseSwoop,
         field: { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom },
@@ -2014,6 +2014,7 @@ export class WorldScene extends Phaser.Scene {
     }
     this.terrain?.renderer.setDetail(app.settings.terrain === 'low' ? 'low' : 'high');
     this.revealSelection(dt);
+    this.leadTransit = findLiftRider(s.lifts, 'lead');
     this.updateCamera(dt, s);
     this.stepChase(dt, s);
     if (!app.controllerActive || app.view !== 'ops') {
@@ -2022,7 +2023,6 @@ export class WorldScene extends Phaser.Scene {
     this.syncDetail();
     this.mapActors = useMapActors(this.mapActors, app.camera.blend, this.cameras.main.zoom);
     this.characters.begin(this.animT, app.settings.reducedMotion, this.mapActors, app.touch || app.settings.terrain === 'low');
-    this.leadTransit = findLiftRider(s.lifts, 'lead');
     this.syncActors(s);
     this.syncRiders(s, frozen ? 0 : dt);
     this.characters.flush();

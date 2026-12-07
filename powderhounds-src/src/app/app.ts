@@ -995,14 +995,15 @@ export class App {
     }
     const press = this.cameraPress;
     if (press) {
-      if (!press.held && this.now - press.at >= 0.26) {
-        press.held = true;
-        if (!press.follow && p.down(XB.rs)) this.toggleLeadView();
-      }
       if (!p.down(XB.rs)) {
         this.cameraPress = null;
-        if (!press.held) this.cyclePadCamera();
-        if (!press.held) return;
+        if (!press.held) {
+          this.cyclePadCamera();
+          return;
+        }
+      } else if (!press.held && this.now - press.at >= 0.26) {
+        press.held = true;
+        if (!press.follow) this.toggleLeadView();
       }
     }
     if (this.modal || paused || this.padHud) {
