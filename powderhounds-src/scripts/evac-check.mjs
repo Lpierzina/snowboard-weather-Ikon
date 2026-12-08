@@ -449,11 +449,14 @@ async function playShift(browser, shift, dir, held) {
     const { planDriveToBay } = await import('/powderhounds/src/sim/autopilot.ts');
     const { AID_UNLOAD, EVAC } = await import('/powderhounds/src/sim/evacuation.ts');
     const { SNOWCAT_DRIVE } = await import('/powderhounds/src/sim/snowcat-drive.ts');
-    const { LANDMARKS } = await import('/powderhounds/src/sim/resort.ts');
+    const { EDGES, LANDMARKS, LIFT, NODES } = await import('/powderhounds/src/sim/resort.ts');
+    const { closestPointOnPolyline } = await import('/powderhounds/src/sim/geometry.ts');
     const sim = window.__powderhoundsFixture;
     const shut = sim.blockedSnowcatEdges();
     const route = planDriveToBay(sim.state.cat.pos, shut).filter((p, i, all) => i === 0 || Math.hypot(p.x - all[i - 1].x, p.y - all[i - 1].y) > 1);
-    return { route, shut: [...shut], bay: { x: AID_UNLOAD.center.x, y: AID_UNLOAD.center.y, radius: AID_UNLOAD.radius, heading: AID_UNLOAD.heading }, door: { ...AID_UNLOAD.handoff }, corridor: EVAC.catCorridor, deliverRange: EVAC.deliverRange, unloadSpeed: EVAC.unloadSpeed, top: SNOWCAT_DRIVE.topSpeed, aidStation: LANDMARKS['aid-station'].pos };
+    const connector = EDGES.find((e) => e.id === 'aid-station-y');
+    const fork = connector ? closestPointOnPolyline(NODES[connector.a], route) : null;
+    return { route, shut: [...shut], fork, queue: LIFT.base, bay: { x: AID_UNLOAD.center.x, y: AID_UNLOAD.center.y, radius: AID_UNLOAD.radius, heading: AID_UNLOAD.heading }, door: { ...AID_UNLOAD.handoff }, corridor: EVAC.catCorridor, deliverRange: EVAC.deliverRange, unloadSpeed: EVAC.unloadSpeed, top: SNOWCAT_DRIVE.topSpeed, aidStation: LANDMARKS['aid-station'].pos };
   });
   const total = road.route.slice(1).reduce((sum, p, i) => sum + dist(p, road.route[i]), 0);
   assert.ok(total > 3000, `a real road to drive (${Math.round(total)} units)`);
@@ -696,7 +699,11 @@ async function playShift(browser, shift, dir, held) {
   // --- The marked unloading bay ----------------------------------------------------------------------------------------
   // Short of the paint: close enough to be told, not close enough to unload.
   const edge = total - (road.bay.radius + road.deliverRange) / 2;
-  const short = await drive('manual-approach', edge, { shotAt: third + 250, shotName: 'exterior-base-flats', caption: 'Exterior Follow: across the flats toward the Base Aid Station' });
+  if (road.fork) assert.ok(road.fork.distance < 1, 'guidance goes through the Aid Station Y fork');
+  const approachShot = road.fork
+    ? { shotAt: Math.min(edge - 45, Math.max(third + 60, road.fork.along + 40)), shotName: 'exterior-aid-station-y', caption: 'Exterior Follow: leaving Homeward on the groomed Aid Station connector' }
+    : { shotAt: third + 250, shotName: 'exterior-base-flats', caption: 'Exterior Follow: across the flats toward the Base Aid Station' };
+  const short = await drive('manual-approach', edge, approachShot);
   const gap = dist(short.cat.pos, road.bay);
   assert.ok(gap > road.bay.radius && gap < road.deliverRange, `standing just outside the bay (${Math.round(gap)} units from its middle)`);
   assert.match(short.prompt, /Unload at the Base Aid Station/);
@@ -787,6 +794,7 @@ async function playShift(browser, shift, dir, held) {
   assert.ok(debrief.timeline.some((t) => /medical team met the snowcat in the unloading bay/.test(t)), 'and the hand-over to the Aid Station\'s medical team, from the bay to the door');
   assert.ok(dist(end.patient.pos, road.door) < 1, 'the patient is at the receiving door');
   assert.ok(watch.samples.every((sample) => dist(sample, road.door) > 280), 'the machine was never driven up to the building');
+  if (road.fork) assert.ok(watch.samples.every((sample) => dist(sample, road.queue) > 190), 'the loaded snowcat stayed out of the chairlift loading area');
   assert.ok(watch.prompts.some((p) => p.locked && /Stop the snowcat before unloading/.test(p.text)), 'rolling into the bay, Unload was offered locked until it stopped');
   assert.ok(end.facts.driveDistance > total * 0.9, `the whole road was driven (${Math.round(end.facts.driveDistance)} of ${Math.round(total)} units)`);
 
