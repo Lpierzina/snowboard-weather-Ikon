@@ -1,4 +1,4 @@
-export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive';
+export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive';
 export type RiderLook = 'lead' | 'tomas' | 'ines' | number;
 
 /** Scene-owned fit for the boots, relative to the common equipment origin. */
@@ -247,6 +247,7 @@ const POSTURES: Record<RiderPose, Posture> = {
   regroup: [0.4, 0.02, 0.07, 3, 2.2, 15],
   assist:  [14, 0.65, 0.13, 9, 1, 14],
   probe:   [5.1, 0.40, 0.10, 12, 0, 10],
+  shovel:  [5.9, 0.39, 0.08, 12, 0, 10],
   fall:    [19.9, 1.31, 0.18, 5, 5.2, 3],
   recover: [12.5, 0.62, 0.27, 8, 3.2, 13],
   radio:   [0.6, 0.09, 0.10, 4, 2.2, 14],
@@ -280,6 +281,7 @@ interface Rig {
   legs: Leg[];
   arms: Arm[];
   probe?: [V, V];
+  shovel?: [V, V];
 }
 
 function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit): Rig {
@@ -298,6 +300,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const driving = pose === 'drive';
   const seated = pose === 'seated' || driving;
   const kneeling = pose === 'assist';
+  const shoveling = pose === 'shovel';
   const stance = fit?.stance ?? (o.goofy ? -1 : 1);
   const fallingSide = lean < 0 ? -1 : 1;
   const travel = ground(angle);
@@ -313,13 +316,13 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const hips = put(EMPTY, front, hipForward, across, lean * bank * 4.8 + sway, (27.8 - sink) * h);
   const recovery = recovering ? 1 - phase : 1;
   const tilt = fall ? put(EMPTY, travel, 0.46, across, fallingSide * 0.83, 0.29) :
-    put(EMPTY, front, pitch * recovery * (board && carving ? 0.54 : 1), across, lean * bank * flex, 1);
+    put(EMPTY, front, (pitch - (shoveling ? 0.16 * stride : 0)) * recovery * (board && carving ? 0.54 : 1), across, lean * bank * flex, 1);
   const body = frame(unit(tilt), front);
   const chest = add(hips, mul(body.up, 16.4 * h));
   const head = put(add(chest, mul(body.up, 6.05 * h)), body.front, 1, body.side, 0, 0);
   const glance = pose === 'regroup' ? stride * 0.43 : pose === 'radio' ? -0.24 : carving ? lean * 0.17 : 0;
   const faceDirection = ground(bodyAngle + glance - (board ? stance * (carving ? 0.96 : 0.72) : 0));
-  const headDip = pose === 'inspect' || pose === 'probe' || kneeling ? 0.43 : carving ? 0.08 : -0.07;
+  const headDip = pose === 'inspect' || pose === 'probe' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
   const face = frame(unit(put(EMPTY, faceDirection, fall ? 0.63 : headDip, across, lean * bank * 0.23, fall ? 0.75 : 1)), faceDirection);
   const legs: Leg[] = [];
   const arms: Arm[] = [];
@@ -328,6 +331,10 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const probePoint = put(EMPTY, front, 12.2, side, 1.75, 0);
   const probeGrip = add(probePoint, v(-front.x * 2.8, -front.y * 2.8, 18.5 + 2 * stride));
   if (search) probe = [probeGrip, probePoint];
+  const shove = (1 + stride) / 2;
+  const shovel: Rig['shovel'] = shoveling
+    ? [put(EMPTY, front, 6, side, -2, 23 + 6 * shove), put(EMPTY, front, 24 - 5 * shove, side, 4 + 8 * shove, 2 + 11 * shove)]
+    : undefined;
   for (const s of SIDES) {
     const step = s * stride;
     const skiLead = ski ? s * (fit?.skiLead ?? (carving ? lean * 3.4 : 0)) : 0;
@@ -362,6 +369,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     let hand = put(shoulder, front, armReach + (walking ? -step * 5.8 : stride * (carving ? s * 1.25 : 0.45)),
       side, s * armSpread, -drop + (carving ? -s * lean * 2.6 : 0));
     if (search && probe) hand = add(probeGrip, s > 0 ? EMPTY : v(front.x * 0.4, front.y * 0.4, -3.0));
+    if (shovel) hand = mix(shovel[0], shovel[1], s > 0 ? 0.36 : 0.05);
     if (pose === 'radio' && s > 0) hand = put(head, front, 3.15, side, 3.6 * w, -4.6);
     if (pose === 'regroup' && s > 0) hand = put(shoulder, front, ski ? 5.7 : 6.8, side, 2.5, ski ? -10.6 : -8.0);
     if (pose === 'inspect') hand = put(shoulder, front, s > 0 ? 8.1 : 9.2, side, -s * 2.15, s > 0 ? -9.5 : -11.2);
@@ -385,7 +393,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     }
     arms.push({ shoulder, elbow, hand, tip });
   }
-  return { hips, body, chest, head, face, legs, arms, probe };
+  return { hips, body, chest, head, face, legs, arms, probe, shovel };
 }
 
 function drawLeg(c: CanvasRenderingContext2D, jobs: Job[], leg: Leg, o: Outfit, equipment: Equipment): void {
@@ -721,6 +729,15 @@ export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipmen
     drawArm(c, jobs, arm, rig, o, look, SIDES[i], pose);
   });
   if (rig.probe) drawShaft(c, jobs, rig.probe[0], rig.probe[1], o.trim, true);
+  if (rig.shovel) {
+    const [grip, blade] = rig.shovel;
+    const cut = add(blade, mul(unit(sub(blade, grip)), 6.5));
+    const side = mul(rig.body.side, 4.5);
+    jobs.push({ depth: depth(blade), draw: () => {
+      line(c, [project(grip), project(blade)], '#adbdca', 1.65);
+      panel(c, [project(blade), project(add(cut, side)), project(cut), project(sub(cut, side))], '#eaa43c');
+    } });
+  }
   drawHead(c, jobs, rig, o, look);
   jobs.sort((a, b) => a.depth - b.depth);
   c.save();

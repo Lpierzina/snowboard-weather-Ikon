@@ -19,6 +19,7 @@ const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > 
 export function leadSnowmobileLoad(
   motion: Pick<SnowmobileState, 'suspension' | 'spin' | 'bog'> | undefined,
   mounted: boolean,
+  cleared = 0,
 ): Pick<SnowmobilePose, 'suspension' | 'spin' | 'bog'> {
   const rest = SLED_PHYSICS.suspensionRest;
   const travel = mounted ? (motion?.suspension ?? rest) - rest : 0;
@@ -26,7 +27,7 @@ export function leadSnowmobileLoad(
     suspension: clamp(travel / (travel < 0 ? rest : 1 - rest), -1, 1),
     spin: mounted ? (motion?.spin ?? 0) : 0,
     // A dismounted sled can still be bogged, but its belt has stopped.
-    bog: motion?.bog ?? 0,
+    bog: (motion?.bog ?? 0) * (1 - 0.6 * clamp(cleared, 0, 1)),
   };
 }
 

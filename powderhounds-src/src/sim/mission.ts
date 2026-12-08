@@ -65,10 +65,12 @@ import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
 import { SnowField, conditionsOf } from './snow';
-import { haltSnowmobile, newSnowmobile, recoverSnowmobile, snowmobileSnow, stepSnowmobile } from './snowmobile';
+import { canRockSnowmobile, haltSnowmobile, isSnowmobileDeepStuck, newSnowmobile, recoverSnowmobile, shovelSnowmobile, snowmobileSnow, stepSnowmobile, towSnowmobile } from './snowmobile';
 import type { SnowmobileEvent, SnowmobileInput, SnowmobileMode } from './snowmobile';
 import { sledAssist } from './snowmobile-assist';
 import { sledAccess, sledAim, sledBlocksEdge, sledGroundHeight, sledSolid } from './snowmobile-ground';
+import { cancelTow, checkTow, dispatchTow, stepTow, tomasAfterTow, towHoldsControl } from './snowmobile-recovery';
+import type { TowEvent, TowGround, TowRequest } from './snowmobile-recovery';
 import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, seatSnowcat, snowcatAssist, snowcatEngaged, snowcatHeading, stepSnowcatDrive } from './snowcat-drive';
 import type { SnowcatDriveEvent, SnowcatDriveInput, SnowcatWorld } from './snowcat-drive';
 import { CAT_BAY_END, catAim, catConfine, catDepth, catReach, catRecoverySpot, catSolid, shutCatRoads } from './snowcat-ground';
@@ -137,6 +139,9 @@ export const TUNING = {
   speedFootDebris: 62,
   mountRange: 78,
   dismountSpeed: 14,
+  recoveryShovelReach: 20,
+  recoveryShovelSeconds: 2.4,
+  recoveryShovelStroke: 0.4,
   /** The driven snowcat: how near a point of its route counts as passed, how near a destination as reached (and the middle of the unloading bay, which is small), and how long it rolls on between two points. */
   catPassAt: 34,
   catArriveAt: 12,
@@ -239,8 +244,10 @@ export class MissionSim {
   protected briefingOrder = 0;
   protected inDebrisBefore = false;
   private sledInput: SnowmobileInput | null = null;
+  private sledRockTap = false;
   private sledPreset: SnowmobileMode = 'arcade';
   private sledNextLimitAt = 0;
+  private sledNextPivotAt = 0;
   private readonly sledRestricted = (id: ZoneId): boolean => this.isRestricted(id);
   private catInput: SnowcatDriveInput | null = null;
   private catNextToastAt = 0;
@@ -544,6 +551,7 @@ export class MissionSim {
     this.state.paused = paused;
     if (paused) {
       this.state.facts.pausedCount++;
+      this.sledRockTap = false;
       this.dogDriver.release();
     }
   }
@@ -554,6 +562,7 @@ export class MissionSim {
 
   characterSwitchBlock(): string | null {
     if (this.wrapTimer >= 0) return 'Wait for the mission handover to finish';
+    if (this.state.player.mode === 'snowmobile' && towHoldsControl(this.state.snowmobile.recovery)) return 'Wait for Tomas to unhitch the snowmobile';
     if (this.state.player.mode === 'snowmobile' && !this.snowmobileCanDismount()) return 'Stop the snowmobile before switching characters';
     if (this.patientAboardSnowcat()) return 'Finish transporting the patient first';
     return this.liftNetwork.locate('lead') ? 'Wait for everyone to unload from transport' : characterSwitchBlock(this.state);
@@ -571,7 +580,7 @@ export class MissionSim {
     const c = s.control;
     c.owner = c.owner === 'lead' ? 'moxie' : 'lead';
     if (c.owner === 'moxie' && s.player.mode === 'snowmobile') {
-      if (s.snowmobile.motion) haltSnowmobile(s.snowmobile.motion);
+      if (s.snowmobile.motion && s.snowmobile.motion.status !== 'bogged') haltSnowmobile(s.snowmobile.motion);
       this.unloadSnowmobileDog();
     }
     c.leadStatus = '';
@@ -604,6 +613,7 @@ export class MissionSim {
   private clearLeadInput(): void {
     this.input = { x: 0, y: 0 };
     this.sledInput = null;
+    this.sledRockTap = false;
     this.catInput = null;
     this.carve = null;
     this.tuck = 0;
@@ -852,13 +862,26 @@ export class MissionSim {
   }
 
   /** Direct pedals and handlebar; null hands control back to the compass/route assist. */
-  setSnowmobileControls(input: { throttle: number; brake: number; steer: number } | null): void {
+  setSnowmobileControls(input: SnowmobileInput | null): void {
     const active = !this.state.paused && this.state.player.mode === 'snowmobile' && this.leadAcceptsInput();
     this.sledInput = active ? input : null;
-    if (active && input && Math.max(input.throttle, input.brake, Math.abs(input.steer)) > .01) {
+    if (active && input && (input.pivot || Math.max(input.throttle, input.brake, Math.abs(input.steer)) > .01)) {
       this.state.player.moveTarget = null;
       this.through = false;
     }
+  }
+
+  /** Queue a button edge until the next physics step; a slow frame must not turn it into repeated taps. */
+  requestSnowmobileRock(): boolean {
+    const s = this.state;
+    const motion = s.snowmobile.motion;
+    if (s.paused || s.player.mode !== 'snowmobile' || !this.leadAcceptsInput() || !motion || towHoldsControl(s.snowmobile.recovery)) return false;
+    // Keep an early tap in the recovery context instead of treating it as Back and opening the HUD.
+    if (!canRockSnowmobile(motion)) return motion.status === 'bogged' && !isSnowmobileDeepStuck(motion);
+    this.sledRockTap = true;
+    s.player.moveTarget = null;
+    this.through = false;
+    return true;
   }
 
   /** Route planning is advisory; the vehicle also checks each actual step as conditions change. */
@@ -1516,6 +1539,7 @@ export class MissionSim {
     const s = this.state;
     if (ZONES[zoneId].kind === 'boundary') return 'Nobody gets posted out of bounds';
     if (!this.controlWindow()) return s.phase === 'briefing' ? 'Tomas rides up on first chair. Post him once you head out' : 'Tomas is committed to the rescue';
+    if (s.snowmobile.recovery) return 'Tomas is completing vehicle recovery';
     if (s.tomas.state === 'rechecking') return 'Tomas is mid-inspection';
     const cp = controlPointOf(zoneId as ManagedZoneId);
     if (s.tomas.state === 'posted' && dist(s.tomas.pos, cp.pos) < 40) return `Tomas is already at ${cp.name}`;
@@ -2198,7 +2222,21 @@ export class MissionSim {
 
     const nearSled = p.mode === 'snowmobile' || (p.mode === 'foot' && !s.tour && !s.playground && dist(p.pos, s.snowmobile.pos) < TUNING.mountRange);
     const status = s.snowmobile.motion?.status;
+    if (nearSled && towHoldsControl(s.snowmobile.recovery)) {
+      return bad(p.mode === 'snowmobile' ? 'dismount' : 'mount', 'Tow in progress', 'Wait for Tomas to unhitch the snowmobile');
+    }
     if (nearSled && status === 'tipped') return good('recover-snowmobile', 'Right Snowmobile');
+    if (nearSled && s.snowmobile.motion && isSnowmobileDeepStuck(s.snowmobile.motion)) {
+      if (p.mode === 'snowmobile') return good('dismount', 'Dismount for Recovery Shovel');
+      if (p.channel?.kind === 'shovel-snowmobile') return bad('shovel-snowmobile', 'Digging Out Track', 'Hold still');
+      const target = s.snowmobile.shovelTarget;
+      if (target && this.canShovelAt(target)) {
+        return dist(p.pos, target) <= TUNING.recoveryShovelReach
+          ? good('shovel-snowmobile', 'Dig Out Track')
+          : bad('shovel-snowmobile', 'Dig Out Track', 'Walk to the highlighted track');
+      }
+      return good('take-recovery-shovel', 'Take Recovery Shovel');
+    }
     if (nearSled && status === 'bogged') return p.mode === 'snowmobile'
       ? good('dismount', 'Dismount to Push')
       : good('recover-snowmobile', 'Push Snowmobile Free');
@@ -2248,6 +2286,16 @@ export class MissionSim {
         return OK;
       case 'recover-snowmobile':
         return this.recoverSnowmobile();
+      case 'take-recovery-shovel':
+        return this.takeRecoveryShovel();
+      case 'shovel-snowmobile': {
+        s.player.channel = { kind: 'shovel-snowmobile', elapsed: 0, duration: TUNING.recoveryShovelSeconds, origin: { ...s.player.pos } };
+        s.player.moveTarget = null;
+        s.player.moving = false;
+        s.player.facing = normalize(sub(s.snowmobile.pos, s.player.pos));
+        this.shovelStroke();
+        return OK;
+      }
       case 'recheck': {
         const zoneId = this.controlPointZoneNear(s.player.pos) as ManagedZoneId;
         s.player.channel = { kind: 'recheck', zoneId, elapsed: 0, duration: TUNING.recheckSeconds, origin: { ...s.player.pos } };
@@ -2350,10 +2398,33 @@ export class MissionSim {
     s.player.moving = false;
     s.player.moveTarget = null;
     this.sledInput = null;
+    this.sledRockTap = false;
     if (!parkIncident) s.snowmobile.motion = undefined;
     this.stepOffVehicle();
     this.unloadSnowmobileDog();
     this.emit({ kind: 'vehicle', what: 'dismount' });
+  }
+
+  private canShovelAt(at: Vec): boolean {
+    const zone = zoneAt(at);
+    return walkable(at) && !this.inDenseDebris(at) && (!zone || !this.isRestricted(zone.id));
+  }
+
+  private takeRecoveryShovel(): Result {
+    const { snowmobile: sled, player } = this.state;
+    const rear = sub(sled.pos, scale(sled.facing, 28));
+    const side = { x: -sled.facing.y, y: sled.facing.x };
+    const spots = [33, -33, 22, -22].map((n) => add(rear, scale(side, n)))
+      .sort((a, b) => dist(player.pos, a) - dist(player.pos, b));
+    const spot = spots.find((at) => this.canShovelAt(at) && !moveThrough(player.pos, at, OBSTACLE.rider, false).hit);
+    if (!spot) return no('No safe place to dig beside the track. Use the radio or continue on foot.');
+    sled.shovelTarget = spot;
+    return OK;
+  }
+
+  private shovelStroke(): void {
+    const at = this.state.snowmobile.shovelTarget;
+    if (at) this.emit({ kind: 'snowmobile', cue: 'shovel', at, strength: 1 });
   }
 
   private unloadSnowmobileDog(): void {
@@ -2679,6 +2750,59 @@ export class MissionSim {
     return !motion || (motion.speed <= TUNING.dismountSpeed && motion.clearance < 1);
   }
 
+  /** The radio option belongs to the Lead and to the patrol snowmobile, never to a guided-tour rescue. */
+  vehicleRecoveryOffered(): boolean {
+    const s = this.state;
+    const p = s.player;
+    return !s.tour && !s.playground && s.control.owner === 'lead' && s.snowmobile.motion?.status === 'bogged'
+      && (p.mode === 'snowmobile' || (p.mode === 'foot' && dist(p.pos, s.snowmobile.pos) < TUNING.mountRange));
+  }
+
+  checkCallTomasRecovery(): string | null {
+    const s = this.state;
+    if (!this.vehicleRecoveryOffered()) return 'Stop by the bogged snowmobile first';
+    if (s.snowmobile.recovery) return 'Tomas already has a recovery assignment';
+    if (s.phase === 'incident' || s.phase === 'evacuation' || s.tomas.state === 'responding' ||
+        s.tomas.state === 'on-scene' || s.tomas.state === 'transport') return 'Tomas Unavailable — Rescue in Progress';
+    if (s.phase !== 'opening' || s.tomas.state === 'rechecking' || s.tomas.state === 'traveling') return 'Tomas Unavailable — Patrol Duty';
+    const zone = s.tomas.zoneId;
+    if (zone && (s.zones[zone].status === 'needs-recheck' ||
+        (s.zones[zone].status === 'closed' && this.#hidden.knowledge[zone].weakLayer !== 'tested'))) return 'Tomas Unavailable — Patrol Duty';
+    return checkTow(this.towRequest())?.reason ?? null;
+  }
+
+  private towRequest(): TowRequest {
+    const s = this.state;
+    const { snowmobile: sled, tomas, player } = s;
+    return {
+      sledPos: sled.pos, sledHeading: Math.atan2(sled.facing.y, sled.facing.x),
+      sledStatus: sled.motion?.status ?? 'parked', sledSpeed: sled.motion?.speed ?? 0,
+      tomasPos: tomas.pos, tomasState: tomas.state, tomasPost: tomas.post, tomasZone: tomas.zoneId, tomasStatus: tomas.status,
+      leadMode: player.mode, leadPos: player.pos, phase: s.phase, special: !!s.tour || !!s.playground, active: sled.recovery ?? null,
+    };
+  }
+
+  private recoveryGround(): TowGround {
+    return { restricted: this.sledRestricted, debris: (p) => this.inDenseDebris(p), blockedEdges: this.blockedSnowmobileEdges() };
+  }
+
+  callTomasRecovery(): Result {
+    const guard = this.guard();
+    if (guard) return guard;
+    const reason = this.checkCallTomasRecovery();
+    if (reason) return no(reason);
+    const request = dispatchTow(this.towRequest(), this.recoveryGround());
+    if (!request.ok) return no(`${request.reason} Use the shovel where safe, or continue on foot.`);
+    const s = this.state;
+    s.snowmobile.recovery = request.recovery;
+    s.tomas.state = 'vehicle-recovery';
+    s.tomas.status = request.recovery.status;
+    s.player.moveTarget = null;
+    this.through = false;
+    this.say('Tomas', `Copy. I'm coming for the snowmobile. I'll get you back onto ${request.recovery.plan.drop.trail}.`, 'info');
+    return OK;
+  }
+
   recoverSnowmobile(): Result {
     const guard = this.guard();
     if (guard) return guard;
@@ -2686,6 +2810,8 @@ export class MissionSim {
     const p = s.player;
     const motion = s.snowmobile.motion;
     if (!motion || (motion.status !== 'tipped' && motion.status !== 'bogged' && motion.status !== 'crashed')) return no('The snowmobile does not need recovery');
+    if (towHoldsControl(s.snowmobile.recovery)) return no('Wait for Tomas to unhitch the snowmobile');
+    if (isSnowmobileDeepStuck(motion)) return no('Snowmobile Stuck — Shovel or Call Tomas');
     if (p.mode !== 'snowmobile' && (p.mode !== 'foot' || dist(p.pos, s.snowmobile.pos) >= TUNING.mountRange)) return no('Walk up to the snowmobile first');
     const event = recoverSnowmobile(motion);
     if (!event) return no('The snowmobile does not need recovery');
@@ -2714,29 +2840,68 @@ export class MissionSim {
     const s = this.state;
     const p = s.player;
     const sled = s.snowmobile;
+    if (towHoldsControl(sled.recovery)) {
+      this.sledRockTap = false;
+      p.moveTarget = null;
+      return;
+    }
     const motion = sled.motion ??= newSnowmobile(p.pos, Math.atan2(sled.facing.y, sled.facing.x), this.sledPreset);
     const pedal = this.sledInput;
-    const driven = pedal && Math.max(pedal.throttle, pedal.brake, Math.abs(pedal.steer)) > .01;
+    const driven = pedal && (pedal.pivot || Math.max(pedal.throttle, pedal.brake, Math.abs(pedal.steer)) > .01);
     if (p.moveTarget && dist(p.pos, p.moveTarget) < (this.through ? 19 : this.snowmobileTargetRange(p.moveTarget))) p.moveTarget = null;
     const target = p.moveTarget;
     const aim = target ? wayAround(p.pos, sledAim(p.pos, target), 8) : null;
     const input = (driven || !target ? pedal : null) ?? sledAssist(p.pos, sled.facing, motion.speed, this.input, aim, this.through);
     if (p.channel) {
-      if (input.throttle <= .01 && input.brake <= .01) {
+      if (!input.pivot && !this.sledRockTap && input.throttle <= .01 && input.brake <= .01) {
         p.moving = false;
-        haltSnowmobile(motion);
+        if (motion.status !== 'bogged') haltSnowmobile(motion);
         return;
       }
       p.channel = null;
       this.toast('Interrupted', 'warn');
     }
     const from = p.pos;
-    const { events, moved } = stepSnowmobile(motion, input, this.sledGround, dt);
+    const bounce = this.sledRockTap;
+    this.sledRockTap = false;
+    const { events, moved } = stepSnowmobile(motion, bounce ? { ...input, bounce } : input, this.sledGround, dt);
     sled.pos = p.pos = { x: motion.x, y: motion.y };
     sled.facing = p.facing = { x: Math.cos(motion.heading), y: Math.sin(motion.heading) };
     p.moving = moved > .01;
     if (p.moving && motion.clearance < .5) this.snow.ride(from, p.pos);
     for (const event of events) this.onSnowmobileEvent(event);
+    if (motion.pivot > .1 && Math.abs(motion.yawRate) > .12 && s.clock.shift >= this.sledNextPivotAt) {
+      this.sledNextPivotAt = s.clock.shift + .42;
+      this.emit({ kind: 'snowmobile', cue: 'pivot', at: { ...p.pos }, strength: motion.pivot });
+    }
+  }
+
+  private syncRecoverySled(to: Vec, facing: Vec, dt: number): void {
+    const { snowmobile: sled, player } = this.state;
+    const from = sled.pos;
+    const motion = sled.motion;
+    if (!motion) return;
+    const rolled = dist(from, to);
+    sled.pos = { ...to };
+    sled.facing = facing;
+    motion.x = to.x;
+    motion.y = to.y;
+    motion.heading = Math.atan2(facing.y, facing.x);
+    motion.z = motion.ground = sledGroundHeight(to.x, to.y);
+    motion.pitch = Math.atan2(sledGroundHeight(to.x + 12 * facing.x, to.y + 12 * facing.y) -
+      sledGroundHeight(to.x - 12 * facing.x, to.y - 12 * facing.y), 24);
+    motion.roll = Math.atan2(sledGroundHeight(to.x + 12 * facing.y, to.y - 12 * facing.x) -
+      sledGroundHeight(to.x - 12 * facing.y, to.y + 12 * facing.x), 24);
+    motion.forward = motion.speed = rolled / dt;
+    motion.vx = (to.x - from.x) / dt;
+    motion.vy = (to.y - from.y) / dt;
+    motion.steer = motion.spin = motion.throttle = motion.brake = motion.vz = motion.clearance = 0;
+    if (rolled > .01) this.snow.ride(from, to);
+    if (player.mode === 'snowmobile') {
+      player.pos = { ...to };
+      player.facing = { ...facing };
+      player.moving = rolled > .01;
+    }
   }
 
   private onSnowmobileEvent(event: SnowmobileEvent): void {
@@ -2747,13 +2912,14 @@ export class MissionSim {
       this.sledNextLimitAt = s.clock.shift + 3;
       return;
     }
-    const cue = event.kind;
-    if (cue === 'rock' || cue === 'launch') return;
-    if (cue === 'tip' || (cue === 'impact' && event.crash)) this.unloadSnowmobileDog();
-    if (cue === 'tip') this.toast('Snowmobile tipped. Right it to continue.', 'warn');
-    if (cue === 'bog') this.toast('Bogged down. Rock gently forward and back, or dismount to push.', 'warn');
-    if (cue === 'impact' && event.strength > .28) this.toast(`Snowmobile hit ${event.what === 'terrain' ? 'a steep bank' : `a ${event.what}`}.${event.crash ? ' Stop and recover.' : ''}`, 'warn');
-    if (cue === 'recovered') this.toast('Snowmobile free', 'good');
+    const kind = event.kind;
+    if (kind === 'rock' || kind === 'launch') return;
+    if (kind === 'tip' || (kind === 'impact' && event.crash)) this.unloadSnowmobileDog();
+    if (kind === 'tip') this.toast('Snowmobile tipped. Right it to continue.', 'warn');
+    if (kind === 'bog') this.toast(event.deep ? 'Snowmobile Stuck — Shovel or Call Tomas' : 'Bogged down. Rock the sled or dismount to push.', 'warn');
+    if (kind === 'impact' && event.strength > .28) this.toast(`Snowmobile hit ${event.what === 'terrain' ? 'a steep bank' : `a ${event.what}`}.${event.crash ? ' Stop and recover.' : ''}`, 'warn');
+    if (kind === 'recovered') this.toast(event.by === 'shovel' ? 'Track cleared. Remount and drive out gently.' : 'Snowmobile free', 'good');
+    const cue = kind === 'bog' && event.deep ? 'deep-stuck' : kind;
     this.emit({ kind: 'snowmobile', cue, at: event.at, strength: event.strength });
   }
 
@@ -2989,6 +3155,26 @@ export class MissionSim {
     const s = this.state;
     const c = s.player.channel;
     if (!c) return;
+    if (c.kind === 'shovel-snowmobile') {
+      const { motion, shovelTarget } = s.snowmobile;
+      const interrupted = !this.leadAcceptsInput() || s.player.mode !== 'foot' || !motion || !isSnowmobileDeepStuck(motion)
+        || !shovelTarget || !this.canShovelAt(shovelTarget) || dist(s.player.pos, shovelTarget) > TUNING.recoveryShovelReach;
+      if (interrupted) {
+        s.player.channel = null;
+        return;
+      }
+      const previous = c.elapsed;
+      c.elapsed += dt;
+      if (c.elapsed >= c.duration) {
+        s.player.channel = null;
+        delete s.snowmobile.shovelTarget;
+        const event = shovelSnowmobile(motion);
+        if (event) this.onSnowmobileEvent(event);
+      } else if (Math.floor(c.elapsed / TUNING.recoveryShovelStroke) > Math.floor(previous / TUNING.recoveryShovelStroke)) {
+        this.shovelStroke();
+      }
+      return;
+    }
     c.elapsed += dt;
     if (c.elapsed < c.duration) return;
     s.player.channel = null;
@@ -3070,6 +3256,28 @@ export class MissionSim {
   protected stepTomas(dt: number): void {
     const s = this.state;
     const t = s.tomas;
+    const tow = s.snowmobile.recovery;
+    if (tow) {
+      const ground = this.recoveryGround();
+      const pulled = towHoldsControl(tow);
+      const events = stepTow(tow, {
+        dt, sledPos: s.snowmobile.pos, sledStuck: s.snowmobile.motion?.status === 'bogged',
+      }, ground);
+      t.pos = { ...tow.tug.pos };
+      t.facing = { ...tow.tug.facing };
+      t.status = tow.status;
+      if (pulled || towHoldsControl(tow)) {
+        if (s.player.channel?.kind === 'shovel-snowmobile') s.player.channel = null;
+        delete s.snowmobile.shovelTarget;
+        this.syncRecoverySled(tow.sled.pos, tow.sled.facing, dt);
+      }
+      for (const event of events) this.onTowEvent(event);
+      if (tow.phase === 'done') {
+        Object.assign(t, tomasAfterTow(tow, ground));
+        delete s.snowmobile.recovery;
+      }
+      return;
+    }
     if (t.state === 'traveling') {
       if (followPath(t, TUNING.tomasSpeed, dt)) {
         const cp = t.zoneId ? controlPointOf(t.zoneId) : null;
@@ -3123,6 +3331,10 @@ export class MissionSim {
   protected tomasRespond(): void {
     const s = this.state;
     const t = s.tomas;
+    if (s.snowmobile.recovery) {
+      for (const event of cancelTow(s.snowmobile.recovery, 'rescue')) this.onTowEvent(event);
+      delete s.snowmobile.recovery;
+    }
     const nb = s.zones['north-bowl'];
     const direct = !(nb.status === 'closed' || nb.status === 'needs-recheck') && !nb.released;
     const goal: NodeId = direct ? 'rope-gate' : 'hourglass-toe';
@@ -3136,6 +3348,35 @@ export class MissionSim {
     t.post = goal;
     t.status = `Responding from ${NODE_NAMES[from]}`;
     this.say('Tomas', `Responding from ${NODE_NAMES[from]} by ${direct ? 'Bowl Traverse' : 'Toe Trail'}.`, 'info');
+  }
+
+  private onTowEvent(event: TowEvent): void {
+    const { player, snowmobile: sled } = this.state;
+    const cue = event.cue === 'arrived' ? 'tomas-arrived' : event.cue === 'hitched' ? 'tow-attached' : event.cue === 'released' ? 'tow-complete' : null;
+    if (cue) this.emit({ kind: 'snowmobile', cue, at: event.at, strength: 1 });
+    switch (event.cue) {
+      case 'arrived':
+        this.say('Tomas', 'I have eyes on you. Hold still while I rig the tow strap.', 'info');
+        break;
+      case 'hitched':
+        this.say('Tomas', 'Strap is on. Let me pull you onto the trail.', 'info');
+        break;
+      case 'released':
+        if (sled.motion) towSnowmobile(sled.motion);
+        this.say('Tomas', "You're back on the groomed trail. Take it easy in the deep stuff.", 'good');
+        break;
+      case 'aborted':
+      case 'stood-down':
+        if (sled.motion && event.cue === 'aborted') {
+          const m = sled.motion;
+          m.vx = m.vy = m.speed = m.forward = 0;
+          player.moving = false;
+        }
+        this.say('Tomas', sled.recovery?.cancelled === 'rescue' ? 'Dispatch needs me on the rescue. Where it is safe, try the shovel or continue on foot.'
+          : sled.recovery?.cancelled === 'freed' ? 'Looks like you got it loose. I’m heading back to my post.'
+            : 'The recovery line is no longer clear. I have stopped the tow. Try the shovel where safe, or continue on foot.', 'warn');
+        break;
+    }
   }
 
   // -------------------------------------------------------------------------

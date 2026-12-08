@@ -164,15 +164,17 @@ export class VehiclePoser {
     const motion = s.snowmobile.motion;
     const shown = parked ? s.phase !== 'debrief' : mounted || !tour;
     const at = parked ? parked.pos : s.snowmobile.pos;
+    const recoveryTow = s.snowmobile.recovery?.rope.hitched;
+    const dig = p.channel?.kind === 'shovel-snowmobile' ? p.channel : null;
     out.lead = shown ? {
       id: parked ? 'tomas-parked' : 'lead',
       x: at.x, y: at.y,
       heading: parked ? 0 : Math.atan2(s.snowmobile.facing.y, s.snowmobile.facing.x),
-      speed: mounted ? motion?.forward ?? 0 : 0,
+      speed: mounted || recoveryTow ? motion?.forward ?? 0 : 0,
       rider: mounted ? 'lead' : null,
       roll: parked || !motion ? undefined : motion.status === 'tipped' ? motion.tipped * 1.48 : clamp(motion.roll, -0.68, 0.68),
       pitch: parked || !motion ? undefined : clamp(motion.pitch, -0.66, 0.66),
-      ...leadSnowmobileLoad(parked ? undefined : motion, mounted),
+      ...leadSnowmobileLoad(parked ? undefined : motion, mounted, dig ? dig.elapsed / dig.duration : 0),
       steering: mounted ? motion?.steer : 0,
       airHeight: mounted ? motion?.clearance : 0,
       throttle: mounted ? motion?.throttle : 0,
@@ -186,7 +188,7 @@ export class VehiclePoser {
     // Tomas on his: riding out, answering a call, or towing the sled down.
     const t = s.tomas;
     const hauling = t.state === 'transport' && !!tr?.hauling;
-    const riding = !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport');
+    const riding = !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport' || t.state === 'vehicle-recovery');
     const towing = riding && t.state === 'transport' && !!tr && tr.carrier === 'sled';
     if (riding) {
       const was = this.tomas.heading;
@@ -206,7 +208,7 @@ export class VehiclePoser {
         powder: powderAt(t.pos.x, t.pos.y),
         // His rack carries the patrol pack; the dog's box is the Lead's.
         cargo: true,
-        tow: towing,
+        tow: towing || recoveryTow,
         reduced,
       };
     } else {

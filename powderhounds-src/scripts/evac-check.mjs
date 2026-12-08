@@ -540,6 +540,22 @@ async function playShift(browser, shift, dir, held) {
   };
 
   // --- Driver's Seat: turn round on the spot and out along the High Traverse ------------------------------------------
+  // Exercise both directions independently of which way this seed's route first curves.
+  await segment('manual-steering');
+  await driver({ mode: 'free' });
+  for (const sign of [-1, 1]) {
+    const heading = (await look()).cat.heading;
+    await pad.set({ axes: [sign, 0, 0, 0] });
+    await until(({ heading, sign }) => {
+      const difference = window.__powderhounds.state.cat.motion.heading - heading;
+      return sign * Math.atan2(Math.sin(difference), Math.cos(difference)) > .24;
+    }, { heading, sign });
+    await pad.set({ axes: [0, 0, 0, 0] });
+    await frames(4);
+  }
+  await driver({ mode: 'hands-off' });
+  assert.ok(dist((await look()).cat.pos, seated.cat.pos) < 4, 'left and right steer the tracks at a standstill');
+
   const first = shift.assist ? 640 : 900;
   const out = await drive('manual-cab-1', first, { shotAt: 300, shotName: 'cab-driving', caption: "Driver's Seat, under way on the High Traverse: left stick steering, RT throttle" });
   assert.equal(out.camera.cat.shown, 'cab');

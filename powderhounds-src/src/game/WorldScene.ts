@@ -43,7 +43,8 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
 import type { Chase, ChaseFrame, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
-import { snowmobileRack, type SnowmobilePose } from './chase/snowmobile';
+import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
+import { towStrap } from '../sim/snowmobile-recovery';
 import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
 import { SNOWCAT, type SnowcatPose } from './chase/snowcat';
 import type { MapMachines } from './terrain3d/vehicles';
@@ -1211,15 +1212,17 @@ export class WorldScene extends Phaser.Scene {
     const motion = s.snowmobile.motion;
     const parked = s.tour?.parkedSled;
     const sled = parked ?? s.snowmobile;
+    const recoveryTow = s.snowmobile.recovery?.rope.hitched;
+    const dig = s.player.channel?.kind === 'shovel-snowmobile' ? s.player.channel : null;
     const sledInView = (mounted || this.snowmobile.visible) && dist(at, sled.pos) < CHASE.sprites;
     const pose: SnowmobilePose | null = sledInView ? {
       id: parked ? 'tomas-parked' : 'lead',
       x: sled.pos.x, y: sled.pos.y,
       heading: parked ? 0 : Math.atan2(s.snowmobile.facing.y, s.snowmobile.facing.x),
-      speed: mounted ? motion?.forward ?? 0 : 0, rider: mounted ? 'lead' : null,
+      speed: mounted || recoveryTow ? motion?.forward ?? 0 : 0, rider: mounted ? 'lead' : null,
       roll: parked || !motion ? undefined : motion.status === 'tipped' ? motion.tipped * 1.48 : clamp(motion.roll, -.68, .68),
       pitch: parked || !motion ? undefined : clamp(motion.pitch, -.66, .66),
-      ...leadSnowmobileLoad(parked ? undefined : motion, mounted),
+      ...leadSnowmobileLoad(parked ? undefined : motion, mounted, dig ? dig.elapsed / dig.duration : 0),
       steering: mounted ? motion?.steer : 0, airHeight: mounted ? motion?.clearance : 0,
       throttle: mounted ? motion?.throttle : 0, brake: mounted ? motion?.brake : 0,
       powder: motion?.snow === 'deep' ? 1 : motion?.snow === 'soft' ? .5 : 0,
@@ -1390,6 +1393,30 @@ export class WorldScene extends Phaser.Scene {
       for (let i = 0; i < ropes.length; i += 9) {
         if (Math.abs(ropes[i] - at.x) > 900 || Math.abs(ropes[i + 1] - at.y) > 900) continue;
         list.ribbon(ropes[i], ropes[i + 1], ropes[i + 2], ropes[i + 3], ropes[i + 4], ropes[i + 5], ropes[i + 6], ropes[i + 7], ropes[i + 8] * this.ropes.alpha);
+      }
+    }
+
+    const work = this.app.sim.state.snowmobile;
+    const poses = this.vehiclePoser.poses;
+    if (work.recovery?.rope.hitched && poses.tomas && poses.lead &&
+        dist(at, poses.lead) < CHASE.sprites) {
+      const a = snowmobileHitch(poses.tomas, ground(poses.tomas.x, poses.tomas.y));
+      const b = snowmobileTowEye(poses.lead, ground(poses.lead.x, poses.lead.y));
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const z = Math.max(ground(mid.x, mid.y) + 1, (a.z + b.z) / 2 - 2);
+      list.ribbon(a.x, a.y, a.z, mid.x, mid.y, z, 1.1, hex(PAL.amber), .97);
+      list.ribbon(mid.x, mid.y, z, b.x, b.y, b.z, 1.1, hex(PAL.amber), .97);
+    }
+
+    const shovel = work.shovelTarget;
+    if (shovel && dist(at, shovel) < 120) {
+      const r = TUNING.recoveryShovelReach;
+      for (let i = 0; i < 8; i++) {
+        const from = i * Math.PI / 4;
+        const to = from + Math.PI / 6;
+        const x = shovel.x + r * Math.cos(from), y = shovel.y + r * Math.sin(from);
+        const xx = shovel.x + r * Math.cos(to), yy = shovel.y + r * Math.sin(to);
+        list.ribbon(x, y, ground(x, y) + 2, xx, yy, ground(xx, yy) + 2, 1.4, hex(PAL.amber), .96);
       }
     }
 
@@ -2823,7 +2850,7 @@ export class WorldScene extends Phaser.Scene {
       // In line for a lift the rules walk the Lead up to where it loads; aboard one, the riders' pass poses the figure.
       const transit = this.leadTransit;
       const queueing = !!transit && !transit.passenger && dist(p.pos, LIFTS[transit.id].base) >= 1;
-      const pose: RiderPose = digging || probing ? 'probe'
+      const pose: RiderPose = p.channel?.kind === 'shovel-snowmobile' ? 'shovel' : digging || probing ? 'probe'
         : p.channel?.kind === 'stabilize' || (!p.moving && !queueing && this.animT < this.guestContactUntil) ? 'assist'
           : p.channel ? 'inspect'
             : p.moving || queueing ? (p.mode === 'towing' ? 'sled' : 'walk') : 'stand';
@@ -2899,7 +2926,7 @@ export class WorldScene extends Phaser.Scene {
     if (Math.abs(tomasSide) > 0.25) f.tomas = tomasSide > 0 ? 1 : -1;
     // Pulling the sled out by hand, he is on foot with the rope over his shoulder: the snowmobile is where he left it.
     const hauling = t.state === 'transport' && !!s.tour?.transport?.hauling;
-    const riding = !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport');
+    const riding = !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport' || t.state === 'vehicle-recovery');
     const walked = this.tomasLast !== null && dist(this.tomasLast, t.pos) > 0.04;
     this.tomasLast = { ...t.pos };
     if (riding && !this.mapActors) this.setFrame(this.tomas, 'snowmobile-tomas');
@@ -4127,6 +4154,17 @@ export class WorldScene extends Phaser.Scene {
       this.dashedCircle(g, clue.pos, 46, 10, spin);
     }
 
+    // The vehicle shovel's track target is not a probe strike or rescue marker.
+    const shovel = s.snowmobile.shovelTarget;
+    if (shovel && dist(s.player.pos, shovel) < 120) {
+      const work = s.player.channel?.kind === 'shovel-snowmobile' ? s.player.channel : null;
+      const cleared = work ? work.elapsed / work.duration : 0;
+      g.fillStyle(0x456482, cleared * .64);
+      g.fillEllipse(shovel.x, shovel.y, 36, 22);
+      g.lineStyle(Math.max(2.5, 2 * px), hex(PAL.amber), .95);
+      this.dashedCircle(g, shovel, TUNING.recoveryShovelReach, 8, 0);
+    }
+
     // Where the player is digging.
     if (s.search.strike && !s.patient) {
       const c = s.search.strike;
@@ -4179,6 +4217,16 @@ export class WorldScene extends Phaser.Scene {
     if (s.patient?.carrier === 'sled') {
       g.lineStyle(3, hex(PAL.ink), 0.9);
       g.lineBetween(s.player.pos.x, s.player.pos.y - 14, s.patient.pos.x, s.patient.pos.y - 8);
+    }
+    if (s.snowmobile.recovery) {
+      const t = s.tomas;
+      g.lineStyle(Math.max(3, 2 * px), hex(PAL.teal), .9);
+      this.dashedCircle(g, t.pos, Math.max(24, 11 * px), 12, 0);
+      const strap = towStrap(s.snowmobile.recovery);
+      if (strap) {
+        g.lineStyle(Math.max(2.5, 1.8 * px), hex(PAL.amber), .95);
+        g.lineBetween(strap.from.x, strap.from.y, strap.to.x, strap.to.y);
+      }
     }
 
     // The pickup and the pad announce themselves when something is coming.
@@ -5020,7 +5068,10 @@ export class WorldScene extends Phaser.Scene {
         if (event.cue === 'tumble') this.shake(0.003, 180);
         break;
       case 'snowmobile':
-        if (event.cue === 'impact' || event.cue === 'tip' || event.cue === 'landing') {
+        if (event.cue === 'shovel') {
+          this.burst(event.at, this.app.settings.reducedMotion ? 1 : 3, 32, 1.05);
+        }
+        if (event.cue === 'impact' || event.cue === 'tip' || event.cue === 'landing' || event.cue === 'bounce') {
           this.sledImpact = event.strength;
           this.sledImpactAt = this.app.now;
           if (!this.app.settings.reducedMotion) {

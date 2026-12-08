@@ -4,6 +4,8 @@
 // and rides its springs. Nothing here decides where the machine goes: it is drawn from a pose the rules publish.
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
+import { TOW } from '../../sim/snowmobile-recovery';
+
 export type SnowmobileRider = 'lead' | 'tomas';
 
 /**
@@ -69,7 +71,7 @@ export const SNOWMOBILE = {
   /** Where the driver's helmet is with the machine at rest. */
   helmet: { x: -4, z: 53 },
   /** The tow pin under the rear bumper, where a rescue sled's bars are made fast. */
-  hitch: { x: -57.5, z: 12.4 },
+  hitch: { x: -TOW.pin, z: 12.4 },
 } as const;
 
 /**
@@ -85,9 +87,18 @@ export function snowmobileRack(pose: Pick<SnowmobilePose, 'x' | 'y' | 'heading' 
 
 /** Where a towed sled's bars meet the machine: the point of the map the hitch is over and its height, as `snowmobileRack` gives the rack. */
 export function snowmobileHitch(pose: Pick<SnowmobilePose, 'x' | 'y' | 'heading' | 'airHeight' | 'pitch'>, ground: number): { x: number; y: number; z: number } {
+  return snowmobileAnchor(pose, ground, SNOWMOBILE.hitch.x, SNOWMOBILE.hitch.z);
+}
+
+/** Recovery eye on the nose of the towed snowmobile. */
+export function snowmobileTowEye(pose: Pick<SnowmobilePose, 'x' | 'y' | 'heading' | 'airHeight' | 'pitch'>, ground: number): { x: number; y: number; z: number } {
+  return snowmobileAnchor(pose, ground, TOW.bumper, 9.5);
+}
+
+function snowmobileAnchor(pose: Pick<SnowmobilePose, 'x' | 'y' | 'heading' | 'airHeight' | 'pitch'>, ground: number, x: number, z: number) {
   const pitch = pose.pitch ?? 0;
-  const along = SNOWMOBILE.hitch.x * Math.cos(pitch) - SNOWMOBILE.hitch.z * Math.sin(pitch);
-  const up = SNOWMOBILE.hitch.z * Math.cos(pitch) + SNOWMOBILE.hitch.x * Math.sin(pitch);
+  const along = x * Math.cos(pitch) - z * Math.sin(pitch);
+  const up = z * Math.cos(pitch) + x * Math.sin(pitch);
   return { x: pose.x + Math.cos(pose.heading) * along, y: pose.y + Math.sin(pose.heading) * along, z: ground + up + Math.max(0, pose.airHeight ?? 0) };
 }
 

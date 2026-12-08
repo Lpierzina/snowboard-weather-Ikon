@@ -815,15 +815,31 @@ export class App {
       && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
   }
 
+  rockSnowmobile(): boolean {
+    const s = this.sim.state;
+    if (this.view !== 'field' || this.modal || this.padHud || this.playingMoxie ||
+        s.player.mode !== 'snowmobile' || !this.sim.requestSnowmobileRock()) return false;
+    this.route = [];
+    this.riding = false;
+    return true;
+  }
+
+  callTomasRecovery(): void {
+    if (this.attempt(this.sim.callTomasRecovery(), null)) {
+      this.route = [];
+      this.riding = false;
+    }
+  }
+
   private driveSnowmobile(manual: boolean, pad: boolean, dt: number): void {
     const raw = manual && !pad ? this.moveVector() : ZERO;
     const direct = pad
-      ? { throttle: this.pad.rt, brake: this.pad.lt, steer: this.pad.left.x }
+      ? { throttle: this.pad.rt, brake: this.pad.lt, steer: this.pad.left.x, pivot: this.pad.down(XB.x) }
       : manual && this.inputSource === 'keyboard'
-        ? { throttle: Math.max(0, -raw.y), brake: Math.max(0, raw.y, this.keys.has(BRAKE_KEY) ? 1 : 0), steer: raw.x }
+        ? { throttle: Math.max(0, -raw.y), brake: Math.max(0, raw.y, this.keys.has(BRAKE_KEY) ? 1 : 0), steer: raw.x, pivot: this.keys.has('KeyX') }
         : manual && this.holdBrake ? { throttle: 0, brake: 1, steer: 0 } : null;
     const compass = manual && !direct ? raw : ZERO;
-    if (length(compass) > .01 || (direct && Math.max(direct.throttle, direct.brake, Math.abs(direct.steer)) > .01)) {
+    if (length(compass) > .01 || (direct && (direct.pivot || Math.max(direct.throttle, direct.brake, Math.abs(direct.steer)) > .01))) {
       this.route = [];
       this.riding = false;
     }
@@ -1279,7 +1295,7 @@ export class App {
     const dog = this.playingMoxie;
     if (!afield || dog) this.cameraPress = null;
     if (p.hit(XB.b) && !(dog && afield)) {
-      this.padBack();
+      if (!afield || this.targeting || this.padTool || !this.rockSnowmobile()) this.padBack();
       return;
     }
     // A bonus-run decision is made out on the hill with the lifts turning: Menu still stops the clock under it.
@@ -1359,8 +1375,10 @@ export class App {
     else if (p.hit(XB.right)) this.cycleGuest(1);
     else if (p.hit(XB.x)) {
       const offered: string | undefined = this.sim.currentInteraction()?.id;
-      if (this.sim.state.player.mode === 'snowmobile' || offered === 'recover-snowmobile')
+      const { player, snowmobile } = this.sim.state;
+      if (offered === 'recover-snowmobile' || (player.mode === 'snowmobile' && snowmobile.motion?.status === 'crashed'))
         this.attempt(this.sim.recoverSnowmobile(), null);
+      else if (player.mode === 'snowmobile') return; // Hold X is read at the handlebars, without a tap action.
       // The snowcat stuck or stopped short: X frees it, as it rights the snowmobile.
       else if (offered === 'recover-snowcat') this.interact();
       else this.holdGroup();
@@ -1603,6 +1621,11 @@ export class App {
         break;
       case 'snowcat':
         if (event.cue === 'engine') this.sound.play('engine');
+        break;
+      case 'snowmobile':
+        if (event.cue === 'shovel') this.sound.play('dig');
+        else if (event.cue === 'tow-attached') this.sound.play('click');
+        else if (event.cue === 'tow-complete') this.sound.play('good');
         break;
       default:
         break;
@@ -2509,6 +2532,16 @@ export class App {
     if (this.playingMoxie) {
       this.dogKey(e.code);
       return;
+    }
+    if (this.view === 'field' && !this.modal && this.sim.state.player.mode === 'snowmobile') {
+      if (e.code === 'KeyZ') {
+        this.rockSnowmobile();
+        return;
+      }
+      if (e.code === 'KeyX') {
+        this.keys.add(e.code);
+        return;
+      }
     }
     if (e.code === 'KeyK' && this.view === 'field' && !this.modal) {
       this.toggleLeadView();

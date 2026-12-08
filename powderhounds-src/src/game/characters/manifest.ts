@@ -26,6 +26,7 @@ export const RIDER_CLIPS = {
   regroup: [0, 15, 8],
   assist: [0, 15, 8],
   probe: [0, 15, 12],
+  shovel: [0, 9, 25],
   fall: [0, 15, 0],
   recover: [0, 15, 0],
   radio: [0, 15, 8],
@@ -53,7 +54,7 @@ export const DOG_CLIPS = {
 
 const human = { source: 'src/game/characters/rider-art.ts', lod: ['rig', 'map-icon'], equipmentArt: 'src/game/art/atlas.ts' } as const;
 export const CHARACTERS = {
-  lead: { ...human, id: 'lead', role: 'patrol-lead', appearance: 'red-rescue', equipment: ['foot', 'ski', 'board', 'snowmobile', 'snowcat'], clips: ['stand', 'walk', 'ready', 'ride', 'turn', 'carve', 'brake', 'stop', 'regroup', 'assist', 'probe', 'fall', 'recover', 'sled', 'inspect', 'drive'] },
+  lead: { ...human, id: 'lead', role: 'patrol-lead', appearance: 'red-rescue', equipment: ['foot', 'ski', 'board', 'snowmobile', 'snowcat'], clips: ['stand', 'walk', 'ready', 'ride', 'turn', 'carve', 'brake', 'stop', 'regroup', 'assist', 'probe', 'shovel', 'fall', 'recover', 'sled', 'inspect', 'drive'] },
   moxie: { id: 'moxie', role: 'rescue-dog', appearance: 'sable-orange-harness', equipment: ['harness'], source: 'src/game/characters/dog-art.ts', clips: DOG_CLIPS, lod: ['rig', 'map-icon'] },
   tomas: { ...human, id: 'tomas', role: 'patrol-support', appearance: 'blue-technical-patrol', equipment: ['foot', 'snowmobile', 'rescue-sled'], clips: ['stand', 'walk', 'radio', 'inspect', 'assist', 'sled', 'drive'] },
   ines: { ...human, id: 'ines', role: 'snowcat-operator', appearance: 'amber-operations', equipment: ['foot', 'snowcat'], clips: ['seated', 'drive'] },

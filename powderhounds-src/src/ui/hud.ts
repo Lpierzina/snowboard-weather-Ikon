@@ -435,6 +435,7 @@ export class Hud {
           case 'gear': app.setGear(app.sim.state.player.gear === 'board' ? 'ski' : 'board'); break;
           case 'hud': app.toggleRideHud(); break;
           case 'browse': app.padHud = app.controllerActive; break;
+          case 'vehicle-recovery': app.callTomasRecovery(); break;
           case 'switch': app.switchCharacter(); break;
           case 'dog-camera': app.toggleDogCamera(); break;
           case 'dog-bark': app.dogAction('bark'); break;
@@ -459,6 +460,12 @@ export class Hud {
         if (ready) this.trayOpen = false;
         break;
       }
+      case 'vehicle-recovery':
+        app.callTomasRecovery();
+        break;
+      case 'rock-snowmobile':
+        app.rockSnowmobile();
+        break;
       case 'tray-toggle':
         this.trayOpen = !this.trayOpen;
         if (this.trayOpen) this.radioOpen = false;
@@ -1464,7 +1471,8 @@ export class Hud {
       dot(s.drone.pos, 40, PAL.teal, '#ffffff');
     }
     if (s.cat.state !== 'driven') dot(s.cat.pos, 52, PAL.catOrange);
-    dot(s.tomas.pos, 44, PAL.heliBlue);
+    if (s.snowmobile.recovery) dot(s.tomas.pos, 78, PAL.teal, '#ffffff');
+    else dot(s.tomas.pos, 44, PAL.heliBlue);
     // Aboard the patrol shuttle she is still a dot on the map: it is how the Lead sees her coming up.
     if (!s.moxie.aboard || s.moxie.shuttle) dot(s.moxie.pos, 44, PAL.moxieCoat);
     dot(s.player.pos, 62, PAL.patrolRed, '#ffffff');
