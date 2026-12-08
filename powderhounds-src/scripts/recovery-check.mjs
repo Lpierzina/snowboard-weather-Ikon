@@ -194,7 +194,7 @@ try {
       const delivered = await state();
       assert.ok(Math.hypot(delivered.sled.pos.x - bog.sled.pos.x, delivered.sled.pos.y - bog.sled.pos.y) > 5);
       assert.equal(delivered.sled.motion.status, 'riding');
-      await set({ rt: .6 });
+      await set({ rt: .85 });
       await until(() => window.__powderhounds.state.snowmobile.motion.speed > 5);
       await set();
     } else throw new Error(`Unknown recovery case: ${mode}`);

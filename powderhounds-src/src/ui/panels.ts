@@ -694,11 +694,11 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   const motion = s.snowmobile.motion;
   const mounted = s.player.mode === 'snowmobile';
   const nearby = s.player.mode === 'foot' && dist(s.player.pos, s.snowmobile.pos) < TUNING.mountRange;
-  if (!app.playingMoxie && app.view === 'field' && (mounted || nearby) && !channel) {
+  if (!app.playingMoxie && app.view === 'field' && (mounted || nearby) && !channel && !s.snowmobile.recovery?.rope.hitched) {
     const surface = app.sim.snow.surfaceAt(s.player.pos);
     const label = surface === 'deep' ? 'Deep powder' : surface === 'powder' ? 'Soft powder' : surface === 'wind-packed' ? 'Wind-packed' : 'Packed trail';
     if (motion && isSnowmobileDeepStuck(motion)) {
-      parts.push(`<div class="hintline hintline--warn" role="status">${ICON.snowmobile}<span><b>Snowmobile Stuck — Shovel or Call Tomas</b></span></div>`);
+      parts.push(`<div class="hintline hintline--warn" role="status">${ICON.snowmobile}<span><b>${s.snowmobile.recovery ? 'Snowmobile Stuck — Tomas En Route' : 'Snowmobile Stuck — Shovel or Call Tomas'}</b></span></div>`);
     } else if (mounted && motion && (canRockSnowmobile(motion) || motion.status === 'bogged')) {
       parts.push(`<button type="button" class="prompt" data-act="rock-snowmobile">${app.controllerActive ? padGlyph('B') : touch ? ICON.snowmobile : keyHint('Z')}<span><b>LOW TRACTION</b> — ${app.controllerActive ? 'Tap B to Rock Snowmobile' : 'Rock Snowmobile'}</span></button>`);
       if (motion.status === 'bogged') parts.push(`<div class="progress" role="progressbar" aria-label="Rocking progress" aria-valuenow="${Math.round(motion.rock * 100)}" aria-valuemin="0" aria-valuemax="100">

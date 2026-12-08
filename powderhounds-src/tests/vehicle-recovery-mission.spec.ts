@@ -114,4 +114,20 @@ describe('patrol vehicle recovery', () => {
     expect(sim.state.tomas).toEqual(assignment);
     expect(isSnowmobileDeepStuck(motion)).toBe(true);
   });
+
+  it('lets a new rescue dispatch take priority over an outstanding tow request', () => {
+    const { sim, pilot, sled, motion, player } = parkedInPowder();
+    const origin = { ...sled.pos };
+    expect(sim.callTomasRecovery().ok).toBe(true);
+    expect(sim.state.tomas.state).toBe('vehicle-recovery');
+    expect(sim.reportTerrainSet().ok).toBe(true);
+    expect(pilot.runUntil(() => sim.state.phase === 'incident', TUNING.stormSeconds + 1)).toBe(true);
+    expect(sled.recovery).toBeUndefined();
+    expect(sled.pos).toEqual(origin);
+    expect(sled.motion).toBe(motion);
+    expect(player.mode).toBe('snowmobile');
+    expect(sim.state.tomas.state).toBe('responding');
+    expect(sim.state.incident).not.toBeNull();
+    expect(sim.state.radio.some((message) => message.text.includes('Dispatch needs me on the rescue'))).toBe(true);
+  });
 });

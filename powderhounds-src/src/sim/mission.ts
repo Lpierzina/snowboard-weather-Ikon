@@ -69,7 +69,7 @@ import { canRockSnowmobile, haltSnowmobile, isSnowmobileDeepStuck, newSnowmobile
 import type { SnowmobileEvent, SnowmobileInput, SnowmobileMode } from './snowmobile';
 import { sledAssist } from './snowmobile-assist';
 import { sledAccess, sledAim, sledBlocksEdge, sledGroundHeight, sledSolid } from './snowmobile-ground';
-import { cancelTow, checkTow, dispatchTow, stepTow, tomasAfterTow, towHoldsControl } from './snowmobile-recovery';
+import { cancelTow, checkTow, dispatchTow, planTomasReturn, stepTow, tomasWayShut, towHoldsControl } from './snowmobile-recovery';
 import type { TowEvent, TowGround, TowRequest } from './snowmobile-recovery';
 import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, seatSnowcat, snowcatAssist, snowcatEngaged, snowcatHeading, stepSnowcatDrive } from './snowcat-drive';
 import type { SnowcatDriveEvent, SnowcatDriveInput, SnowcatWorld } from './snowcat-drive';
@@ -248,6 +248,7 @@ export class MissionSim {
   private sledPreset: SnowmobileMode = 'arcade';
   private sledNextLimitAt = 0;
   private sledNextPivotAt = 0;
+  private towReturn: 'resume' | 'hold' | null = null;
   private readonly sledRestricted = (id: ZoneId): boolean => this.isRestricted(id);
   private catInput: SnowcatDriveInput | null = null;
   private catNextToastAt = 0;
@@ -1558,6 +1559,7 @@ export class MissionSim {
     const from = nearestNode(s.tomas.pos, 'snowmobile');
     const route = findRoute(from, ZONES[id].controlPoint as NodeId, 'snowmobile', new Set(['bowl-traverse']));
     s.tomas.path = route ? route.points : [{ ...cp.pos }];
+    this.towReturn = null;
     s.tomas.pathIndex = 0;
     s.tomas.state = 'traveling';
     s.tomas.zoneId = id;
@@ -3273,16 +3275,28 @@ export class MissionSim {
       }
       for (const event of events) this.onTowEvent(event);
       if (tow.phase === 'done') {
-        Object.assign(t, tomasAfterTow(tow, ground));
+        const order = planTomasReturn(tow, ground);
+        Object.assign(t, order.tomas);
+        this.towReturn = t.state === 'traveling' ? (order.resumes ? 'resume' : 'hold') : null;
+        if (order.notice) this.say('Tomas', order.notice, 'warn');
         delete s.snowmobile.recovery;
       }
       return;
     }
     if (t.state === 'traveling') {
+      const halt = this.towReturn ? tomasWayShut(t, this.recoveryGround()) : null;
+      if (halt) {
+        Object.assign(t, halt.tomas);
+        if (halt.notice) this.say('Tomas', halt.notice, 'warn');
+        this.towReturn = null;
+        return;
+      }
       if (followPath(t, TUNING.tomasSpeed, dt)) {
         const cp = t.zoneId ? controlPointOf(t.zoneId) : null;
         t.state = 'posted';
-        t.status = cp ? `Posted at ${cp.name}` : 'Posted';
+        t.status = this.towReturn === 'hold' ? t.status.replace('Pulling back to ', 'Holding on ')
+          : cp ? `Posted at ${cp.name}` : 'Posted';
+        this.towReturn = null;
       }
     }
     if (t.state === 'posted' && t.zoneId && this.controlWindow()) {
@@ -3331,6 +3345,7 @@ export class MissionSim {
   protected tomasRespond(): void {
     const s = this.state;
     const t = s.tomas;
+    this.towReturn = null;
     if (s.snowmobile.recovery) {
       for (const event of cancelTow(s.snowmobile.recovery, 'rescue')) this.onTowEvent(event);
       delete s.snowmobile.recovery;
