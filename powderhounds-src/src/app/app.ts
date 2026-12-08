@@ -14,6 +14,7 @@ import type { LiftId } from '../sim/lifts';
 import { MissionSim } from '../sim/mission';
 import type { SnowmobileMode } from '../sim/snowmobile';
 import { catBayFor } from '../sim/snowcat-ground';
+import { AID_UNLOAD } from '../sim/evacuation';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
@@ -1823,8 +1824,12 @@ export class App {
     }
     const mode: TravelMode = p.mode === 'snowcat' ? 'snowcat' : 'snowmobile';
     const avoid = p.mode === 'snowmobile' ? this.sim.blockedSnowmobileEdges() : p.mode === 'snowcat' ? this.sim.blockedSnowcatEdges() : undefined;
-    // The snowcat sent to the Base Aid Station is driven to its marked bay on the approach, short of the building.
-    const goal = nearestOnNetwork((p.mode === 'snowcat' && catBayFor(target)) || target, mode, avoid);
+    // Let the snowcat use the same bay course as the driver guidance, without snapping a closed bay to another road.
+    if (p.mode === 'snowcat' && (catBayFor(target) || dist(target, AID_UNLOAD.center) <= AID_UNLOAD.radius)) {
+      if (avoid?.has(AID_UNLOAD.road)) return this.deny('The Base Aid Station road is closed');
+      return this.sim.setMoveTarget(AID_UNLOAD.center).ok;
+    }
+    const goal = nearestOnNetwork(target, mode, avoid);
     if (!goal) return this.deny('No route there');
     if (dist(p.pos, goal.point) < 260) {
       this.sim.setMoveTarget(goal.point);
