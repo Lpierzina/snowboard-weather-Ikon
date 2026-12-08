@@ -14,9 +14,10 @@ import { allObstacles, inWall, obstaclesIn } from '../src/sim/obstacles';
 import { PlaygroundSim } from '../src/sim/playground';
 import { EDGES, LANDMARKS, LIFT, LIFT_TOWERS, NODES, edgeAllows, nearestOnNetwork, walkable } from '../src/sim/resort';
 import { ALTERNATE_SEED, DEFAULT_SEED, PLAYGROUND_SEED, TOUR_SEED } from '../src/sim/scenario';
-import { CAT_VERTEX, SNOWCAT, SnowcatMesh, snowcatPoint } from '../src/game/chase/snowcat';
+import { CAT_VERTEX, SNOWCAT, SnowcatMesh } from '../src/game/chase/snowcat';
+import { SnowcatActor } from '../src/game/chase/machine-visuals';
 import { SNOWCAT_DRIVE } from '../src/sim/snowcat-drive';
-import { CAT_BAY_END, CAT_HULL, CAT_ROAD, catAim, catAllowed, catBayFor, catBypasses, catConfine, catDepth, catInSolid, catReach, catRecoverySpot, catRoadShut, catRoads, catSolid, shutCatRoads } from '../src/sim/snowcat-ground';
+import { CAT_BAY_END, CAT_HULL, CAT_ROAD, catAim, catAllowed, catBayFor, catBypasses, catConfine, catDepth, catInSolid, catOverhead, catReach, catRecoverySpot, catRoadShut, catRoads, catSolid, shutCatRoads } from '../src/sim/snowcat-ground';
 import { sledGroundHeight } from '../src/sim/snowmobile-ground';
 import { TourSim } from '../src/sim/tour';
 import type { DebrisField, SimEvent } from '../src/sim/types';
@@ -103,34 +104,47 @@ test('a loaded snowcat drives the lower crossing with moving occupied chairs cle
   const lodgeArm = EDGES.find((e) => e.id === 'homeward-base')!;
   place(sim, lodgeArm.points[0], lodgeArm.points[1]);
   const lift = liftProfile(sledGroundHeight);
-  let clearance = Infinity, onSlope = 0, under = 0;
+  const cat = new SnowcatActor();
+  const mesh = cat.mesh;
+  let clearance = Infinity, onSlope = 0, under = 0, closest = '';
   const step = sim.step.bind(sim);
   sim.step = (dt) => {
     step(dt);
     const m = sim.state.cat.motion!;
-    if (m.y > 3860 || m.y < 3520) return;
+    if (m.y > 3860 || m.y < 3520 || Math.abs(m.x - LIFT.base.x) > 160) return;
     const height = sledGroundHeight(m.x, m.y);
-    const envelope = [-SNOWCAT.length / 2, SNOWCAT.length / 2].flatMap((x) =>
-      [-SNOWCAT.width / 2, SNOWCAT.width / 2].flatMap((y) =>
-        [0, SNOWCAT.height].map((z) => snowcatPoint(m, height, { x, y, z }))));
-    const xs = envelope.map((p) => p.x), ys = envelope.map((p) => p.y);
-    const roof = Math.max(...envelope.map((p) => p.z));
-    const left = Math.min(...xs), right = Math.max(...xs);
-    // Enumerate the phases of moving chairs as the occupied uphill cable and return pass the full swept hull.
-    for (let y = Math.max(LIFT.top.y, Math.min(...ys)); y <= Math.min(LIFT.base.y, Math.max(...ys)); y += 3) {
-      for (const side of [-1, 1]) {
-        const [x, , grip] = lift.cable(y, side);
-        if (x + 23 < left || x - 23 > right) continue;
-        clearance = Math.min(clearance, grip - (side === -1 ? LIFT_ROPE.carrier : LIFT_ROPE.chair) - roof);
-        under++;
-        if (Math.abs(m.grade) > .035 || Math.abs(m.sideGrade) > .035) onSlope++;
+    cat.step({ id: 'cat', x: m.x, y: m.y, heading: m.heading, speed: m.speed, yawRate: m.yawRate,
+      tracks: m.tracks, throttle: m.throttle, brake: m.brake, powder: m.depth, impact: m.impact,
+      operator: 'lead', patient: true, view: 'outside' }, dt, sim.state.clock.shift, false, sledGroundHeight, null);
+    // Conservatively bound each actual chassis triangle, not a 102-unit roof suspended above the blade.
+    // Sample all phases of the uphill occupied chairs and the returning empty chairs over each triangle.
+    const data = mesh.data;
+    for (let i = 0; i < mesh.count * CAT_VERTEX; i += 3 * CAT_VERTEX) {
+      const j = i + CAT_VERTEX, k = j + CAT_VERTEX;
+      const left = m.x + Math.min(data[i], data[j], data[k]), right = m.x + Math.max(data[i], data[j], data[k]);
+      const roof = height + Math.max(data[i + 2], data[j + 2], data[k + 2]);
+      const first = Math.max(LIFT.top.y, m.y + Math.min(data[i + 1], data[j + 1], data[k + 1]));
+      const last = Math.min(LIFT.base.y, m.y + Math.max(data[i + 1], data[j + 1], data[k + 1]));
+      for (let y = first; y <= last; y = Math.min(last, y + 3)) {
+        for (const side of [-1, 1]) {
+          const [x, , grip] = lift.cable(y, side);
+          if (x + 23 < left || x - 23 > right) continue;
+          const gap = grip - (side === -1 ? LIFT_ROPE.carrier : LIFT_ROPE.chair) - roof;
+          if (gap < clearance) {
+            clearance = gap;
+            closest = `cat (${Math.round(m.x)},${Math.round(m.y)}) under rope ${Math.round(y)}`;
+          }
+          under++;
+          if (Math.abs(m.grade) > .035 || Math.abs(m.sideGrade) > .035) onSlope++;
+        }
+        if (y === last) break;
       }
     }
   };
   expect(pilot.driveTo('plaza')).toBe(true);
   expect(under).toBeGreaterThan(30);
   expect(onSlope).toBeGreaterThan(30);
-  expect(clearance).toBeGreaterThan(8);
+  expect(clearance, closest).toBeGreaterThan(8);
   expect(sim.state.patient?.carrier).toBe('snowcat');
   expect(sim.state.facts.deliveredAt).toBeNull();
 });
@@ -594,6 +608,12 @@ describe('roads, closures and getting stuck', () => {
           expect(inside, `${edge.id} at ${along}`).toBe(CAT_BAY_END);
           continue;
         }
+        const overhead = catOverhead(at);
+        if (overhead) {
+          expect(edge.id).toBe('homeward-summit');
+          expect(inside, `${edge.id} at ${along}`).not.toBeNull();
+          continue;
+        }
         // The only thing that stands on the middle of a road is a building that road has a way round.
         if (inside) {
           expect(inside, `${edge.id} at ${along}`).toBe(rounded.get(edge.id));
@@ -604,7 +624,7 @@ describe('roads, closures and getting stuck', () => {
         for (const side of [1, -1]) {
           const beside = { x: at.x - way.y * side * (CAT_ROAD.lane - 0.5), y: at.y + way.x * side * (CAT_ROAD.lane - 0.5) };
           const what = catInSolid(beside);
-          if (what) expect(what, `beside ${edge.id} at ${along}`).toBe(rounded.get(edge.id));
+          if (what) expect(what, `beside ${edge.id} at ${along}`).toBe(catOverhead(beside) ?? rounded.get(edge.id));
         }
       }
     }
@@ -641,13 +661,21 @@ describe('roads, closures and getting stuck', () => {
     expect(posts.length).toBeGreaterThanOrEqual(8);
     for (const [pos, kind] of posts) {
       expect(catInSolid(pos), kind).not.toBeNull();
-      // Meet it from its road, or from locally clear ground for a terminal leg behind the bay's no-drive boundary.
-      const reach = CAT_ROAD.post + CAT_ROAD.body - 1;
-      const nearest = nearestOnNetwork(pos, 'snowcat')!.point;
-      const road = catInSolid(nearest) === CAT_BAY_END ? [8, 24, 48, 96].flatMap((extra) => Array.from({ length: 16 }, (_, i) => ({
+      // Meet the post from its road or from clear ground outside the terminal canopy.
+      const nearest = nearestOnNetwork(pos, 'snowcat')!;
+      const reach = Math.min(CAT_ROAD.post + CAT_ROAD.hull, Math.max(CAT_ROAD.post + CAT_ROAD.body, nearest.distance - CAT_ROAD.lane)) - 1;
+      const approaches = [nearest.point, ...[8, 24, 48, 96].flatMap((extra) => Array.from({ length: 16 }, (_, i) => ({
         x: pos.x + Math.cos(i * Math.PI / 8) * (reach + extra),
         y: pos.y + Math.sin(i * Math.PI / 8) * (reach + extra),
-      }))).find((from) => !catInSolid(from))! : nearest;
+      })))];
+      const road = approaches.find((from) => {
+        if (catInSolid(from)) return false;
+        const out = normalize(sub(from, pos));
+        const at = { x: pos.x + out.x * reach, y: pos.y + out.y * reach };
+        const back = { x: at.x + out.x * 3, y: at.y + out.y * 3 };
+        // A departure step must not back into a different leg of the same terminal.
+        return posts.every(([other]) => other === pos || dist(back, other) >= CAT_ROAD.post + CAT_ROAD.hull || dist(back, other) >= dist(at, other));
+      })!;
       expect(road, kind).toBeDefined();
       const out = normalize(sub(road, pos));
       const at = { x: pos.x + out.x * reach, y: pos.y + out.y * reach };

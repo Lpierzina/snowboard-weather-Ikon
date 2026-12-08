@@ -497,14 +497,16 @@ describe('closures', () => {
   });
 
   it('will not use a trail Tomas cannot get to', () => {
-    // Base Flats to the aid station is a dead end off the plaza: shut every other road in to the plaza and it is open but out of reach.
+    // Isolate the open Base Flats spur at both ends, including the new Aid Station Y way in.
     const spur = edgeOf('base-flats-aid');
-    const others = new Set(EDGES.filter((e) => e.id !== spur.id && (e.a === 'plaza' || e.b === 'plaza')).map((e) => e.id));
+    const ends = new Set([spur.a, spur.b]);
+    const others = new Set(EDGES.filter((e) => e.id !== spur.id && (ends.has(e.a) || ends.has(e.b))).map((e) => e.id));
     const cut = ground({ blockedEdges: others });
     const near = sample(40, (p) => !sledSolid(p, p) && !zoneAt(p) && Math.abs(closestPointOnPolyline(p, spur.points).distance - 90) < 40 && closestPointOnPolyline(p, spur.points).along > 160, 11);
     let refused = 0;
     let elsewhere = 0;
     for (const sled of near) {
+      if (trouble([sled], cut, sled)) continue; // This case starts on open snow, not on a newly shut lane.
       const free = planTow(sled, NODES.summit, OPEN);
       if (!free.ok || free.plan.drop.edgeId !== spur.id) continue;
       const result = planTow(sled, NODES.summit, cut);

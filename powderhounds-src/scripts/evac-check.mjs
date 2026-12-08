@@ -654,7 +654,8 @@ async function playShift(browser, shift, dir, held) {
     await segment('follow-route-assist');
     const began = await look();
     assert.ok(began.toasts.some((t) => /Following the route toward Base Aid Station/.test(t)), 'the game says it is following the route');
-    const upTo = 2250;
+    // Cover a full assisted stretch, then drive the shorter Y approach by hand.
+    const upTo = 2350;
     let taken = false;
     const wall = Date.now();
     for (;;) {
