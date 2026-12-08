@@ -1879,7 +1879,9 @@ export class App {
   checkRide(): string | null {
     const s = this.sim.state;
     if (this.tour) return this.checkRideLine();
-    if (!s.waypoint) return 'Set a waypoint first';
+    const evacuation = s.player.mode === 'snowcat' && s.patient?.carrier === 'snowcat';
+    if (evacuation && this.sim.blockedSnowcatEdges().has(AID_UNLOAD.road)) return 'The Base Aid Station road is closed';
+    if (!evacuation && !s.waypoint) return 'Set a waypoint first';
     if (s.phase === 'briefing') return 'Finish the briefing to head out';
     if (s.paused) return 'Paused';
     return null;
@@ -1891,7 +1893,9 @@ export class App {
       this.rideLine();
       return;
     }
-    const wp = this.sim.state.waypoint;
+    const s = this.sim.state;
+    const wp = s.player.mode === 'snowcat' && s.patient?.carrier === 'snowcat'
+      ? { pos: AID_UNLOAD.center, label: 'Base Aid Station' } : s.waypoint;
     if (!wp) {
       this.deny(this.touch ? 'Set a waypoint first: tap a zone or landmark on the map, then Set Waypoint' : 'Set a waypoint first: right-click the map, or use a zone or landmark panel');
       return;

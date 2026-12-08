@@ -409,7 +409,8 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
       const cat = s.cat.state;
       const items: Objective[] = [];
       if (s.player.mode === 'snowcat') {
-        items.push({ done: false, text: 'Follow the snowcat road to the unloading bay on the Base Aid approach.' });
+        const unload = app.sim.currentInteraction();
+        items.push({ done: unload?.id === 'deliver-snowcat' && unload.ok, text: 'Follow Homeward to the signed Aid Station Y connector.' });
         items.push({ done: false, text: 'Stop in the bay and select Unload. The medical team will meet you there.' });
       } else if (s.patient?.carrier === 'snowcat') {
         items.push({ done: true, text: 'Patient secured aboard the snowcat.' });
@@ -440,7 +441,9 @@ export function routeButton(app: App, withPlace: boolean): string {
     const next = app.sim.state.tour?.route.find((p) => !p.reached);
     return button('ride', 'Ride the Line', { icon: 'flag', small: true, hint: next && withPlace ? `${next.name} · ${Math.round(dist(next.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
   }
-  const place = wp && withPlace ? `${wp.label} · ${Math.round(dist(wp.pos, app.sim.state.player.pos))} m` : undefined;
+  const place = !withPlace ? undefined
+    : app.sim.state.player.mode === 'snowcat' && app.sim.state.patient?.carrier === 'snowcat' ? 'Base Aid Station bay'
+    : wp ? `${wp.label} · ${Math.round(dist(wp.pos, app.sim.state.player.pos))} m` : undefined;
   return button('ride', 'Follow Route', { icon: 'flag', small: true, hint: place, reason: app.checkRide() });
 }
 
@@ -449,6 +452,7 @@ function touchTracker(app: App, open: boolean): string {
   const o = objectives(app);
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = s.waypoint;
+  const evacuating = s.player.mode === 'snowcat' && s.patient?.carrier === 'snowcat';
   const m = s.moxie;
   // What the dog is doing, in words, while she is out working: her portrait is too small to carry it on a phone.
   const working = s.phase === 'incident' && !s.patient && !m.aboard && m.state !== 'heel';
@@ -465,13 +469,13 @@ function touchTracker(app: App, open: boolean): string {
   const dog = app.playingMoxie;
   // During a bonus-run lift transfer the waypoint is the simulation's, and the route button beside the heading names it.
   const transit = bonusTransit(app);
-  const waypoint = wp && !transit
+  const waypoint = wp && !transit && !evacuating
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))} m</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
       <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
-      ${!dog && (transit ? app.riding || app.bonusWaypoint() : wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
+      ${!dog && (transit ? app.riding || app.bonusWaypoint() : evacuating || wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
     </div>
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
     ${o.extra}${waypoint}
@@ -483,6 +487,7 @@ export function tracker(app: App, open: boolean): string {
   const o = objectives(app);
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = app.sim.state.waypoint;
+  const evacuating = app.sim.state.player.mode === 'snowcat' && app.sim.state.patient?.carrier === 'snowcat';
   const dog = app.playingMoxie;
   const p = dog ? app.sim.state.moxie.pos : app.sim.state.player.pos;
   const count = rescueCount(app.sim.state);
@@ -501,6 +506,8 @@ export function tracker(app: App, open: boolean): string {
       : ''
     : next
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(next.name)} · ${Math.round(dist(next.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop riding the marked line">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Ride the marked line to the next regroup point (G)">Ride <kbd>G</kbd></button>`}</div>`
+    : evacuating
+      ? `<div class="tracker__wp">${routeButton(app, true)}</div>`
     : wp
       ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, p))} m</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
       : '';
