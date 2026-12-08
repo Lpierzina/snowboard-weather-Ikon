@@ -29,7 +29,10 @@ export const BLADE_STYLE: Record<EdgeKind, { board: string; text: string; rim: s
 
 /** What a board says: where the trail leads, and under it the trail's name, how far, and who it is not for. */
 export function boardText(blade: SignBlade): { title: string; sub: string } {
-  const to = blade.to[0];
+  // Keep the Lodge's uphill landmark on the patrol blade; the footpath has its own Aid Station blade.
+  const to = (blade.edgeId === 'homeward-base' && blade.next.node === 'homeward-low'
+    ? blade.to.find(({ node }) => node === 'cache')
+    : undefined) ?? blade.to[0];
   const note = blade.kind === 'trail' ? ' · SKI TRAIL' : blade.snowcat ? '' : ' · NO SNOWCAT';
   if (blade.edgeId === 'aid-station-y' && to.node === 'aid') return { title: 'BASE AID STATION', sub: `GROOMED EVAC · ${distanceText(to.distance)}` };
   return { title: to.name.toUpperCase(), sub: `${blade.trail.toUpperCase()} · ${distanceText(to.distance)}${note}` };
@@ -43,7 +46,7 @@ export function boardText(blade: SignBlade): { title: string; sub: string } {
 export const SIGN_SHEET = 7;
 /** Sheet pixels to a world unit, on the faces read from close by. */
 const PX = 4.5;
-const CELL = { w: Math.round((SIGN.blade.length + SIGN.blade.tail) * PX), h: Math.round(SIGN.blade.height * PX), gutter: 2, columns: 4 } as const;
+const CELL = { w: Math.round((SIGN.blade.length + SIGN.blade.tail) * PX), h: Math.round(SIGN.blade.height * PX), gutter: 2, columns: 5 } as const;
 /**
  * Every face is painted three times. Close by it is the whole board: where the trail leads and, under it, the
  * trail's name and how far. From a snowcat's seat down the road a board is a few pixels tall, where small writing
