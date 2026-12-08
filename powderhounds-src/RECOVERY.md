@@ -6,7 +6,7 @@ Follow Homeward downhill to the signed **Base Aid Station** arm of Aid Station Y
 
 Summit Express still boards and unloads at its original terminal height. The spans over the patrol crossings are raised locally; the higher summit-area tower and terminal coordinates are unchanged. The low canopy and rope at Summit Station mark the end of snowcat access, not an obstruction for lift riders.
 
-The tests drive the snowcat beneath the lower crossing on pitched and rolled ground and compare the drawn snowcat mesh against moving occupied chairs. The surveyed Lodge approach has 28 world units of canopy clearance on entry and 16 on guided departure. The snowcat backs out before turning at the Lodge; the collision guard also stops a manual turn that would swing the blade under the low canopy.
+The lift survey uses the snowcat's 188 × 96 × 102 world-unit envelope, up to 70 units below the rope for occupied chairs, and 8 units of headroom. The lower crossing is also driven on pitched and rolled ground, comparing the drawn snowcat mesh against moving occupied chairs. The surveyed Lodge approach has 28 units of canopy clearance on entry and 16 on guided departure. The snowcat backs out before turning at the Lodge; the collision guard also stops a manual turn that would swing the blade under the low canopy.
 
 ## Snowmobile
 

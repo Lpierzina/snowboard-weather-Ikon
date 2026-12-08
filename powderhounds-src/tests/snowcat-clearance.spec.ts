@@ -19,6 +19,7 @@ import { DEFAULT_SEED } from '../src/sim/scenario';
 import { Autopilot } from '../src/sim/autopilot';
 import { AID_UNLOAD } from '../src/sim/evacuation';
 import { MissionSim } from '../src/sim/mission';
+import { newSnowcatMotion, stepSnowcatDrive } from '../src/sim/snowcat-drive';
 import { CAT_HULL, CAT_LOW_ROPE, CAT_ROAD, CAT_ROPE_CLEAR, catAllowed, catInSolid, catOverhead, catReach, catRoads, catSolid } from '../src/sim/snowcat-ground';
 import { terrainHeight } from '../src/sim/terrain-height';
 import { briefing, opening, rescueEveryone, respond, towToBench } from './shift';
@@ -290,6 +291,23 @@ describe('the swept hull clears what stands', () => {
       note(`swept hull to ${thing.name}`, gap);
       expect(gap, thing.name).toBeGreaterThanOrEqual(CAT_ROAD.headroom);
     }
+  });
+
+  test('the manual tracks stop a pivot before the blade swings under the Lodge-side canopy', () => {
+    const at = { x: 1552, y: 4285 };
+    const machine = newSnowcatMotion(at, 0);
+    const world = { heightAt: terrainHeight, depthAt: () => 0, solid: catSolid };
+    const canopy = canopies[0];
+    for (let i = 0; i < 80; i++) {
+      stepSnowcatDrive(machine, { steer: 1, brake: 0, throttle: 0 }, world, 1 / 30);
+      expect(Math.min(...canopy.rim.map((q) => offHull(machine, machine.heading, q)))).toBeGreaterThanOrEqual(CAT_ROAD.headroom);
+    }
+    expect(machine.heading).toBeGreaterThan(0.2);
+    expect(machine.heading).toBeLessThan(1.25);
+    expect(machine.x).toBe(at.x);
+    expect(machine.y).toBe(at.y);
+    for (let i = 0; i < 12; i++) stepSnowcatDrive(machine, { steer: -1, brake: 0, throttle: 0 }, world, 1 / 30);
+    expect(machine.yawRate).toBeLessThan(0);
   });
 
   test('driven by hand, its middle is held half its width and more from every tower and leg, and out from under every canopy', () => {

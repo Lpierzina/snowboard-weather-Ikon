@@ -365,7 +365,7 @@ describe('the navigation card', () => {
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain('On Base Flats');
     expect(html).toContain('Signposted');
-    expect(html).toContain(`rotate(${TURN_ARROW.left})`);
+    expect(html).toContain(`rotate(${TURN_ARROW['sharp-left']})`);
     expect(html).toContain('data-act="nav-aid"');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('Route line on');

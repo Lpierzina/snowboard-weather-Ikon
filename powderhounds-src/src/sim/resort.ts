@@ -449,7 +449,7 @@ export const NODES: Record<NodeId, Vec> = {
   plaza: { x: 1560, y: 4285 },
   aid: { x: 1880, y: 4392 },
   'lift-base': { x: 1640, y: 4170 },
-  'tower-three': { x: 1680, y: 2580 },
+  'tower-three': { x: 1700, y: 2563 },
   junction: { x: 2050, y: 2500 },
   'spruce-gap': { x: 2172, y: 2200 },
   'homeward-low': { x: 1850, y: 3650 },
@@ -546,9 +546,9 @@ export const EDGES: readonly RouteEdge[] = [
     { x: 1500, y: 2900 },
     // Round the foot of Tower Three, not at it: the road comes to the junction square across the line from the tower,
     // so the blade of a machine following it passes the tower's side on, and goes on the same way beyond.
-    { x: 1580, y: 2570 },
+    { x: 1580, y: 2563 },
   ]),
-  edge('cache-road-upper', 'Cache Road', 'cat-track', 'tower-three', 'junction', [{ x: 1770, y: 2590 }]),
+  edge('cache-road-upper', 'Cache Road', 'cat-track', 'tower-three', 'junction', [{ x: 1770, y: 2563 }]),
   edge('homeward-summit', 'Homeward', 'groomed', 'summit', 'cache', [
     { x: 1960, y: 1150 },
     { x: 2080, y: 1600 },
