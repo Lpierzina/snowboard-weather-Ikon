@@ -3,7 +3,7 @@
 // that drains with time and exposure.
 
 import type { Vec } from './geometry';
-import { closestPointOnPolyline, dist, lerp, pointAlong } from './geometry';
+import { closestPointOnPolyline, dist, lerp, pointAlong, polylineLength } from './geometry';
 import type { NodeId, RouteEdge } from './resort';
 import { AID_BAY, EDGES, LANDMARKS, NODES } from './resort';
 import { findRoute, followPath, remainingPath } from './routes';
@@ -161,7 +161,8 @@ export function placeSnowcat(cat: SnowcatState, staged: boolean): void {
 
 /** Ground distance the snowcat has to cover from a morning spot to the pickup. */
 export function catRouteLength(from: NodeId): number {
-  return findRoute(from, EVAC.pickupNode, 'snowcat')?.length ?? 0;
+  const route = findRoute(from, EVAC.pickupNode, 'snowcat');
+  return route ? polylineLength([catParkingSpot(from), ...route.points.slice(1)]) : 0;
 }
 
 export function callSnowcat(cat: SnowcatState): number {
@@ -170,9 +171,9 @@ export function callSnowcat(cat: SnowcatState): number {
   cat.state = 'enroute';
   cat.path = [...route.points.slice(1)];
   cat.pathIndex = 0;
-  cat.remaining = route.length;
+  cat.remaining = remainingPath(cat);
   cat.status = `Climbing to ${LANDMARKS['bowl-bench'].name}`;
-  return route.length;
+  return cat.remaining;
 }
 
 /** Returns true on the tick the cat reaches the pickup. */

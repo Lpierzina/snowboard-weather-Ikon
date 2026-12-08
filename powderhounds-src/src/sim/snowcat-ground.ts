@@ -18,7 +18,7 @@
 // not pass the Base Lodge or reach the Patrol Hut's door.
 //
 // Where it is parked and looked at is the exception. The road to the Base Aid Station ends 24 from the receiving
-// wall, between two trees, and the machine does not go there: it is unloaded in the marked bay at the head of that
+// wall, and the machine does not go there: it is unloaded in the marked bay partway down that
 // approach (`AID_UNLOAD`), where it can be turned right round with nothing in reach, and the approach beyond the
 // end of the bay is not its road. A machine driven in until it stops is standing in the bay. Somewhere it is sent
 // further down that road, the Aid Station and its door included, is the bay.
@@ -287,8 +287,9 @@ const BAY_END = AID_UNLOAD.along + CAT_ROAD.bayEnd;
  * point that is nearer some other road the machine uses: only what the approach itself leads to is beyond it.
  */
 function pastBay(p: Vec): number {
-  const along = closestPointOnPolyline(p, BAY_ROAD.points).along;
-  if (along <= BAY_END) return 0;
+  const { along, distance } = closestPointOnPolyline(p, BAY_ROAD.points);
+  // The receiving door and building can resolve to the bay, but a distant parallel road or terminal cannot.
+  if (along <= BAY_END || distance > EVAC.deliverRange) return 0;
   return nearestOnNetwork(p, 'snowcat')?.edge === BAY_ROAD ? along - BAY_END : 0;
 }
 
