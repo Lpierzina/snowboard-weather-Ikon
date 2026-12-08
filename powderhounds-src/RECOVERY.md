@@ -6,6 +6,8 @@ Follow Homeward downhill to the signed **Base Aid Station** arm of Aid Station Y
 
 Summit Express still boards and unloads at its original terminal height. The spans over the patrol crossings are raised locally; the higher summit-area tower and terminal coordinates are unchanged. The low canopy and rope at Summit Station mark the end of snowcat access, not an obstruction for lift riders.
 
+The tests drive the snowcat beneath the lower crossing on pitched and rolled ground and compare the drawn snowcat mesh against moving occupied chairs. The surveyed Lodge approach has 28 world units of canopy clearance on entry and 16 on guided departure. The snowcat backs out before turning at the Lodge; the collision guard also stops a manual turn that would swing the blade under the low canopy.
+
 ## Snowmobile
 
 On packed snow and moderate powder the snowmobile carries momentum. If the track starts to dig in, back off the throttle or rock it with **B** (keyboard **Z**). Rocking builds recovery progress, not jump height. At a crawl, **Hold X + steer** (keyboard **X + A/D**) pivots the snowmobile as long as the skis and track have room to swing. Existing tip-over recovery is still available.

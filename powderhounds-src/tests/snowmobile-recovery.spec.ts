@@ -1198,7 +1198,7 @@ describe('on the real mountain', () => {
   // Neither spot is inside an avalanche sector, so the storm's numbers do not come into what lies there.
   const calm = { windKmh: 0, zones: {} } as SnowConditions;
   /** The timbered shoulder of Homeward Base, pointed straight up the fall line: steeper than either bury grade. */
-  const STEEP_SHOULDER = { at: { x: 1385, y: 3820 }, heading: -1.6 };
+  const STEEP_SHOULDER = { at: { x: 1372, y: 3820 }, heading: -1.6 };
   /** The shoulder of Homeward Mid further up, on an ordinary pitch. */
   const EASY_SHOULDER = { at: { x: 1798, y: 3465 }, heading: -1.38 };
 

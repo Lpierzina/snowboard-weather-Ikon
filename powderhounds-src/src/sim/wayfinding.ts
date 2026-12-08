@@ -414,7 +414,10 @@ function anchors(p: Vec, mode: TravelMode, blocked: ReadonlySet<string>): Anchor
     all.push({ edge, point: hit.point, along: hit.along, distance: hit.distance });
   }
   const nearest = all.reduce((d, a) => Math.min(d, a.distance), Infinity);
-  return all.filter((a) => a.distance <= nearest + 30);
+  // An exact centerline remains the current road, even if a nearby branch
+  // would yield a shorter graph route without actually going through its junction.
+  const tolerance = mode === 'snowcat' && nearest < 2 ? 2 : 30;
+  return all.filter((a) => a.distance <= nearest + tolerance);
 }
 
 /** The part of an edge's polyline between two distances along it, in the order asked for. */

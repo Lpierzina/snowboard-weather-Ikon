@@ -23,7 +23,7 @@ export const LIFT_ROPE = {
    * rope above the High Traverse, and it comes down to the summit terminal at boarding height.
    * `tests/snowcat-clearance.spec.ts` holds every one of those crossings to it.
    */
-  towerHeads: [284, 200, 200, 220, 77],
+  towerHeads: [284, 200, 200, 234, 77],
   /** The most a span sags at its middle, and the least the rope keeps above the snow under it. */
   sag: 13,
   ground: 16,

@@ -326,7 +326,7 @@ interface LowRope {
  * Where the rope is too low, read off the lift's own section standing on the mountain's own snow: at each terminal,
  * where it comes down to boarding height, and wherever else a tower does not carry it high enough.
  */
-function lowRope(): LowRope[] {
+function lowRope(clearance: number): LowRope[] {
   const lift = liftProfile(terrainHeight);
   const runs: LowRope[] = [];
   let open: LowRope | null = null;
@@ -339,7 +339,7 @@ function lowRope(): LowRope[] {
       const [x, , height] = lift.cable(y, side);
       clear = Math.min(clear, height - terrainHeight(x, y));
     }
-    if (clear < CAT_ROPE_CLEAR.anywhere) {
+    if (clear < clearance) {
       if (open) open.to = up;
       else runs.push((open = { from: up, to: up }));
     } else open = null;
@@ -348,7 +348,8 @@ function lowRope(): LowRope[] {
   return runs.map((run) => ({ from: run.from <= 0 ? -Infinity : run.from - CAT_ROAD.ropeStep, to: run.to >= LINE.length ? Infinity : run.to + CAT_ROAD.ropeStep }));
 }
 
-const LOW_ROPE: readonly LowRope[] = lowRope();
+const LOW_ROPE: readonly LowRope[] = lowRope(CAT_ROPE_CLEAR.anywhere);
+const LOADED_LOW_ROPE: readonly LowRope[] = lowRope(CAT_ROPE_CLEAR.road);
 /** How far either side of the lift line the middle of the machine is kept where the rope is low: the rope, and half its width. */
 const ROPE_REACH = LIFT_ROPE.offset + CAT_ROAD.hull;
 
@@ -577,10 +578,76 @@ function offWall(mass: Box, p: Vec): number {
 const against = (wall: Wall, p: Vec): boolean => offWall(wall.mass, p) < wall.clearance;
 
 /**
+ * Penetration of the machine's oriented footprint into a rectangular exclusion zone.
+ * The four separating axes are the zone's axes and the two axes of the hull.
+ */
+function liftBoxOverlap(x: number, y: number, a: number, b: number, cos: number, sin: number): number {
+  const l = CAT_HULL.length / 2;
+  const w = CAT_HULL.width / 2;
+  const c = Math.abs(cos);
+  const s = Math.abs(sin);
+  return Math.min(a + l * c + w * s - Math.abs(x), b + l * s + w * c - Math.abs(y),
+    l + a * c + b * s - Math.abs(x * cos + y * sin), w + a * s + b * c - Math.abs(y * cos - x * sin));
+}
+
+/** Lift collisions use the blade-to-hitch envelope, including when a driver pivots without translating. */
+function catLiftOverlap(p: Vec, heading: number): { depth: number; kind: string } {
+  const fx = Math.cos(heading);
+  const fy = Math.sin(heading);
+  const l = CAT_HULL.length / 2;
+  const w = CAT_HULL.width / 2;
+  const room = CAT_ROAD.headroom;
+  let depth = 0;
+  let kind = CAT_LOW_ROPE;
+  for (const post of POSTS) {
+    const x = post.pos.x - p.x;
+    const y = post.pos.y - p.y;
+    if (Math.abs(x) > CAT_HULL.swing + CAT_ROAD.post || Math.abs(y) > CAT_HULL.swing + CAT_ROAD.post) continue;
+    const a = Math.abs(x * fx + y * fy) - l;
+    const b = Math.abs(y * fx - x * fy) - w;
+    const signedDistance = Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0);
+    const overlap = CAT_ROAD.post - signedDistance;
+    if (overlap > depth) ({ depth, kind } = { depth: overlap, kind: post.kind });
+  }
+  for (const canopy of CANOPIES) {
+    const m = canopy.mass;
+    if (offWall(m, p) > CAT_HULL.swing + room * Math.SQRT2) continue;
+    const overlap = liftBoxOverlap(p.x - (m.left + m.right) / 2, p.y - (m.top + m.bottom) / 2,
+      (m.right - m.left) / 2 + room, (m.bottom - m.top) / 2 + room, fx, fy);
+    if (overlap > depth) ({ depth, kind } = { depth: overlap, kind: canopy.kind });
+  }
+  const x = p.x - LIFT.base.x;
+  const y = p.y - LIFT.base.y;
+  const across = x * LINE.across.x + y * LINE.across.y;
+  const reach = CAT_HULL.swing + room;
+  if (Math.abs(across) <= reach + LIFT_ROPE.offset) {
+    const along = x * LINE.along.x + y * LINE.along.y;
+    for (const r of LOADED_LOW_ROPE) {
+      // The rope turns at the fixed terminal, not down the mountain past it.
+      const start = Math.max(0, r.from);
+      const end = Math.min(LINE.length, r.to);
+      if (along < start - reach || along > end + reach) continue;
+      const overlap = liftBoxOverlap(along - (start + end) / 2, across, (end - start) / 2 + room, LIFT_ROPE.offset + room,
+        fx * LINE.along.x + fy * LINE.along.y, fx * LINE.across.x + fy * LINE.across.y);
+      if (overlap > depth) ({ depth, kind } = { depth: overlap, kind: CAT_LOW_ROPE });
+    }
+  }
+  return { depth, kind };
+}
+
+/**
  * What the machine runs into on this move: a building's wall, a leg of a lift terminal or a lift tower, wherever
  * it stands, and the canopy of a terminal or the haul rope where they hang lower than its roof. A move that takes it out of something it is already against, or along it, is always allowed.
  */
-export function catSolid(from: Vec, to: Vec): SnowcatSolid | null {
+export function catSolid(from: Vec, to: Vec, headings?: { from: number; to: number }): SnowcatSolid | null {
+  const centerHit = from.x === to.x && from.y === to.y ? null : catCenterSolid(from, to);
+  if (centerHit || !headings) return centerHit;
+  const hit = catLiftOverlap(to, headings.to);
+  if (hit.depth <= 0 || hit.depth <= catLiftOverlap(from, headings.from).depth + 1e-8) return null;
+  return { normal: { x: from.x - to.x, y: from.y - to.y }, kind: hit.kind };
+}
+
+function catCenterSolid(from: Vec, to: Vec): SnowcatSolid | null {
   for (const post of POSTS) {
     const d = dist(post.pos, to);
     if (d < post.r && d < dist(post.pos, from)) return { normal: { x: from.x - post.pos.x, y: from.y - post.pos.y }, kind: post.kind };
@@ -774,8 +841,10 @@ export function catRecoverySpot(p: Vec, heading: number, rules: CatRules): { pos
         const d = dist(p, pos);
         if (d >= bestD || rules.debris(pos) || catInSolid(pos)) continue;
         const along = (fx * dx + fy * dy) / length >= 0 ? 1 : -1;
+        const facing = Math.atan2(dy * along, dx * along);
+        if (catLiftOverlap(pos, facing).depth > 0) continue;
         bestD = d;
-        best = { pos, heading: Math.atan2(dy * along, dx * along) };
+        best = { pos, heading: facing };
       }
     }
   }

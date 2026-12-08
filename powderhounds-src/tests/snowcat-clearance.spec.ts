@@ -246,7 +246,7 @@ describe('the swept hull clears what stands', () => {
     out.push({ x: r.maxX, y: r.maxY }, { x: (r.minX + r.maxX) / 2, y: (r.minY + r.maxY) / 2 });
     return out;
   };
-  const canopies = TERMINAL_PLANS.map((t) => ({ name: `${t.name} canopy`, rim: rim({ minX: t.anchor.x - t.w / 2, maxX: t.anchor.x + t.w / 2, minY: t.anchor.y - t.d / 2, maxY: t.anchor.y + t.d / 2 }) }));
+  const canopies = TERMINAL_PLANS.map((t) => ({ name: `${t.name} canopy`, at: t.anchor, rim: rim({ minX: t.anchor.x - t.w / 2, maxX: t.anchor.x + t.w / 2, minY: t.anchor.y - t.d / 2, maxY: t.anchor.y + t.d / 2 }) }));
   const booths = TERMINAL_PLANS.map((t) => ({ name: t.booth.name, rim: rim(massRect(t.booth, t.booth.masses[0])) }));
   const least = (poses: readonly Pose[], points: readonly Vec[], thickness = 0): number => {
     let low = Infinity;
@@ -266,14 +266,26 @@ describe('the swept hull clears what stands', () => {
       note(`swept hull to ${post.name}`, gap);
       expect(gap, post.name).toBeGreaterThanOrEqual(5);
     }
-    // Tower Three is the one Cache Road was drawn at. The road now comes to its junction square across from it.
-    expect(least(SWEPT, [LIFT_TOWERS[2].pos], CAT_ROAD.post)).toBeLessThan(40);
-    expect(dist(NODES['tower-three'], LIFT_TOWERS[2].pos)).toBeCloseTo(62.6, 1);
+    // The Cache Road junction is still beside Tower Three, but beyond the blade's swing on the driven turn.
+    expect(least(SWEPT, [LIFT_TOWERS[2].pos], CAT_ROAD.post)).toBeGreaterThanOrEqual(25);
+    expect(dist(NODES['tower-three'], LIFT_TOWERS[2].pos)).toBeLessThan(110);
   });
 
-  // KNOWN DEFECT, surveyed: the machine is held off the lift by its middle, not its outline. Remove `.fails` with the fix.
-  test.fails('nor of a canopy or an operator’s booth: nothing of it is ever under a terminal', () => {
-    for (const thing of [...canopies, ...booths]) {
+  test('the lift guard rejects unsafe pivot headings even where there is room to drive beside the terminal', () => {
+    let restricted = 0;
+    for (const thing of canopies) {
+      for (const pose of SWEPT) {
+        if (dist(pose.at, thing.at) > 200) continue;
+        const clearance = (heading: number): number => Math.min(...thing.rim.map((q) => offHull(pose.at, heading, q)));
+        if (clearance(pose.heading) >= CAT_ROAD.headroom) continue;
+        const clear = Array.from({ length: 16 }, (_, i) => i * Math.PI / 8).find((heading) => clearance(heading) > CAT_ROAD.headroom + 4);
+        expect(clear, `${thing.name} has an unobstructed approach`).toBeDefined();
+        expect(catSolid(pose.at, pose.at, { from: clear!, to: pose.heading })?.kind).toContain('canopy');
+        restricted++;
+      }
+    }
+    expect(restricted).toBeGreaterThan(0);
+    for (const thing of booths) {
       const gap = least(SWEPT, thing.rim);
       note(`swept hull to ${thing.name}`, gap);
       expect(gap, thing.name).toBeGreaterThanOrEqual(CAT_ROAD.headroom);
@@ -282,8 +294,7 @@ describe('the swept hull clears what stands', () => {
 
   test('driven by hand, its middle is held half its width and more from every tower and leg, and out from under every canopy', () => {
     for (const post of [...towers, ...legs]) {
-      // Tower Three stands 62.6 from the junction named for it: the road keeps its lane, and the tower gives up 2.4.
-      const keep = post.pos === LIFT_TOWERS[2].pos ? dist(NODES['tower-three'], post.pos) - CAT_ROAD.lane : CAT_ROAD.post + CAT_ROAD.hull;
+      const keep = CAT_ROAD.post + CAT_ROAD.hull;
       for (let turn = 0; turn < 24; turn++) {
         const angle = (turn / 24) * Math.PI * 2;
         const inside = { x: post.pos.x + Math.cos(angle) * (keep - 0.5), y: post.pos.y + Math.sin(angle) * (keep - 0.5) };
@@ -443,6 +454,7 @@ describe('driven by the real controls, as a click on the map drives it', () => {
     /** The nearest any part of the machine came to a tower or a terminal leg, and to a canopy or a booth. */
     post: number;
     roof: number;
+    roofAt?: string;
     /** The lowest the rope hung over any part of it, and whether it was ever stood where something hangs too low. */
     rope: number;
     under: string | null;
@@ -460,7 +472,13 @@ describe('driven by the real controls, as a click on the map drives it', () => {
       trip.poses.push({ at, heading });
       trip.under ??= catOverhead(at);
       for (const post of [...towers, ...legs]) if (Math.abs(post.x - at.x) < 200 && Math.abs(post.y - at.y) < 200) trip.post = Math.min(trip.post, offHull(at, heading, post) - CAT_ROAD.post);
-      for (const q of roofs) if (Math.abs(q.x - at.x) < 200 && Math.abs(q.y - at.y) < 200) trip.roof = Math.min(trip.roof, offHull(at, heading, q));
+      for (const q of roofs) {
+        if (Math.abs(q.x - at.x) >= 200 || Math.abs(q.y - at.y) >= 200) continue;
+        const gap = offHull(at, heading, q);
+        if (gap >= trip.roof) continue;
+        trip.roof = gap;
+        trip.roofAt = `${at.x.toFixed(1)},${at.y.toFixed(1)} @ ${heading.toFixed(3)}`;
+      }
       for (const rope of ROPE) {
         if (Math.abs(rope.at.y - at.y) > CAT_HULL.swing || Math.abs(rope.at.x - at.x) > CAT_HULL.swing) continue;
         if (offHull(at, heading, rope.at) <= 0) trip.rope = Math.min(trip.rope, rope.clear);
@@ -480,7 +498,7 @@ describe('driven by the real controls, as a click on the map drives it', () => {
     const trip = watch(sim, () => {
       arrived = pilot.driveToBay();
     });
-    expect(arrived).toBe(true);
+    expect(arrived, `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
     expect(dist(s.cat.pos, AID_UNLOAD.center)).toBeLessThanOrEqual(AID_UNLOAD.radius);
     expect(sim.currentInteraction()).toMatchObject({ id: 'deliver-snowcat', ok: true });
     note('evacuation drive: steps', trip.poses.length);
@@ -505,26 +523,29 @@ describe('driven by the real controls, as a click on the map drives it', () => {
     expect(Math.min(...trip.poses.map((p) => dist(p.at, NODES.aid)))).toBeGreaterThan(300);
   });
 
-  // KNOWN DEFECT, surveyed: the machine is held off the lift by its middle, not its outline. Remove `.fails` with the fix.
-  test.fails('on to the Base Lodge by Homeward’s own arm: under the rope below Tower One, down the west side, and round to the Patrol Hut', () => {
+  test('on to the Base Lodge by Homeward’s own arm: under the rope below Tower One, down the west side, and round to the Patrol Hut', () => {
     const { sim, pilot } = run;
     place(sim, pointAlong(EDGES.find((e) => e.id === 'homeward-mid')!.points, 1100), NODES['homeward-low']);
     let arrived = false;
-    const trip = watch(sim, () => {
-      arrived = pilot.driveTo('plaza') && pilot.driveTo('hut');
-    });
+    const trip = watch(sim, () => { arrived = pilot.driveTo('plaza'); });
     expect(arrived).toBe(true);
     note('Lodge arm drive: nearest any part of the machine came to a tower or leg', trip.post);
     note('Lodge arm drive: nearest any part of the machine came to a canopy or booth', trip.roof);
+    note('Lodge arm drive: closest pose at a canopy or booth', trip.roofAt ?? 'none');
     note('Lodge arm drive: lowest rope over any part of the machine', trip.rope);
     expect(trip.under).toBeNull();
     expect(trip.rope).toBeGreaterThanOrEqual(CAT_ROPE_CLEAR.road);
     expect(trip.post).toBeGreaterThanOrEqual(20);
     expect(trip.roof).toBeGreaterThanOrEqual(CAT_ROAD.headroom);
+    const departure = watch(sim, () => { arrived = pilot.driveTo('hut'); });
+    expect(arrived).toBe(true);
+    note('Lodge arm departure: nearest any part of the machine came to a canopy or booth', departure.roof);
+    note('Lodge arm departure: closest pose at a canopy or booth', departure.roofAt ?? 'none');
+    expect(departure.under).toBeNull();
+    expect(departure.roof).toBeGreaterThanOrEqual(CAT_ROAD.headroom);
   });
 
-  // KNOWN DEFECT, surveyed: the machine is held off the lift by its middle, not its outline. Remove `.fails` with the fix.
-  test.fails('and back up the mountain by Cache Road: round the foot of Tower Three, not at it', () => {
+  test('and back up the mountain by Cache Road: round the foot of Tower Three, not at it', () => {
     const { sim, pilot } = run;
     const road = EDGES.find((e) => e.id === 'cache-road-lower')!;
     place(sim, pointAlong(road.points, road.length - 700), pointAlong(road.points, road.length - 600));

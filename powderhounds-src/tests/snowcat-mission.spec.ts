@@ -1006,7 +1006,7 @@ describe('Cache Road goes round the Patrol Hut', () => {
       }
       expect(dist(s.cat.pos, NODES.hut)).toBeLessThan(13);
       const hits = cues(seen).filter((c) => c === 'impact' || c === 'blocked');
-      expect(pilot.driveTo('aid')).toBe(true);
+      expect(pilot.driveTo('aid'), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
       expect(sim.currentInteraction()).toMatchObject({ id: 'deliver-snowcat', ok: true });
       expect(sim.interact()).toEqual({ ok: true });
       expect(s.facts.evacMode).toBe('snowcat');
@@ -1113,7 +1113,7 @@ describe('what the signposts say is shut, the snowcat will not take', () => {
       step(dt);
       inside ||= pointInPolygon(s.cat.pos, field.polygon);
     };
-    expect(pilot.driveTo('aid')).toBe(true);
+    expect(pilot.driveTo('aid'), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
     sim.step = step;
     expect(inside).toBe(false);
     expect(sim.interact()).toEqual({ ok: true });
@@ -1427,7 +1427,7 @@ describe('unloading at the marked bay', () => {
       least = Math.min(least, offBuilding(s.cat.pos, 'base-lodge'), ...obstaclesIn(s.cat.pos.x - 300, s.cat.pos.y - 300, s.cat.pos.x + 300, s.cat.pos.y + 300).map((tree) => dist(s.cat.pos, tree.pos) - tree.r));
       turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(s.cat.motion!.heading - came), Math.cos(s.cat.motion!.heading - came))));
     };
-    expect(pilot.driveToBay()).toBe(true);
+    expect(pilot.driveToBay(), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
     sim.step = step;
     const prior = normalize(sub(AID_ROAD.points[0], HOMEWARD_MID.points.at(-2)!));
     const approachTurn = Math.acos(prior.x * Math.cos(AID_UNLOAD.heading) + prior.y * Math.sin(AID_UNLOAD.heading));
@@ -1488,7 +1488,7 @@ describe('unloading at the marked bay', () => {
       step(dt);
       nearestFork = Math.min(nearestFork, dist(s.cat.pos, NODES['homeward-low']));
     };
-    expect(pilot.driveToBay()).toBe(true);
+    expect(pilot.driveToBay(), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
     sim.step = step;
     expect(nearestFork).toBeLessThan(CAT_ROAD.corridor);
     expect(sim.currentInteraction()).toMatchObject({ id: 'deliver-snowcat', ok: true });

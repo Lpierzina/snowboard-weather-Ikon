@@ -49,7 +49,7 @@ describe('the shared readout', () => {
     expect(view.aid).toBe('guided');
     expect(view.nav).toMatchObject({ mode: 'snowcat', reachable: true });
     expect(view.nav!.target.name).toBe('Bowl Bench');
-    expect(view.nav!.next!.text).toBe('Turn left onto Homeward');
+    expect(view.nav!.next!.text).toBe('Sharp left onto Homeward');
     expect(view.cat.pos).toEqual(LODGE_APPROACH);
     expect(view.cat.pos).not.toBe(h.sim.state.cat.pos);
   });
@@ -358,10 +358,10 @@ describe('the navigation card', () => {
     const view = navView(host());
     const nav = view.nav!;
     const html = navCard(view);
-    expect(html).toContain('Turn left onto Homeward');
+    expect(html).toContain('Sharp left onto Homeward');
     expect(html).toContain('in 60 m');
     expect(html).toContain('Bowl Bench');
-    expect(html).toContain('4.1 km');
+    expect(html).toContain('4.2 km');
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain('On Base Flats');
     expect(html).toContain('Signposted');
@@ -372,7 +372,7 @@ describe('the navigation card', () => {
     expect(html).not.toContain('navcard__closures');
     expect(count(html, '<section')).toBe(1);
     expect(count(html, '</section>')).toBe(1);
-    expect(navLines(view)).toEqual(['Turn left onto Homeward · 60 m', 'Bowl Bench · 4.1 km', `Heading N 000° · ${steerText(nav)}`]);
+    expect(navLines(view)).toEqual(['Sharp left onto Homeward · 60 m', 'Bowl Bench · 4.2 km', `Heading N 000° · ${steerText(nav)}`]);
   });
 
   test('the steering line: on the line, a correction, or turn round', () => {
@@ -448,14 +448,14 @@ describe('the navigation card', () => {
     expect(html).toContain('Signs only');
     expect(html).toContain('aria-pressed="false"');
     expect(html).not.toContain('Signposted');
-    expect(html).toContain('Turn left onto Homeward');
+    expect(html).toContain('Sharp left onto Homeward');
   });
 
   test('the narrow form is one row: the turn, both distances, the compass, the preference', () => {
     const html = navCard(navView(host()), { form: 'compact' });
     expect(html).toContain('navcard--compact');
-    expect(html).toContain('Turn left onto Homeward');
-    expect(html).toContain('60 m · Bowl Bench 4.1 km');
+    expect(html).toContain('Sharp left onto Homeward');
+    expect(html).toContain('60 m · Bowl Bench 4.2 km');
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain('data-act="nav-aid"');
     expect(html).not.toContain('navcard__head');
@@ -469,8 +469,8 @@ describe('the navigation card', () => {
     const html = navCard(view, { form: 'side' });
     expect(html).toContain('navcard--side');
     expect(html).toContain('<b class="navcard__far">60 m</b>');
-    expect(html).toContain('Turn left onto Homeward');
-    expect(html).toMatch(/<i>To<\/i> <b>Bowl Bench<\/b> <span>4\.1 km<\/span>/);
+    expect(html).toContain('Sharp left onto Homeward');
+    expect(html).toMatch(/<i>To<\/i> <b>Bowl Bench<\/b> <span>4\.2 km<\/span>/);
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain(`<p class="navcard__note">${steerText(view.nav!)}</p>`);
     // The map beside it shows which trail: the card only says that one is shut.

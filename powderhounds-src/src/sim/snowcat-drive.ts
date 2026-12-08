@@ -59,8 +59,8 @@ export interface SnowcatWorld {
    * somewhere refused is `blocked`, and is still let drive so that it can get out.
    */
   confine?(from: Vec, to: Vec): { pos: Vec; reason: string } | null;
-  /** Collision, asked after `confine` for the same slice. Return what `to` runs into, or null. */
-  solid?(from: Vec, to: Vec): SnowcatSolid | null;
+  /** Collision for a movement or a turn on the spot, after each small physics slice. */
+  solid?(from: Vec, to: Vec, headings?: { from: number; to: number }): SnowcatSolid | null;
 }
 
 /** The whole machine while it is driven, as plain data: safe to copy, compare and keep in the shared state. */
@@ -364,14 +364,25 @@ function slice(m: SnowcatMotion, p: SnowcatDriveInput, world: SnowcatWorld, h: n
   const pace = clamp(Math.abs(m.speed) / T.topSpeed, 0, 1);
   const yawMax = (T.pivotYaw + (T.cruiseYaw - T.pivotYaw) * pace) * (1 - T.depthYaw * m.depth);
   m.yawRate = ease(m.yawRate, m.steer * yawMax, T.yawEase, h);
+  const from = { x: m.x, y: m.y };
+  const previous = m.heading;
   m.heading = wrap(m.heading + m.yawRate * h);
+  let held: string | null = null;
+  let touching = false;
+  if (m.heading !== previous) {
+    const hit = world.solid?.(from, from, { from: previous, to: m.heading });
+    if (hit) {
+      m.heading = previous;
+      m.yawRate = 0;
+      touching = true;
+      held = `Against ${hit.kind}`;
+    }
+  }
 
   const hx = Math.cos(m.heading);
   const hy = Math.sin(m.heading);
-  const from = { x: m.x, y: m.y };
+  const heading = { from: m.heading, to: m.heading };
   let to = { x: m.x + hx * m.speed * h, y: m.y + hy * m.speed * h };
-  let held: string | null = null;
-  let touching = false;
   if (Math.abs(m.speed) * h <= 1e-7) to = from;
   else {
     const kept = world.confine?.(from, to);
@@ -385,7 +396,7 @@ function slice(m: SnowcatMotion, p: SnowcatDriveInput, world: SnowcatWorld, h: n
       to = { x: kept.pos.x, y: kept.pos.y };
       held = kept.reason;
     }
-    const hit = world.solid?.(from, to);
+    const hit = world.solid?.(from, to, heading);
     if (hit) {
       const length = Math.hypot(hit.normal?.x ?? 0, hit.normal?.y ?? 0);
       const travel = Math.sign(m.speed) || 1;
@@ -398,7 +409,7 @@ function slice(m: SnowcatMotion, p: SnowcatDriveInput, world: SnowcatWorld, h: n
         let slid = { x: to.x - nx * dn, y: to.y - ny * dn };
         const again = world.confine?.(from, slid);
         if (again) slid = { x: again.pos.x, y: again.pos.y };
-        to = Math.hypot(slid.x - from.x, slid.y - from.y) > 1e-5 && !world.solid?.(from, slid) ? slid : from;
+        to = Math.hypot(slid.x - from.x, slid.y - from.y) > 1e-5 && !world.solid?.(from, slid, heading) ? slid : from;
         const share = clamp(closing / Math.max(Math.abs(m.speed), 1e-6), 0, 1);
         if (m.touching <= 0 && closing > T.impactSpeed) {
           const strength = clamp(closing / T.topSpeed, 0.12, 1);
@@ -481,7 +492,7 @@ export function stepSnowcatDrive(m: SnowcatMotion, input: SnowcatDriveInput, wor
  * (`target`). It turns on the spot toward a line well off its nose, slows into a bend, and pulls up on a
  * destination unless `through` says more of the route follows. With neither it brings the machine to a stand.
  */
-export function snowcatAssist(pos: Vec, heading: number, speed: number, input: Vec, target: Vec | null, through: boolean): SnowcatDriveInput {
+export function snowcatAssist(pos: Vec, heading: number, speed: number, input: Vec, target: Vec | null, through: boolean, backOut = false): SnowcatDriveInput {
   const T = SNOWCAT_DRIVE;
   const push = Math.hypot(input.x, input.y);
   const byHand = push > 0.01;
@@ -494,6 +505,12 @@ export function snowcatAssist(pos: Vec, heading: number, speed: number, input: V
   const fy = Math.sin(heading);
   const angle = Math.atan2(fx * dy - fy * dx, fx * dx + fy * dy);
   const turn = Math.abs(angle);
+  // The Lodge approach can be driven out of in reverse; a full pivot in the
+  // layby would swing the blade under the neighboring lift canopy.
+  if (!byHand && backOut && turn > 2.25) {
+    const reverseError = angle - Math.sign(angle) * Math.PI;
+    return { throttle: 0, brake: through ? 0.8 : clamp(gap / 42, 0.3, 0.8), steer: clamp(reverseError * T.assistSteer, -1, 1) };
+  }
   if (turn > T.assistPivot) return { throttle: 0, brake: speed > 8 ? 0.7 : 0, steer: Math.sign(angle) };
   let pace = T.topSpeed * (byHand ? clamp(push, 0, 1) : 1) * (1 - T.assistCorner * clamp(turn / T.assistPivot, 0, 1));
   if (!byHand && !through) pace = Math.min(pace, Math.max(T.assistCreep, Math.sqrt(2 * T.assistDecel * Math.max(0, gap - T.assistShort))));

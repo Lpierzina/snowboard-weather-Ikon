@@ -3048,7 +3048,12 @@ export class MissionSim {
     // Between two points of a route it is passing through, it keeps its pace until the next one is handed over.
     else if (!byDirection && !target && this.catCoast > 0) input = { steer: 0, throttle: motion.throttle, brake: 0 };
     else if (!byDirection && square !== 0) input = { steer: Math.sign(square) * clamp(Math.abs(square) * 2.4, 0.35, 1), throttle: 0, brake: motion.speed > 3 ? 0.4 : 0 };
-    else input = snowcatAssist(p.pos, motion.heading, motion.speed, byDirection ? scale(normalize(this.input), walkShare(push)) : { x: 0, y: 0 }, aim, passing && aim === target);
+    else {
+      // For a destination behind the machine near the Lodge, leave the tight terminal approach in reverse
+      // before swinging the blade around. This does not change manual steering or the medical approach.
+      const backOut = !toBay && dist(p.pos, NODES.plaza) < 110;
+      input = snowcatAssist(p.pos, motion.heading, motion.speed, byDirection ? scale(normalize(this.input), walkShare(push)) : { x: 0, y: 0 }, aim, passing && aim === target, backOut);
+    }
     if (byDirection || target || pedals) this.catCoast = 0;
     else this.catCoast = Math.max(0, this.catCoast - dt);
 

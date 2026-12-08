@@ -449,7 +449,7 @@ export const NODES: Record<NodeId, Vec> = {
   plaza: { x: 1560, y: 4285 },
   aid: { x: 1880, y: 4392 },
   'lift-base': { x: 1640, y: 4170 },
-  'tower-three': { x: 1680, y: 2540 },
+  'tower-three': { x: 1680, y: 2580 },
   junction: { x: 2050, y: 2500 },
   'spruce-gap': { x: 2172, y: 2200 },
   'homeward-low': { x: 1850, y: 3650 },
@@ -529,7 +529,9 @@ const HOMEWARD_LODGE_VIA: Vec[] = [
   { x: 1745, y: 3695 },
   { x: 1520, y: 3700 },
   { x: 1482, y: 3790 },
-  { x: 1480, y: 4180 },
+  { x: 1450, y: 4015 },
+  { x: 1450, y: 4260 },
+  { x: 1505, y: 4283 },
 ];
 
 function edge(id: string, name: string, kind: EdgeKind, a: NodeId, b: NodeId, via: Vec[] = [], zoneId?: ManagedZoneId): RouteEdge {
@@ -544,9 +546,9 @@ export const EDGES: readonly RouteEdge[] = [
     { x: 1500, y: 2900 },
     // Round the foot of Tower Three, not at it: the road comes to the junction square across the line from the tower,
     // so the blade of a machine following it passes the tower's side on, and goes on the same way beyond.
-    { x: 1590, y: 2515 },
+    { x: 1580, y: 2570 },
   ]),
-  edge('cache-road-upper', 'Cache Road', 'cat-track', 'tower-three', 'junction', [{ x: 1735, y: 2572 }]),
+  edge('cache-road-upper', 'Cache Road', 'cat-track', 'tower-three', 'junction', [{ x: 1770, y: 2590 }]),
   edge('homeward-summit', 'Homeward', 'groomed', 'summit', 'cache', [
     { x: 1960, y: 1150 },
     { x: 2080, y: 1600 },

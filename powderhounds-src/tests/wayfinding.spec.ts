@@ -262,7 +262,7 @@ describe('navigation', () => {
     expect(nav.remaining).toBeLessThan(4200);
     expect(nav.beyond).toBeCloseTo(0, 3);
 
-    expect(nav.next).toMatchObject({ node: 'plaza', name: 'Base Lodge', turn: 'left', onto: 'Homeward', ontoEdge: 'homeward-base', signpost: 'sign-plaza', text: 'Turn left onto Homeward' });
+    expect(nav.next).toMatchObject({ node: 'plaza', name: 'Base Lodge', turn: 'sharp-left', onto: 'Homeward', ontoEdge: 'homeward-base', signpost: 'sign-plaza', text: 'Sharp left onto Homeward' });
     expect(nav.next!.distance).toBeCloseTo(dist(nav.path[0], NODES.plaza), 0);
     expect(nav.next!.angle).toBeLessThan(-60);
 
