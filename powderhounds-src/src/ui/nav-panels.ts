@@ -25,6 +25,7 @@ const arrow = (degrees: number): string =>
 const flag = '<svg class="navcard__arrow" viewBox="-12 -12 24 24" aria-hidden="true"><path d="M-6 10 L-6 -10 L8 -5 L-3.4 -0.6 L-3.4 10 Z"/></svg>';
 
 const three = (degrees: number): string => String(Math.round(degrees) % 360).padStart(3, '0');
+const evacuationObjective = 'Patient aboard · Stop inside the unloading bay';
 
 /** What the driver should do about the way the snowcat points: nothing, a correction, or turning round. */
 export function steerText(nav: NavReadout): string {
@@ -39,11 +40,13 @@ export function navLines(view: NavView): string[] {
   const nav = view.nav;
   if (!view.driving) return [];
   if (!nav) return ['No destination set', 'Set a waypoint on the Operations Map', ...view.closures.map((c) => c.text)];
-  if (!nav.reachable) return [nav.reason ?? `No road to ${nav.target.name}`, `Heading ${nav.heading.cardinal} ${three(nav.heading.degrees)}°`, ...view.closures.map((c) => c.text)];
+  const objective = view.evacuating ? [evacuationObjective] : [];
+  if (!nav.reachable) return [nav.reason ?? `No road to ${nav.target.name}`, ...objective, `Heading ${nav.heading.cardinal} ${three(nav.heading.degrees)}°`, ...view.closures.map((c) => c.text)];
   const next = nav.next;
   return [
     next ? `${next.text} · ${distanceText(next.distance)}` : `Continue to ${nav.target.name}`,
     `${nav.target.name} · ${distanceText(nav.remaining + nav.beyond)}`,
+    ...objective,
     `Heading ${nav.heading.cardinal} ${three(nav.heading.degrees)}° · ${steerText(nav)}`,
     ...(nav.beyond > OFF_ROAD ? [`The road stops ${distanceText(nav.beyond)} short`] : []),
     ...(nav.detour ? ['Detour: the short way is shut'] : []),
@@ -80,6 +83,7 @@ export function navCard(view: NavView, opts: { form?: NavForm } = {}): string {
   const count = view.closures.length;
   const tally = count ? `<p class="navcard__tally" title="${esc(view.closures.map((c) => c.text).join('. '))}">${count === 1 ? esc(`${view.closures[0].trail} closed`) : `${count} trails closed`}</p>` : '';
   const open = (state: string): string => `<section class="navcard navcard--${form}${state}" data-key="navcard" aria-label="${esc(`Snowcat navigation. ${navLines(view).join('. ')}`)}">`;
+  const objective = view.evacuating ? `<p class="navcard__detour">${evacuationObjective}</p>` : '';
 
   if (!nav) {
     if (form === 'side') return `${open('')}<b class="navcard__title">Snowcat</b><p class="navcard__none">No destination set. Mark one on the Operations Map.</p>${tally}${toggle}</section>`;
@@ -90,8 +94,8 @@ export function navCard(view: NavView, opts: { form?: NavForm } = {}): string {
 
   if (!nav.reachable) {
     const reason = `<p class="navcard__none">${esc(nav.reason ?? 'No road leads there')}</p>`;
-    if (form === 'side') return `${open(' navcard--blocked')}<b class="navcard__title">${esc(nav.target.name)}</b>${reason}<div class="navcard__row">${heading}</div>${toggle}</section>`;
-    return `${open(' navcard--blocked')}<header class="navcard__head"><b>${esc(nav.target.name)}</b>${toggle}</header>${reason}<div class="navcard__row">${heading}</div>${form === 'compact' ? '' : shut}</section>`;
+    if (form === 'side') return `${open(' navcard--blocked')}<b class="navcard__title">${esc(nav.target.name)}</b>${reason}${objective}<div class="navcard__row">${heading}</div>${toggle}</section>`;
+    return `${open(' navcard--blocked')}<header class="navcard__head"><b>${esc(nav.target.name)}</b>${toggle}</header>${reason}${objective}<div class="navcard__row">${heading}</div>${form === 'compact' ? '' : shut}</section>`;
   }
 
   const next = nav.next;
@@ -104,7 +108,7 @@ export function navCard(view: NavView, opts: { form?: NavForm } = {}): string {
   const state = nav.reversed ? ' is-reversed' : '';
 
   if (form === 'compact') {
-    return `${open(state)}<div class="navcard__next">${glyph}<span class="navcard__call"><b>${esc(call)}</b><i>${far} · ${esc(nav.target.name)} ${total}</i></span>${heading}${toggle}</div>${note.warn ? `<p class="navcard__note is-warn">${esc(note.text)}</p>` : ''}</section>`;
+    return `${open(state)}<div class="navcard__next">${glyph}<span class="navcard__call"><b>${esc(call)}</b><i>${far} · ${esc(nav.target.name)} ${total}</i></span>${heading}${toggle}</div>${objective}${note.warn ? `<p class="navcard__note is-warn">${esc(note.text)}</p>` : ''}</section>`;
   }
 
   if (form === 'side') {
@@ -113,6 +117,7 @@ export function navCard(view: NavView, opts: { form?: NavForm } = {}): string {
       `<div class="navcard__next">${glyph}<b class="navcard__far">${far}</b></div>` +
       `<b class="navcard__call">${esc(call)}</b>` +
       `<div class="navcard__dest"><i>To</i> <b>${esc(nav.target.name)}</b> <span>${total}</span></div>` +
+      objective +
       `<div class="navcard__row">${heading}</div>` +
       `<p class="navcard__note${note.warn ? ' is-warn' : ''}">${esc(note.text)}</p>` +
       tally +
@@ -128,6 +133,8 @@ export function navCard(view: NavView, opts: { form?: NavForm } = {}): string {
     `<header class="navcard__head"><b>Snowcat route</b>${toggle}</header>` +
     `<div class="navcard__next">${glyph}<span class="navcard__call"><b>${esc(call)}</b><i>in ${far}</i></span></div>` +
     `<div class="navcard__row"><span class="navcard__dest"><i>To</i> <b>${esc(nav.target.name)}</b> ${total}</span>${on}${sign}</div>` +
+    objective +
+    (view.evacuating ? '<p class="navcard__detour">Teal: Aid Station Y · ‖: chairlift crossing</p>' : '') +
     `<div class="navcard__row">${heading}<span class="navcard__steer">${esc(steer)}</span></div>` +
     (nav.beyond > OFF_ROAD ? `<p class="navcard__detour">The road stops ${distanceText(nav.beyond)} short of ${esc(nav.target.name)}.</p>` : '') +
     (nav.detour ? '<p class="navcard__detour">Detour: the short way is shut.</p>' : '') +

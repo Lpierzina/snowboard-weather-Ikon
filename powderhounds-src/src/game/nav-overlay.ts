@@ -6,11 +6,35 @@
 import type { NavView } from '../app/cat-nav';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist, normalize, pointAlong, samplePath, sub } from '../sim/geometry';
-import { EDGES, WORLD } from '../sim/resort';
+import { EDGES, LIFT, WORLD, edgeAllows } from '../sim/resort';
 import { OFF_ROAD, signposts } from '../sim/wayfinding';
 
-export const NAV_COLOR = { route: 0xef7d22, routeLight: 0xffe3c2, ink: 0x0f1a2c, paper: 0xf6f9ff, closed: 0xe5484d } as const;
+export const NAV_COLOR = { route: 0xef7d22, routeLight: 0xffe3c2, ink: 0x0f1a2c, paper: 0xf6f9ff, closed: 0xe5484d, medical: 0x0c766e } as const;
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
+
+const medical = EDGES.find((edge) => edge.id === 'aid-station-y');
+const liftSpan = sub(LIFT.top, LIFT.base);
+const cross = (a: Vec, b: Vec) => a.x * b.y - a.y * b.x;
+const crossings: Vec[] = [];
+for (const edge of EDGES) {
+  if (!edgeAllows(edge, 'snowcat')) continue;
+  for (let i = 1; i < edge.points.length; i++) {
+    const from = edge.points[i - 1], segment = sub(edge.points[i], from);
+    const denominator = cross(segment, liftSpan);
+    if (Math.abs(denominator) < 1e-8) continue;
+    const between = sub(LIFT.base, from);
+    const t = cross(between, liftSpan) / denominator;
+    const alongLift = cross(between, segment) / denominator;
+    if (t < 0 || t > 1 || alongLift <= .02 || alongLift >= .98) continue;
+    const pos = { x: from.x + t * segment.x, y: from.y + t * segment.y };
+    if (!crossings.some((at) => dist(at, pos) < 12)) crossings.push(pos);
+  }
+}
+
+/** Two bars straddle a cable crossing, like the symbol on the map legend. */
+function crossingBars(x: number, y: number, px: number): [Vec, Vec][] {
+  return [-3, 3].map((side) => [{ x: x + side * px, y: y - 4 * px }, { x: x + side * px, y: y + 4 * px }]);
+}
 
 /** The part of Phaser's Graphics the overlay uses, so it can be drawn into anything that keeps a record. */
 export interface NavInk {
@@ -72,6 +96,10 @@ export function drawNavOverlay(g: NavInk, view: NavView, px: number, time: numbe
   if (!view.driving) return;
   const nav = view.nav;
   const guided = view.aid === 'guided';
+  if (view.evacuating && medical) {
+    g.lineStyle(12 * px, NAV_COLOR.medical, .9);
+    dashes(g, medical.points, 10 * px, 3 * px);
+  }
 
   // Posted signs: a small pennant on a post where each one stands.
   for (const sign of signposts()) {
@@ -149,6 +177,15 @@ export function drawNavOverlay(g: NavInk, view: NavView, px: number, time: numbe
     g.fillCircle(at.x, at.y, 2.6 * px);
   }
 
+  if (view.evacuating) {
+    for (const at of crossings) {
+      g.fillStyle(NAV_COLOR.ink, 1);
+      g.fillCircle(at.x, at.y, 7 * px);
+      g.lineStyle(1.7 * px, NAV_COLOR.paper, 1);
+      for (const [a, b] of crossingBars(at.x, at.y, px)) g.lineBetween(a.x, a.y, b.x, b.y);
+    }
+  }
+
   // The snowcat, and which way it points. The map rings whoever the player is and stands a marker in the middle of
   // the ring; the pointer is drawn through the middle of the same ring, long enough for its tip and its barbs to
   // show round the marker and reach the ring, so the heading reads at a glance while the map follows the drive.
@@ -218,6 +255,13 @@ export function drawNavMinimap(ctx: MiniCtx, view: NavView, unit: number): void 
   ctx.lineCap = 'round';
   ctx.setLineDash([]);
 
+  if (view.evacuating && medical) {
+    trace(ctx, medical.points);
+    ctx.lineWidth = 6 * unit;
+    ctx.strokeStyle = css(NAV_COLOR.medical);
+    ctx.stroke();
+  }
+
   for (const closure of view.closures) {
     const edge = EDGES.find((e) => e.id === closure.edgeId);
     if (!edge) continue;
@@ -267,6 +311,21 @@ export function drawNavMinimap(ctx: MiniCtx, view: NavView, unit: number): void 
     ctx.lineWidth = 1.2 * unit;
     ctx.strokeStyle = ink;
     ctx.stroke();
+  }
+
+  if (view.evacuating) {
+    for (const at of crossings) {
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, 3.2 * unit, 0, Math.PI * 2);
+      ctx.fillStyle = ink;
+      ctx.fill();
+      for (const [a, b] of crossingBars(at.x, at.y, unit * .4)) {
+        trace(ctx, [a, b]);
+        ctx.strokeStyle = paper;
+        ctx.lineWidth = .75 * unit;
+        ctx.stroke();
+      }
+    }
   }
 
   trace(ctx, wedge(view.cat.pos, view.cat.facing, 8.5 * unit, 5.4 * unit), true);

@@ -31,6 +31,7 @@ export const BLADE_STYLE: Record<EdgeKind, { board: string; text: string; rim: s
 export function boardText(blade: SignBlade): { title: string; sub: string } {
   const to = blade.to[0];
   const note = blade.kind === 'trail' ? ' · SKI TRAIL' : blade.snowcat ? '' : ' · NO SNOWCAT';
+  if (blade.edgeId === 'aid-station-y' && to.node === 'aid') return { title: 'BASE AID STATION', sub: `GROOMED EVAC · ${distanceText(to.distance)}` };
   return { title: to.name.toUpperCase(), sub: `${blade.trail.toUpperCase()} · ${distanceText(to.distance)}${note}` };
 }
 
