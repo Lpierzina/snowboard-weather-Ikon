@@ -6,7 +6,8 @@
 // same line until it stands in the middle of the trail. Then he lets go and the sled is the Lead's again.
 //
 // Two machines, always. `tug` is Tomas's and `sled` is the Lead's: they are never the same object, never in the
-// same place, and while the strap is on their centres are held exactly `TOW.spacing` apart.
+// same place, and while the strap is on their centres are a strap apart: `TOW.spacing`, less only where he has
+// come round a corner ahead of the sled, and never as little as nose to tail.
 //
 // The line is planned once, before he sets off, and checked every few metres against what is closed right now (a
 // closed zone, a road shut by one, dense debris), the edge of the map, and everything solid (rock, buildings, lift
@@ -44,6 +45,13 @@ export const TOW = {
   roadSpeed: 230,
   lineSpeed: 96,
   towSpeed: 64,
+  /**
+   * The towed sled is never whipped along faster than this. Where the line turns on to the trail it has further to
+   * go than he does, and he eases off until it has come round behind him.
+   */
+  sledSpeed: 96,
+  /** How far past its length the strap may be asked to reach, for a moment, where the sled's own line has a corner in it. */
+  give: 3,
   accel: 90,
   brake: 150,
   /** Speed is never held under this while there is still ground to cover, so a stop is reached and not crept up on. */
@@ -89,17 +97,18 @@ export const TOW = {
   shed: 22,
   /**
    * The line may turn on to the trail by this much and no more, as the cosine of the turn: sharper, and Tomas
-   * would be pulling back toward the sled he is towing. And the nearest the two middles may ever come.
+   * would be pulling back toward the sled he is towing. He pulls out the way he came in unless the other way
+   * along the trail is `straighter` by this much. And the nearest the two middles may ever come.
    */
   hairpin: -0.34,
+  straighter: 0.3,
   closest: 112,
   /**
-   * A sled standing this near the line a machine is riding along a road is in its way. He swings out round it,
-   * `passRoom` wider than that, leaving and rejoining the line `passTaper` before and after.
+   * A sled standing this near the line a machine is riding along a road is in its way: he rides round it, on
+   * the side the road is on, `passRoom` wider than that.
    */
   pass: 44,
-  passRoom: 8,
-  passTaper: 90,
+  passRoom: 6,
   /** The largest slice the tow is stepped in, and the longest frame it will make up for, in seconds. */
   step: 1 / 60,
   maxFrame: 0.25,
@@ -614,16 +623,42 @@ function roadAt(p: Vec, shut: ReadonlySet<string>): OnRoad | null {
  * from it. Every road a sled can be left on is wide enough for that.
  */
 function passSled(way: Vec[], sled: Vec): Vec[] {
+  let out = way;
+  // Once for each time the road comes by it, and again if the swing itself cuts a corner too close.
+  for (let pass = 0; pass < 4; pass++) {
+    const next = swingRound(out, sled);
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function swingRound(way: Vec[], sled: Vec): Vec[] {
   if (way.length < 2) return way;
   const hit = closestPointOnPolyline(sled, way);
-  if (hit.distance >= TOW.pass) return way;
+  // Setting off from beside it he is already clear of it and riding away.
+  if (hit.distance >= TOW.pass || hit.along < 1e-6) return way;
   const line = lineOf(way);
-  const dir = unit(headingAt(line, hit.along, 0));
-  // Away from the sled. With the sled dead on the line, to the left of the way he is going.
-  const n = hit.distance > 1e-6 ? { x: (hit.point.x - sled.x) / hit.distance, y: (hit.point.y - sled.y) / hit.distance } : { x: dir.y, y: -dir.x };
-  const out = TOW.pass + TOW.passRoom - hit.distance;
-  const apex = { x: hit.point.x + n.x * out, y: hit.point.y + n.y * out };
-  return join(slice(line, 0, Math.max(0, hit.along - TOW.passTaper)), [apex], slice(line, Math.min(line.length, hit.along + TOW.passTaper), line.length));
+  const wide = TOW.pass + TOW.passRoom;
+  const near = (at: number): boolean => dist(posAt(line, at), sled) < wide;
+  let from = hit.along;
+  while (from > 0 && near(from)) from = Math.max(0, from - 2);
+  let to = hit.along;
+  while (to < line.length && near(to)) to = Math.min(line.length, to + 2);
+  // He leaves the road where it comes within `wide` of the sled, rides the arc of that circle on the side the road
+  // is on, and rejoins where the road leaves it. With the sled dead on the line the two sides are the same.
+  const angle = (p: Vec): number => Math.atan2(p.y - sled.y, p.x - sled.x);
+  const start = angle(posAt(line, from));
+  let sweep = wrap(angle(posAt(line, to)) - start);
+  const toRoad = hit.distance > 1e-6 ? wrap(angle(hit.point) - start) : sweep / 2;
+  if (toRoad * sweep < 0 || Math.abs(toRoad) > Math.abs(sweep)) sweep -= Math.sign(sweep || 1) * 2 * Math.PI;
+  const steps = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 9)));
+  const arc: Vec[] = [];
+  for (let k = 1; k < steps; k++) {
+    const at = start + (sweep * k) / steps;
+    arc.push({ x: sled.x + Math.cos(at) * wide, y: sled.y + Math.sin(at) * wide });
+  }
+  return join(slice(line, 0, from), arc, slice(line, to, line.length));
 }
 
 /** The way over the open roads from a place on one to a node, as a line to follow, or null when there is none. */
@@ -678,9 +713,9 @@ interface Drop {
 interface Found {
   path: Vec[];
   drop: Drop;
-  /** Which end of the trail Tomas comes in by, and which he pulls out toward. */
+  /** Which end of the trail Tomas comes in by, and the ends he has a clear stretch of trail to pull out toward. */
   arrive: 'a' | 'b';
-  out: 'a' | 'b';
+  outs: ('a' | 'b')[];
 }
 
 interface Heap<T> {
@@ -785,14 +820,10 @@ function search(start: Vec, trails: readonly Lane[], R: Rules, side: (lane: Lane
       const origin = where.get(step.from) as Vec;
       const { lane, along, pos } = step.drop;
       if (!standable(pos, start) || closedAt(pos, R) || !clearBetween(origin, pos, R, start)) continue;
-      // He pulls out the way he came in, unless that would turn the line back on itself: then on along the trail.
-      const leg = dist(origin, pos);
-      const along0 = headingAt(lane.line, along, 0);
-      const turn = (end: 'a' | 'b'): number => (leg < 1e-6 ? 1 : (((pos.x - origin.x) * Math.cos(along0) + (pos.y - origin.y) * Math.sin(along0)) / leg) * (end === 'b' ? 1 : -1));
       const far = step.toward === 'a' ? 'b' : 'a';
-      const out = turn(step.toward) >= TOW.hairpin ? step.toward : turn(far) >= TOW.hairpin ? far : null;
-      if (!out || !clearAlong(slice(lane.line, along, out === 'a' ? along - RUN_OUT : along + RUN_OUT), R)) continue;
-      return { path: join(trace(step.from), [pos]), drop: step.drop, arrive: step.toward, out };
+      const outs = ([step.toward, far] as const).filter((end) => clearAlong(slice(lane.line, along, end === 'a' ? along - RUN_OUT : along + RUN_OUT), R));
+      if (outs.length === 0) continue;
+      return { path: join(trace(step.from), [pos]), drop: step.drop, arrive: step.toward, outs };
     }
     if (settled.has(step.key)) continue;
     settled.add(step.key);
@@ -834,6 +865,57 @@ function straighten(path: Vec[], R: Rules): Vec[] {
 }
 
 /**
+ * One slice of the pull. Tomas's machine goes `reach` further along the line and the sled comes on behind it at
+ * the strap's length: the first place ahead of where it is that is no further than that from him. The sled is
+ * never moved faster than `TOW.sledSpeed`: where it has further to go than he does, he eases off for it, and where
+ * that would not bring it on at all it comes on at its best pace and catches the strap up.
+ */
+function haul(line: Line, plan: { endAt: number; length: number }, tugAt: number, sledAt: number, reach: number, h: number): { tugAt: number; sledAt: number } {
+  const follows = (at: number): number => (at >= plan.endAt - 1e-6 ? plan.length : trailBehind(line, sledAt, posAt(line, at), TOW.spacing, plan.length));
+  const most = sledAt + TOW.sledSpeed * h;
+  let to = Math.min(plan.endAt, tugAt + Math.max(0, reach));
+  if (follows(to) > most) {
+    let lo = tugAt;
+    let hi = to;
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo + hi) / 2;
+      if (follows(mid) > most) hi = mid;
+      else lo = mid;
+    }
+    if (follows(lo) - sledAt >= (most - sledAt) / 4) to = lo;
+  }
+  return { tugAt: to, sledAt: Math.min(plan.length, most, Math.max(sledAt, follows(to))) };
+}
+
+/**
+ * The whole line of a tow: the sled's own path and then the trail, toward one end of it, for Tomas's machine to run
+ * out along. Null when the pull cannot be made that way: the two machines would come nearer than nose to tail, he
+ * would have to come down the line past the sled to reach it, or the strap would go slack before the sled is on
+ * the trail.
+ */
+function lay(sledLine: Line, drop: Drop, out: 'a' | 'b'): { line: Line; hitchAt: number; endAt: number; exitAt: number } | null {
+  const exitAt = out === 'a' ? drop.along - RUN_OUT : drop.along + RUN_OUT;
+  const line = lineOf(join(sledLine.pts, slice(drop.lane.line, drop.along, exitAt)));
+  const stuck = line.pts[0];
+  const hitchAt = reachAhead(line, 0, stuck, TOW.spacing);
+  if (hitchAt === null) return null;
+  const endAt = reachAhead(line, Math.max(hitchAt, sledLine.length), drop.pos, TOW.spacing);
+  if (endAt === null) return null;
+  for (let s = hitchAt; s < line.length; s += 1) if (dist(posAt(line, s), stuck) < TOW.closest) return null;
+  // The pull itself, a slice at a time as it will be made: never nose to tail, and the strap never asked to stretch.
+  let tug = hitchAt;
+  let sled = 0;
+  for (let slices = 0; slices < 60 * 240; slices++) {
+    ({ tugAt: tug, sledAt: sled } = haul(line, { endAt, length: sledLine.length }, tug, sled, TOW.towSpeed * TOW.step, TOW.step));
+    const chord = dist(posAt(line, tug), posAt(line, sled));
+    if (chord < TOW.closest || chord > TOW.spacing + TOW.give) return null;
+    if (tug >= endAt - 1e-6 && sled >= sledLine.length - 1e-6) break;
+  }
+  if (sled < sledLine.length - 1e-6) return null;
+  return { line, hitchAt, endAt, exitAt };
+}
+
+/**
  * Plan a tow: the line the Lead's sled is pulled along from `sledPos` to the middle of the nearest open groomed
  * trail it can reach, and the way Tomas rides to it from `tomasPos`. Nothing is changed and nobody is sent.
  */
@@ -869,19 +951,15 @@ export function planTow(sledPos: Vec, tomasPos: Vec, ground: TowGround): { ok: t
   if (!clearAlong(path, R, sledPos)) return noLine;
 
   const { lane, along, pos } = found.drop;
-  const exitAt = found.out === 'a' ? along - RUN_OUT : along + RUN_OUT;
   const sledLine = lineOf(path);
-  const line = lineOf(join(path, slice(lane.line, along, exitAt)));
-  const hitchAt = reachAhead(line, 0, line.pts[0], TOW.spacing);
-  const endAt = reachAhead(line, sledLine.length, pos, TOW.spacing);
-  if (hitchAt === null || endAt === null) return noLine;
-  // The two machines are never nearer than nose to tail, at any point of the pull.
-  for (let s = hitchAt, sled = 0; ; s = Math.min(endAt, s + 1)) {
-    const tug = posAt(line, s);
-    sled = Math.max(sled, trailBehind(line, sled, tug, TOW.spacing, sledLine.length));
-    if (dist(tug, posAt(line, sled)) < TOW.closest) return noLine;
-    if (s >= endAt) break;
-  }
+  // He pulls out the way he came in, unless the other way is much the straighter pull, and never back on himself.
+  const last = sledLine.pts.length > 1 ? headingAt(sledLine, sledLine.length, 0) : null;
+  const turn = (end: 'a' | 'b'): number => (last === null ? 1 : Math.cos(headingAt(lane.line, along, 0) - last) * (end === 'b' ? 1 : -1));
+  const liking = (end: 'a' | 'b'): number => turn(end) + (end === found.arrive ? TOW.straighter : 0);
+  let laid: ReturnType<typeof lay> = null;
+  for (const out of found.outs.filter((end) => turn(end) >= TOW.hairpin).sort((p, q) => liking(q) - liking(p))) laid ??= lay(sledLine, found.drop, out);
+  if (!laid) return noLine;
+  const { line, hitchAt, endAt, exitAt } = laid;
 
   // Tomas: along this trail if he is on it, or over the open roads to the end of it he comes in by.
   const via = found.arrive === 'a' ? lane.edge.a : lane.edge.b;
@@ -1161,11 +1239,12 @@ function slicing(r: TowRecovery, approach: Line, line: Line, R: Rules, h: number
       return;
     }
     r.tug.speed = pace(r.tug.speed, TOW.towSpeed, r.plan.endAt - r.tugAt, h);
-    r.tugAt = Math.min(r.plan.endAt, r.tugAt + r.tug.speed * h);
+    const { tugAt, sledAt } = haul(line, r.plan, r.tugAt, r.sledAt, r.tug.speed * h, h);
+    r.tug.speed = (tugAt - r.tugAt) / h;
+    r.tugAt = tugAt;
     r.tug.pos = posAt(line, r.tugAt);
     point(r, headingAt(line, r.tugAt, r.tug.heading));
-    const arrived = r.tugAt >= r.plan.endAt - 1e-6;
-    const sledAt = arrived ? r.plan.length : trailBehind(line, r.sledAt, r.tug.pos, TOW.spacing, r.plan.length);
+    const arrived = r.tugAt >= r.plan.endAt - 1e-6 && sledAt >= r.plan.length - 1e-6;
     if (sledAt > r.sledAt + 1e-9 && !r.moving) {
       r.moving = true;
       out.push({ kind: 'tow', cue: 'underway', at: copy(r.tug.pos) });
@@ -1284,12 +1363,12 @@ export function planTomasReturn(r: TowRecovery, ground: TowGround): TowReturn {
   const here = copy(r.tug.pos);
   const trim = (path: Vec[]): Vec[] => (path.length > 0 && dist(path[0], here) < 1e-6 ? path.slice(1) : path);
 
-  // Off the road, on the tow line: up it to the trail first.
+  // Off the trail, on the sled's part of the tow line: up it to the middle of the trail first.
   const line = lineOf(r.plan.line);
   const at = r.along >= r.plan.approachLength - 1e-6 ? r.tugAt : r.along > r.plan.offRoadAt ? line.length - (r.along - r.plan.offRoadAt) : null;
   let retreat: Vec[] = [];
-  if (at !== null && at < line.length - 1e-6) {
-    retreat = slice(line, at, line.length);
+  if (at !== null && at < r.plan.length - 1e-6) {
+    retreat = slice(line, at, r.plan.length);
     if (!roadClear(retreat, R)) return holding(here, [], post);
   }
   const foot = retreat.length > 0 ? retreat[retreat.length - 1] : here;
