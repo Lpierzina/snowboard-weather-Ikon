@@ -17,6 +17,12 @@
 // long (it is 188 from blade to hitch and 96 across), so a hull that kept its whole length out of every wall could
 // not pass the Base Lodge or reach the Patrol Hut's door.
 //
+// The lift is the other thing it is kept clear of, and that one is overhead. The machine is 102 from the snow to
+// its roof. The canopy of a lift terminal and the haul rope near one hang lower than that, so the ground under
+// them is no more the machine's than a wall is (`catOverhead`): it is stopped beside them, and a road that runs on
+// under one, the top of Homeward into the Summit Station, ends for the machine where the rope comes down. Out on
+// the line the towers carry the rope over its roads with room for a loaded chair (`lift-profile.ts`).
+//
 // Where it is parked and looked at is the exception. The road to the Base Aid Station ends 24 from the receiving
 // wall, and the machine does not go there: it is unloaded in the marked bay partway down that
 // approach (`AID_UNLOAD`), where it can be turned right round with nothing in reach, and the approach beyond the
@@ -28,10 +34,12 @@ import { STRUCTURE_PLANS, TERMINAL_PLANS, massRect } from './buildings';
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, closestPointOnSegment, dist, pointAlong, polylineLength } from './geometry';
 import { AID_UNLOAD, EVAC } from './evacuation';
+import { LIFT_ROPE, liftProfile } from './lift-profile';
 import type { RouteEdge, ZoneId } from './resort';
-import { EDGES, LIFT_TOWERS, edgeAllows, nearestOnNetwork } from './resort';
+import { EDGES, LIFT, LIFT_TOWERS, edgeAllows, nearestOnNetwork } from './resort';
 import type { Surface } from './snow';
 import type { SnowcatSolid } from './snowcat-drive';
+import { terrainHeight } from './terrain-height';
 
 /** Tunable. World units. */
 export const CAT_ROAD = {
@@ -68,13 +76,30 @@ export const CAT_ROAD = {
   snowfallDepth: 0.25,
   /** How finely a road is searched for somewhere to put a stuck machine back. */
   recoveryStep: 24,
+  /** The least there is between the roof of the machine and whatever hangs over it, anywhere it may stand. */
+  headroom: 8,
+  /** How finely the haul rope is read along the lift line for where it hangs too low. */
+  ropeStep: 6,
 } as const;
 
 /**
  * The machine as it is drawn, from above. `swing` is how far the farthest part of it is from its middle, the blade
  * carried as it always is and the doors either way: its room to turn on the spot.
  */
-export const CAT_HULL = { length: 188, width: 96, swing: 110 } as const;
+export const CAT_HULL = { length: 188, width: 96, swing: 110, height: 102 } as const;
+
+/**
+ * How high over the snow a haul rope has to be for the machine to stand under it: its roof, an empty chair hanging
+ * from the rope, and room to spare. Where the middle of one of its roads passes under, the towers give it a loaded
+ * chair's worth (`CAT_ROPE_CLEAR.road`).
+ */
+export const CAT_ROPE_CLEAR = {
+  anywhere: CAT_HULL.height + LIFT_ROPE.chair + CAT_ROAD.headroom,
+  road: CAT_HULL.height + LIFT_ROPE.carrier + CAT_ROAD.headroom,
+} as const;
+
+/** What the machine is against where the haul rope hangs too low to pass under. */
+export const CAT_LOW_ROPE = 'the low haul rope of the Stormline Chair';
 
 /** What the machine is against where its road ends at the far side of the unloading bay. */
 export const CAT_BAY_END = 'the end of the unloading bay';
@@ -232,8 +257,9 @@ function wayRound(edge: RouteEdge, box: Box): Vec[] | null {
 
 const clearanceFor = (gap: number, least: number, most: number): number => clamp(gap - CAT_ROAD.lane, least, most);
 
-function survey(): { walls: Wall[]; posts: Post[]; bypasses: CatBypass[] } {
+function survey(): { walls: Wall[]; canopies: Wall[]; posts: Post[]; bypasses: CatBypass[] } {
   const walls: Wall[] = [];
+  const canopies: Wall[] = [];
   const posts: Post[] = [];
   const bypasses: CatBypass[] = [];
   for (const plan of STRUCTURE_PLANS) {
@@ -257,17 +283,96 @@ function survey(): { walls: Wall[]; posts: Post[]; bypasses: CatBypass[] } {
       }
     }
   }
+  // The canopy of a lift terminal is lower than the machine's roof: nothing of it goes under one. A road that runs
+  // on under one has no way round. It ends there, for the machine.
+  for (const terminal of TERMINAL_PLANS) {
+    const mass: Box = { left: terminal.anchor.x - terminal.w / 2, right: terminal.anchor.x + terminal.w / 2, top: terminal.anchor.y - terminal.d / 2, bottom: terminal.anchor.y + terminal.d / 2 };
+    let gap = Infinity;
+    for (const edge of ROADS) {
+      let nearest = Infinity;
+      for (let i = 1; i < edge.points.length; i++) nearest = Math.min(nearest, gapTo(mass, edge.points[i - 1], edge.points[i]));
+      if (nearest > 0) gap = Math.min(gap, nearest);
+    }
+    const clearance = clearanceFor(gap, CAT_ROAD.body, CAT_ROAD.hull);
+    canopies.push({ ...grown(mass, clearance), mass, clearance, kind: `the canopy of the ${terminal.name}` });
+  }
   const post = (pos: Vec, kind: string): void => {
     posts.push({ pos, kind, r: clearanceFor(catRoadDistance(pos), CAT_ROAD.post + CAT_ROAD.body, CAT_ROAD.post + CAT_ROAD.hull) });
   };
   for (const terminal of TERMINAL_PLANS) for (const leg of terminal.legs) post({ x: terminal.anchor.x + leg.x, y: terminal.anchor.y + leg.y }, `a leg of the ${terminal.name}`);
   for (const tower of LIFT_TOWERS) post(tower.pos, 'a lift tower');
-  return { walls, posts, bypasses };
+  return { walls, canopies, posts, bypasses };
 }
 
 const BUILT = survey();
 const WALLS: readonly Wall[] = BUILT.walls;
+const CANOPIES: readonly Wall[] = BUILT.canopies;
 const POSTS: readonly Post[] = BUILT.posts;
+
+/** The lift line from the base terminal to the summit one: how long it is, which way it runs, and which way is across it. */
+const LINE = (() => {
+  const length = dist(LIFT.base, LIFT.top);
+  const along = { x: (LIFT.top.x - LIFT.base.x) / length, y: (LIFT.top.y - LIFT.base.y) / length };
+  return { length, along, across: { x: -along.y, y: along.x } };
+})();
+
+/** A stretch of the lift line where the haul rope hangs too low for the machine: from and to, as distances up the line from the base terminal. */
+interface LowRope {
+  from: number;
+  to: number;
+}
+
+/**
+ * Where the rope is too low, read off the lift's own section standing on the mountain's own snow: at each terminal,
+ * where it comes down to boarding height, and wherever else a tower does not carry it high enough.
+ */
+function lowRope(): LowRope[] {
+  const lift = liftProfile(terrainHeight);
+  const runs: LowRope[] = [];
+  let open: LowRope | null = null;
+  const steps = Math.ceil(LINE.length / CAT_ROAD.ropeStep);
+  for (let i = 0; i <= steps; i++) {
+    const up = (i / steps) * LINE.length;
+    const y = LIFT.base.y + LINE.along.y * up;
+    let clear = Infinity;
+    for (const side of [-1, 1]) {
+      const [x, , height] = lift.cable(y, side);
+      clear = Math.min(clear, height - terrainHeight(x, y));
+    }
+    if (clear < CAT_ROPE_CLEAR.anywhere) {
+      if (open) open.to = up;
+      else runs.push((open = { from: up, to: up }));
+    } else open = null;
+  }
+  // Read a step coarse, so a step is given away at each end; the ends at the terminals run on under their canopies.
+  return runs.map((run) => ({ from: run.from <= 0 ? -Infinity : run.from - CAT_ROAD.ropeStep, to: run.to >= LINE.length ? Infinity : run.to + CAT_ROAD.ropeStep }));
+}
+
+const LOW_ROPE: readonly LowRope[] = lowRope();
+/** How far either side of the lift line the middle of the machine is kept where the rope is low: the rope, and half its width. */
+const ROPE_REACH = LIFT_ROPE.offset + CAT_ROAD.hull;
+
+/**
+ * How far inside the ground under a low rope a point is, and the way out of it. Nothing outside it. The machine
+ * is kept half its width from the rope either side, and half its width short of where the rope gets low.
+ */
+function underRope(p: Vec): { depth: number; out: Vec } | null {
+  const dx = p.x - LIFT.base.x;
+  const dy = p.y - LIFT.base.y;
+  const up = dx * LINE.along.x + dy * LINE.along.y;
+  const off = dx * LINE.across.x + dy * LINE.across.y;
+  const side = ROPE_REACH - Math.abs(off);
+  if (side <= 0) return null;
+  for (const run of LOW_ROPE) {
+    const below = up - (run.from - CAT_ROAD.hull);
+    const above = run.to + CAT_ROAD.hull - up;
+    if (below <= 0 || above <= 0) continue;
+    const sign = off < 0 ? -1 : 1;
+    if (side <= below && side <= above) return { depth: side, out: { x: LINE.across.x * sign, y: LINE.across.y * sign } };
+    return below < above ? { depth: below, out: { x: -LINE.along.x, y: -LINE.along.y } } : { depth: above, out: { ...LINE.along } };
+  }
+  return null;
+}
 const BYPASSES: readonly CatBypass[] = BUILT.bypasses;
 /** Beyond this from every point of a bypass, it is not the lane a machine is nearest. */
 const BYPASS_REACH = 240;
@@ -278,19 +383,101 @@ const BYPASS_BOUNDS: readonly Box[] = BYPASSES.map((way) => ({
   bottom: Math.max(...way.points.map((p) => p.y)) + BYPASS_REACH,
 }));
 
-/** The approach to the Base Aid Station: the machine's road as far as the end of its unloading bay, and no further. */
+/**
+ * Where a road stops being the machine's short of the end of it. The approach to the Base Aid Station is its road
+ * as far as the end of its unloading bay; a road that runs on under the lift is its road as far as its blade can
+ * go with the roof clear.
+ */
+interface RoadEnd {
+  edge: RouteEdge;
+  /** How far along the road, from its `a` end, the machine's part of it stops. */
+  limit: number;
+  /** Which part is not its: beyond `limit`, toward the `b` end, or short of it, toward the `a` end. */
+  beyond: 1 | -1;
+  kind: string;
+}
+
 const BAY_ROAD = ROADS.find((edge) => edge.id === AID_UNLOAD.road) as RouteEdge;
 const BAY_END = AID_UNLOAD.along + CAT_ROAD.bayEnd;
+const BAY_STOP: RoadEnd = { edge: BAY_ROAD, limit: BAY_END, beyond: 1, kind: CAT_BAY_END };
+
+/** What hangs too low over a point, with no room kept from it: only what is straight overhead. */
+function hanging(p: Vec, room: number): string | null {
+  for (const canopy of CANOPIES) if (offWall(canopy.mass, p) < room) return canopy.kind;
+  const dx = p.x - LIFT.base.x;
+  const dy = p.y - LIFT.base.y;
+  const up = dx * LINE.along.x + dy * LINE.along.y;
+  const off = Math.abs(dx * LINE.across.x + dy * LINE.across.y);
+  if (off >= LIFT_ROPE.offset + room) return null;
+  return LOW_ROPE.some((run) => up > run.from - room && up < run.to + room) ? CAT_LOW_ROPE : null;
+}
+
+/** What hangs too low over any part of the machine, stood at a point and pointed along a heading. */
+function overHull(at: Vec, heading: number): string | null {
+  const fx = Math.cos(heading);
+  const fy = Math.sin(heading);
+  const l = CAT_HULL.length / 2;
+  const w = CAT_HULL.width / 2;
+  for (let i = -8; i <= 8; i++) {
+    for (let j = -4; j <= 4; j++) {
+      const along = (i / 8) * l;
+      const across = (j / 4) * w;
+      const what = hanging({ x: at.x + fx * along - fy * across, y: at.y + fy * along + fx * across }, CAT_ROAD.headroom);
+      if (what) return what;
+    }
+  }
+  return null;
+}
 
 /**
- * How far down the approach past the end of the unloading bay a point is. Nothing short of it, and nothing for a
- * point that is nearer some other road the machine uses: only what the approach itself leads to is beyond it.
+ * The roads that run on under the lift, and how far up each the machine goes: followed down its middle, as far as
+ * the whole of it, blade to hitch, is out from under whatever hangs lower than its roof.
  */
-function pastBay(p: Vec): number {
-  const { along, distance } = closestPointOnPolyline(p, BAY_ROAD.points);
-  // The receiving door and building can resolve to the bay, but a distant parallel road or terminal cannot.
-  if (along <= BAY_END || distance > EVAC.deliverRange) return 0;
-  return nearestOnNetwork(p, 'snowcat')?.edge === BAY_ROAD ? along - BAY_END : 0;
+function underLift(): RoadEnd[] {
+  const ends: RoadEnd[] = [];
+  for (const edge of ROADS) {
+    for (const beyond of [-1, 1] as const) {
+      const end = beyond < 0 ? 0 : edge.length;
+      if (!hanging(pointAlong(edge.points, end), 0)) continue;
+      let kind: string = CAT_LOW_ROPE;
+      let limit = end;
+      for (let run = 0; run <= edge.length; run += 2) {
+        const along = end - beyond * run;
+        const at = pointAlong(edge.points, along);
+        const ahead = pointAlong(edge.points, clamp(along + beyond * 2, 0, edge.length));
+        const behind = pointAlong(edge.points, clamp(along - beyond * 2, 0, edge.length));
+        const what = overHull(at, Math.atan2(ahead.y - behind.y, ahead.x - behind.x));
+        limit = along;
+        if (!what) break;
+        kind = what;
+      }
+      ends.push({ edge, limit, beyond, kind });
+    }
+  }
+  return ends;
+}
+
+const LIFT_STOPS: readonly RoadEnd[] = underLift();
+
+/**
+ * How far past the end of the machine's part of a road a point is. Nothing short of it, and nothing for a point
+ * that is nearer some other road the machine uses: only what that road itself leads to is beyond it.
+ */
+function pastEnd(stop: RoadEnd, p: Vec): number {
+  const { along, distance } = closestPointOnPolyline(p, stop.edge.points);
+  const past = (along - stop.limit) * stop.beyond;
+  // The receiving door and nearby landmarks can resolve to the stop; a distant parallel road cannot.
+  if (past <= 0 || distance > EVAC.deliverRange) return 0;
+  return nearestOnNetwork(p, 'snowcat')?.edge === stop.edge ? past : 0;
+}
+
+/** How far down the approach past the end of the unloading bay a point is. */
+const pastBay = (p: Vec): number => pastEnd(BAY_STOP, p);
+
+/** What the machine would be under at a point that is past where its road ends under the lift. Null anywhere else. */
+function pastLift(p: Vec): RoadEnd | null {
+  for (const stop of LIFT_STOPS) if (pastEnd(stop, p) > 0) return stop;
+  return null;
 }
 
 /** The ways round the buildings that stand on a snowcat road. */
@@ -391,7 +578,7 @@ const against = (wall: Wall, p: Vec): boolean => offWall(wall.mass, p) < wall.cl
 
 /**
  * What the machine runs into on this move: a building's wall, a leg of a lift terminal or a lift tower, wherever
- * it stands. A move that takes it out of something it is already against, or along it, is always allowed.
+ * it stands, and the canopy of a terminal or the haul rope where they hang lower than its roof. A move that takes it out of something it is already against, or along it, is always allowed.
  */
 export function catSolid(from: Vec, to: Vec): SnowcatSolid | null {
   for (const post of POSTS) {
@@ -405,12 +592,25 @@ export function catSolid(from: Vec, to: Vec): SnowcatSolid | null {
     const m = wall.mass;
     return { normal: { x: (to.x - clamp(to.x, m.left, m.right)) / d, y: (to.y - clamp(to.y, m.top, m.bottom)) / d }, kind: wall.kind };
   }
-  const past = pastBay(to);
-  if (past > 0 && past > pastBay(from) + 1e-9) {
-    // The end of the bay is a stop, not a wall to slide along: it faces whatever is driven into it, so the machine
-    // stands where it met it, in the bay, instead of being carried across the road and out of it.
+  for (const canopy of CANOPIES) {
+    const d = offWall(canopy.mass, to);
+    if (d >= canopy.clearance || d >= offWall(canopy.mass, from) - 1e-9) continue;
+    if (d <= 0) return { normal: wayOut(canopy.mass, to), kind: canopy.kind };
+    const m = canopy.mass;
+    return { normal: { x: (to.x - clamp(to.x, m.left, m.right)) / d, y: (to.y - clamp(to.y, m.top, m.bottom)) / d }, kind: canopy.kind };
+  }
+  const rope = underRope(to);
+  if (rope && rope.depth > (underRope(from)?.depth ?? 0) + 1e-9) return { normal: rope.out, kind: CAT_LOW_ROPE };
+  for (const stop of [BAY_STOP, ...LIFT_STOPS]) {
+    const past = pastEnd(stop, to);
+    if (past <= 0 || past <= pastEnd(stop, from) + 1e-9) continue;
+    // The end of its road is a stop, not a wall to slide along: it faces whatever is driven into it, so the machine
+    // stands where it met it, in the bay or short of the lift, instead of being carried across the road and out of it.
     const run = dist(from, to);
-    return { normal: run > 1e-9 ? { x: (from.x - to.x) / run, y: (from.y - to.y) / run } : { x: -Math.cos(AID_UNLOAD.heading), y: -Math.sin(AID_UNLOAD.heading) }, kind: CAT_BAY_END };
+    if (run > 1e-9) return { normal: { x: (from.x - to.x) / run, y: (from.y - to.y) / run }, kind: stop.kind };
+    const here = pointAlong(stop.edge.points, stop.limit);
+    const on = pointAlong(stop.edge.points, clamp(stop.limit + stop.beyond, 0, stop.edge.length));
+    return { normal: { x: here.x - on.x, y: here.y - on.y }, kind: stop.kind };
   }
   return null;
 }
@@ -422,7 +622,33 @@ export function catSolid(from: Vec, to: Vec): SnowcatSolid | null {
 export function catInSolid(p: Vec): string | null {
   for (const post of POSTS) if (dist(post.pos, p) < post.r) return post.kind;
   for (const wall of WALLS) if (against(wall, p)) return wall.kind;
-  return pastBay(p) > 0 ? CAT_BAY_END : null;
+  return catOverhead(p) ?? (pastBay(p) > 0 ? CAT_BAY_END : null);
+}
+
+/**
+ * What hangs too low for the machine to stand at a point: the canopy of a lift terminal or the haul rope where it
+ * comes down to one, beside it or ahead of its blade on a road that runs on under them. Null where there is headroom.
+ */
+export function catOverhead(p: Vec): string | null {
+  for (const canopy of CANOPIES) if (against(canopy, p)) return canopy.kind;
+  return underRope(p) ? CAT_LOW_ROPE : (pastLift(p)?.kind ?? null);
+}
+
+/** The nearest place on the middle of a road open to the machine where it can stand, to somewhere it cannot. */
+function nearestStand(target: Vec, rules: CatRules): Vec | null {
+  let best: Vec | null = null;
+  let bestD = Infinity;
+  for (const edge of ROADS) {
+    if (rules.shut.has(edge.id)) continue;
+    for (let along = 0; along <= edge.length; along += CAT_ROAD.ropeStep) {
+      const p = pointAlong(edge.points, along);
+      const d = dist(p, target);
+      if (d >= bestD || catInSolid(p) || rules.debris(p)) continue;
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
 }
 
 /**
@@ -436,12 +662,14 @@ export function catBayFor(target: Vec): Vec | null {
 /**
  * Where the machine can stand for somewhere it was sent. That place itself, unless something is built there (a
  * point on Cache Road under the Patrol Hut): then the nearest place beside it that is on its road. Somewhere
- * beyond its unloading bay is the bay.
+ * beyond its unloading bay is the bay, and somewhere under the lift is as near as its road comes with headroom.
  */
 export function catReach(target: Vec, rules: CatRules): Vec {
   const bay = catBayFor(target);
   if (bay) return bay;
   if (!catInSolid(target)) return target;
+  // Under the lift there is no standing beside it: the place is as far up its road as the machine goes.
+  if (catOverhead(target)) return nearestStand(target, rules) ?? target;
   const out = 1;
   const beside: Vec[] = [];
   for (const wall of WALLS) {

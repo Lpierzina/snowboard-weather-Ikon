@@ -528,8 +528,8 @@ const HOMEWARD_BASE_VIA: Vec[] = [{ x: 1650, y: 4000 }];
 const HOMEWARD_LODGE_VIA: Vec[] = [
   { x: 1745, y: 3695 },
   { x: 1520, y: 3700 },
-  { x: 1492, y: 3790 },
-  { x: 1490, y: 4180 },
+  { x: 1482, y: 3790 },
+  { x: 1480, y: 4180 },
 ];
 
 function edge(id: string, name: string, kind: EdgeKind, a: NodeId, b: NodeId, via: Vec[] = [], zoneId?: ManagedZoneId): RouteEdge {
@@ -542,8 +542,11 @@ export const EDGES: readonly RouteEdge[] = [
     { x: 1080, y: 3950 },
     { x: 1280, y: 3400 },
     { x: 1500, y: 2900 },
+    // Round the foot of Tower Three, not at it: the road comes to the junction square across the line from the tower,
+    // so the blade of a machine following it passes the tower's side on, and goes on the same way beyond.
+    { x: 1590, y: 2515 },
   ]),
-  edge('cache-road-upper', 'Cache Road', 'cat-track', 'tower-three', 'junction'),
+  edge('cache-road-upper', 'Cache Road', 'cat-track', 'tower-three', 'junction', [{ x: 1735, y: 2572 }]),
   edge('homeward-summit', 'Homeward', 'groomed', 'summit', 'cache', [
     { x: 1960, y: 1150 },
     { x: 2080, y: 1600 },
@@ -604,7 +607,7 @@ export const EDGES: readonly RouteEdge[] = [
 
 /**
  * Roads wide enough for a snowcat that it is kept off all the same. The piste to the chair and the lift's own apron
- * run under the base terminal of the Summit Express, where the rope is at boarding height and the machine is taller
+ * run under the base terminal of the Stormline Chair, where the rope is at boarding height and the machine is taller
  * than that: it takes the Lodge arm or the Aid Station Y instead. The flat approach to the receiving door from the
  * Base Lodge is for sleds, snowmobiles and people on foot: the machine comes in from above and unloads in its bay.
  */

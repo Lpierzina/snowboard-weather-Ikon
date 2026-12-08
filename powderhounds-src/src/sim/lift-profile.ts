@@ -1,4 +1,4 @@
-// The Summit Express in section: how high its haul rope hangs over the snow at every point up the lift line. The
+// The Stormline Chair in section: how high its haul rope hangs over the snow at every point up the lift line. The
 // terminals and the towers stand where resort.ts has them, and nothing here moves them. The built mountain strings
 // its rope and hangs its chairs from this profile, and the snowcat's rules read the same one, so the rope a machine
 // is drawn passing under is the rope its road was measured against.
@@ -15,12 +15,15 @@ export const LIFT_ROPE = {
   /** At a terminal the rope is at boarding height: a chair's seat is level with the snow. */
   terminalHead: 63,
   /**
-   * At each tower, from the bottom up. Tall enough that a loaded chair clears the roof of the snowcat where its
-   * roads pass under the line: Homeward's arm to the Base Lodge below Tower One, Cache Road at Tower Three and the
-   * High Traverse at Tower Four. Tower One is the tallest because the rope has to be that high so soon after it
-   * leaves the base terminal. `tests/snowcat-clearance.spec.ts` holds every one of those crossings to it.
+   * At each tower, from the bottom up. Towers One to Four are tall enough that a loaded chair clears the roof of the
+   * snowcat where its roads pass under the line: Homeward's arm to the Base Lodge below Tower One, Cache Road at
+   * Tower Three (under the span from Tower Two) and the High Traverse at Tower Four. Tower One is the tallest
+   * because the rope has to be that high so soon after it leaves the base terminal, and Tower Four is a little
+   * taller than its neighbours so that Tower Five can stay as it was: no road of the machine's passes under the
+   * rope above the High Traverse, and it comes down to the summit terminal at boarding height.
+   * `tests/snowcat-clearance.spec.ts` holds every one of those crossings to it.
    */
-  towerHeads: [270, 200, 200, 200, 200],
+  towerHeads: [284, 200, 200, 220, 77],
   /** The most a span sags at its middle, and the least the rope keeps above the snow under it. */
   sag: 13,
   ground: 16,

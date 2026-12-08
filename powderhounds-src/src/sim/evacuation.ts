@@ -133,8 +133,9 @@ export function drainPatient(patient: PatientState, weather: Weather, dt: number
 export function catParkingSpot(node: NodeId): Vec {
   const p = NODES[node];
   if (node === CAT_STAGED_NODE) return { x: p.x - 4, y: p.y + 6 };
-  // Beside the junction at the Base Lodge, on the snow the machine's own roads cover: clear of the lift maze.
-  if (node === CAT_BASE_NODE) return { x: p.x + 40, y: p.y + 12 };
+  // Beside the junction at the Base Lodge, on Base Flats where the machine's own roads meet: clear of the lift
+  // terminal and the lift maze, and as far from the first bend of its climb as the junction is.
+  if (node === CAT_BASE_NODE) return { x: p.x - 30, y: p.y + 15 };
   return { x: p.x, y: p.y };
 }
 
