@@ -196,18 +196,33 @@ describe('the haul rope clears the roof', () => {
     let lowest = Infinity;
     let endOn = Infinity;
     let stood = 0;
+    // Whether the middle of a machine may be at a place: looked up once for each, on a grid.
+    const GRID = 6;
+    const may = new Map<number, boolean>();
+    const standable = (gx: number, gy: number): boolean => {
+      const key = gx * 4096 + gy;
+      let ok = may.get(key);
+      if (ok === undefined) {
+        const at = { x: gx * GRID, y: gy * GRID };
+        ok = !catInSolid(at) && catAllowed(at, OPEN);
+        may.set(key, ok);
+      }
+      return ok;
+    };
+    const cells = Math.ceil(CAT_HULL.swing / GRID);
     for (const rope of ROPE) {
       if (rope.clear >= CAT_ROPE_CLEAR.road + 60) continue;
       // Everywhere the middle of a machine could be with this piece of rope over some part of it.
-      for (let dx = -CAT_HULL.swing; dx <= CAT_HULL.swing; dx += 6) {
-        for (let dy = -CAT_HULL.swing; dy <= CAT_HULL.swing; dy += 6) {
-          const at = { x: rope.at.x + dx, y: rope.at.y + dy };
-          const reach = Math.hypot(dx, dy);
-          if (reach > CAT_HULL.swing || catInSolid(at) || !catAllowed(at, OPEN)) continue;
+      const cx = Math.round(rope.at.x / GRID);
+      const cy = Math.round(rope.at.y / GRID);
+      for (let gx = cx - cells; gx <= cx + cells; gx++) {
+        for (let gy = cy - cells; gy <= cy + cells; gy++) {
+          const reach = Math.hypot(gx * GRID - rope.at.x, gy * GRID - rope.at.y);
+          if (reach > CAT_HULL.swing || !standable(gx, gy)) continue;
           stood++;
           // Half its width is under the rope whichever way it is turned.
           if (reach <= half.w) {
-            expect(rope.clear, `rope at ${Math.round(rope.at.x)},${Math.round(rope.at.y)} over a machine at ${Math.round(at.x)},${Math.round(at.y)}`).toBeGreaterThanOrEqual(CAT_ROPE_CLEAR.anywhere);
+            expect(rope.clear, `rope at ${Math.round(rope.at.x)},${Math.round(rope.at.y)} over a machine at ${gx * GRID},${gy * GRID}`).toBeGreaterThanOrEqual(CAT_ROPE_CLEAR.anywhere);
             lowest = Math.min(lowest, rope.clear);
           } else endOn = Math.min(endOn, rope.clear);
         }
