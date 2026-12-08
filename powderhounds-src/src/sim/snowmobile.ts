@@ -546,11 +546,13 @@ export const SNOWMOBILE = {
   shovelFirm: 6,
   towFirm: 8,
   /**
-   * Bouncing. The wait before the next one when it was a shove at a stuck sled, and when it lifted a digging
-   * track. On a track at least `bounceFrom` dug in it takes `bounceUnload` off the bog and holds the track up
-   * for `bounceFirm` seconds. It moves the suspension and nothing else: the sled stays on the snow.
+   * Bouncing. The wait before the next one when it was a shove at a stuck sled, what that shove is worth beside
+   * a pedal's, and the wait when it lifted a digging track. On a track at least `bounceFrom` dug in it takes
+   * `bounceUnload` off the bog and holds the track up for `bounceFirm` seconds. It moves the suspension and
+   * nothing else: the sled stays on the snow.
    */
   bounceRock: 0.35,
+  bounceShove: 1.1,
   bounceRide: 1.1,
   bounceFrom: 0.12,
   bounceUnload: 0.45,
@@ -561,15 +563,14 @@ export const SNOWMOBILE = {
    * Pivoting. It has let go altogether by `pivotOut` times the mode's `pivotSpeed`, and comes on and off at
    * `pivotEase` a second. It swings the sled no further across a slope than `pivotSide` of what would slide or
    * roll it, easing off over the last `pivotSoft` of that. The nose and the tail are `pivotReach` from the middle,
-   * and `solid` is asked about the next `pivotSweep` radians of the arc each would make. A bogged sled is heaved
-   * round at `pivotBogged` of the rate.
+   * and `solid` is asked about the arc each is about to make. A bogged sled is heaved round at `pivotBogged` of
+   * the rate.
    */
   pivotOut: 1.6,
   pivotEase: 10,
   pivotSide: 0.8,
   pivotSoft: 0.15,
   pivotReach: 10,
-  pivotSweep: 0.15,
   pivotBogged: 0.35,
   /**
    * A shove is a pedal pressed past `rockPress` the other way from the last one, or pressed again after being let
@@ -1070,37 +1071,36 @@ const edgeHoldOf = (s: SnowmobileState, kind: SnowmobileSnow, vf: number): numbe
   s.mode === 'arcade' && kind === 'packed' ? 390 * (1 - smooth(Math.abs(vf) / 55)) : 0;
 
 /**
- * The yaw a full pivot gives, in radians a second: toward the bars, at `rate` on packed snow and less where the
- * skis have less to turn on. It is cut back to nothing where going further would put the sled across a slope it
- * could not sit on, or would carry its nose or its tail into something solid. Turning back the other way is
- * never held. A pivot does not move the sled, so no line it may not cross comes into it.
+ * The share of a pivot toward `way` (1 to the right, -1 to the left) that the slope leaves open: all of it on
+ * ground the sled can sit across, none where going further would put it across a slope it would slide or roll on.
+ * Turning back toward the fall line is always open.
  */
-function pivotYaw(s: SnowmobileState, world: SnowmobileWorld, T: SnowmobileTuning, slope: Slope, kind: SnowmobileSnow, hold: number, rate: number): number {
+function pivotRoom(T: SnowmobileTuning, slope: Slope, snow: SnowmobileSnowFeel, hold: number, way: number): number {
   const R = SNOWMOBILE;
-  const snow = SNOWMOBILE_SNOW[kind];
-  const yaw = s.steer * snow.steer * rate;
-  s.pivotLimit = false;
-  if (yaw === 0) return 0;
+  if (Math.sign(slope.right) * -slope.ahead * way <= 0) return 1;
   const safe = R.pivotSide * Math.min(T.tipAt, ((T.sideGrip + hold) * snow.grip) / R.gravity);
-  const worse = Math.sign(slope.right) * -slope.ahead * yaw > 0;
-  const room = worse ? 1 - smooth((Math.abs(slope.right) - safe * (1 - R.pivotSoft)) / (safe * R.pivotSoft)) : 1;
-  let clear = true;
-  if (world.solid && room > 0) {
-    const next = s.heading + Math.sign(yaw) * R.pivotSweep;
-    for (const end of [R.pivotReach, -R.pivotReach]) {
-      const from = { x: s.x + Math.cos(s.heading) * end, y: s.y + Math.sin(s.heading) * end };
-      const to = { x: s.x + Math.cos(next) * end, y: s.y + Math.sin(next) * end };
-      const hit = world.solid(from, to);
-      if (!hit) continue;
-      // As with a move: something the end is already swinging clear of does not hold it.
-      const into = hit.normal ? (to.x - from.x) * hit.normal.x + (to.y - from.y) * hit.normal.y : Number.NaN;
-      if (into > 0) continue;
-      clear = false;
-      break;
-    }
+  return 1 - smooth((Math.abs(slope.right) - safe * (1 - R.pivotSoft)) / (safe * R.pivotSoft));
+}
+
+/**
+ * Whether a pivoting sled's nose or tail would run into something solid if the sled, now at `at` and pointed
+ * along `heading`, were turned through `turn` radians where it sits and then carried over `dx`, `dy`. Asked
+ * about what a slice is actually about to do, so nothing wider than a slice's swing can be passed over, and
+ * whatever is already beside an end when a pivot starts is met.
+ */
+function pivotStruck(world: SnowmobileWorld, at: Vec, heading: number, turn: number, dx: number, dy: number): boolean {
+  if (!world.solid || (turn === 0 && dx === 0 && dy === 0)) return false;
+  for (const end of [SNOWMOBILE.pivotReach, -SNOWMOBILE.pivotReach]) {
+    const from = { x: at.x + Math.cos(heading) * end, y: at.y + Math.sin(heading) * end };
+    const to = { x: at.x + dx + Math.cos(heading + turn) * end, y: at.y + dy + Math.sin(heading + turn) * end };
+    const hit = world.solid(from, to);
+    if (!hit) continue;
+    // As with a move: something that end is already going clear of does not hold it.
+    const into = hit.normal ? (to.x - from.x) * hit.normal.x + (to.y - from.y) * hit.normal.y : Number.NaN;
+    if (into > 0) continue;
+    return true;
   }
-  s.pivotLimit = !clear || room < 0.5;
-  return clear ? yaw * room : 0;
+  return false;
 }
 
 /**
@@ -1119,7 +1119,15 @@ function rockFree(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld
   if (s.pivot > 0) {
     const slope = slopeUnder(s, world, Math.cos(s.heading), Math.sin(s.heading));
     const kind = snowOf(world, s.x, s.y);
-    s.yawRate = pivotYaw(s, world, T, slope, kind, edgeHoldOf(s, kind, 0), T.pivotRate * R.pivotBogged) * s.pivot;
+    const snow = SNOWMOBILE_SNOW[kind];
+    const want = s.steer * snow.steer * T.pivotRate * R.pivotBogged * s.pivot;
+    const room = want !== 0 ? pivotRoom(T, slope, snow, edgeHoldOf(s, kind, 0), Math.sign(want)) : 1;
+    s.yawRate = want * room;
+    s.pivotLimit = room < 0.5;
+    if (pivotStruck(world, here(s), s.heading, s.yawRate * h, 0, 0)) {
+      s.yawRate = 0;
+      s.pivotLimit = true;
+    }
     s.heading = wrap(s.heading + s.yawRate * h);
     s.snow = kind;
     s.grade = -slope.ahead;
@@ -1134,7 +1142,7 @@ function rockFree(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld
     s.bounces++;
     s.bounceWait = R.bounceRock;
     s.suspensionRate += R.joltKick;
-    if (!s.buried) s.rock += T.rockGain;
+    if (!s.buried) s.rock += T.rockGain * R.bounceShove;
     out.events.push({ kind: 'bounce', what: s.buried ? 'buried' : 'rock', at: here(s), strength: s.buried ? 0 : clamp(s.rock, 0, 1) });
   }
   if (push === 0 && s.rockBeat >= R.rockBeat) s.rockDir = 0;
@@ -1177,11 +1185,13 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
   let vl = -s.vx * fy + s.vy * fx;
 
   // The pivot: all the way on at a crawl, gone by a walking pace, and never off the snow. It takes the drive
-  // away as it comes on, so a sled that is swinging round is not also setting off, digging in or crossing a line.
+  // away at once and gives it back as it lets go, so a sled that is swinging round is not also setting off,
+  // digging in or crossing a line.
   const creep = Math.hypot(vf, vl);
   const engage = p.pivot === true && p.assistHeading === undefined && grounded
     ? 1 - smooth((creep - T.pivotSpeed) / (T.pivotSpeed * (R.pivotOut - 1)))
     : 0;
+  const pivoting = engage > 0 || s.pivot > 0;
   s.pivot = ease(s.pivot, engage, R.pivotEase, h);
   s.pivotLimit = false;
 
@@ -1203,7 +1213,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     s.shift = 0;
     out.events.push({ kind: 'engine', what: 'forward', at: here(s), strength: p.throttle });
   }
-  const go = (s.reverse ? p.brake : p.throttle) * (1 - s.pivot);
+  const go = (s.reverse ? p.brake : p.throttle) * (1 - Math.max(s.pivot, engage));
   const stop = s.reverse ? p.throttle : p.brake;
   s.throttle = ease(s.throttle, go, go > s.throttle ? T.throttleUp : T.throttleDown, h);
   s.brake = ease(s.brake, stop, stop > s.brake ? T.brakeUp : R.brakeDown, h);
@@ -1234,12 +1244,30 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     const edgeHold = edgeHoldOf(s, kind, vf);
     const budget = (T.sideGrip + edgeHold) * snow.grip * slope.level;
     const steered = (s.steer * snow.steer * vf) / (T.radius + Math.abs(vf) * T.radiusPerSpeed);
-    // Pivoting, the nose goes the way the bars are turned in either gear.
-    const swung = s.pivot > 0 ? pivotYaw(s, world, T, slope, kind, edgeHold, T.pivotRate) : 0;
+    // Pivoting, the nose goes the way the bars are turned in either gear, as far as the slope leaves it room.
+    let swung = 0;
+    if (s.pivot > 0) {
+      swung = s.steer * snow.steer * T.pivotRate;
+      const room = swung !== 0 ? pivotRoom(T, slope, snow, edgeHold, Math.sign(swung)) : 1;
+      s.pivotLimit = room < 0.5;
+      swung *= room;
+    }
     const yaw = p.assistHeading !== undefined && Math.abs(vf) < 70
       ? clamp(wrap(p.assistHeading - s.heading) * 6, -3.2, 3.2)
       : steered * (1 - s.pivot) + swung * s.pivot;
     s.yawRate = ease(s.yawRate, yaw, T.yawResponse, h);
+    if (pivoting && s.yawRate !== 0) {
+      // The sled answers the bars with a lag, so it is the turn it is really about to make that is held to the
+      // slope's limit and stopped short of anything solid, not the one being asked for. The swing dies away
+      // with the pivot: let go, the sled is left with no more turn than its skis are giving it.
+      const way = Math.sign(s.yawRate);
+      const most = snow.steer * T.pivotRate * pivotRoom(T, slope, snow, edgeHold, way) * s.pivot + Math.abs(steered) * (1 - s.pivot);
+      if (Math.abs(s.yawRate) > most) s.yawRate = way * most;
+      if (pivotStruck(world, here(s), s.heading, s.yawRate * h, 0, 0)) {
+        s.yawRate = 0;
+        s.pivotLimit = true;
+      }
+    }
     const turn = s.yawRate * h;
     // The snow carries the sled's momentum round with the skis as far as it can hold; the rest goes straight on
     // and shows up as slip.
@@ -1367,6 +1395,16 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
   const fromY = s.y;
   const was = s.status;
   let moved = travel(s, world, T, h, out);
+  // A sled being pivoted is still creeping as the pivot takes hold. Its ends are looked after then as well: what
+  // is left of its roll does not carry the nose or the tail into something the swing was stopped short of.
+  if (grounded && (engage > 0 || s.pivot >= 0.5) && s.status === was
+    && pivotStruck(world, { x: fromX, y: fromY }, s.heading, 0, s.x - fromX, s.y - fromY)) {
+    s.x = fromX;
+    s.y = fromY;
+    s.vx = s.vy = 0;
+    moved = 0;
+    s.pivotLimit = true;
+  }
   let under = heightOf(world, s.x, s.y, s.ground);
   // Snow that stands up in front of the sled like a wall is one, whatever the caller's `solid` says.
   if (under - s.z > R.stepUp && under - s.z > R.wallGrade * moved && moved > 0) {
