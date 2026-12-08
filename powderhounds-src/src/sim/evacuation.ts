@@ -5,7 +5,7 @@
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, lerp, pointAlong } from './geometry';
 import type { NodeId, RouteEdge } from './resort';
-import { EDGES, LANDMARKS, NODES } from './resort';
+import { AID_BAY, EDGES, LANDMARKS, NODES } from './resort';
 import { findRoute, followPath, remainingPath } from './routes';
 import type { Condition, HelicopterState, PatientState, SnowcatState, Weather } from './types';
 
@@ -29,18 +29,18 @@ export const EVAC = {
   handoffRange: 110,
 } as const;
 
-/** The road a snowcat comes in to the Base Aid Station on: from the junction at the Base Lodge to the `aid` node, in front of the receiving door. */
-const AID_APPROACH = EDGES.find((edge) => edge.id === 'base-flats-aid') as RouteEdge;
+/** The road a snowcat comes in to the Base Aid Station on: the Aid Station Y, from the fork at Lower Homeward down to the `aid` node, in front of the receiving door. */
+const AID_APPROACH = EDGES.find((edge) => edge.id === AID_BAY.road) as RouteEdge;
 
-/** How far down that road from the junction the marked bay is. */
-const AID_BAY_ALONG = 22;
+/** How far down that road from the fork the marked bay is. */
+const AID_BAY_ALONG = AID_BAY.along;
 
 /**
  * The marked unloading bay for a snowcat at the Base Aid Station: where the driven machine is stopped to hand the
- * patient over. It is on the middle of the approach road, at the head of it, which is the one stretch where a
- * machine 188 long and 96 across can be turned right round, from anywhere inside `radius`, with nothing in reach:
- * not the Aid Station, not the Base Lodge, not the lift terminal, not a tree. Further down, the road runs between
- * the lodge's east wing and two trees and ends 24 from the receiving wall, which is no place to park one.
+ * patient over. It is on the middle of the Aid Station Y, well up it from the door, on the groomed width of that
+ * road and in the clearing cut for it (`AID_BAY.clearing`), so a machine 188 long and 96 across can be turned right
+ * round, from anywhere inside `radius`, with nothing in reach: not the Aid Station, not the lift terminal, not a
+ * tree. Further down, the road ends 24 from the receiving wall, which is no place to park one.
  *
  * `radius` is how far from `center` the middle of the machine may stand, not the size of the machine: the paint
  * for a bay it fits in is its hull, laid along `heading`, the way the road runs there toward the door.
@@ -51,7 +51,7 @@ const AID_BAY_ALONG = 22;
 export const AID_UNLOAD: {
   readonly center: Vec;
   readonly radius: number;
-  /** The road it is on, how far down it from the junction, and how far that leaves to the end of it. */
+  /** The road it is on, how far down it from the fork, and how far that leaves to the end of it. */
   readonly road: string;
   readonly along: number;
   readonly setback: number;
@@ -133,7 +133,8 @@ export function drainPatient(patient: PatientState, weather: Weather, dt: number
 export function catParkingSpot(node: NodeId): Vec {
   const p = NODES[node];
   if (node === CAT_STAGED_NODE) return { x: p.x - 4, y: p.y + 6 };
-  if (node === CAT_BASE_NODE) return { x: p.x + 70, y: p.y + 12 };
+  // Beside the junction at the Base Lodge, on the snow the machine's own roads cover: clear of the lift maze.
+  if (node === CAT_BASE_NODE) return { x: p.x + 40, y: p.y + 12 };
   return { x: p.x, y: p.y };
 }
 

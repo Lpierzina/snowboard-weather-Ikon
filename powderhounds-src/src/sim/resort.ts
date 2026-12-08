@@ -6,7 +6,7 @@
 // knows about Phaser, the DOM or the browser.
 
 import type { Vec } from './geometry';
-import { closestPointOnPolyline, distanceToPolygonEdge, lerp, pointInPolygon, polylineLength } from './geometry';
+import { closestPointOnPolyline, distanceToPolygonEdge, lerp, pointAlong, pointInPolygon, polylineLength } from './geometry';
 
 export const WORLD = { width: 3200, height: 4800 } as const;
 
@@ -518,7 +518,19 @@ const HOMEWARD_MID_VIA: Vec[] = [
   { x: 2120, y: 2900 },
   { x: 1950, y: 3300 },
 ];
+/** The piste to the chair: the way skiers have always come down the last of Homeward, under the rope to the lift maze. */
 const HOMEWARD_BASE_VIA: Vec[] = [{ x: 1650, y: 4000 }];
+/**
+ * The Lodge arm of the Aid Station Y: the last of Homeward as a machine drives it. It crosses the lift line square
+ * on just below Tower One, where the rope is still high over the snow, and comes down the west side of the line,
+ * a full machine's width and more clear of the rope and of the base terminal, to the junction at the Base Lodge.
+ */
+const HOMEWARD_LODGE_VIA: Vec[] = [
+  { x: 1745, y: 3695 },
+  { x: 1520, y: 3700 },
+  { x: 1492, y: 3790 },
+  { x: 1490, y: 4180 },
+];
 
 function edge(id: string, name: string, kind: EdgeKind, a: NodeId, b: NodeId, via: Vec[] = [], zoneId?: ManagedZoneId): RouteEdge {
   const points = [NODES[a], ...via, NODES[b]];
@@ -539,7 +551,7 @@ export const EDGES: readonly RouteEdge[] = [
   edge('homeward-cache', 'Homeward', 'groomed', 'cache', 'spruce-gap'),
   edge('homeward-gap', 'Homeward', 'groomed', 'spruce-gap', 'junction'),
   edge('homeward-mid', 'Homeward', 'groomed', 'junction', 'homeward-low', HOMEWARD_MID_VIA),
-  edge('homeward-base', 'Homeward', 'groomed', 'homeward-low', 'plaza', HOMEWARD_BASE_VIA),
+  edge('homeward-base', 'Homeward', 'groomed', 'homeward-low', 'plaza', HOMEWARD_LODGE_VIA),
   edge('base-flats-hut', 'Base Flats', 'cat-track', 'plaza', 'hut', [{ x: 1290, y: 4352 }]),
   edge('base-flats-aid', 'Base Flats', 'cat-track', 'plaza', 'aid', [{ x: 1730, y: 4330 }]),
   edge('base-flats-lift', 'Base Flats', 'groomed', 'plaza', 'lift-base'),
@@ -579,7 +591,31 @@ export const EDGES: readonly RouteEdge[] = [
     { x: 1060, y: 2402 },
     { x: 1360, y: 2462 },
   ]),
+  // The Aid Station Y. Where Homeward comes out of the trees at Lower Homeward the groomed run forks three ways.
+  // The middle is the piste, straight on down to the chair, as it always was. The right arm is `homeward-base`,
+  // the machine's way to the Base Lodge. The left arm is this one: it stays east of the lift line the whole way,
+  // never under the rope or the base terminal, and comes down the fall line to the receiving door.
+  edge('aid-station-y', 'Aid Station Y', 'groomed', 'homeward-low', 'aid', [
+    { x: 1900, y: 3850 },
+    { x: 1905, y: 4100 },
+  ]),
+  edge('homeward-chair', 'Homeward', 'groomed', 'homeward-low', 'plaza', HOMEWARD_BASE_VIA),
 ];
+
+/**
+ * Roads wide enough for a snowcat that it is kept off all the same. The piste to the chair and the lift's own apron
+ * run under the base terminal of the Summit Express, where the rope is at boarding height and the machine is taller
+ * than that: it takes the Lodge arm or the Aid Station Y instead. The flat approach to the receiving door from the
+ * Base Lodge is for sleds, snowmobiles and people on foot: the machine comes in from above and unloads in its bay.
+ */
+export const NO_SNOWCAT: ReadonlySet<string> = new Set(['homeward-chair', 'base-flats-lift', 'base-flats-aid']);
+
+/**
+ * The snowcat's unloading bay on the Aid Station Y: how far down that road from the fork it is, and the clearing
+ * cut round it, so a machine turned right round in the bay has nothing in reach. No timber is planted in it.
+ */
+export const AID_BAY = { road: 'aid-station-y', along: 424, clearing: 215 } as const;
+export const AID_BAY_CENTER: Vec = pointAlong((EDGES.find((e) => e.id === AID_BAY.road) as RouteEdge).points, AID_BAY.along);
 
 /**
  * How far either side of its centre line each kind of route is cut through the timber.
@@ -607,7 +643,7 @@ export type TravelMode = 'snowmobile' | 'snowcat';
 
 export function edgeAllows(e: RouteEdge, mode: TravelMode): boolean {
   if (e.kind === 'trail') return false;
-  return mode === 'snowmobile' ? true : e.kind !== 'traverse';
+  return mode === 'snowmobile' ? true : e.kind !== 'traverse' && !NO_SNOWCAT.has(e.id);
 }
 
 /** Nearest point on the part of the network a vehicle may use. */
@@ -750,7 +786,7 @@ export function walkable(p: Vec): boolean {
 export function routeClearance(p: Vec): number {
   let best = LIFT_HALF_WIDTH - closestPointOnPolyline(p, [LIFT.base, LIFT.top]).distance;
   for (const e of EDGES) best = Math.max(best, RUN_HALF_WIDTH[e.kind] - closestPointOnPolyline(p, e.points).distance);
-  return best;
+  return Math.max(best, AID_BAY.clearing - Math.hypot(p.x - AID_BAY_CENTER.x, p.y - AID_BAY_CENTER.y));
 }
 
 /**

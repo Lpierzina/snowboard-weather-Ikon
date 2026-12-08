@@ -6,6 +6,8 @@
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, closestPointOnSegment, dist, offsetPath, pointInPolygon, samplePath } from './geometry';
 import {
+  AID_BAY,
+  AID_BAY_CENTER,
   EDGES,
   DRONE_PAD,
   GLADE_GATE_CLEARING,
@@ -40,6 +42,7 @@ function nearRoute(p: Vec, extra = 0): boolean {
   for (const e of EDGES) {
     if (closestPointOnPolyline(p, e.points).distance < RUN_HALF_WIDTH[e.kind] + extra) return true;
   }
+  if (dist(p, AID_BAY_CENTER) < AID_BAY.clearing + extra) return true;
   return dist(p, closestPointOnSegment(p, LIFT.base, LIFT.top)) < LIFT_HALF_WIDTH + extra;
 }
 
