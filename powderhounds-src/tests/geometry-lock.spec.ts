@@ -18,7 +18,8 @@ function grid<T>(step: number, at: (x: number, y: number) => T): T[] {
 
 describe('the operations map art leaves the gameplay geometry where it was', () => {
   test('landmarks, zones, routes, the lift and the buildings', () => {
-    expect(digest({ LANDMARKS, ZONES, EDGES, NODES, LIFT, LIFT_TOWERS, BUILDINGS })).toBe('2cb1e76e1646a8b8');
+    // The survey adds Aid Station Y and shifts the snowcat approaches, not the landmarks or the lift path.
+    expect(digest({ LANDMARKS, ZONES, EDGES, NODES, LIFT, LIFT_TOWERS, BUILDINGS })).toBe('7689095b1eb1f7ed');
   });
 
   test('rock, cliff bands, chute ribs and the treeline', () => {
@@ -26,7 +27,8 @@ describe('the operations map art leaves the gameplay geometry where it was', () 
   });
 
   test('every tree and boulder the riders collide with, and the decorative foothill trees', () => {
-    expect(digest(buildScenery())).toBe('15763d463d5cd760');
+    // Timber is cleared only in the changed route corridors and around the new turning bay.
+    expect(digest(buildScenery())).toBe('1d2d1926a736be6e');
     expect(digest(buildBackdropTrees())).toBe('55749bc01e5102f8');
   });
 

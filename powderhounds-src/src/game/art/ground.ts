@@ -13,7 +13,7 @@
 // here. The scene draws those live from sim/resort.ts.
 
 import type { Vec } from '../../sim/geometry';
-import { pointInPolygon } from '../../sim/geometry';
+import { pointInPolygon, samplePath } from '../../sim/geometry';
 import { EDGES, LANDMARKS, LIFT, NODES, ROCKS, WORLD, ZONES, treelineY } from '../../sim/resort';
 import { stream } from '../../sim/rng';
 import { fbm, hash2, smoothstep } from './noise';
@@ -1005,6 +1005,17 @@ function paintTrails(ctx: CanvasRenderingContext2D, texel: number = TEXEL, x0 = 
       for (let o = -72; o <= 72; o += 9) stroke(ctx, offsetPath(pts, o), 2.4, o % 18 === 0 ? 'rgba(123,181,206,0.5)' : 'rgba(255,255,255,0.75)');
       stroke(ctx, offsetPath(pts, 84), 5, 'rgba(98,151,191,0.4)');
       stroke(ctx, offsetPath(pts, -84), 5, 'rgba(255,255,255,0.7)');
+      if (e.id === 'aid-station-y') {
+        // The pushed-up shoulders are outside the cat's packed path. Fade them in after the fork
+        // and out before the receiving apron so neither approach reads like a bank across the road.
+        const samples = samplePath(pts, 18, 110).slice(0, -7);
+        for (const side of [-1, 1]) {
+          const berm = samples.map(({ pos, dir }) => ({ x: pos.x - dir.y * 93 * side, y: pos.y + dir.x * 93 * side }));
+          stroke(ctx, berm.map(({ x, y }) => ({ x: x + 5, y: y + 3 })), 18, 'rgba(71,122,168,0.32)');
+          stroke(ctx, berm, 14, 'rgba(248,252,255,0.92)');
+          stroke(ctx, berm, 4, 'rgba(255,255,255,0.98)');
+        }
+      }
     } else if (e.kind === 'cat-track') {
       for (const o of [-20, 20]) {
         stroke(ctx, offsetPath(pts, o), 15, 'rgba(97,149,188,0.38)');

@@ -58,6 +58,8 @@ export interface NavHost {
 export interface NavView {
   /** The player is at the snowcat's controls. */
   driving: boolean;
+  /** The patient hasn't been handed over; the end of the road is the unloading bay. */
+  evacuating: boolean;
   /** The readout, or null when the player is not driving or has no target. */
   nav: NavReadout | null;
   /** Every trail shut right now, driving or not: the boards show it either way. */
@@ -82,7 +84,7 @@ function signature(s: MissionState, target: NavTarget | null): string {
   const zones = (Object.keys(s.zones) as ZoneId[]).map((id) => s.zones[id].status[0]).join('');
   const debris = s.debris.map((d) => `${d.zoneId}${d.coverage > 0.5 ? 1 : 0}`).join('');
   const facing = Math.round(Math.atan2(s.cat.facing.y, s.cat.facing.x) * 20);
-  return `${s.player.mode}|${s.phase}|${zones}|${debris}|${facing}|${target ? `${target.name}@${Math.round(target.pos.x)},${Math.round(target.pos.y)}` : '-'}|${navAid()}`;
+  return `${s.player.mode}|${s.phase}|${s.patient?.carrier ?? '-'}|${zones}|${debris}|${facing}|${target ? `${target.name}@${Math.round(target.pos.x)},${Math.round(target.pos.y)}` : '-'}|${navAid()}`;
 }
 
 /** The navigation as it stands. Cheap to ask every frame: it is worked out a few times a second at most. */
@@ -97,6 +99,7 @@ export function navView(host: NavHost): NavView {
   const restricted = sim.isRestricted ? (id: ZoneId): boolean => !!sim.isRestricted?.(id) : undefined;
   const view: NavView = {
     driving,
+    evacuating: s.patient?.carrier === 'snowcat' && s.facts.deliveredAt === null,
     nav: driving ? driverNav(s, restricted, target) : null,
     closures: routeClosures(s, restricted),
     aid: navAid(),

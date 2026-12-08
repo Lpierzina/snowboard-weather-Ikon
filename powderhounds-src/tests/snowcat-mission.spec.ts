@@ -8,14 +8,17 @@ import { STRUCTURE_PLANS, TERMINAL_PLANS, aidReceiving, buildingPlan, massRect }
 import { AID_UNLOAD, EVAC, VITALITY, catParkingSpot, endAtAidBay } from '../src/sim/evacuation';
 import type { Vec } from '../src/sim/geometry';
 import { closestPointOnPolyline, dist, normalize, pointAlong, pointInPolygon, sub } from '../src/sim/geometry';
+import { LIFT_ROPE, liftProfile } from '../src/sim/lift-profile';
 import { MissionSim } from '../src/sim/mission';
 import { allObstacles, inWall, obstaclesIn } from '../src/sim/obstacles';
 import { PlaygroundSim } from '../src/sim/playground';
-import { EDGES, LANDMARKS, LIFT_TOWERS, NODES, edgeAllows, nearestOnNetwork, walkable } from '../src/sim/resort';
+import { EDGES, LANDMARKS, LIFT, LIFT_TOWERS, NODES, edgeAllows, nearestOnNetwork, walkable } from '../src/sim/resort';
 import { ALTERNATE_SEED, DEFAULT_SEED, PLAYGROUND_SEED, TOUR_SEED } from '../src/sim/scenario';
 import { CAT_VERTEX, SNOWCAT, SnowcatMesh } from '../src/game/chase/snowcat';
+import { SnowcatActor } from '../src/game/chase/machine-visuals';
 import { SNOWCAT_DRIVE } from '../src/sim/snowcat-drive';
-import { CAT_BAY_END, CAT_HULL, CAT_ROAD, catAim, catAllowed, catBayFor, catBypasses, catConfine, catDepth, catInSolid, catReach, catRecoverySpot, catRoadShut, catRoads, catSolid, shutCatRoads } from '../src/sim/snowcat-ground';
+import { CAT_BAY_END, CAT_HULL, CAT_ROAD, catAim, catAllowed, catBayFor, catBypasses, catConfine, catDepth, catInSolid, catOverhead, catReach, catRecoverySpot, catRoadShut, catRoads, catSolid, shutCatRoads } from '../src/sim/snowcat-ground';
+import { sledGroundHeight } from '../src/sim/snowmobile-ground';
 import { TourSim } from '../src/sim/tour';
 import type { DebrisField, SimEvent } from '../src/sim/types';
 import { routeClosures, signposts } from '../src/sim/wayfinding';
@@ -82,7 +85,7 @@ const cues = (events: readonly SimEvent[]): string[] => events.flatMap((e) => (e
 const toasts = (events: readonly SimEvent[]): string[] => events.flatMap((e) => (e.kind === 'toast' ? [e.text] : []));
 const offRoad = (p: Vec): number => nearestOnNetwork(p, 'snowcat')?.distance ?? Infinity;
 const HOMEWARD_MID = EDGES.find((e) => e.id === 'homeward-mid')!;
-const AID_ROAD = EDGES.find((e) => e.id === 'base-flats-aid')!;
+const AID_ROAD = EDGES.find((e) => e.id === AID_UNLOAD.road)!;
 const HUT_ROAD = EDGES.find((e) => e.id === 'base-flats-hut')!;
 const BAY = AID_UNLOAD.center;
 /** How far down its approach road from the junction the bay is, and where the machine's road ends on the far side of it. */
@@ -95,6 +98,56 @@ const offBuilding = (p: Vec, id: string): number => {
   const plan = STRUCTURE_PLANS.find((b) => b.id === id)!;
   return Math.min(...plan.masses.map((mass) => offBox(p, massRect(plan, mass))));
 };
+
+test('a loaded snowcat drives the lower crossing with moving occupied chairs clear of its tilted roof', () => {
+  const { sim, pilot } = driving();
+  const lodgeArm = EDGES.find((e) => e.id === 'homeward-base')!;
+  place(sim, lodgeArm.points[0], lodgeArm.points[1]);
+  const lift = liftProfile(sledGroundHeight);
+  const cat = new SnowcatActor();
+  const mesh = cat.mesh;
+  let clearance = Infinity, onSlope = 0, under = 0, closest = '';
+  const step = sim.step.bind(sim);
+  sim.step = (dt) => {
+    step(dt);
+    const m = sim.state.cat.motion!;
+    if (m.y > 3860 || m.y < 3520 || Math.abs(m.x - LIFT.base.x) > 160) return;
+    const height = sledGroundHeight(m.x, m.y);
+    cat.step({ id: 'cat', x: m.x, y: m.y, heading: m.heading, speed: m.speed, yawRate: m.yawRate,
+      tracks: m.tracks, throttle: m.throttle, brake: m.brake, powder: m.depth, impact: m.impact,
+      operator: 'lead', patient: true, view: 'outside' }, dt, sim.state.clock.shift, false, sledGroundHeight, null);
+    // Conservatively bound each actual chassis triangle, not a 102-unit roof suspended above the blade.
+    // Sample all phases of the uphill occupied chairs and the returning empty chairs over each triangle.
+    const data = mesh.data;
+    for (let i = 0; i < mesh.count * CAT_VERTEX; i += 3 * CAT_VERTEX) {
+      const j = i + CAT_VERTEX, k = j + CAT_VERTEX;
+      const left = m.x + Math.min(data[i], data[j], data[k]), right = m.x + Math.max(data[i], data[j], data[k]);
+      const roof = height + Math.max(data[i + 2], data[j + 2], data[k + 2]);
+      const first = Math.max(LIFT.top.y, m.y + Math.min(data[i + 1], data[j + 1], data[k + 1]));
+      const last = Math.min(LIFT.base.y, m.y + Math.max(data[i + 1], data[j + 1], data[k + 1]));
+      for (let y = first; y <= last; y = Math.min(last, y + 3)) {
+        for (const side of [-1, 1]) {
+          const [x, , grip] = lift.cable(y, side);
+          if (x + 23 < left || x - 23 > right) continue;
+          const gap = grip - (side === -1 ? LIFT_ROPE.carrier : LIFT_ROPE.chair) - roof;
+          if (gap < clearance) {
+            clearance = gap;
+            closest = `cat (${Math.round(m.x)},${Math.round(m.y)}) under rope ${Math.round(y)}`;
+          }
+          under++;
+          if (Math.abs(m.grade) > .035 || Math.abs(m.sideGrade) > .035) onSlope++;
+        }
+        if (y === last) break;
+      }
+    }
+  };
+  expect(pilot.driveTo('plaza')).toBe(true);
+  expect(under).toBeGreaterThan(30);
+  expect(onSlope).toBeGreaterThan(30);
+  expect(clearance, closest).toBeGreaterThan(8);
+  expect(sim.state.patient?.carrier).toBe('snowcat');
+  expect(sim.state.facts.deliveredAt).toBeNull();
+});
 
 describe('loading secures the patient; driving is a step of its own', () => {
   test('load, then Drive Evacuation Snowcat', () => {
@@ -506,8 +559,8 @@ describe('roads, closures and getting stuck', () => {
   test('the end of the unloading bay stops it with a blow to the machine and none to the patient, nowhere near the Aid Station', () => {
     const { sim } = driving();
     const s = sim.state;
-    // At the head of the approach, pointed down the road at the building.
-    place(sim, AID_ROAD.points[0], AID_ROAD.points[1]);
+    // On the straight run into the bay, pointed along the road.
+    place(sim, pointAlong(AID_ROAD.points, BAY_ALONG - 130), BAY);
     const t0 = s.clock.shift;
     const v0 = s.patient!.vitality;
     sim.setSnowcatInput({ steer: 0, throttle: 1, brake: 0 });
@@ -555,6 +608,12 @@ describe('roads, closures and getting stuck', () => {
           expect(inside, `${edge.id} at ${along}`).toBe(CAT_BAY_END);
           continue;
         }
+        const overhead = catOverhead(at);
+        if (overhead) {
+          expect(edge.id).toBe('homeward-summit');
+          expect(inside, `${edge.id} at ${along}`).not.toBeNull();
+          continue;
+        }
         // The only thing that stands on the middle of a road is a building that road has a way round.
         if (inside) {
           expect(inside, `${edge.id} at ${along}`).toBe(rounded.get(edge.id));
@@ -565,7 +624,7 @@ describe('roads, closures and getting stuck', () => {
         for (const side of [1, -1]) {
           const beside = { x: at.x - way.y * side * (CAT_ROAD.lane - 0.5), y: at.y + way.x * side * (CAT_ROAD.lane - 0.5) };
           const what = catInSolid(beside);
-          if (what) expect(what, `beside ${edge.id} at ${along}`).toBe(rounded.get(edge.id));
+          if (what) expect(what, `beside ${edge.id} at ${along}`).toBe(catOverhead(beside) ?? rounded.get(edge.id));
         }
       }
     }
@@ -602,10 +661,23 @@ describe('roads, closures and getting stuck', () => {
     expect(posts.length).toBeGreaterThanOrEqual(8);
     for (const [pos, kind] of posts) {
       expect(catInSolid(pos), kind).not.toBeNull();
-      // Met from the road it stands beside, and backed away from freely.
-      const road = nearestOnNetwork(pos, 'snowcat')!.point;
+      // Meet the post from its road or from clear ground outside the terminal canopy.
+      const nearest = nearestOnNetwork(pos, 'snowcat')!;
+      const reach = Math.min(CAT_ROAD.post + CAT_ROAD.hull, Math.max(CAT_ROAD.post + CAT_ROAD.body, nearest.distance - CAT_ROAD.lane)) - 1;
+      const approaches = [nearest.point, ...[8, 24, 48, 96].flatMap((extra) => Array.from({ length: 16 }, (_, i) => ({
+        x: pos.x + Math.cos(i * Math.PI / 8) * (reach + extra),
+        y: pos.y + Math.sin(i * Math.PI / 8) * (reach + extra),
+      })))];
+      const road = approaches.find((from) => {
+        if (catInSolid(from)) return false;
+        const out = normalize(sub(from, pos));
+        const at = { x: pos.x + out.x * reach, y: pos.y + out.y * reach };
+        const back = { x: at.x + out.x * 3, y: at.y + out.y * 3 };
+        // A departure step must not back into a different leg of the same terminal.
+        return posts.every(([other]) => other === pos || dist(back, other) >= CAT_ROAD.post + CAT_ROAD.hull || dist(back, other) >= dist(at, other));
+      })!;
+      expect(road, kind).toBeDefined();
       const out = normalize(sub(road, pos));
-      const reach = CAT_ROAD.post + CAT_ROAD.body - 1;
       const at = { x: pos.x + out.x * reach, y: pos.y + out.y * reach };
       expect(catInSolid(road), kind).toBeNull();
       const hit = catSolid(road, at)!;
@@ -623,14 +695,16 @@ describe('roads, closures and getting stuck', () => {
   test('the approach beyond the bay is not the machine’s road, so nothing of it comes near the Base Aid Station', () => {
     const { plan, door, unload } = aidReceiving();
     const wall = massRect(plan, plan.masses[0]);
-    // The receiving door, the `aid` node, the landmark and the road are where they always were; the handoff is still at that node.
+    // The receiving door, the `aid` node and the landmark are unchanged; the handoff is still at that node.
     expect(door.y).toBe(wall.minY);
     expect(unload).toBe(NODES.aid);
     expect(NODES.aid).toEqual({ x: 1880, y: 4392 });
     expect(AID_UNLOAD.handoff).toBe(NODES.aid);
     expect(LANDMARKS['aid-station'].pos).toEqual({ x: 1930, y: 4460 });
-    expect(AID_ROAD.points).toEqual([{ x: 1560, y: 4285 }, { x: 1730, y: 4330 }, { x: 1880, y: 4392 }]);
-    expect(AID_ROAD).toMatchObject({ a: 'plaza', b: 'aid' });
+    expect(AID_ROAD.points.at(0)).toEqual(NODES['homeward-low']);
+    expect(AID_ROAD.points.at(-1)).toEqual(NODES.aid);
+    expect(closestPointOnPolyline(NODES['lift-base'], AID_ROAD.points).distance).toBeGreaterThan(CAT_HULL.swing + CAT_ROAD.corridor);
+    expect(AID_ROAD).toMatchObject({ id: 'aid-station-y', a: 'homeward-low', b: 'aid', kind: 'groomed' });
     expect(edgeAllows(AID_ROAD, 'snowcat')).toBe(true);
     expect(AID_UNLOAD.road).toBe(AID_ROAD.id);
 
@@ -647,14 +721,14 @@ describe('roads, closures and getting stuck', () => {
     expect(stop.normal.x).toBeCloseTo(-Math.cos(AID_UNLOAD.heading), 6);
     expect(stop.normal.y).toBeCloseTo(-Math.sin(AID_UNLOAD.heading), 6);
     expect(catSolid(past, BAY)).toBeNull();
-    // A machine that is somehow down there (its base parking spot is) can only come back up.
-    const parked = catParkingSpot('plaza');
+    // A machine saved beyond the end of the bay can only come back up.
+    const parked = pointAlong(AID_ROAD.points, BAY_END + 30);
     expect(alongApproach(parked)).toBeGreaterThan(BAY_END);
     expect(catInSolid(parked)).toBe(CAT_BAY_END);
     expect(catSolid(parked, pointAlong(AID_ROAD.points, alongApproach(parked) - 6))).toBeNull();
     expect(catSolid(parked, pointAlong(AID_ROAD.points, alongApproach(parked) + 6))).toMatchObject({ kind: CAT_BAY_END });
 
-    // The other three roads at the junction are untouched by it, to the edges of their corridors.
+    // The other roads are untouched by it, to the edges of their corridors.
     for (const edge of catRoads()) {
       if (edge === AID_ROAD) continue;
       for (let along = 0; along <= edge.length; along += 5) {
@@ -681,16 +755,17 @@ describe('roads, closures and getting stuck', () => {
     expect(stood).toBeGreaterThan(500);
     expect(nearest).toBeGreaterThan(CAT_HULL.swing + 150);
 
-    // Anywhere it is sent down there is the bay: the node, the door, the landmark, the road, its own parking spot.
-    for (const place of [NODES.aid, door, LANDMARKS['aid-station'].pos, pointAlong(AID_ROAD.points, 200), AID_ROAD.points[1], parked, past]) {
+    // Anywhere it is sent beyond the bay resolves to the bay: the node, door, landmark and road.
+    for (const place of [NODES.aid, door, LANDMARKS['aid-station'].pos, pointAlong(AID_ROAD.points, BAY_END + 60), parked, past]) {
       expect(catBayFor(place)).toEqual(BAY);
       expect(catReach(place, rules)).toEqual(BAY);
-      expect(catAim(pointAlong(HUT_ROAD.points, 120), catReach(place, rules), rules)).toEqual(BAY);
+      expect(catAim(pointAlong(AID_ROAD.points, BAY_ALONG - 60), catReach(place, rules), rules)).toEqual(BAY);
     }
-    for (const place of [BAY, NODES.plaza, NODES['lift-base'], pointAlong(HUT_ROAD.points, 120), pointAlong(AID_ROAD.points, BAY_END - 1)]) {
+    for (const place of [BAY, NODES.plaza, pointAlong(HUT_ROAD.points, 120), pointAlong(AID_ROAD.points, BAY_END - 1)]) {
       expect(catBayFor(place)).toBeNull();
       expect(catReach(place, rules)).toEqual(place);
     }
+    expect(catAllowed(NODES['lift-base'], rules)).toBe(false);
     // And a machine recovered from down there is put back on its road, short of the end of the bay.
     for (const from of [NODES.aid, parked, past, BAY]) {
       const spot = catRecoverySpot(from, AID_UNLOAD.heading, rules)!;
@@ -931,7 +1006,7 @@ describe('Cache Road goes round the Patrol Hut', () => {
       }
       expect(dist(s.cat.pos, NODES.hut)).toBeLessThan(13);
       const hits = cues(seen).filter((c) => c === 'impact' || c === 'blocked');
-      expect(pilot.driveTo('aid')).toBe(true);
+      expect(pilot.driveTo('aid'), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
       expect(sim.currentInteraction()).toMatchObject({ id: 'deliver-snowcat', ok: true });
       expect(sim.interact()).toEqual({ ok: true });
       expect(s.facts.evacMode).toBe('snowcat');
@@ -1038,7 +1113,7 @@ describe('what the signposts say is shut, the snowcat will not take', () => {
       step(dt);
       inside ||= pointInPolygon(s.cat.pos, field.polygon);
     };
-    expect(pilot.driveTo('aid')).toBe(true);
+    expect(pilot.driveTo('aid'), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
     sim.step = step;
     expect(inside).toBe(false);
     expect(sim.interact()).toEqual({ ok: true });
@@ -1085,7 +1160,7 @@ describe('the unloading bay is at the head of the approach, clear of everything 
     return out;
   };
 
-  test('it is on the middle of the existing approach road, well back from a door, a node and a landmark that have not moved', () => {
+  test('it is on the middle of the new approach road, well back from a door, a node and a landmark that have not moved', () => {
     const hit = closestPointOnPolyline(BAY, AID_ROAD.points);
     expect(hit.distance).toBeLessThan(1e-9);
     expect(hit.along).toBeCloseTo(BAY_ALONG, 6);
@@ -1095,7 +1170,7 @@ describe('the unloading bay is at the head of the approach, clear of everything 
     expect(dist(BAY, NODES.aid)).toBeGreaterThan(300);
     expect(dist(BAY, NODES.aid)).toBeGreaterThan(EVAC.deliverRange + AID_UNLOAD.radius);
     // It lies along the road, pointed down it toward the door: the way a machine in it is stood.
-    const way = normalize(sub(AID_ROAD.points[1], AID_ROAD.points[0]));
+    const way = normalize(sub(pointAlong(AID_ROAD.points, BAY_ALONG + 1), BAY));
     expect(Math.cos(AID_UNLOAD.heading)).toBeCloseTo(way.x, 9);
     expect(Math.sin(AID_UNLOAD.heading)).toBeCloseTo(way.y, 9);
     expect(AID_UNLOAD.handoff).toBe(NODES.aid);
@@ -1156,35 +1231,35 @@ describe('the unloading bay is at the head of the approach, clear of everything 
     }
     expect(hit).toBeNull();
     expect(checked).toBeGreaterThan(100000);
-    // What it stands nearest is the Base Lodge, and the worst spot in the bay still clears it by the swing.
-    expect(least((at) => offBuilding(at, 'base-lodge'))).toBeGreaterThanOrEqual(CAT_HULL.swing);
-    expect(least((at) => offBuilding(at, 'base-lodge'))).toBeLessThan(CAT_HULL.swing + 6);
+    // The new bay stays outside the lodge plaza and chair loading area, even at its nearest usable edge.
+    expect(least((at) => offBuilding(at, 'base-lodge'))).toBeGreaterThan(CAT_HULL.swing + 100);
+    expect(least((at) => dist(at, NODES['lift-base']))).toBeGreaterThan(CAT_HULL.swing + 95);
     expect(least((at) => offBuilding(at, 'aid-station'))).toBeGreaterThan(280);
   });
 
-  test('nowhere further down the approach has as much room, and where the road ends has none', () => {
+  test('nowhere further down the approach is a legal turning area, and the door has no room', () => {
     const here = room(BAY);
     expect(here).toBeGreaterThanOrEqual(CAT_HULL.swing + AID_UNLOAD.radius);
-    for (let along = BAY_ALONG; along <= AID_ROAD.length; along += 2) expect(room(pointAlong(AID_ROAD.points, along)), `at ${along}`).toBeLessThanOrEqual(here + 1e-6);
-    // Between the lodge's east wing, the Aid Station and the two trees beside the road there is not a swing of room anywhere.
-    for (let along = 100; along <= AID_ROAD.length; along += 2) expect(room(pointAlong(AID_ROAD.points, along)), `at ${along}`).toBeLessThan(CAT_HULL.swing);
+    for (let along = BAY_END + 0.5; along <= AID_ROAD.length; along += 2) expect(catInSolid(pointAlong(AID_ROAD.points, along)), `at ${along}`).toBe(CAT_BAY_END);
+    expect(room(NODES.aid)).toBeLessThan(CAT_HULL.swing);
     // Where the road ends, the machine laid along it is through the receiving wall: this is why the bay is not there.
     const wall = massRect(aidReceiving().plan, aidReceiving().plan.masses[0]);
     expect(wall.minY - NODES.aid.y).toBeLessThan(CAT_HULL.width / 2);
-    const nose = outline(NODES.aid, Math.atan2(AID_ROAD.points[2].y - AID_ROAD.points[1].y, AID_ROAD.points[2].x - AID_ROAD.points[1].x));
+    const tail = sub(NODES.aid, AID_ROAD.points.at(-2)!);
+    const nose = outline(NODES.aid, Math.atan2(tail.y, tail.x));
     expect(nose.some((p) => p.x >= wall.minX && p.x <= wall.maxX && p.y >= wall.minY && p.y <= wall.maxY)).toBe(true);
     expect(catInSolid(NODES.aid)).toBe(CAT_BAY_END);
   });
 });
 
 describe('unloading at the marked bay', () => {
-  /** The way in from the Patrol Hut side: along Base Flats to the junction and on down the approach. */
-  const WAY_IN: Vec[] = [HUT_ROAD.points[1], ...AID_ROAD.points];
+  /** The way in from upper Homeward to the signed Y and on down the approach. */
+  const WAY_IN: Vec[] = [HOMEWARD_MID.points.at(-2)!, ...AID_ROAD.points];
   const JUNCTION = dist(WAY_IN[0], WAY_IN[1]);
-  /** On Base Flats, pointed at the junction: well short of the bay. */
+  /** On Homeward, pointed at the junction: well short of the bay. */
   const nearAid = (): ShiftRun => {
     const run = driving();
-    place(run.sim, pointAlong(WAY_IN, JUNCTION - 220), NODES.plaza);
+    place(run.sim, pointAlong(WAY_IN, JUNCTION - 220), NODES['homeward-low']);
     return run;
   };
   /** Driven by hand down the middle of the road until `until` says stop. */
@@ -1275,7 +1350,7 @@ describe('unloading at the marked bay', () => {
     expect(sim.interact().ok).toBe(false);
     expect(s.facts.deliveredAt).toBeNull();
     // ...and one that is driven cannot get there to be told otherwise.
-    place(sim, BAY, AID_ROAD.points[1]);
+    place(sim, BAY, pointAlong(AID_ROAD.points, BAY_ALONG + 40));
     sim.setSnowcatInput({ steer: 0, throttle: 1, brake: 0 });
     let nearest = Infinity;
     hold(sim, 6, () => (nearest = Math.min(nearest, dist(s.cat.pos, NODES.aid))));
@@ -1352,9 +1427,12 @@ describe('unloading at the marked bay', () => {
       least = Math.min(least, offBuilding(s.cat.pos, 'base-lodge'), ...obstaclesIn(s.cat.pos.x - 300, s.cat.pos.y - 300, s.cat.pos.x + 300, s.cat.pos.y + 300).map((tree) => dist(s.cat.pos, tree.pos) - tree.r));
       turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(s.cat.motion!.heading - came), Math.cos(s.cat.motion!.heading - came))));
     };
-    expect(pilot.driveToBay()).toBe(true);
+    expect(pilot.driveToBay(), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
     sim.step = step;
-    expect(turned).toBeGreaterThan(1.2);
+    const prior = normalize(sub(AID_ROAD.points[0], HOMEWARD_MID.points.at(-2)!));
+    const approachTurn = Math.acos(prior.x * Math.cos(AID_UNLOAD.heading) + prior.y * Math.sin(AID_UNLOAD.heading));
+    expect(approachTurn).toBeGreaterThan(0.15);
+    expect(turned).toBeGreaterThan(approachTurn * .8);
     expect(least).toBeGreaterThanOrEqual(CAT_HULL.swing);
     const off = Math.atan2(Math.sin(s.cat.motion!.heading - AID_UNLOAD.heading), Math.cos(s.cat.motion!.heading - AID_UNLOAD.heading));
     expect(Math.abs(off)).toBeLessThan(0.1);
@@ -1370,14 +1448,16 @@ describe('unloading at the marked bay', () => {
     const route = planDriveToBay(s.cat.pos, sim.blockedSnowcatEdges());
     expect(whole[whole.length - 1]).toEqual(NODES.aid);
     expect(route[route.length - 1]).toEqual(BAY);
-    expect(route[route.length - 2]).toEqual(NODES.plaza);
+    expect(route).toContainEqual(NODES['homeward-low']);
+    expect(route).not.toContainEqual(NODES.plaza);
     expect(route.slice(0, -1)).toEqual(whole.slice(0, route.length - 1));
     for (const p of route) expect(catInSolid(p)).toBeNull();
     // A road that never comes to the bay is the bay; one that runs on past it is cut off there.
     expect(endAtAidBay([NODES.aid])).toEqual([BAY]);
     expect(endAtAidBay([])).toEqual([BAY]);
-    expect(endAtAidBay(AID_ROAD.points)).toEqual([AID_ROAD.points[0], BAY]);
-    expect(endAtAidBay([HUT_ROAD.points[1], ...AID_ROAD.points])).toEqual([HUT_ROAD.points[1], AID_ROAD.points[0], BAY]);
+    const toBay = AID_ROAD.points.filter((p) => alongApproach(p) < BAY_ALONG - 0.5);
+    expect(endAtAidBay(AID_ROAD.points)).toEqual([...toBay, BAY]);
+    expect(endAtAidBay(WAY_IN)).toEqual([WAY_IN[0], ...toBay, BAY]);
 
     expect(pilot.driveToBay()).toBe(true);
     expect(dist(s.cat.pos, BAY)).toBeLessThanOrEqual(AID_UNLOAD.radius);
@@ -1388,7 +1468,7 @@ describe('unloading at the marked bay', () => {
     expect(dist(s.cat.pos, BAY)).toBeLessThanOrEqual(AID_UNLOAD.radius);
   });
 
-  test('loaded where it is parked at the base, down the approach from the bay, it comes back up to the bay to unload', () => {
+  test('loaded where it is parked at the base, it has to take Homeward to the connector to unload', () => {
     const run = toBench(DEFAULT_SEED, { stageCat: false, evac: 'sled' });
     const { sim, pilot } = run;
     const s = sim.state;
@@ -1399,18 +1479,18 @@ describe('unloading at the marked bay', () => {
     expect(sim.interact()).toEqual({ ok: true });
     expect(s.patient?.carrier).toBe('snowcat');
     expect(pilot.takeSnowcat()).toBe(true);
-    expect(alongApproach(s.cat.pos)).toBeGreaterThan(BAY_END);
-    // The bay is right there, behind it.
-    expect(sim.currentInteraction()).toMatchObject({ id: 'deliver-snowcat', ok: false, reason: 'Pull into the marked unloading bay first' });
-    let furthest = 0;
+    expect(dist(s.cat.pos, BAY)).toBeGreaterThan(EVAC.deliverRange);
+    expect(sim.currentInteraction()?.id).not.toBe('deliver-snowcat');
+    expect(sim.interact().ok).toBe(false);
+    let nearestFork = Infinity;
     const step = sim.step.bind(sim);
     sim.step = (dt: number): void => {
       step(dt);
-      furthest = Math.max(furthest, alongApproach(s.cat.pos));
+      nearestFork = Math.min(nearestFork, dist(s.cat.pos, NODES['homeward-low']));
     };
-    expect(pilot.driveToBay()).toBe(true);
+    expect(pilot.driveToBay(), `${s.cat.status} at ${s.cat.pos.x.toFixed(1)},${s.cat.pos.y.toFixed(1)}`).toBe(true);
     sim.step = step;
-    expect(furthest).toBeLessThanOrEqual(alongApproach(catParkingSpot('plaza')) + 1);
+    expect(nearestFork).toBeLessThan(CAT_ROAD.corridor);
     expect(sim.currentInteraction()).toMatchObject({ id: 'deliver-snowcat', ok: true });
     expect(sim.interact()).toEqual({ ok: true });
     expect(s.facts.evacMode).toBe('snowcat');

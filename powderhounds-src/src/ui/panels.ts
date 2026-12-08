@@ -17,6 +17,7 @@ import { SNOW } from '../sim/snow';
 import { ALTERNATE_SEED, DEFAULT_SEED, PLAYGROUND_SEED, HOURGLASS_CLOSED_SEED, HOURGLASS_FIVE_SEED, HOURGLASS_LOADED_SEED, HOURGLASS_SEED, HOURGLASS_TEN_SEED, SCENARIOS, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_SEED, TOUR_TEN_SEED } from '../sim/scenario';
 import { clockText } from '../sim/scoring';
 import { MOXIE, bandWords } from '../sim/search';
+import { canRockSnowmobile, isSnowmobileDeepStuck } from '../sim/snowmobile';
 import { HAZARD_LABELS, bandLabel, loadLabel, slopeLabel, trendLabel } from '../sim/snowpack';
 import type { AbilityId, AbilityStatus, MissionState, Observation, PersonState, Phase, ZoneStatus } from '../sim/types';
 import type { IconName } from './icons';
@@ -408,7 +409,8 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
       const cat = s.cat.state;
       const items: Objective[] = [];
       if (s.player.mode === 'snowcat') {
-        items.push({ done: false, text: 'Follow the snowcat road to the unloading bay on the Base Aid approach.' });
+        const unload = app.sim.currentInteraction();
+        items.push({ done: unload?.id === 'deliver-snowcat' && unload.ok, text: 'Follow Homeward to the signed Aid Station Y connector.' });
         items.push({ done: false, text: 'Stop in the bay and select Unload. The medical team will meet you there.' });
       } else if (s.patient?.carrier === 'snowcat') {
         items.push({ done: true, text: 'Patient secured aboard the snowcat.' });
@@ -439,7 +441,9 @@ export function routeButton(app: App, withPlace: boolean): string {
     const next = app.sim.state.tour?.route.find((p) => !p.reached);
     return button('ride', 'Ride the Line', { icon: 'flag', small: true, hint: next && withPlace ? `${next.name} · ${Math.round(dist(next.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
   }
-  const place = wp && withPlace ? `${wp.label} · ${Math.round(dist(wp.pos, app.sim.state.player.pos))} m` : undefined;
+  const place = !withPlace ? undefined
+    : app.sim.state.player.mode === 'snowcat' && app.sim.state.patient?.carrier === 'snowcat' ? 'Base Aid Station bay'
+    : wp ? `${wp.label} · ${Math.round(dist(wp.pos, app.sim.state.player.pos))} m` : undefined;
   return button('ride', 'Follow Route', { icon: 'flag', small: true, hint: place, reason: app.checkRide() });
 }
 
@@ -448,6 +452,7 @@ function touchTracker(app: App, open: boolean): string {
   const o = objectives(app);
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = s.waypoint;
+  const evacuating = s.player.mode === 'snowcat' && s.patient?.carrier === 'snowcat';
   const m = s.moxie;
   // What the dog is doing, in words, while she is out working: her portrait is too small to carry it on a phone.
   const working = s.phase === 'incident' && !s.patient && !m.aboard && m.state !== 'heel';
@@ -464,13 +469,13 @@ function touchTracker(app: App, open: boolean): string {
   const dog = app.playingMoxie;
   // During a bonus-run lift transfer the waypoint is the simulation's, and the route button beside the heading names it.
   const transit = bonusTransit(app);
-  const waypoint = wp && !transit
+  const waypoint = wp && !transit && !evacuating
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))} m</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
       <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${cue}</button>
-      ${!dog && (transit ? app.riding || app.bonusWaypoint() : wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
+      ${!dog && (transit ? app.riding || app.bonusWaypoint() : evacuating || wp || (app.tour && s.phase === 'tour')) ? routeButton(app, true) : ''}
     </div>
     <ol class="tracker__list">${o.items.map((i) => `<li class="${i.done ? 'done' : ''}${i.optional ? ' optional' : ''}"><span class="tick">${i.done ? ICON.check : ''}</span><span>${esc(i.text)}</span></li>`).join('')}</ol>
     ${o.extra}${waypoint}
@@ -482,6 +487,7 @@ export function tracker(app: App, open: boolean): string {
   const o = objectives(app);
   const current = o.items.find((i) => !i.done && !i.optional) ?? o.items.find((i) => !i.done);
   const wp = app.sim.state.waypoint;
+  const evacuating = app.sim.state.player.mode === 'snowcat' && app.sim.state.patient?.carrier === 'snowcat';
   const dog = app.playingMoxie;
   const p = dog ? app.sim.state.moxie.pos : app.sim.state.player.pos;
   const count = rescueCount(app.sim.state);
@@ -500,6 +506,8 @@ export function tracker(app: App, open: boolean): string {
       : ''
     : next
     ? `<div class="tracker__wp">${ICON.flag}<span>${esc(next.name)} · ${Math.round(dist(next.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop riding the marked line">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Ride the marked line to the next regroup point (G)">Ride <kbd>G</kbd></button>`}</div>`
+    : evacuating
+      ? `<div class="tracker__wp">${routeButton(app, true)}</div>`
     : wp
       ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, p))} m</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
       : '';
@@ -547,7 +555,7 @@ export function deck(app: App, trayOpen: boolean): string {
   const channel = s.player.channel;
   let main: string;
   if (channel) {
-    main = `<div class="action action--busy" role="status"><b>${channel.kind === 'recheck' ? 'Inspecting' : 'Stabilising'}</b><small>Hold still</small></div>`;
+    main = `<div class="action action--busy" role="status"><b>${channel.kind === 'shovel-snowmobile' ? 'Digging out track' : channel.kind === 'recheck' ? 'Inspecting' : 'Stabilising'}</b><small>Hold still</small></div>`;
   } else if (!action) {
     // The map has no stick: it is dragged with one finger. With nothing else to offer there, the button says where the stick is.
     const how = s.player.mode === 'snowmobile' || s.player.mode === 'snowcat' ? 'Steer' : s.player.mode === 'ski' ? 'Lead' : 'Walk';
@@ -683,16 +691,36 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   }
   const channel = s.player.channel;
   if (channel) {
-    const what = channel.kind === 'recheck' ? `Inspecting ${channel.zoneId ? ZONES[channel.zoneId].name : ''}` : `Stabilising: ${s.patient ? STABILIZE_STEPS[Math.min(s.patient.stabilizeStep, STABILIZE_STEPS.length - 1)] : ''}`;
-    parts.push(`<div class="progress" role="progressbar"><span>${esc(what)}</span>${bar(channel.elapsed / channel.duration, 'bar--amber', what)}<b>hold still</b></div>`);
+    const what = channel.kind === 'shovel-snowmobile' ? 'Clearing the snowmobile track'
+      : channel.kind === 'recheck' ? `Inspecting ${channel.zoneId ? ZONES[channel.zoneId].name : ''}` : `Stabilising: ${s.patient ? STABILIZE_STEPS[Math.min(s.patient.stabilizeStep, STABILIZE_STEPS.length - 1)] : ''}`;
+    const share = channel.elapsed / channel.duration;
+    parts.push(`<div class="progress" role="progressbar" aria-valuenow="${Math.round(share * 100)}" aria-valuemin="0" aria-valuemax="100"><span>${esc(what)}</span>${bar(share, 'bar--amber', what)}<b>hold still</b></div>`);
   }
 
   const action = app.sim.currentInteraction();
-  if (app.view === 'field' && s.player.mode === 'snowmobile' && !channel) {
+  const motion = s.snowmobile.motion;
+  const mounted = s.player.mode === 'snowmobile';
+  const nearby = s.player.mode === 'foot' && dist(s.player.pos, s.snowmobile.pos) < TUNING.mountRange;
+  if (!app.playingMoxie && app.view === 'field' && (mounted || nearby) && !channel && !s.snowmobile.recovery?.rope.hitched) {
     const surface = app.sim.snow.surfaceAt(s.player.pos);
     const label = surface === 'deep' ? 'Deep powder' : surface === 'powder' ? 'Soft powder' : surface === 'wind-packed' ? 'Wind-packed' : 'Packed trail';
-    parts.push(`<div class="hintline">${ICON.snowmobile}<span>${label}</span></div>`);
+    if (motion && isSnowmobileDeepStuck(motion)) {
+      parts.push(`<div class="hintline hintline--warn" role="status">${ICON.snowmobile}<span><b>${s.snowmobile.recovery ? 'Snowmobile Stuck — Tomas En Route' : 'Snowmobile Stuck — Shovel or Call Tomas'}</b></span></div>`);
+    } else if (mounted && motion && (canRockSnowmobile(motion) || motion.status === 'bogged')) {
+      parts.push(`<button type="button" class="prompt" data-act="rock-snowmobile">${app.controllerActive ? padGlyph('B') : touch ? ICON.snowmobile : keyHint('Z')}<span><b>LOW TRACTION</b> — ${app.controllerActive ? 'Tap B to Rock Snowmobile' : 'Rock Snowmobile'}</span></button>`);
+      if (motion.status === 'bogged') parts.push(`<div class="progress" role="progressbar" aria-label="Rocking progress" aria-valuenow="${Math.round(motion.rock * 100)}" aria-valuemin="0" aria-valuemax="100">
+        <span>Rocking</span>${bar(motion.rock, 'bar--amber', 'Rocking progress')}<b>${Math.round(motion.rock * 100)}%</b></div>`);
+    } else if (mounted) {
+      parts.push(`<div class="hintline">${ICON.snowmobile}<span>${label}</span></div>`);
+    }
+    if (mounted && (motion?.pivot ?? 0) > .1) parts.push(`<div class="hintline" role="status"><b>PIVOT MODE — Hold X and steer</b></div>`);
+    if (!s.snowmobile.recovery && app.sim.vehicleRecoveryOffered()) {
+      const reason = app.sim.checkCallTomasRecovery();
+      parts.push(`<button type="button" class="prompt${reason ? ' prompt--locked' : ''}" data-act="vehicle-recovery"${reason ? ' aria-disabled="true"' : ''}>
+        ${ICON.radio}<span>Call Tomas — Vehicle Recovery</span>${reason ? `<em>${esc(reason)}</em>` : ''}</button>`);
+    }
   }
+  if (s.snowmobile.recovery) parts.push(`<div class="hintline" role="status">${ICON.radio}<span>${esc(s.tomas.status)}</span></div>`);
   if (action && !channel && !touch) {
     const label = action.id === 'dig' ? 'Dig (hold)' : action.label;
     parts.push(`<button type="button" class="prompt${action.ok ? '' : ' prompt--locked'}" data-act="interact"${action.ok ? '' : ' aria-disabled="true"'}>${app.controllerActive ? padGlyph('A') : '<kbd>E</kbd>'}<span>${esc(label)}</span>${action.ok ? '' : `<em>${ICON.lock}${esc(action.reason)}</em>`}</button>`);
@@ -1015,6 +1043,7 @@ export function briefingPanel(app: App, min = false): string {
 const CONTROLS: [string, string][] = [
   ['W A S D / arrows', 'Move. Snowmobile and snowcat travel is limited to authorized patrol routes'],
   ['Snowmobile: W / S / A D', 'Throttle / brake (reverse from rest) / steer. Let go to coast. Stop before dismounting'],
+  ['Snowmobile: Z / hold X + A D', 'Rock in low traction / pivot at a crawl. Dig out a buried track or call Tomas from the radio prompt'],
   ['Snowcat: W / S / A D', "From the driver's seat or the view outside: throttle / brake (reverse from rest) / steer. C changes between the two and J looks behind. Seen from above, the keys point the way on the map"],
   ['Click', 'Field: move there. Map: select a zone or landmark'],
   ['Right-click / Shift-click', 'Set a waypoint'],
@@ -1099,7 +1128,8 @@ const CONTROLLER_KEYS: [string, string][] = [
   ['D-pad', 'Menus: move focus. Map: snap to features. Field: up for group and Moxie, down for Slow the Pace, left/right to inspect guests. Hold left to change places with Moxie'],
   ['LB / RB', 'Cycle equipment in the field. Cycle map tools during planning'],
   ['View / Menu', 'Operations Map or field / Pause and Settings'],
-  ['Snowmobile: LS · RT · LT · A · X', 'Steer · throttle · brake or reverse from rest · mount or dismount at a stop · right or push the sled'],
+  ['Snowmobile: LS · RT · LT · A', 'Steer · throttle · brake or reverse from rest · mount or dismount at a stop'],
+  ['Snowmobile: B · hold X + LS', 'Rock in low traction · pivot at a crawl. Use A for the recovery shovel or D-pad Up → Call Tomas'],
   ['Snowcat: LS · RT · LT · RS · R3 · A', "Steer · throttle · brake or reverse from rest · glance round from the driver's seat · change between the seat and the view outside · interact"],
 ];
 

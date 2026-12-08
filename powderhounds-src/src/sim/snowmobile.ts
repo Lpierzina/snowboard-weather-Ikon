@@ -22,6 +22,26 @@
 //             off all but the hardest hits and landings, and rocks out of a bog in three shoves.
 //   sim-lite  more weight in everything: a slower throttle, wider turns, a sled that slides off a steep soft
 //             sidehill and can be rolled on one, lower crash speeds, and a bog that takes patience.
+//
+// Getting stuck is never a surprise. The track only digs in when all of these hold: snow it can sink in, a
+// throttle that is really working, a crawl, and no line or recent recovery holding it up. It says so half way
+// down (`traction`, `dig`), and backing off the throttle or bouncing on the boards brings it back up. Stuck comes
+// in two depths:
+//
+//   bogged    rocked free with the pedals or by bouncing, or pushed out by hand.
+//   buried    `buried` is set as well. Nothing the rider does from the seat frees it: it is shovelled out or towed.
+//             A sled is buried when it digs in on a climb steeper than the mode's `buryGrade`, or digs in again
+//             and again without getting back up to speed in between, each time deepening the `trench`.
+//
+// Two things the rider can do besides the pedals and the bars:
+//
+//   bounce    one per press, and what it does depends on where the sled is: a shove toward getting free when it
+//             is bogged, the track lifted back on top when it is digging in. On a sled that is riding normally it
+//             does nothing at all: a bounce never lifts the sled off the snow, however often it is pressed.
+//   pivot     held with the bars turned at a crawl, it swings the sled round on the spot. The drive is cut while
+//             it does, it lets go by itself above a walking pace, and it will not swing the sled further across a
+//             slope than the snow can hold it, nor swing either end of it into something solid. A bogged sled
+//             can be heaved round too, slowly, to point it at a better way out; a buried one cannot.
 
 import type { Vec } from './geometry';
 import type { Surface } from './snow';
@@ -53,6 +73,13 @@ export interface SnowmobileInput {
   steer: number;
   /** Compass and marked-route assistance only: make a low-speed alignment before opening the throttle. */
   assistHeading?: number;
+  /**
+   * The rider bounces on the boards. Read as a button: one bounce each time it goes from off to on, so it can be
+   * sent for a single step or held, and no sooner than the last bounce's wait allows.
+   */
+  bounce?: boolean;
+  /** Held: at a crawl, swing the sled round on the spot toward `steer`. Ignored with `assistHeading`. */
+  pivot?: boolean;
 }
 
 /** Something solid in the way. */
@@ -127,6 +154,8 @@ export interface SnowmobileState {
   engine: number;
   /** 0..1: how much of the drive the track is throwing away as spin. */
   spin: number;
+  /** 0..1: the share of its grip on flat packed snow the track has here and now. 0 off the snow or stuck. */
+  traction: number;
   /** Seconds off the snow: 0 on it. */
   air: number;
   /** The snow under the track. */
@@ -142,6 +171,19 @@ export interface SnowmobileState {
   rockBeat: number;
   /** Seconds after getting free in which the track does not dig in again. */
   firm: number;
+  /**
+   * 0..1: the hole the track has left by digging in. Each bog deepens it and getting back up to speed fills it in.
+   * A sled that bogs with it full is `buried`: stuck too deep to be rocked or pushed out.
+   */
+  trench: number;
+  buried: boolean;
+  /** 1 at a bounce and fading after it, for a view; the seconds before another counts; and how many there have been. */
+  bounce: number;
+  bounceWait: number;
+  bounces: number;
+  /** 0..1: how far the pivot is engaged, and whether a sidehill is holding the swing back. */
+  pivot: number;
+  pivotLimit: boolean;
   /** 0..1: how close a sidehill is to rolling the sled (sim-lite), and the side it went over on. */
   tilt: number;
   tipped: -1 | 0 | 1;
@@ -151,9 +193,11 @@ export interface SnowmobileState {
   touching: number;
   fenced: number;
   jolted: number;
-  /** Latches so a held throttle or a long slide gives one cue, not one a frame. */
+  /** Latches so a held throttle, a long slide, a sinking track or a held button gives one cue, not one a frame. */
   revved: boolean;
   loose: boolean;
+  sinking: boolean;
+  bounceHeld: boolean;
   /** World units driven, and counts a view can watch for a change. */
   odometer: number;
   bumps: number;
@@ -172,29 +216,39 @@ interface Cue {
  * What happened during a step, in order. Each is reported once, when it happens.
  *
  * - `engine`: the throttle was opened from idle (`rev`), or a gear was selected.
- * - `traction`: the track broke loose (`spin`) or the sled started to slide sideways (`slide`).
+ * - `traction`: the track broke loose (`spin`), the sled started to slide sideways (`slide`), or the track is half
+ *   way to being stuck (`dig`). `deep` says that if it does stick, it will be buried.
  * - `rough`: a jolt through the suspension without leaving the snow.
  * - `launch`: the sled has left the snow for more than a hop.
  * - `landing`: back on the snow after `air` seconds. `hard` bottoms the suspension; `crash` stops the sled.
  * - `impact`: something solid. `crash` is true when it was hit fast enough to stop the sled.
  * - `blocked`: the caller refused a move. One per approach to the same fence.
  * - `tip`: rolled onto `side` on a sidehill.
- * - `bog`: the track has dug in and the sled is stuck.
+ * - `bog`: the track has dug in and the sled is stuck. `deep` is true when it is buried.
  * - `rock`: a shove that counted toward getting free: `dir` is 1 for the throttle and -1 for the brake.
- * - `recovered`: free of a bog, or back on the track after a crash or a roll.
+ * - `bounce`: the rider bounced, and it did something: a shove toward getting free (`rock`), the track lifted
+ *   out of the hole it was digging (`unload`), or nothing because the sled is `buried`. A bounce on a sled that
+ *   is riding normally is not one and is not reported.
+ * - `recovered`: free of a bog, or back on the track after a crash or a roll, and by what: rocking or bouncing
+ *   (`rock`), a push (`hand`), a shovel, a tow, or waiting it out.
  */
 export type SnowmobileEvent =
   | (Cue & { kind: 'engine'; what: 'rev' | 'reverse' | 'forward' })
   | (Cue & { kind: 'traction'; what: 'spin' | 'slide' })
+  | (Cue & { kind: 'traction'; what: 'dig'; deep: boolean })
   | (Cue & { kind: 'rough' })
   | (Cue & { kind: 'launch' })
   | (Cue & { kind: 'landing'; air: number; hard: boolean; crash: boolean })
   | (Cue & { kind: 'impact'; what: string; normal: Vec; crash: boolean })
   | (Cue & { kind: 'blocked'; reason: string })
   | (Cue & { kind: 'tip'; side: -1 | 1 })
-  | (Cue & { kind: 'bog' })
+  | (Cue & { kind: 'bog'; deep: boolean })
   | (Cue & { kind: 'rock'; dir: -1 | 1 })
-  | (Cue & { kind: 'recovered'; from: 'bogged' | 'crashed' | 'tipped' });
+  | (Cue & { kind: 'bounce'; what: 'rock' | 'unload' | 'buried' })
+  | (Cue & { kind: 'recovered'; from: 'bogged' | 'crashed' | 'tipped'; by: SnowmobileRescue });
+
+/** What got a sled going again. */
+export type SnowmobileRescue = 'rock' | 'hand' | 'shovel' | 'tow' | 'wait';
 
 export interface SnowmobileStep {
   events: SnowmobileEvent[];
@@ -287,6 +341,15 @@ export interface SnowmobileTuning {
   rockKick: number;
   /** Seconds after getting free before the track can dig in again. */
   firm: number;
+  /**
+   * What each bog adds to the trench, and the climb, as rise over run along the way the sled is driving, on which
+   * a sled that digs in is buried the first time.
+   */
+  trenchGain: number;
+  buryGrade: number;
+  /** The speed under which the pivot is fully engaged, and the radians a second it swings the sled on packed snow. */
+  pivotSpeed: number;
+  pivotRate: number;
 }
 
 /** Tunable. The two columns are the whole difference between the two ways to drive. */
@@ -322,6 +385,10 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     rockHold: 0.14,
     rockKick: 44,
     firm: 2.5,
+    trenchGain: 0.34,
+    buryGrade: 0.55,
+    pivotSpeed: 22,
+    pivotRate: 2.6,
   },
   'sim-lite': {
     label: 'Simulation Lite',
@@ -354,6 +421,10 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     rockHold: 0.08,
     rockKick: 30,
     firm: 1.5,
+    trenchGain: 0.5,
+    buryGrade: 0.48,
+    pivotSpeed: 14,
+    pivotRate: 1.6,
   },
 };
 
@@ -463,6 +534,44 @@ export const SNOWMOBILE = {
   bogEase: 0.5,
   /** What is left of the bog when the sled gets free. */
   bogAfter: 0.3,
+  /** A track that is not digging climbs back out this much faster again with the throttle shut. */
+  bogLift: 0.75,
+  /** The track is this far dug in: time to say so. And far enough back out to say so again. */
+  digCue: 0.5,
+  digQuiet: 0.25,
+  /** The trench fills in at `trenchEase` a second while the sled is going at least `trenchSpeed`. */
+  trenchSpeed: 60,
+  trenchEase: 1,
+  /** Seconds a shovelled-out or towed sled's track cannot dig in again: longer than rocking it out leaves. */
+  shovelFirm: 6,
+  towFirm: 8,
+  /**
+   * Bouncing. The wait before the next one when it was a shove at a stuck sled, what that shove is worth beside
+   * a pedal's, and the wait when it lifted a digging track. On a track at least `bounceFrom` dug in it takes
+   * `bounceUnload` off the bog and holds the track up for `bounceFirm` seconds. It moves the suspension and
+   * nothing else: the sled stays on the snow.
+   */
+  bounceRock: 0.35,
+  bounceShove: 1.1,
+  bounceRide: 1.1,
+  bounceFrom: 0.12,
+  bounceUnload: 0.45,
+  bounceFirm: 0.4,
+  /** How quickly the `bounce` a view reads fades, per second. */
+  bounceFade: 7,
+  /**
+   * Pivoting. It has let go altogether by `pivotOut` times the mode's `pivotSpeed`, and comes on and off at
+   * `pivotEase` a second. It swings the sled no further across a slope than `pivotSide` of what would slide or
+   * roll it, easing off over the last `pivotSoft` of that. The nose and the tail are `pivotReach` from the middle,
+   * and `solid` is asked about the arc each is about to make. A bogged sled is heaved round at `pivotBogged` of
+   * the rate.
+   */
+  pivotOut: 1.6,
+  pivotEase: 10,
+  pivotSide: 0.8,
+  pivotSoft: 0.15,
+  pivotReach: 10,
+  pivotBogged: 0.35,
   /**
    * A shove is a pedal pressed past `rockPress` the other way from the last one, or pressed again after being let
    * go, and no sooner than `rockBeat` after the last. With no pedal the rocking dies away at `rockEase` a second.
@@ -551,6 +660,7 @@ export function newSnowmobile(at: Vec, heading = -Math.PI / 2, mode: SnowmobileM
     shift: 0,
     engine: 0,
     spin: 0,
+    traction: 1,
     air: 0,
     snow: 'packed',
     grade: 0,
@@ -560,6 +670,13 @@ export function newSnowmobile(at: Vec, heading = -Math.PI / 2, mode: SnowmobileM
     rockDir: 0,
     rockBeat: 0,
     firm: 0,
+    trench: 0,
+    buried: false,
+    bounce: 0,
+    bounceWait: 0,
+    bounces: 0,
+    pivot: 0,
+    pivotLimit: false,
     tilt: 0,
     tipped: 0,
     down: 0,
@@ -568,6 +685,8 @@ export function newSnowmobile(at: Vec, heading = -Math.PI / 2, mode: SnowmobileM
     jolted: 0,
     revved: false,
     loose: false,
+    sinking: false,
+    bounceHeld: false,
     odometer: 0,
     bumps: 0,
     crashes: 0,
@@ -575,9 +694,14 @@ export function newSnowmobile(at: Vec, heading = -Math.PI / 2, mode: SnowmobileM
   };
 }
 
-/** Stop the sled where it is, on its track and out of any trouble: for a dismount or a hand-over. It keeps its place and heading. */
+/**
+ * Stop the sled where it is, on its track and out of any trouble: for a dismount or a hand-over. It keeps its
+ * place and heading. The one trouble it does not get a sled out of is being buried: that takes a shovel or a tow,
+ * and walking away from it is not either.
+ */
 export function haltSnowmobile(s: SnowmobileState): void {
-  s.status = 'riding';
+  const buried = isSnowmobileDeepStuck(s);
+  s.status = buried ? 'bogged' : 'riding';
   s.vx = s.vy = s.vz = s.speed = s.forward = s.slip = s.yawRate = 0;
   s.steer = s.throttle = s.brake = s.engine = s.spin = 0;
   s.reverse = false;
@@ -586,7 +710,11 @@ export function haltSnowmobile(s: SnowmobileState): void {
   s.bog = s.rock = s.rockBeat = s.firm = s.tilt = s.down = 0;
   s.rockDir = s.tipped = 0;
   s.touching = s.fenced = s.jolted = 0;
-  s.revved = s.loose = false;
+  s.revved = s.loose = s.sinking = false;
+  s.bounce = s.bounceWait = s.pivot = 0;
+  s.pivotLimit = false;
+  s.buried = buried;
+  if (buried) s.bog = 1;
   s.suspension = SNOWMOBILE.suspensionRest;
   s.suspensionRate = 0;
 }
@@ -620,6 +748,9 @@ export function seatSnowmobile(s: SnowmobileState, world: SnowmobileWorld, at?: 
     s.y = at.y;
   }
   if (heading !== undefined && Number.isFinite(heading)) s.heading = wrap(Math.atan2(Math.sin(heading), Math.cos(heading)));
+  // Wherever it was stuck, it has been lifted out of the hole and set down here.
+  s.trench = 0;
+  s.buried = false;
   haltSnowmobile(s);
   s.ground = heightOf(world, s.x, s.y, Number.isFinite(s.ground) ? s.ground : 0);
   s.z = s.ground;
@@ -631,9 +762,11 @@ export function seatSnowmobile(s: SnowmobileState, world: SnowmobileWorld, at?: 
   s.snow = snowOf(world, s.x, s.y);
 }
 
-function upright(s: SnowmobileState, from: 'bogged' | 'crashed' | 'tipped'): SnowmobileEvent {
+function upright(s: SnowmobileState, from: 'bogged' | 'crashed' | 'tipped', by: SnowmobileRescue): SnowmobileEvent {
   const firm = tuningOf(s).firm;
   s.status = 'riding';
+  s.buried = s.sinking = s.pivotLimit = false;
+  s.pivot = 0;
   s.vx = s.vy = s.vz = s.yawRate = 0;
   s.z = s.ground;
   s.air = 0;
@@ -643,19 +776,121 @@ function upright(s: SnowmobileState, from: 'bogged' | 'crashed' | 'tipped'): Sno
   s.firm = firm;
   s.shift = 0;
   s.revved = s.throttle >= SNOWMOBILE.revOff;
-  return { kind: 'recovered', from, at: here(s), strength: 1 };
+  return { kind: 'recovered', from, by, at: here(s), strength: 1 };
 }
 
 /**
- * Get a stuck sled going by hand, at once: dug out of a bog, or put back on its track after a crash or a roll.
+ * Get a stuck sled going by hand, at once: pushed out of a bog, or put back on its track after a crash or a roll.
  * It stays where it is, stopped. Returns the `recovered` event, or null when there was nothing to recover from.
+ *
+ * It asks no questions, so it frees a buried sled too. Whoever calls it decides whether a push is enough: check
+ * `isSnowmobileDeepStuck` first and use `shovelSnowmobile` or `towSnowmobile` for one that is. A push leaves the
+ * trench as it was, so a sled pushed out of a full one is buried again the next time it digs in there.
  */
 export function recoverSnowmobile(s: SnowmobileState): SnowmobileEvent | null {
   if (s.status !== 'bogged' && s.status !== 'crashed' && s.status !== 'tipped') return null;
   const from = s.status;
   if (from === 'bogged') s.bog = 0;
   s.reverse = false;
-  return upright(s, from);
+  return upright(s, from, 'hand');
+}
+
+/** True for a sled stuck too deep for the rider to get out from the seat or with a push: it is shovelled out or towed. */
+export function isSnowmobileDeepStuck(s: SnowmobileState): boolean {
+  return s.status === 'bogged' && s.buried === true;
+}
+
+/**
+ * Dig a bogged sled out, buried or not, at once. It stays where it is, stopped, with the hole filled in and the
+ * snow under the track packed down: for `SNOWMOBILE.shovelFirm` seconds it cannot dig in again, which is room to
+ * drive off or to try the climb once more. Returns the `recovered` event, or null for a sled that is not bogged.
+ */
+export function shovelSnowmobile(s: SnowmobileState): SnowmobileEvent | null {
+  if (s.status !== 'bogged') return null;
+  s.bog = s.trench = 0;
+  s.reverse = false;
+  const event = upright(s, 'bogged', 'shovel');
+  s.firm = Math.max(s.firm, SNOWMOBILE.shovelFirm);
+  return event;
+}
+
+/**
+ * Pull a sled out with another machine, at once: out of a bog however deep, or back onto its track after a crash
+ * or a roll. It stays where it is, stopped, pointed along `heading` if one is given (the way it was pulled), with
+ * the hole behind it and `SNOWMOBILE.towFirm` seconds before it can dig in again. Returns the `recovered` event,
+ * or null when there was nothing to pull it out of.
+ */
+export function towSnowmobile(s: SnowmobileState, heading?: number): SnowmobileEvent | null {
+  if (s.status !== 'bogged' && s.status !== 'crashed' && s.status !== 'tipped') return null;
+  const from = s.status;
+  s.bog = s.trench = 0;
+  s.reverse = false;
+  if (heading !== undefined && Number.isFinite(heading)) s.heading = wrap(Math.atan2(Math.sin(heading), Math.cos(heading)));
+  const event = upright(s, from, 'tow');
+  s.firm = Math.max(s.firm, SNOWMOBILE.towFirm);
+  return event;
+}
+
+/** The rise over run the sled is being asked to climb: positive uphill the way it is driving, in either gear. */
+const climbOf = (s: SnowmobileState): number => (s.reverse ? s.grade : -s.grade);
+
+/** Whether a sled that dug in here and now would be buried. */
+function wouldBury(s: SnowmobileState, T: SnowmobileTuning): boolean {
+  return climbOf(s) >= T.buryGrade || s.trench + T.trenchGain >= 1 - 1e-9;
+}
+
+/**
+ * Whether a bounce would do anything now: the sled is bogged but not buried, or its track is digging in, and the
+ * last bounce's wait is over. False for a sled that is riding normally, where a bounce is nothing.
+ */
+export function canRockSnowmobile(s: SnowmobileState): boolean {
+  if (s.bounceWait > 0) return false;
+  if (s.status === 'bogged') return !s.buried;
+  return s.status === 'riding' && s.bog >= SNOWMOBILE.bounceFrom;
+}
+
+/**
+ * Whether holding the pivot would swing the sled now: on the snow at a crawl, or bogged but not buried. A slope
+ * or something solid may still hold a swing back once it is under way: `pivotLimit` says when one is.
+ */
+export function canPivotSnowmobile(s: SnowmobileState): boolean {
+  if (s.status === 'bogged') return !s.buried;
+  return s.status === 'riding' && s.speed < tuningOf(s).pivotSpeed * SNOWMOBILE.pivotOut;
+}
+
+/** Where a sled stands with getting stuck and getting out, in one read: for prompts, a HUD or a rescue. */
+export interface SnowmobileRecovery {
+  /** `bogged` can be rocked, bounced or pushed out; `buried` only shovelled or towed. */
+  stuck: 'none' | 'bogged' | 'buried';
+  /** While riding: the track is past half way to stuck, and whether sticking here would bury it. */
+  risk: 'none' | 'bog' | 'bury';
+  /** 0..1 toward rocking free, and how deep the hole is. */
+  rock: number;
+  trench: number;
+  /** A bounce would count now, and the wait since the last one is over. */
+  canRock: boolean;
+  bounceReady: boolean;
+  canPivot: boolean;
+  /** A push by hand (`recoverSnowmobile`) is enough, or it takes `shovelSnowmobile` or `towSnowmobile`. */
+  canPush: boolean;
+  needsDig: boolean;
+}
+
+export function snowmobileRecovery(s: SnowmobileState): SnowmobileRecovery {
+  const bogged = s.status === 'bogged';
+  const buried = isSnowmobileDeepStuck(s);
+  const sinking = s.status === 'riding' && s.bog >= SNOWMOBILE.digCue;
+  return {
+    stuck: buried ? 'buried' : bogged ? 'bogged' : 'none',
+    risk: !sinking ? 'none' : wouldBury(s, tuningOf(s)) ? 'bury' : 'bog',
+    rock: bogged ? clamp(s.rock, 0, 1) : 0,
+    trench: clamp(s.trench, 0, 1),
+    canRock: canRockSnowmobile(s),
+    bounceReady: !(s.bounceWait > 0),
+    canPivot: canPivotSnowmobile(s),
+    canPush: bogged && !buried,
+    needsDig: buried,
+  };
 }
 
 function crash(s: SnowmobileState, T: SnowmobileTuning): void {
@@ -812,6 +1047,9 @@ function lie(s: SnowmobileState, h: number, out: SnowmobileStep): void {
   s.brake = ease(s.brake, 0, R.brakeDown, h);
   s.steer = ease(s.steer, 0, R.brakeDown, h);
   s.spin = ease(s.spin, 0, R.brakeDown, h);
+  s.pivot = ease(s.pivot, 0, R.pivotEase, h);
+  s.pivotLimit = false;
+  s.traction = 0;
   s.engine = ease(s.engine, 0.12, 8, h);
   if (s.z > s.ground) {
     s.vz = Math.max(-R.maxFall, s.vz - R.airGravity * h);
@@ -825,19 +1063,93 @@ function lie(s: SnowmobileState, h: number, out: SnowmobileStep): void {
   }
   if (s.tipped !== 0) s.roll = ease(s.roll, s.tipped * R.tipRoll, R.airAttitude, h);
   s.down -= h;
-  if (s.down <= 0 && s.z <= s.ground) out.events.push(upright(s, s.status === 'tipped' ? 'tipped' : 'crashed'));
+  if (s.down <= 0 && s.z <= s.ground) out.events.push(upright(s, s.status === 'tipped' ? 'tipped' : 'crashed', 'wait'));
 }
 
-/** Bogged: the sled goes nowhere. Shoves one way and then the other rock it free; so, slowly, does holding one. */
-function rockFree(s: SnowmobileState, p: SnowmobileInput, T: SnowmobileTuning, h: number, out: SnowmobileStep): void {
+/** What the Arcade skis add to the sideways hold on a prepared surface at a crawl. */
+const edgeHoldOf = (s: SnowmobileState, kind: SnowmobileSnow, vf: number): number =>
+  s.mode === 'arcade' && kind === 'packed' ? 390 * (1 - smooth(Math.abs(vf) / 55)) : 0;
+
+/**
+ * The share of a pivot toward `way` (1 to the right, -1 to the left) that the slope leaves open: all of it on
+ * ground the sled can sit across, none where going further would put it across a slope it would slide or roll on.
+ * Turning back toward the fall line is always open.
+ */
+function pivotRoom(T: SnowmobileTuning, slope: Slope, snow: SnowmobileSnowFeel, hold: number, way: number): number {
+  const R = SNOWMOBILE;
+  if (Math.sign(slope.right) * -slope.ahead * way <= 0) return 1;
+  const safe = R.pivotSide * Math.min(T.tipAt, ((T.sideGrip + hold) * snow.grip) / R.gravity);
+  return 1 - smooth((Math.abs(slope.right) - safe * (1 - R.pivotSoft)) / (safe * R.pivotSoft));
+}
+
+/**
+ * Whether a pivoting sled's nose or tail would run into something solid if the sled, now at `at` and pointed
+ * along `heading`, were turned through `turn` radians where it sits and then carried over `dx`, `dy`. Asked
+ * about what a slice is actually about to do, so nothing wider than a slice's swing can be passed over, and
+ * whatever is already beside an end when a pivot starts is met.
+ */
+function pivotStruck(world: SnowmobileWorld, at: Vec, heading: number, turn: number, dx: number, dy: number): boolean {
+  if (!world.solid || (turn === 0 && dx === 0 && dy === 0)) return false;
+  for (const end of [SNOWMOBILE.pivotReach, -SNOWMOBILE.pivotReach]) {
+    const from = { x: at.x + Math.cos(heading) * end, y: at.y + Math.sin(heading) * end };
+    const to = { x: at.x + dx + Math.cos(heading + turn) * end, y: at.y + dy + Math.sin(heading + turn) * end };
+    const hit = world.solid(from, to);
+    if (!hit) continue;
+    // As with a move: something that end is already going clear of does not hold it.
+    const into = hit.normal ? (to.x - from.x) * hit.normal.x + (to.y - from.y) * hit.normal.y : Number.NaN;
+    if (into > 0) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Bogged: the sled goes nowhere. Shoves one way and then the other rock it free; so does bouncing on the boards,
+ * and so, slowly, does holding a pedal. A buried sled only spins its track.
+ */
+function rockFree(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T: SnowmobileTuning, bounce: boolean, h: number, out: SnowmobileStep): void {
   const R = SNOWMOBILE;
   s.vx = s.vy = s.vz = 0;
   s.yawRate = 0;
   s.z = s.ground;
+  s.traction = 0;
+  s.pivotLimit = false;
+  // It can still be heaved round where it sits, slowly, unless it is buried: the way out is along the heading.
+  s.pivot = ease(s.pivot, p.pivot === true && p.assistHeading === undefined && !s.buried ? 1 : 0, R.pivotEase, h);
+  if (s.pivot > 0) {
+    const slope = slopeUnder(s, world, Math.cos(s.heading), Math.sin(s.heading));
+    const kind = snowOf(world, s.x, s.y);
+    const snow = SNOWMOBILE_SNOW[kind];
+    const want = s.steer * snow.steer * T.pivotRate * R.pivotBogged * s.pivot;
+    const room = want !== 0 ? pivotRoom(T, slope, snow, edgeHoldOf(s, kind, 0), Math.sign(want)) : 1;
+    s.yawRate = want * room;
+    s.pivotLimit = room < 0.5;
+    if (pivotStruck(world, here(s), s.heading, s.yawRate * h, 0, 0)) {
+      s.yawRate = 0;
+      s.pivotLimit = true;
+    }
+    s.heading = wrap(s.heading + s.yawRate * h);
+    s.snow = kind;
+    s.grade = -slope.ahead;
+    s.sideGrade = -slope.right;
+    s.pitch = ease(s.pitch, Math.atan(slope.ahead), R.attitude, h);
+    s.roll = ease(s.roll, Math.atan(-slope.right), R.attitude, h);
+  }
   const push: -1 | 0 | 1 = p.throttle >= R.rockPress ? 1 : p.brake >= R.rockPress ? -1 : 0;
   s.rockBeat += h;
+  if (bounce) {
+    s.bounce = 1;
+    s.bounces++;
+    s.bounceWait = R.bounceRock;
+    s.suspensionRate += R.joltKick;
+    if (!s.buried) s.rock += T.rockGain * R.bounceShove;
+    out.events.push({ kind: 'bounce', what: s.buried ? 'buried' : 'rock', at: here(s), strength: s.buried ? 0 : clamp(s.rock, 0, 1) });
+  }
   if (push === 0 && s.rockBeat >= R.rockBeat) s.rockDir = 0;
-  if (push !== 0) {
+  if (s.buried) {
+    s.rock = 0;
+    s.rockDir = push;
+  } else if (push !== 0) {
     if (push !== s.rockDir && s.rockBeat >= R.rockBeat) {
       s.rockDir = push;
       s.rockBeat = 0;
@@ -854,21 +1166,34 @@ function rockFree(s: SnowmobileState, p: SnowmobileInput, T: SnowmobileTuning, h
   s.steer = ease(s.steer, p.steer, T.steerRate, h);
   s.spin = ease(s.spin, push !== 0 ? 0.85 : 0, 10, h);
   s.engine = ease(s.engine, 0.12 + 0.88 * s.throttle, 8, h);
-  if (s.rock < 1 || push === 0) return;
-  out.events.push(upright(s, 'bogged'));
-  s.reverse = push < 0;
-  s.vx = Math.cos(s.heading) * push * T.rockKick;
-  s.vy = Math.sin(s.heading) * push * T.rockKick;
+  // It comes out the way it is being pushed. Bounced free with no pedal down, it comes out in the gear it is in.
+  const way: -1 | 0 | 1 = push !== 0 ? push : bounce ? (s.reverse ? -1 : 1) : 0;
+  if (s.buried || s.rock < 1 || way === 0) return;
+  out.events.push(upright(s, 'bogged', 'rock'));
+  s.reverse = way < 0;
+  s.vx = Math.cos(s.heading) * way * T.rockKick;
+  s.vy = Math.sin(s.heading) * way * T.rockKick;
 }
 
 /** On the snow or in the air, and under the rider's control. */
-function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T: SnowmobileTuning, h: number, out: SnowmobileStep): void {
+function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T: SnowmobileTuning, bounce: boolean, h: number, out: SnowmobileStep): void {
   const R = SNOWMOBILE;
   const grounded = s.status === 'riding';
   let fx = Math.cos(s.heading);
   let fy = Math.sin(s.heading);
   let vf = s.vx * fx + s.vy * fy;
   let vl = -s.vx * fy + s.vy * fx;
+
+  // The pivot: all the way on at a crawl, gone by a walking pace, and never off the snow. It takes the drive
+  // away at once and gives it back as it lets go, so a sled that is swinging round is not also setting off,
+  // digging in or crossing a line.
+  const creep = Math.hypot(vf, vl);
+  const engage = p.pivot === true && p.assistHeading === undefined && grounded
+    ? 1 - smooth((creep - T.pivotSpeed) / (T.pivotSpeed * (R.pivotOut - 1)))
+    : 0;
+  const pivoting = engage > 0 || s.pivot > 0;
+  s.pivot = ease(s.pivot, engage, R.pivotEase, h);
+  s.pivotLimit = false;
 
   // The gears. The brake held at a standstill becomes reverse; the throttle at a standstill takes it back.
   const stopped = grounded && Math.abs(vf) < R.reverseBelow;
@@ -888,7 +1213,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     s.shift = 0;
     out.events.push({ kind: 'engine', what: 'forward', at: here(s), strength: p.throttle });
   }
-  const go = s.reverse ? p.brake : p.throttle;
+  const go = (s.reverse ? p.brake : p.throttle) * (1 - Math.max(s.pivot, engage));
   const stop = s.reverse ? p.throttle : p.brake;
   s.throttle = ease(s.throttle, go, go > s.throttle ? T.throttleUp : T.throttleDown, h);
   s.brake = ease(s.brake, stop, stop > s.brake ? T.brakeUp : R.brakeDown, h);
@@ -914,17 +1239,38 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
 
   if (grounded) {
     // Steering. The sled turns about its skis, so it needs to be moving, and backing up it turns the other way.
+    // At a crawl the Arcade skis can hold a prepared sidehill; this does not increase
+    // longitudinal thrust or high-speed cornering grip, or change the terrain wall test.
+    const edgeHold = edgeHoldOf(s, kind, vf);
+    const budget = (T.sideGrip + edgeHold) * snow.grip * slope.level;
+    const steered = (s.steer * snow.steer * vf) / (T.radius + Math.abs(vf) * T.radiusPerSpeed);
+    // Pivoting, the nose goes the way the bars are turned in either gear, as far as the slope leaves it room.
+    let swung = 0;
+    if (s.pivot > 0) {
+      swung = s.steer * snow.steer * T.pivotRate;
+      const room = swung !== 0 ? pivotRoom(T, slope, snow, edgeHold, Math.sign(swung)) : 1;
+      s.pivotLimit = room < 0.5;
+      swung *= room;
+    }
     const yaw = p.assistHeading !== undefined && Math.abs(vf) < 70
       ? clamp(wrap(p.assistHeading - s.heading) * 6, -3.2, 3.2)
-      : (s.steer * snow.steer * vf) / (T.radius + Math.abs(vf) * T.radiusPerSpeed);
+      : steered * (1 - s.pivot) + swung * s.pivot;
     s.yawRate = ease(s.yawRate, yaw, T.yawResponse, h);
+    if (pivoting && s.yawRate !== 0) {
+      // The sled answers the bars with a lag, so it is the turn it is really about to make that is held to the
+      // slope's limit and stopped short of anything solid, not the one being asked for. The swing dies away
+      // with the pivot: let go, the sled is left with no more turn than its skis are giving it.
+      const way = Math.sign(s.yawRate);
+      const most = snow.steer * T.pivotRate * pivotRoom(T, slope, snow, edgeHold, way) * s.pivot + Math.abs(steered) * (1 - s.pivot);
+      if (Math.abs(s.yawRate) > most) s.yawRate = way * most;
+      if (pivotStruck(world, here(s), s.heading, s.yawRate * h, 0, 0)) {
+        s.yawRate = 0;
+        s.pivotLimit = true;
+      }
+    }
     const turn = s.yawRate * h;
     // The snow carries the sled's momentum round with the skis as far as it can hold; the rest goes straight on
     // and shows up as slip.
-    // At a crawl the Arcade skis can hold a prepared sidehill; this does not increase
-    // longitudinal thrust or high-speed cornering grip, or change the terrain wall test.
-    const edgeHold = s.mode === 'arcade' && kind === 'packed' ? 390 * (1 - smooth(Math.abs(vf) / 55)) : 0;
-    const budget = (T.sideGrip + edgeHold) * snow.grip * slope.level;
     lateral = vf * s.yawRate;
     const need = Math.abs(lateral);
     const held = need > budget ? budget / need : 1;
@@ -960,6 +1306,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     // Full push from a standstill, falling off to exactly what the snow and the air take at top speed.
     const asked = s.throttle * Math.max(0, power * (1 - u * u) + atTop * u * u);
     const limit = T.traction * snow.grip * slope.level * (1 - R.bogGrip * s.bog);
+    s.traction = clamp(limit / T.traction, 0, 1);
     const thrust = Math.min(asked, limit);
     s.spin = ease(s.spin, asked > 1e-6 ? 1 - thrust / asked : 0, 14, h);
     const push = -R.gravity * slope.ahead * slope.level + dir * thrust;
@@ -980,10 +1327,31 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     // A working track at a crawl digs in. Speed keeps it on top, and packed snow gives it nothing to dig into.
     // A sled held at a line it may not cross is not punished twice: it does not dig in there.
     // Nor does an idling one, or one being eased along on a little throttle: it takes a track that is really working.
-    const crawl = 1 - clamp(Math.abs(vf) / (T.bogSpeed * (s.reverse ? R.reverseShare : 1)), 0, 1);
+    const slow = 1 - clamp(Math.abs(vf) / (T.bogSpeed * (s.reverse ? R.reverseShare : 1)), 0, 1);
     const working = Math.max(s.throttle, s.spin) * smooth((s.throttle - R.bogFrom) / (R.bogFull - R.bogFrom));
-    const digging = s.firm > 0 || s.fenced > 0 ? 0 : snow.sink * working * crawl * T.bogRate;
-    s.bog = clamp(s.bog + (digging > 0 ? digging : -R.bogEase) * h, 0, 1);
+    const digging = s.firm > 0 || s.fenced > 0 ? 0 : snow.sink * working * slow * T.bogRate;
+    // Left alone the track climbs back out, and sooner for a shut throttle.
+    const rising = R.bogEase + R.bogLift * (1 - clamp(s.throttle / R.bogFrom, 0, 1));
+    s.bog = clamp(s.bog + (digging > 0 ? digging : -rising) * h, 0, 1);
+    // A bounce on the boards unweights a track that is digging and lets it back up on top. That is all it does:
+    // it is not a jump, and on a sled that is riding normally it is nothing.
+    if (bounce && s.bog >= R.bounceFrom) {
+      const was = s.bog;
+      s.bog = Math.max(0, s.bog - R.bounceUnload);
+      s.firm = Math.max(s.firm, R.bounceFirm);
+      s.bounce = 1;
+      s.bounces++;
+      s.bounceWait = R.bounceRide;
+      s.suspensionRate += R.joltKick;
+      out.events.push({ kind: 'bounce', what: 'unload', at: here(s), strength: was });
+    }
+    // Half way down is the time to say so, while backing off or bouncing can still stop it.
+    if (!s.sinking && digging > 0 && s.bog >= R.digCue && s.bog < 1) {
+      s.sinking = true;
+      out.events.push({ kind: 'traction', what: 'dig', deep: wouldBury(s, T), at: here(s), strength: s.bog });
+    } else if (s.sinking && s.bog <= R.digQuiet) {
+      s.sinking = false;
+    }
 
     // A sidehill steep enough rolls a sled that sits on it; cornering away from the hill makes it worse.
     const over = -slope.right - (R.tipCorner * lateral) / R.gravity;
@@ -1011,6 +1379,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     vl = -vf * k + vl * c;
     vf = f;
     s.spin = ease(s.spin, 0, 14, h);
+    s.traction = 0;
   }
 
   const pace = Math.hypot(vf, vl);
@@ -1026,6 +1395,16 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
   const fromY = s.y;
   const was = s.status;
   let moved = travel(s, world, T, h, out);
+  // A sled being pivoted is still creeping as the pivot takes hold. Its ends are looked after then as well: what
+  // is left of its roll does not carry the nose or the tail into something the swing was stopped short of.
+  if (grounded && (engage > 0 || s.pivot >= 0.5) && s.status === was
+    && pivotStruck(world, { x: fromX, y: fromY }, s.heading, 0, s.x - fromX, s.y - fromY)) {
+    s.x = fromX;
+    s.y = fromY;
+    s.vx = s.vy = 0;
+    moved = 0;
+    s.pivotLimit = true;
+  }
   let under = heightOf(world, s.x, s.y, s.ground);
   // Snow that stands up in front of the sled like a wall is one, whatever the caller's `solid` says.
   if (under - s.z > R.stepUp && under - s.z > R.wallGrade * moved && moved > 0) {
@@ -1127,7 +1506,13 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     } else if (s.loose && s.spin <= R.spinQuiet && sliding <= R.slideQuiet) {
       s.loose = false;
     }
+    // Back up to speed, the sled has left the hole behind it.
+    if (speed >= R.trenchSpeed) s.trench = Math.max(0, s.trench - R.trenchEase * h);
     if (s.bog >= 1) {
+      // Every time it digs in the hole is deeper, and on a climb this steep it goes straight to the bottom.
+      s.buried = wouldBury(s, T);
+      s.trench = s.buried ? 1 : s.trench + T.trenchGain;
+      s.sinking = false;
       s.status = 'bogged';
       s.vx = s.vy = s.vz = 0;
       s.yawRate = 0;
@@ -1135,7 +1520,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
       // The pedal that dug it in is not a shove: the first one is letting go and trying again, or the other pedal.
       s.rockDir = p.throttle >= R.rockPress ? 1 : p.brake >= R.rockPress ? -1 : 0;
       s.rockBeat = 0;
-      out.events.push({ kind: 'bog', at: here(s), strength: 1 });
+      out.events.push({ kind: 'bog', deep: s.buried, at: here(s), strength: 1 });
     }
   }
 }
@@ -1147,9 +1532,15 @@ function slice(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, h
   s.fenced = Math.max(0, s.fenced - h);
   s.jolted = Math.max(0, s.jolted - h);
   s.firm = Math.max(0, s.firm - h);
+  s.bounceWait = Math.max(0, s.bounceWait - h);
+  s.bounce = ease(s.bounce, 0, R.bounceFade, h);
+  // One bounce a press, and none before the last one's wait is over: a press made too soon is simply not one.
+  const pressed = p.bounce === true;
+  const bounce = pressed && !s.bounceHeld && s.bounceWait <= 0;
+  s.bounceHeld = pressed;
   if (s.status === 'crashed' || s.status === 'tipped') lie(s, h, out);
-  else if (s.status === 'bogged') rockFree(s, p, T, h, out);
-  else ride(s, p, world, T, h, out);
+  else if (s.status === 'bogged') rockFree(s, p, world, T, bounce, h, out);
+  else ride(s, p, world, T, bounce, h, out);
 
   const rest = s.status === 'airborne' ? R.suspensionAir : R.suspensionRest;
   s.suspensionRate += (-R.spring * (s.suspension - rest) - R.damping * s.suspensionRate) * h;
@@ -1183,6 +1574,17 @@ function mend(s: SnowmobileState): void {
     s.suspension = SNOWMOBILE.suspensionRest;
     s.suspensionRate = 0;
   }
+  // A sled kept from before it could bounce, pivot or be buried has none of these: it starts with them at rest.
+  if (!Number.isFinite(s.traction)) s.traction = 1;
+  if (!Number.isFinite(s.trench)) s.trench = 0;
+  if (!Number.isFinite(s.bounce)) s.bounce = 0;
+  if (!Number.isFinite(s.bounceWait)) s.bounceWait = 0;
+  if (!Number.isFinite(s.bounces)) s.bounces = 0;
+  if (!Number.isFinite(s.pivot)) s.pivot = 0;
+  s.buried = s.buried === true;
+  s.pivotLimit = s.pivotLimit === true;
+  s.sinking = s.sinking === true;
+  s.bounceHeld = s.bounceHeld === true;
 }
 
 /**
@@ -1196,7 +1598,8 @@ export function stepSnowmobile(s: SnowmobileState, input: SnowmobileInput, world
   if (!(dt > 0) || !Number.isFinite(s.x) || !Number.isFinite(s.y)) return out;
   mend(s);
   const pedals: SnowmobileInput = { throttle: share(input.throttle), brake: share(input.brake), steer: axis(input.steer),
-    assistHeading: input.assistHeading !== undefined && Number.isFinite(input.assistHeading) ? input.assistHeading : undefined };
+    assistHeading: input.assistHeading !== undefined && Number.isFinite(input.assistHeading) ? input.assistHeading : undefined,
+    bounce: input.bounce === true, pivot: input.pivot === true };
   const span = Math.min(dt, SNOWMOBILE.maxFrame);
   const n = Math.max(1, Math.ceil(span / SNOWMOBILE.step - 1e-9));
   const h = span / n;

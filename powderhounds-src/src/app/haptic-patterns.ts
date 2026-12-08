@@ -18,6 +18,13 @@ export type HapticPatternId =
   | 'sled-tip'
   | 'sled-bog'
   | 'sled-recovered'
+  | 'sled-bounce'
+  | 'sled-pivot'
+  | 'sled-deep-stuck'
+  | 'sled-shovel'
+  | 'sled-tomas-arrived'
+  | 'sled-tow-attached'
+  | 'sled-tow-complete'
   | 'cat-secured'
   | 'cat-engine'
   | 'cat-tracks'
@@ -76,6 +83,13 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   'sled-tip': pattern('sled-tip', 40, { segments: [{ ms: 80, strong: .85, weak: .64 }, { ms: 50 }, { ms: 95, strong: .4 }], cooldownMs: 700 }),
   'sled-bog': pattern('sled-bog', 32, { segments: [{ ms: 55, weak: .3 }, { ms: 55 }, { ms: 95, strong: .28 }], cooldownMs: 700 }),
   'sled-recovered': pattern('sled-recovered', 26, { segments: [{ ms: 47, weak: .23 }, { ms: 53 }, { ms: 82, weak: .45 }], cooldownMs: 500 }),
+  'sled-bounce': pattern('sled-bounce', 27, { segments: [{ ms: 45, strong: .37 }, { ms: 38 }, { ms: 62, weak: .29 }], cooldownMs: 260 }),
+  'sled-pivot': pattern('sled-pivot', 18, { segments: [{ ms: 140, weak: .19, to: { weak: .08 } }], cooldownMs: 420 }),
+  'sled-deep-stuck': pattern('sled-deep-stuck', 34, { segments: [{ ms: 68, strong: .48 }, { ms: 55 }, { ms: 68, strong: .38 }], cooldownMs: 850 }),
+  'sled-shovel': pattern('sled-shovel', 19, { segments: [{ ms: 65, weak: .23, to: { weak: .06 } }], cooldownMs: 300 }),
+  'sled-tomas-arrived': pattern('sled-tomas-arrived', 25, { segments: [{ ms: 55, weak: .29 }, { ms: 45 }, { ms: 70, weak: .36 }], cooldownMs: 500 }),
+  'sled-tow-attached': pattern('sled-tow-attached', 31, { segments: [{ ms: 43, strong: .42, weak: .44 }, { ms: 75, weak: .13 }], cooldownMs: 650 }),
+  'sled-tow-complete': pattern('sled-tow-complete', 30, { segments: [{ ms: 60, weak: .22 }, { ms: 45 }, { ms: 105, weak: .44, strong: .18 }], cooldownMs: 650 }),
   // --- the evacuation snowcat ----------------------------------------------------
   // A heavier machine than the snowmobile: its cues sit on the low motor, are few, and stay under every alert.
   /** The patient is latched in: two firm clicks, the second settling. */

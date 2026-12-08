@@ -449,11 +449,14 @@ async function playShift(browser, shift, dir, held) {
     const { planDriveToBay } = await import('/powderhounds/src/sim/autopilot.ts');
     const { AID_UNLOAD, EVAC } = await import('/powderhounds/src/sim/evacuation.ts');
     const { SNOWCAT_DRIVE } = await import('/powderhounds/src/sim/snowcat-drive.ts');
-    const { LANDMARKS } = await import('/powderhounds/src/sim/resort.ts');
+    const { EDGES, LANDMARKS, LIFT, NODES } = await import('/powderhounds/src/sim/resort.ts');
+    const { closestPointOnPolyline } = await import('/powderhounds/src/sim/geometry.ts');
     const sim = window.__powderhoundsFixture;
     const shut = sim.blockedSnowcatEdges();
     const route = planDriveToBay(sim.state.cat.pos, shut).filter((p, i, all) => i === 0 || Math.hypot(p.x - all[i - 1].x, p.y - all[i - 1].y) > 1);
-    return { route, shut: [...shut], bay: { x: AID_UNLOAD.center.x, y: AID_UNLOAD.center.y, radius: AID_UNLOAD.radius, heading: AID_UNLOAD.heading }, door: { ...AID_UNLOAD.handoff }, corridor: EVAC.catCorridor, deliverRange: EVAC.deliverRange, unloadSpeed: EVAC.unloadSpeed, top: SNOWCAT_DRIVE.topSpeed, aidStation: LANDMARKS['aid-station'].pos };
+    const connector = EDGES.find((e) => e.id === 'aid-station-y');
+    const fork = connector ? closestPointOnPolyline(NODES[connector.a], route) : null;
+    return { route, shut: [...shut], fork, queue: LIFT.base, bay: { x: AID_UNLOAD.center.x, y: AID_UNLOAD.center.y, radius: AID_UNLOAD.radius, heading: AID_UNLOAD.heading }, door: { ...AID_UNLOAD.handoff }, corridor: EVAC.catCorridor, deliverRange: EVAC.deliverRange, unloadSpeed: EVAC.unloadSpeed, top: SNOWCAT_DRIVE.topSpeed, aidStation: LANDMARKS['aid-station'].pos };
   });
   const total = road.route.slice(1).reduce((sum, p, i) => sum + dist(p, road.route[i]), 0);
   assert.ok(total > 3000, `a real road to drive (${Math.round(total)} units)`);
@@ -540,6 +543,22 @@ async function playShift(browser, shift, dir, held) {
   };
 
   // --- Driver's Seat: turn round on the spot and out along the High Traverse ------------------------------------------
+  // Exercise both directions independently of which way this seed's route first curves.
+  await segment('manual-steering');
+  await driver({ mode: 'free' });
+  for (const sign of [-1, 1]) {
+    const heading = (await look()).cat.heading;
+    await pad.set({ axes: [sign, 0, 0, 0] });
+    await until(({ heading, sign }) => {
+      const difference = window.__powderhounds.state.cat.motion.heading - heading;
+      return sign * Math.atan2(Math.sin(difference), Math.cos(difference)) > .24;
+    }, { heading, sign });
+    await pad.set({ axes: [0, 0, 0, 0] });
+    await frames(4);
+  }
+  await driver({ mode: 'hands-off' });
+  assert.ok(dist((await look()).cat.pos, seated.cat.pos) < 4, 'left and right steer the tracks at a standstill');
+
   const first = shift.assist ? 640 : 900;
   const out = await drive('manual-cab-1', first, { shotAt: 300, shotName: 'cab-driving', caption: "Driver's Seat, under way on the High Traverse: left stick steering, RT throttle" });
   assert.equal(out.camera.cat.shown, 'cab');
@@ -589,6 +608,7 @@ async function playShift(browser, shift, dir, held) {
   const outside = await camera('exterior');
   await shot('exterior-standing', 'Exterior Follow after a click of R3: the snowcat on its road');
   const second = shift.assist ? 1500 : 2300;
+  const third = Math.min(3350, road.fork ? road.fork.along + 20 : Infinity);
   await drive('manual-exterior-1', second, { shotAt: first + 320, shotName: 'exterior-driving', caption: 'Exterior Follow, under way: the same left stick and triggers' });
 
   // --- The Operations Map ----------------------------------------------------------------------------------------------
@@ -634,7 +654,8 @@ async function playShift(browser, shift, dir, held) {
     await segment('follow-route-assist');
     const began = await look();
     assert.ok(began.toasts.some((t) => /Following the route toward Base Aid Station/.test(t)), 'the game says it is following the route');
-    const upTo = 2450;
+    // Cover a full assisted stretch, then drive the shorter Y approach by hand.
+    const upTo = 2350;
     let taken = false;
     const wall = Date.now();
     for (;;) {
@@ -660,7 +681,7 @@ async function playShift(browser, shift, dir, held) {
     legs.push({ leg: 'follow-route-assist', hands: 'none: Follow Route', camera: let_.camera.cat.shown, ...assisted });
     // Taking the stick and a trigger takes the machine back, at once.
     await segment('take-over');
-    await driver({ mode: 'drive', stopAt: 3350, cap: 1, done: false });
+    await driver({ mode: 'drive', stopAt: third, cap: 1, done: false });
     await until(() => !window.__powderhounds.controls.riding && window.__powderhounds.state.player.moveTarget === null);
   } else {
     await shot('operations-map', 'Operations Map from the snowcat: the route card and the road to the Base Aid Station');
@@ -669,8 +690,10 @@ async function playShift(browser, shift, dir, held) {
   assert.equal((await look()).camera.cat.shown, 'exterior', 'back from the map, the camera is the one it was');
 
   // --- By hand again, back in the seat, down to the flats -------------------------------------------------------------
-  const third = 3350;
-  if (shift.assist) await drive('manual-exterior-2', third);
+  if (shift.assist) await drive('manual-exterior-2', third, road.fork ? {
+    shotAt: road.fork.along - 110, shotName: 'signed-aid-station-fork',
+    caption: 'Exterior Follow: approaching the marked Aid Station Y fork from Homeward',
+  } : undefined);
   else {
     await camera('cab');
     await drive('manual-cab-2', third, { shotAt: second + 400, shotName: 'cab-homeward', caption: "Driver's Seat, coming down Homeward" });
@@ -680,7 +703,11 @@ async function playShift(browser, shift, dir, held) {
   // --- The marked unloading bay ----------------------------------------------------------------------------------------
   // Short of the paint: close enough to be told, not close enough to unload.
   const edge = total - (road.bay.radius + road.deliverRange) / 2;
-  const short = await drive('manual-approach', edge, { shotAt: third + 250, shotName: 'exterior-base-flats', caption: 'Exterior Follow: across the flats toward the Base Aid Station' });
+  if (road.fork) assert.ok(road.fork.distance < 1, 'guidance goes through the Aid Station Y fork');
+  const approachShot = road.fork
+    ? { shotAt: Math.min(edge - 45, Math.max(third + 60, road.fork.along + 40)), shotName: 'exterior-aid-station-y', caption: 'Exterior Follow: leaving Homeward on the groomed Aid Station connector' }
+    : { shotAt: third + 250, shotName: 'exterior-base-flats', caption: 'Exterior Follow: across the flats toward the Base Aid Station' };
+  const short = await drive('manual-approach', edge, approachShot);
   const gap = dist(short.cat.pos, road.bay);
   assert.ok(gap > road.bay.radius && gap < road.deliverRange, `standing just outside the bay (${Math.round(gap)} units from its middle)`);
   assert.match(short.prompt, /Unload at the Base Aid Station/);
@@ -771,6 +798,7 @@ async function playShift(browser, shift, dir, held) {
   assert.ok(debrief.timeline.some((t) => /medical team met the snowcat in the unloading bay/.test(t)), 'and the hand-over to the Aid Station\'s medical team, from the bay to the door');
   assert.ok(dist(end.patient.pos, road.door) < 1, 'the patient is at the receiving door');
   assert.ok(watch.samples.every((sample) => dist(sample, road.door) > 280), 'the machine was never driven up to the building');
+  if (road.fork) assert.ok(watch.samples.every((sample) => dist(sample, road.queue) > 190), 'the loaded snowcat stayed out of the chairlift loading area');
   assert.ok(watch.prompts.some((p) => p.locked && /Stop the snowcat before unloading/.test(p.text)), 'rolling into the bay, Unload was offered locked until it stopped');
   assert.ok(end.facts.driveDistance > total * 0.9, `the whole road was driven (${Math.round(end.facts.driveDistance)} of ${Math.round(total)} units)`);
 

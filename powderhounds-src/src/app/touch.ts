@@ -50,6 +50,8 @@ const ACTION: Record<ActionId, ActionLabel> = {
   mount: { title: 'Mount', note: 'Snowmobile' },
   dismount: { title: 'Dismount', note: 'Snowmobile' },
   'recover-snowmobile': { title: 'Recover', note: 'Snowmobile' },
+  'take-recovery-shovel': { title: 'Take shovel', note: 'Snowmobile kit' },
+  'shovel-snowmobile': { title: 'Dig out track', note: 'Hold still' },
   recheck: { title: 'Inspect', note: 'Control point' },
   investigate: { title: 'Investigate', note: "Moxie's find" },
   dig: { title: 'Excavate', note: 'Hold' },

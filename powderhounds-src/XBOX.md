@@ -24,6 +24,15 @@ At the muster point, use **B** to browse the HUD and select `Check beacons`, the
 
 On a clean tour debrief, select **Take Another Run** with **A**, or use **B** to finish the original tour. Approach the loading area on the left stick, or use **D-pad Up → Ride the Line**. When the group is in and the **Board** prompt is ready, press **A**. **B** can leave the queue before boarding. Once aboard, the right stick moves the camera, **View** toggles the map, and **Menu** pauses the lift with the rest of the game. Use **D-pad** and **A** at Summit Station to select an available route, and **A** on **Lead Out** after a tow's upper-terminal headcount.
 
+### Snowmobile recovery
+
+- **RT / LT / LS** drive, brake or reverse, and steer. Ease off the throttle if a spinning track starts to dig in.
+- When **Low Traction** appears, tap **B** to rock the machine. Give the suspension a moment to settle between taps. At normal speed **B** retains its regular HUD/back behavior.
+- Hold **X** and steer left or right to pivot at a crawl, if the skis and track have room to move. A tipped snowmobile still uses **X** to right it.
+- If the track is buried, stop and dismount with **A**, use **A** to take the vehicle shovel, then walk to the highlighted area and press **A** to dig. Hold still to finish. This does not consume your rescue shovel or advance a patient dig.
+- **D-pad Up → Call Tomas — Vehicle Recovery** requests a tow to the nearest reachable authorized groomed trail. A rescue or critical assignment takes precedence. If the machine cannot be reached without crossing dangerous or closed ground, continue on foot or dig it out where safe.
+- On keyboard, use **Z** to rock, hold **X** while steering to pivot, and use **E** for the shovel interactions. The radio prompt also works with a mouse or touch.
+
 ### Echo Probe
 
 In a search, once the Lead is within the probe's range of the search area on the map (or of an area Moxie has alerted on), the Echo Probe is in hand without being picked. A card under the alerts names the tool, what **A** does, the last answer and the next step, and the legend's **A** reads `Ping`. **A** pings where the Lead stands, on foot, whenever nothing else is offering itself to **A**: an interaction on offer still comes first and the card says which. A tool picked with **LB / RB** or from the **D-pad Up** commands also still comes first, and the probe picked that way works anywhere, as before. Nothing about the search itself is different: the same ping, the same settle time, on foot only, and the same distance for a strike.

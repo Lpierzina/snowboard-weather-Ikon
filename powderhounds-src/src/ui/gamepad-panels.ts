@@ -8,6 +8,7 @@ import type { AbilityId } from '../sim/types';
 import { esc } from './morph';
 import { moxiePadRows, switchOffered, switchSheetRow } from './moxie-panels';
 import { probePadCard, probePadTutorial } from './probe-panels';
+import { canRockSnowmobile, isSnowmobileDeepStuck } from '../sim/snowmobile';
 
 const TOOL_NAME: Record<AbilityId, string> = {
   'moxie-search': 'Moxie: Search', 'moxie-recall': 'Moxie: Recall', probe: 'Echo Probe',
@@ -38,6 +39,7 @@ export function catPadRows(app: App): [string, string][] {
 export function gamepadPrompts(app: App): string {
   if (!app.controllerActive || app.title) return '';
   const { phase, paused, player } = app.sim.state;
+  const sled = app.sim.state.snowmobile.motion;
   const glyphs = (rows: readonly (readonly [string, string])[]): string =>
     rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');
   if (app.modal || paused || app.padHud) {
@@ -60,7 +62,10 @@ export function gamepadPrompts(app: App): string {
         ['LS', player.mode === 'snowmobile' ? 'Steer' : player.mode === 'ski' ? 'Carve' : 'Move'],
         ['RS', 'Look'], ['R3', app.leadFollowShown && app.leadRig.turned ? 'Recenter' : 'Camera'],
         ...(player.mode === 'ski' && !player.hike ? [['LT/RT', 'Brake / Tuck'], ['L3', 'Hike']] : player.hike ? [['L3', 'Clip in']] : []),
-        ...(player.mode === 'snowmobile' ? [['RT', 'Throttle'], ['LT', 'Brake / Reverse'], ['X', 'Recover'], ['A', 'Dismount stopped']]
+        ...(player.mode === 'snowmobile' ? [['RT', 'Throttle'], ['LT', 'Brake / Reverse'],
+          ['X', sled?.status === 'tipped' || sled?.status === 'crashed' ? 'Right sled' : 'Hold + steer: pivot'],
+          ...(sled && (canRockSnowmobile(sled) || (sled.status === 'bogged' && !isSnowmobileDeepStuck(sled))) ? [['B', 'Rock']] : []),
+          ['A', 'Dismount stopped'], ['D-pad ↑', 'Commands']]
           : [['A', probeTakesA(app) ? 'Ping' : 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),
@@ -97,6 +102,8 @@ export function commandsOverlay(app: App): string {
   const g = t?.guests.find((q) => q.id === app.selectedGuest);
   const to = app.bonusWaypoint();
   const available = app.sim.abilities(app.selection.zone ?? app.sim.state.mark);
+  const recovery = app.sim.vehicleRecoveryOffered();
+  const recoveryReason = recovery ? app.sim.checkCallTomasRecovery() ?? '' : '';
   const tool = (id: AbilityId): string => {
     const found = available.find((a) => a.id === id);
     return btn('pad-command', TOOL_NAME[id], `data-id="${id}"`, found && !found.ok ? found.reason : '');
@@ -109,6 +116,7 @@ export function commandsOverlay(app: App): string {
       <div class="sheet__row">${btn('pad-command', 'Hold / Regroup', 'data-id="hold"')}${btn('pad-command', 'Follow Me', 'data-id="follow"')}
       ${app.tour?.paceControl ? btn('pad-command', 'Slow the Pace', 'data-id="slow"') : ''}</div>` : ''}
     ${app.playground ? '' : `<h3>Moxie & rescue</h3><div class="sheet__row">${tool('moxie-search')}${tool('moxie-recall')}${tool('probe')}${tool('snowcat')}</div>`}
+    ${recovery ? `<h3>Vehicle recovery</h3><div class="sheet__row">${btn('pad-command', 'Call Tomas — Vehicle Recovery', 'data-id="vehicle-recovery"', recoveryReason)}</div>` : ''}
     <h3>Riding & HUD</h3>
     <div class="sheet__row">${app.playground ? '' : btn('pad-command', to ? to.retreat ? 'Walk Back' : 'Go to the Lift' : t ? 'Ride the Line' : 'Follow Route', 'data-id="ride"')}
     ${app.sim.canHike() ? btn('pad-command', app.sim.state.player.gear === 'board' ? 'Switch to skis' : 'Switch to snowboard', 'data-id="gear"') : ''}

@@ -51,6 +51,7 @@ export function planDrive(from: Vec, to: NodeId, mode: TravelMode, avoid?: Reado
 
 /** The snowcat's road from where it stands down to the marked unloading bay at the Base Aid Station, ending in the middle of it. */
 export function planDriveToBay(from: Vec, avoid?: ReadonlySet<string>): Vec[] {
+  if (avoid?.has(AID_UNLOAD.road)) return [];
   return endAtAidBay(planDrive(from, 'aid', 'snowcat', avoid));
 }
 

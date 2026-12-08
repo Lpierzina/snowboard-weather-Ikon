@@ -9,6 +9,7 @@ import type { HazardBand, PublicReadings } from './snowpack';
 import type { Surface } from './snow';
 import type { ControlOwnership } from './control';
 import type { SnowmobileState } from './snowmobile';
+import type { TowRecovery } from './snowmobile-recovery';
 import type { SnowcatMotion } from './snowcat-drive';
 
 /**
@@ -107,7 +108,7 @@ export interface ZoneState {
 export type PlayerMode = 'foot' | 'snowmobile' | 'towing' | 'snowcat' | 'ski';
 
 export interface Channel {
-  kind: 'recheck' | 'stabilize';
+  kind: 'recheck' | 'stabilize' | 'shovel-snowmobile';
   zoneId?: ManagedZoneId;
   elapsed: number;
   duration: number;
@@ -262,7 +263,7 @@ export interface TomasState {
   pos: Vec;
   facing: Vec;
   /** `transport` is a tour state: he is towing a guest on the sled to the Base Aid Station or to the snowcat. */
-  state: 'posted' | 'traveling' | 'rechecking' | 'responding' | 'on-scene' | 'transport';
+  state: 'posted' | 'traveling' | 'rechecking' | 'responding' | 'on-scene' | 'transport' | 'vehicle-recovery';
   /** Landmark he is posted at or heading for. */
   post: LandmarkId | NodeId;
   path: Vec[];
@@ -419,6 +420,8 @@ export interface Interaction {
     | 'mount'
     | 'dismount'
     | 'recover-snowmobile'
+    | 'take-recovery-shovel'
+    | 'shovel-snowmobile'
     | 'recheck'
     | 'investigate'
     | 'dig'
@@ -453,7 +456,8 @@ export type SimEvent =
   | { kind: 'rescued'; rescued: number; total: number }
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
   | { kind: 'snowcat'; cue: 'secured' | 'engine' | 'tracks' | 'brake' | 'impact' | 'blocked' | 'recovered' | 'parked'; at: Vec; strength: number }
-  | { kind: 'snowmobile'; cue: 'engine' | 'rough' | 'traction' | 'landing' | 'impact' | 'tip' | 'bog' | 'recovered'; at: Vec; strength: number }
+  | { kind: 'snowmobile'; cue: 'engine' | 'rough' | 'traction' | 'landing' | 'impact' | 'tip' | 'bog' | 'recovered'
+    | 'bounce' | 'pivot' | 'deep-stuck' | 'shovel' | 'tomas-arrived' | 'tow-attached' | 'tow-complete'; at: Vec; strength: number }
   | LiftEvent
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
@@ -956,7 +960,7 @@ export interface MissionState {
   waypoint: Waypoint | null;
   control: ControlOwnership;
   player: PlayerState;
-  snowmobile: { pos: Vec; facing: Vec; motion?: SnowmobileState };
+  snowmobile: { pos: Vec; facing: Vec; motion?: SnowmobileState; shovelTarget?: Vec; recovery?: TowRecovery };
   moxie: MoxieView;
   tomas: TomasState;
   cat: SnowcatState;

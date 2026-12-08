@@ -3,7 +3,7 @@ import type { NavHost, NavView } from '../src/app/cat-nav';
 import { navAid, navView, setNavAid, toggleNavAid } from '../src/app/cat-nav';
 import type { MiniCtx, NavInk } from '../src/game/nav-overlay';
 import { MINIMAP_ZOOM, NAV_COLOR, drawNavMinimap, drawNavOverlay, minimapWindow, wedge } from '../src/game/nav-overlay';
-import { dist } from '../src/sim/geometry';
+import { dist, pointAlong } from '../src/sim/geometry';
 import { MissionSim } from '../src/sim/mission';
 import { EDGES, NODES, WORLD } from '../src/sim/resort';
 import { DEFAULT_SEED } from '../src/sim/scenario';
@@ -12,13 +12,15 @@ import { TURN_ARROW, navCard, navLines, navNote, navRow, steerText } from '../sr
 
 afterEach(() => setNavAid('guided'));
 
+const LODGE_APPROACH = pointAlong(EDGES.find((edge) => edge.id === 'base-flats-hut')!.points, 60);
+
 function host(over: { driving?: boolean; target?: 'waypoint' | 'none' } = {}): NavHost & { sim: MissionSim } {
   const sim = new MissionSim(DEFAULT_SEED);
   const s = sim.state;
   for (const id of Object.keys(s.zones) as (keyof typeof s.zones)[]) s.zones[id].status = 'open';
   s.debris = [];
   s.player.mode = over.driving === false ? 'foot' : 'snowcat';
-  s.cat.pos = { x: 1620, y: 4290 };
+  s.cat.pos = { ...LODGE_APPROACH };
   s.cat.facing = { x: 0, y: -1 };
   s.waypoint = over.target === 'none' ? null : ({ pos: { ...NODES['bowl-bench'] }, label: 'Bowl Bench', landmarkId: null } as unknown as typeof s.waypoint);
   return { sim, now: 0 };
@@ -47,8 +49,8 @@ describe('the shared readout', () => {
     expect(view.aid).toBe('guided');
     expect(view.nav).toMatchObject({ mode: 'snowcat', reachable: true });
     expect(view.nav!.target.name).toBe('Bowl Bench');
-    expect(view.nav!.next!.text).toBe('Turn right onto Homeward');
-    expect(view.cat.pos).toEqual({ x: 1620, y: 4290 });
+    expect(view.nav!.next!.text).toBe('Sharp left onto Homeward');
+    expect(view.cat.pos).toEqual(LODGE_APPROACH);
     expect(view.cat.pos).not.toBe(h.sim.state.cat.pos);
   });
 
@@ -62,10 +64,10 @@ describe('the shared readout', () => {
     expect(second).not.toBe(first);
     expect(navView(h)).toBe(second);
 
-    h.sim.state.cat.pos = { x: 1612, y: 4290 };
+    h.sim.state.cat.pos = { x: LODGE_APPROACH.x - 8, y: LODGE_APPROACH.y };
     const moved = navView(h);
     expect(moved).not.toBe(second);
-    expect(moved.cat.pos.x).toBe(1612);
+    expect(moved.cat.pos.x).toBe(LODGE_APPROACH.x - 8);
 
     h.sim.state.cat.facing = { x: 1, y: 0 };
     const turned = navView(h);
@@ -149,7 +151,7 @@ describe('the Operations Map overlay', () => {
     for (const ring of rings) expect(ring.points[0]).toEqual(nav.next!.pos);
 
     // The pointer out of the junction lies down the road that is taken, not the one arrived by.
-    const pointers = marks.filter((m) => m.op === 'fillPoints' && m.points.length === 4 && dist(m.points[2], nav.next!.pos) < 60);
+    const pointers = marks.slice(0, -2).filter((m) => m.op === 'fillPoints' && m.points.length === 4 && dist(m.points[2], nav.next!.pos) < 60);
     expect(pointers.length).toBe(2);
     const out = pointers[0].points[0];
     const homeward = EDGES.find((e) => e.id === 'homeward-base')!;
@@ -356,21 +358,21 @@ describe('the navigation card', () => {
     const view = navView(host());
     const nav = view.nav!;
     const html = navCard(view);
-    expect(html).toContain('Turn right onto Homeward');
+    expect(html).toContain('Sharp left onto Homeward');
     expect(html).toContain('in 60 m');
     expect(html).toContain('Bowl Bench');
-    expect(html).toContain('3.8 km');
+    expect(html).toContain('4.2 km');
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain('On Base Flats');
     expect(html).toContain('Signposted');
-    expect(html).toContain(`rotate(${TURN_ARROW.right})`);
+    expect(html).toContain(`rotate(${TURN_ARROW['sharp-left']})`);
     expect(html).toContain('data-act="nav-aid"');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('Route line on');
     expect(html).not.toContain('navcard__closures');
     expect(count(html, '<section')).toBe(1);
     expect(count(html, '</section>')).toBe(1);
-    expect(navLines(view)).toEqual(['Turn right onto Homeward · 60 m', 'Bowl Bench · 3.8 km', `Heading N 000° · ${steerText(nav)}`]);
+    expect(navLines(view)).toEqual(['Sharp left onto Homeward · 60 m', 'Bowl Bench · 4.2 km', `Heading N 000° · ${steerText(nav)}`]);
   });
 
   test('the steering line: on the line, a correction, or turn round', () => {
@@ -446,14 +448,14 @@ describe('the navigation card', () => {
     expect(html).toContain('Signs only');
     expect(html).toContain('aria-pressed="false"');
     expect(html).not.toContain('Signposted');
-    expect(html).toContain('Turn right onto Homeward');
+    expect(html).toContain('Sharp left onto Homeward');
   });
 
   test('the narrow form is one row: the turn, both distances, the compass, the preference', () => {
     const html = navCard(navView(host()), { form: 'compact' });
     expect(html).toContain('navcard--compact');
-    expect(html).toContain('Turn right onto Homeward');
-    expect(html).toContain('60 m · Bowl Bench 3.8 km');
+    expect(html).toContain('Sharp left onto Homeward');
+    expect(html).toContain('60 m · Bowl Bench 4.2 km');
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain('data-act="nav-aid"');
     expect(html).not.toContain('navcard__head');
@@ -467,8 +469,8 @@ describe('the navigation card', () => {
     const html = navCard(view, { form: 'side' });
     expect(html).toContain('navcard--side');
     expect(html).toContain('<b class="navcard__far">60 m</b>');
-    expect(html).toContain('Turn right onto Homeward');
-    expect(html).toMatch(/<i>To<\/i> <b>Bowl Bench<\/b> <span>3\.8 km<\/span>/);
+    expect(html).toContain('Sharp left onto Homeward');
+    expect(html).toMatch(/<i>To<\/i> <b>Bowl Bench<\/b> <span>4\.2 km<\/span>/);
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain(`<p class="navcard__note">${steerText(view.nav!)}</p>`);
     // The map beside it shows which trail: the card only says that one is shut.

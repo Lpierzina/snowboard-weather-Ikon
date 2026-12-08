@@ -98,7 +98,10 @@ export function signpostMesh(sample: (x: number, y: number) => number, posts: re
       const outline: [number, number, number][] = [
         [f.tail[0], f.tail[1], f.lo], [shoulder[0], shoulder[1], f.lo], [f.tip[0], f.tip[1], mid], [shoulder[0], shoulder[1], f.hi], [f.tail[0], f.tail[1], f.hi],
       ];
-      const side = (k: number): Point[] => outline.map(([px, py, pz]) => [px + f.across[0] * t * k, py + f.across[1] * t * k, pz]);
+      const side = (k: number): Point[] => outline.map(([px, py, pz], i) => {
+        const depth = i === 2 ? 0 : t * k;
+        return [px + f.across[0] * depth, py + f.across[1] * depth, pz];
+      });
       const near = side(1);
       const far = side(-1);
       const color = BLADE_RGB[blade.kind];
@@ -109,7 +112,10 @@ export function signpostMesh(sample: (x: number, y: number) => number, posts: re
         const j = (i + 1) % outline.length;
         const out: Point = [(near[i][0] + near[j][0]) / 2 - centre[0], (near[i][1] + near[j][1]) / 2 - centre[1], (near[i][2] + near[j][2]) / 2 - centre[2]];
         // The top edge carries a line of snow; the rest is the board's dark rim.
-        face([near[i], near[j], far[j], far[i]], out, i === 3 ? SNOW : RIM);
+        // The two bevels taper to a shared point; there is no fourth corner to tessellate.
+        const rim = i === 1 ? [near[i], near[j], far[i]]
+          : i === 2 ? [near[i], near[j], far[j]] : [near[i], near[j], far[j], far[i]];
+        face(rim, out, i === 3 ? SNOW : RIM);
       }
     }
     shadows.push({ x, y, half: SIGN.post, height: postHeight(post.blades.length) });

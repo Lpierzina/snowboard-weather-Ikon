@@ -14,6 +14,7 @@ import type { LiftId } from '../sim/lifts';
 import { MissionSim } from '../sim/mission';
 import type { SnowmobileMode } from '../sim/snowmobile';
 import { catBayFor } from '../sim/snowcat-ground';
+import { AID_UNLOAD } from '../sim/evacuation';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
@@ -815,15 +816,31 @@ export class App {
       && this.sim.currentInteraction()?.id === 'dig') this.sim.interact();
   }
 
+  rockSnowmobile(): boolean {
+    const s = this.sim.state;
+    if (this.view !== 'field' || this.modal || this.padHud || this.playingMoxie ||
+        s.player.mode !== 'snowmobile' || !this.sim.requestSnowmobileRock()) return false;
+    this.route = [];
+    this.riding = false;
+    return true;
+  }
+
+  callTomasRecovery(): void {
+    if (this.attempt(this.sim.callTomasRecovery(), null)) {
+      this.route = [];
+      this.riding = false;
+    }
+  }
+
   private driveSnowmobile(manual: boolean, pad: boolean, dt: number): void {
     const raw = manual && !pad ? this.moveVector() : ZERO;
     const direct = pad
-      ? { throttle: this.pad.rt, brake: this.pad.lt, steer: this.pad.left.x }
+      ? { throttle: this.pad.rt, brake: this.pad.lt, steer: this.pad.left.x, pivot: this.pad.down(XB.x) }
       : manual && this.inputSource === 'keyboard'
-        ? { throttle: Math.max(0, -raw.y), brake: Math.max(0, raw.y, this.keys.has(BRAKE_KEY) ? 1 : 0), steer: raw.x }
+        ? { throttle: Math.max(0, -raw.y), brake: Math.max(0, raw.y, this.keys.has(BRAKE_KEY) ? 1 : 0), steer: raw.x, pivot: this.keys.has('KeyX') }
         : manual && this.holdBrake ? { throttle: 0, brake: 1, steer: 0 } : null;
     const compass = manual && !direct ? raw : ZERO;
-    if (length(compass) > .01 || (direct && Math.max(direct.throttle, direct.brake, Math.abs(direct.steer)) > .01)) {
+    if (length(compass) > .01 || (direct && (direct.pivot || Math.max(direct.throttle, direct.brake, Math.abs(direct.steer)) > .01))) {
       this.route = [];
       this.riding = false;
     }
@@ -1279,7 +1296,7 @@ export class App {
     const dog = this.playingMoxie;
     if (!afield || dog) this.cameraPress = null;
     if (p.hit(XB.b) && !(dog && afield)) {
-      this.padBack();
+      if (!afield || this.targeting || this.padTool || !this.rockSnowmobile()) this.padBack();
       return;
     }
     // A bonus-run decision is made out on the hill with the lifts turning: Menu still stops the clock under it.
@@ -1359,8 +1376,10 @@ export class App {
     else if (p.hit(XB.right)) this.cycleGuest(1);
     else if (p.hit(XB.x)) {
       const offered: string | undefined = this.sim.currentInteraction()?.id;
-      if (this.sim.state.player.mode === 'snowmobile' || offered === 'recover-snowmobile')
+      const { player, snowmobile } = this.sim.state;
+      if (offered === 'recover-snowmobile' || (player.mode === 'snowmobile' && snowmobile.motion?.status === 'crashed'))
         this.attempt(this.sim.recoverSnowmobile(), null);
+      else if (player.mode === 'snowmobile') return; // Hold X is read at the handlebars, without a tap action.
       // The snowcat stuck or stopped short: X frees it, as it rights the snowmobile.
       else if (offered === 'recover-snowcat') this.interact();
       else this.holdGroup();
@@ -1604,6 +1623,11 @@ export class App {
       case 'snowcat':
         if (event.cue === 'engine') this.sound.play('engine');
         break;
+      case 'snowmobile':
+        if (event.cue === 'shovel') this.sound.play('dig');
+        else if (event.cue === 'tow-attached') this.sound.play('click');
+        else if (event.cue === 'tow-complete') this.sound.play('good');
+        break;
       default:
         break;
     }
@@ -1800,8 +1824,12 @@ export class App {
     }
     const mode: TravelMode = p.mode === 'snowcat' ? 'snowcat' : 'snowmobile';
     const avoid = p.mode === 'snowmobile' ? this.sim.blockedSnowmobileEdges() : p.mode === 'snowcat' ? this.sim.blockedSnowcatEdges() : undefined;
-    // The snowcat sent to the Base Aid Station is driven to its marked bay on the approach, short of the building.
-    const goal = nearestOnNetwork((p.mode === 'snowcat' && catBayFor(target)) || target, mode, avoid);
+    // Let the snowcat use the same bay course as the driver guidance, without snapping a closed bay to another road.
+    if (p.mode === 'snowcat' && (catBayFor(target) || dist(target, AID_UNLOAD.center) <= AID_UNLOAD.radius)) {
+      if (avoid?.has(AID_UNLOAD.road)) return this.deny('The Base Aid Station road is closed');
+      return this.sim.setMoveTarget(AID_UNLOAD.center).ok;
+    }
+    const goal = nearestOnNetwork(target, mode, avoid);
     if (!goal) return this.deny('No route there');
     if (dist(p.pos, goal.point) < 260) {
       this.sim.setMoveTarget(goal.point);
@@ -1851,7 +1879,9 @@ export class App {
   checkRide(): string | null {
     const s = this.sim.state;
     if (this.tour) return this.checkRideLine();
-    if (!s.waypoint) return 'Set a waypoint first';
+    const evacuation = s.player.mode === 'snowcat' && s.patient?.carrier === 'snowcat';
+    if (evacuation && this.sim.blockedSnowcatEdges().has(AID_UNLOAD.road)) return 'The Base Aid Station road is closed';
+    if (!evacuation && !s.waypoint) return 'Set a waypoint first';
     if (s.phase === 'briefing') return 'Finish the briefing to head out';
     if (s.paused) return 'Paused';
     return null;
@@ -1863,7 +1893,9 @@ export class App {
       this.rideLine();
       return;
     }
-    const wp = this.sim.state.waypoint;
+    const s = this.sim.state;
+    const wp = s.player.mode === 'snowcat' && s.patient?.carrier === 'snowcat'
+      ? { pos: AID_UNLOAD.center, label: 'Base Aid Station' } : s.waypoint;
     if (!wp) {
       this.deny(this.touch ? 'Set a waypoint first: tap a zone or landmark on the map, then Set Waypoint' : 'Set a waypoint first: right-click the map, or use a zone or landmark panel');
       return;
@@ -2509,6 +2541,16 @@ export class App {
     if (this.playingMoxie) {
       this.dogKey(e.code);
       return;
+    }
+    if (this.view === 'field' && !this.modal && this.sim.state.player.mode === 'snowmobile') {
+      if (e.code === 'KeyZ') {
+        this.rockSnowmobile();
+        return;
+      }
+      if (e.code === 'KeyX') {
+        this.keys.add(e.code);
+        return;
+      }
     }
     if (e.code === 'KeyK' && this.view === 'field' && !this.modal) {
       this.toggleLeadView();

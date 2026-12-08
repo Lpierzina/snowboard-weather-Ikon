@@ -184,12 +184,14 @@ describe('the height model leaves the mountain as it was', () => {
     }
   });
 
-  test('only the snowmobile reads the height model: ski slope and fall line still come from the relief alone', () => {
+  test('only snowmobile ground contact and snowcat lift clearance read the height model, not ski physics', () => {
     const sim = join(import.meta.dirname, '..', 'src', 'sim');
-    expect(readFileSync(join(sim, 'snowmobile-ground.ts'), 'utf8')).toMatch(/terrain-height/);
+    const heightUsers = new Set(['snowmobile-ground.ts', 'snowcat-ground.ts']);
     for (const name of readdirSync(sim)) {
-      if (!name.endsWith('.ts') || name === 'terrain-height.ts' || name === 'snowmobile-ground.ts') continue;
-      expect(readFileSync(join(sim, name), 'utf8'), name).not.toMatch(/terrain-height/);
+      if (!name.endsWith('.ts') || name === 'terrain-height.ts') continue;
+      const source = readFileSync(join(sim, name), 'utf8');
+      if (heightUsers.has(name)) expect(source, name).toMatch(/terrain-height/);
+      else expect(source, name).not.toMatch(/terrain-height/);
     }
   });
 });

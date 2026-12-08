@@ -19,6 +19,20 @@ function controller() {
 }
 
 describe('gameplay haptic routing', () => {
+  it('routes every recovery cue through the sled channel, below an avalanche', () => {
+    const { state } = new MissionSim(DEFAULT_SEED);
+    for (const cue of ['bounce', 'pivot', 'deep-stuck', 'shovel', 'tomas-arrived', 'tow-attached', 'tow-complete'] as const) {
+      const { output } = controller();
+      const haptic = new GameHaptics({ output });
+      haptic.prepare(true);
+      haptic.event({ kind: 'snowmobile', cue, at: state.player.pos, strength: 1 }, state);
+      expect(haptic.frame(state, .03)).toMatchObject([{ pattern: `sled-${cue}`, source: 'event' }]);
+      expect(haptic.engine.play('avalanche-active')).toMatchObject({ ok: true });
+      expect(haptic.engine.isPlaying(`sled-${cue}`)).toBe(false);
+      expect(haptic.engine.play(`sled-${cue}`)).toMatchObject({ ok: false });
+    }
+  });
+
   it('warns once for a named guest actually drifting on the Kestrel tour', { timeout: 30_000 }, () => {
     const run = startTour(TOUR_SEED, { mark: ['chute-rib', 'glade-wells'] });
     const { sim, pilot } = run;

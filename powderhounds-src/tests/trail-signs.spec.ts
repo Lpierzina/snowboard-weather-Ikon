@@ -23,7 +23,7 @@ describe('the solid signs', () => {
     expect(SIGN_VERTEX).toBe(10);
     expect(mesh.vertices.length % (SIGN_VERTEX * 3)).toBe(0);
     expect(mesh.triangles).toBe(mesh.vertices.length / (SIGN_VERTEX * 3));
-    expect(mesh.triangles).toBe(posts.length * 10 + blades * 16);
+    expect(mesh.triangles).toBe(posts.length * 10 + blades * 14);
     expect(mesh.vertices.every(Number.isFinite)).toBe(true);
     for (let i = 0; i < mesh.vertices.length; i += SIGN_VERTEX) {
       const [, , , nx, ny, nz, r, g, b, glow] = mesh.vertices.slice(i, i + SIGN_VERTEX);
@@ -120,7 +120,7 @@ describe('what the boards say', () => {
   test('a board names where its trail leads, the trail, the distance, and who it is not for', () => {
     const plaza = signpostAt('plaza')!;
     const up = plaza.blades.find((b) => b.edgeId === 'homeward-base')!;
-    expect(boardText(up)).toEqual({ title: 'TIMBERLINE CACHE', sub: 'HOMEWARD · 2.5 km' });
+    expect(boardText(up)).toEqual({ title: 'TIMBERLINE CACHE', sub: 'HOMEWARD · 2.8 km' });
     const gate = signpostAt('bowl-gate')!;
     expect(boardText(gate.blades.find((b) => b.edgeId === 'bowl-traverse')!).sub).toMatch(/^BOWL TRAVERSE · \d+ m · NO SNOWCAT$/);
     const tower = signpostAt('tower-three')!;

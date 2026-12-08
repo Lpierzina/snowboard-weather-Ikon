@@ -112,6 +112,7 @@ function digging(s: MissionState): boolean {
 
 function leadLine(s: MissionState): string {
   const p = s.player;
+  if (p.channel?.kind === 'shovel-snowmobile') return 'Digging snow away from the track';
   if (p.channel) return p.channel.kind === 'recheck' ? `Inspecting ${p.channel.zoneId ? ZONES[p.channel.zoneId].name : 'the zone'}` : 'Stabilising the patient';
   if (digging(s)) return `Digging: ${Math.round(s.search.digProgress * 100)}%`;
   const charge = recentBlast(s, 'patrol-charge');
@@ -333,9 +334,10 @@ export function cameraEvents(s: MissionState): CameraEvent[] {
   if (recentBlast(s, 'patrol-charge')) add('charge', 'lead', 50);
   if (ping && ping.band !== 'strike') add('probe', 'probe', 45);
   if (p.channel?.kind === 'recheck') add('recheck', 'lead', 40);
+  if (p.channel?.kind === 'shovel-snowmobile') add('shovel-track', 'lead', 32);
   if (droneAirborne(s.drone)) add('drone', 'drone', 35);
   // Tomas sent to a control point is the player's doing. His own ride to an incident is not, and does not take the camera.
-  if (s.tomas.state === 'traveling' || s.tomas.state === 'rechecking') add('tomas', 'tomas', 30);
+  if (s.tomas.state === 'traveling' || s.tomas.state === 'rechecking' || s.tomas.state === 'vehicle-recovery') add('tomas', 'tomas', 30);
   return out;
 }
 

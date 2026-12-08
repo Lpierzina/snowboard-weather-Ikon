@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { AID_UNLOAD } from '../src/sim/evacuation';
-import { closestPointOnPolyline, closestPointOnSegment, dist, pointInPolygon } from '../src/sim/geometry';
+import { closestPointOnPolyline, closestPointOnSegment, dist, pointAlong, pointInPolygon } from '../src/sim/geometry';
 import { MissionSim } from '../src/sim/mission';
 import { EDGES, LIFT, LIFT_HALF_WIDTH, NODES, PLAY_BOUNDS, ROCKS, RUN_HALF_WIDTH, ZONES, edgeAllows, inBuilding } from '../src/sim/resort';
 import { findRoute } from '../src/sim/routes';
@@ -155,10 +155,11 @@ describe('posted signs', () => {
     }
     // From Base Lodge the snowcat's way up to the Bowl Bench is Homeward, and the board says so.
     const plaza = signpostAt('plaza')!;
-    const up = plaza.blades.find((b) => b.to.some((d) => d.node === 'bowl-bench'))!;
+    const up = plaza.blades.find((b) => b.edgeId === findRoute('plaza', 'bowl-bench', 'snowcat')!.edges[0])!;
     expect(up.trail).toBe('Homeward');
     expect(up.snowcat).toBe(true);
-    expect(plaza.blades.find((b) => b.to.some((d) => d.node === 'aid'))!.edgeId).toBe('base-flats-aid');
+    const fork = signpostAt('homeward-low')!;
+    expect(fork.blades.find((b) => b.to.some((d) => d.node === 'aid' && b.snowcat))!.edgeId).toBe(AID_UNLOAD.road);
   });
 
   test('the timber that is only scenery leaves a gap round each sign and between it and its junction', () => {
@@ -242,7 +243,7 @@ describe('closures', () => {
 });
 
 describe('navigation', () => {
-  const lodge = { x: 1620, y: 4290 };
+  const lodge = pointAlong(edge('base-flats-hut').points, 60);
 
   test('from the lodge to the Bowl Bench: the road, the next junction, the distance and the heading', () => {
     const nav = navigate({ pos: lodge, facing: { x: 0, y: -1 }, mode: 'snowcat', target: nodeTarget('bowl-bench') });
@@ -250,7 +251,7 @@ describe('navigation', () => {
     expect(nav.reason).toBeNull();
     expect(nav.nodes).toEqual(['plaza', 'homeward-low', 'junction', 'spruce-gap', 'cache', 'bowl-gate', 'bowl-bench']);
     expect(nav.edges.every((id) => edgeAllows(edge(id), 'snowcat'))).toBe(true);
-    expect(nav.on).toEqual({ edgeId: 'base-flats-aid', trail: 'Base Flats' });
+    expect(nav.on).toEqual({ edgeId: 'base-flats-hut', trail: 'Base Flats' });
     // The line on the map starts under the machine and ends at the target, and its length is the distance left.
     expect(dist(nav.path[0], lodge)).toBeLessThan(nav.offRoute + 1);
     expect(dist(nav.path[nav.path.length - 1], NODES['bowl-bench'])).toBeLessThan(1);
@@ -261,12 +262,12 @@ describe('navigation', () => {
     expect(nav.remaining).toBeLessThan(4200);
     expect(nav.beyond).toBeCloseTo(0, 3);
 
-    expect(nav.next).toMatchObject({ node: 'plaza', name: 'Base Lodge', turn: 'right', onto: 'Homeward', ontoEdge: 'homeward-base', signpost: 'sign-plaza', text: 'Turn right onto Homeward' });
+    expect(nav.next).toMatchObject({ node: 'plaza', name: 'Base Lodge', turn: 'sharp-left', onto: 'Homeward', ontoEdge: 'homeward-base', signpost: 'sign-plaza', text: 'Sharp left onto Homeward' });
     expect(nav.next!.distance).toBeCloseTo(dist(nav.path[0], NODES.plaza), 0);
-    expect(nav.next!.angle).toBeGreaterThan(60);
+    expect(nav.next!.angle).toBeLessThan(-60);
 
     expect(nav.heading).toEqual({ degrees: 0, cardinal: 'N' });
-    expect(nav.bearing.cardinal).toBe('NW');
+    expect(nav.bearing.cardinal).toBe('NE');
     expect(nav.relative).toBeCloseTo(relativeBearing(nav.heading.degrees, nav.bearing.degrees), 0);
     expect(nav.reversed).toBe(false);
     expect(nav.detour).toBe(false);
@@ -397,6 +398,7 @@ describe('the driver', () => {
     s.patient = { carrier: 'snowcat', pos: { ...s.cat.pos } } as unknown as typeof s.patient;
     s.waypoint = { pos: { ...NODES.summit }, label: 'Summit Station', landmarkId: null } as unknown as typeof s.waypoint;
     // The patient goes to the Aid Station's unloading bay: a point on the approach road, short of the `aid` node.
+    s.cat.pos = pointAlong(edge(AID_UNLOAD.road).points, AID_UNLOAD.along + 60);
     expect(driverTarget(s)).toEqual({ name: 'Base Aid Station', pos: AID_UNLOAD.center, node: null });
     expect(driverTarget(s)).toEqual(aidBayTarget());
     const nav = driverNav(s)!;
@@ -406,7 +408,7 @@ describe('the driver', () => {
     // The marked road ends in the bay, on the road: nothing is left to drive beyond the end of it.
     expect(dist(nav.path[nav.path.length - 1], AID_UNLOAD.center)).toBeLessThan(1e-6);
     expect(nav.beyond).toBeLessThan(1e-6);
-    expect(nav.edges[nav.edges.length - 1]).toBe('base-flats-aid');
+    expect(nav.edges[nav.edges.length - 1]).toBe(AID_UNLOAD.road);
     expect(nav.nodes).not.toContain('aid');
     expect(dist(nav.path[nav.path.length - 1], NODES.aid)).toBeGreaterThan(300);
     // It stands a little way down the approach here, beyond the bay: the road turns back up it, never on towards the door.
@@ -415,20 +417,22 @@ describe('the driver', () => {
     const whole = navigate({ pos: s.cat.pos, facing: s.cat.facing, mode: 'snowcat', target: nodeTarget('aid'), closures: [], closedZones: [] });
     expect(nav.remaining).toBeCloseTo(AID_UNLOAD.setback - whole.remaining, 3);
     // Coming down Homeward, the bay is that much short of the door.
-    s.cat.pos = { x: 1650, y: 4000 };
+    s.cat.pos = pointAlong(edge('homeward-mid').points, edge('homeward-mid').length - 120);
     const above = driverNav(s)!;
     const toDoor = navigate({ pos: s.cat.pos, facing: s.cat.facing, mode: 'snowcat', target: nodeTarget('aid'), closures: [], closedZones: [] });
     expect(dist(above.path[above.path.length - 1], AID_UNLOAD.center)).toBeLessThan(1e-6);
     expect(above.remaining).toBeCloseTo(toDoor.remaining - AID_UNLOAD.setback, 3);
     expect(above.path.every((p) => dist(p, NODES.aid) > 300)).toBe(true);
-    // The junction is a few metres off the bay: the road is still marked through it and into the bay, from any side.
+    // Both arms guide all the way to the bay through the signed fork.
     expect(above.beyond).toBeLessThan(1e-6);
-    expect(above.edges[above.edges.length - 1]).toBe('base-flats-aid');
+    expect(above.edges[above.edges.length - 1]).toBe(AID_UNLOAD.road);
+    expect(above.path).toContainEqual(NODES['homeward-low']);
     s.cat.pos = { x: 1290, y: 4352 };
     const fromHut = driverNav(s)!;
     expect(dist(fromHut.path[fromHut.path.length - 1], AID_UNLOAD.center)).toBeLessThan(1e-6);
     expect(fromHut.beyond).toBeLessThan(1e-6);
-    expect(fromHut.edges[fromHut.edges.length - 1]).toBe('base-flats-aid');
+    expect(fromHut.edges[fromHut.edges.length - 1]).toBe(AID_UNLOAD.road);
+    expect(fromHut.path).toContainEqual(NODES['homeward-low']);
     // Standing in the bay the readout says it has arrived there, not that the Aid Station is still ahead.
     s.cat.pos = { ...AID_UNLOAD.center };
     const there = driverNav(s)!;
