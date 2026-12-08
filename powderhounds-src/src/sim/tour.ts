@@ -26,7 +26,7 @@ import type { LeadResponse, LeadSupervision } from './control';
 import { LEAD_RESPONSE } from './control';
 import { GUEST_NAMES } from './dispatch';
 import { BONUS_ROUTES, bonusLine } from './bonus-routes';
-import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
+import { AID_UNLOAD, EVAC, VITALITY, conditionOf, drainPatient, endAtAidBay } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, liftPosition, liftTerrainIssue } from './lifts';
 import type { LiftEvent, LiftId, LiftPermission, LiftRider } from './lifts';
@@ -3805,10 +3805,11 @@ export class TourSim extends MissionSim {
     tr.carrier = 'snowcat';
     this.carried.carrier = 'snowcat';
     this.catCarrying = true;
-    cat.path = route ? [...route.points.slice(1)] : [{ ...NODES.aid }];
+    // Ines pulls up in the marked bay on the approach, as the machine always does: the patient is handed over at the door from there.
+    cat.path = endAtAidBay(route ? route.points.slice(1) : []);
     cat.pathIndex = 0;
     cat.state = 'enroute';
-    cat.remaining = route?.length ?? 0;
+    cat.remaining = route ? Math.max(0, route.length - AID_UNLOAD.setback) : 0;
     s.facts.cat.loadedAt = s.clock.shift;
     s.facts.cat.loadedWhere = NODE_NAMES[cat.at];
     cat.at = 'aid';

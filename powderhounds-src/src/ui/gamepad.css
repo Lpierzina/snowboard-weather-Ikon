@@ -51,6 +51,99 @@
   font-size: 0.82rem;
 }
 
+/* The Echo Probe's controller card: the tool in hand, what A does, the last answer and the next step. */
+.probe-pad {
+  --cue: #8fa6b8;
+  position: relative;
+  display: grid;
+  gap: 4px;
+  min-width: min(340px, 85vw);
+  border-color: var(--cue);
+  text-align: left;
+}
+.probe-pad--steady { --cue: #e2a74e; }
+.probe-pad--improving { --cue: #69c5af; }
+.probe-pad--confirmed { --cue: #8fd66a; border-width: 2px; }
+.probe-pad--invalid { --cue: #e0786f; border-style: dashed; }
+.probe-pad__tool,
+.probe-pad__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+}
+.probe-pad__tool .ico { width: 16px; height: 16px; color: var(--cue); }
+.probe-pad__cue { margin-left: auto; color: var(--cue); font-weight: 700; }
+.probe-pad__cue i { font-style: normal; }
+.probe-pad__row { color: #b9cdd6; }
+.probe-pad__key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: #f0f7f8; }
+.probe-pad__key.is-locked { color: #8fa6b8; }
+.probe-pad__settle {
+  width: 42px;
+  height: 5px;
+  border: 1px solid #41576b;
+  border-radius: 3px;
+  background: #0a1220;
+  overflow: hidden;
+}
+.probe-pad__settle i { display: block; height: 100%; background: #e2a74e; }
+.probe-pad__next { flex: 1 1 200px; }
+.probe-pad__next > b {
+  margin-right: 3px;
+  color: #ffc367;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* Played once for each reading and each refusal: the HUD swaps the node when there is a new one. */
+.probe-pad__flash {
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--cue);
+  border-radius: 7px;
+  opacity: 0;
+  pointer-events: none;
+  animation: probe-pad-flash 0.75s ease-out;
+}
+.probe-pad--invalid { animation: probe-pad-knock 0.28s ease-out; }
+.probe-pad--ready .probe-pad__flash,
+.hud--still .probe-pad__flash { animation: none; }
+.hud--still .probe-pad--invalid { animation: none; }
+@keyframes probe-pad-flash {
+  from { opacity: 1; transform: scale(1.05, 1.22); }
+  to { opacity: 0; transform: none; }
+}
+@keyframes probe-pad-knock {
+  0%, 100% { translate: 0; }
+  25% { translate: -5px; }
+  75% { translate: 5px; }
+}
+
+/* Its first-time tutorial. B puts it away for good. */
+.probe-tutorial {
+  width: fit-content;
+  max-width: min(430px, 85vw);
+  margin: 0 auto 4px;
+  padding: 8px 12px;
+  border: 1px solid #d8aa4d;
+  border-radius: 6px;
+  background: #122137f2;
+  color: #d7eee8;
+  font-size: 0.8rem;
+  text-align: left;
+}
+.probe-tutorial p { margin: 4px 0; }
+.probe-tutorial ul { margin: 4px 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.probe-tutorial__title { display: flex; align-items: center; gap: 6px; color: #ffc367; }
+.probe-tutorial__title .ico { width: 16px; height: 16px; }
+.probe-tutorial__cue { display: flex; gap: 7px; }
+.probe-tutorial__cue > i { width: 1em; font-style: normal; text-align: center; color: #8fa6b8; }
+.probe-tutorial__cue--improving > i { color: #69c5af; }
+.probe-tutorial__cue--confirmed > i { color: #8fd66a; }
+.probe-tutorial__cue--invalid > i { color: #e0786f; }
+.probe-tutorial__foot { display: flex; justify-content: space-between; gap: 12px; color: #b9cdd6; }
+.probe-tutorial__foot > b { color: #f0f7f8; white-space: nowrap; }
+
 [data-input="gamepad"] :is(#title, #hud) :is(button, input, select, a, [tabindex]):focus {
   outline: 2px solid #ffc367;
   outline-offset: -2px;
@@ -80,6 +173,9 @@
 }
 
 .pad-prompts--menu { bottom: 4px; }
+[data-input="gamepad"] .hud--field:not(.hud--touch) .hud-bottom {
+  bottom: 40px;
+}
 .pad-prompts > span { white-space: nowrap; }
 .pad-prompts__adjust, .pad-prompts__scroll { display: none; }
 html:is([data-pad-focus="slider"], [data-pad-focus="select"]) .pad-prompts__adjust,

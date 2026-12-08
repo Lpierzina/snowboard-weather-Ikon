@@ -13,9 +13,12 @@
 // right stick asks of the view from above. That is arithmetic too. The scene decides where
 // the view points and adds the look to it.
 //
-// Last are the Lead's field cameras: which of the three is in use and what a saved game
+// Then the Lead's field cameras: which of the three is in use and what a saved game
 // comes back with, where Third-Person Follow looks, and which way on the mountain a
 // direction on the stick means under it. Arithmetic again: the scene draws from it.
+//
+// Last are the snowcat's two: the driver's seat and the view from outside, and where a
+// driver's head turns in the cab.
 
 import { droneAirborne, droneStatus } from '../sim/drone';
 import type { Vec } from '../sim/geometry';
@@ -1154,4 +1157,163 @@ export function steerToWorld(v: Vec, yaw: number): Vec {
  */
 export function carveSide(yaw: number): 1 | -1 {
   return Math.sin(yaw) > 0 ? -1 : 1;
+}
+
+// ---------------------------------------------------------------------------
+// The snowcat's cameras
+// ---------------------------------------------------------------------------
+//
+// At the snowcat's sticks the Lead has two cameras of the machine's own, and the one button that steps through the
+// Lead's cameras anywhere else switches between them:
+//
+//   cab       Driver's Seat: the lens at the operator's eyes, looking out through the windscreen. It is fixed to the
+//             cab, so it goes where the machine goes: forward, backing up or standing still, it never swings round.
+//   exterior  Exterior Follow: behind the machine, down on the snow. The same camera as Third-Person Follow, framed
+//             for something the size of the snowcat, and kept out of the scenery the same way.
+//
+// Neither is one of the Lead's three cameras and neither changes which of them is picked: stepping down from the
+// machine, the camera is the Lead's own again.
+
+export type SnowcatCameraMode = 'cab' | 'exterior';
+
+/** The order one button steps through them. The seat is what a driver gets until they pick the other. */
+export const SNOWCAT_CAMERAS: readonly SnowcatCameraMode[] = ['cab', 'exterior'];
+
+export const SNOWCAT_CAMERA_NAME: Record<SnowcatCameraMode, string> = {
+  cab: "Driver's Seat",
+  exterior: 'Exterior Follow',
+};
+
+export const SNOWCAT_CAMERA_NOTE: Record<SnowcatCameraMode, string> = {
+  cab: 'From the seat, through the windscreen',
+  exterior: 'Behind the snowcat, down on the snow',
+};
+
+export function nextSnowcatCamera(mode: SnowcatCameraMode): SnowcatCameraMode {
+  return SNOWCAT_CAMERAS[(SNOWCAT_CAMERAS.indexOf(mode) + 1) % SNOWCAT_CAMERAS.length];
+}
+
+/** The snowcat camera a saved game comes back with: the seat, unless the outside view is what was picked. */
+export function savedSnowcatCamera(saved: { catCamera?: unknown } | null | undefined): SnowcatCameraMode {
+  return saved?.catCamera === 'exterior' ? 'exterior' : 'cab';
+}
+
+/**
+ * The camera a driver actually has: the one picked, or `above` where neither can be drawn and the view from above
+ * stands in, as it does for Third-Person Follow. Software WebGL uses the same camera at reduced detail.
+ */
+export function resolveSnowcatCamera(choice: SnowcatCameraMode, available: boolean): SnowcatCameraMode | 'above' {
+  return available ? choice : 'above';
+}
+
+/** Tunable. Angles are radians, measured from straight out through the windscreen. */
+export const CAB_LOOK = {
+  /** The right stick hard over turns the head this far each way: past the door post, out of the side glass. */
+  yaw: 1.3,
+  /** And tips it this far down, toward the blade, and up, toward the header. */
+  pitch: [-0.38, 0.3] as readonly [number, number],
+  /** Looking behind is over the shoulder, as far as someone belted in can turn. */
+  rear: 2.3,
+  /** The spring, per second: following a held stick, and coming back to the road once it is let go. */
+  follow: 12,
+  settle: 8,
+  /** The look behind closes this share of the turn each second, and never turns faster than this, in radians a second. */
+  rearRate: 10,
+  rearSpeed: 7,
+  /** Closer to the middle than this, with nothing asked, the glance is over. */
+  rest: 0.002,
+} as const;
+
+export interface CabLookInput {
+  /** Real seconds. */
+  dt: number;
+  reducedMotion: boolean;
+  /** The right stick after its dead zone, its sensitivity and its inversions: x toward the right of the screen, y toward the bottom. Each -1..1. */
+  look?: Vec | null;
+  /** True while the driver is looking behind. */
+  rear?: boolean;
+  /** Which shoulder a look behind goes over when the stick does not say: positive right. The way the machine is turning, say. */
+  side?: number;
+}
+
+/**
+ * The driver's head, in the cab: what the right stick adds to the way the seat faces. It is a glance, not a turn:
+ * the stick holds the look where it is pushed and letting go brings it back to the road, so the view out of the
+ * windscreen is always the one the hands come back to. It turns the head and nothing else: the machine is steered
+ * by its own sticks, never by where the driver is looking.
+ */
+export class CabLook {
+  /** Radians to the right of straight ahead, and up from it, as shown this frame. */
+  yaw = 0;
+  pitch = 0;
+  /** True while the head is turned or on its way back. */
+  active = false;
+  private vy = 0;
+  private vp = 0;
+  private rear = false;
+  private rearSide = 1;
+  /** A look behind is in the picture, on its way out or back. */
+  private turning = false;
+
+  /** Eyes front at once, with nothing remembered: taking the seat, a new shift. */
+  reset(): void {
+    this.yaw = this.pitch = this.vy = this.vp = 0;
+    this.active = this.rear = this.turning = false;
+    this.rearSide = 1;
+  }
+
+  step(input: CabLookInput): void {
+    const C = CAB_LOOK;
+    const dt = Math.max(0, finite(input.dt, 0));
+    const lx = clamp(finite(input.look?.x, 0), -1, 1);
+    const ly = clamp(finite(input.look?.y, 0), -1, 1);
+    const rear = input.rear === true;
+    if (rear && !this.rear) {
+      // Over the shoulder the head is already turned toward, else the one the stick or the turn says, else the last one used.
+      const lean = Math.abs(this.yaw) > 0.1 ? this.yaw : lx !== 0 ? lx : finite(input.side, 0);
+      if (lean !== 0) this.rearSide = lean < 0 ? -1 : 1;
+    }
+    this.rear = rear;
+    const ty = rear ? this.rearSide * C.rear : lx * C.yaw;
+    // Stick up looks up, as the Lead's eyes would: an inverted stick arrives here already turned over.
+    const tp = rear ? 0 : ly < 0 ? -ly * C.pitch[1] : ly * C.pitch[0];
+    const asked = rear || lx !== 0 || ly !== 0;
+
+    if (input.reducedMotion) {
+      this.yaw = ty;
+      this.pitch = tp;
+      this.vy = this.vp = 0;
+      this.turning = false;
+    } else if (dt > 0) {
+      if (rear || this.turning) {
+        // The long turn out and back is paced, so it reads as a head turning and not a cut that was eased.
+        const gap = ty - this.yaw;
+        const step = gap * -Math.expm1(-dt * C.rearRate);
+        this.yaw += clamp(step, -C.rearSpeed * dt, C.rearSpeed * dt);
+        this.pitch += (tp - this.pitch) * -Math.expm1(-dt * C.rearRate);
+        if (Math.abs(ty - this.yaw) < C.rest) this.yaw = ty;
+        if (Math.abs(tp - this.pitch) < C.rest) this.pitch = tp;
+        this.vy = this.vp = 0;
+        this.turning = rear || this.yaw !== ty;
+      } else {
+        // A critically damped spring, solved for the whole step: the same path at any frame rate, and no overshoot from rest.
+        const rate = asked ? C.follow : C.settle;
+        const e = Math.exp(-rate * dt);
+        const dy = this.yaw - ty;
+        const dp = this.pitch - tp;
+        const jy = (this.vy + rate * dy) * dt;
+        const jp = (this.vp + rate * dp) * dt;
+        this.yaw = ty + (dy + jy) * e;
+        this.pitch = tp + (dp + jp) * e;
+        this.vy = (this.vy - rate * jy) * e;
+        this.vp = (this.vp - rate * jp) * e;
+      }
+      this.yaw = clamp(this.yaw, -C.rear, C.rear);
+      this.pitch = clamp(this.pitch, C.pitch[0], C.pitch[1]);
+      if (!asked && Math.abs(this.yaw) < C.rest && Math.abs(this.pitch) < C.rest && Math.hypot(this.vy, this.vp) < C.rest * C.settle) {
+        this.yaw = this.pitch = this.vy = this.vp = 0;
+      }
+    }
+    this.active = asked || this.yaw !== 0 || this.pitch !== 0;
+  }
 }

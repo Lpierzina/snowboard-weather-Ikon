@@ -13,6 +13,10 @@ import { DOG_FRAG, DOG_VERT, GRID_VERT, GROUND_FRAG, PATCH_VERT, SKY_FRAG, SKY_V
 import { SLED_MAX_VERTICES, SLED_VERTEX, type SnowmobilePose } from './snowmobile';
 import { FX, FX_SHEET, fxPixels } from './snowmobile-effects';
 import { MAX_SLEDS, SnowmobileVisuals } from './snowmobile-visuals';
+import { MACHINE_SLOTS, MACHINE_VERTICES, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals } from './machine-visuals';
+import type { SolidMachine } from './machine-mesh';
+import type { SnowcatPose } from './snowcat';
+import type { RescueSledPose } from './rescue-sled';
 
 export type ChaseDetail = 'high' | 'low';
 
@@ -54,6 +58,12 @@ export interface ChaseFrame {
    * three are drawn; left out or empty, nothing changes.
    */
   vehicles?: readonly SnowmobilePose[];
+  /** The snowcat drawn solid: its tub, cab, lamps and two belts. The scene leaves its sprite out of the mirrored ones. */
+  snowcats?: readonly SnowcatPose[];
+  /** The rescue sleds drawn solid, with whoever is packaged in them and what they are towed by. */
+  rescueSleds?: readonly RescueSledPose[];
+  /** How dark the day is, 0 to 1: how strongly a machine's lamps show on the snow. Left out, as a clear day. */
+  gloom?: number;
 }
 
 export interface ChaseStats {
@@ -302,11 +312,16 @@ export class SpriteList {
   }
 }
 
+/** The shadows the ground shader takes: the snowmobiles', then the snowcat's, then the rescue sleds'. */
+const SHADOW_POOLS = MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS;
+
 export class ChaseRenderer {
   readonly canvas: HTMLCanvasElement;
   readonly sprites = new SpriteList();
   /** The snowmobiles in the picture: what each is doing, and what drawing them costs. */
   readonly vehicles = new SnowmobileVisuals();
+  /** The snowcat and the rescue sleds in the picture. `machines.snowcat(id)` is the cat as drawn: its eye, hitch and axes. */
+  readonly machines = new MachineVisuals();
   readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
   lost = false;
   /** Share of full resolution the surface is drawn at; lowered while frames run long. */
@@ -341,8 +356,11 @@ export class ChaseRenderer {
   private sledBuffer!: WebGLBuffer;
   /** The build of each machine's mesh that the GPU holds, and where their shadows fall this frame. */
   private readonly sledSent = new Int32Array(MAX_SLEDS).fill(-1);
-  private readonly sledPools = new Float32Array(MAX_SLEDS * 4);
-  private readonly sledAxes = new Float32Array(MAX_SLEDS * 4);
+  private readonly sledPools = new Float32Array(SHADOW_POOLS * 4);
+  private readonly sledAxes = new Float32Array(SHADOW_POOLS * 4);
+  private machineVao!: WebGLVertexArrayObject;
+  private machineBuffer!: WebGLBuffer;
+  private readonly machineSent = new Int32Array(MACHINE_SLOTS.length).fill(-1);
   private treeVao!: WebGLVertexArrayObject;
   private treeCount = 0;
   private spriteVao!: WebGLVertexArrayObject;
@@ -570,7 +588,7 @@ export class ChaseRenderer {
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 40, 24);
     gl.bindVertexArray(null);
-    this.solidCount = vertices.length / 10;
+    this.solidCount = this.assets.structures.shellVertices;
   }
 
   /**
@@ -622,6 +640,19 @@ export class ChaseRenderer {
     this.sledBuffer = gl.createBuffer() as WebGLBuffer;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.sledBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, MAX_SLEDS * SLED_MAX_VERTICES * SLED_VERTEX * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, SLED_VERTEX * 4, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, SLED_VERTEX * 4, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, SLED_VERTEX * 4, 24);
+
+    // The snowcat and the rescue sleds: the same vertices as a snowmobile's, in a buffer of their own.
+    this.machineVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.machineVao);
+    this.machineBuffer = gl.createBuffer() as WebGLBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.machineBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, MACHINE_VERTICES * SLED_VERTEX * 4, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, SLED_VERTEX * 4, 0);
     gl.enableVertexAttribArray(1);
@@ -866,6 +897,62 @@ export class ChaseRenderer {
       axes[i * 4 + 2] = -sin / width;
       axes[i * 4 + 3] = cos / width;
     });
+
+    const machines = this.machines;
+    machines.update(frame.snowcats, frame.rescueSleds, frame.time, this.detail === 'low' || this.software, this.assets.ground, rig.eye);
+    machines.draw(this.sprites, rig.eye, rig.forward, frame.gloom ?? 0);
+    const pool = (slot: number, machine: SolidMachine, cast: number, length: number, width: number, strength: number): void => {
+      const cos = Math.cos(machine.heading);
+      const sin = Math.sin(machine.heading);
+      pools[slot * 4] = machine.x - sun.x * cast;
+      pools[slot * 4 + 1] = machine.y - sun.y * cast;
+      pools[slot * 4 + 2] = strength;
+      axes[slot * 4] = cos / length;
+      axes[slot * 4 + 1] = sin / length;
+      axes[slot * 4 + 2] = -sin / width;
+      axes[slot * 4 + 3] = cos / width;
+    };
+    // The cat stands tall, so its shadow is thrown further; a sled lies flat on the snow and barely throws one.
+    machines.shownCats.forEach((cat) => pool(MAX_SLEDS + machines.cats.indexOf(cat), cat, 13, 112, 62, 1));
+    machines.shownSleds.forEach((sled) => pool(MAX_SLEDS + MAX_SNOWCATS + machines.sleds.indexOf(sled), sled, 2, 46, 17, 0.8));
+  }
+
+  /**
+   * Brings the snowcat and the rescue sleds up to `time` ahead of the picture, for a camera that rides in one: its
+   * seat is then read from `machines.snowcat(id)` as this frame will draw it, not as the last one did. Drawing the
+   * frame afterwards finds them already there and moves nothing twice.
+   */
+  poseMachines(snowcats: readonly SnowcatPose[] | undefined, rescueSleds: readonly RescueSledPose[] | undefined, time: number, eye: ArrayLike<number>): void {
+    this.machines.update(snowcats, rescueSleds, time, this.detail === 'low' || this.software, this.assets.ground, eye);
+  }
+
+  /** The snowcat and the rescue sleds, or on the second pass their glass. */
+  private drawMachines(frame: ChaseFrame, fog: readonly number[], glass: boolean): number {
+    const gl = this.gl;
+    const shown = this.machines.shown;
+    if (!shown.length) return 0;
+    const program = this.sled;
+    this.common(program, frame, fog);
+    gl.bindVertexArray(this.machineVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.machineBuffer);
+    let triangles = 0;
+    for (const { slot, machine } of shown) {
+      const mesh = machine.mesh;
+      const place = MACHINE_SLOTS[slot];
+      if (this.machineSent[slot] !== machine.version) {
+        this.machineSent[slot] = machine.version;
+        gl.bufferSubData(gl.ARRAY_BUFFER, place.first * SLED_VERTEX * 4, mesh.data, 0, Math.min(mesh.count, place.capacity) * SLED_VERTEX);
+      }
+      const first = glass ? mesh.opaque : 0;
+      const count = Math.min(glass ? mesh.count - mesh.opaque : mesh.opaque, place.capacity - first);
+      if (count <= 0) continue;
+      gl.uniform3f(program.u('uBase'), machine.x, machine.y, machine.ground);
+      gl.uniform3f(program.u('uPack'), machine.pack, machine.reach, glass ? 1 : 0);
+      gl.uniform3f(program.u('uPlane'), machine.plane[0], machine.plane[1], machine.plane[2]);
+      gl.drawArrays(gl.TRIANGLES, place.first + first, count);
+      triangles += count / 3;
+    }
+    return triangles;
   }
 
   /** The machines themselves, or on the second pass the glass of their screens. */
@@ -1005,6 +1092,14 @@ export class ChaseRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, this.solidCount);
     triangles += this.solidCount / 3;
     calls++;
+    // A building's trim, frames and fittings, only for the ones near enough to show them.
+    const near = this.detail === 'low' || this.software ? 0.55 : 1;
+    for (const fine of this.assets.structures.details) {
+      if (Math.hypot(fine.x - cx, fine.y - cy) > fine.reach * near) continue;
+      gl.drawArrays(gl.TRIANGLES, fine.first, fine.count);
+      triangles += fine.count / 3;
+      calls++;
+    }
 
     const mesh = frame.dog.mesh;
     const subjectAt = rig.project(cx, cy, frame.subject.h);
@@ -1023,6 +1118,11 @@ export class ChaseRenderer {
     if (sledTriangles) {
       triangles += sledTriangles;
       calls += this.vehicles.shown.length;
+    }
+    const machineTriangles = this.drawMachines(frame, fog, false);
+    if (machineTriangles) {
+      triangles += machineTriangles;
+      calls += this.machines.shown.length;
     }
 
     const list = this.sprites;
@@ -1049,6 +1149,11 @@ export class ChaseRenderer {
     if (glassTriangles) {
       triangles += glassTriangles;
       calls += this.vehicles.shown.length;
+    }
+    const paneTriangles = this.drawMachines(frame, fog, true);
+    if (paneTriangles) {
+      triangles += paneTriangles;
+      calls += this.machines.shown.length;
     }
     const runs = this.runs;
     if (runs.length) {

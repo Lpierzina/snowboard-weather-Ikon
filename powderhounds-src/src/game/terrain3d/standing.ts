@@ -6,6 +6,7 @@ import { dist } from '../../sim/geometry';
 import type { Vec } from '../../sim/geometry';
 import { fbm, forestDensity, hash2, smoothstep } from '../../sim/relief';
 import { DRONE_PAD, LANDMARKS, LIFT, NODES, WORLD, inBuilding, openSnow, routeClearance, treelineY } from '../../sim/resort';
+import { signClearing } from '../../sim/wayfinding';
 import type { Prop } from '../../sim/scenery';
 import { treeFrame } from '../art/species';
 import { SKIRT, type Heightfield } from './heightfield';
@@ -96,7 +97,7 @@ export function buildStanding(props: readonly Prop[], field: Heightfield): Stand
       const roll = hash2(ix + 17, iy + 53);
       if (roll > density * 0.96) continue;
       if (p.x > 0 && p.x < WORLD.width && p.y < WORLD.height) {
-        if (routeClearance(p) > -18 || openSnow(p, 0) || nearPlace(p) || crowded(p)) continue;
+        if (routeClearance(p) > -18 || openSnow(p, 0) || nearPlace(p) || crowded(p) || signClearing(p)) continue;
         if (p.y > 4250 && roll > 0.23) continue;
       }
       const h = field.sample(p.x, p.y);

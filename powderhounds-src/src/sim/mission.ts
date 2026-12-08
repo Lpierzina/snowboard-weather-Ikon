@@ -17,6 +17,7 @@ import type { BuriedTruth, IncidentTruth } from './dispatch';
 import { classifyEntry, dispatchCall, planIncident } from './dispatch';
 import { droneAirborne, newDrone, planFlight, stepDroneFlight } from './drone';
 import {
+  AID_UNLOAD,
   CAT_BASE_NODE,
   EVAC,
   VITALITY,
@@ -45,6 +46,7 @@ import {
   NODE_NAMES,
   ZONES,
   controlPointOf,
+  edgeAllows,
   nearestNode,
   nearestOnNetwork,
   treelineY,
@@ -67,6 +69,10 @@ import { haltSnowmobile, newSnowmobile, recoverSnowmobile, snowmobileSnow, stepS
 import type { SnowmobileEvent, SnowmobileInput, SnowmobileMode } from './snowmobile';
 import { sledAssist } from './snowmobile-assist';
 import { sledAccess, sledAim, sledBlocksEdge, sledGroundHeight, sledSolid } from './snowmobile-ground';
+import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, seatSnowcat, snowcatAssist, snowcatEngaged, snowcatHeading, stepSnowcatDrive } from './snowcat-drive';
+import type { SnowcatDriveEvent, SnowcatDriveInput, SnowcatWorld } from './snowcat-drive';
+import { CAT_BAY_END, catAim, catConfine, catDepth, catReach, catRecoverySpot, catSolid, shutCatRoads } from './snowcat-ground';
+import type { CatRules } from './snowcat-ground';
 import { patrolWeather } from './weather';
 import type { MoxieBrain, MoxieContext, MoxieTruth } from './search';
 import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
@@ -131,6 +137,13 @@ export const TUNING = {
   speedFootDebris: 62,
   mountRange: 78,
   dismountSpeed: 14,
+  /** The driven snowcat: how near a point of its route counts as passed, how near a destination as reached (and the middle of the unloading bay, which is small), and how long it rolls on between two points. */
+  catPassAt: 34,
+  catArriveAt: 12,
+  catBayAt: 5,
+  /** Stood in the bay by the rules, it is square to the approach within this, in radians. */
+  catBaySquare: 0.05,
+  catCoastSeconds: 0.3,
   /** The patrol route clearance used to audit historic route geometry. */
   snowmobileCorridor: 60,
   controlPointRange: 100,
@@ -229,6 +242,11 @@ export class MissionSim {
   private sledPreset: SnowmobileMode = 'arcade';
   private sledNextLimitAt = 0;
   private readonly sledRestricted = (id: ZoneId): boolean => this.isRestricted(id);
+  private catInput: SnowcatDriveInput | null = null;
+  private catNextToastAt = 0;
+  /** Seconds the snowcat is let roll on after the last point of a route it was passing through, for the next to arrive. */
+  private catCoast = 0;
+  private catInBay = false;
   /** Set when a rescue leaves people still unlocated: Moxie goes back out as soon as she is able. */
   protected moxieResume = false;
 
@@ -537,6 +555,7 @@ export class MissionSim {
   characterSwitchBlock(): string | null {
     if (this.wrapTimer >= 0) return 'Wait for the mission handover to finish';
     if (this.state.player.mode === 'snowmobile' && !this.snowmobileCanDismount()) return 'Stop the snowmobile before switching characters';
+    if (this.patientAboardSnowcat()) return 'Finish transporting the patient first';
     return this.liftNetwork.locate('lead') ? 'Wait for everyone to unload from transport' : characterSwitchBlock(this.state);
   }
 
@@ -585,6 +604,7 @@ export class MissionSim {
   private clearLeadInput(): void {
     this.input = { x: 0, y: 0 };
     this.sledInput = null;
+    this.catInput = null;
     this.carve = null;
     this.tuck = 0;
     this.brake = false;
@@ -845,6 +865,36 @@ export class MissionSim {
   blockedSnowmobileEdges(): Set<string> {
     const blocked = new Set(edgesUnderDebris(this.state));
     for (const edge of EDGES) if (sledBlocksEdge(edge, this.sledRestricted)) blocked.add(edge.id);
+    return blocked;
+  }
+
+  /**
+   * The driven snowcat's own controls: the sticks, the pedals, or a pad's stick and triggers. `steer` is -1 hard
+   * left to 1 hard right, `throttle` and `brake` 0..1; the brake held at a standstill backs it up. Null hands the
+   * machine back to whatever direction is held (`setMoveInput`) or place it was sent (`setMoveTarget`). It is kept
+   * until it is set again, and means nothing unless the Lead is at the snowcat's sticks.
+   */
+  setSnowcatInput(input: SnowcatDriveInput | null): void {
+    const active = !this.state.paused && this.state.player.mode === 'snowcat' && this.leadAcceptsInput();
+    const num = (v: number, lo: number): number => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, 1) : 0);
+    this.catInput = active && input ? { steer: num(input.steer, -1), throttle: num(input.throttle, 0), brake: num(input.brake, 0) } : null;
+    if (this.catInput && snowcatEngaged(this.catInput)) {
+      this.state.player.moveTarget = null;
+      this.through = false;
+    }
+  }
+
+  /**
+   * The roads the snowcat cannot be routed over right now: shut by a closed zone, or with dense debris lying on
+   * them. The same roads `routeClosures` marks shut on the signposts. Advisory, like the snowmobile's: the machine
+   * also checks every move it actually makes.
+   */
+  blockedSnowcatEdges(): Set<string> {
+    const blocked = shutCatRoads(this.sledRestricted);
+    for (const id of edgesUnderDebris(this.state)) {
+      const edge = EDGES.find((e) => e.id === id);
+      if (edge && edgeAllows(edge, 'snowcat')) blocked.add(id);
+    }
     return blocked;
   }
 
@@ -1914,7 +1964,14 @@ export class MissionSim {
     if (s.cat.state === 'enroute') return `Already climbing: ${Math.round(s.cat.remaining)} m to go`;
     if (s.cat.state === 'waiting') return 'Already waiting at Bowl Bench';
     if (s.cat.state === 'driven') return 'You are driving it';
+    if (s.patient?.carrier === 'snowcat') return 'Patient is already aboard the snowcat';
     return null;
+  }
+
+  /** On a patrol shift, the patient is secured in the snowcat and has not been handed over yet. */
+  protected patientAboardSnowcat(): boolean {
+    const s = this.state;
+    return !s.tour && !s.playground && s.patient?.carrier === 'snowcat' && s.facts.deliveredAt === null;
   }
 
   callSnowcat(): Result {
@@ -1963,6 +2020,17 @@ export class MissionSim {
     this.log('evac', 'Helicopter called to Bench Landing Zone.');
     this.say('Flight', `Lifting from the valley. ${EVAC.heliEta} seconds to Bench Landing Zone.`, 'info');
     return OK;
+  }
+
+  /**
+   * The machine stays in its bay, short of the building. The medical team meets it there and takes the patient
+   * the rest of the way, to where every patient is handed over: the receiving door's own anchor.
+   */
+  private handOffAtAid(): void {
+    const patient = this.state.patient;
+    if (!patient) return;
+    patient.pos = { ...AID_UNLOAD.handoff };
+    this.log('evac', `The Aid Station's medical team met the snowcat in the unloading bay and took ${patient.name} in through the receiving door.`);
   }
 
   protected deliver(mode: EvacMode): void {
@@ -2095,7 +2163,15 @@ export class MissionSim {
     const bad = (id: Interaction['id'], label: string, reason: string): Interaction => ({ id, label, ok: false, reason });
 
     if (p.mode === 'snowcat') {
-      if (dist(p.pos, NODES.aid) < EVAC.deliverRange) return good('deliver-snowcat', 'Unload at the Base Aid Station');
+      const motion = s.cat.motion;
+      const aboard = this.patientAboardSnowcat();
+      if (aboard && dist(p.pos, AID_UNLOAD.center) <= AID_UNLOAD.radius) {
+        if (Math.abs(motion?.speed ?? 0) > EVAC.unloadSpeed) return bad('deliver-snowcat', 'Unload at the Base Aid Station', 'Stop the snowcat before unloading');
+        return good('deliver-snowcat', 'Unload at the Base Aid Station');
+      }
+      if (motion?.status === 'blocked') return good('recover-snowcat', 'Recover Snowcat');
+      // Told by how far the bay is, not the building: the machine never comes nearer the door than its bay.
+      if (aboard && dist(p.pos, AID_UNLOAD.center) < EVAC.deliverRange) return bad('deliver-snowcat', 'Unload at the Base Aid Station', 'Pull into the marked unloading bay first');
       return null;
     }
 
@@ -2111,6 +2187,7 @@ export class MissionSim {
     }
 
     if (p.mode === 'foot') {
+      if (this.patientAboardSnowcat() && dist(p.pos, s.cat.pos) < EVAC.loadRange) return good('drive-snowcat', 'Drive Evacuation Snowcat');
       if (s.patient && !s.patient.stabilized && dist(p.pos, s.patient.pos) < 60) {
         if (p.channel) return bad('stabilize', `Stabilising: ${STABILIZE_STEPS[s.patient.stabilizeStep]}`, 'Hold still');
         return good('stabilize', `Stabilise (${s.patient.stabilizeStep + 1} of ${TUNING.stabilizeSteps})`);
@@ -2188,19 +2265,42 @@ export class MissionSim {
       case 'load-snowcat': {
         const patient = s.patient;
         if (!patient) return no('No patient');
+        // Loading only secures the patient. The Lead stays on the snow until they take the sticks themselves.
         patient.carrier = 'snowcat';
-        s.player.mode = 'snowcat';
-        s.player.pos = { ...s.cat.pos };
+        patient.pos = { ...s.cat.pos };
+        s.player.mode = 'foot';
+        s.player.moving = false;
         s.player.moveTarget = null;
         s.facts.cat.loadedAt = s.clock.shift;
         s.facts.cat.loadedWhere = NODE_NAMES[s.cat.at];
-        s.cat.state = 'driven';
-        s.cat.status = 'You are driving. Ines is with the patient';
+        s.cat.status = 'Patient secured aboard. Ines is with them';
         this.emit({ kind: 'vehicle', what: 'cat-loaded' });
+        this.emit({ kind: 'snowcat', cue: 'secured', at: { ...s.cat.pos }, strength: 1 });
         this.log('evac', `Patient loaded into the snowcat at ${NODE_NAMES[s.cat.at]}.`);
-        this.say('Ines', 'Patient is aboard and warm. You drive, I will ride with them. Homeward to the Aid Station.', 'good');
+        this.say('Ines', 'Patient is secured aboard and warm. You drive, I will ride with them. Homeward to the Aid Station.', 'good');
         return OK;
       }
+      case 'drive-snowcat': {
+        const p = s.player;
+        p.mode = 'snowcat';
+        p.pos = { ...s.cat.pos };
+        p.facing = normalize(s.cat.facing);
+        p.moving = false;
+        p.moveTarget = null;
+        p.channel = null;
+        this.through = false;
+        this.catInput = null;
+        this.catCoast = 0;
+        this.catInBay = false;
+        this.catNextToastAt = s.clock.shift;
+        s.cat.state = 'driven';
+        s.cat.status = 'You are driving. Ines is with the patient';
+        s.cat.motion = newSnowcatMotion(s.cat.pos, snowcatHeading(s.cat.facing));
+        this.emit({ kind: 'snowcat', cue: 'engine', at: { ...s.cat.pos }, strength: 1 });
+        return OK;
+      }
+      case 'recover-snowcat':
+        return this.recoverSnowcat();
       case 'handoff-helicopter': {
         const patient = s.patient;
         if (!patient) return no('No patient');
@@ -2214,7 +2314,14 @@ export class MissionSim {
         return OK;
       }
       case 'deliver-snowcat':
+        if (s.cat.motion) haltSnowcat(s.cat.motion);
+        this.catInput = null;
+        this.through = false;
+        s.player.moveTarget = null;
+        s.player.moving = false;
+        s.cat.status = 'Unloaded in the bay at the Base Aid Station';
         this.deliver('snowcat');
+        this.handOffAtAid();
         return OK;
       case 'deliver-sled':
         this.deliver('sled');
@@ -2650,12 +2757,172 @@ export class MissionSim {
     this.emit({ kind: 'snowmobile', cue, at: event.at, strength: event.strength });
   }
 
+  private catShut: ReadonlySet<string> = new Set();
+
+  private readonly catRules: CatRules = {
+    shut: new Set<string>(),
+    debris: (p: Vec) => this.inDenseDebris(p),
+  };
+
+  /** What is closed to the snowcat right now: the roads a closed zone shuts, and dense debris. */
+  private catRulesNow(): CatRules {
+    this.catShut = shutCatRoads(this.sledRestricted);
+    this.catRules.shut = this.catShut;
+    return this.catRules;
+  }
+
+  private readonly catGround: SnowcatWorld = {
+    heightAt: sledGroundHeight,
+    depthAt: (x: number, y: number) => catDepth({ x, y }, this.snow.surfaceAt({ x, y }), this.state.weather.snowRate, this.catShut),
+    confine: (from: Vec, to: Vec) => catConfine(from, to, this.catRules),
+    solid: catSolid,
+  };
+
+  private syncSnowcat(): void {
+    const s = this.state;
+    const motion = s.cat.motion;
+    if (!motion) return;
+    s.cat.pos = { x: motion.x, y: motion.y };
+    s.player.pos = { x: motion.x, y: motion.y };
+    s.cat.facing = { x: Math.cos(motion.heading), y: Math.sin(motion.heading) };
+    s.player.facing = { ...s.cat.facing };
+    if (s.patient && this.patientAboardSnowcat()) s.patient.pos = { ...s.cat.pos };
+  }
+
+  /**
+   * Put a blocked snowcat back on the middle of the nearest open road, standing, pointed the way it was going.
+   * It costs nothing and the patient stays aboard: it is a way out, not a penalty.
+   */
+  recoverSnowcat(): Result {
+    const guard = this.guard();
+    if (guard) return guard;
+    const s = this.state;
+    const p = s.player;
+    const motion = s.cat.motion;
+    if (p.mode !== 'snowcat' || !motion) return no('You are not driving the snowcat');
+    if (motion.status !== 'blocked') return no('The snowcat does not need recovery');
+    const spot = catRecoverySpot({ x: motion.x, y: motion.y }, motion.heading, this.catRulesNow());
+    if (!spot) return no('No road is open to the snowcat');
+    const event = recoverSnowcatMotion(motion, spot.pos, spot.heading);
+    this.catInput = null;
+    this.through = false;
+    this.catCoast = 0;
+    p.moveTarget = null;
+    p.moving = false;
+    this.syncSnowcat();
+    this.onSnowcatEvent(event);
+    return OK;
+  }
+
+  private moveSnowcat(dt: number): void {
+    const s = this.state;
+    const p = s.player;
+    const cat = s.cat;
+    let motion = cat.motion;
+    // The Lead's position is the authority, as it always was: a machine that was placed by hand starts from there, standing.
+    if (!motion) motion = cat.motion = newSnowcatMotion(p.pos, snowcatHeading(cat.facing));
+    else if (dist(p.pos, motion) > 0.5) seatSnowcat(motion, p.pos, snowcatHeading(cat.facing));
+    else if (dist(cat.pos, motion) > 0.5) seatSnowcat(motion, cat.pos, snowcatHeading(cat.facing));
+    p.channel = null;
+    if (s.facts.deliveredAt !== null) {
+      haltSnowcat(motion);
+      p.moving = false;
+      return;
+    }
+    const pedals = this.catInput;
+    const push = length(this.input);
+    const byDirection = push > 0.01;
+    // Somewhere it was sent that a building stands on is reached beside the building.
+    let target = p.moveTarget ? catReach(p.moveTarget, this.catRules) : null;
+    // The bay is small: it is pulled up in the middle of it, not on its edge.
+    const toBay = !this.through && !!target && dist(target, AID_UNLOAD.center) < 1;
+    const arriveAt = this.through ? TUNING.catPassAt : toBay ? TUNING.catBayAt : TUNING.catArriveAt;
+    // Pulled up there it is turned on the spot to lie along the approach, the way the bay is marked: there is room to.
+    let square = 0;
+    if (target && dist(p.pos, target) < arriveAt) {
+      if (toBay) square = Math.atan2(Math.sin(AID_UNLOAD.heading - motion.heading), Math.cos(AID_UNLOAD.heading - motion.heading));
+      if (Math.abs(square) <= TUNING.catBaySquare) {
+        square = 0;
+        p.moveTarget = target = null;
+        if (this.through) this.catCoast = TUNING.catCoastSeconds;
+      }
+    }
+    // A building between it and there is gone round, slowly, by the corner that is on its road.
+    const aim = target ? catAim(p.pos, target, this.catRules) : null;
+    let input: SnowcatDriveInput;
+    if (pedals && (snowcatEngaged(pedals) || (!byDirection && !target))) input = pedals;
+    // Between two points of a route it is passing through, it keeps its pace until the next one is handed over.
+    else if (!byDirection && !target && this.catCoast > 0) input = { steer: 0, throttle: motion.throttle, brake: 0 };
+    else if (!byDirection && square !== 0) input = { steer: Math.sign(square) * clamp(Math.abs(square) * 2.4, 0.35, 1), throttle: 0, brake: motion.speed > 3 ? 0.4 : 0 };
+    else input = snowcatAssist(p.pos, motion.heading, motion.speed, byDirection ? scale(normalize(this.input), walkShare(push)) : { x: 0, y: 0 }, aim, this.through && aim === target);
+    if (byDirection || target || pedals) this.catCoast = 0;
+    else this.catCoast = Math.max(0, this.catCoast - dt);
+
+    const { events, moved } = stepSnowcatDrive(motion, input, this.catGround, dt);
+    this.syncSnowcat();
+    p.moving = moved > 0.01 || Math.abs(motion.yawRate) > 0.05;
+    s.facts.cat.driveDistance += moved;
+    for (const event of events) this.onSnowcatEvent(event);
+
+    const inBay = this.patientAboardSnowcat() && dist(p.pos, AID_UNLOAD.center) <= AID_UNLOAD.radius && Math.abs(motion.speed) <= EVAC.unloadSpeed;
+    if (inBay && !this.catInBay) {
+      cat.status = 'Stopped in the unloading bay';
+      this.emit({ kind: 'snowcat', cue: 'parked', at: { ...cat.pos }, strength: 1 });
+    } else if (!inBay && this.catInBay && motion.status === 'driving') cat.status = 'You are driving. Ines is with the patient';
+    this.catInBay = inBay;
+  }
+
+  private onSnowcatEvent(event: SnowcatDriveEvent): void {
+    const s = this.state;
+    const at = { ...event.at };
+    switch (event.kind) {
+      case 'tracks':
+        this.emit({ kind: 'snowcat', cue: 'tracks', at, strength: event.strength });
+        return;
+      case 'brake':
+        this.emit({ kind: 'snowcat', cue: 'brake', at, strength: event.strength });
+        return;
+      case 'impact':
+        // A blow to the machine is only that: nobody aboard is hurt by it.
+        if (event.strength > 0.25 && s.clock.shift >= this.catNextToastAt) {
+          if (event.what === CAT_BAY_END) this.toast('This is as near the Base Aid Station as the snowcat goes. Stop in the marked bay to unload.', 'info');
+          else this.toast(`The snowcat is against ${event.what}. Back off and steer round.`, 'warn');
+          this.catNextToastAt = s.clock.shift + 3;
+        }
+        this.emit({ kind: 'snowcat', cue: 'impact', at, strength: event.strength });
+        return;
+      case 'blocked': {
+        s.cat.status = `Stopped: ${event.reason}`;
+        // Pressed on against the end of its bay it is where it should be, not stuck.
+        if (event.reason === `Against ${CAT_BAY_END}`) this.toast('That is the end of the unloading bay. Ease off and stop in the bay to unload.', 'info');
+        else this.toast(`${event.reason}. Back out, or recover the snowcat.`, 'warn');
+        this.catNextToastAt = s.clock.shift + 3;
+        this.emit({ kind: 'snowcat', cue: 'blocked', at, strength: event.strength });
+        return;
+      }
+      case 'freed':
+        s.cat.status = 'You are driving. Ines is with the patient';
+        return;
+      case 'recovered':
+        s.cat.status = 'You are driving. Ines is with the patient';
+        this.toast(this.patientAboardSnowcat() ? 'Snowcat back on the road. The patient is secure.' : 'Snowcat back on the road', 'good');
+        this.emit({ kind: 'snowcat', cue: 'recovered', at, strength: event.strength });
+        return;
+    }
+  }
+
   protected movePlayer(dt: number): void {
     const s = this.state;
     const p = s.player;
     const from = p.pos;
     if (p.mode === 'snowmobile') {
       this.moveSnowmobile(dt);
+      this.trackResponseMovement(dist(from, p.pos));
+      return;
+    }
+    if (p.mode === 'snowcat' && !s.tour && !s.playground) {
+      this.catRulesNow();
+      this.moveSnowcat(dt);
       this.trackResponseMovement(dist(from, p.pos));
       return;
     }

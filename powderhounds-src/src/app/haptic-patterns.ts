@@ -18,6 +18,14 @@ export type HapticPatternId =
   | 'sled-tip'
   | 'sled-bog'
   | 'sled-recovered'
+  | 'cat-secured'
+  | 'cat-engine'
+  | 'cat-tracks'
+  | 'cat-brake'
+  | 'cat-impact'
+  | 'cat-blocked'
+  | 'cat-recovered'
+  | 'cat-parked'
   | 'guest-boundary-margin'
   | 'guest-boundary-outside'
   | 'guest-boundary-clear'
@@ -47,6 +55,10 @@ export type HapticPatternId =
   | 'lift-unload'
   | 'bonus-unlocked'
   | 'regroup'
+  | 'probe-weak'
+  | 'probe-steady'
+  | 'probe-improving'
+  | 'probe-confirmed'
   | 'rescue-found'
   | 'rescue-step'
   | 'rescue-complete'
@@ -64,6 +76,43 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   'sled-tip': pattern('sled-tip', 40, { segments: [{ ms: 80, strong: .85, weak: .64 }, { ms: 50 }, { ms: 95, strong: .4 }], cooldownMs: 700 }),
   'sled-bog': pattern('sled-bog', 32, { segments: [{ ms: 55, weak: .3 }, { ms: 55 }, { ms: 95, strong: .28 }], cooldownMs: 700 }),
   'sled-recovered': pattern('sled-recovered', 26, { segments: [{ ms: 47, weak: .23 }, { ms: 53 }, { ms: 82, weak: .45 }], cooldownMs: 500 }),
+  // --- the evacuation snowcat ----------------------------------------------------
+  // A heavier machine than the snowmobile: its cues sit on the low motor, are few, and stay under every alert.
+  /** The patient is latched in: two firm clicks, the second settling. */
+  'cat-secured': pattern('cat-secured', 31, {
+    segments: [{ ms: 60, strong: .34, weak: .2 }, { ms: 70 }, { ms: 90, strong: .42, weak: .16, to: { strong: .1 } }],
+    retrigger: 'ignore',
+    cooldownMs: 800,
+  }),
+  /** The Lead takes the sticks: the diesel turns over twice and catches. */
+  'cat-engine': pattern('cat-engine', 16, {
+    segments: [{ ms: 70, strong: .22 }, { ms: 50 }, { ms: 70, strong: .26 }, { ms: 40 }, { ms: 180, strong: .3, weak: .14, to: { strong: .08, weak: 0 } }],
+    retrigger: 'ignore',
+    cooldownMs: 1500,
+  }),
+  /** The belts working: soft snow, a steep pitch, or scrubbing round on the spot. */
+  'cat-tracks': pattern('cat-tracks', 17, { segments: [{ ms: 45, strong: .16, weak: .1 }, { ms: 40 }, { ms: 55, strong: .2 }], retrigger: 'ignore', cooldownMs: 700 }),
+  /**
+   * Hard on the brake at pace: the machine's weight comes onto its nose, under the finger on the brake, and eases
+   * as it settles. What the tail lamps and the dip of the tub show. Under every probe, rescue and guest alert.
+   */
+  'cat-brake': pattern('cat-brake', 29, {
+    segments: [{ ms: 90, strong: .72, weak: .2, leftTrigger: .6 }, { ms: 170, strong: .5, weak: .1, leftTrigger: .4, to: { strong: .1, weak: 0, leftTrigger: 0 } }],
+    retrigger: 'ignore',
+    cooldownMs: 600,
+  }),
+  /** It met a wall or a tower: one heavy thud that rings off. Nobody aboard is hurt by it. */
+  'cat-impact': pattern('cat-impact', 36, { segments: [{ ms: 70, strong: .8, weak: .4 }, { ms: 110, strong: .34, to: { strong: 0 } }], cooldownMs: 400 }),
+  /** Held against the edge of its road, a closure or a wall: two flat knocks and a sag. */
+  'cat-blocked': pattern('cat-blocked', 38, {
+    segments: [{ ms: 80, strong: .5, weak: .3 }, { ms: 60 }, { ms: 80, strong: .5, weak: .3 }, { ms: 60 }, { ms: 120, strong: .3, to: { strong: 0 } }],
+    retrigger: 'ignore',
+    cooldownMs: 900,
+  }),
+  /** Back on the middle of its road, the patient still aboard: a light rising pair. */
+  'cat-recovered': pattern('cat-recovered', 27, { segments: [{ ms: 50, weak: .24 }, { ms: 55 }, { ms: 90, weak: .42, strong: .14 }], cooldownMs: 500 }),
+  /** Standing in the unloading bay: the machine settles on its belts. */
+  'cat-parked': pattern('cat-parked', 30, { segments: [{ ms: 120, strong: .36, weak: .12, to: { strong: .08, weak: 0 } }], retrigger: 'ignore', cooldownMs: 1000 }),
   'camera-change': pattern('camera-change', 26, {
     segments: [{ ms: 42, weak: .24 }], retrigger: 'ignore', cooldownMs: 180,
   }),
@@ -338,6 +387,38 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
     retrigger: 'ignore',
     cooldownMs: 1500,
   }),
+  // --- the Echo Probe ----------------------------------------------------------
+  // What a ping heard, one shape for each answer, under every alert. A refused ping is `control-denied`.
+  /** No signal, a faint one, or one falling away: a single light tick that dies off. */
+  'probe-weak': pattern('probe-weak', 30, {
+    segments: [{ ms: 50, weak: 0.26, to: { weak: 0.06 } }],
+    retrigger: 'restart',
+    cooldownMs: 200,
+  }),
+  /** A signal that is there and no better than the last: one level beat, with a little weight behind it. */
+  'probe-steady': pattern('probe-steady', 31, {
+    segments: [{ ms: 85, weak: 0.36, strong: 0.14 }],
+    retrigger: 'restart',
+    cooldownMs: 200,
+  }),
+  /** Closer than the last ping: two beats, the second fuller and longer. */
+  'probe-improving': pattern('probe-improving', 34, {
+    segments: [{ ms: 55, weak: 0.3 }, { ms: 60 }, { ms: 110, weak: 0.62, strong: 0.24, to: { weak: 0.4, strong: 0.1 } }],
+    retrigger: 'restart',
+    cooldownMs: 200,
+  }),
+  /** A strike: the tip meets something solid, and the hum of it lets go slowly. */
+  'probe-confirmed': pattern('probe-confirmed', 48, {
+    segments: [
+      { ms: 95, strong: 0.9, weak: 0.5 },
+      { ms: 45 },
+      { ms: 260, strong: 0.5, weak: 0.6, to: { strong: 0, weak: 0.1 } },
+    ],
+    duck: 0.6,
+    retrigger: 'ignore',
+    cooldownMs: 600,
+  }),
+
   /** Someone is out of the snow, or in sight. */
   'rescue-found': pattern('rescue-found', 50, {
     segments: [

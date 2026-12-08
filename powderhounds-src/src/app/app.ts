@@ -13,6 +13,7 @@ import { LIFTS, findLiftRider } from '../sim/lifts';
 import type { LiftId } from '../sim/lifts';
 import { MissionSim } from '../sim/mission';
 import type { SnowmobileMode } from '../sim/snowmobile';
+import { catBayFor } from '../sim/snowcat-ground';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
@@ -24,11 +25,13 @@ import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, 
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
-import type { CameraSubject, LeadCameraMode } from './camera';
+import type { CameraSubject, LeadCameraMode, SnowcatCameraMode } from './camera';
 import {
-  ABILITY_SUBJECT, ControlFrame, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, LeadFollowRig, NORTH_UP, carveSide, leadCameraPatch,
-  nextLeadCamera, resolveLeadCamera, savedLeadCamera, steerToWorld,
+  ABILITY_SUBJECT, CabLook, ControlFrame, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, LeadFollowRig, NORTH_UP, SNOWCAT_CAMERAS,
+  SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, resolveLeadCamera,
+  resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
+import { CatGauge, catCompassMove, catEngaged, catMotion, compassCatInput, padCatInput, sendCatInput } from './cat-drive';
 import type { DogAction, DogHold, DogIntent } from './character';
 import { ChaseFrame, DOG_HELD_KEYS, DogPadReader, HoldSwitch, NORTH, dogIdle, dogInput, keyDogIntent, leadOnlyReason, touchDogIntent, withTaps } from './character';
 import type { Layout } from './touch';
@@ -37,6 +40,7 @@ import type { GamepadSettings } from './gamepad';
 import { GamepadRumble } from './haptics';
 import { GameHaptics } from './haptic-events';
 import { HAPTIC_PATTERNS } from './haptic-patterns';
+import { ProbePad, probeTakesA } from './probe-pad';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
@@ -64,10 +68,17 @@ export interface Settings {
   leadView: 'elevated' | 'follow';
   /** True once the player has picked a camera. Until then it is the one the game opens on. */
   cameraChosen: boolean;
+  /**
+   * The camera at the snowcat's sticks: the driver's seat, or the view from outside. Its own setting: it never changes
+   * which of the Lead's cameras is picked. Read it through `App.catCamera`, which knows where neither can be drawn.
+   */
+  catCamera: SnowcatCameraMode;
   /** What the player rides on a tour and in the playground. */
   gear: RiderKind;
   hintSeen: boolean;
   touchHintSeen: boolean;
+  /** True once the controller's Echo Probe tutorial has been put away with B. */
+  probePadHintSeen: boolean;
   /** Riding HUD: while the player is riding, everything that is not needed to ride steps back. Off keeps the whole HUD up. */
   rideHud: boolean;
   /**
@@ -192,9 +203,11 @@ function loadSettings(): Settings {
     camera: 'cinematic',
     leadView: 'follow',
     cameraChosen: false,
+    catCamera: 'cab',
     gear: 'ski',
     hintSeen: false,
     touchHintSeen: false,
+    probePadHintSeen: false,
     rideHud: true,
     mapMode: 'auto',
     terrain: handheld ? 'low' : 'high',
@@ -210,6 +223,7 @@ function loadSettings(): Settings {
         ...base, ...saved,
         // Third-Person Follow unless the save holds a camera the player picked. See `savedLeadCamera`.
         ...savedLeadCamera(saved),
+        catCamera: savedSnowcatCamera(saved),
         gamepad: gamepadSettings(saved?.gamepad),
         sledPreset: saved?.sledPreset === 'sim-lite' ? 'sim-lite' : 'arcade',
         sledVibration: typeof saved?.sledVibration === 'number' ? clamp(saved.sledVibration, 0, 1) : 1,
@@ -303,6 +317,8 @@ export class App {
   inputSource: InputSource = 'keyboard';
   padHud = false;
   padTool: AbilityId | null = null;
+  /** The Echo Probe on a controller: the last ping the rules refused, for its card. See probe-pad.ts. */
+  readonly probePad = new ProbePad();
   selectedGuest: number | null = null;
   private padGlide = false;
   /** DOM navigation, wired by the HUD; the scene uses the same spatial hit testing as the mouse. */
@@ -324,8 +340,20 @@ export class App {
   leadAwareness = '';
   /** Where the Lead's follow camera looks: behind the Lead, and what the right stick and a rear glance add. The scene draws from it. */
   readonly leadRig = new LeadFollowRig();
+  /**
+   * The snowcat's own camera as the scene has it this frame: which of its two is in the picture (null while neither
+   * is: nobody driving, or the view from above standing in) and how much of the picture it is, 0..1. The scene's to
+   * set. The outside one is Third-Person Follow on the machine, so `leadFollowActive` and the rest say so too.
+   */
+  catView: { mode: SnowcatCameraMode | null; mix: number } = { mode: null, mix: 0 };
+  /** Where the driver's head is turned in the cab: what the right stick and a look behind add to the seat. The scene draws from it. */
+  readonly cabLook = new CabLook();
+  /** The snowcat's speed and direction of travel, for the dash. */
+  readonly catGauge = new CatGauge();
   /** From ?camera=follow|elevated|tactical: open on that camera this visit, whatever is saved. For checks and screenshots. */
   readonly cameraPin: LeadCameraMode | null;
+  /** From ?cat-camera=cab|exterior: the same for the snowcat's camera. */
+  readonly catCameraPin: SnowcatCameraMode | null;
   private cameraPress: { at: number; held: boolean; rear: boolean } | null = null;
   private rearUntil = 0;
   /** The direction on the mountain that up on the stick means for the Lead just now. See `ControlFrame`. */
@@ -423,6 +451,9 @@ export class App {
     const camera = params.get('camera');
     this.cameraPin = LEAD_CAMERAS.find((mode) => mode === camera) ?? null;
     if (this.cameraPin) this.settings = { ...this.settings, ...leadCameraPatch(this.cameraPin) };
+    const catCamera = params.get('cat-camera');
+    this.catCameraPin = SNOWCAT_CAMERAS.find((mode) => mode === catCamera) ?? null;
+    if (this.catCameraPin) this.settings = { ...this.settings, catCamera: this.catCameraPin };
     this.sound.enabled = this.settings.sound;
     this.configureHaptics();
     this.haptics.engine.definePattern({
@@ -754,6 +785,10 @@ export class App {
       this.driveSnowmobile(manual, padManual, dt);
       return;
     }
+    if (s.player.mode === 'snowcat') {
+      this.driveSnowcat(manual, padManual, dt);
+      return;
+    }
     const padRide = padManual && s.player.mode === 'ski' && !s.player.hike;
     const raw = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
     const padSteering = padRide && Math.abs(this.pad.steer) >= RIDE_RULES.carveDead;
@@ -799,6 +834,40 @@ export class App {
     this.feedRoute(dt);
   }
 
+  /**
+   * At the snowcat's sticks. A controller is the machine's own controls in every view: the left stick steers, the
+   * right trigger is the throttle, the left one the brake and reverse. In the machine's own two cameras the keys and
+   * the thumbstick are too (up the throttle, down the brake and reverse, left and right steer), because a compass
+   * direction means nothing from the seat. They stay that through a moment when the view from above stands in for
+   * the camera outside, so the hands never change meaning in the middle of a drive. On the Operations Map, and where
+   * the machine's cameras cannot be drawn at all, they are what they always were: a direction on the map.
+   *
+   * With nothing held, a route being followed or a place tapped is left to the rules to drive to.
+   */
+  private driveSnowcat(manual: boolean, pad: boolean, dt: number): void {
+    const s = this.sim.state;
+    const raw = manual && !pad ? this.moveVector() : ZERO;
+    const seated = this.catCameraOwned && this.view === 'field';
+    const brake = manual && !pad && (this.holdBrake || this.keys.has(BRAKE_KEY));
+    const direct = !manual ? null : pad ? padCatInput(this.pad) : seated ? compassCatInput(raw, brake) : brake ? compassCatInput(ZERO, true) : null;
+    const engaged = catEngaged(direct);
+    const compass = manual && !direct ? raw : ZERO;
+    if (engaged || length(compass) > .01) {
+      this.route = [];
+      this.riding = false;
+      if (engaged && s.player.moveTarget) this.sim.setMoveTarget(null);
+    }
+    const following = this.riding || this.route.length > 0 || s.player.moveTarget !== null;
+    const input = direct && (engaged || !following) ? direct : null;
+    const world = steerToWorld(compass, this.leadFrame.update(this.leadReference(), compass.x, compass.y));
+    // Rules with no direct controls for the machine are driven by direction: the way it faces, turned by the steering.
+    if (sendCatInput(this.sim, input)) this.sim.setMoveInput(world);
+    else this.sim.setMoveInput(engaged ? catCompassMove(direct, s.cat.facing) : world);
+    this.sim.setBrake(false);
+    this.feedRoute(dt);
+    if (this.riding && this.route.length === 0 && s.player.moveTarget === null) this.riding = false;
+  }
+
   // --- playing as Moxie ------------------------------------------------------
 
   get playingMoxie(): boolean {
@@ -821,6 +890,9 @@ export class App {
     this.rearUntil = 0;
     this.leadFrame.reset();
     this.leadRig.reset();
+    this.cabLook.reset();
+    this.catGauge.reset();
+    this.catView = { mode: null, mix: 0 };
     this.switcher.reset();
     this.switchHold = 0;
     this.guestBeforeHold = null;
@@ -984,6 +1056,8 @@ export class App {
    * It follows what is on screen, so when a view from above stands in for the follow camera the hands go with it.
    */
   private leadReference(): number {
+    // From the seat the picture faces the way the machine does.
+    if (this.catViewShown === 'cab') return Math.atan2(this.sim.state.cat.facing.y, this.sim.state.cat.facing.x);
     if (!this.leadFollowShown) return NORTH_UP;
     const rig = this.leadRig;
     return rig.travel === 'ride' ? rig.reference : rig.reference + this.leadFollowSwing;
@@ -1007,11 +1081,18 @@ export class App {
     return true;
   }
 
-  /** The next of the Lead's cameras: C, a click of the right stick, and the Camera button all end here. */
+  /**
+   * The next of the Lead's cameras: C, a click of the right stick, and the Camera button all end here. At the
+   * snowcat's sticks the same press switches between the machine's own two, and leaves the Lead's as it was.
+   */
   cycleLeadCamera(): void {
     if (this.modal || this.sim.state.paused) return;
     if (this.playingMoxie) {
       this.toggleDogCamera();
+      return;
+    }
+    if (this.drivingCat) {
+      this.cycleCatCamera();
       return;
     }
     this.setLeadCamera(nextLeadCamera(this.leadCamera, this.dogFollowAvailable));
@@ -1019,18 +1100,76 @@ export class App {
 
   /** Third-Person Follow on or off, going back to whichever view from above was last in use. */
   toggleLeadView(): void {
+    if (this.drivingCat) {
+      this.cycleCatCamera();
+      return;
+    }
     this.setLeadCamera(this.leadCamera === 'follow' ? (this.settings.camera === 'classic' ? 'tactical' : 'elevated') : 'follow');
   }
 
   /** One line for the camera, replacing the last one: stepping through three cameras leaves one toast, not three. */
-  private cameraToast(mode: LeadCameraMode): void {
+  private cameraToast(mode: LeadCameraMode | SnowcatCameraMode): void {
     this.toasts = this.toasts.filter((t) => !t.text.startsWith('Camera: '));
-    this.toast(`Camera: ${LEAD_CAMERA_NAME[mode]} · ${LEAD_CAMERA_NOTE[mode]}`, 'info');
+    const cat = mode === 'cab' || mode === 'exterior';
+    this.toast(`Camera: ${cat ? SNOWCAT_CAMERA_NAME[mode] : LEAD_CAMERA_NAME[mode]} · ${cat ? SNOWCAT_CAMERA_NOTE[mode] : LEAD_CAMERA_NOTE[mode]}`, 'info');
+  }
+
+  // --- the snowcat's camera --------------------------------------------------
+
+  /** The Lead is at the snowcat's sticks, and is the one being played. */
+  get drivingCat(): boolean {
+    return !this.playingMoxie && this.sim.state.player.mode === 'snowcat';
+  }
+
+  /**
+   * The camera a driver has: the driver's seat or the view from outside, whichever is picked, or `above` where
+   * neither can be drawn and the view from above stands in. Everything that asks which is in use asks here.
+   */
+  get catCamera(): SnowcatCameraMode | 'above' {
+    return resolveSnowcatCamera(this.settings.catCamera, this.dogFollowAvailable);
+  }
+
+  /**
+   * The camera controls are the snowcat's: the Lead is driving and one of its two cameras can be drawn. Where neither
+   * can, the controls go on picking the Lead's view from above, as they always did there.
+   */
+  get catCameraOwned(): boolean {
+    return this.drivingCat && this.catCamera !== 'above';
+  }
+
+  /** One of the snowcat's own cameras is the picture the driver is looking at right now: which, or null. */
+  get catViewShown(): SnowcatCameraMode | null {
+    return this.catView.mode !== null && this.catView.mix > 0.5 && this.view === 'field' && this.drivingCat ? this.catView.mode : null;
+  }
+
+  /** Pick one of the snowcat's cameras. Visual only: no simulation command is issued, and it is remembered. */
+  setCatCamera(mode: SnowcatCameraMode): boolean {
+    if (!this.dogFollowAvailable) {
+      this.deny("The snowcat's cameras need WebGL 2, which this browser is not providing. The view from above is in use.");
+      return false;
+    }
+    const changed = mode !== this.settings.catCamera;
+    this.saveSettings({ catCamera: mode });
+    this.padCameraCenter++;
+    this.rearUntil = 0;
+    this.cabLook.reset();
+    this.cameraToast(mode);
+    if (changed) {
+      this.haptics.sim.input('camera-change');
+      this.sound.play('click');
+    }
+    return true;
+  }
+
+  /** The driver's seat and the view from outside, turn about: C, a click of the right stick, and the Camera button while driving. */
+  cycleCatCamera(): void {
+    if (this.modal || this.sim.state.paused) return;
+    this.setCatCamera(nextSnowcatCamera(this.settings.catCamera));
   }
 
   /** Look behind for a moment: the touch button, and a tap of J. J and a held R3 go on looking for as long as they are held. */
   glanceLead(seconds = 1.45): void {
-    if (this.leadFollowActive && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) {
+    if ((this.leadFollowActive || this.catView.mode === 'cab') && !this.playingMoxie && this.view === 'field' && !this.modal && !this.sim.state.paused) {
       this.rearUntil = Math.max(this.rearUntil, this.now + seconds * this.settings.gamepad.rearGlanceTime);
     }
   }
@@ -1047,24 +1186,42 @@ export class App {
     const p = s.player;
     const hands = this.view === 'field' && !this.modal && !this.padHud && !this.playingMoxie;
     const cfg = this.settings.gamepad;
-    const stick = hands && this.controllerActive && this.leadFollowShown ? this.pad.right : ZERO;
+    const driving = this.drivingCat;
+    const cab = driving && this.catView.mode === 'cab';
+    const stick = hands && this.controllerActive && (this.leadFollowShown || this.catViewShown === 'cab') ? this.pad.right : ZERO;
+    const look = {
+      x: clamp(stick.x * cfg.cameraSensitivity * (cfg.invertX ? -1 : 1), -1, 1),
+      y: clamp(stick.y * cfg.cameraSensitivity * (cfg.invertY ? -1 : 1), -1, 1),
+    };
     const riding = p.mode === 'ski' && !p.hike;
+    // At the sticks it is the machine that is followed: where it stands and the way it points, whichever way it is
+    // travelling. Backing up, the camera stays behind it and does not come round to the way it is going.
     this.leadRig.step({
       dt,
       reducedMotion: this.settings.reducedMotion,
-      pos: p.pos,
-      facing: p.facing,
-      travel: riding ? 'ride' : p.mode === 'snowmobile' ? 'drive' : 'walk',
+      pos: driving ? s.cat.pos : p.pos,
+      facing: driving ? s.cat.facing : p.facing,
+      travel: riding ? 'ride' : p.mode === 'snowmobile' || driving ? 'drive' : 'walk',
       speed: riding ? (p.ride?.speed ?? 0) : undefined,
-      look: {
-        x: clamp(stick.x * cfg.cameraSensitivity * (cfg.invertX ? -1 : 1), -1, 1),
-        y: clamp(stick.y * cfg.cameraSensitivity * (cfg.invertY ? -1 : 1), -1, 1),
-      },
+      look: cab ? ZERO : look,
       rear: hands && this.leadFollowActive && this.leadRear,
       recenter: this.padCameraCenter,
       autoRecenter: cfg.autoRecenter,
       recenterSpeed: cfg.recenterSpeed,
       recenterDelay: cfg.recenterDelay,
+    });
+    if (!driving) {
+      this.cabLook.reset();
+      this.catGauge.reset();
+      return;
+    }
+    this.catGauge.step(s);
+    this.cabLook.step({
+      dt,
+      reducedMotion: this.settings.reducedMotion,
+      look: cab ? look : null,
+      rear: hands && cab && this.leadRear,
+      side: catMotion(s)?.yawRate ?? (this.controllerActive ? this.pad.left.x : 0),
     });
   }
 
@@ -1154,8 +1311,9 @@ export class App {
         }
       } else if (!press.held && this.now - press.at >= PAD_CAMERA_HOLD) {
         press.held = true;
-        if (this.leadFollowActive) press.rear = true;
-        else if (this.leadCamera !== 'follow' && this.dogFollowAvailable) this.setLeadCamera('follow');
+        if (this.leadFollowActive || this.catView.mode === 'cab') press.rear = true;
+        // The snowcat's cameras are its own: holding the stick there never changes the Lead's.
+        else if (!this.catCameraOwned && this.leadCamera !== 'follow' && this.dogFollowAvailable) this.setLeadCamera('follow');
       }
     }
     if (this.modal || paused || this.padHud) {
@@ -1200,14 +1358,19 @@ export class App {
     else if (p.hit(XB.left)) this.cycleGuest(-1);
     else if (p.hit(XB.right)) this.cycleGuest(1);
     else if (p.hit(XB.x)) {
-      if (this.sim.state.player.mode === 'snowmobile' || this.sim.currentInteraction()?.id === 'recover-snowmobile')
+      const offered: string | undefined = this.sim.currentInteraction()?.id;
+      if (this.sim.state.player.mode === 'snowmobile' || offered === 'recover-snowmobile')
         this.attempt(this.sim.recoverSnowmobile(), null);
+      // The snowcat stuck or stopped short: X frees it, as it rights the snowmobile.
+      else if (offered === 'recover-snowcat') this.interact();
       else this.holdGroup();
     }
     else if (p.hit(XB.y)) this.followMe();
     else if (p.hit(XB.ls)) this.toggleHike();
     else if (p.hit(XB.a)) {
       if (this.padTool && this.sim.state.player.mode !== 'snowmobile') this.usePadTool();
+      // In reach of a search, on foot, with no tool picked and nothing else asking for A, A is the Echo Probe.
+      else if (probeTakesA(this)) this.useAbility('probe');
       else {
         this.padDigHeld = this.sim.currentInteraction()?.id === 'dig';
         this.interact();
@@ -1242,6 +1405,7 @@ export class App {
     // The group is standing at the top waiting for the call. Backing out of it would leave them there.
     else if (this.bonusDecision) this.toast(this.bonusDecision === 'summit' ? 'The group is waiting on your call: choose a run, or return to Base Lodge' : 'The group is waiting on your call: lead out when you are ready', 'info');
     else if (this.padHud) this.padHud = false;
+    else if (this.probePad.dismissTutorial(this)) return;
     else if (this.padTool) this.padTool = null;
     else if (this.cancelAction()) return;
     else if (this.selectedGuest !== null && this.view === 'field') this.selectedGuest = null;
@@ -1251,6 +1415,11 @@ export class App {
 
   /** A click of R3: a view the right stick has left turned goes back behind the Lead; one already there steps to the next camera. */
   private cyclePadCamera(): void {
+    // At the snowcat's sticks a click is always the other camera: the seat, or the view from outside.
+    if (this.catCameraOwned) {
+      this.cycleCatCamera();
+      return;
+    }
     if (this.leadFollowShown && this.leadRig.turned) {
       this.padCameraCenter++;
       this.rearUntil = 0;
@@ -1429,8 +1598,11 @@ export class App {
         break;
       }
       case 'vehicle':
-        if (event.what === 'mount' || event.what === 'cat-loaded' || event.what === 'cat-called') this.sound.play('engine');
+        if (event.what === 'mount' || event.what === 'cat-called') this.sound.play('engine');
         if (event.what === 'heli-called' || event.what === 'heli-landed' || event.what === 'heli-departed') this.sound.play('rotor');
+        break;
+      case 'snowcat':
+        if (event.cue === 'engine') this.sound.play('engine');
         break;
       default:
         break;
@@ -1627,8 +1799,9 @@ export class App {
       return true;
     }
     const mode: TravelMode = p.mode === 'snowcat' ? 'snowcat' : 'snowmobile';
-    const avoid = p.mode === 'snowmobile' ? this.sim.blockedSnowmobileEdges() : undefined;
-    const goal = nearestOnNetwork(target, mode, avoid);
+    const avoid = p.mode === 'snowmobile' ? this.sim.blockedSnowmobileEdges() : p.mode === 'snowcat' ? this.sim.blockedSnowcatEdges() : undefined;
+    // The snowcat sent to the Base Aid Station is driven to its marked bay on the approach, short of the building.
+    const goal = nearestOnNetwork((p.mode === 'snowcat' && catBayFor(target)) || target, mode, avoid);
     if (!goal) return this.deny('No route there');
     if (dist(p.pos, goal.point) < 260) {
       this.sim.setMoveTarget(goal.point);
@@ -2089,9 +2262,16 @@ export class App {
         this.targeting = null;
         this.attempt(this.sim.recallMoxie(), null);
         return;
-      case 'probe':
-        this.attempt(this.sim.ping(), null);
+      case 'probe': {
+        const result = this.sim.ping();
+        this.attempt(result, null);
+        // On a controller a refused ping is also shown on the probe's card and felt as the knock of a refused press.
+        if (!result.ok && this.controllerActive) {
+          this.probePad.refuse(this, result.reason);
+          this.haptics.sim.input('control-denied');
+        }
         return;
+      }
       case 'patrol-charge': {
         const reason = s.paused ? 'Paused' : this.sim.checkCharge();
         const zone = this.sim.controlPointZoneNear(s.player.pos);

@@ -174,8 +174,9 @@ export function rescueEveryone(run: ShiftRun, plan: ShiftPlan, afterEach?: (resc
   }
 }
 
-export function evacuate(run: ShiftRun, plan: ShiftPlan, approach: 'rope-gate' | 'toe'): void {
-  const { sim, pilot } = run;
+/** Tow the packaged patient back out of the gully the way the pilot came in, to Bowl Bench. */
+export function towToBench(run: ShiftRun, approach: 'rope-gate' | 'toe'): void {
+  const { pilot } = run;
   if (approach === 'rope-gate') {
     pilot.follow([...DEBRIS_ENTRY['rope-gate']].reverse(), 16);
     pilot.follow([...BOWL_TRAVERSE].reverse(), 16);
@@ -184,13 +185,24 @@ export function evacuate(run: ShiftRun, plan: ShiftPlan, approach: 'rope-gate' |
     pilot.follow([...TOE_TRAIL].reverse(), 16);
   }
   pilot.moveTo(NODES['bowl-bench'], 30, 120);
+}
+
+export function evacuate(run: ShiftRun, plan: ShiftPlan, approach: 'rope-gate' | 'toe'): void {
+  const { sim, pilot } = run;
+  towToBench(run, approach);
 
   if (plan.evac === 'snowcat') {
     pilot.runUntil(() => sim.state.cat.state === 'waiting', 240);
     pilot.moveTo(sim.state.cat.pos, 60, 60);
     const loaded = sim.interact();
     if (!loaded.ok) throw new Error(`load failed: ${loaded.reason}`);
-    if (!pilot.driveTo('aid')) throw new Error('could not drive to the aid station');
+    // Loading secures the patient and nothing more: the Lead is still on the snow, and takes the sticks as a step of its own.
+    if (sim.state.player.mode !== 'foot' || sim.state.patient?.carrier !== 'snowcat') throw new Error('loading should secure the patient and leave the Lead beside the snowcat');
+    if (!pilot.takeSnowcat()) throw new Error(`could not take the snowcat's sticks: ${sim.currentInteraction()?.reason ?? 'not offered'}`);
+    // Down the road into the marked bay on the approach to the Aid Station: as near the building as the machine goes.
+    if (!pilot.driveToBay()) throw new Error('could not drive to the unloading bay at the aid station');
+    const bay = sim.currentInteraction();
+    if (bay?.id !== 'deliver-snowcat' || !bay.ok) throw new Error(`stopped in the unloading bay, but unloading is not offered: ${bay ? `${bay.id} ${bay.reason}` : 'nothing'}`);
     const done = sim.interact();
     if (!done.ok) throw new Error(`unload failed: ${done.reason}`);
   } else if (plan.evac === 'helicopter') {

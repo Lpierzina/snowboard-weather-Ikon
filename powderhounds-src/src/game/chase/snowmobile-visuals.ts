@@ -74,8 +74,8 @@ export class SnowmobileActor {
   private peak = 0;
   private hitAt = -Infinity;
   private kick = 0;
-  private readonly built = new Float64Array(18).fill(NaN);
-  private readonly now = new Float64Array(18);
+  private readonly built = new Float64Array(19).fill(NaN);
+  private readonly now = new Float64Array(19);
   private readonly source: FxSource = { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false };
   private readonly input: SnowmobileBuild = {
     heading: 0, pitch: 0, roll: 0, compression: 0, steer: 0, air: 0, track: 0, sink: 0, rider: null, lean: 0, crouch: 0, flap: 0, brake: 0,
@@ -193,13 +193,14 @@ export class SnowmobileActor {
     b.brake = clamp(pose.brake ?? 0, 0, 1);
     b.lights = pose.lights ?? !!pose.rider;
     b.cargo = !!pose.cargo;
+    b.tow = !!pose.tow;
     b.low = low;
     b.ground = (dx, dy) => groundAt(x + dx, y + dy) - base;
 
     const now = this.now;
     now[0] = x; now[1] = y; now[2] = b.heading; now[3] = b.pitch; now[4] = b.roll; now[5] = b.compression; now[6] = b.steer; now[7] = b.air;
     now[8] = b.track; now[9] = b.sink; now[10] = b.lean; now[11] = b.crouch; now[12] = b.flap; now[13] = b.brake;
-    now[14] = b.lights ? 1 : 0; now[15] = b.cargo ? 1 : 0; now[16] = b.rider === 'lead' ? 1 : b.rider === 'tomas' ? 2 : 0; now[17] = b.low ? 1 : 0;
+    now[14] = b.lights ? 1 : 0; now[15] = b.cargo ? 1 : 0; now[16] = b.rider === 'lead' ? 1 : b.rider === 'tomas' ? 2 : 0; now[17] = b.low ? 1 : 0; now[18] = b.tow ? 1 : 0;
     let same = true;
     for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
     if (same) return false;
@@ -230,8 +231,9 @@ export class SnowmobileVisuals {
   /**
    * Brings every machine up to `time`. Called again with the same time it changes nothing, so a frame can be
    * drawn twice. `eye` is where the camera is: far machines are built coarser, and very far ones not at all.
+   * Left out, every machine is built as `low` says.
    */
-  update(poses: readonly SnowmobilePose[] | undefined, time: number, low: boolean, groundAt: (x: number, y: number) => number, eye: ArrayLike<number>): void {
+  update(poses: readonly SnowmobilePose[] | undefined, time: number, low: boolean, groundAt: (x: number, y: number) => number, eye?: ArrayLike<number>): void {
     const started = performance.now();
     const rewound = this.time >= 0 && time < this.time - 1e-6;
     if (rewound) this.reset();
@@ -250,7 +252,7 @@ export class SnowmobileVisuals {
     for (let i = 0; i < count; i++) {
       const pose = (poses as readonly SnowmobilePose[])[i];
       if (!Number.isFinite(pose.x + pose.y + pose.heading + pose.speed)) continue;
-      const away = Math.hypot(pose.x - eye[0], pose.y - eye[1]);
+      const away = eye ? Math.hypot(pose.x - eye[0], pose.y - eye[1]) : 0;
       if (away > SLED_RANGE.far) continue;
       const actor = this.claim(pose.id);
       if (!actor) continue;

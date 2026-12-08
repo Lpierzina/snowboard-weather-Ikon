@@ -1,10 +1,13 @@
 import type { App } from '../app/app';
 import { padGlyph } from '../app/gamepad-ui';
 import type { GamepadSettings } from '../app/gamepad';
+import { probeTakesA } from '../app/probe-pad';
 import { rosterWord } from '../app/roster';
+import { actionLabel } from '../app/touch';
 import type { AbilityId } from '../sim/types';
 import { esc } from './morph';
 import { moxiePadRows, switchOffered, switchSheetRow } from './moxie-panels';
+import { probePadCard, probePadTutorial } from './probe-panels';
 
 const TOOL_NAME: Record<AbilityId, string> = {
   'moxie-search': 'Moxie: Search', 'moxie-recall': 'Moxie: Recall', probe: 'Echo Probe',
@@ -13,6 +16,24 @@ const TOOL_NAME: Record<AbilityId, string> = {
 };
 
 export { padGlyph } from '../app/gamepad-ui';
+
+/**
+ * The controller at the snowcat's sticks: the machine's own controls, the camera's, and what A will do here.
+ * R3 names the camera a click goes to, so the row says where the picture is about to be.
+ */
+export function catPadRows(app: App): [string, string][] {
+  const s = app.sim.state;
+  const action = app.sim.currentInteraction();
+  const shown = app.catViewShown;
+  return [
+    ['LS', 'Steer'], ['RT', 'Throttle'], ['LT', 'Brake / Reverse'],
+    ['RS', shown === 'cab' ? 'Glance' : 'Look'],
+    ['R3', shown === 'cab' ? 'Outside' : shown === 'exterior' ? 'Cab' : 'Camera'],
+    // Held against something, A puts it back on its road. X does the same, as it rights the snowmobile.
+    [action?.id === 'recover-snowcat' ? 'A/X' : 'A', action ? actionLabel(action, s).title : 'Interact'],
+    ['View', 'Map'], ['Menu', 'Pause'],
+  ];
+}
 
 export function gamepadPrompts(app: App): string {
   if (!app.controllerActive || app.title) return '';
@@ -34,12 +55,13 @@ export function gamepadPrompts(app: App): string {
       ? [['LS', 'Pan'], ['RS', 'Aim'], ['LT/RT', 'Zoom'], ['D-pad', 'Snap'],
         ['A', app.targeting ? 'Target' : app.tourTool || app.tourMove !== null ? 'Place' : 'Select'], ['X', 'HUD'],
         ...(!app.targeting && !app.tourTool && app.tourMove === null ? [['Y', 'Waypoint']] : []), ['B', 'Back']]
+      : player.mode === 'snowcat' ? catPadRows(app)
       : [
         ['LS', player.mode === 'snowmobile' ? 'Steer' : player.mode === 'ski' ? 'Carve' : 'Move'],
         ['RS', 'Look'], ['R3', app.leadFollowShown && app.leadRig.turned ? 'Recenter' : 'Camera'],
         ...(player.mode === 'ski' && !player.hike ? [['LT/RT', 'Brake / Tuck'], ['L3', 'Hike']] : player.hike ? [['L3', 'Clip in']] : []),
         ...(player.mode === 'snowmobile' ? [['RT', 'Throttle'], ['LT', 'Brake / Reverse'], ['X', 'Recover'], ['A', 'Dismount stopped']]
-          : [['A', 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
+          : [['A', probeTakesA(app) ? 'Ping' : 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),
         ['View', 'Map'], ['Menu', 'Pause'],
@@ -57,12 +79,15 @@ export function selectedGuestText(app: App): string {
 
 export function gamepadStatus(app: App): string {
   if (!app.controllerActive || app.title || app.modal || app.sim.state.paused || app.padHud) return '';
-  if (app.padTool) {
+  // In a search the Echo Probe has its own card, picked or not. Any other picked tool keeps the line below.
+  const card = probePadCard(app, app.probePad);
+  if (app.padTool && !card) {
     const tool = app.sim.abilities(app.selection.zone ?? app.sim.state.mark).find((a) => a.id === app.padTool);
     return `<div class="pad-status" role="status">${esc(TOOL_NAME[app.padTool])}${tool && !tool.ok ? ` · ${esc(tool.reason)}` : ''} ${padGlyph('A')} Use ${padGlyph('B')} Cancel</div>`;
   }
   const guest = selectedGuestText(app);
-  return guest ? `<div class="pad-status" role="status">${esc(guest)}</div>` : '';
+  const gp = app.settings.gamepad;
+  return `${card}${probePadTutorial(app, gp.enabled && gp.vibration)}${guest ? `<div class="pad-status" role="status">${esc(guest)}</div>` : ''}`;
 }
 
 export function commandsOverlay(app: App): string {

@@ -53,6 +53,8 @@ const PLACES = {
   'hourglass-toe': { x: 640, y: 2250 },
   'aid-station': { x: 1930, y: 4460 },
   aid: { x: 1880, y: 4392 },
+  // The snowcat's unloading bay: the head of the Aid Station approach, well short of the building.
+  'aid-bay': { x: 1581.27, y: 4290.63 },
   'timberline-cache': { x: 2360, y: 1940 },
   'base-lodge': { x: 1450, y: 4500 },
 };
@@ -288,13 +290,17 @@ class Player {
     const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let still = 0;
     let last = null;
+    let facing = null;
     for (;;) {
       const s = await this.state();
       await this.observe();
       if (dist(s.player.pos, goal) <= tolerance) return true;
       if (Date.now() > deadline) return false;
-      still = last && dist(last, s.player.pos) < 0.5 ? still + 1 : 0;
+      // The snowcat turns round where it stands before it sets off: turning is not being stuck.
+      const turned = facing && Math.abs(facing.x * s.player.facing.y - facing.y * s.player.facing.x) > 0.01;
+      still = last && dist(last, s.player.pos) < 0.5 && !turned ? still + 1 : 0;
       last = s.player.pos;
+      facing = s.player.facing;
       if (still > 12) return false;
       await sleep(150);
     }
@@ -1015,11 +1021,16 @@ async function evacSnowcat(p, check) {
   await p.shot('snowcat-waiting');
   await p.walkTo(s.cat.pos, 58, 40);
   await p.interact('snowcat');
-  s = await p.until((x) => x.player.mode === 'snowcat', { timeout: 10, label: 'loaded' });
-  check.ok(s.patient.carrier === 'snowcat', 'Patient loaded into the snowcat at Bowl Bench');
-  check.ok(await p.ride('aid-station', { goal: PLACES.aid, tolerance: 90, timeout: 240, view: 'field' }), 'Drove the snowcat down the groomed route to the Base Aid Station');
+  s = await p.until((x) => x.patient?.carrier === 'snowcat', { timeout: 10, label: 'patient secured' });
+  check.ok(s.player.mode === 'foot' && s.cat.state === 'waiting', 'Patient secured in the snowcat at Bowl Bench, the Lead still beside it');
+  // Driving is a step of its own: the same key, now offering the sticks.
+  await p.interact('Drive Evacuation Snowcat');
+  s = await p.until((x) => x.player.mode === 'snowcat', { timeout: 10, label: 'at the sticks' });
+  check.ok(s.cat.state === 'driven' && !!s.cat.motion, 'The Lead took the sticks of the evacuation snowcat');
+  check.ok(await p.ride('aid-station', { goal: PLACES['aid-bay'], tolerance: 18, timeout: 240, view: 'field' }), 'Drove the snowcat down the groomed route into the unloading bay at the Base Aid Station');
+  s = await p.until((x) => Math.abs(x.cat.motion?.speed ?? 0) < 1, { timeout: 20, label: 'snowcat stopped in the bay' });
   await p.shot('snowcat-at-base');
-  await p.interact();
+  await p.interact('Unload');
   return p.until((x) => x.phase === 'debrief', { timeout: 40, label: 'debrief' });
 }
 

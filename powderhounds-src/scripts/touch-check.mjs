@@ -47,6 +47,8 @@ const PLACES = {
   'hourglass-toe': { x: 640, y: 2250 },
   'aid-station': { x: 1930, y: 4460 },
   aid: { x: 1880, y: 4392 },
+  // The snowcat's unloading bay: the head of the Aid Station approach, well short of the building.
+  'aid-bay': { x: 1581.27, y: 4290.63 },
   'timberline-cache': { x: 2360, y: 1940 },
   'base-lodge': { x: 1450, y: 4500 },
 };
@@ -436,14 +438,18 @@ class Player {
     const deadline = Date.now() + (timeout * 1000) / Math.min(SPEED, 1);
     let still = 0;
     let last = null;
+    let facing = null;
     for (;;) {
       const s = await this.state();
       const banner = await this.page.evaluate(() => document.querySelector('.banner')?.textContent ?? null);
       if (banner) this.banners.add(banner);
       if (dist(s.player.pos, goal) <= tolerance) return true;
       if (Date.now() > deadline) return false;
-      still = last && dist(last, s.player.pos) < 0.5 ? still + 1 : 0;
+      // The snowcat turns round where it stands before it sets off: turning is not being stuck.
+      const turned = facing && Math.abs(facing.x * s.player.facing.y - facing.y * s.player.facing.x) > 0.01;
+      still = last && dist(last, s.player.pos) < 0.5 && !turned ? still + 1 : 0;
       last = s.player.pos;
+      facing = s.player.facing;
       if (still > 14) return false;
       await sleep(150);
     }
@@ -1325,9 +1331,16 @@ async function evacSnowcat(p, check) {
   check.ok(label?.title === 'Load Patient', 'The action button says Load Patient at the snowcat', `${label?.title} / ${label?.note}`);
   await p.shot('snowcat-waiting');
   await p.act('Load Patient');
-  s = await p.until((x) => x.player.mode === 'snowcat', { timeout: 10, label: 'loaded' });
-  check.ok(s.patient.carrier === 'snowcat', 'Patient loaded into the snowcat at Bowl Bench');
-  check.ok(await p.ride('aid-station', { goal: PLACES.aid, tolerance: 90, timeout: 240, view: 'field' }), 'Drove the snowcat to the Base Aid Station: tap the landmark, Set Waypoint, Follow Route');
+  s = await p.until((x) => x.patient?.carrier === 'snowcat', { timeout: 10, label: 'patient secured' });
+  check.ok(s.player.mode === 'foot' && s.cat.state === 'waiting', 'Patient secured in the snowcat at Bowl Bench, the Lead still beside it');
+  // Driving is a step of its own: the same button, now offering the sticks.
+  const drive = await p.action();
+  check.ok(/^Drive/.test(drive?.title ?? ''), 'The action button offers the sticks of the loaded snowcat', `${drive?.title} / ${drive?.note}`);
+  await p.act();
+  s = await p.until((x) => x.player.mode === 'snowcat', { timeout: 10, label: 'at the sticks' });
+  check.ok(s.cat.state === 'driven' && !!s.cat.motion, 'The Lead took the sticks of the evacuation snowcat');
+  check.ok(await p.ride('aid-station', { goal: PLACES['aid-bay'], tolerance: 18, timeout: 240, view: 'field' }), 'Drove the snowcat into the unloading bay at the Base Aid Station: tap the landmark, Set Waypoint, Follow Route');
+  await p.until((x) => Math.abs(x.cat.motion?.speed ?? 0) < 1, { timeout: 20, label: 'snowcat stopped in the bay' });
   const unload = await p.action();
   check.ok(unload?.title === 'Unload', 'The action button says Unload at the Aid Station', `${unload?.title} / ${unload?.note}`);
   await p.shot('snowcat-at-base');

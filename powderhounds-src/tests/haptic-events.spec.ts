@@ -131,6 +131,75 @@ describe('snowmobile haptics', () => {
   });
 });
 
+describe('snowcat haptics', () => {
+  const CUES = ['secured', 'engine', 'tracks', 'brake', 'impact', 'blocked', 'recovered', 'parked'] as const;
+
+  it('plays one cue of its own for each thing the driven snowcat reports, scaled with the vehicle level', () => {
+    const state = shiftState();
+    const sink = new Sink();
+    const adapter = new SimHaptics(sink);
+    adapter.setIntensity(.6, 1, .5);
+    for (const cue of CUES) adapter.handleEvent({ kind: 'snowcat', cue, strength: .8, at: state.player.pos }, state);
+    expect(sink.ids).toEqual(CUES.map((cue) => `cat-${cue}`));
+    for (const play of sink.plays) expect(play.options?.gain).toBeCloseTo(.24);
+    expect(new Set(sink.ids).size).toBe(CUES.length);
+    // An alert is still at its own level, and nothing of the machine's plays with the vehicle level at zero.
+    adapter.handleEvent({ kind: 'moxie', cue: 'alert' }, state);
+    expect(sink.plays[sink.plays.length - 1].options?.gain).toBe(1);
+    adapter.setIntensity(.6, 1, 0);
+    adapter.handleEvent({ kind: 'snowcat', cue: 'impact', strength: 1, at: state.player.pos }, state);
+    expect(sink.ids).toHaveLength(CUES.length + 1);
+  });
+
+  it('a light blow is still felt, and none of it reaches the hands that are on Moxie', () => {
+    const state = shiftState();
+    const sink = new Sink();
+    const adapter = new SimHaptics(sink);
+    adapter.handleEvent({ kind: 'snowcat', cue: 'impact', strength: .12, at: state.player.pos }, state);
+    adapter.handleEvent({ kind: 'snowcat', cue: 'tracks', strength: .25, at: state.player.pos }, state);
+    expect(sink.plays.map((p) => p.options?.gain)).toEqual([.35, .25]);
+    const dog = { ...state, control: { ...state.control, owner: 'moxie' as const } };
+    adapter.handleEvent({ kind: 'snowcat', cue: 'impact', strength: 1, at: state.player.pos }, dog);
+    expect(sink.ids).toHaveLength(2);
+  });
+
+  it('keeps every snowcat cue under the operational alerts, and each one distinct from the snowmobile', () => {
+    for (const cue of CUES) {
+      const pattern = HAPTIC_PATTERNS[`cat-${cue}`];
+      expect(pattern.priority, cue).toBeLessThan(HAPTIC_PATTERNS['guest-boundary-margin'].priority);
+      expect(pattern.priority, cue).toBeLessThan(HAPTIC_PATTERNS['guest-separated'].priority);
+      expect(pattern.priority, cue).toBeLessThan(HAPTIC_PATTERNS['avalanche-warning'].priority);
+      expect(pattern.priority, cue).toBeLessThan(HAPTIC_PATTERNS['rescue-complete'].priority);
+    }
+    expect(HAPTIC_PATTERNS['cat-impact'].segments).not.toEqual(HAPTIC_PATTERNS['sled-impact'].segments);
+    expect(HAPTIC_PATTERNS['cat-blocked'].priority).toBeGreaterThan(HAPTIC_PATTERNS['cat-tracks'].priority);
+  });
+
+  it('hard braking is a strong cue under the brake finger, felt however light, and under every rescue alert', () => {
+    const state = shiftState();
+    const sink = new Sink();
+    const adapter = new SimHaptics(sink);
+    adapter.handleEvent({ kind: 'snowcat', cue: 'brake', strength: .2, at: state.player.pos }, state);
+    adapter.handleEvent({ kind: 'snowcat', cue: 'brake', strength: .9, at: state.player.pos }, state);
+    expect(sink.ids).toEqual(['cat-brake', 'cat-brake']);
+    expect(sink.plays.map((p) => p.options?.gain)).toEqual([.5, .9]);
+    const brake = HAPTIC_PATTERNS['cat-brake'];
+    const peak = Math.max(...brake.segments.map((s) => s.strong ?? 0));
+    expect(peak).toBeGreaterThanOrEqual(.7);
+    expect(peak).toBeGreaterThan(Math.max(...HAPTIC_PATTERNS['cat-tracks'].segments.map((s) => s.strong ?? 0)) * 2);
+    expect(brake.segments[0].leftTrigger).toBeGreaterThan(0);
+    expect(brake.segments.every((s) => !s.rightTrigger)).toBe(true);
+    // Over the belts and the engine, and under a blow and everything a rescue says.
+    expect(brake.priority).toBeGreaterThan(HAPTIC_PATTERNS['cat-tracks'].priority);
+    expect(brake.priority).toBeGreaterThan(HAPTIC_PATTERNS['cat-engine'].priority);
+    expect(brake.priority).toBeLessThan(HAPTIC_PATTERNS['cat-impact'].priority);
+    for (const alert of ['probe-weak', 'probe-steady', 'probe-improving', 'probe-confirmed', 'rescue-step', 'rescue-found', 'rescue-complete', 'moxie-scent', 'moxie-find', 'moxie-alert', 'guest-fallen', 'guest-separated', 'avalanche-warning', 'avalanche-active', 'avalanche-impact'] as const) {
+      expect(brake.priority, alert).toBeLessThan(HAPTIC_PATTERNS[alert].priority);
+    }
+    expect(brake.segments).not.toEqual(HAPTIC_PATTERNS['cat-impact'].segments);
+  });
+});
+
 describe('lift haptics', () => {
   it('distinguishes chair boarding, rope attachment, approaching, unloading, and the bonus invitation', () => {
     const state = shiftState();
@@ -327,7 +396,6 @@ describe('events', () => {
       { kind: 'landmark', id: 'summit', name: 'Summit' },
       { kind: 'zone-status', zoneId: 'north-bowl', status: 'closed' },
       { kind: 'blast', zoneId: 'north-bowl', tool: 'cannon' },
-      { kind: 'probe', reading: 'nothing' },
       { kind: 'dig' },
       { kind: 'vehicle', what: 'mount' },
       { kind: 'vehicle', what: 'heli-landed' },
