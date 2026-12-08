@@ -11,6 +11,14 @@ const cut = (cx: number, cy: number): readonly [number, number, number, number] 
   [(cx * CELL + 0.5) / SIZE, (cy * CELL + 0.5) / SIZE, ((cx + 1) * CELL - 0.5) / SIZE, ((cy + 1) * CELL - 0.5) / SIZE];
 /** Where each picture is on the sheet: a soft puff, a thrown clod, a soft-edged pool, a length of pressed track. */
 export const FX = { size: SIZE, puff: cut(0, 0), clod: cut(1, 0), pool: cut(0, 1), track: cut(1, 1) } as const;
+const within = (cell: readonly number[], u0: number, v0: number, u1: number, v1: number): readonly [number, number, number, number] =>
+  [cell[0] + (cell[2] - cell[0]) * u0, cell[1] + (cell[3] - cell[1]) * v0, cell[0] + (cell[2] - cell[0]) * u1, cell[1] + (cell[3] - cell[1]) * v1];
+/** Cut from the middle of the pressed track: a belt's barred print on its own, and one row of it for a smooth runner's groove. */
+export const FX_BELT = within(FX.track, 0.3, 0, 0.7, 1);
+export const FX_GROOVE = within(FX.track, 0.3, 0.03, 0.7, 0.03);
+/** What a length of ground is: a snowmobile's track, the hollow of a landing, one belt of a snowcat, a sled's groove. */
+export const FX_GROUND = { track: 0, hollow: 1, belt: 2, groove: 3 } as const;
+const GROUND_CELL = [FX.track, FX.pool, FX_BELT, FX_GROOVE] as const;
 
 const smooth = (a: number, b: number, v: number): number => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
@@ -87,6 +95,21 @@ export const FX_BUDGET = {
   low: { particles: 28, trail: 24, roost: 15, spray: 8, burst: 6, life: 9 },
 } as const;
 
+/** Where on a machine the snow comes from, in its own axes, for one that is not a snowmobile. */
+export interface FxShape {
+  /** Where its track throws snow from going forward and backing up, how far across that is spread, and how big the puffs are against a snowmobile's. */
+  rear: number;
+  front: number;
+  spread: number;
+  puff: number;
+  /** Where the snow it pushes aside in a turn or through deep snow leaves it: how far ahead, over what length, how far out. */
+  side: { ahead: number; run: number; out: number };
+  /** The track it presses: half its width, how far ahead of its middle the newest of it is, the length of a section, and which picture (`FX_GROUND`). */
+  trail: { half: number; ahead: number; step: number; kind: number };
+}
+/** The snowmobile: one belt between two skis. */
+export const SLED_SHAPE: FxShape = { rear: -47, front: 6, spread: 13, puff: 1, side: { ahead: 22, run: 16, out: 18 }, trail: { half: 20, ahead: 4, step: 13, kind: 0 } };
+
 /** One machine as the effects need it this frame. */
 export interface FxSource {
   x: number;
@@ -103,6 +126,8 @@ export interface FxSource {
   upright: boolean;
   trail: boolean;
   reduced: boolean;
+  /** Left out, it is a snowmobile. */
+  shape?: FxShape;
 }
 
 /** What each machine carries between frames: snow owed to its plumes, and the end of the track it has laid. */
@@ -115,6 +140,8 @@ export class FxTrace {
   laying = false;
   strength = 0;
   flip = 1;
+  /** Which picture the track it is laying is cut from (`FX_GROUND`). */
+  kind = 0;
 
   reset(): void {
     this.roost = this.spray = 0;
@@ -127,13 +154,11 @@ const SEGMENT = 21;
 const SNOW = 0xf3f7fd;
 const PRESSED = 0x9db1cf;
 const GRAVITY = 150;
-/** Half the width of the track it lays, and how far ahead of the machine's middle the newest of it is. */
-const TRAIL = { half: 20, ahead: 4, step: 13 } as const;
 
 export class SnowmobileEffects {
   /** x, y, z, vx, vy, vz, age, life, size, growth, alpha, kind (0 puff, 1 clod). */
   private readonly particles = new Float32Array(FX_BUDGET.high.particles * PARTICLE);
-  /** Six points (left, middle, right at the old end, then at the new), when it was laid, how strongly, and its kind (0 track, 1 a landing's hollow). */
+  /** Six points (left, middle, right at the old end, then at the new), when it was laid, how strongly, and its kind (`FX_GROUND`). */
   private readonly segments = new Float32Array(FX_BUDGET.high.trail * SEGMENT);
   private laid = 0;
   private seed = 0x9e3779b9;
@@ -161,6 +186,11 @@ export class SnowmobileEffects {
   }
 
   /** A puff into the pool. When the pool is full it takes the place of the one nearest its end. */
+  /** One puff of snow thrown by something the feeds do not know of: a blade, a door of snow off a roof. */
+  puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, growth: number, alpha: number, clod = false): void {
+    this.spawn(x, y, z, vx, vy, vz, life, size, growth, alpha, clod ? 1 : 0);
+  }
+
   private spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, growth: number, alpha: number, kind: number): void {
     const p = this.particles;
     const cap = this.budget.particles;
@@ -184,6 +214,7 @@ export class SnowmobileEffects {
    */
   feed(trace: FxTrace, s: FxSource, dt: number, time: number, groundAt: (x: number, y: number) => number): void {
     const budget = this.budget;
+    const shape = s.shape ?? SLED_SHAPE;
     const cos = Math.cos(s.heading);
     const sin = Math.sin(s.heading);
     const pace = Math.abs(s.speed);
@@ -196,19 +227,19 @@ export class SnowmobileEffects {
     trace.roost = Math.min(3, trace.roost + budget.roost * churn * calm * dt);
     while (trace.roost >= 1) {
       trace.roost--;
-      const across = (this.random() - 0.5) * 13;
+      const across = (this.random() - 0.5) * shape.spread;
       const clod = this.random() < 0.22;
       // Up and back off the end of the track, fanning out, and carried along a little by the machine.
       const back = (30 + 70 * s.throttle + 0.15 * pace) * (clod ? 1.25 : 1);
       const side = (this.random() - 0.5) * 2 * (16 + 30 * s.powder) + across * 1.6;
       const along = s.speed * 0.38 - dir * back;
       // Off the back of the track going forward; out from under the front of it backing up.
-      const from = dir > 0 ? -47 : 6;
+      const from = dir > 0 ? shape.rear : shape.front;
       this.spawn(
         s.x + cos * from + sin * across, s.y + sin * from - cos * across, s.ground + 2.5,
         cos * along + sin * side, sin * along - cos * side, 28 + 52 * s.throttle * (0.4 + 0.6 * s.powder) + this.random() * 22,
         clod ? 0.42 + this.random() * 0.2 : 0.46 + this.random() * 0.38 + 0.25 * s.powder,
-        clod ? 2.6 + this.random() * 1.8 : 5.2 + this.random() * 3.6, clod ? 0.2 : 2.2 + s.powder, clod ? 0.9 : 0.6 + 0.25 * s.powder, clod ? 1 : 0,
+        (clod ? 2.6 + this.random() * 1.8 : 5.2 + this.random() * 3.6) * shape.puff, clod ? 0.2 : 2.2 + s.powder, clod ? 0.9 : 0.6 + 0.25 * s.powder, clod ? 1 : 0,
       );
     }
 
@@ -220,13 +251,13 @@ export class SnowmobileEffects {
       // The loaded ski is the outside one; ploughing straight through deep snow, each in turn.
       trace.flip = -trace.flip;
       const side = carve >= bow ? (s.steer > 0 ? 1 : -1) : trace.flip;
-      const ahead = 22 + this.random() * 16;
+      const ahead = shape.side.ahead + this.random() * shape.side.run;
       const out = (24 + 42 * Math.max(carve, bow)) * (0.7 + 0.6 * this.random());
       const along = s.speed * 0.5;
       this.spawn(
-        s.x + cos * ahead + sin * side * 18, s.y + sin * ahead - cos * side * 18, s.ground + 1.5,
+        s.x + cos * ahead + sin * side * shape.side.out, s.y + sin * ahead - cos * side * shape.side.out, s.ground + 1.5,
         cos * along + sin * side * out, sin * along - cos * side * out, 16 + 26 * s.powder + this.random() * 12,
-        0.34 + this.random() * 0.3 + 0.2 * s.powder, 3.4 + this.random() * 2.4, 2 + s.powder, 0.46 + 0.22 * s.powder, 0,
+        0.34 + this.random() * 0.3 + 0.2 * s.powder, (3.4 + this.random() * 2.4) * shape.puff, 2 + s.powder, 0.46 + 0.22 * s.powder, 0,
       );
     }
 
@@ -236,6 +267,8 @@ export class SnowmobileEffects {
       return;
     }
     const head = trace.head;
+    const TRAIL = shape.trail;
+    trace.kind = TRAIL.kind;
     const cx = s.x + cos * TRAIL.ahead;
     const cy = s.y + sin * TRAIL.ahead;
     for (let k = 0; k < 3; k++) {
@@ -255,7 +288,7 @@ export class SnowmobileEffects {
     const moved = Math.hypot(head[3] - trace.laid[3], head[4] - trace.laid[4]);
     if (moved > 80) trace.laid.set(head);
     else if (moved >= TRAIL.step + pace * 0.03) {
-      this.lay(trace.laid, head, time, trace.strength, 0);
+      this.lay(trace.laid, head, time, trace.strength, TRAIL.kind);
       trace.laid.set(head);
     }
   }
@@ -307,7 +340,7 @@ export class SnowmobileEffects {
         out[k * 3 + 2] = groundAt(x, y) + 0.45;
       }
     }
-    this.lay(from, to, time, 0.3 + 0.35 * hard, 1);
+    this.lay(from, to, time, 0.3 + 0.35 * hard, FX_GROUND.hollow);
   }
 
   /** Moves the snow in the air on by `dt`. */
@@ -361,13 +394,13 @@ export class SnowmobileEffects {
       const life = hollow ? 3.2 : budget.life;
       const alpha = g[at + 19] * (1 - smooth(0.5, 1, age / life)) * clamp((cap - n) / (cap * 0.3), 0, 1);
       if (alpha < 0.012) continue;
-      this.strip(list, g, at, g, at + 9, hollow ? FX.pool : FX.track, alpha);
+      this.strip(list, g, at, g, at + 9, GROUND_CELL[g[at + 20]] ?? FX.track, alpha);
       shown++;
     }
     for (const trace of traces) {
       if (!trace.laying) continue;
       if (Math.hypot(trace.head[3] - trace.laid[3], trace.head[4] - trace.laid[4]) < 0.5) continue;
-      this.strip(list, trace.laid, 0, trace.head, 0, FX.track, trace.strength);
+      this.strip(list, trace.laid, 0, trace.head, 0, GROUND_CELL[trace.kind] ?? FX.track, trace.strength);
     }
     this.stats.trail = shown;
 

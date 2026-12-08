@@ -9,7 +9,7 @@ import { paintSurface } from '../art/ground';
 import type { Heightfield, Shading } from '../terrain3d/heightfield';
 import { buildHeightfield, shadeHeightfield } from '../terrain3d/heightfield';
 import { DAYLIGHT, lightDirection } from '../terrain3d/light';
-import { DRAPE } from '../terrain3d/masks';
+import { DRAPE, paintStructureGround } from '../terrain3d/masks';
 import { buildSpriteSheet, type SpriteSheet } from '../terrain3d/sprites';
 import { buildStanding, type Standing } from '../terrain3d/standing';
 import { buildStructures, type Structures } from '../terrain3d/structures';
@@ -27,8 +27,13 @@ export { GroundOverlay, strokes } from './overlay';
 export type { DrawnLayer } from './overlay';
 export { ChaseRenderer, SHEET } from './renderer';
 export type { ChaseDetail, ChaseFrame, ChaseStats } from './renderer';
-export { SNOWMOBILE, snowmobileRack } from './snowmobile';
+export { SNOWMOBILE, snowmobileHitch, snowmobileRack } from './snowmobile';
 export type { SnowmobilePose, SnowmobileRider } from './snowmobile';
+export { SNOWCAT, snowcatDoor, snowcatEye, snowcatHitch, snowcatPoint, snowcatRearDoor } from './snowcat';
+export type { SnowcatOperator, SnowcatPose, SnowcatView } from './snowcat';
+export { RESCUE_SLED, rescueSledNose } from './rescue-sled';
+export type { RescueSledPose } from './rescue-sled';
+export type { SnowcatActor, RescueSledActor } from './machine-visuals';
 
 /**
  * Where the follow camera is looking, for whoever turns a stick into a direction on the mountain. Kept up to date
@@ -83,9 +88,14 @@ export class ChaseBuilder {
           this.sheet = buildSpriteSheet();
           this.structures = buildStructures(this.field as Heightfield, this.props);
           break;
-        case 3:
-          this.decal = paintSurface(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h, this.detail === 'low' || this.software ? 5 : 2.5);
+        case 3: {
+          const texel = this.detail === 'low' || this.software ? 5 : 2.5;
+          const built = this.structures as Structures;
+          this.decal = paintSurface(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h, texel);
+          // Nothing else shades the snow here, so the buildings' shadows and their door light go on the draped surface.
+          paintStructureGround(this.decal, built.shadows, built.lights, sun, texel, true);
           break;
+        }
         default: {
           const field = this.field as Heightfield;
           const structures = this.structures as Structures;

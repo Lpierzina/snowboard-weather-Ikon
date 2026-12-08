@@ -7,7 +7,7 @@ import { paintSurface } from '../art/ground';
 import type { Heightfield } from './heightfield';
 import { buildHeightfield, shadeHeightfield } from './heightfield';
 import { DAYLIGHT, lightDirection, type AlpineLight } from './light';
-import { DRAPE, paintShade } from './masks';
+import { DRAPE, paintShade, paintStructureGround } from './masks';
 import { MapProjection, VIEW, type MapCamera } from './projection';
 import type { TerrainDetail } from './renderer';
 import { SOFTWARE, TerrainRenderer } from './renderer';
@@ -60,6 +60,7 @@ export function createTerrain(props: readonly Prop[], detail: TerrainDetail, cam
     const structures = buildStructures(field, props);
     const texel = detail === 'low' ? 5 : 2.5;
     const decal = paintSurface(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h, texel);
+    paintStructureGround(decal, structures.shadows, structures.lights, sun, texel, false);
     const shade = paintShade(standing, sheet, structures.shadows, sun, texel * 2, projection.exaggeration);
     const renderer = TerrainRenderer.create({ field, shading, projection, sun, standing, sheet, decal, shade, structures }, detail);
     if (!renderer) return null;

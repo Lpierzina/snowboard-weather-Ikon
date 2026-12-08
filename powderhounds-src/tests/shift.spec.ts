@@ -3,7 +3,7 @@ import { Autopilot, DEBRIS_ENTRY } from '../src/sim/autopilot';
 import { CAT_BASE_NODE, CAT_STAGED_NODE, EVAC, catRouteLength } from '../src/sim/evacuation';
 import { dist, pointInPolygon } from '../src/sim/geometry';
 import { MissionSim, TUNING } from '../src/sim/mission';
-import { EDGES, LANDMARKS, NODES, ZONES } from '../src/sim/resort';
+import { EDGES, LANDMARKS, NODES, ZONES, nearestOnNetwork } from '../src/sim/resort';
 import { ALTERNATE_SEED, DEFAULT_SEED, patternForSeed } from '../src/sim/scenario';
 import { PHASE_TRANSITIONS } from '../src/sim/types';
 import type { Phase, ScoreCard } from '../src/sim/types';
@@ -209,10 +209,30 @@ describe('every evacuation path is playable', () => {
     run.pilot.moveTo(NODES['bowl-bench'], 30, 200);
     run.pilot.runUntil(() => sim.state.cat.state === 'waiting', 240);
     run.pilot.moveTo(sim.state.cat.pos, 60, 60);
+    expect(sim.currentInteraction()).toMatchObject({ id: 'load-snowcat', ok: true });
+    expect(sim.interact()).toEqual({ ok: true });
+    // Loading secures the patient. Driving is a second, explicit step from the snow beside the machine.
+    expect(sim.state.player.mode).toBe('foot');
+    expect(sim.state.patient?.carrier).toBe('snowcat');
+    expect(sim.currentInteraction()).toMatchObject({ id: 'drive-snowcat', label: 'Drive Evacuation Snowcat', ok: true });
     expect(sim.interact()).toEqual({ ok: true });
     expect(sim.state.player.mode).toBe('snowcat');
+    const start = { ...sim.state.player.pos };
     run.pilot.moveTo(NODES['hourglass-toe'], 20, 20);
     expect(dist(sim.state.player.pos, NODES['bowl-bench'])).toBeLessThan(EVAC.catCorridor + 5);
+    // Held toward the gully for as long as it takes to turn round and run out of road: it reaches the edge and no farther.
+    const toe = NODES['hourglass-toe'];
+    const gap = dist(start, toe);
+    for (let i = 0; i < 20 * 30; i++) {
+      sim.setMoveInput({ x: toe.x - sim.state.player.pos.x, y: toe.y - sim.state.player.pos.y });
+      sim.step(1 / 30);
+    }
+    sim.setMoveInput({ x: 0, y: 0 });
+    expect(dist(sim.state.player.pos, toe)).toBeLessThan(gap - 20);
+    expect(dist(sim.state.player.pos, NODES['bowl-bench'])).toBeLessThan(EVAC.catCorridor + 5);
+    expect(nearestOnNetwork(sim.state.player.pos, 'snowcat')?.distance).toBeLessThan(EVAC.catCorridor + 1);
+    expect(sim.state.cat.pos).toEqual(sim.state.player.pos);
+    expect(sim.state.patient?.carrier).toBe('snowcat');
   });
 });
 

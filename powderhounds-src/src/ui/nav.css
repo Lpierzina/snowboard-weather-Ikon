@@ -1,0 +1,285 @@
+/* The snowcat driver's navigation card. Three forms: `side` stands beside the minimap, `full` is the whole readout on
+   the Operations Map, `compact` is one row for a narrow screen. All use the HUD's own card look. */
+
+.navcard {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: linear-gradient(180deg, rgba(27, 43, 71, 0.94), rgba(15, 26, 44, 0.94));
+  border: 2px solid var(--line);
+  border-left: 4px solid #ef7d22;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px rgba(8, 14, 26, 0.9),
+    0 6px 18px rgba(4, 8, 18, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  color: var(--snow);
+  font-size: 0.86rem;
+  line-height: 1.3;
+  pointer-events: auto;
+}
+.navcard--blocked,
+.navcard.is-reversed {
+  border-left-color: var(--red);
+}
+.navcard p {
+  margin: 0;
+}
+.navcard i {
+  font-style: normal;
+  color: var(--snow-dim);
+}
+.navcard__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.navcard__head > b,
+.navcard__title {
+  font: 700 14px var(--title);
+  color: var(--amber);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.navcard__aid {
+  all: unset;
+  flex: none;
+  box-sizing: border-box;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--snow-dim);
+  font-size: 0.74rem;
+  text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.navcard__aid.is-on {
+  border-color: #ef7d22;
+  color: var(--snow);
+}
+.navcard__aid:hover,
+.navcard__aid:focus-visible {
+  border-color: var(--amber);
+  color: var(--snow);
+}
+.navcard__aid:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+.navcard__next {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.navcard__arrow {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #ef7d22;
+  fill: #0f1a2c;
+}
+.navcard__call {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 400;
+}
+.navcard__call b,
+b.navcard__call {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.navcard__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.navcard__on,
+.navcard__sign,
+.navcard__steer,
+.navcard__note,
+.navcard__tally {
+  color: var(--snow-dim);
+  font-size: 0.8rem;
+}
+.navcard__sign {
+  padding: 0 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+}
+.navcard__note.is-warn {
+  color: var(--amber);
+  font-weight: 700;
+}
+.navcard.is-reversed .navcard__steer,
+.navcard.is-reversed .navcard__note {
+  color: var(--red);
+  font-weight: 700;
+}
+.navcard__compass {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.navcard__compass svg {
+  width: 22px;
+  height: 22px;
+}
+.navcard__compass circle {
+  fill: rgba(15, 26, 44, 0.9);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.navcard__compass path {
+  fill: #ef7d22;
+}
+.navcard__detour {
+  color: var(--amber);
+  font-size: 0.8rem;
+}
+.navcard__closures {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8rem;
+}
+.navcard__shut,
+.navcard__tally {
+  padding-left: 16px;
+  position: relative;
+  color: var(--snow-dim);
+}
+.navcard__shut::before,
+.navcard__tally::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.32em;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: linear-gradient(#e5484d 0 38%, #f6f9ff 38% 62%, #e5484d 62%);
+}
+.navcard__shut.is-detour {
+  color: var(--snow);
+  font-weight: 700;
+}
+
+/* On the Operations Map the whole readout keeps to the width of the objectives above it. */
+.navcard--full {
+  max-width: 300px;
+}
+
+/* Beside the minimap: the two share a row, the card as tall as the map and no taller. The row gives way as the map alone did. */
+.navrow {
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  gap: 8px;
+  flex: 0 1 auto !important;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.navrow > .minimap {
+  flex: none;
+  pointer-events: auto;
+}
+.navcard--side {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 150px;
+  padding: 7px 8px;
+  gap: 5px;
+  overflow: hidden;
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+.navcard--side .navcard__arrow {
+  width: 30px;
+  height: 30px;
+}
+.navcard--side .navcard__far {
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.navcard--side .navcard__dest span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.navcard--side .navcard__compass svg {
+  width: 18px;
+  height: 18px;
+}
+.navcard--side .navcard__tally {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The preference keeps the foot of the card whatever is above it. */
+.navcard--side .navcard__aid {
+  margin-top: auto;
+}
+/* With the small map of a short window the card keeps the turn, the destination and the preference. */
+@media (max-height: 740px) {
+  .hud--dock .navcard--side .navcard__row,
+  .hud--dock .navcard--side .navcard__note:not(.is-warn),
+  .hud--dock .navcard--side .navcard__tally {
+    display: none;
+  }
+}
+/* A very short window keeps the Operations Map readout to the turn and the destination. */
+@media (max-height: 520px) {
+  .navcard--full .navcard__on,
+  .navcard--full .navcard__sign,
+  .navcard--full .navcard__steer,
+  .navcard--full .navcard__detour,
+  .navcard--full .navcard__closures {
+    display: none;
+  }
+}
+
+/* One row on a narrow screen: the turn, the distances, the compass. */
+.navcard--compact {
+  padding: 5px 8px;
+  gap: 3px;
+  font-size: 0.8rem;
+}
+.navcard--compact .navcard__arrow {
+  width: 28px;
+  height: 28px;
+}
+.navcard--compact .navcard__call {
+  flex: 1 1 auto;
+}
+.navcard--compact .navcard__compass svg {
+  width: 18px;
+  height: 18px;
+}
+.hud--touch .navcard__aid {
+  padding: 8px 10px;
+}
+/* A phone on its side places each piece of this column itself: the card takes the corner the passing messages use, which step down under it. */
+.hud--touch.hud--landscape .navcard {
+  right: 0;
+  top: 0;
+  width: min(360px, 48%);
+}
+.hud--touch.hud--landscape .navcard ~ .radio-fresh {
+  top: 50px;
+}

@@ -9,7 +9,7 @@ The browser build uses the Gamepad API's `standard` layout. Connect an Xbox Seri
 | Left stick | X carves on skis/board; both axes move while walking, hiking or driving | Pan |
 | Right stick | Third-Person Follow: turn and tip the camera round the Lead. It stays where you leave it and goes back behind them once you are moving. From above: look ahead, and release to recenter | Aim the map cursor |
 | LT / RT | Progressive brake / tuck to reduce drag | Zoom out / in |
-| A | Interact or use the selected tool; hold to dig when prompted | Open the aimed feature, place an armed marker, or confirm a target |
+| A | Interact or use the selected tool; in a search, ping the Echo Probe (below); hold to dig when prompted | Open the aimed feature, place an armed marker, or confirm a target |
 | B | Back/cancel; with nothing to cancel, browse HUD controls | Back, cancel an armed tool, close the selected feature, or return to the field |
 | X / Y | Hold / Regroup; Follow Me | Browse HUD controls; set waypoint at cursor (when not targeting/placing a marker) |
 | LB / RB | Previous / next equipment; A uses it | Previous / next marker tool during route editing; otherwise Fit Resort / switch map style |
@@ -23,6 +23,36 @@ Use the **D-pad**, **A**, and **B** in menus and while browsing HUD controls. Up
 At the muster point, use **B** to browse the HUD and select `Check beacons`, then `Proceed`/`Lead Out`. In the field, **D-pad Up** opens the guest roster and quick commands, including `Ride the Line`, `Moxie: Search`, `Moxie: Recall`, and `Echo Probe`. Aim the map cursor after choosing Search. **View** brings you back to the field for on-the-snow interactions. **X**, **Y** and the quick commands are requests: the tour can still refuse to release the group before a regroup, an inspection, or a required route check. Ines's existing assignments are snowcat staging and pickup; there is no separate advance-guide order to issue.
 
 On a clean tour debrief, select **Take Another Run** with **A**, or use **B** to finish the original tour. Approach the loading area on the left stick, or use **D-pad Up → Ride the Line**. When the group is in and the **Board** prompt is ready, press **A**. **B** can leave the queue before boarding. Once aboard, the right stick moves the camera, **View** toggles the map, and **Menu** pauses the lift with the rest of the game. Use **D-pad** and **A** at Summit Station to select an available route, and **A** on **Lead Out** after a tow's upper-terminal headcount.
+
+### Echo Probe
+
+In a search, once the Lead is within the probe's range of the search area on the map (or of an area Moxie has alerted on), the Echo Probe is in hand without being picked. A card under the alerts names the tool, what **A** does, the last answer and the next step, and the legend's **A** reads `Ping`. **A** pings where the Lead stands, on foot, whenever nothing else is offering itself to **A**: an interaction on offer still comes first and the card says which. A tool picked with **LB / RB** or from the **D-pad Up** commands also still comes first, and the probe picked that way works anywhere, as before. Nothing about the search itself is different: the same ping, the same settle time, on foot only, and the same distance for a strike.
+
+| Answer | On the card | Felt |
+|---|---|---|
+| No signal | ● grey: `No signal` | None |
+| Weak or fading | ● grey: `Weak signal` or `Signal fading` | One light tick |
+| Steady: a signal, no better than the last | ■ amber: the signal's strength | One fuller pulse |
+| Improving | ▲ teal: `Signal improving` | A rising double pulse |
+| Confirmed | ✓ green, heavier border: `Strike confirmed`, then `Hold A to dig` | A solid thump |
+| Refused: still settling, not on foot, nothing to search for | ✕ red, dashed border, with the reason | The double knock of any refused press |
+
+Each new answer flashes the card once; Reduced motion turns the flash off and leaves the mark, colour and words. The first time, a short tutorial sits under the card. It does not stop play; **B** puts it away and it is not shown again (`probePadHintSeen` in the saved settings). Vibration follows the vibration settings and is never the only signal: the card and the reading strip carry the same answer.
+
+### Driving the snowcat
+
+At the snowcat's sticks the camera is the machine's own, whichever of the Lead's three is picked, and it opens in the **Driver's Seat**: the lens at the operator's eyes, looking out through the windscreen. The seat is bolted to the cab, so the picture stays put while the machine backs up or stands. Stepping down, the camera is the Lead's again, the one that was picked.
+
+| Input | Snowcat |
+|---|---|
+| Left stick | Steer. With no throttle it turns on the spot |
+| RT / LT | Throttle / brake. LT held at a standstill backs it up |
+| Right stick | Driver's Seat: glance left, right, up or down; let go and the eyes come back to the road. Exterior Follow: turn and tip the camera round the machine, as round the Lead |
+| Right stick click (R3) | Click to change between the Driver's Seat and Exterior Follow. Hold to look behind for as long as it is held. Neither changes the Lead's camera |
+| A | Interact: unload at the Base Aid Station, or put a blocked snowcat back on its road (**X** does that too) |
+| View / Menu | Operations Map / pause |
+
+On the keyboard, from either of the snowcat's cameras, **W** is the throttle, **S** the brake and reverse, **A** / **D** steer, **C** changes camera and **J** looks behind. A touchscreen's stick is the same controls, and its **Camera** button changes between the two. With nothing held, a route being followed (**G**, Follow Route, a tap on the snow) goes on being followed. A small dash above the prompts reads the speed, **F** / **N** / **R**, and one thing more when there is one: `Blocked`, `Brake held`, `Patient aboard`. Where WebGL 2 is missing the view from above stands in and the keys point the way on the map. Software WebGL draws the same cab and exterior views at reduced resolution. The snowcat's camera is kept in the saved settings (`catCamera`).
 
 ### Playing as Moxie
 
@@ -61,4 +91,4 @@ Pause → Settings has the three cameras under **Camera**. Pause → Settings �
 6. During an active ride, hold steering or brake and disconnect. Check the game pauses and rumble stops; reconnect, release held controls and resume. Repeat with focus loss, and turn vibration off mid-pattern. Confirm keyboard and touch still work with gamepad input disabled.
 7. During the Hourglass descent, tap D-pad Left to inspect a guest, then hold it until Moxie takes over. Check that the Lead keeps guiding, the camera follows the dog, and RT, LT, A, X, Y, and B are distinct. Switch back while the stick is held: the Lead should resume at the same place and should not receive that input until the stick is centered. While a lift has the party in transit, check that the switch is refused. At the top, once everyone is in, select **Play as Moxie** while the Lead waits for the route choice.
 
-Automated browser tests drive simulated standard Gamepad snapshots, not Windows Xbox drivers or physical vibration. Set `CHROME` to your Chromium executable (or install Playwright's Chromium), then run `npm run gamepad-check` after `npm run build`. Add `-- --finish-hourglass` to run the full controller-only Hourglass completion path, `-- --only KESTREL-TOUR-0601 --bonus kestrel-tow` for the controller-only lift and bonus-run path, or `-- --map dimensional` to exercise the 3D projection on a machine with WebGL. `--canvas` runs the Classic map without WebGL; `--trace` reports the Lead and regroup positions on the completion path. For a test with an actual actuator, use the Windows checks above.
+Automated browser tests drive simulated standard Gamepad snapshots, not Windows Xbox drivers or physical vibration. Set `CHROME` to your Chromium executable (or install Playwright's Chromium), then run `npm run gamepad-check` after `npm run build`. `npm run probe-pad-check -- --url http://localhost:5173/powderhounds/` checks the Echo Probe card, tutorial and pulses against the Vite dev server. Add `-- --finish-hourglass` to run the full controller-only Hourglass completion path, `-- --only KESTREL-TOUR-0601 --bonus kestrel-tow` for the controller-only lift and bonus-run path, or `-- --map dimensional` to exercise the 3D projection on a machine with WebGL. `--canvas` runs the Classic map without WebGL; `--trace` reports the Lead and regroup positions on the completion path. For a test with an actual actuator, use the Windows checks above.

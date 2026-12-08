@@ -1,0 +1,37 @@
+/* The snowcat's dash: the riding line's pill, with a gear letter where the snow would be. */
+
+/* A controller's row of prompts runs along the bottom edge: the dash stands on top of it, not under it. */
+html[data-input='gamepad'] .hud-bottom:has(.catdash) {
+  bottom: 44px;
+}
+.catdash .ico {
+  color: #ef7d22;
+}
+.catdash__gear {
+  min-width: 1.5em;
+  padding: 0 5px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  color: var(--snow);
+  font: 700 13px/1.35 var(--title);
+  text-align: center;
+}
+.catdash--r .catdash__gear {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.catdash--n .catdash__gear {
+  color: var(--snow-dim);
+}
+.catdash__status {
+  padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--snow);
+  font-weight: 700;
+}
+.catdash--warn {
+  border-color: var(--amber);
+}
+.catdash--warn .catdash__status {
+  color: var(--amber);
+}

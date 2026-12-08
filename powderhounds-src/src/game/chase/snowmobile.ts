@@ -46,6 +46,8 @@ export interface SnowmobilePose {
   rider?: SnowmobileRider | null;
   /** A gear bag strapped to the rack. Leave it off when something else is drawn riding there. */
   cargo?: boolean;
+  /** A rescue sled is on the hitch: the hitch and its pin are drawn under the rear bumper. */
+  tow?: boolean;
   /** Head and tail lamps lit. Left out, they are lit while someone is driving. */
   lights?: boolean;
   /** False draws the machine alone: no thrown snow, no track behind it, no mark where it lands. */
@@ -66,6 +68,8 @@ export const SNOWMOBILE = {
   rack: { x: -38, z: 17.4 },
   /** Where the driver's helmet is with the machine at rest. */
   helmet: { x: -4, z: 53 },
+  /** The tow pin under the rear bumper, where a rescue sled's bars are made fast. */
+  hitch: { x: -57.5, z: 12.4 },
 } as const;
 
 /**
@@ -76,6 +80,14 @@ export function snowmobileRack(pose: Pick<SnowmobilePose, 'x' | 'y' | 'heading' 
   const pitch = pose.pitch ?? 0;
   const along = SNOWMOBILE.rack.x * Math.cos(pitch) - SNOWMOBILE.rack.z * Math.sin(pitch);
   const up = SNOWMOBILE.rack.z * Math.cos(pitch) + SNOWMOBILE.rack.x * Math.sin(pitch);
+  return { x: pose.x + Math.cos(pose.heading) * along, y: pose.y + Math.sin(pose.heading) * along, z: ground + up + Math.max(0, pose.airHeight ?? 0) };
+}
+
+/** Where a towed sled's bars meet the machine: the point of the map the hitch is over and its height, as `snowmobileRack` gives the rack. */
+export function snowmobileHitch(pose: Pick<SnowmobilePose, 'x' | 'y' | 'heading' | 'airHeight' | 'pitch'>, ground: number): { x: number; y: number; z: number } {
+  const pitch = pose.pitch ?? 0;
+  const along = SNOWMOBILE.hitch.x * Math.cos(pitch) - SNOWMOBILE.hitch.z * Math.sin(pitch);
+  const up = SNOWMOBILE.hitch.z * Math.cos(pitch) + SNOWMOBILE.hitch.x * Math.sin(pitch);
   return { x: pose.x + Math.cos(pose.heading) * along, y: pose.y + Math.sin(pose.heading) * along, z: ground + up + Math.max(0, pose.airHeight ?? 0) };
 }
 
@@ -178,6 +190,8 @@ export interface SnowmobileBuild {
   brake: number;
   lights: boolean;
   cargo: boolean;
+  /** The hitch is in use: it is drawn with its pin dropped. */
+  tow?: boolean;
   low: boolean;
   /** The snow at a map offset from the machine, relative to the snow under it. */
   ground(dx: number, dy: number): number;
@@ -200,7 +214,7 @@ export class SnowmobileMesh {
   readonly marks = {
     helmet: new Float64Array(3), gripLeft: new Float64Array(3), gripRight: new Float64Array(3), handLeft: new Float64Array(3), handRight: new Float64Array(3),
     skiLeft: new Float64Array(3), skiRight: new Float64Array(3), tipLeft: new Float64Array(3), tipRight: new Float64Array(3),
-    nose: new Float64Array(3), tail: new Float64Array(3), rack: new Float64Array(3), seat: new Float64Array(3),
+    nose: new Float64Array(3), tail: new Float64Array(3), rack: new Float64Array(3), seat: new Float64Array(3), hitch: new Float64Array(3),
   };
   /** Each lug's place on the belt, along the machine and up, for the checks. */
   readonly lugs: number[] = [];
@@ -396,6 +410,18 @@ export class SnowmobileMesh {
     else this.paint(TAIL_DARK, PLASTIC);
     this.box(-52.6, -3.6, 16.5, -51.8, 3.6, 18.9);
     this.mark(this.marks.tail, -52.6, 0, 17.7);
+
+    // The hitch: a tongue out from under the bumper, and the pin through it when something is made fast.
+    const H = SNOWMOBILE.hitch;
+    if (b.tow) {
+      this.paint(STEEL_DEEP, METAL);
+      this.box(-52, -2.2, H.z - 1.3, H.x + 2.2, 2.2, H.z + 1.1);
+      this.paint(STEEL, METAL);
+      this.tube([H.x, 0, H.z - 3.4, H.x, 0, H.z + 3.6], [0.8, 0.8], 4);
+      this.paint(AMBER, PAINT);
+      this.box(H.x - 1.2, -1.2, H.z + 3.6, H.x + 1.2, 1.2, H.z + 4.8);
+    }
+    this.mark(this.marks.hitch, H.x, 0, H.z);
 
     // The snow flap, streaming back as it gathers speed.
     const swing = 0.16 + 0.75 * clamp(b.flap, 0, 1);

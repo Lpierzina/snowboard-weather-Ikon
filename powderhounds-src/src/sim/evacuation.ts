@@ -3,9 +3,9 @@
 // that drains with time and exposure.
 
 import type { Vec } from './geometry';
-import { dist, lerp } from './geometry';
-import type { NodeId } from './resort';
-import { LANDMARKS, NODES } from './resort';
+import { closestPointOnPolyline, dist, lerp, pointAlong } from './geometry';
+import type { NodeId, RouteEdge } from './resort';
+import { EDGES, LANDMARKS, NODES } from './resort';
 import { findRoute, followPath, remainingPath } from './routes';
 import type { Condition, HelicopterState, PatientState, SnowcatState, Weather } from './types';
 
@@ -19,6 +19,8 @@ export const EVAC = {
   towSpeedDeep: 36,
   loadRange: 115,
   deliverRange: 120,
+  /** The driven snowcat counts as stopped, for unloading, under this speed. */
+  unloadSpeed: 6,
   /** Where the snowcat always answers a call to. */
   pickupNode: 'bowl-bench' as NodeId,
   heliEta: 30,
@@ -26,6 +28,68 @@ export const EVAC = {
   lzRadius: 90,
   handoffRange: 110,
 } as const;
+
+/** The road a snowcat comes in to the Base Aid Station on: from the junction at the Base Lodge to the `aid` node, in front of the receiving door. */
+const AID_APPROACH = EDGES.find((edge) => edge.id === 'base-flats-aid') as RouteEdge;
+
+/** How far down that road from the junction the marked bay is. */
+const AID_BAY_ALONG = 22;
+
+/**
+ * The marked unloading bay for a snowcat at the Base Aid Station: where the driven machine is stopped to hand the
+ * patient over. It is on the middle of the approach road, at the head of it, which is the one stretch where a
+ * machine 188 long and 96 across can be turned right round, from anywhere inside `radius`, with nothing in reach:
+ * not the Aid Station, not the Base Lodge, not the lift terminal, not a tree. Further down, the road runs between
+ * the lodge's east wing and two trees and ends 24 from the receiving wall, which is no place to park one.
+ *
+ * `radius` is how far from `center` the middle of the machine may stand, not the size of the machine: the paint
+ * for a bay it fits in is its hull, laid along `heading`, the way the road runs there toward the door.
+ *
+ * `handoff` is where the patient is handed to the medical team: the `aid` node, as it always was, and where a sled
+ * towed by hand is still delivered. They meet the machine in the bay and take the patient the rest of the way.
+ */
+export const AID_UNLOAD: {
+  readonly center: Vec;
+  readonly radius: number;
+  /** The road it is on, how far down it from the junction, and how far that leaves to the end of it. */
+  readonly road: string;
+  readonly along: number;
+  readonly setback: number;
+  readonly heading: number;
+  readonly handoff: Vec;
+} = (() => {
+  const center = pointAlong(AID_APPROACH.points, AID_BAY_ALONG);
+  const ahead = pointAlong(AID_APPROACH.points, AID_BAY_ALONG + 1);
+  return {
+    center,
+    radius: 18,
+    road: AID_APPROACH.id,
+    along: AID_BAY_ALONG,
+    setback: AID_APPROACH.length - AID_BAY_ALONG,
+    heading: Math.atan2(ahead.y - center.y, ahead.x - center.x),
+    handoff: NODES.aid,
+  };
+})();
+
+/**
+ * A snowcat's road to the Base Aid Station, ended in the marked bay instead of at the door. A road that does not
+ * pass through the bay (the machine is already beyond it) is the bay itself.
+ */
+export function endAtAidBay(points: readonly Vec[]): Vec[] {
+  const bay = { ...AID_UNLOAD.center };
+  if (points.length === 0) return [bay];
+  const hit = closestPointOnPolyline(bay, points);
+  if (hit.distance > 1) return [bay];
+  const out: Vec[] = [];
+  let travelled = 0;
+  for (let i = 0; i < points.length; i++) {
+    if (i > 0) travelled += dist(points[i - 1], points[i]);
+    if (travelled >= hit.along - 0.5) break;
+    out.push({ ...points[i] });
+  }
+  out.push(bay);
+  return out;
+}
 
 export const CAT_BASE_NODE: NodeId = 'plaza';
 export const CAT_STAGED_NODE: NodeId = 'cache';

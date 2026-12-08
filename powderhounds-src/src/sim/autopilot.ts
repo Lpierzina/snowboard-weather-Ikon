@@ -3,6 +3,7 @@
 // reads the hidden truth. The automated tests use it to play whole shifts, and
 // the browser check uses the same route planning to decide which keys to hold.
 
+import { AID_UNLOAD, endAtAidBay } from './evacuation';
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, pointInPolygon, polylineLength } from './geometry';
 import type { MissionSim } from './mission';
@@ -46,6 +47,11 @@ export function planDrive(from: Vec, to: NodeId, mode: TravelMode, avoid?: Reado
     }
   }
   return best ? best.points : [{ ...NODES[to] }];
+}
+
+/** The snowcat's road from where it stands down to the marked unloading bay at the Base Aid Station, ending in the middle of it. */
+export function planDriveToBay(from: Vec, avoid?: ReadonlySet<string>): Vec[] {
+  return endAtAidBay(planDrive(from, 'aid', 'snowcat', avoid));
 }
 
 /** Walking line from Rope Gate or Hourglass Toe onto the debris, clear of the rock. */
@@ -192,9 +198,61 @@ export class Autopilot {
     this.sim.setSnowmobileControls(null);
   }
 
-  /** Drive the loaded snowcat to a route node. */
+  /** Take the sticks of the snowcat the patient is secured in. The pilot must be standing beside it. */
+  takeSnowcat(): boolean {
+    if (this.mode() === 'snowcat') return true;
+    if (this.sim.currentInteraction()?.id !== 'drive-snowcat') return false;
+    return this.sim.interact().ok && this.mode() === 'snowcat';
+  }
+
+  /**
+   * Drive the snowcat to a route node along the roads open to it, the way a click on the map does: one point of
+   * the route after another, passed through at pace, and pulled up on the last. Returns once it is standing.
+   * The Base Aid Station is reached in its marked unloading bay, which is as near as the machine goes.
+   */
   driveTo(node: NodeId): boolean {
-    return this.follow(planDrive(this.pos, node, 'snowcat'), 24);
+    if (node === 'aid') return this.driveToBay();
+    if (this.mode() !== 'snowcat') return false;
+    const route = planDrive(this.pos, node, 'snowcat', this.sim.blockedSnowcatEdges());
+    const reached = route.every((point, i) => this.catTo(point, i < route.length - 1));
+    this.parkSnowcat();
+    return reached && dist(this.pos, NODES[node]) <= 24;
+  }
+
+  /** Drive the snowcat down the roads open to it into the marked unloading bay at the Base Aid Station, and stand there. */
+  driveToBay(): boolean {
+    if (this.mode() !== 'snowcat') return false;
+    const route = planDriveToBay(this.pos, this.sim.blockedSnowcatEdges());
+    const reached = route.every((point, i) => this.catTo(point, i < route.length - 1));
+    this.parkSnowcat();
+    return reached && dist(this.pos, AID_UNLOAD.center) <= AID_UNLOAD.radius;
+  }
+
+  private catTo(target: Vec, through: boolean): boolean {
+    if (!this.sim.setMoveTarget(target, through).ok) return false;
+    let best = Infinity;
+    let stalled = 0;
+    this.runUntilWith(() => {
+      if (this.sim.state.player.moveTarget === null) return true;
+      const gap = dist(this.pos, target);
+      if (gap < best - 0.5) {
+        best = gap;
+        stalled = 0;
+      }
+      if (this.sim.state.cat.motion?.status === 'blocked' && this.sim.recoverSnowcat().ok) this.sim.setMoveTarget(target, through);
+      return ++stalled > 8 / this.dt;
+    }, 240);
+    const reached = this.sim.state.player.moveTarget === null;
+    this.sim.setMoveTarget(null);
+    return reached;
+  }
+
+  /** Let go of everything and wait for the snowcat to stand. */
+  parkSnowcat(): boolean {
+    this.sim.setMoveTarget(null);
+    this.sim.setMoveInput({ x: 0, y: 0 });
+    this.sim.setSnowcatInput(null);
+    return this.runUntil(() => Math.abs(this.sim.state.cat.motion?.speed ?? 0) < 1, 8);
   }
 
   /** Stand still and let a channelled action finish. */

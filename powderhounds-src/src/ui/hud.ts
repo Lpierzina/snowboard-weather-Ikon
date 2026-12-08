@@ -29,6 +29,12 @@ import { commandsOverlay, gamepadPrompts, gamepadStatus, PAD_RANGES, PAD_TOGGLES
 import * as panels from './panels';
 import { playgroundDeck, playgroundPanel, rideLine, ridePanel, rideTutorial, riderOut } from './playground-panels';
 import { tourMusterPanel, tourPlanPanel, tourRosterPanel } from './tour-panels';
+import { navView, toggleNavAid } from '../app/cat-nav';
+import { drawNavMinimap, minimapWindow } from '../game/nav-overlay';
+import { navCard, navRow } from './nav-panels';
+import { catDashLine } from './cat-panels';
+import './nav.css';
+import './cat.css';
 
 const MINIMAP = { w: 150, h: 225 };
 /** A finger may slide this far on a button and still press it. */
@@ -604,6 +610,9 @@ export class Hud {
       case 'minimap':
         app.setView('ops');
         break;
+      case 'nav-aid':
+        toggleNavAid();
+        break;
       case 'tour-tool':
         app.tourArm(d.kind as TourMarkerKind);
         break;
@@ -902,9 +911,11 @@ export class Hud {
     const head = targeting && !app.modal ? panels.targetBar(app) : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
     // On a phone the riding controls card takes the passing-message strip under the objective: clear of the rider and the thumbs.
     const strip = compactTouch && tutorialOpen ? rideTutorial(app) : playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
+    // The snowcat driver's navigation: beside the minimap on a wide screen, a single row under the objective on a narrow one.
+    const nav = briefing ? '' : navCard(navView(app), { form: narrow ? 'compact' : showMinimap ? 'side' : 'full' });
     morph(
       this.slots.right,
-      `${head}${strip}${showMinimap ? `<button type="button" class="minimap" data-act="minimap" data-static aria-label="Open the operations map${touch ? '' : ' (M)'}"></button>` : ''}${panel}`,
+      `${head}${narrow ? nav : ''}${strip}${navRow(narrow ? '' : nav, showMinimap ? `<button type="button" class="minimap" data-act="minimap" data-static aria-label="Open the operations map${touch ? '' : ' (M)'}"></button>` : '')}${panel}`,
     );
     if (showMinimap) {
       const holder = this.slots.right.querySelector('.minimap');
@@ -932,7 +943,7 @@ export class Hud {
       this.slots.bottom,
       dog
         ? `${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
-        : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${panels.leadCameraStrip(app)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
+        : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${catDashLine(app)}${panels.leadCameraStrip(app)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
     );
     const mapTools = app.modal ? '' : panels.mapTools(app);
     // Stepped back for the ride, the radio is one passing line when someone calls. The riding controls card takes its room while it is up.
@@ -1096,7 +1107,7 @@ export class Hud {
     const slots = this.slots;
     const stick = this.stick.hidden ? null : rect(this.stick);
     // What heads the screen, and what the panel has to stay above.
-    const heads = [...all(slots.top, '.status, .topbtns'), ...all(slots.left, '.party'), ...all(slots.right, '.tracker, .targetbar, .radio-fresh, .radio')];
+    const heads = [...all(slots.top, '.status, .topbtns'), ...all(slots.left, '.party'), ...all(slots.right, '.tracker, .targetbar, .radio-fresh, .radio, .navcard')];
     const lowers = [...all(slots.right, '.panel, .minimap'), ...all(slots.bottom), ...all(slots.ride), ...all(slots.dock), ...all(slots.radio), ...all(slots.maptools), ...all(slots.deck, '.deck__quick, .deck__main'), ...all(slots.tray), ...(stick ? [stick] : [])];
     const gap = 6;
     const none: CameraPlacement = { form: 'none', x: 0, y: 0, w: 0, h: 0, thumbOnly: false, sheet: null };
@@ -1333,11 +1344,18 @@ export class Hud {
     const app = this.app;
     const s = app.sim.state;
     const ctx = this.minimap.getContext('2d') as CanvasRenderingContext2D;
-    const k = MINIMAP.w / WORLD.width;
+    // The whole mountain, unless the player is driving the snowcat: then a closer window on the road ahead.
+    const nav = navView(app);
+    const win = minimapWindow(nav, MINIMAP);
+    const k = win.k;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, MINIMAP.w, MINIMAP.h);
-    if (app.ground) ctx.drawImage(app.ground, 0, 0, MINIMAP.w, MINIMAP.h);
+    if (app.ground) {
+      const gk = app.ground.width / WORLD.width;
+      ctx.drawImage(app.ground, win.x * gk, win.y * gk, win.w * gk, win.h * gk, 0, 0, MINIMAP.w, MINIMAP.h);
+    }
     ctx.scale(k, k);
+    ctx.translate(-win.x, -win.y);
     ctx.lineJoin = 'round';
 
     for (const e of EDGES) {
@@ -1450,5 +1468,6 @@ export class Hud {
     // Aboard the patrol shuttle she is still a dot on the map: it is how the Lead sees her coming up.
     if (!s.moxie.aboard || s.moxie.shuttle) dot(s.moxie.pos, 44, PAL.moxieCoat);
     dot(s.player.pos, 62, PAL.patrolRed, '#ffffff');
+    drawNavMinimap(ctx, nav, 1 / k);
   }
 }

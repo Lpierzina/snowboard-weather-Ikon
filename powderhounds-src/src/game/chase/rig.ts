@@ -33,6 +33,26 @@ const PITCH = { rest: 0.4, min: 0.1, steep: 1.3, max: 1.42 } as const;
 const NEAR = 4;
 const FAR = 9000;
 const TOP_YAW = -Math.PI / 2;
+/**
+ * The lens in a seat. `across` is half the angle the picture covers from side to side, where the screen is wide
+ * enough for it: the windscreen and a door post each side of it. `fov` holds the angle from top to bottom between a
+ * very wide screen and a tall one. `rest` tips the eyes a little below level, onto the snow ahead of the blade.
+ */
+export const SEAT = { across: 0.8, fov: [1.0, 1.3], rest: -0.07 } as const;
+
+export interface SeatInput {
+  /** The drawing surface, in CSS pixels, and the part of it the HUD leaves clear. */
+  width: number;
+  height: number;
+  clear: { l: number; t: number; r: number; b: number };
+  /** Where the eyes are, and unit vectors out through the windscreen and out through the roof: the machine's own, as it was drawn. */
+  eye: ArrayLike<number>;
+  forward: ArrayLike<number>;
+  up: ArrayLike<number>;
+  /** What the head adds to them, in radians: turned to the right, and tipped up. */
+  yaw: number;
+  pitch: number;
+}
 
 export interface RigInput {
   dt: number;
@@ -58,9 +78,14 @@ export interface RigInput {
    *
    * `direct`: `heading` is already where the camera should look, eased by whoever worked it out, and is taken as it
    * is. Left out, the rig comes round to `heading` by its own law. `vehicle` is 0..1: how far the framing has gone
-   * from a standing rider's to the snowmobile's.
+   * from a standing rider's to the machine's. `machine` is the sphere that holds that machine: the snowmobile's
+   * unless it is given. The camera never comes inside it. `frame` is the smaller sphere the picture is fitted
+   * round, for a machine big enough that standing back to hold all of it would put the camera up in the trees.
    */
-  lead?: { groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number; direct?: boolean; vehicle?: number; distance?: number };
+  lead?: {
+    groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number; direct?: boolean; vehicle?: number; distance?: number;
+    machine?: { radius: number; height: number; frame?: number };
+  };
 }
 
 export const wrap = (a: number): number => {
@@ -147,9 +172,10 @@ export class ChaseRig {
     const ease = (rate: number): number => (this.ready ? 1 - Math.exp(-dt * rate) : 1);
     this.sled += (clamp(lead?.vehicle ?? 0, 0, 1) - this.sled) * ease(3);
     const sled = lead ? this.sled : 0;
+    const machine: { radius: number; height: number; frame?: number } = lead?.machine ?? SLED_BOUND;
     const bound = !lead ? DOG_BOUND : sled <= 0 ? LEAD_BOUND : {
-      radius: LEAD_BOUND.radius + (SLED_BOUND.radius - LEAD_BOUND.radius) * sled,
-      height: LEAD_BOUND.height + (SLED_BOUND.height - LEAD_BOUND.height) * sled,
+      radius: LEAD_BOUND.radius + ((machine.frame ?? machine.radius) - LEAD_BOUND.radius) * sled,
+      height: LEAD_BOUND.height + (machine.height - LEAD_BOUND.height) * sled,
     };
     const w = (this.width = Math.max(1, input.width));
     const h = (this.height = Math.max(1, input.height));
@@ -194,7 +220,7 @@ export class ChaseRig {
     this.focusH = Math.max(ground + bound.height * 0.7, this.focusH);
     // The model changes immediately on mounting. Its clipping guard must cover the
     // actual rider and sled even while the more generous vehicle framing eases in.
-    const body = (lead?.vehicle ?? 0) > 0 ? SLED_BOUND : LEAD_BOUND;
+    const body = (lead?.vehicle ?? 0) > 0 ? machine : LEAD_BOUND;
     const bodyH = ground + body.height + input.jump;
     const minBoom = lead ? (body.radius + NEAR + Math.abs(this.focusH - bodyH)) / 0.97 : 24;
     const reachAt = (yaw: number, tilt: number, distance: number, trace = true): number => {
@@ -312,6 +338,69 @@ export class ChaseRig {
     this.place(fx, fy, fz, y, p, dist, f, aspect, reduced ? 0 : this.roll * e);
   }
 
+  /**
+   * The camera in a seat: the lens at the eyes it is given, looking the way the machine faces, with whatever the
+   * head adds. Nothing is eased or followed here and nothing is searched for: the machine carries the seat, so the
+   * picture goes where it goes, pitching and rolling with it, forward, backing up or standing. The next `step`
+   * starts as from a `snap`.
+   */
+  seat(input: SeatInput): void {
+    const w = (this.width = Math.max(1, input.width));
+    const h = (this.height = Math.max(1, input.height));
+    const aspect = w / h;
+    const f = this.forward;
+    const r = this.right;
+    const u = this.up;
+    let n = Math.hypot(input.forward[0], input.forward[1], input.forward[2]);
+    if (n > 1e-6 && Number.isFinite(n)) { f[0] = input.forward[0] / n; f[1] = input.forward[1] / n; f[2] = input.forward[2] / n; }
+    else { f[0] = 1; f[1] = 0; f[2] = 0; }
+    // The roof's own up, squared to the way it faces. A seat given none, or one lying along the windscreen, sits level.
+    let d = input.up[0] * f[0] + input.up[1] * f[1] + input.up[2] * f[2];
+    u[0] = input.up[0] - f[0] * d; u[1] = input.up[1] - f[1] * d; u[2] = input.up[2] - f[2] * d;
+    n = Math.hypot(u[0], u[1], u[2]);
+    if (!(n > 1e-3)) {
+      d = f[2];
+      u[0] = -f[0] * d; u[1] = -f[1] * d; u[2] = 1 - f[2] * d;
+      n = Math.hypot(u[0], u[1], u[2]) || 1;
+    }
+    u[0] /= n; u[1] /= n; u[2] /= n;
+    r[0] = u[1] * f[2] - u[2] * f[1]; r[1] = u[2] * f[0] - u[0] * f[2]; r[2] = u[0] * f[1] - u[1] * f[0];
+    this.follow = Math.atan2(f[1], f[0]);
+
+    // The head: turned about the cab's own up, then tipped about the shoulders.
+    const yaw = Number.isFinite(input.yaw) ? input.yaw : 0;
+    const pitch = (Number.isFinite(input.pitch) ? input.pitch : 0) + SEAT.rest;
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    for (let i = 0; i < 3; i++) {
+      const fi = f[i] * cy + r[i] * sy;
+      r[i] = r[i] * cy - f[i] * sy;
+      f[i] = fi * cp + u[i] * sp;
+      u[i] = u[i] * cp - fi * sp;
+    }
+
+    const e = this.eye;
+    e[0] = input.eye[0]; e[1] = input.eye[1]; e[2] = input.eye[2];
+    this.focus[0] = e[0] + f[0] * 120; this.focus[1] = e[1] + f[1] * 120; this.focus[2] = e[2] + f[2] * 120;
+    const c = input.clear;
+    const usable = c.r - c.l >= 80 && c.b - c.t >= 80 ? c : { l: 0, t: 0, r: w, b: h };
+    // Straight ahead is the middle of what the HUD leaves clear, so the road is never under a panel.
+    this.anchor.x = (usable.l + usable.r) / 2;
+    this.anchor.y = (usable.t + usable.b) / 2;
+    this.fov = clamp(2 * Math.atan(Math.tan(SEAT.across) / aspect), SEAT.fov[0], SEAT.fov[1]);
+    this.viewYaw = this.yaw = Math.atan2(f[1], f[0]);
+    this.pitch = Math.asin(clamp(-f[2], -1, 1));
+    this.boom = 0;
+    this.swing = 0;
+    this.safe = true;
+    this.ready = false;
+    this.near = NEAR;
+    this.far = FAR;
+    this.frame(this.fov, aspect, e[0], e[1], e[2]);
+  }
+
   private tightLens(x: number, y: number, z: number): boolean {
     return z < this.ground(x, y) + 12 || this.blocked(x, y, z, CAMERA_SOLID_PAD);
   }
@@ -368,18 +457,26 @@ export class ChaseRig {
     this.viewYaw = yaw;
     const e = this.eye;
     e[0] = fx - f[0] * dist; e[1] = fy - f[1] * dist; e[2] = fz - f[2] * dist;
+    // Deep valleys far below a high camera need the far plane further off.
+    this.near = clamp(dist * 0.03, NEAR, 40);
+    this.far = FAR + dist * 2;
+    this.frame(fov, aspect, fx, fy, fz);
+  }
 
+  /** The lens and the matrix, from the eye and the three axes as they stand. The matrix is worked out round the point given. */
+  private frame(fov: number, aspect: number, ox: number, oy: number, oz: number): void {
+    const f = this.forward;
+    const r = this.right;
+    const u = this.up;
+    const e = this.eye;
     const t = Math.tan(fov / 2);
     const lens = this.lens;
     lens.sy = 1 / t;
     lens.sx = 1 / (t * aspect);
     lens.ox = (this.anchor.x / this.width) * 2 - 1;
     lens.oy = 1 - (this.anchor.y / this.height) * 2;
-    // Deep valleys far below a high camera need the far plane further off.
-    this.near = clamp(dist * 0.03, NEAR, 40);
-    this.far = FAR + dist * 2;
     const o = this.origin;
-    o[0] = Math.round(fx); o[1] = Math.round(fy); o[2] = Math.round(fz);
+    o[0] = Math.round(ox); o[1] = Math.round(oy); o[2] = Math.round(oz);
     const a = (this.far + this.near) / (this.far - this.near);
     const b = (-2 * this.far * this.near) / (this.far - this.near);
     const m = this.matrix;

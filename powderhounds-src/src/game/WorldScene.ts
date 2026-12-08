@@ -9,8 +9,11 @@ import type { MapTarget } from '../app/gamepad-map';
 import type { PointerKind } from '../app/gestures';
 import { SurfaceGestures } from '../app/gestures';
 import type { Vec } from '../sim/geometry';
+import { AID_UNLOAD, EVAC } from '../sim/evacuation';
+import { CAT_HULL } from '../sim/snowcat-ground';
 import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
-import { leanWithLook, LookRig, TACTICAL_ZOOM, tourAlerting } from '../app/camera';
+import { leanWithLook, LookRig, TACTICAL_ZOOM, tourAlerting, type SnowcatCameraMode } from '../app/camera';
+import { catMotion } from '../app/cat-drive';
 import { droneAirborne } from '../sim/drone';
 import { findLiftRider, liftAccepting, liftPosition, LIFTS } from '../sim/lifts';
 import type { LiftId, LiftOperation, LiftPassenger, LiftRider } from '../sim/lifts';
@@ -42,6 +45,9 @@ import type { Chase, ChaseFrame, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { snowmobileRack, type SnowmobilePose } from './chase/snowmobile';
 import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
+import { SNOWCAT, type SnowcatPose } from './chase/snowcat';
+import type { MapMachines } from './terrain3d/vehicles';
+import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
@@ -55,6 +61,9 @@ import { TOW_LINES, TowLifts, towHeading } from './tow-lifts';
 import type { Box } from './terrain3d/projection';
 import type { WarpState } from './terrain3d/warp-graphics';
 import { WarpGraphics } from './terrain3d/warp-graphics';
+import { navView } from '../app/cat-nav';
+import { drawNavOverlay } from './nav-overlay';
+import { TrailSigns } from './trail-signs';
 
 const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, tracks: -480, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
 const CABLE_HEIGHT = 166;
@@ -360,6 +369,12 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
  * how far from her, in world units, the scene's figures are still stood up.
  */
 const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor: 0.25, clearFor: 0.35, reopen: 8 } as const;
+/**
+ * The snowcat as the camera outside it needs it: the sphere that holds all of it, which the camera stays out of, and
+ * the smaller one the picture is fitted round. The cab and the deck fill the frame; the blade's ends may run out of it.
+ */
+const CAT_SHOT = { ...SNOWCAT.bound, frame: 104 } as const;
+
 const EMPTY_CHASE = {
   drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
   active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
@@ -454,6 +469,8 @@ export class WorldScene extends Phaser.Scene {
 
   /** Sprites that only matter up close: trees, rope posts, signs, chairs. They fade out toward the overview. */
   private fine: Img[] = [];
+  /** The posted trail signs: standing sprites in the field view, written boards under the follow cameras. */
+  private trailSigns!: TrailSigns;
   private standouts: Standout[] = [];
   private trailLines: { kind: EdgeKind; pts: Vec[] }[] = [];
 
@@ -574,13 +591,25 @@ export class WorldScene extends Phaser.Scene {
   private chaseJump = 0;
   private chaseRise = 0;
   private chaseTick = 0;
+  /** Where the solid machines are and what they are doing, for the follow camera and the Dimensional Map alike. */
+  private readonly vehiclePoser = new VehiclePoser();
+  /**
+   * What the snowcat's driving and its cameras know better than its place and facing, laid over its pose each
+   * frame: `view` ('cab' takes the cab's outside off for a camera in the seat), `speed`, `yawRate`, `tracks`,
+   * `blade`, `door`, `suspension`, `impact`. Null leaves the pose as the shared state alone gives it.
+   */
+  catPose: Partial<SnowcatPose> | null = null;
   private chaseSheet = -1;
   private chaseRopes: number[] = [];
   private chaseRopeKey = '';
   private chaseFrame: ChaseFrame | null = null;
   /** `?chase=1` shows the follow camera on Moxie whoever is being played, for the checks. */
   private readonly chaseForced = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).get('chase') === '1';
-  private chaseSubject: 'lead' | 'moxie' = 'moxie';
+  private chaseSubject: 'lead' | 'moxie' | 'cat' = 'moxie';
+  /** Which of the snowcat's two cameras the follow camera is being, while the snowcat is its subject. */
+  private catSeat: SnowcatCameraMode = 'cab';
+  /** The follow camera sat in the driver's seat this frame: the cab is drawn from inside. */
+  private catSeated = false;
   /** Seconds the Lead's follow camera has had room behind them. Short of `CHASE.clearFor`, the view from above stands in. */
   private chaseClearFor = Infinity;
   /** Seconds in a row the follow camera has had no safe shot. */
@@ -665,6 +694,10 @@ export class WorldScene extends Phaser.Scene {
     });
     this.buildPlaces();
     this.buildFences();
+    this.trailSigns = new TrailSigns(this, (img) => {
+      this.fine.push(img);
+      this.terrainArt.push(img);
+    });
     this.buildDebris();
     this.buildActors();
     this.buildLabels();
@@ -759,9 +792,47 @@ export class WorldScene extends Phaser.Scene {
     return this.characters.info();
   }
 
-  private terrainView(): { x: number; y: number; zoom: number; t: number; width: number; height: number; storm: number } {
+  private terrainView(): { x: number; y: number; zoom: number; t: number; width: number; height: number; storm: number; machines: MapMachines | null } {
     const cam = this.cameras.main;
-    return { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom, t: this.tilt, width: this.scale.width, height: this.scale.height, storm: this.storm };
+    return { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom, t: this.tilt, width: this.scale.width, height: this.scale.height, storm: this.storm, machines: this.mapMachines() };
+  }
+
+  /** The machines of the shift as the solid views draw them: the snowmobiles, the snowcat, the rescue sleds. */
+  private machinePoses(ground: (x: number, y: number) => number): VehiclePoses {
+    const app = this.app;
+    const s = app.sim.state;
+    const at = { x: 0, y: 0 };
+    return this.vehiclePoser.step(s, s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000), this.animT, {
+      reduced: app.settings.reducedMotion,
+      ground,
+      powder: (x, y) => {
+        at.x = x;
+        at.y = y;
+        return SURFACE_POWDER[app.sim.snow.surfaceAt(at)];
+      },
+      cat: this.catPose ?? undefined,
+    });
+  }
+
+  /** The same machines stood on the Dimensional Map, at the size the map draws its figures. Null on the classic map. */
+  private mapMachines(): MapMachines | null {
+    const terrain = this.terrain;
+    if (!terrain || this.tilt <= 0) return null;
+    const field = terrain.field;
+    const poses = this.machinePoses((x, y) => field.sample(x, y));
+    const k = this.actorScale();
+    return { snowmobiles: poses.snowmobiles, snowcats: poses.snowcats, rescueSleds: poses.rescueSleds, scale: k, catScale: Math.min(k, 2.6), time: this.animT, unmanned: this.mapActors };
+  }
+
+  /** Whether a sprite is one a solid machine stands in for. `figures`: the map is marking people with its own symbols, which stay. */
+  private machineSprite(obj: unknown, solid: VehiclePoses['solid'], figures: boolean): boolean {
+    if (obj === this.sled) return solid.patientSled;
+    if (obj === this.tourSled) return solid.tourSled;
+    if (obj === this.snowmobile) return solid.lead === 'parked';
+    if (figures) return false;
+    if (obj === this.cat) return solid.cat;
+    if (obj === this.tomas || obj === this.tomasShadow) return solid.tomas;
+    return solid.lead === 'ridden' && (obj === this.player || obj === this.playerShadow);
   }
 
   /**
@@ -785,6 +856,8 @@ export class WorldScene extends Phaser.Scene {
     if (!showing) return;
     const projection = terrain.projection;
     const out = { x: 0, y: 0 };
+    const view = this.terrainView();
+    const solid = view.machines ? this.vehiclePoser.poses.solid : null;
     for (const child of this.children.list) {
       const obj = child as Placed;
       if (!obj.visible || obj.cameraFilter !== 0 || obj.scrollFactorX === 0 || obj instanceof WarpGraphics || this.flat.has(obj)) continue;
@@ -802,7 +875,12 @@ export class WorldScene extends Phaser.Scene {
         obj.y += (out.y + hung.drop - obj.y) * t;
         continue;
       }
-      if (t > 0.98 && this.terrainActors.has(obj) && !projection.visible(gx, gy)) {
+      if (solid && this.machineSprite(obj, solid, this.mapActors)) {
+        // Standing on the map as a solid machine, in the terrain's own picture.
+        this.occluded.push(obj);
+        this.occludedAlpha.push(obj.alpha);
+        obj.alpha = 0;
+      } else if (t > 0.98 && this.terrainActors.has(obj) && !projection.visible(gx, gy)) {
         this.occluded.push(obj);
         this.occludedAlpha.push(obj.alpha);
         obj.alpha = 0;
@@ -812,7 +890,7 @@ export class WorldScene extends Phaser.Scene {
       // Something in the air stands as far above its place on the snow as a tower of that height would.
       obj.y = lift > 0 ? out.y - lift * (1 + (projection.scaleAt(gx, gy) * TILT.stand - 1) * t) : out.y;
     }
-    terrain.renderer.render(this.terrainView());
+    terrain.renderer.render(view);
   }
 
   private fromMap(): void {
@@ -832,14 +910,17 @@ export class WorldScene extends Phaser.Scene {
   // --- Moxie's follow camera -------------------------------------------------
 
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
-  private chaseWanted(s: MissionState): 'lead' | 'moxie' | null {
+  private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | null {
     const m = s.moxie;
     if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return null;
     if (this.app.view !== 'field' || s.phase === 'briefing' || s.phase === 'debrief') return null;
     if (this.chaseForced || s.control.owner === 'moxie') {
       return !m.aboard && !m.shuttle && (this.chaseForced || s.control.camera === 'follow') ? 'moxie' : null;
     }
-    return this.app.leadCamera === 'follow' && s.player.mode !== 'snowcat' && !this.leadTransit?.passenger ? 'lead' : null;
+    // At the snowcat's sticks the camera is the machine's own, whichever of the Lead's is picked: the driver's seat
+    // or the view from outside. The Lead's is what is on screen again when they step down.
+    if (s.player.mode === 'snowcat') return this.app.catCamera === 'above' ? null : 'cat';
+    return this.app.leadCamera === 'follow' && !this.leadTransit?.passenger ? 'lead' : null;
   }
 
   /** The follow camera is in the picture this frame, wholly or on its way in or out. */
@@ -863,16 +944,31 @@ export class WorldScene extends Phaser.Scene {
       app.toast('The follow camera is not available here. Using the elevated view.', 'info');
     }
     const want = this.chaseWanted(s);
+    const seat = want === 'cat' && app.catCamera !== 'above' ? app.catCamera : this.catSeat;
     if (want && want !== this.chaseSubject) {
+      // Stepping up to the snowcat's sticks from the Lead's own follow camera, or down to it again, is a cut inside
+      // the same picture. Nothing flies up to the view from above and back down.
+      const cut = want !== 'moxie' && this.chaseSubject !== 'moxie' && this.chaseMix > 0;
       this.chaseSubject = want;
       this.chase?.rig.snap();
-      this.chaseSwoop = this.chaseMix = 0;
+      if (cut) this.chaseSwoop = 1;
+      else this.chaseSwoop = this.chaseMix = 0;
       this.chaseClearFor = Infinity;
       this.chaseBlockedFor = 0;
       this.chaseOpen = 1;
       this.chaseTick = 0;
       this.groupSampleAt = -Infinity;
+    } else if (want === 'cat' && seat !== this.catSeat) {
+      // The seat and the view from outside, one for the other: a cut, as a camera on a machine is.
+      this.chase?.rig.snap();
+      if (this.chaseMix > 0) this.chaseSwoop = 1;
+      this.chaseClearFor = Infinity;
+      this.chaseBlockedFor = 0;
+      this.chaseOpen = 1;
     }
+    this.catSeat = seat;
+    const cat = this.chaseSubject === 'cat';
+    const cab = cat && seat === 'cab';
     const detail = app.settings.terrain === 'low' ? 'low' : 'high';
     if (want && !this.chase) {
       // A step a frame, so the game keeps moving; the toast gets a frame to show before the first of them.
@@ -900,10 +996,11 @@ export class WorldScene extends Phaser.Scene {
     const chase = this.chase;
     // The Lead's camera, pushed out of the picture by something it could not get round, comes back down the way it
     // first came, once there has been room behind them for a moment. It does not blink back in.
-    const held = want === 'lead' && chase !== null && this.chaseClearFor < CHASE.clearFor;
+    const held = (want === 'lead' || (want === 'cat' && !cab)) && chase !== null && this.chaseClearFor < CHASE.clearFor;
     const ready = want && chase !== null && !held;
     if (chase?.renderer.lost) this.chaseMix = this.chaseSwoop = 0;
-    else if (reduced || (!ready && (app.view !== 'field' || m.aboard || !!m.shuttle))) {
+    // The seat is never flown to: a camera coming down into the cab would come through its roof.
+    else if (reduced || cab || (!ready && (app.view !== 'field' || m.aboard || !!m.shuttle))) {
       // No flight: one picture gives way to the other.
       this.chaseMix = ready ? Math.min(1, this.chaseMix + dt * 4) : Math.max(0, this.chaseMix - dt * (reduced ? 4 : 6));
       this.chaseSwoop = ready || this.chaseMix > 0 ? 1 : 0;
@@ -915,7 +1012,53 @@ export class WorldScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const played = c.owner === 'moxie';
     const lead = this.chaseSubject === 'lead';
-    if (chase && (ready || held || this.chaseMix > 0)) {
+    // The view from outside the snowcat is the Lead's follow camera on a bigger machine: the same boom, the same
+    // way round whatever is behind it, the same giving way to the view from above where there is no room at all.
+    const outside = cat && !cab;
+    const follow = lead || outside;
+    // What the rules know of how the machine is moving goes onto its pose: the belts, the lean, the dash.
+    const moving = s.player.mode === 'snowcat' ? catMotion(s) : null;
+    let catPose: Partial<SnowcatPose> | null = null;
+    if (moving) {
+      catPose = {};
+      if (moving.speed !== undefined) catPose.speed = moving.speed;
+      if (moving.yawRate !== undefined) catPose.yawRate = moving.yawRate;
+      if (moving.throttle !== undefined) catPose.throttle = moving.throttle;
+      if (moving.brake !== undefined) catPose.brake = moving.brake;
+      if (moving.impact !== undefined) catPose.impact = moving.impact;
+      if (moving.heading !== undefined) catPose.heading = moving.heading;
+      if (moving.tracks) catPose.tracks = moving.tracks;
+    }
+    this.catPose = catPose;
+    this.catSeated = false;
+    if (chase && cab && (ready || this.chaseMix > 0)) {
+      const rigStart = performance.now();
+      chase.renderer.setDetail(detail);
+      chase.renderer.adapt(this.frameMs);
+      // The machine is posed for this frame first, with the cab open to a camera inside it, and the camera is then
+      // put exactly where that pose has the driver's eyes: the same lean, the same lurch, not a frame behind them.
+      this.catPose = { ...catPose, view: 'cab' };
+      const poses = this.machinePoses(chase.ground);
+      chase.renderer.poseMachines(poses.snowcats, poses.rescueSleds, this.animT, [s.cat.pos.x, s.cat.pos.y, 0]);
+      const actor = chase.renderer.machines.snowcat('cat');
+      if (actor) {
+        chase.rig.seat({
+          width: this.scale.width,
+          height: this.scale.height,
+          clear: app.clear,
+          eye: actor.eye,
+          forward: actor.forward,
+          up: actor.up,
+          yaw: app.cabLook.yaw,
+          pitch: app.cabLook.pitch,
+        });
+        this.catSeated = true;
+        this.chaseOpen = 1;
+        this.chaseBlockedFor = 0;
+        this.chaseClearFor = Infinity;
+      } else this.chaseMix = 0;
+      this.chaseRigMs = performance.now() - rigStart;
+    } else if (chase && (ready || held || this.chaseMix > 0)) {
       const rigStart = performance.now();
       const d = c.moxie;
       const jump = played && !lead ? d.jumpHeight : 0;
@@ -930,7 +1073,8 @@ export class WorldScene extends Phaser.Scene {
       const view = app.leadRig;
       const driving = p.mode === 'snowmobile';
       const motion = driving ? s.snowmobile.motion : undefined;
-      const speed = lead ? (p.mode === 'ski' && !p.hike ? p.ride?.speed ?? 0 : motion?.speed ?? 0) : played ? d.speed : this.moxieSpeed;
+      const speed = outside ? Math.abs(app.catGauge.speed)
+        : lead ? (p.mode === 'ski' && !p.hike ? p.ride?.speed ?? 0 : motion?.speed ?? 0) : played ? d.speed : this.moxieSpeed;
       const heading = view.yaw;
       const sampleGroup = lead && app.now >= this.groupSampleAt;
       let group = { room: 0, side: 0, ahead: 0 };
@@ -950,13 +1094,16 @@ export class WorldScene extends Phaser.Scene {
         width: this.scale.width,
         height: this.scale.height,
         clear: app.clear,
-        pos: lead ? p.pos : m.pos,
-        heading: lead ? heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
+        pos: outside ? s.cat.pos : lead ? p.pos : m.pos,
+        heading: follow ? heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
         speed,
-        jump: lead ? motion?.clearance ?? 0 : jump,
-        orbit: lead ? view.orbit : played ? d.cameraYaw : 0,
-        distance: !lead && played ? d.cameraDistance : undefined,
-        lead: lead ? {
+        jump: outside ? 0 : lead ? motion?.clearance ?? 0 : jump,
+        orbit: follow ? view.orbit : played ? d.cameraYaw : 0,
+        distance: !follow && played ? d.cameraDistance : undefined,
+        lead: outside ? {
+          groupRoom: 0, groupSide: 0, groupAhead: 0, pitch: view.pitch, bank: 0, direct: true, vehicle: 1, machine: CAT_SHOT,
+          distance: app.settings.gamepad.followDistance,
+        } : lead ? {
           groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: view.pitch,
           bank: driving ? 0 : (p.ride?.lean ?? 0) * 0.028, direct: true, vehicle: driving ? 1 : 0,
           distance: app.settings.gamepad.followDistance,
@@ -969,12 +1116,12 @@ export class WorldScene extends Phaser.Scene {
         this.chaseOpen = 0;
         // A trunk passing behind a rider is gone in a frame or two. Anything that lasts sends the camera up, to come back down properly.
         this.chaseBlockedFor += dt;
-        if (lead && this.chaseBlockedFor >= CHASE.blockedFor) this.chaseSwoop = this.chaseClearFor = 0;
+        if (follow && this.chaseBlockedFor >= CHASE.blockedFor) this.chaseSwoop = this.chaseClearFor = 0;
       } else {
         this.chaseBlockedFor = 0;
         // Back from a moment with no shot, the picture is let in over a few frames. The Lead's is never there one frame and gone the next.
-        this.chaseOpen = lead && !reduced ? Math.min(1, this.chaseOpen + dt * CHASE.reopen) : 1;
-        if (lead) this.chaseClearFor += dt;
+        this.chaseOpen = follow && !reduced ? Math.min(1, this.chaseOpen + dt * CHASE.reopen) : 1;
+        if (follow) this.chaseClearFor += dt;
       }
       this.chaseMix *= this.chaseOpen;
       if (sampleGroup) app.leadAwareness = this.chaseSwoop > 0.85 && chase.rig.safe ? groupAwareness(this.nearbyRiders, (pos, dog) => {
@@ -991,15 +1138,22 @@ export class WorldScene extends Phaser.Scene {
       this.chaseRigMs = performance.now() - rigStart;
     } else chase?.rig.snap();
     const on = this.chasing;
-    app.leadFollowActive = on && lead && want === 'lead';
+    // The view from outside the snowcat is Third-Person Follow on the machine: the right stick orbits it, a look
+    // behind looks behind, and what the hands hold is read against it, all as they are for the Lead on foot.
+    app.leadFollowActive = on && ((lead && want === 'lead') || (outside && want === 'cat'));
     app.leadFollowMix = app.leadFollowActive ? this.chaseMix : 0;
     app.leadFollowSwing = app.leadFollowActive && chase ? chase.rig.swing : 0;
+    app.catView = on && cat && want === 'cat' && (this.catSeated || outside) ? { mode: this.catSeat, mix: this.chaseMix } : { mode: null, mix: 0 };
     // Why the camera the player picked is not the one on screen, where that is so and is not about to change by itself.
-    app.leadFollowHold = c.owner === 'moxie' || app.view !== 'field' || app.leadCamera !== 'follow' ? ''
+    app.leadFollowHold = c.owner === 'moxie' || app.view !== 'field' ? ''
+      : s.player.mode === 'snowcat' ? (want !== 'cat' ? ''
+        : !chase && this.chaseBuilder ? "Preparing the snowcat's camera…"
+        : held ? 'No room for the camera outside the snowcat here: it is back as soon as there is.' : '')
+      : app.leadCamera !== 'follow' ? ''
       : want !== 'lead' ? (s.phase === 'briefing' || s.phase === 'debrief' || this.chaseFailed ? '' : 'Riding along: the follow camera is back when you step off.')
       : !chase && this.chaseBuilder ? 'Preparing the follow camera…'
       : held ? 'No room for the follow camera here: it is back as soon as there is.' : '';
-    if (!app.leadFollowActive) {
+    if (!app.leadFollowActive || !lead) {
       app.leadAwareness = '';
       this.groupSampleAt = -Infinity;
     }
@@ -1050,8 +1204,9 @@ export class WorldScene extends Phaser.Scene {
     const reduced = app.settings.reducedMotion;
     const low = app.settings.terrain === 'low' || this.terrainProbe.software;
     const ground = chase.ground;
-    const lead = this.chaseSubject === 'lead';
-    const at = lead ? s.player.pos : m.pos;
+    const cat = this.chaseSubject === 'cat';
+    const lead = this.chaseSubject === 'lead' || cat;
+    const at = cat ? s.cat.pos : lead ? s.player.pos : m.pos;
     const mounted = s.player.mode === 'snowmobile';
     const motion = s.snowmobile.motion;
     const parked = s.tour?.parkedSled;
@@ -1099,6 +1254,7 @@ export class WorldScene extends Phaser.Scene {
     if (this.chaseTick++ % (low ? 4 : 2) === 0) {
       chase.overlay.draw(at.x, at.y, [this.decals, this.rutLayer, this.tracks, this.trails, this.tourLine] as unknown as DrawnLayer[]);
     }
+    const machines = this.machinePoses(ground);
     this.mirrorScene(chase, solid, at, pose ? (mounted ? 'ridden' : 'parked') : null);
 
     const cos = Math.cos(heading);
@@ -1115,13 +1271,16 @@ export class WorldScene extends Phaser.Scene {
       cloud: s.weather.cloudCover ?? 0,
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
-      subject: { x: at.x, y: at.y, h: lead ? ground(at.x, at.y) + 35 : base + 16 },
+      subject: { x: at.x, y: at.y, h: cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 : base + 16 },
       dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog ? Math.max(0.25, 1 - jump * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
       dig: { x: m.pos.x + cos * 13, y: m.pos.y + sin * 13, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
       overlay: chase.overlay,
       patch: { x: at.x + chase.rig.forward[0] * (lead ? 86 : 46), y: at.y + chase.rig.forward[1] * (lead ? 86 : 46) },
-      vehicles: pose ? [pose] : undefined,
+      vehicles: machines.tomas ? (pose ? [pose, machines.tomas] : [machines.tomas]) : pose ? [pose] : undefined,
+      snowcats: machines.snowcats,
+      rescueSleds: machines.rescueSleds,
+      gloom: this.storm,
     };
   }
 
@@ -1141,6 +1300,7 @@ export class WorldScene extends Phaser.Scene {
       if (obj.type !== 'Image' || !obj.visible || obj.alpha <= 0.004 || obj.scrollFactorX === 0 || obj.cameraFilter !== 0) continue;
       if (this.flat.has(obj) || this.solidArt.has(obj)) continue;
       if (solidDog && (obj === this.moxie || obj === this.dogShadow)) continue;
+      if (obj !== this.snowmobile && obj !== this.player && obj !== this.playerShadow && this.machineSprite(obj, this.vehiclePoser.poses.solid, false)) continue;
       if (solidSled === 'parked' && obj === this.snowmobile ||
           solidSled === 'ridden' && (obj === this.player || obj === this.playerShadow)) continue;
       const key = obj.texture.key;
@@ -1232,6 +1392,20 @@ export class WorldScene extends Phaser.Scene {
         list.ribbon(ropes[i], ropes[i + 1], ropes[i + 2], ropes[i + 3], ropes[i + 4], ropes[i + 5], ropes[i + 6], ropes[i + 7], ropes[i + 8] * this.ropes.alpha);
       }
     }
+
+    // The writing on the posted signs, and CLOSED over any whose trail is shut.
+    const nav = navView(this.app);
+    const step = nav.aid === 'guided' && nav.nav?.reachable ? nav.nav.next : null;
+    this.trailSigns.mirror(chase.renderer, {
+      eye: rig.eye,
+      at,
+      ground,
+      closures: nav.closures,
+      route: step?.signpost && step.ontoEdge ? { signpost: step.signpost, edgeId: step.ontoEdge } : null,
+      time: this.animT,
+      still: this.app.settings.reducedMotion,
+      density: (rig.pixelsPerUnit(1000) * 1000 * chase.renderer.canvas.height) / rig.height,
+    });
   }
 
   /** A direction on the mountain as the player sees it: itself in the field view, turned with the follow camera behind Moxie. */
@@ -1244,13 +1418,13 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie'; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat'; seat?: SnowcatCameraMode; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
     const vehicles = chase.renderer.vehicles;
     const sled = { ...vehicles.stats, drawCalls: vehicles.shown.reduce((n, { mesh }) => n + Number(mesh.opaque > 0) + Number(mesh.count > mesh.opaque), 0) };
-    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
+    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
   }
 
   /** The follow camera's own frame time, measured to the end of the GPU's work. For the browser checks; null while it is not showing. */
@@ -2114,6 +2288,7 @@ export class WorldScene extends Phaser.Scene {
     this.drawDecals(s);
     this.drawTrails(s);
     this.drawOps(s);
+    this.trailSigns.sync(navView(app).closures);
     this.syncTour(s, frozen ? 0 : dt);
     this.syncPlayground(s);
     this.updateLabels(s);
@@ -2616,7 +2791,7 @@ export class WorldScene extends Phaser.Scene {
   private actorInView(pos: Vec): boolean {
     if (this.chasing) {
       const s = this.app.sim.state;
-      return dist(pos, this.chaseSubject === 'lead' ? s.player.pos : s.moxie.pos) < CHASE.sprites;
+      return dist(pos, this.chaseSubject === 'cat' ? s.cat.pos : this.chaseSubject === 'lead' ? s.player.pos : s.moxie.pos) < CHASE.sprites;
     }
     const view = this.cameras.main.worldView;
     const at = this.onMap(pos);
@@ -3854,6 +4029,27 @@ export class WorldScene extends Phaser.Scene {
       for (const id of MANAGED_ZONE_IDS) this.dashedCircle(g, LANDMARKS[ZONES[id].controlPoint as LandmarkId].pos, 44, 12);
     }
 
+    if (s.player.mode === 'snowcat' && s.patient?.carrier === 'snowcat' && s.facts.deliveredAt === null &&
+      dist(s.cat.pos, AID_UNLOAD.center) < 650) {
+      const { x, y } = AID_UNLOAD.center;
+      const { heading, radius } = AID_UNLOAD;
+      const f = { x: Math.cos(heading), y: Math.sin(heading) };
+      const at = (u: number, v: number) => ({ x: x + u * f.x - v * f.y, y: y + u * f.y + v * f.x });
+      const front = CAT_HULL.length / 2 + 4;
+      const side = CAT_HULL.width / 2 + 4;
+      const outline = [at(front, -side), at(front, side), at(-front, side), at(-front, -side), at(front, -side)];
+      const stopped = dist(s.cat.pos, AID_UNLOAD.center) <= AID_UNLOAD.radius &&
+        Math.abs(s.cat.motion?.speed ?? 0) <= EVAC.unloadSpeed;
+      g.lineStyle(9, 0x17424a, 0.8);
+      this.dashedLine(g, outline, 24, 10);
+      g.lineStyle(5, stopped ? 0x64ffe1 : 0x87ddd3, 0.96);
+      this.dashedLine(g, outline, 24, 10);
+      g.lineStyle(5, 0x197e7e, 0.9);
+      g.strokeCircle(x, y, radius);
+      g.lineBetween(x - 9, y, x + 9, y);
+      g.lineBetween(x, y - 9, x, y + 9);
+    }
+
     // Route being followed. On the map it is drawn above the trail network instead.
     const route = this.app.route;
     if (route.length > 0 && s.player.moveTarget && this.app.camera.blend <= 0.5) {
@@ -4265,6 +4461,9 @@ export class WorldScene extends Phaser.Scene {
       g.lineStyle(1.4 * px, 0xfff4d6, 1);
       this.dashedLine(g, line, 7 * px, 7 * px);
     }
+
+    // The driver's navigation: the road ahead, the next junction, what is shut. Nothing unless the snowcat is being driven.
+    drawNavOverlay(g, navView(this.app), px, this.animT, still);
 
     // You are here.
     const p = s.player.pos;

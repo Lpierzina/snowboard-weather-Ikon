@@ -9,6 +9,7 @@ import type { HazardBand, PublicReadings } from './snowpack';
 import type { Surface } from './snow';
 import type { ControlOwnership } from './control';
 import type { SnowmobileState } from './snowmobile';
+import type { SnowcatMotion } from './snowcat-drive';
 
 /**
  * A patrol shift runs briefing, opening, storm, incident, evacuation, debrief.
@@ -283,6 +284,11 @@ export interface SnowcatState {
   status: string;
   /** Metres left to the pickup while en route. */
   remaining: number;
+  /**
+   * The machine under the Lead's hands: signed speed, turn, belts, brake and the last blow, for drawing and sound.
+   * Absent until the Lead first takes the sticks. Ines driving to a pickup never has one.
+   */
+  motion?: SnowcatMotion;
 }
 
 export interface HelicopterState {
@@ -418,6 +424,8 @@ export interface Interaction {
     | 'dig'
     | 'stabilize'
     | 'load-snowcat'
+    | 'drive-snowcat'
+    | 'recover-snowcat'
     | 'handoff-helicopter'
     | 'deliver-snowcat'
     | 'deliver-sled'
@@ -444,6 +452,7 @@ export type SimEvent =
   | { kind: 'stabilize-step'; step: number }
   | { kind: 'rescued'; rescued: number; total: number }
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
+  | { kind: 'snowcat'; cue: 'secured' | 'engine' | 'tracks' | 'brake' | 'impact' | 'blocked' | 'recovered' | 'parked'; at: Vec; strength: number }
   | { kind: 'snowmobile'; cue: 'engine' | 'rough' | 'traction' | 'landing' | 'impact' | 'tip' | 'bog' | 'recovered'; at: Vec; strength: number }
   | LiftEvent
   | { kind: 'weather'; weather: Weather }

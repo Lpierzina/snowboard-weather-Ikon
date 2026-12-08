@@ -4,7 +4,7 @@
 import type { App } from '../app/app';
 import { ABILITY_ORDER } from '../app/app';
 import type { CameraSubject } from '../app/camera';
-import { ABILITY_SUBJECT, CAMERA, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, ROSTER_SUBJECT } from '../app/camera';
+import { ABILITY_SUBJECT, CAMERA, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, ROSTER_SUBJECT, SNOWCAT_CAMERA_NAME } from '../app/camera';
 import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
@@ -407,7 +407,13 @@ function objectives(app: App): { title: string; items: Objective[]; extra: strin
       const flyable = s.weather.ceiling === 'flyable';
       const cat = s.cat.state;
       const items: Objective[] = [];
-      if (s.player.mode === 'snowcat') items.push({ done: false, text: how('Drive Homeward to the Base Aid Station, then unload (E)', 'Drive Homeward to the Base Aid Station, then Unload') });
+      if (s.player.mode === 'snowcat') {
+        items.push({ done: false, text: 'Follow the snowcat road to the unloading bay on the Base Aid approach.' });
+        items.push({ done: false, text: 'Stop in the bay and select Unload. The medical team will meet you there.' });
+      } else if (s.patient?.carrier === 'snowcat') {
+        items.push({ done: true, text: 'Patient secured aboard the snowcat.' });
+        items.push({ done: false, text: 'At the cab, choose Drive Evacuation Snowcat. Ines rides with the patient.' });
+      }
       else {
         items.push({ done: false, text: cat === 'parked' ? how('Snowcat: call it (7), then tow the sled to Bowl Bench', 'Snowcat: tap Snowcat to call it, then tow the sled to Bowl Bench') : cat === 'enroute' ? `Snowcat: tow the sled to Bowl Bench. ${Math.round(s.cat.remaining)} m out` : how('Snowcat is at Bowl Bench: tow the sled to it and load (E)', 'Snowcat is at Bowl Bench: tow the sled to it, then Load Patient') });
         if (flyable) items.push({ done: false, text: s.heli.state === 'landed' ? how('Helicopter is on the pad: tow to Bench Landing Zone and hand off (E)', 'Helicopter is on the pad: tow to Bench Landing Zone, then Hand Off') : s.heli.state === 'inbound' ? 'Helicopter inbound: tow to Bench Landing Zone' : how('Helicopter: call it (8), then tow to Bench Landing Zone', 'Helicopter: tap Helicopter to call it, then tow to Bench Landing Zone') });
@@ -1009,6 +1015,7 @@ export function briefingPanel(app: App, min = false): string {
 const CONTROLS: [string, string][] = [
   ['W A S D / arrows', 'Move. Snowmobile and snowcat travel is limited to authorized patrol routes'],
   ['Snowmobile: W / S / A D', 'Throttle / brake (reverse from rest) / steer. Let go to coast. Stop before dismounting'],
+  ['Snowcat: W / S / A D', "From the driver's seat or the view outside: throttle / brake (reverse from rest) / steer. C changes between the two and J looks behind. Seen from above, the keys point the way on the map"],
   ['Click', 'Field: move there. Map: select a zone or landmark'],
   ['Right-click / Shift-click', 'Set a waypoint'],
   ['G', 'Follow the route to the waypoint'],
@@ -1025,6 +1032,7 @@ const CONTROLS: [string, string][] = [
 
 const TOUCH_CONTROLS: [string, string][] = [
   ['Stick, lower left', 'Field view: move. On a snowmobile the stick guides the sled; release it to coast. Use the action button to recover or dismount at a stop'],
+  ['Snowcat', "From the driver's seat or the view outside the stick is the machine's own controls: up to drive, down to brake and back up, sideways to steer. Camera changes between the two"],
   ['Tap the snow', 'Field: go there'],
   ['Action button, lower right', 'Named for what it does: Mount, Inspect, Investigate, Excavate (hold), Stabilise, Load Patient, Hand Off, Unload'],
   ['Search · Recall · Probe', 'Beside the action button during a search. Search, then tap the snow to send Moxie. Cancel backs out'],
@@ -1092,6 +1100,7 @@ const CONTROLLER_KEYS: [string, string][] = [
   ['LB / RB', 'Cycle equipment in the field. Cycle map tools during planning'],
   ['View / Menu', 'Operations Map or field / Pause and Settings'],
   ['Snowmobile: LS · RT · LT · A · X', 'Steer · throttle · brake or reverse from rest · mount or dismount at a stop · right or push the sled'],
+  ['Snowcat: LS · RT · LT · RS · R3 · A', "Steer · throttle · brake or reverse from rest · glance round from the driver's seat · change between the seat and the view outside · interact"],
 ];
 
 export function helpOverlay(app: App): string {
@@ -1188,11 +1197,15 @@ export function leadCameraStrip(app: App): string {
   const s = app.sim.state;
   if (s.phase === 'briefing' || s.phase === 'debrief') return '';
   const follow = app.leadFollowActive;
+  // At the snowcat's sticks the same two buttons work the machine's own cameras: the seat and the view from outside.
+  const driving = app.drivingCat;
+  const cat = app.catCamera;
+  const camera = driving ? (cat === 'above' ? LEAD_CAMERA_NAME[app.leadCamera] : SNOWCAT_CAMERA_NAME[cat]) : LEAD_CAMERA_NAME[app.leadCamera];
   const parts = [
-    follow && app.leadAwareness ? `<span aria-label="Off-screen group">${esc(app.leadAwareness)}</span>` : '',
+    follow && !driving && app.leadAwareness ? `<span aria-label="Off-screen group">${esc(app.leadAwareness)}</span>` : '',
     app.leadFollowHold ? `<span role="status" data-key="lead-camera-hold">${esc(app.leadFollowHold)}</span>` : '',
-    app.touch ? button('lead-camera-next', 'Camera', { small: true, hint: LEAD_CAMERA_NAME[app.leadCamera] }) : '',
-    app.touch && follow ? button('lead-rear', 'Look behind', { small: true }) : '',
+    app.touch ? button('lead-camera-next', 'Camera', { small: true, hint: camera }) : '',
+    app.touch && (follow || app.catViewShown === 'cab') ? button('lead-rear', 'Look behind', { small: true }) : '',
   ].filter(Boolean);
   return parts.length ? `<div class="lead-camera-strip" data-key="lead-camera-strip">${parts.join('')}</div>` : '';
 }
@@ -1277,7 +1290,7 @@ export function edgeMarkers(app: App, width: number, height: number): string {
   const transit = bonusTransit(app);
   const to = transit ? app.bonusWaypoint() : null;
   if (to) targets.push({ key: 'wp', label: to.name, pos: to.pos, cls: 'wp' });
-  else if (s.waypoint && !transit) targets.push({ key: 'wp', label: s.waypoint.label, pos: s.waypoint.pos, cls: 'wp' });
+  else if (s.waypoint && !transit && s.player.mode !== 'snowcat') targets.push({ key: 'wp', label: s.waypoint.label, pos: s.waypoint.pos, cls: 'wp' });
   const t = s.tour;
   if (t && s.phase === 'tour') {
     const next = transit ? null : t.route.find((p) => !p.reached);
@@ -1293,7 +1306,9 @@ export function edgeMarkers(app: App, width: number, height: number): string {
     if (s.cat.state !== 'parked') targets.push({ key: 'cat', label: 'Snowcat pickup', pos: LANDMARKS['bowl-bench'].pos, cls: 'cat' });
     if (s.heli.state === 'inbound' || s.heli.state === 'landed') targets.push({ key: 'lz', label: 'Landing zone', pos: LANDMARKS['bench-lz'].pos, cls: 'aid' });
   }
-  if (s.phase === 'evacuation' && s.facts.deliveredAt === null && (s.player.mode === 'snowcat' || s.cat.state === 'parked')) targets.push({ key: 'aid', label: 'Base Aid Station', pos: LANDMARKS['aid-station'].pos, cls: 'aid' });
+  if (s.phase === 'evacuation' && s.facts.deliveredAt === null && s.player.mode === 'towing' && s.cat.state === 'parked') {
+    targets.push({ key: 'aid', label: 'Base Aid Station', pos: LANDMARKS['aid-station'].pos, cls: 'aid' });
+  }
 
   // The clear part of the screen, inside the HUD panels.
   const narrow = width < 720;

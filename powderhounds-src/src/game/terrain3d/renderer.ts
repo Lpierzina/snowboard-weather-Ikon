@@ -9,7 +9,8 @@ import { PLAY_BOUNDS, WORLD, ZONES, routeClearance } from '../../sim/resort';
 import type { Heightfield, Shading, Sun } from './heightfield';
 import { DRAPE } from './masks';
 import type { MapProjection } from './projection';
-import { SKY_FRAG, SKY_VERT, SPRITE_FRAG, SPRITE_VERT, STRUCTURE_FRAG, STRUCTURE_VERT, TERRAIN_FRAG, TERRAIN_VERT } from './shaders';
+import { SKY_FRAG, SKY_VERT, SPRITE_FRAG, SPRITE_VERT, STRUCTURE_FRAG, STRUCTURE_VERT, TERRAIN_FRAG, TERRAIN_VERT, VEHICLE_FRAG, VEHICLE_VERT } from './shaders';
+import { MAP_MACHINE_SLOTS, MAP_MACHINE_VERTICES, MAP_SHADOW_VERTICES, MapVehicles, type MapMachines } from './vehicles';
 import type { SpriteSheet } from './sprites';
 import type { Standing } from './standing';
 import { timber } from './standing';
@@ -34,6 +35,8 @@ export interface TerrainView {
   height: number;
   /** 0 clear, 1 full storm. */
   storm: number;
+  /** The machines to stand on the map as solids. Left out or null, the map is drawn without any. */
+  machines?: MapMachines | null;
 }
 
 export interface TerrainAssets {
@@ -76,6 +79,8 @@ interface GpuTimerExtension {
 }
 /** Zoom range over which filler timber inside the resort gives way to the trees the game itself places. */
 const FILL_FADE = { from: 0.3, to: 0.52 } as const;
+/** The zoom past which a building's trim, frames and fittings are big enough on screen to be worth their triangles. */
+const FINE_WORK = { high: 0.41, low: 0.9 } as const;
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type);
@@ -197,6 +202,12 @@ export class TerrainRenderer {
   private structures!: Program;
   private sprites!: Program;
   private sky!: Program;
+  private vehicles!: Program;
+  private vehicleVao!: WebGLVertexArrayObject;
+  private vehicleBuffer!: WebGLBuffer;
+  /** The machines on the map, and the build of each one's mesh that the GPU holds. */
+  private readonly machines = new MapVehicles();
+  private readonly machineSent = new Int32Array(MAP_MACHINE_SLOTS).fill(-1);
   private terrainVao!: WebGLVertexArrayObject;
   private structureVao!: WebGLVertexArrayObject;
   private spriteVao!: WebGLVertexArrayObject;
@@ -333,6 +344,7 @@ export class TerrainRenderer {
     this.structures = new Program(gl, STRUCTURE_VERT, STRUCTURE_FRAG);
     this.sprites = new Program(gl, SPRITE_VERT, SPRITE_FRAG);
     this.sky = new Program(gl, SKY_VERT, SKY_FRAG);
+    this.vehicles = new Program(gl, VEHICLE_VERT, VEHICLE_FRAG);
 
     const vao = (): WebGLVertexArrayObject => {
       const v = gl.createVertexArray();
@@ -367,6 +379,24 @@ export class TerrainRenderer {
       gl.enableVertexAttribArray(location);
       gl.vertexAttribPointer(location, size, gl.FLOAT, false, STRUCTURE_FLOATS * 4, offset);
     }
+
+    // The machines: a square for their shadows, then room for each one's mesh, sent as it is rebuilt.
+    this.vehicleVao = vao();
+    gl.bindVertexArray(this.vehicleVao);
+    this.vehicleBuffer = buffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vehicleBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, MAP_MACHINE_VERTICES * STRUCTURE_FLOATS * 4, gl.DYNAMIC_DRAW);
+    const square = new Float32Array(MAP_SHADOW_VERTICES * STRUCTURE_FLOATS);
+    [-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1].forEach((value, i) => {
+      square[(i >> 1) * STRUCTURE_FLOATS + (i & 1)] = value;
+    });
+    for (let i = 0; i < MAP_SHADOW_VERTICES; i++) square[i * STRUCTURE_FLOATS + 5] = 1;
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, square);
+    for (const [location, size, offset] of [[0, 3, 0], [1, 3, 12], [2, 4, 24]]) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, STRUCTURE_FLOATS * 4, offset);
+    }
+    this.machineSent.fill(-1);
 
     const quad = buffer();
     const corners = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
@@ -495,7 +525,11 @@ export class TerrainRenderer {
     const density = this.detail === 'high' && !this.stats.software ? Math.min(1.5, window.devicePixelRatio || 1) : 1;
     const width = Math.max(1, Math.round(view.width * density));
     const height = Math.max(1, Math.round(view.height * density));
-    const key = `${width}x${height}|${view.x.toFixed(2)}|${view.y.toFixed(2)}|${view.zoom.toFixed(5)}|${view.t.toFixed(4)}|${view.storm.toFixed(2)}|${this.detail}`;
+    // The machines are brought up to this frame first: the picture is the same only if they are where they were.
+    const field = this.assets.field;
+    const solids = this.machines.stage(view.t > 0 ? view.machines : null, (x, y) => field.sample(x, y), this.assets.projection.exaggeration, view.zoom,
+      this.stats.software ? 0.25 : this.detail === 'low' ? 1 / 20 : 0);
+    const key = `${width}x${height}|${view.x.toFixed(2)}|${view.y.toFixed(2)}|${view.zoom.toFixed(5)}|${view.t.toFixed(4)}|${view.storm.toFixed(2)}|${this.detail}|${solids}`;
     if (key === this.last) return;
     this.last = key;
     this.resolveGpuTimers();
@@ -544,12 +578,58 @@ export class TerrainRenderer {
     gl.bindVertexArray(this.terrainVao);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
 
-    const structureVertices = this.assets.structures.vertices.length / STRUCTURE_FLOATS;
+    const built = this.assets.structures;
+    const structureVertices = view.zoom > FINE_WORK[this.detail] ? built.vertices.length / STRUCTURE_FLOATS : built.shellVertices;
     gl.useProgram(this.structures.handle);
     camera(this.structures);
     gl.uniform3f(this.structures.uniform('uSun'), sun.x, sun.up, sun.y);
     gl.bindVertexArray(this.structureVao);
     gl.drawArrays(gl.TRIANGLES, 0, structureVertices);
+
+    // The machines: each one's shadow laid on the snow, then the machine itself. Their glass waits for the trees.
+    const draws = this.machines.draws;
+    let machineTriangles = 0;
+    const machine = (glass: boolean): void => {
+      for (const d of draws) {
+        const mesh = d.machine.mesh;
+        const first = glass ? mesh.opaque : 0;
+        const count = Math.min(glass ? mesh.count - mesh.opaque : mesh.opaque, d.capacity - first);
+        if (count <= 0) continue;
+        gl.uniform4f(this.vehicles.uniform('uBase'), d.x, d.y, d.ground, d.scale);
+        gl.drawArrays(gl.TRIANGLES, d.first + first, count);
+        machineTriangles += count / 3;
+      }
+    };
+    if (draws.length) {
+      gl.useProgram(this.vehicles.handle);
+      camera(this.vehicles);
+      gl.uniform3f(this.vehicles.uniform('uSun'), sun.x, sun.up, sun.y);
+      gl.uniform1f(this.vehicles.uniform('uGlass'), 0);
+      gl.bindVertexArray(this.vehicleVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vehicleBuffer);
+      for (const d of draws) {
+        const mesh = d.machine.mesh;
+        if (this.machineSent[d.slot] === d.machine.version) continue;
+        this.machineSent[d.slot] = d.machine.version;
+        gl.bufferSubData(gl.ARRAY_BUFFER, d.first * STRUCTURE_FLOATS * 4, mesh.data, 0, Math.min(mesh.count, d.capacity) * STRUCTURE_FLOATS);
+      }
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      for (const d of draws) {
+        const m = d.machine;
+        // Thrown a little away from the sun, as far as the machine is tall.
+        const cast = d.shadow.width * 0.22;
+        gl.uniform4f(this.vehicles.uniform('uBase'), d.x - sun.x * cast * d.scale, d.y - sun.y * cast * d.scale, d.ground, d.scale);
+        gl.uniform4f(this.vehicles.uniform('uShadow'), d.shadow.length, d.shadow.width, Math.cos(m.heading), Math.sin(m.heading));
+        gl.uniform4f(this.vehicles.uniform('uPlane'), m.plane[0], m.plane[1], m.plane[2], d.shadow.strength * view.t);
+        gl.drawArrays(gl.TRIANGLES, 0, MAP_SHADOW_VERTICES);
+      }
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      gl.uniform4f(this.vehicles.uniform('uShadow'), 0, 0, 1, 0);
+      machine(false);
+    }
 
     // At depth 1 only uncovered sky pixels need the mountain impostor shader.
     gl.depthMask(false);
@@ -578,12 +658,19 @@ export class TerrainRenderer {
     const instances = this.detail === 'low' ? this.lowInstanceCount : this.instanceCount;
     const cornersDrawn = this.detail === 'high' && view.zoom > 0.41 ? 12 : 6;
     gl.drawArraysInstanced(gl.TRIANGLES, 0, cornersDrawn, instances);
+    if (draws.length) {
+      gl.depthMask(false);
+      gl.useProgram(this.vehicles.handle);
+      gl.uniform1f(this.vehicles.uniform('uGlass'), 1);
+      gl.bindVertexArray(this.vehicleVao);
+      machine(true);
+    }
     gl.bindVertexArray(null);
     gl.depthMask(true);
 
     this.stats.sprites = instances;
-    this.stats.sceneryTriangles = structureVertices / 3 + cornersDrawn / 3 * instances + 2;
-    this.stats.drawCalls = 4;
+    this.stats.sceneryTriangles = structureVertices / 3 + cornersDrawn / 3 * instances + 2 + machineTriangles + draws.length * 2;
+    this.stats.drawCalls = 4 + draws.length * 3;
     this.stats.drawMs = performance.now() - started;
     this.stats.frames++;
     if (timer && this.timerExt) {

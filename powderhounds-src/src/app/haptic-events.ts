@@ -21,6 +21,7 @@ import type { HapticPatternId } from './haptic-patterns';
 import { installHapticPatterns } from './haptic-patterns';
 import type { HapticLevels, HapticOutput, HapticsDiagnostics, PlayOptions, PlayRefusal, PlayResult, TestResult } from './haptics';
 import { HapticsEngine, silent } from './haptics';
+import { PROBE_HAPTICS, probeGain, probeSignal } from './probe-pad';
 
 /** The part of the engine the adapter uses. */
 export interface HapticSink {
@@ -257,7 +258,7 @@ export class SimHaptics {
   }
 
   private cue(pattern: HapticPatternId, source: HapticCue['source'], from: string, options?: PlayOptions, guestId?: number): void {
-    const level = pattern.startsWith('sled-') ? this.rideIntensity * this.sledIntensity
+    const level = pattern.startsWith('sled-') || pattern.startsWith('cat-') ? this.rideIntensity * this.sledIntensity
       : pattern.startsWith('ride-') || pattern.startsWith('carve-') || pattern.startsWith('dog-') ? this.rideIntensity : this.alertIntensity;
     const gain = options?.gain;
     const scaled = typeof gain === 'object'
@@ -290,6 +291,10 @@ export class SimHaptics {
     switch (event.kind) {
       case 'snowmobile':
         if (!dog) this.cue(`sled-${event.cue}`, 'event', `snowmobile:${event.cue}`, { gain: clamp(event.strength, 0, 1) });
+        break;
+      case 'snowcat':
+        // The machine under the Lead's hands. A blow or a hard brake is never so light that it goes unfelt.
+        if (!dog) this.cue(`cat-${event.cue}`, 'event', `snowcat:${event.cue}`, { gain: clamp(event.strength, event.cue === 'impact' ? .35 : event.cue === 'brake' ? .5 : 0, 1) });
         break;
       case 'ride':
         // The Lead riding by themselves is theirs to feel, not the hands that are on Moxie.
@@ -344,6 +349,14 @@ export class SimHaptics {
         if (event.phase === 'evacuation') this.cue('rescue-complete', 'event', 'phase:evacuation');
         else if (event.phase === 'debrief') this.complete(state, 'event', 'phase:debrief');
         break;
+      case 'probe': {
+        // What the probe heard is the answer to the press, in the reading's own terms: how strong, and whether it
+        // improved. The Lead pinging by themselves is theirs, not the hands that are on Moxie.
+        if (dog || event.reading.bars <= 0) break;
+        const signal = probeSignal(event.reading);
+        this.cue(PROBE_HAPTICS[signal], 'event', `probe:${signal}`, { gain: probeGain(event.reading) });
+        break;
+      }
       case 'found':
         this.cue('rescue-found', 'event', 'found');
         break;

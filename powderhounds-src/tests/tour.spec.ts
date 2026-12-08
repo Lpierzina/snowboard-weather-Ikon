@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { Autopilot } from '../src/sim/autopilot';
+import { AID_UNLOAD } from '../src/sim/evacuation';
 import { dist, pointInPolygon } from '../src/sim/geometry';
 import { MissionSim } from '../src/sim/mission';
 import { LANDMARKS, NODES, ZONES } from '../src/sim/resort';
@@ -550,6 +551,11 @@ describe('a tree-well rescue', () => {
     expect(t.headcount.handedOff).toBe(1);
     expect(sim.state.facts.evacMode).toBe('snowcat');
     expect(sim.state.facts.cat.loadedWhere).not.toBeNull();
+    // Ines pulled up in the marked bay out on the approach, clear of the building, and the guest was handed over at the door.
+    expect(sim.state.cat).toMatchObject({ state: 'parked', at: 'aid', status: 'Snowcat at the Base Aid Station' });
+    expect(dist(sim.state.cat.pos, AID_UNLOAD.center)).toBeLessThan(1e-6);
+    expect(dist(sim.state.cat.pos, NODES.aid)).toBeGreaterThan(300);
+    expect(t.transport).toMatchObject({ carrier: 'delivered', pos: NODES.aid });
   });
 });
 

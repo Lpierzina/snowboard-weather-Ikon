@@ -42,7 +42,10 @@ export interface ActionLabel {
   note: string;
 }
 
-const ACTION: Record<Interaction['id'], ActionLabel> = {
+/** Everything the action button can be asked to do, the snowcat's own two included wherever the rules offer them. */
+type ActionId = Interaction['id'] | 'drive-snowcat' | 'recover-snowcat';
+
+const ACTION: Record<ActionId, ActionLabel> = {
   'board-lift': { title: 'Board lift', note: 'Join the queue' },
   mount: { title: 'Mount', note: 'Snowmobile' },
   dismount: { title: 'Dismount', note: 'Snowmobile' },
@@ -52,6 +55,8 @@ const ACTION: Record<Interaction['id'], ActionLabel> = {
   dig: { title: 'Excavate', note: 'Hold' },
   stabilize: { title: 'Stabilise', note: 'Patient' },
   'load-snowcat': { title: 'Load Patient', note: 'Snowcat' },
+  'drive-snowcat': { title: 'Drive', note: 'Snowcat' },
+  'recover-snowcat': { title: 'Recover', note: 'Snowcat' },
   'handoff-helicopter': { title: 'Hand Off', note: 'Flight crew' },
   'deliver-snowcat': { title: 'Unload', note: 'Aid Station' },
   'deliver-sled': { title: 'Deliver', note: 'Aid Station' },
@@ -62,7 +67,7 @@ const ACTION: Record<Interaction['id'], ActionLabel> = {
 /** The action button says what it will do. With nothing in reach it says so instead of "Interact". */
 export function actionLabel(action: Interaction | null, s: MissionState): ActionLabel {
   if (!action) return { title: 'No action', note: 'Nothing in reach' };
-  const base = ACTION[action.id];
+  const base = ACTION[action.id as ActionId] ?? { title: action.label, note: '' };
   if (action.id === 'recover-snowmobile' || (action.id === 'dismount' && s.snowmobile.motion?.status === 'bogged')) {
     return { title: action.label, note: 'Snowmobile' };
   }
@@ -98,7 +103,8 @@ export function quickTools(s: MissionState, atControlPoint: boolean): AbilityId[
     // Searching: direct the dog and the probe. Once the spot is confirmed, the calls that get the patient out.
     return s.search.strike ? ['snowcat', 'helicopter'] : ['moxie-search', 'moxie-recall', 'probe'];
   }
-  if ((s.phase === 'incident' || s.phase === 'evacuation') && s.patient && s.facts.deliveredAt === null && s.player.mode !== 'snowcat' && s.patient.carrier !== 'helicopter') {
+  if ((s.phase === 'incident' || s.phase === 'evacuation') && s.patient && s.facts.deliveredAt === null &&
+    s.player.mode !== 'snowcat' && s.patient.carrier !== 'snowcat' && s.patient.carrier !== 'helicopter') {
     return ['snowcat', 'helicopter'];
   }
   if (s.phase === 'opening' && atControlPoint) return ['patrol-charge'];

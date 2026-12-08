@@ -149,7 +149,7 @@ try {
       const gpu = map.gpuMs === null ? 'unsupported/pending' : `${map.gpuMs.toFixed(2)} ms`;
       const longest = stalls.reduce((best, stall) => Math.max(best, stall.ms), 0);
       panel.textContent = (chase ? [
-        `${chase.subject === 'lead' ? 'LEAD' : 'MOXIE'} FOLLOW · DEV PERF`,
+        `${chase.subject === 'cat' ? (chase.seat === 'cab' ? 'SNOWCAT CAB' : 'SNOWCAT') : chase.subject === 'lead' ? 'LEAD' : 'MOXIE'} FOLLOW · DEV PERF`,
         `Frame ${cpu.frameMs.toFixed(2)} ms · scene ${cpu.updateMs.toFixed(2)} ms · chase submit ${chase.drawMs.toFixed(2)} ms`,
         `GPU frame ${chase.gpuMs === null ? 'unsupported/pending' : `${chase.gpuMs.toFixed(2)} ms`}`,
         `${chase.drawCalls} draws · ${chase.triangles.toLocaleString()} triangles · ${chase.flakes} flakes`,
@@ -201,6 +201,15 @@ try {
       return {
         mode: app.leadCamera, chosen: app.settings.cameraChosen, shown: app.leadFollowShown, mix: app.leadFollowMix, hold: app.leadFollowHold,
         yaw: rig.yaw, orbit: rig.orbit, pitch: rig.pitch, turned: rig.turned, glancing: rig.glancing, travel: rig.travel, swing: app.leadFollowSwing,
+      };
+    },
+    /** The snowcat's camera: the one picked, the one in use, the one on screen, where the driver's head is turned, and the dash. */
+    get catCamera() {
+      const look = app.cabLook;
+      const gauge = app.catGauge;
+      return {
+        picked: app.settings.catCamera, mode: app.catCamera, driving: app.drivingCat, shown: app.catViewShown, mix: app.catView.mix,
+        yaw: look.yaw, pitch: look.pitch, looking: look.active, speed: gauge.speed, gear: gauge.gear,
       };
     },
     get renderer() {

@@ -201,3 +201,86 @@ void main() {
   frag = vec4(air(lit, vWorld, vDepth), 1.0);
 }
 `;
+
+/**
+ * The machines: the follow camera's own meshes (east, south, up from the snow under each), stood on the map.
+ * The same program lays each one's shadow on the snow first, from the square at the head of the buffer.
+ */
+export const VEHICLE_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aPaint;   // colour, and what it is made of: 0 matt to 1 polished, 2 a lamp
+uniform vec4 uBase;    // where its middle is on the mountain, the snow's height there, how many times life size it is drawn
+uniform vec4 uShadow;  // half the shadow's length and width, the cosine and sine of the heading; no length, the machine itself
+uniform vec4 uPlane;   // the snow round it: its rise east and south, its height under the middle, and how dark the shadow is
+out vec2 vWorld;
+out float vDepth;
+out vec3 vNormal;
+out vec4 vPaint;
+out vec2 vDisc;
+void main() {
+  vec3 at = aPos;
+  vDisc = vec2(0.0);
+  if (uShadow.x > 0.0) {
+    vec2 q = aPos.xy * uShadow.xy;
+    vec2 e = vec2(q.x * uShadow.z - q.y * uShadow.w, q.x * uShadow.w + q.y * uShadow.z);
+    at = vec3(e, uPlane.z + dot(uPlane.xy, e) + 0.7);
+    vDisc = aPos.xy;
+  }
+  vec2 p = uBase.xy + at.xy * uBase.w;
+  // Built on relief already drawn taller than true, so its own height is not made taller a second time.
+  vec3 w = warp(p, uBase.z + at.z * uBase.w / uTilt.z);
+  vWorld = p;
+  vDepth = w.z;
+  vNormal = vec3(aNormal.x, aNormal.z, aNormal.y);
+  vPaint = aPaint;
+  // Drawn larger than life it would stand half inside a wall it is parked against: the whole machine is brought
+  // a little toward the eye, by the same amount all over, so it still hides itself correctly and a ridge still hides it.
+  gl_Position = toClip(w.xy, w.z - (uShadow.x > 0.0 ? 0.0 : 22.0 * uBase.w));
+}
+`;
+
+export const VEHICLE_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+uniform vec4 uView;
+uniform vec3 uTilt;
+uniform float uT;
+uniform vec3 uSun;
+uniform vec4 uShadow;
+uniform vec4 uPlane;
+uniform float uGlass;
+${AIR}
+in vec2 vWorld;
+in float vDepth;
+in vec3 vNormal;
+in vec4 vPaint;
+in vec2 vDisc;
+out vec4 frag;
+void main() {
+  float storm = uBounds.z;
+  if (uShadow.x > 0.0) {
+    float shade = (1.0 - smoothstep(0.12, 1.0, dot(vDisc, vDisc))) * uPlane.w * mix(1.0, 0.55, storm);
+    frag = vec4(air(vec3(0.10, 0.15, 0.25), vWorld, vDepth) * shade, shade);
+    return;
+  }
+  vec3 n = normalize(vNormal);
+  // The map is looked at from the south, from above. Panels are single sheets: whichever side is seen is the lit one.
+  vec3 v = normalize(mix(vec3(0.0, 1.0, 0.0), vec3(0.0, uTilt.x, uTilt.y), uT));
+  if (dot(n, v) < 0.0) n = -n;
+  float gloss = clamp(vPaint.a, 0.0, 1.0);
+  float lamp = step(1.5, vPaint.a);
+  float face = dot(n, uSun);
+  float direct = clamp(face * 0.86 + 0.14, 0.0, 1.0);
+  vec3 sky = mix(vec3(0.47, 0.55, 0.68), vec3(0.50, 0.54, 0.60), storm) * (0.72 + 0.28 * n.y);
+  vec3 sun = mix(vec3(0.84, 0.74, 0.60), vec3(0.20, 0.23, 0.28), storm);
+  vec3 bounce = vec3(0.22, 0.24, 0.27) * clamp(-n.y, 0.0, 1.0);
+  float shine = pow(max(0.0, dot(n, normalize(uSun + v))), mix(10.0, 64.0, gloss)) * gloss * step(0.0, face) * (1.0 - 0.8 * storm);
+  float rim = pow(1.0 - max(0.0, dot(n, v)), 3.0);
+  vec3 lit = vPaint.rgb * (sky + bounce + sun * direct) + vec3(1.0, 0.95, 0.86) * shine * 0.6 + sky * rim * gloss * 0.22;
+  lit = mix(lit, vPaint.rgb, lamp);
+  float alpha = mix(1.0, clamp(0.30 + rim * 0.4 + shine, 0.0, 0.92), uGlass);
+  frag = vec4(air(lit, vWorld, vDepth) * alpha, alpha);
+}
+`;
