@@ -23,7 +23,7 @@ import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, roundCorners } from './geometry';
 import { inWall, nearestObstacle } from './obstacles';
 import type { LandmarkId, NodeId, RouteEdge, ZoneId } from './resort';
-import { EDGES, LANDMARKS, LIFT_TOWERS, NODES, NODE_NAMES, PLAY_BOUNDS, RUN_HALF_WIDTH, edgeAllows, inBuilding, nearestNode, walkable, zoneAt } from './resort';
+import { BUILDINGS, EDGES, LANDMARKS, LIFT_TOWERS, NODES, NODE_NAMES, PLAY_BOUNDS, RUN_HALF_WIDTH, edgeAllows, inBuilding, nearestNode, walkable, zoneAt } from './resort';
 import { findRoute } from './routes';
 import type { SnowmobileStatus } from './snowmobile';
 import { sledGroundHeight, sledSolid } from './snowmobile-ground';
@@ -69,13 +69,37 @@ export const TOW = {
   /** Room kept between the line and anything solid, and round a lift tower. */
   clearance: 16,
   tower: 24,
-  /** A stuck sled may be against what stopped it: nothing solid counts this close to where it stands. */
-  freeStart: 26,
+  /**
+   * A stuck sled may be against what stopped it. Nothing solid counts within `freeCore` of where it stands, and out
+   * to `freeStart` it is eased past with only `tight` room: the first few metres of getting it out of the trees.
+   */
+  freeCore: 9,
+  freeStart: 30,
+  tight: 6,
   /** Snow that rises more than `stepUp` between two checks, steeper than `wallGrade`, is a wall: the sled's own rule. */
   stepUp: 7,
   wallGrade: 3,
-  /** How far ahead of the sled and the tug the line is looked at again while towing. */
+  /**
+   * How far ahead of Tomas's machine, and of the towed sled, the way is looked at again every slice; and how far
+   * ahead of him it is looked at for whoever moves him afterwards a frame at a time, at road speed.
+   */
   look: 20,
+  returnLook: 80,
+  /** The room he leaves riding round a building that a road's centre line runs through. */
+  shed: 22,
+  /**
+   * The line may turn on to the trail by this much and no more, as the cosine of the turn: sharper, and Tomas
+   * would be pulling back toward the sled he is towing. And the nearest the two middles may ever come.
+   */
+  hairpin: -0.34,
+  closest: 112,
+  /**
+   * A sled standing this near the line a machine is riding along a road is in its way. He swings out round it,
+   * `passRoom` wider than that, leaving and rejoining the line `passTaper` before and after.
+   */
+  pass: 44,
+  passRoom: 8,
+  passTaper: 90,
   /** The largest slice the tow is stepped in, and the longest frame it will make up for, in seconds. */
   step: 1 / 60,
   maxFrame: 0.25,
@@ -158,12 +182,16 @@ export interface TowPlan {
     edgeId: string;
     /** The trail's name, for the radio. */
     trail: string;
+    /** How far along the trail from its first node. */
+    along: number;
   };
   /** `path` and then the stretch of trail Tomas's machine runs out along, a strap's length ahead of the sled. */
   line: Vec[];
   /** How far along `line` Tomas's machine is when he makes fast, and when the sled reaches the drop. */
   hitchAt: number;
   endAt: number;
+  /** How far along the trail, from its first node, `line` ends: where Tomas joins it and leaves it. */
+  exitAt: number;
   /** Tomas: from where he is, over the open roads to the trail, and down `line` to `hitchAt`. */
   approach: Vec[];
   approachLength: number;
@@ -196,8 +224,11 @@ export interface TowRecovery {
    * - `aborted`: the strap was dropped part way: a rescue call, a closure across the line, or the Lead's word.
    */
   outcome: null | 'towed' | 'stood-down' | 'aborted';
-  /** Why it was called off, when it was. */
-  cancelled: null | 'lead' | 'rescue' | 'closure' | 'freed';
+  /**
+   * Why it was called off, when it was: the Lead's word, a rescue call, ground that shut across his way, something
+   * solid in it, or the Lead getting the sled going before the strap was on.
+   */
+  cancelled: null | 'lead' | 'rescue' | 'closure' | 'blocked' | 'freed';
   /** Tomas's own machine: its middle, the way it points, and its speed. */
   tug: { pos: Vec; facing: Vec; heading: number; speed: number };
   /** The Lead's sled: its middle and the way it points. Where it was stuck until the strap is on. */
@@ -426,20 +457,26 @@ function closedAt(p: Vec, R: Rules): 'debris' | 'closure' | null {
   return shut || (zone && R.restricted(zone.id)) ? 'closure' : null;
 }
 
-/** Whether there is room here for a machine: on the map, off rock, and clear of every building, tower, trunk, boulder and cliff band. */
-function standable(p: Vec): boolean {
-  const m = TOW.clearance;
+/** Whether there is `m` of room here for a machine: on the map, off rock, and clear of every building, tower, trunk, boulder and cliff band. */
+function roomAt(p: Vec, m: number): boolean {
   if (p.x < PLAY_BOUNDS.minX + m || p.x > PLAY_BOUNDS.maxX - m || p.y < PLAY_BOUNDS.minY + m || p.y > PLAY_BOUNDS.maxY - m) return false;
   if (!walkable(p) || inBuilding(p, m) || inWall(p, m)) return false;
-  for (const tower of LIFT_TOWERS) if (dist(tower.pos, p) < TOW.tower) return false;
+  for (const tower of LIFT_TOWERS) if (dist(tower.pos, p) < TOW.tower - TOW.clearance + m) return false;
   return nearestObstacle(p, m) === null;
+}
+
+/** Room for the tow at a point of its line: all of it, except in the first few metres from where the sled is stuck. */
+function standable(p: Vec, stuck: Vec | null = null): boolean {
+  const near = stuck ? dist(p, stuck) : Infinity;
+  if (near < TOW.freeCore) return true;
+  return roomAt(p, near < TOW.freeStart ? TOW.tight : TOW.clearance);
 }
 
 /**
  * Whether a straight pull from `a` to `b` is allowed, looked at every `TOW.sample`. Closures always count. What is
- * solid does not count within `free` of `a`: that is the stuck sled's own spot.
+ * solid counts less close to `stuck`, the stuck sled's own spot. `solids` asks the caller's own collision as well.
  */
-function clearBetween(a: Vec, b: Vec, R: Rules, free = 0, solids = true): boolean {
+function clearBetween(a: Vec, b: Vec, R: Rules, stuck: Vec | null = null, solids = true): boolean {
   const span = dist(a, b);
   const steps = Math.max(1, Math.ceil(span / TOW.sample));
   let prev = a;
@@ -450,22 +487,93 @@ function clearBetween(a: Vec, b: Vec, R: Rules, free = 0, solids = true): boolea
     const height = R.heightAt(p.x, p.y);
     const run = dist(prev, p);
     if (Math.abs(height - prevHeight) > TOW.stepUp && Math.abs(height - prevHeight) > TOW.wallGrade * run) return false;
-    if ((span * i) / steps >= free) {
-      if (!standable(p)) return false;
-      // Tomas comes down the line and the sled goes up it: nothing may be in the way in either direction.
-      if (solids && (R.solid(prev, p) || R.solid(p, prev))) return false;
-    }
+    if (!standable(p, stuck)) return false;
+    // Tomas comes down the line and the sled goes up it: nothing may be in the way in either direction.
+    if (solids && !(stuck && dist(p, stuck) < TOW.freeStart) && (R.solid(prev, p) || R.solid(p, prev))) return false;
     prev = p;
     prevHeight = height;
   }
   return true;
 }
 
-function clearAlong(points: readonly Vec[], R: Rules, free = 0): boolean {
-  let gone = 0;
+function clearAlong(points: readonly Vec[], R: Rules, stuck: Vec | null = null): boolean {
+  for (let i = 1; i < points.length; i++) if (!clearBetween(points[i - 1], points[i], R, stuck)) return false;
+  return true;
+}
+
+interface Box {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+const SHEDS: readonly Box[] = BUILDINGS.map((b) => {
+  const c = LANDMARKS[b.id].pos;
+  return { minX: c.x - b.width / 2 - TOW.shed, maxX: c.x + b.width / 2 + TOW.shed, minY: c.y - b.height / 2 - TOW.shed, maxY: c.y + b.height / 2 + TOW.shed };
+});
+
+/** Whether a straight move passes through the inside of a box. Running along its edge does not count. */
+function crosses(box: Box, a: Vec, b: Vec): boolean {
+  let first = 0;
+  let last = 1;
+  for (const [pos, delta, low, high] of [[a.x, b.x - a.x, box.minX + 0.5, box.maxX - 0.5], [a.y, b.y - a.y, box.minY + 0.5, box.maxY - 0.5]]) {
+    if (Math.abs(delta) < 1e-9) {
+      if (pos <= low || pos >= high) return false;
+      continue;
+    }
+    const near = (low - pos) / delta;
+    const far = (high - pos) / delta;
+    first = Math.max(first, Math.min(near, far));
+    last = Math.min(last, Math.max(near, far));
+    if (first >= last) return false;
+  }
+  return true;
+}
+
+/**
+ * A road as Tomas rides it. Three of the roads are drawn straight through a building at one end; he goes round
+ * its corners, the shorter way, as the Lead's own route guidance does.
+ */
+function roundSheds(points: readonly Vec[]): Vec[] {
+  const out: Vec[] = [];
+  for (const b of points) {
+    const a = out[out.length - 1];
+    const box = a && SHEDS.find((shed) => crosses(shed, a, b));
+    if (a && box) {
+      const corners = [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }];
+      let best: { round: Vec[]; length: number } | null = null;
+      for (const first of corners) {
+        if (crosses(box, a, first)) continue;
+        for (const second of corners) {
+          const round = first === second ? [first] : [first, second];
+          if (crosses(box, first, second) || crosses(box, second, b)) continue;
+          const length = dist(a, first) + dist(first, second) + dist(second, b);
+          if (!best || length < best.length) best = { round, length };
+        }
+      }
+      if (best) out.push(...best.round);
+    }
+    out.push(copy(b));
+  }
+  return join(out);
+}
+
+/**
+ * Whether Tomas can ride a stretch of patrol road: nothing on it closed, and nothing solid in the way going the
+ * way he goes. A road is as wide as it is cut, so it is asked for less room than a line across open snow.
+ */
+function roadClear(points: readonly Vec[], R: Rules): boolean {
   for (let i = 1; i < points.length; i++) {
-    if (!clearBetween(points[i - 1], points[i], R, Math.max(0, free - gone))) return false;
-    gone += dist(points[i - 1], points[i]);
+    const a = points[i - 1];
+    const b = points[i];
+    const steps = Math.max(1, Math.ceil(dist(a, b) / TOW.sample));
+    let prev = a;
+    for (let k = 1; k <= steps; k++) {
+      const p = mix(a, b, k / steps);
+      if (closedAt(p, R) || !roomAt(p, TOW.tight) || R.solid(prev, p)) return false;
+      prev = p;
+    }
   }
   return true;
 }
@@ -474,10 +582,70 @@ function clearAlong(points: readonly Vec[], R: Rules, free = 0): boolean {
 // Planning
 // ---------------------------------------------------------------------------
 
-/** How far Tomas rides over the open roads from one node to every node he can get to. */
-function roadReach(from: NodeId, shut: ReadonlySet<string>): Map<NodeId, number> {
-  const best = new Map<NodeId, number>([[from, 0]]);
-  const open = new Set<NodeId>([from]);
+/** Where on the open patrol roads a machine is: the road, how far along it, and the ways off either end of it. */
+interface OnRoad {
+  lane: Lane;
+  along: number;
+  ends: { node: NodeId; lead: Vec[]; cost: number }[];
+}
+
+/** The open road a point is on, if it is on one: the nearest centre line whose packed width it is inside. */
+function roadAt(p: Vec, shut: ReadonlySet<string>): OnRoad | null {
+  let best: { lane: Lane; distance: number; along: number } | null = null;
+  for (const lane of LANES) {
+    if (shut.has(lane.edge.id) || p.x < lane.minX || p.x > lane.maxX || p.y < lane.minY || p.y > lane.maxY) continue;
+    const hit = closestPointOnPolyline(p, lane.line.pts);
+    if (hit.distance <= lane.half && (!best || hit.distance < best.distance)) best = { lane, distance: hit.distance, along: hit.along };
+  }
+  if (!best) return null;
+  const { lane, along, distance } = best;
+  return {
+    lane,
+    along,
+    ends: [
+      { node: lane.edge.a, lead: join([p], slice(lane.line, along, 0)), cost: distance + along },
+      { node: lane.edge.b, lead: join([p], slice(lane.line, along, lane.line.length)), cost: distance + lane.line.length - along },
+    ],
+  };
+}
+
+/**
+ * A way along a road that runs over, or brushes, a sled standing in it: swung out round the sled on the side away
+ * from it. Every road a sled can be left on is wide enough for that.
+ */
+function passSled(way: Vec[], sled: Vec): Vec[] {
+  if (way.length < 2) return way;
+  const hit = closestPointOnPolyline(sled, way);
+  if (hit.distance >= TOW.pass) return way;
+  const line = lineOf(way);
+  const dir = unit(headingAt(line, hit.along, 0));
+  // Away from the sled. With the sled dead on the line, to the left of the way he is going.
+  const n = hit.distance > 1e-6 ? { x: (hit.point.x - sled.x) / hit.distance, y: (hit.point.y - sled.y) / hit.distance } : { x: dir.y, y: -dir.x };
+  const out = TOW.pass + TOW.passRoom - hit.distance;
+  const apex = { x: hit.point.x + n.x * out, y: hit.point.y + n.y * out };
+  return join(slice(line, 0, Math.max(0, hit.along - TOW.passTaper)), [apex], slice(line, Math.min(line.length, hit.along + TOW.passTaper), line.length));
+}
+
+/** The way over the open roads from a place on one to a node, as a line to follow, or null when there is none. */
+function roadTo(from: OnRoad, target: NodeId, shut: ReadonlySet<string>): Vec[] | null {
+  let best: { way: Vec[]; cost: number } | null = null;
+  for (const end of from.ends) {
+    const route = findRoute(end.node, target, 'snowmobile', shut);
+    if (!route) continue;
+    const cost = end.cost + route.length;
+    if (!best || cost < best.cost) best = { way: roundSheds(join(end.lead, route.points)), cost };
+  }
+  return best ? best.way : null;
+}
+
+/** How far Tomas rides over the open roads from where he is to every node he can get to. */
+function roadReach(from: OnRoad, shut: ReadonlySet<string>): Map<NodeId, number> {
+  const best = new Map<NodeId, number>();
+  const open = new Set<NodeId>();
+  for (const end of from.ends) {
+    if (end.cost < (best.get(end.node) ?? Infinity)) best.set(end.node, end.cost);
+    open.add(end.node);
+  }
   while (open.size > 0) {
     let at: NodeId | null = null;
     for (const id of open) if (at === null || (best.get(id) as number) < (best.get(at) as number)) at = id;
@@ -510,8 +678,9 @@ interface Drop {
 interface Found {
   path: Vec[];
   drop: Drop;
-  /** Which end of the trail Tomas comes in by, and pulls out toward. */
-  toward: 'a' | 'b';
+  /** Which end of the trail Tomas comes in by, and which he pulls out toward. */
+  arrive: 'a' | 'b';
+  out: 'a' | 'b';
 }
 
 interface Heap<T> {
@@ -572,7 +741,7 @@ function search(start: Vec, trails: readonly Lane[], R: Rules, side: (lane: Lane
   const cellOk = (key: number, p: Vec): boolean => {
     let ok = usable.get(key);
     if (ok === undefined) {
-      ok = standable(p) && !closedAt(p, R);
+      ok = standable(p, start) && !closedAt(p, R);
       usable.set(key, ok);
     }
     return ok;
@@ -604,7 +773,7 @@ function search(start: Vec, trails: readonly Lane[], R: Rules, side: (lane: Lane
     for (let dx = -1; dx <= 1; dx++) {
       const key = cellKey(sx + dx, sy + dy);
       const p = { x: (sx + dx + 0.5) * c, y: (sy + dy + 0.5) * c };
-      if (!cellOk(key, p) || !clearBetween(start, p, R, TOW.freeStart, false)) continue;
+      if (!cellOk(key, p) || !clearBetween(start, p, R, start, false)) continue;
       push(heap, dist(start, p), { key, pos: p, from: START });
     }
   }
@@ -614,11 +783,16 @@ function search(start: Vec, trails: readonly Lane[], R: Rules, side: (lane: Lane
     if ('drop' in step) {
       // The last leg in to the middle of the trail, and the stretch Tomas pulls out along, have to be clear too.
       const origin = where.get(step.from) as Vec;
-      const free = step.from === START ? TOW.freeStart : 0;
-      if (!standable(step.drop.pos) || closedAt(step.drop.pos, R) || !clearBetween(origin, step.drop.pos, R, free)) continue;
-      const out = step.toward === 'a' ? step.drop.along - RUN_OUT : step.drop.along + RUN_OUT;
-      if (!clearAlong(slice(step.drop.lane.line, step.drop.along, out), R)) continue;
-      return { path: join(trace(step.from), [step.drop.pos]), drop: step.drop, toward: step.toward };
+      const { lane, along, pos } = step.drop;
+      if (!standable(pos, start) || closedAt(pos, R) || !clearBetween(origin, pos, R, start)) continue;
+      // He pulls out the way he came in, unless that would turn the line back on itself: then on along the trail.
+      const leg = dist(origin, pos);
+      const along0 = headingAt(lane.line, along, 0);
+      const turn = (end: 'a' | 'b'): number => (leg < 1e-6 ? 1 : (((pos.x - origin.x) * Math.cos(along0) + (pos.y - origin.y) * Math.sin(along0)) / leg) * (end === 'b' ? 1 : -1));
+      const far = step.toward === 'a' ? 'b' : 'a';
+      const out = turn(step.toward) >= TOW.hairpin ? step.toward : turn(far) >= TOW.hairpin ? far : null;
+      if (!out || !clearAlong(slice(lane.line, along, out === 'a' ? along - RUN_OUT : along + RUN_OUT), R)) continue;
+      return { path: join(trace(step.from), [pos]), drop: step.drop, arrive: step.toward, out };
     }
     if (settled.has(step.key)) continue;
     settled.add(step.key);
@@ -636,7 +810,7 @@ function search(start: Vec, trails: readonly Lane[], R: Rules, side: (lane: Lane
         const p = { x: (cx + dx + 0.5) * c, y: (cy + dy + 0.5) * c };
         const total = next.cost + Math.hypot(dx, dy) * c;
         if (total > TOW.maxTow || total >= (cost.get(key) ?? Infinity)) continue;
-        if (!cellOk(key, p) || !clearBetween(step.pos, p, R, 0, false)) continue;
+        if (!cellOk(key, p) || !clearBetween(step.pos, p, R, start, false)) continue;
         cost.set(key, total);
         push(heap, total, { key, pos: p, from: step.key });
       }
@@ -649,12 +823,10 @@ function search(start: Vec, trails: readonly Lane[], R: Rules, side: (lane: Lane
 function straighten(path: Vec[], R: Rules): Vec[] {
   if (path.length < 3) return path;
   const out: Vec[] = [path[0]];
-  let gone = 0;
   let i = 0;
   while (i < path.length - 1) {
     let j = path.length - 1;
-    while (j > i + 1 && !clearBetween(path[i], path[j], R, Math.max(0, TOW.freeStart - gone))) j--;
-    gone += dist(path[i], path[j]);
+    while (j > i + 1 && !clearBetween(path[i], path[j], R, path[0])) j--;
     out.push(path[j]);
     i = j;
   }
@@ -672,9 +844,11 @@ export function planTow(sledPos: Vec, tomasPos: Vec, ground: TowGround): { ok: t
   if (inside) return { ok: false, block: 'closure', reason: 'The snowmobile is in closed terrain: Tomas will not ride in after it' };
 
   const trails = LANES.filter((lane) => lane.groomed && !R.shut.has(lane.edge.id) && lane.line.length >= RUN_OUT * 2);
-  const origin = nearestNode(tomasPos, 'snowmobile');
-  const reach = roadReach(origin, R.shut);
+  const tomas = roadAt(tomasPos, R.shut);
+  const reach = tomas ? roadReach(tomas, R.shut) : new Map<NodeId, number>();
   const side = (lane: Lane, along: number): 'a' | 'b' | null => {
+    // Already on this trail, he comes along it from the side he is on.
+    if (tomas && tomas.lane === lane) return tomas.along <= along ? 'a' : 'b';
     const a = reach.get(lane.edge.a);
     const b = reach.get(lane.edge.b);
     if (a === undefined && b === undefined) return null;
@@ -683,46 +857,60 @@ export function planTow(sledPos: Vec, tomasPos: Vec, ground: TowGround): { ok: t
   const found = search(sledPos, trails, R, side);
   if (!found) {
     const anyone = search(sledPos, trails, R, () => 'a');
-    return anyone
-      ? { ok: false, block: 'no-route', reason: `No open patrol road takes Tomas to ${anyone.drop.lane.edge.name}` }
-      : { ok: false, block: 'no-trail', reason: 'No open groomed trail is close enough for a tow' };
+    if (!anyone) return { ok: false, block: 'no-trail', reason: 'No open groomed trail is close enough for a tow' };
+    return { ok: false, block: 'no-route', reason: tomas ? `No open patrol road takes Tomas to ${anyone.drop.lane.edge.name}` : 'Tomas is off the open patrol roads' };
   }
+  const noLine = { ok: false as const, block: 'no-trail' as const, reason: 'No clear line to a groomed trail from here' };
+  const noRoad = { ok: false as const, block: 'no-route' as const, reason: `No open patrol road takes Tomas to ${found.drop.lane.edge.name}` };
 
   let path = straighten(found.path, R);
   const rounded = roundCorners(path, TOW.corner);
-  if (clearAlong(rounded, R, TOW.freeStart)) path = rounded;
-  if (!clearAlong(path, R, TOW.freeStart)) return { ok: false, block: 'no-trail', reason: 'No clear line to a groomed trail from here' };
+  if (clearAlong(rounded, R, sledPos)) path = rounded;
+  if (!clearAlong(path, R, sledPos)) return noLine;
 
   const { lane, along, pos } = found.drop;
-  const out = found.toward === 'a' ? along - RUN_OUT : along + RUN_OUT;
-  const runOut = slice(lane.line, along, out);
+  const exitAt = found.out === 'a' ? along - RUN_OUT : along + RUN_OUT;
   const sledLine = lineOf(path);
-  const line = lineOf(join(path, runOut));
+  const line = lineOf(join(path, slice(lane.line, along, exitAt)));
   const hitchAt = reachAhead(line, 0, line.pts[0], TOW.spacing);
   const endAt = reachAhead(line, sledLine.length, pos, TOW.spacing);
-  if (hitchAt === null || endAt === null) return { ok: false, block: 'no-trail', reason: 'No clear line to a groomed trail from here' };
+  if (hitchAt === null || endAt === null) return noLine;
+  // The two machines are never nearer than nose to tail, at any point of the pull.
+  for (let s = hitchAt, sled = 0; ; s = Math.min(endAt, s + 1)) {
+    const tug = posAt(line, s);
+    sled = Math.max(sled, trailBehind(line, sled, tug, TOW.spacing, sledLine.length));
+    if (dist(tug, posAt(line, sled)) < TOW.closest) return noLine;
+    if (s >= endAt) break;
+  }
 
-  const via = found.toward === 'a' ? lane.edge.a : lane.edge.b;
-  const route = findRoute(origin, via, 'snowmobile', R.shut);
-  if (!route) return { ok: false, block: 'no-route', reason: `No open patrol road takes Tomas to ${lane.edge.name}` };
-  const road = lineOf(join([tomasPos], route.points, slice(lane.line, found.toward === 'a' ? 0 : lane.line.length, out)));
+  // Tomas: along this trail if he is on it, or over the open roads to the end of it he comes in by.
+  const via = found.arrive === 'a' ? lane.edge.a : lane.edge.b;
+  let ride: Vec[] | null = null;
+  if (tomas && tomas.lane === lane) ride = join([tomasPos], slice(lane.line, tomas.along, exitAt));
+  else if (tomas) {
+    const way = roadTo(tomas, via, R.shut);
+    if (way) ride = join(way, slice(lane.line, found.arrive === 'a' ? 0 : lane.line.length, exitAt));
+  }
+  // Round a building the road is drawn through, and round the stuck sled if it is standing in the road he comes by.
+  if (ride) ride = passSled(roundSheds(ride), sledPos);
+  if (!ride || !roadClear(ride, R)) return noRoad;
+  const road = lineOf(ride);
   const approach = lineOf(join(road.pts, slice(line, line.length, hitchAt)));
-  const dropHeading = headingAt(line, sledLine.length + 1e-3, 0);
-  const offRoad = approach.length - road.length;
   return {
     ok: true,
     plan: {
       path: sledLine.pts,
       length: sledLine.length,
-      drop: { pos: copy(pos), heading: dropHeading, edgeId: lane.edge.id, trail: lane.edge.name },
+      drop: { pos: copy(pos), heading: headingAt(line, sledLine.length + 1e-3, 0), edgeId: lane.edge.id, trail: lane.edge.name, along },
       line: line.pts,
       hitchAt,
       endAt,
+      exitAt,
       approach: approach.pts,
       approachLength: approach.length,
       offRoadAt: road.length,
       via,
-      eta: road.length / TOW.roadSpeed + offRoad / TOW.lineSpeed + TOW.hitchSeconds,
+      eta: road.length / TOW.roadSpeed + (approach.length - road.length) / TOW.lineSpeed + TOW.hitchSeconds,
       towSeconds: (endAt - hitchAt) / TOW.towSpeed + TOW.releaseSeconds,
     },
   };
@@ -890,8 +1078,38 @@ function pace(speed: number, want: number, left: number, h: number): number {
   return speed < target ? Math.min(target, speed + TOW.accel * h) : Math.max(target, speed - TOW.brake * h);
 }
 
+/**
+ * What is in the next `TOW.look` of a line from `s` toward `to`, going that way: ground that is closed, something
+ * solid, or nothing. Asked every slice of everything that is about to be ridden or pulled over, because what was
+ * open when the tow was planned can shut before he gets there.
+ */
+function inTheWay(line: Line, s: number, to: number, R: Rules, stuck: Vec | null = null, look: number = TOW.look): 'closure' | 'blocked' | null {
+  const far = to >= s ? Math.min(to, s + look) : Math.max(to, s - look);
+  const steps = Math.max(1, Math.ceil(Math.abs(far - s) / TOW.sample));
+  let prev = posAt(line, s);
+  for (let k = 1; k <= steps; k++) {
+    const p = posAt(line, s + ((far - s) * k) / steps);
+    if (closedAt(p, R)) return 'closure';
+    if (!(stuck && dist(p, stuck) < TOW.freeStart) && R.solid(prev, p)) return 'blocked';
+    prev = p;
+  }
+  return null;
+}
+
 function slicing(r: TowRecovery, approach: Line, line: Line, R: Rules, h: number, out: TowEvent[]): void {
   r.elapsed += h;
+  const stuck = r.plan.path[0];
+  if (r.phase === 'approach' || r.phase === 'hitching') {
+    // His own way in, and then the first of the line he is about to pull along: he stops short of what has shut.
+    const shut = r.phase === 'approach'
+      ? inTheWay(approach, r.along, approach.length, R)
+      : inTheWay(line, r.plan.hitchAt, r.plan.endAt, R) ?? inTheWay(line, 0, r.plan.length, R, stuck);
+    if (shut) {
+      r.cancelled = shut;
+      finish(r, 'stood-down', out);
+      return;
+    }
+  }
   if (r.phase === 'approach') {
     const end = approach.length;
     const road = r.along < r.plan.offRoadAt;
@@ -935,10 +1153,10 @@ function slicing(r: TowRecovery, approach: Line, line: Line, R: Rules, h: number
     return;
   }
   if (r.phase === 'towing') {
-    // Ground that has shut since the line was planned: he does not pull the sled, or ride, into it.
-    const ahead = Math.min(r.plan.length, r.sledAt + TOW.look);
-    if (closedAt(posAt(line, ahead), R) || closedAt(posAt(line, Math.min(line.length, r.tugAt + TOW.look)), R)) {
-      r.cancelled = 'closure';
+    // Ground that has shut since the line was planned: he does not ride, or pull the sled, into it.
+    const shut = inTheWay(line, r.tugAt, r.plan.endAt, R) ?? inTheWay(line, r.sledAt, r.plan.length, R, stuck);
+    if (shut) {
+      r.cancelled = shut;
       finish(r, 'aborted', out);
       return;
     }
@@ -1012,44 +1230,107 @@ export function stepTow(r: TowRecovery, input: { dt: number; sledPos: Vec; sledS
 // Afterwards
 // ---------------------------------------------------------------------------
 
-function nodeHere(p: Vec): NodeId | null {
-  for (const id of Object.keys(NODES) as NodeId[]) if (dist(NODES[id], p) < 0.01) return id;
-  return null;
+type TomasOrders = Pick<TomasState, 'state' | 'post' | 'zoneId' | 'path' | 'pathIndex' | 'timer' | 'status'>;
+
+/** Where Tomas goes when a tow is over. */
+export interface TowReturn {
+  /** To write over his own state. */
+  tomas: TomasOrders;
+  /** False when no permitted way back to his post is left: he holds on the nearest open trail instead. */
+  resumes: boolean;
+  /** What he says about it on the radio when he cannot resume. Null when he can. */
+  notice: string | null;
 }
 
 const isNode = (id: LandmarkId | NodeId): id is NodeId => id in NODES;
+const postName = (post: LandmarkId | NodeId): string => (isNode(post) ? NODE_NAMES[post] : LANDMARKS[post].name);
+
+/** The road, open or shut, that a point is on, by name. */
+function whereabouts(p: Vec): string {
+  const on = roadAt(p, new Set());
+  return on ? on.lane.edge.name : 'open snow';
+}
+
+/** Holding where it is safe: on the road at the end of `retreat`, or where he stands when there is no way even to that. */
+function holding(from: Vec, retreat: Vec[], post: LandmarkId | NodeId): TowReturn {
+  const foot = retreat.length > 0 ? retreat[retreat.length - 1] : from;
+  const where = whereabouts(foot);
+  return {
+    tomas: {
+      state: retreat.length > 0 ? 'traveling' : 'posted',
+      post: nearestNode(foot, 'snowmobile'),
+      zoneId: null,
+      path: retreat,
+      pathIndex: 0,
+      timer: 0,
+      status: retreat.length > 0 ? `Pulling back to ${where}` : `Holding on ${where}`,
+    },
+    resumes: false,
+    notice: `No open road back to ${postName(post)}. Holding on ${where}.`,
+  };
+}
 
 /**
- * Tomas after a tow, however it ended: back on the road to the post he had, or on to the one he was riding to, for
- * the caller to write over his own state. He leaves by the line and the roads he came by, never across country.
- * After a rescue call it is not wanted: the rescue sends him.
+ * Tomas after a tow, however it ended: back to the post he had, or on to the one he was riding to. He leaves by
+ * the tow line and then the open patrol roads, every metre of which is looked at first; he is never sent across
+ * country, through the Lead's sled where it stands in the road, or over ground that has shut. When that leaves no
+ * way back he pulls up on to the nearest open trail and holds there, and `notice` says so.
  */
-export function tomasAfterTow(r: TowRecovery, ground: TowGround): Pick<TomasState, 'state' | 'post' | 'zoneId' | 'path' | 'pathIndex' | 'timer' | 'status'> {
+export function planTomasReturn(r: TowRecovery, ground: TowGround): TowReturn {
   const R = rulesOf(ground);
   const post = r.resume.post;
   const goal = isNode(post) ? NODES[post] : LANDMARKS[post].pos;
   const target = isNode(post) ? post : nearestNode(goal, 'snowmobile');
-  const name = isNode(post) ? NODE_NAMES[post] : LANDMARKS[post].name;
-  const onward = (from: NodeId): Vec[] => findRoute(from, target, 'snowmobile', R.shut)?.points ?? [copy(NODES[target])];
+  const here = copy(r.tug.pos);
+  const trim = (path: Vec[]): Vec[] => (path.length > 0 && dist(path[0], here) < 1e-6 ? path.slice(1) : path);
 
-  let way: Vec[] | null = null;
+  // Off the road, on the tow line: up it to the trail first.
   const line = lineOf(r.plan.line);
-  const lane = LANES.find((l) => l.edge.id === r.plan.drop.edgeId);
-  if (r.along >= r.plan.approachLength - 1e-6 && lane) {
-    // He is on the tow line: on up it to the trail, and off the end of the trail he came in by.
-    const ahead = slice(line, r.tugAt, line.length);
-    if (ahead.every((p) => !closedAt(p, R))) way = join(ahead, onward(r.plan.via));
-  } else {
-    // Still on his way in: back along it to the last road node he passed.
-    const approach = lineOf(r.plan.approach);
-    for (let i = approach.pts.length - 1; i >= 0 && !way; i--) {
-      if (approach.cum[i] > r.along + 1e-6) continue;
-      const node = nodeHere(approach.pts[i]);
-      if (node) way = join(slice(approach, r.along, approach.cum[i]), onward(node));
-    }
+  const at = r.along >= r.plan.approachLength - 1e-6 ? r.tugAt : r.along > r.plan.offRoadAt ? line.length - (r.along - r.plan.offRoadAt) : null;
+  let retreat: Vec[] = [];
+  if (at !== null && at < line.length - 1e-6) {
+    retreat = slice(line, at, line.length);
+    if (!roadClear(retreat, R)) return holding(here, [], post);
   }
-  way ??= onward(nearestNode(r.tug.pos, 'snowmobile'));
-  const path = join(way, [goal]);
-  if (path.length > 1 && dist(path[0], r.tug.pos) < 1e-6) path.shift();
-  return { state: 'traveling', post, zoneId: r.resume.zoneId, path, pathIndex: 0, timer: 0, status: `Riding back to ${name}` };
+  const foot = retreat.length > 0 ? retreat[retreat.length - 1] : here;
+  const on = roadAt(foot, R.shut);
+  const direct = on ? roadTo(on, target, R.shut) : null;
+  // Round the Lead's sled, if the way back is past where it stands in the road.
+  const way = direct ? passSled(direct, r.sled.pos) : null;
+  if (!way || !roadClear(way, R)) return holding(here, trim(retreat), post);
+
+  // A post that is not itself a road node is a few steps off one: only as far as its own apron.
+  const last = dist(NODES[target], goal) > 0.01 && dist(NODES[target], goal) < TOW.callRange && roadClear([NODES[target], goal], R) ? [goal] : [];
+  const path = trim(join(retreat, way, last));
+  return {
+    tomas: {
+      state: path.length > 0 ? 'traveling' : 'posted',
+      post,
+      zoneId: r.resume.zoneId,
+      path,
+      pathIndex: 0,
+      timer: 0,
+      status: path.length > 0 ? `Riding back to ${postName(post)}` : r.resume.status,
+    },
+    resumes: true,
+    notice: null,
+  };
+}
+
+/** `planTomasReturn`, as just what to write over Tomas's state. After a rescue call it is not wanted: the rescue sends him. */
+export function tomasAfterTow(r: TowRecovery, ground: TowGround): TomasOrders {
+  return planTomasReturn(r, ground).tomas;
+}
+
+/**
+ * For whoever moves Tomas along the path `planTomasReturn` gave him, a frame at a time: is the next
+ * `TOW.returnLook` of it still open? That is further than he rides in the longest frame, and no more: the whole
+ * way was looked at once when it was planned. Null while it is open. When ground has shut across it, or something
+ * solid is in it, this is where he holds instead and what he says, as `planTomasReturn` gives them when there is
+ * no way back at all.
+ */
+export function tomasWayShut(tomas: Pick<TomasState, 'pos' | 'path' | 'pathIndex' | 'post'>, ground: TowGround): TowReturn | null {
+  const rest = lineOf([tomas.pos, ...tomas.path.slice(tomas.pathIndex)]);
+  if (rest.length < 1e-6 || !inTheWay(rest, 0, rest.length, rulesOf(ground), null, TOW.returnLook)) return null;
+  return holding(copy(tomas.pos), [], tomas.post);
 }
