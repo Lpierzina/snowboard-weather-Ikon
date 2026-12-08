@@ -608,6 +608,7 @@ async function playShift(browser, shift, dir, held) {
   const outside = await camera('exterior');
   await shot('exterior-standing', 'Exterior Follow after a click of R3: the snowcat on its road');
   const second = shift.assist ? 1500 : 2300;
+  const third = Math.min(3350, road.fork ? road.fork.along + 20 : Infinity);
   await drive('manual-exterior-1', second, { shotAt: first + 320, shotName: 'exterior-driving', caption: 'Exterior Follow, under way: the same left stick and triggers' });
 
   // --- The Operations Map ----------------------------------------------------------------------------------------------
@@ -653,7 +654,7 @@ async function playShift(browser, shift, dir, held) {
     await segment('follow-route-assist');
     const began = await look();
     assert.ok(began.toasts.some((t) => /Following the route toward Base Aid Station/.test(t)), 'the game says it is following the route');
-    const upTo = 2450;
+    const upTo = 2250;
     let taken = false;
     const wall = Date.now();
     for (;;) {
@@ -679,7 +680,7 @@ async function playShift(browser, shift, dir, held) {
     legs.push({ leg: 'follow-route-assist', hands: 'none: Follow Route', camera: let_.camera.cat.shown, ...assisted });
     // Taking the stick and a trigger takes the machine back, at once.
     await segment('take-over');
-    await driver({ mode: 'drive', stopAt: 3350, cap: 1, done: false });
+    await driver({ mode: 'drive', stopAt: third, cap: 1, done: false });
     await until(() => !window.__powderhounds.controls.riding && window.__powderhounds.state.player.moveTarget === null);
   } else {
     await shot('operations-map', 'Operations Map from the snowcat: the route card and the road to the Base Aid Station');
@@ -688,8 +689,10 @@ async function playShift(browser, shift, dir, held) {
   assert.equal((await look()).camera.cat.shown, 'exterior', 'back from the map, the camera is the one it was');
 
   // --- By hand again, back in the seat, down to the flats -------------------------------------------------------------
-  const third = 3350;
-  if (shift.assist) await drive('manual-exterior-2', third);
+  if (shift.assist) await drive('manual-exterior-2', third, road.fork ? {
+    shotAt: road.fork.along - 110, shotName: 'signed-aid-station-fork',
+    caption: 'Exterior Follow: approaching the marked Aid Station Y fork from Homeward',
+  } : undefined);
   else {
     await camera('cab');
     await drive('manual-cab-2', third, { shotAt: second + 400, shotName: 'cab-homeward', caption: "Driver's Seat, coming down Homeward" });
