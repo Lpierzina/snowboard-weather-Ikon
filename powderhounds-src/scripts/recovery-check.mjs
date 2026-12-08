@@ -9,6 +9,7 @@ import { CHROME, arg } from './tour-check.mjs';
 const base = arg('url', 'http://127.0.0.1:5173/powderhounds/');
 const out = arg('artifacts', '/tmp/powderhounds-recovery-evidence');
 const baseline = process.argv.includes('--before');
+const sampleOnly = baseline || process.argv.includes('--sample-only');
 const mode = arg('case', 'rock');
 const start = arg('point', null)?.split(',').map(Number);
 const buttons = { a: 0, b: 1, x: 2, lt: 6, rt: 7, view: 8, up: 12, down: 13 };
@@ -18,7 +19,7 @@ const browser = await chromium.launch({ executablePath: CHROME,
 await mkdir(out, { recursive: true });
 
 try {
-  const context = await browser.newContext({ viewport: size, ...(baseline ? {} : { recordVideo: { dir: out, size } }) });
+  const context = await browser.newContext({ viewport: size, ...(sampleOnly ? {} : { recordVideo: { dir: out, size } }) });
   const page = await context.newPage();
   page.setDefaultTimeout(90_000);
   const errors = [];
@@ -38,7 +39,20 @@ try {
         buttons: pad.buttons.map((value) => ({ value, pressed: value >= .5, touched: value > 0 })), vibrationActuator }];
     } });
   });
-  const until = (fn, value = null) => page.waitForFunction(fn, value);
+  const until = async (fn, value = null) => {
+    try {
+      await page.waitForFunction(fn, value);
+    } catch (error) {
+      console.error(await page.evaluate(() => {
+        const game = window.__powderhounds;
+        if (!game) return document.title;
+        const s = game.state;
+        return { title: game.title, view: game.view, phase: s.phase, player: s.player.mode,
+          sled: s.snowmobile.motion?.status, controller: game.controller, errors: document.body.innerText.slice(0, 300) };
+      }).catch(() => null));
+      throw new Error(`Waiting for ${fn.toString()}`, { cause: error });
+    }
+  };
   const set = async (keys = {}, steer = 0, walk = 0) => {
     const reads = await page.evaluate(({ entries, steer, walk }) => {
       const pad = window.recoveryPad;
@@ -97,20 +111,24 @@ try {
   await until(() => window.__powderhounds.state.player.mode === 'snowmobile' && !!window.__powderhounds.state.snowmobile.motion);
   const timings = { mounted: await sample() };
   const initial = await state();
+  console.log(`${mode}: mounted on ${initial.sled.motion.snow}`);
 
-  if (baseline) {
-    await screenshot('before_snowmobile');
-    await writeFile(join(out, 'baseline-snowmobile.json'), JSON.stringify({ initial, timings }, null, 2));
+  if (sampleOnly) {
+    await screenshot(baseline ? 'before_snowmobile' : 'after_snowmobile');
+    await writeFile(join(out, baseline ? 'baseline-snowmobile.json' : 'updated-snowmobile.json'), JSON.stringify({ initial, timings }, null, 2));
   } else {
     assert.ok(start, 'Supply a reproducible deep shoulder with --point x,y,heading');
-    await tap('b');
-    await until(() => window.__powderhounds.controller.hud);
+    // Back may first dismiss the initial probe tip or a map selection.
+    for (let i = 0; i < 4 && !(await page.evaluate(() => window.__powderhounds.controller.hud)); i++) await tap('b');
+    assert.ok(await page.evaluate(() => window.__powderhounds.controller.hud), 'normal riding still offers the B-button HUD');
     await tap('b');
     await until(() => !window.__powderhounds.controller.hud);
+    console.log(`${mode}: normal B opens and closes Commands`);
     await set({ rt: 1 });
     await until(() => window.__powderhounds.state.snowmobile.motion.status === 'bogged');
     await set();
     const bog = await state();
+    console.log(`${mode}: ${bog.sled.motion.buried ? 'buried' : 'mild bog'} at ${Math.round(bog.sled.pos.x)},${Math.round(bog.sled.pos.y)}`);
     await screenshot(`${mode}_bog`);
     if (mode === 'rock') {
       assert.equal(bog.sled.motion.buried, false, 'this location should cause a shallow bog');
@@ -123,6 +141,7 @@ try {
       assert.equal(upright.sled.motion.status, 'riding');
       assert.ok(upright.sled.motion.bounces > bog.sled.motion.bounces);
       assert.equal(upright.sled.motion.jumps, initial.sled.motion.jumps, 'rocking stays on the snow');
+      console.log(`${mode}: released after ${upright.sled.motion.bounces - bog.sled.motion.bounces} rock taps`);
       await set({ x: 1 }, .85);
       await until((heading) => Math.abs(Math.atan2(Math.sin(window.__powderhounds.state.snowmobile.motion.heading - heading),
         Math.cos(window.__powderhounds.state.snowmobile.motion.heading - heading))) > .20, upright.sled.motion.heading);
@@ -134,13 +153,23 @@ try {
       await until(() => window.__powderhounds.state.player.mode === 'foot');
       await tap('a'); // Take the shovel
       await until(() => !!window.__powderhounds.state.snowmobile.shovelTarget);
-      // Click the highlighted world spot, just as a mouse player would; then resume the gamepad for digging.
-      const target = await page.evaluate(() => {
-        const game = window.__powderhounds;
-        return game.project(game.state.snowmobile.shovelTarget);
-      });
-      assert.ok(target, 'shovel target should be in view');
-      await page.mouse.click(target.x, target.y);
+      // Walk from the rider's step-off spot to the highlight with the left stick.
+      for (let i = 0; i < 40; i++) {
+        const stick = await page.evaluate(() => {
+          const game = window.__powderhounds;
+          const { player, snowmobile } = game.state;
+          const dx = snowmobile.shovelTarget.x - player.pos.x, dy = snowmobile.shovelTarget.y - player.pos.y;
+          const gap = Math.hypot(dx, dy);
+          if (gap < 16) return null;
+          const yaw = game.leadCamera.shown ? game.leadCamera.yaw : -Math.PI / 2;
+          const scale = .68 / gap;
+          return [scale * (-dx * Math.sin(yaw) + dy * Math.cos(yaw)),
+            scale * (-dx * Math.cos(yaw) - dy * Math.sin(yaw))];
+        });
+        if (!stick) break;
+        await set({}, ...stick);
+      }
+      await set();
       await until(() => {
         const { player, snowmobile } = window.__powderhounds.state;
         return Math.hypot(player.pos.x - snowmobile.shovelTarget.x, player.pos.y - snowmobile.shovelTarget.y) < 20;
@@ -174,6 +203,7 @@ try {
     assert.equal(after.camera.mode, initial.camera.mode, 'recovery does not change the selected camera');
     assert.ok(after.haptics > bog.haptics, 'vehicle feedback reaches the controller output');
     assert.deepEqual(errors, [], 'no browser errors');
+    console.log(`${mode}: recovery verified, controller and camera retained`);
     await writeFile(join(out, `${mode}-drive.json`), JSON.stringify({ initial, bog, after, timings }, null, 2));
   }
   await context.close();

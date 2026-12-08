@@ -10,33 +10,25 @@ function parkedInPowder() {
   sim.decideSnowcat(false);
   expect(sim.headOut().ok).toBe(true);
   const pilot = new Autopilot(sim);
-  expect(pilot.mount()).toBe(true);
-  pilot.run(.1);
   const { snowmobile: sled, player } = sim.state;
+  const shoulder = { x: 1039.659021350315, y: 3891.219542581199 };
+  const heading = -1.2220253232109735;
+  sled.pos = player.pos = shoulder;
+  sled.facing = player.facing = { x: Math.cos(heading), y: Math.sin(heading) };
+  expect(sim.snow.surfaceAt(shoulder)).toBe('deep');
+  expect(pilot.mount()).toBe(true);
+  sim.setSnowmobileControls({ throttle: 1, brake: 0, steer: 0 });
+  expect(pilot.runUntil(() => sled.motion?.status === 'bogged', 9)).toBe(true);
+  sim.setSnowmobileControls(null);
   const motion = sled.motion!;
-  // Model the starting state of an abandoned trench. Driving into it is covered by the physics tests.
-  Object.assign(motion, { status: 'bogged', buried: true, snow: 'deep', bog: 1, trench: 1 });
+  expect(isSnowmobileDeepStuck(motion)).toBe(true);
   return { sim, pilot, sled, motion, player };
 }
 
 describe('patrol vehicle recovery', () => {
   it('dispatches the existing Tomas and puts the actual stuck sled back on Cache Road', () => {
-    const sim = new MissionSim('STORMLINE-0412');
-    sim.markZone('north-bowl');
-    sim.decideSnowcat(false);
-    expect(sim.headOut().ok).toBe(true);
-    const pilot = new Autopilot(sim);
-    const { snowmobile: sled, player, tomas } = sim.state;
-    const shoulder = { x: 1091.375368364119, y: 4185.5149875682355 };
-    const heading = -1.3705260315375685;
-    sled.pos = player.pos = shoulder;
-    sled.facing = player.facing = { x: Math.cos(heading), y: Math.sin(heading) };
-    expect(sim.snow.surfaceAt(shoulder)).toBe('deep');
-    expect(pilot.mount()).toBe(true);
-    sim.setSnowmobileControls({ throttle: 1, brake: 0, steer: 0 });
-    expect(pilot.runUntil(() => sled.motion?.status === 'bogged', 9)).toBe(true);
-    sim.setSnowmobileControls(null);
-    const motion = sled.motion;
+    const { sim, pilot, sled, player, motion } = parkedInPowder();
+    const { tomas } = sim.state;
     const origin = { ...sled.pos };
     const post = tomas.post;
     expect(sim.callTomasRecovery()).toEqual({ ok: true });
@@ -68,6 +60,9 @@ describe('patrol vehicle recovery', () => {
     expect(sim.state.facts.deliveredAt).toBeNull();
     sim.setSnowmobileControls({ throttle: .7, brake: 0, steer: 0 });
     expect(pilot.runUntil(() => (sled.motion?.speed ?? 0) > 10, 4)).toBe(true);
+    sim.setSnowmobileControls(null);
+    expect(pilot.runUntil(() => tomas.state === 'posted', 60)).toBe(true);
+    expect(tomas.post).toBe(post);
   });
 
   it('uses the dedicated shovel beside the track without moving the snowmobile or touching a rescue dig', () => {

@@ -164,7 +164,7 @@ export class VehiclePoser {
     const motion = s.snowmobile.motion;
     const shown = parked ? s.phase !== 'debrief' : mounted || !tour;
     const at = parked ? parked.pos : s.snowmobile.pos;
-    const recoveryTow = s.snowmobile.recovery?.rope.hitched;
+    const recoveryTow = s.snowmobile.recovery?.rope.hitched === true;
     const dig = p.channel?.kind === 'shovel-snowmobile' ? p.channel : null;
     out.lead = shown ? {
       id: parked ? 'tomas-parked' : 'lead',
