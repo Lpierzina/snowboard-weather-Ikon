@@ -75,6 +75,7 @@ import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, seatSnowcat, snowc
 import type { SnowcatDriveEvent, SnowcatDriveInput, SnowcatWorld } from './snowcat-drive';
 import { CAT_BAY_END, catAim, catConfine, catDepth, catReach, catRecoverySpot, catSolid, shutCatRoads } from './snowcat-ground';
 import type { CatRules } from './snowcat-ground';
+import { aidBayTarget, navigate, routeClosures } from './wayfinding';
 import { patrolWeather } from './weather';
 import type { MoxieBrain, MoxieContext, MoxieTruth } from './search';
 import { DIG, MOXIE, PROBE, newMoxieBrain, probeReading, recallMoxie, resumeMoxie, searchPockets, sendMoxie, stepMoxie } from './search';
@@ -254,6 +255,7 @@ export class MissionSim {
   private catNextToastAt = 0;
   /** Seconds the snowcat is let roll on after the last point of a route it was passing through, for the next to arrive. */
   private catCoast = 0;
+  private catBayCourse: { click: Vec; path: Vec[]; edges: string[]; next: number } | null = null;
   private catInBay = false;
   /** Set when a rescue leaves people still unlocated: Moxie goes back out as soon as she is able. */
   protected moxieResume = false;
@@ -947,6 +949,7 @@ export class MissionSim {
     if (this.liftNetwork.locate('lead')) return no('Finish using the lift first');
     if (this.state.phase === 'briefing') return no('Finish the briefing to head out');
     this.state.player.moveTarget = target ? { ...target } : null;
+    this.catBayCourse = null;
     this.through = target !== null && through;
     return OK;
   }
@@ -3003,8 +3006,31 @@ export class MissionSim {
     // Somewhere it was sent that a building stands on is reached beside the building.
     let target = p.moveTarget ? catReach(p.moveTarget, this.catRules) : null;
     // The bay is small: it is pulled up in the middle of it, not on its edge.
-    const toBay = !this.through && !!target && dist(target, AID_UNLOAD.center) < 1;
-    const arriveAt = this.through ? TUNING.catPassAt : toBay ? TUNING.catBayAt : TUNING.catArriveAt;
+    let passing = this.through;
+    let toBay = !passing && !!target && dist(target, AID_UNLOAD.center) < 1;
+    if (toBay && p.moveTarget) {
+      if (this.catBayCourse?.click !== p.moveTarget || this.catBayCourse.edges.some((id) => this.catShut.has(id))) {
+        const nav = navigate({ pos: p.pos, facing: p.facing, mode: 'snowcat', target: aidBayTarget(), closures: routeClosures(s, this.sledRestricted) });
+        if (!nav.reachable || nav.beyond > 0.5) {
+          this.toast(nav.reason ?? 'The Base Aid Station road is closed', 'warn');
+          p.moveTarget = target = null;
+          this.catBayCourse = null;
+          toBay = false;
+        } else {
+          this.catBayCourse = { click: p.moveTarget, path: nav.path, edges: nav.edges, next: 0 };
+        }
+      }
+      const course = this.catBayCourse;
+      if (course) {
+        while (course.next < course.path.length - 1 && dist(p.pos, course.path[course.next]) < TUNING.catPassAt) course.next++;
+        if (course.next < course.path.length - 1) {
+          target = course.path[course.next];
+          passing = true;
+          toBay = false;
+        }
+      }
+    } else this.catBayCourse = null;
+    const arriveAt = passing ? TUNING.catPassAt : toBay ? TUNING.catBayAt : TUNING.catArriveAt;
     // Pulled up there it is turned on the spot to lie along the approach, the way the bay is marked: there is room to.
     let square = 0;
     if (target && dist(p.pos, target) < arriveAt) {
@@ -3022,7 +3048,7 @@ export class MissionSim {
     // Between two points of a route it is passing through, it keeps its pace until the next one is handed over.
     else if (!byDirection && !target && this.catCoast > 0) input = { steer: 0, throttle: motion.throttle, brake: 0 };
     else if (!byDirection && square !== 0) input = { steer: Math.sign(square) * clamp(Math.abs(square) * 2.4, 0.35, 1), throttle: 0, brake: motion.speed > 3 ? 0.4 : 0 };
-    else input = snowcatAssist(p.pos, motion.heading, motion.speed, byDirection ? scale(normalize(this.input), walkShare(push)) : { x: 0, y: 0 }, aim, this.through && aim === target);
+    else input = snowcatAssist(p.pos, motion.heading, motion.speed, byDirection ? scale(normalize(this.input), walkShare(push)) : { x: 0, y: 0 }, aim, passing && aim === target);
     if (byDirection || target || pedals) this.catCoast = 0;
     else this.catCoast = Math.max(0, this.catCoast - dt);
 
