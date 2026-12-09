@@ -308,6 +308,9 @@ export class SimHaptics {
           this.cue('ride-impact', 'event', 'ride:bump', { gain: clamp(before / RIDE_RULES.tumbleAt, RIDE_FEEL.impactFloor, 1) });
         }
         break;
+      case 'day-off-rescue':
+        this.cue(`day-${event.cue}`, 'event', `day-off-rescue:${event.cue}`);
+        break;
       case 'tour': {
         const bonusStage = state.tour?.bonus?.stage;
         if (event.cue === 'gathered' && (bonusStage === 'summit' || bonusStage === 'tow-top')) {

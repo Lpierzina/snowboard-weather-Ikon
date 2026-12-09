@@ -465,6 +465,7 @@ export type SimEvent =
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
   | { kind: 'ride'; cue: 'bump' | 'tumble' | 'hike' | 'clip-in' | 'push' | 'takeoff' | 'land' | 'hard-land'; at: Vec }
+  | { kind: 'day-off-rescue'; cue: 'incident' | 'responding' | 'handoff' }
   | { kind: 'delivered'; mode: EvacMode }
   | { kind: 'restricted'; zoneId: ZoneId }
   | { kind: 'tour'; cue: TourCue; guestId?: number };

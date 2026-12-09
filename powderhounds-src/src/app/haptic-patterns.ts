@@ -73,6 +73,9 @@ export type HapticPatternId =
   | 'rescue-found'
   | 'rescue-step'
   | 'rescue-complete'
+  | 'day-incident'
+  | 'day-responding'
+  | 'day-handoff'
   | 'completion';
 
 const pattern = (id: HapticPatternId, priority: number, rest: Omit<HapticPattern, 'id' | 'priority'>): HapticPattern => ({ id, priority, ...rest });
@@ -198,6 +201,20 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
     ],
     retrigger: 'restart',
     cooldownMs: 300,
+  }),
+
+  // Day Off: an urgent three-beat call, an answering double tap and a rising medical handoff.
+  'day-incident': pattern('day-incident', 82, {
+    segments: [{ ms: 125, strong: .95, weak: .7 }, { ms: 80 }, { ms: 94, strong: .75, weak: .55 }, { ms: 70 }, { ms: 155, strong: .62 }],
+    duck: 0, interrupt: 'lower', cooldownMs: 1200,
+  }),
+  'day-responding': pattern('day-responding', 57, {
+    segments: [{ ms: 54, weak: .4 }, { ms: 75 }, { ms: 102, weak: .54, strong: .2 }],
+    duck: 0, interrupt: 'lower', cooldownMs: 1000,
+  }),
+  'day-handoff': pattern('day-handoff', 76, {
+    segments: [{ ms: 55, weak: .24 }, { ms: 48 }, { ms: 78, weak: .45, strong: .28 }, { ms: 47 }, { ms: 130, weak: .57, strong: .45 }],
+    duck: 0, interrupt: 'lower', cooldownMs: 1000,
   }),
 
   // --- the group --------------------------------------------------------------

@@ -1607,6 +1607,9 @@ export class App {
         if (event.phase === 'incident') this.sound.play('alarm');
         if (event.phase === 'evacuation') this.targeting = null;
         break;
+      case 'day-off-rescue':
+        if (event.cue === 'incident') this.sound.play('alarm');
+        break;
       case 'landmark':
         this.banner = { text: event.name, until: this.now + 2.6 };
         break;

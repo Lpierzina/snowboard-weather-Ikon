@@ -324,7 +324,7 @@ describe('the patterns', () => {
   });
 
   it('let an alert cut through a carve, and keep the carve from starting over it', () => {
-    for (const alert of ['avalanche-impact', 'avalanche-active', 'guest-separated'] as const) {
+    for (const alert of ['avalanche-impact', 'avalanche-active', 'guest-separated', 'day-incident'] as const) {
       const engine = new HapticsEngine({ output: nowhere() });
       installHapticPatterns(engine);
       engine.play('carve-aggressive');
@@ -359,6 +359,9 @@ describe('events', () => {
     [{ kind: 'ride', cue: 'takeoff', at: { x: 0, y: 0 } }, 'ride-takeoff'],
     [{ kind: 'ride', cue: 'land', at: { x: 0, y: 0 } }, 'ride-land'],
     [{ kind: 'ride', cue: 'hard-land', at: { x: 0, y: 0 } }, 'ride-hard-land'],
+    [{ kind: 'day-off-rescue', cue: 'incident' }, 'day-incident'],
+    [{ kind: 'day-off-rescue', cue: 'responding' }, 'day-responding'],
+    [{ kind: 'day-off-rescue', cue: 'handoff' }, 'day-handoff'],
     [{ kind: 'moxie', cue: 'alert' }, 'moxie-alert'],
     [{ kind: 'moxie', cue: 'clue' }, 'moxie-find'],
     [{ kind: 'found' }, 'rescue-found'],
