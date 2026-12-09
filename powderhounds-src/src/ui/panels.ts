@@ -151,7 +151,7 @@ export function statusBar(app: App): string {
   if (s.dayOff) {
     const day = s.dayOff;
     const run = day.stage === 'run-complete' || day.stage === 'finished' ? day.results.length : day.results.length + 1;
-    clock = `<div class="clock">${ICON.clock}<span>${dayClock(day.hour)}</span><b>Run ${run}/${DAY_OFF_LIMIT}</b></div>`;
+    clock = `<div class="clock${day.rescue && day.rescue.stage !== 'handed-off' ? ' clock--warn' : ''}">${ICON.clock}<span>${dayClock(day.hour)}</span><b>${day.rescue ? 'Rescue' : `Run ${run}/${DAY_OFF_LIMIT}`}</b></div>`;
   } else if (s.playground) {
     const c = s.playground.course;
     clock = `<div class="clock${c.state === 'running' ? ' is-running' : ''}" role="timer" aria-label="Course clock">${ICON.clock}<span>${c.state === 'ready' ? (c.best !== null ? 'Best run' : 'Linked turns') : c.state === 'running' ? 'On the course' : 'Last run'}</span><b id="course-clock">${c.state === 'ready' ? (c.best !== null ? `${c.best.toFixed(1)} s` : 'ready') : `${c.time.toFixed(1)} s`}</b></div>`;

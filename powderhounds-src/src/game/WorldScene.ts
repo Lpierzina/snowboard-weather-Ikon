@@ -3060,10 +3060,9 @@ export class WorldScene extends Phaser.Scene {
       const a = ZONES[s.mark].anchor;
       this.place(this.markPin, { x: a.x, y: a.y - 46 }, k);
     }
-    const incident = s.incident;
-    const searching = !!incident && !s.patient;
-    this.lastKnown.setVisible(searching);
-    if (incident) this.lastKnown.setPosition(incident.lastKnown.x, incident.lastKnown.y).setScale(k / SUPERSAMPLE);
+    const lastKnown = !s.patient ? s.incident?.lastKnown ?? rescue?.at : null;
+    this.lastKnown.setVisible(!!lastKnown);
+    if (lastKnown) this.lastKnown.setPosition(lastKnown.x, lastKnown.y).setScale(k / SUPERSAMPLE);
     this.strikeFlag.setVisible(!!s.search.strike && !s.patient);
     if (s.search.strike) this.place(this.strikeFlag, { x: s.search.strike.x + 26, y: s.search.strike.y - 8 }, k);
 
@@ -5047,7 +5046,8 @@ export class WorldScene extends Phaser.Scene {
     const apart = 60 * px;
     const area = s.incident && !s.patient ? s.incident.searchArea : null;
     actor('Search area', area ? { x: area.center.x, y: area.center.y + area.radius } : null, 0, 4, 0);
-    actor('Last seen', s.incident && !s.patient ? s.incident.lastKnown : null, 0, 14, 0.1);
+    const rescueMark = !s.patient ? s.dayOff?.rescue : null;
+    actor(rescueMark?.located ? 'Moxie’s alert' : 'Last seen', !s.patient ? s.incident?.lastKnown ?? rescueMark?.at ?? null : null, 0, 14, 0.1);
     const rescueDog = s.dayOff?.rescue ? s.moxie.pos : null;
     actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, rescueDog ?? s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
     actor('You', rescueDog ?? s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);

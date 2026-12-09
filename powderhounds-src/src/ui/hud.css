@@ -4310,6 +4310,16 @@ button.member:hover,
 .day-off__body > :last-child {
   margin-bottom: 0;
 }
+.day-off--rescue {
+  border-color: var(--red);
+}
+.day-off--rescue[data-stage="handed-off"] {
+  border-color: var(--teal);
+}
+.day-off--rescue progress {
+  width: 100%;
+  accent-color: var(--teal);
+}
 .day-off__lines {
   display: grid;
   gap: 4px;

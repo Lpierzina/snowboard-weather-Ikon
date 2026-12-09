@@ -2,6 +2,7 @@ import type { App } from '../app/app';
 import type { RunNote } from '../app/day-off-store';
 import { dayClock, DAY_OFF_LIMIT, DAY_OFF_LINES } from '../sim/day-off';
 import type { DayOffLine, DayOffResult, DayOffState } from '../sim/day-off';
+import type { DayOffRescueState } from '../sim/day-off-rescue';
 import { recordedRuns } from '../sim/day-off-records';
 import type { BestKind } from '../sim/day-off-records';
 import { DAY_OFF_LINE_IDS, scoreRun } from '../sim/day-off-scoring';
@@ -9,6 +10,7 @@ import { findLiftRider } from '../sim/lifts';
 import { DEFAULT_SEED } from '../sim/scenario';
 import { clockText } from '../sim/scoring';
 import { SNOW } from '../sim/snow';
+import { TIMBERLINE_ID } from '../sim/timberline';
 import { esc } from './morph';
 import { button } from './panels';
 import { brakeButton, hikeDeckButton, kmh } from './playground-panels';
@@ -109,9 +111,34 @@ function personalBests(app: App, day: DayOffState): string {
   </section>`;
 }
 
+const RESCUE_HEAD: Record<DayOffRescueState['stage'], string> = {
+  caught: 'Avalanche in progress', buried: 'Search for the Lead', down: 'Lead down',
+  responding: 'Tomas responding', approach: 'Tomas on foot', probing: 'Searching the debris',
+  digging: 'Excavating the Lead', extricating: 'Freeing the Lead', stabilizing: 'Stabilizing',
+  packaging: 'Preparing the sled', hauling: 'Hauling the sled', transport: 'To Base Aid Station',
+  'handed-off': 'Base Aid Station handoff',
+};
+
+function rescuePanel(app: App, rescue: DayOffRescueState): string {
+  const search = rescue.slideZone && !rescue.located && !app.sim.state.patient && rescue.stage !== 'caught';
+  const hint = search ? (app.controllerActive ? 'LT: nose down · X: investigate' : 'Q: nose down · E: investigate')
+    : rescue.prompt.includes('Bark') || rescue.prompt.includes('bark') ? (app.controllerActive ? 'Y: bark' : 'B: bark') : '';
+  const showProgress = rescue.stage === 'extricating' || rescue.stage === 'digging';
+  return `<section class="tracker day-off day-off--rescue" aria-label="Day Off rescue" data-stage="${rescue.stage}">
+    <div class="tracker__row"><div class="tracker__head"><b aria-live="polite">${RESCUE_HEAD[rescue.stage]}</b><span class="tracker__now">${esc(rescue.status)}</span></div></div>
+    <div class="day-off__body">
+      ${showProgress ? `<progress aria-label="${RESCUE_HEAD[rescue.stage]}" max="1" value="${rescue.progress}"></progress>` : ''}
+      ${rescue.prompt ? `<p>${esc(rescue.prompt)}</p>` : ''}
+      ${hint && !app.touch ? `<p class="panel__note">${hint}</p>` : ''}
+      <p class="panel__note">${app.sim.state.patient ? `Lead condition: ${esc(rescue.condition.toLowerCase())}` : `Search reference: ${esc(rescue.place)}`}</p>
+    </div>
+  </section>`;
+}
+
 export function dayOffPanel(app: App): string {
   const sim = app.dayOff!;
   const day = sim.day;
+  if (day.rescue) return rescuePanel(app, day.rescue);
   const current = day.line ? DAY_OFF_LINES[day.line] : null;
   const player = sim.state.player;
   const done = day.stage === 'run-complete';
@@ -150,7 +177,7 @@ export function dayOffPanel(app: App): string {
       break;
     case 'riding':
       headline = current?.name ?? 'Ride the mountain';
-      detail = `${day.lineReached ? 'Head for the Base Lodge runout' : 'Head toward your selected line'} · ${Math.round(day.current?.distance ?? 0)} m ridden · ${kmh(player.ride?.speed ?? 0)} km/h`;
+      detail = `${day.lineReached ? (day.line === TIMBERLINE_ID ? 'Head for the Patrol Hut runout' : 'Head for the Base Lodge runout') : 'Head toward your selected line'} · ${Math.round(day.current?.distance ?? 0)} m ridden · ${kmh(player.ride?.speed ?? 0)} km/h`;
       break;
     case 'run-complete':
       if (!last) return '';
@@ -229,10 +256,12 @@ function daySummary(day: DayOffState): string {
 
 export function dayOffDebrief(app: App): string {
   const day = app.dayOff!.day;
+  const rescue = day.rescue;
   return `<div class="overlay overlay--debrief" role="dialog" aria-modal="true" aria-labelledby="debrief-title"><div class="debrief debrief--day-off">
-    <header class="debrief__head"><div><p class="board__kicker">Day Off &amp; First Tracks · ${esc(app.seed)}</p><h1 id="debrief-title">That’s a day on the mountain</h1><p>${esc(day.endReason)}</p></div>
+    <header class="debrief__head"><div><p class="board__kicker">Day Off &amp; First Tracks · ${esc(app.seed)}</p><h1 id="debrief-title">${rescue ? 'Rescue complete' : 'That’s a day on the mountain'}</h1><p>${esc(day.endReason)}</p></div>
       <div class="debrief__total"><b>${day.results.length}/${DAY_OFF_LIMIT}</b><span>Runs complete</span></div></header>
     <div class="debrief__again">${button('restart', 'Replay', { primary: true, data: { seed: app.seed, day: 'replay' }, hint: 'Take first chair again' })}${button('restart', 'Finish', { data: { seed: DEFAULT_SEED, day: 'finish' }, hint: 'Back to the scenario board' })}</div>
+    ${rescue ? `<section><h2>Base Aid Station</h2><p>${esc(rescue.condition)} at handoff · ${metres(rescue.distance.hauled + rescue.distance.sledded)} transported by rescue sled</p></section>` : ''}
     ${daySummary(day)}
     ${day.results.map((run, i) => `<section class="day-off__run"><h2>Run ${i + 1} · ${esc(DAY_OFF_LINES[run.line].name)}</h2><p>${esc(run.weather)} · ${dayClock(run.hour)}</p>${runScore(run, app.dayRecords.note(i))}${runFacts(run, true)}${runPoints(run)}</section>`).join('')}
     ${personalBests(app, day)}
