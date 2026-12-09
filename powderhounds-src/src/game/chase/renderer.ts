@@ -283,6 +283,34 @@ export class SpriteList {
   }
 
   /**
+   * A ski or a board off the snow: the same picture `flat` lays down, carried `height` above the rules' zero and
+   * tipped `pitch` radians about its own middle, nose up positive. It is drawn among the standing things, just
+   * behind whoever is on it, and no corner of it goes under the snow.
+   */
+  plank(sheet: number, x: number, y: number, height: number, w: number, h: number, ox: number, oy: number, u0: number, v0: number, u1: number, v1: number,
+    rotation: number, pitch: number, tint: number, alpha: number, ground: HeightAt, lift = 0.35): void {
+    const depth = this.depth(x, y, height);
+    if (depth < -80 || depth > 3200) return;
+    const q = this.put(sheet, depth + 0.6, u0, v0, u1, v1, tint, alpha);
+    if (!q) return;
+    const at = (this.count - 1) * QUAD;
+    const c = Math.cos(rotation);
+    const s = Math.sin(rotation);
+    const run = Math.cos(pitch);
+    const rise = Math.sin(pitch);
+    for (let k = 0; k < 4; k++) {
+      const lx = (k === 0 || k === 3 ? -ox : 1 - ox) * w;
+      const ly = (k < 2 ? -oy : 1 - oy) * h;
+      const px = x + lx * run * c - ly * s;
+      const py = y + lx * run * s + ly * c;
+      q[at + k * 3] = px - this.origin[0];
+      q[at + k * 3 + 1] = py - this.origin[1];
+      q[at + k * 3 + 2] = Math.max(ground(px, py) + lift, height + lx * rise) - this.origin[2];
+    }
+    this.cull(at);
+  }
+
+  /**
    * A piece of the snow's own surface between four points already on it: a length of pressed track, the hollow of
    * a landing. `corners` holds x, y and height for the top left, top right, bottom right and bottom left of the
    * picture, from `at`; nothing is asked of the ground.

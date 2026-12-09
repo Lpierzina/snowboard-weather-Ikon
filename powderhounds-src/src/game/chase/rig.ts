@@ -30,6 +30,21 @@ const ESCAPE = { turns: [0.5, 1, 1.5, 2], pinned: 28, enough: 0.6, clear: 0.72, 
 export const BOOM_SCALE = 4.4;
 export const BOOM = { fallback: 34, min: 70, max: 290 } as const;
 const PITCH = { rest: 0.4, min: 0.1, steep: 1.3, max: 1.42 } as const;
+/**
+ * A Lead on skis or a board carrying real speed. `rush` is the range of speed past where the ordinary pace framing
+ * has given all it has: over it the camera stands a little further back, opens the lens a little more and leaves
+ * more of the picture above the rider. A hop up to `hop` high lifts the focus as far as it always did; above that
+ * the focus goes up with the rider, so a long drop is followed and not left behind. `tuck` and `dip` are how far
+ * the focus comes down with a rider folded into a tuck and with one landing.
+ */
+const MOMENTUM = { rush: [104, 172], boom: 30, lens: 0.035, above: 0.03, lag: 0.45, still: 0.75, hop: 36, tuck: 4, dip: 4.5 } as const;
+/**
+ * The snow the Lead is riding into, `seconds` ahead at their speed and never nearer than `near` nor further than
+ * `far`. When a roll or a lip between the lens and that snow hides it, the shot is raised a `step` at a time, no
+ * more than `steps` of them, until the line to it clears the snow between by `over` at each of `samples` places;
+ * `up` and `down` are how fast that comes in and goes again.
+ */
+const SIGHT = { from: 22, seconds: 0.95, near: 60, far: 180, clear: 5, over: 3, samples: 16, step: 0.07, steps: 4, up: 5, down: 1.6, facing: 0.25 } as const;
 const NEAR = 4;
 const FAR = 9000;
 const TOP_YAW = -Math.PI / 2;
@@ -81,10 +96,15 @@ export interface RigInput {
    * from a standing rider's to the machine's. `machine` is the sphere that holds that machine: the snowmobile's
    * unless it is given. The camera never comes inside it. `frame` is the smaller sphere the picture is fitted
    * round, for a machine big enough that standing back to hold all of it would put the camera up in the trees.
+   *
+   * `ride` is the Lead's own momentum on skis or a board, with `jump` their height off the snow. `travel` is the
+   * map angle they are moving along, which is not always where the camera looks; `tuck` and `compression` are
+   * 0..1 as the ride has them. Left out, the Lead is framed exactly as before there was any of it.
    */
   lead?: {
     groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number; direct?: boolean; vehicle?: number; distance?: number;
     machine?: { radius: number; height: number; frame?: number };
+    ride?: { travel: number; tuck: number; compression: number };
   };
 }
 
@@ -136,6 +156,8 @@ export class ChaseRig {
   private ahead = 0;
   private sled = 0;
   private ready = false;
+  /** How far the shot is raised, in radians, to see the snow ahead of a Lead at speed over a roll or a lip. */
+  rise = 0;
   /**
    * How far the camera has swung round the subject to get out from behind something, in radians: 0 with a clear
    * shot from straight behind. It is part of `yaw`, so whoever reads a stick against the picture sees it too.
@@ -184,10 +206,14 @@ export class ChaseRig {
     // Wide enough across on a tall phone, without stretching the edges on a wide desktop.
     const base = clamp(2 * Math.atan(Math.tan(0.4) / Math.min(1.9, aspect)) * 1.02, 0.86, 1.3);
     const pace = lead ? smooth(10, 106, input.speed) : 0;
+    const ride = lead && !((lead.vehicle ?? 0) > 0) ? lead.ride : undefined;
+    const rush = ride ? smooth(MOMENTUM.rush[0], MOMENTUM.rush[1], input.speed) : 0;
+    const tuck = ride && ride.tuck > 0 ? Math.min(1, ride.tuck) : 0;
+    const press = ride && ride.compression > 0 ? Math.min(1, ride.compression) : 0;
     this.room += ((lead?.groupRoom ?? 0) - this.room) * ease(3);
     this.side += ((lead?.groupSide ?? 0) - this.side) * ease(3);
     this.ahead += ((lead?.groupAhead ?? 0) - this.ahead) * ease(3);
-    const sprint = reduced ? 0 : lead ? (0.105 + 0.03 * sled) * pace + this.room * 0.045 : 0.07 * smooth(120, 205, input.speed);
+    const sprint = reduced ? 0 : lead ? (0.105 + 0.03 * sled) * pace + this.room * 0.045 + MOMENTUM.lens * rush : 0.07 * smooth(120, 205, input.speed);
     this.kick += (sprint - this.kick) * ease(2.5);
     const fov = base + (reduced ? 0 : this.kick);
 
@@ -205,17 +231,20 @@ export class ChaseRig {
     const ax = (usable.l + usable.r) / 2 - (lead && !reduced ? this.side * (usable.r - usable.l) * 0.08 : 0);
     // At speed, leave more of the picture above the Lead for the line they are riding into.
     const trail = this.ahead * (this.ahead < 0 ? 1 - pace : 1) * 0.035;
-    const ay = usable.t + (usable.b - usable.t) * (lead ? 0.64 + (reduced ? 0 : pace * 0.08 + trail) : 0.6);
+    const ay = usable.t + (usable.b - usable.t) * (lead ? 0.64 + (reduced ? 0 : pace * 0.08 + trail + MOMENTUM.above * rush) : 0.6);
 
     // Far enough back that all of her is inside what the HUD leaves clear.
     const focal = h / 2 / Math.tan(fov / 2);
     const room = Math.max(40, Math.min(ax - usable.l, usable.r - ax, ay - usable.t, usable.b - ay) - 10);
     const fit = (bound.radius * focal) / room;
     const want = Math.max(lead ? (200 + 34 * sled) * (lead.distance ?? 1)
-      + (reduced ? 0 : (58 + 26 * sled) * pace + 36 * this.room) : ChaseRig.boomFor(input.distance), fit);
+      + (reduced ? 0 : (58 + 26 * sled) * pace + 36 * this.room + MOMENTUM.boom * rush) : ChaseRig.boomFor(input.distance), fit);
 
     const ground = this.ground(pos.x, pos.y);
-    const fh = ground + bound.height + input.jump * (reduced ? 0.25 : 0.55);
+    const air = ride && input.jump > 0 ? input.jump : 0;
+    const fh = ground + bound.height + (ride
+      ? air - (reduced ? MOMENTUM.still : MOMENTUM.lag) * Math.min(air, MOMENTUM.hop) - (reduced ? 0 : MOMENTUM.tuck * tuck + MOMENTUM.dip * press)
+      : input.jump * (reduced ? 0.25 : 0.55));
     this.focusH = this.ready && Math.abs(fh - this.focusH) < 160 ? this.focusH + (fh - this.focusH) * ease(reduced ? 7 : 13) : fh;
     this.focusH = Math.max(ground + bound.height * 0.7, this.focusH);
     // The model changes immediately on mounting. Its clipping guard must cover the
@@ -289,8 +318,46 @@ export class ChaseRig {
       }
     } else this.swing = 0;
     const yaw = view;
-    const pitch = found.pitch;
-    const limit = found.limit;
+    let pitch = found.pitch;
+    let limit = found.limit;
+    if (ride) {
+      let over = 0;
+      const reach = clamp(input.speed * SIGHT.seconds, SIGHT.near, SIGHT.far);
+      if (input.speed > SIGHT.from && Math.cos(ride.travel - yaw) > SIGHT.facing) {
+        // The snow they will be on in a moment. Only the lie of the ground hides it here: a tree in the way is passed.
+        const tx = pos.x + Math.cos(ride.travel) * reach;
+        const ty = pos.y + Math.sin(ride.travel) * reach;
+        const tz = this.coarse(tx, ty) + SIGHT.clear;
+        const back = Math.min(found.limit, Math.max(minBoom, this.boom));
+        const hidden = (tilt: number): boolean => {
+          const ex = pos.x - Math.cos(yaw) * Math.cos(tilt) * back;
+          const ey = pos.y - Math.sin(yaw) * Math.cos(tilt) * back;
+          const ez = this.focusH + Math.sin(tilt) * back;
+          // What hides it is between the rider and it, so that stretch of the line is the one looked along closely.
+          const from = (back / (back + reach)) * 0.7;
+          for (let i = 1; i < SIGHT.samples; i++) {
+            const t = from + ((1 - from) * i) / SIGHT.samples;
+            if (ez + (tz - ez) * t < this.coarse(ex + (tx - ex) * t, ey + (ty - ey) * t) + SIGHT.over) return true;
+          }
+          return false;
+        };
+        if (hidden(found.pitch)) {
+          over = SIGHT.step * SIGHT.steps;
+          for (let k = 1; k < SIGHT.steps; k++) {
+            if (hidden(found.pitch + SIGHT.step * k)) continue;
+            over = SIGHT.step * k;
+            break;
+          }
+        }
+      }
+      this.rise += (over - this.rise) * ease(over > this.rise ? SIGHT.up : SIGHT.down);
+      if (this.rise > 0.004 && found.pitch < PITCH.steep) {
+        const raised = Math.min(PITCH.steep, found.pitch + this.rise);
+        const room = reachAt(yaw, raised, want);
+        // Not at the price of the shot itself: a raise that would pull the camera in on the rider is left alone.
+        if (room >= found.limit * 0.8) { pitch = raised; limit = room; }
+      }
+    } else this.rise = 0;
     let shown = this.pitch + (pitch - this.pitch) * ease(pitch > this.pitch ? 12 : 2.2);
     let available = shown === pitch ? limit : reachAt(yaw, shown, want);
     if (available < Math.max(28, minBoom) && limit > available) { shown = pitch; available = limit; }
