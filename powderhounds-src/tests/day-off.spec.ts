@@ -42,8 +42,8 @@ function lap(sim: DayOffSim): void {
 }
 
 describe('Day Off & First Tracks', () => {
-  it('registers a fifth scenario, spawns both characters by a ready lift and starts without patrol work', () => {
-    expect(SCENARIOS).toHaveLength(5);
+  it('registers First Tracks, spawns both characters by a ready lift and starts without patrol work', () => {
+    expect(SCENARIOS[4]).toMatchObject({ seed: FIRST_TRACKS_SEED, kind: 'day-off' });
     expect(scenarioKind(FIRST_TRACKS_SEED)).toBe('day-off');
     expect(createScenario(FIRST_TRACKS_SEED).name).toBe('Day Off & First Tracks');
     const sim = new DayOffSim();

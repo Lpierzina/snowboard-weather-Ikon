@@ -22,7 +22,7 @@ Use `/powderhounds/?seed=FIRST-TRACKS-1001` or choose **Day Off & First Tracks**
 
 Follow Bowl Gate, Bowl Bench and Toe Trail toward Hourglass Toe `(640, 2250)`. The double-black gate is below the Toe, on its own branch. The standing timber hems in the cut; the tightest part has only 15 m cleared on either side of the line, with wider sections at the dogleg and the runout. The Patrol Hut `(960, 4330)` marks the finish. Follow Base Flats back to the chair for another lap.
 
-The run has an independent patrol inspection and weather hold. It does not open the Hourglass Gully Rope Gate or replace Tower Trail or Toe Trail. Both Operations Maps draw the same route the simulation uses. At Hourglass Toe in `HOURGLASS-TOUR-0801`, use **Take Hourglass Timberline** when the expert group, gate, inspection and conditions permit. Otherwise follow the original Tower Trail descent.
+The run has an independent patrol inspection and weather hold. It does not open the Hourglass Gully Rope Gate or replace Tower Trail or Toe Trail. Both Operations Maps draw the same route the simulation uses. At Hourglass Toe, **Take Hourglass Timberline** is available only if the whole group is strong enough and the gate, inspection and conditions permit. The original `HOURGLASS-TOUR-0801` booking keeps its mixed-ability party and Tower Trail descent. Choose **The Hourglass Traverse — Expert Group** (`HOURGLASS-TOUR-EXPERT`) on the scenario board to ride with a qualified party.
 
 ## Falls and rescue
 

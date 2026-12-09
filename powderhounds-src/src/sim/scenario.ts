@@ -63,6 +63,7 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
   { seed: TOUR_SEED, kind: 'tour', title: 'Kestrel to the Cache', label: 'Guided tour', blurb: 'Kestrel to the Cache' },
   { seed: HOURGLASS_SEED, kind: 'tour', title: 'The Hourglass Traverse', label: 'Advanced tour', blurb: 'The Hourglass Traverse' },
   { seed: FIRST_TRACKS_SEED, kind: 'day-off', title: 'Day Off & First Tracks', label: 'Day Off & First Tracks', blurb: 'No guests. First chair with Moxie, fresh snow, and ten runs.' },
+  { seed: HOURGLASS_EXPERT_SEED, kind: 'tour', title: 'The Hourglass Traverse — Expert Group', label: 'Expert tour', blurb: 'Strong riders, with an optional double-black finish if Timberline is open.' },
 ];
 
 /** `tour` is the morning after: the storm has gone through and left its snow behind. */
