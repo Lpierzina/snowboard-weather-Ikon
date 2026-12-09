@@ -274,6 +274,7 @@ export class DayOffRescue {
     this.said.clear();
     s.waypoint = null;
     host.handToMoxie();
+    host.emit({ kind: 'day-off-rescue', cue: 'incident' });
     host.log('rescue', `${s.dayOff!.rescue.summary} and did not get up.`);
     host.toast('The Lead is down and not getting up. You have Moxie.', 'warn');
     host.say('Dispatch', 'Lead, radio check. … Lead, radio check.', 'warn');
@@ -383,6 +384,7 @@ export class DayOffRescue {
     s.facts.tomasFrom = from;
     r.times.rolledAt = s.clock.shift;
     r.stage = 'responding';
+    host.emit({ kind: 'day-off-rescue', cue: 'responding' });
     const nav = this.roadIn(closures);
     if (nav) {
       this.takeRoad(nav, closures);
@@ -808,6 +810,7 @@ export class DayOffRescue {
     t.path = [];
     t.pathIndex = 0;
     t.status = `Standing by at the ${NODE_NAMES.aid}`;
+    host.emit({ kind: 'day-off-rescue', cue: 'handoff' });
     host.emit({ kind: 'delivered', mode: 'sled' });
     host.log('evac', `The Lead handed off at the ${NODE_NAMES.aid} by Tomas and the sled. Condition: ${patient.condition}.`);
     host.say('Tomas', `The Lead is with the ${NODE_NAMES.aid}. Condition ${patient.condition.toLowerCase()}. Handed off.`, 'good');
