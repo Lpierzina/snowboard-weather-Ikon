@@ -60,18 +60,18 @@ function runScore(run: DayOffResult, note: RunNote | null): string {
 function runFacts(run: DayOffResult, full = false): string {
   return `<dl class="stats">
     <div><dt>Distance</dt><dd>${metres(run.distance)}</dd></div>
-    <div><dt>Vertical</dt><dd>${metres(run.drop)}</dd></div>
     <div><dt>Top speed</dt><dd>${kmh(run.topSpeed)} km/h</dd></div>
     <div><dt>Clean carves</dt><dd>${run.cleanCarves}</dd></div>
+    <div><dt>Features</dt><dd>${featureText(run)}</dd></div>
+    <div><dt>Landings</dt><dd>${airText(run)}</dd></div>
+    <div><dt>Moxie’s jumps</dt><dd>${run.moxieJumps}</dd></div>
+    <div><dt>Falls</dt><dd>${run.falls || 'Clean run'}</dd></div>
+    ${full ? `<div><dt>Vertical</dt><dd>${metres(run.drop)}</dd></div>
     <div><dt>Best carve radius</dt><dd>${run.bestCarve === null ? '—' : `${Math.round(run.bestCarve)} m`}</dd></div>
     <div><dt>Descent time</dt><dd>${descentTime(run.elapsed)}${run.full ? '' : ' <small>not a full descent of the line</small>'}</dd></div>
-    <div><dt>Features</dt><dd>${featureText(run)}</dd></div>
-    <div><dt>Air</dt><dd>${airText(run)}</dd></div>
     <div><dt>Snow</dt><dd>${esc(SNOW[run.snow].label)}</dd></div>
-    <div><dt>Falls</dt><dd>${run.falls || 'Clean run'}</dd></div>
-    ${full ? `<div><dt>Time moving</dt><dd>${clockText(run.time)}</dd></div>
-    <div><dt>On</dt><dd>${run.gear === 'board' ? 'Snowboard' : 'Skis'}</dd></div>
-    ${run.moxieJumps ? `<div><dt>Moxie’s jumps</dt><dd>${run.moxieJumps}</dd></div>` : ''}` : ''}
+    <div><dt>Time moving</dt><dd>${clockText(run.time)}</dd></div>
+    <div><dt>On</dt><dd>${run.gear === 'board' ? 'Snowboard' : 'Skis'}</dd></div>` : ''}
   </dl>`;
 }
 
@@ -117,11 +117,11 @@ export function dayOffPanel(app: App): string {
   const done = day.stage === 'run-complete';
   const last = day.results.at(-1);
   // After a run both ways on are offered, with why not: Replay lines the same run up again, Finish ends the day.
-  const finish = done ? button('day-finish', 'Finish', { small: true, reason: sim.checkFinishDay(), hint: 'End the day at the lodge' })
+  const finish = done ? button('day-finish', 'Finish the day', { small: true, reason: sim.checkFinishDay(), hint: 'End the day at the lodge' })
     : sim.checkFinishDay() ? '' : button('day-finish', 'Finish the day', { small: true });
-  const replay = done && last ? button('day-replay', `Replay ${DAY_OFF_LINES[last.line].name}`, {
+  const replay = done && last ? button('day-replay', 'Ride again', {
     small: true, selected: day.replay === last.line, reason: sim.checkReplay(),
-    hint: day.replay === last.line ? 'Lined up for the next chair' : 'Same line from the next chair',
+    hint: day.replay === last.line ? 'Lined up for the next chair' : `Replay ${DAY_OFF_LINES[last.line].name} from the next chair`,
   }) : '';
   const interact = !app.touch && !app.playingMoxie ? sim.currentInteraction() : null;
   const boarding = interact?.id === 'board-lift' ? button('interact', interact.label, {
