@@ -653,7 +653,7 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
     if (r.touching <= 0 && sideImpact > RIDE_RULES.bumpAt) r.bumps++;
     r.touching = RIDE_RULES.touchGap;
   }
-  const landing = judgeLanding(air, r.speed, groundGrade(r.pos, d), sideImpact);
+  const landing = judgeLanding(air, r.speed, groundGrade(r.pos, d), sideImpact, groundAt(r.pos));
   if (res.hit && landing.quality === 'clean') landing.quality = 'rough';
   out.landing = landing;
   r.air = null;

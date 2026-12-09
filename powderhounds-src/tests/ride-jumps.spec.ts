@@ -80,6 +80,14 @@ describe('terrain flight', () => {
     expect(ride.speed).toBeGreaterThan(0);
   });
 
+  it('distinguishes vertical drop from valid jump clearance', () => {
+    const start = add(home.lip, scale(home.forward, -35));
+    const air = launchRide(start, home.forward, 55, null)!;
+    air.peak = 13;
+    expect(judgeLanding(air, 55, 0, 0, air.startZ)).toMatchObject({ height: 13, drop: 0 });
+    expect(judgeLanding(air, 55, 0, 0, air.startZ - 30)).toMatchObject({ height: 13, drop: 30 });
+  });
+
   it('cannot cross a closed strip while airborne or record a landing on it', () => {
     const start = add(home.lip, scale(home.forward, -35));
     const snow = field();

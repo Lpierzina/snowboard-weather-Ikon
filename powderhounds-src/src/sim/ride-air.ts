@@ -8,6 +8,7 @@ export const POP_SPEED = 22;
 
 export interface AirborneRide {
   z: number;
+  startZ: number;
   vertical: number;
   height: number;
   peak: number;
@@ -18,7 +19,10 @@ export interface AirborneRide {
 
 export interface RideLanding {
   quality: 'clean' | 'rough' | 'fall';
+  /** Peak clearance above the terrain directly under the rider. */
   height: number;
+  /** Net drop from takeoff to landing, independent of how high the rider popped. */
+  drop: number;
   impact: number;
   feature: string | null;
 }
@@ -35,14 +39,15 @@ export function launchRide(at: Vec, direction: Vec, speed: number, feature: Natu
   if (!Number.isFinite(grade) || Math.abs(grade) > (feature ? 0.95 : 0.73)) return null;
   // The actual approach supplies tangent velocity. Pop/roll adds only vertical separation, never forward speed.
   const kick = feature ? clamp(6 + speed * 0.11, 10, 17) : clamp(13 + speed * 0.06, 14, 21);
-  return { z: groundAt(at) + 0.025, vertical: speed * grade + kick, height: 0.025, peak: 0, pitch: Math.atan(grade),
+  const startZ = groundAt(at);
+  return { z: startZ + 0.025, startZ, vertical: speed * grade + kick, height: 0.025, peak: 0, pitch: Math.atan(grade),
     duration: 0, feature: feature?.id ?? null };
 }
 
-export function judgeLanding(air: AirborneRide, speed: number, grade: number, sideImpact = 0): RideLanding {
+export function judgeLanding(air: AirborneRide, speed: number, grade: number, sideImpact = 0, landedAt = air.z): RideLanding {
   const verticalImpact = Math.max(0, grade * speed - air.vertical) / Math.hypot(1, grade);
   const impact = Math.hypot(verticalImpact, sideImpact);
   const off = Math.abs(Math.atan(grade) - air.pitch);
   const quality = impact > 45 || off > 1.01 ? 'fall' : impact > 35 || off > 0.63 || sideImpact > 9 ? 'rough' : 'clean';
-  return { quality, impact, height: air.peak, feature: air.feature };
+  return { quality, impact, height: air.peak, drop: Math.max(0, air.startZ - landedAt), feature: air.feature };
 }
