@@ -9,13 +9,15 @@ import { crestY, elevation } from '../src/sim/relief';
 import { EDGES, KESTREL_RIBS, LANDMARKS, NODES, PLAY_BOUNDS, ROCKS, ZONES, gullyFloor, zoneAt } from '../src/sim/resort';
 import type { LandmarkId, ZoneId } from '../src/sim/resort';
 import { SCULPT, rockAt, terrainHeight } from '../src/sim/terrain-height';
+import { TIMBERLINE_ID } from '../src/sim/timberline';
 
 const sculpt = (x: number, y: number): number => terrainHeight(x, y) - elevation(x, y);
 
-/** Every route, sampled every few metres. */
+/** Established routes sampled every few metres. Timberline has its own rock bypass and corridor tests. */
 function routePoints(): { x: number; y: number }[] {
   const out: { x: number; y: number }[] = [];
   for (const edge of EDGES) {
+    if (edge.id === TIMBERLINE_ID) continue;
     for (let i = 0; i < edge.points.length - 1; i++) {
       const a = edge.points[i];
       const b = edge.points[i + 1];
