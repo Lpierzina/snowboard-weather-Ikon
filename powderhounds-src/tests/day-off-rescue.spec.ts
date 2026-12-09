@@ -566,7 +566,8 @@ describe('when the way is shut', () => {
     const r = fallAt(sim, at);
     const s = sim.state;
     s.zones['spruce-glades'].status = 'closed';
-    s.slides.push({ id: 9002, zoneId: 'spruce-glades', kind: 'natural', progress: 0.2, duration: TUNING.slideSeconds });
+    // Keep this test release running long enough for Tomas to reach its rope.
+    s.slides.push({ id: 9002, zoneId: 'spruce-glades', kind: 'natural', progress: 0.2, duration: 300 });
     bark(sim);
     run(sim, never, 90, (now) => {
       expect(zoneAt(s.tomas.pos)?.id).not.toBe('spruce-glades');
@@ -796,6 +797,7 @@ describe('a slide that takes the Lead', () => {
     s.player.pos = { ...LAST_SEEN };
     s.moxie.pos = { ...NODES.plaza };
     release(sim);
+    s.slides[0].duration = 300;
     expect(sim.reportCaught('north-bowl')).toEqual({ ok: true });
     s.player.pos = { ...UNDER };
     expect(sim.reportBuried()).toEqual({ ok: true });
