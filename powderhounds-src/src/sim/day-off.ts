@@ -320,6 +320,9 @@ export class DayOffSim extends MissionSim {
 
   /** The Lead cannot be played, whatever would normally hold the switch up. The fall's own "unhurt" line is taken back. */
   private handToMoxie(): void {
+    this.dropRun();
+    this.day.replay = null;
+    this.dismissIntro();
     this.stopLead();
     this.events = this.events.filter((e) => !(e.kind === 'toast' && e.text.includes('Unhurt')));
     if (this.state.control.owner !== 'lead') return;
@@ -448,6 +451,10 @@ export class DayOffSim extends MissionSim {
 
   protected override allowsRideFlight(at: Vec): boolean {
     return this.groundOpen(at);
+  }
+
+  protected override dogGroundOpen(at: Vec): boolean {
+    return super.dogGroundOpen(at) && !(timberlineShut(this.state.timberline) && onTimberline(at));
   }
 
   private measure(from: Vec, out: RideResult | null, dt: number): void {

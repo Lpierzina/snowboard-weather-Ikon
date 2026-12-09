@@ -12,6 +12,7 @@ import { LIFTS } from '../src/sim/lifts';
 import { elevation } from '../src/sim/relief';
 import { ITINERARIES, NODES, zoneAt } from '../src/sim/resort';
 import type { RideResult } from '../src/sim/riding';
+import { TIMBERLINE, TIMBERLINE_APPROACH, TIMBERLINE_ID } from '../src/sim/timberline';
 
 const MAIN = LIFTS['summit-express'];
 const DT = 1 / 20;
@@ -76,6 +77,7 @@ function reach(sim: DayOffSim, target: Vec, range: number, seconds: number, stor
 }
 
 function wayDown(id: DayOffLine): Vec[] {
+  if (id === TIMBERLINE_ID) return [...TIMBERLINE_APPROACH.slice(1, -1), ...TIMBERLINE.line.slice(1)];
   const it = ITINERARIES.find((candidate) => candidate.id === id)!;
   return it.zoneId ? [...it.approach.slice(1, -1), ...it.descent] : it.approach.slice(1);
 }
@@ -193,6 +195,26 @@ describe('Day Off measurements', () => {
     expect(best.cleanScore).toBe(Math.max(...[first, second].filter((run) => run.falls === 0).map((run) => run.score)));
     // The clock is the day's own: the second run's time of day is later, its weather its own.
     expect(second.hour).toBeGreaterThan(first.hour);
+  });
+
+  it('discards an interrupted lap at the incident and leaves the prior personal best untouched', () => {
+    const sim = new DayOffSim();
+    const storage = new MemoryStorage();
+    const store = new DayOffStore(storage);
+    chair(sim, store);
+    lap(sim, 'homeward', store);
+    const saved = storage.saved;
+    toChair(sim, store);
+    chair(sim, store);
+    expect(sim.selectLine('homeward').ok).toBe(true);
+    reach(sim, wayDown('homeward')[1], 30, 55, store);
+    expect(sim.day.current!.distance).toBeGreaterThan(0);
+    expect(sim.reportHazard({ kind: 'rock', impact: 110 }).ok).toBe(true);
+    expect(sim.state.control.owner).toBe('moxie');
+    expect(sim.day.current).toBeNull();
+    expect(sim.day.unfinished).toBe(1);
+    expect(store.sync(sim.day)).toEqual([]);
+    expect(storage.saved).toBe(saved);
   });
 
   it('does not credit a line to a run that touched it and went another way', () => {
