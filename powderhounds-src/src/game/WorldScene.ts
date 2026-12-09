@@ -1220,7 +1220,7 @@ export class WorldScene extends Phaser.Scene {
     const at = cat ? s.cat.pos : lead ? s.player.pos : m.pos;
     const mounted = s.player.mode === 'snowmobile';
     const motion = s.snowmobile.motion;
-    const parked = s.tour?.parkedSled;
+    const parked = s.tour?.parkedSled ?? s.dayOff?.rescue?.parked;
     const sled = parked ?? s.snowmobile;
     const recoveryTow = s.snowmobile.recovery?.rope.hitched;
     const dig = s.player.channel?.kind === 'shovel-snowmobile' ? s.player.channel : null;
@@ -2862,6 +2862,7 @@ export class WorldScene extends Phaser.Scene {
     const k = this.actorScale();
     const p = s.player;
     const f = this.facingX;
+    const rescue = s.dayOff?.rescue;
 
     const playerSide = this.seenFacing(p.facing).x;
     if (Math.abs(playerSide) > 0.25) f.player = playerSide > 0 ? 1 : -1;
@@ -2886,15 +2887,15 @@ export class WorldScene extends Phaser.Scene {
       this.place(this.player, p.pos, k);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
-    this.player.setVisible(p.mode !== 'snowcat');
-    this.contactShadow(this.playerShadow, p.pos, k, p.mode === 'snowmobile' ? 1.5 : 0.8, 0.95, p.mode !== 'snowcat');
+    this.player.setVisible(!rescue && p.mode !== 'snowcat');
+    this.contactShadow(this.playerShadow, p.pos, k, p.mode === 'snowmobile' ? 1.5 : 0.8, 0.95, this.player.visible);
 
     const sledSide = this.seenFacing(s.snowmobile.facing).x;
     if (Math.abs(sledSide) > 0.25) f.snowmobile = sledSide > 0 ? 1 : -1;
     // A tour starts at the top of the lift on skis: the snowmobile stays in the shed. The one out on a tour is
     // Tomas's, standing where its tracks ran out while he goes on from there on foot.
-    const parked = s.tour?.parkedSled ?? null;
-    this.snowmobile.setVisible(parked ? s.phase !== 'debrief' : p.mode !== 'snowmobile' && !s.tour);
+    const parked = s.tour?.parkedSled ?? rescue?.parked ?? null;
+    this.snowmobile.setVisible(parked ? s.phase !== 'debrief' : p.mode !== 'snowmobile' && !s.tour && !rescue);
     this.place(this.snowmobile, parked ? parked.pos : s.snowmobile.pos, k, parked ? false : f.snowmobile < 0);
 
     // Moxie
@@ -2953,13 +2954,15 @@ export class WorldScene extends Phaser.Scene {
     const tomasSide = this.seenFacing(t.facing).x;
     if (Math.abs(tomasSide) > 0.25) f.tomas = tomasSide > 0 ? 1 : -1;
     // Pulling the sled out by hand, he is on foot with the rope over his shoulder: the snowmobile is where he left it.
-    const hauling = t.state === 'transport' && !!s.tour?.transport?.hauling;
-    const riding = !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport' || t.state === 'vehicle-recovery');
+    const hauling = t.state === 'transport' && !!(rescue?.hauling || s.tour?.transport?.hauling);
+    const riding = rescue ? rescue.travel === 'snowmobile' && !hauling
+      : !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport' || t.state === 'vehicle-recovery');
     const walked = this.tomasLast !== null && dist(this.tomasLast, t.pos) > 0.04;
     this.tomasLast = { ...t.pos };
     if (riding && !this.mapActors) this.setFrame(this.tomas, 'snowmobile-tomas');
     else if (this.actorInView(t.pos)) {
-      const working = t.state === 'on-scene' && !!s.search.strike && !s.patient && dist(t.pos, s.search.strike) < 80;
+      const working = rescue?.stage === 'stabilizing' || rescue?.stage === 'packaging'
+        || (t.state === 'on-scene' && !!s.search.strike && !s.patient && dist(t.pos, s.search.strike) < 80);
       const pose: RiderPose = hauling ? 'sled' : walked ? 'walk' : working ? 'assist'
         : t.state === 'rechecking' ? 'inspect' : this.animT < this.tomasRadioUntil ? 'radio' : 'stand';
       this.characters.rider(this.tomas, 'tomas', 'foot', this.actorHeading(t.pos, t.facing), pose);
@@ -3013,7 +3016,7 @@ export class WorldScene extends Phaser.Scene {
     this.patient.setVisible(!!patient && patient.carrier === 'snow');
     this.sled.setVisible(!!patient && patient.carrier === 'sled');
     if (patient?.carrier === 'snow') this.place(this.patient, patient.pos, k);
-    if (patient?.carrier === 'sled') this.place(this.sled, patient.pos, k, f.player < 0);
+    if (patient?.carrier === 'sled') this.place(this.sled, patient.pos, k, (rescue ? f.tomas : f.player) < 0);
 
     // Everyone already dug out and stabilised waits where they were found, sheltered, for the follow-up team.
     this.sheltered.forEach((img, i) => {
@@ -3401,6 +3404,15 @@ export class WorldScene extends Phaser.Scene {
   private syncLead(s: MissionState, dt: number, gk: number, budget: { spacing: number; points: number; perBite: number }, cap: number, fx: boolean): void {
     const p = s.player;
     const rider = this.leadRider;
+    if (s.dayOff?.rescue) {
+      // The patient or their sled is drawn by syncActors. A buried Lead has no surface figure.
+      this.unseat(rider);
+      rider.gear.setVisible(false);
+      rider.gear2.setVisible(false);
+      this.breakTrack(rider);
+      rider.owed = 0;
+      return;
+    }
     const transit = this.leadTransit;
     const aboard = transit?.passenger ?? null;
     const lift = transit && aboard ? LIFTS[transit.id] : null;
@@ -4548,7 +4560,7 @@ export class WorldScene extends Phaser.Scene {
     drawNavOverlay(g, navView(this.app), px, this.animT, still);
 
     // You are here.
-    const p = s.player.pos;
+    const p = s.dayOff?.rescue ? s.moxie.pos : s.player.pos;
     const pulse = still ? 0.5 : (Math.sin(this.animT * 3) + 1) / 2;
     g.lineStyle(2.4 * px, 0xffffff, 0.95);
     g.strokeCircle(p.x, p.y - 8 * px, (17 + pulse * 5) * px);
@@ -4908,13 +4920,14 @@ export class WorldScene extends Phaser.Scene {
     const area = s.incident && !s.patient ? s.incident.searchArea : null;
     actor('Search area', area ? { x: area.center.x, y: area.center.y + area.radius } : null, 0, 4, 0);
     actor('Last seen', s.incident && !s.patient ? s.incident.lastKnown : null, 0, 14, 0.1);
-    actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
-    actor('You', s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
+    const rescueDog = s.dayOff?.rescue ? s.moxie.pos : null;
+    actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, rescueDog ?? s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
+    actor('You', rescueDog ?? s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
     actor('Helicopter', s.heli.state === 'inbound' || s.heli.state === 'landed' ? s.heli.pos : null, 50, 3, 1.6);
     actor('Drone', droneAirborne(s.drone) ? s.drone.pos : null, 0, 8, 1.7);
     actor('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 58, 3, 4);
-    actor('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
-    actor('Tomas', dist(s.tomas.pos, s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
+    actor('Moxie', rescueDog || s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
+    actor('Tomas', dist(s.tomas.pos, rescueDog ?? s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
     const tour = s.tour;
     if (tour) {
       const group = this.groupCentre(s, tour);
