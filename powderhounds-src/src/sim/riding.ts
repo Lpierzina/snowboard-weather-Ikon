@@ -20,9 +20,11 @@
 
 import type { Vec } from './geometry';
 import { clamp, smoothstep } from './geometry';
+import { crossedFeature } from './natural-features';
 import type { Hit } from './obstacles';
 import { OBSTACLE, clearAt, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import { slopeAt } from './relief';
+import { AIR_GRAVITY, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, type AirborneRide, type RideLanding } from './ride-air';
 import type { SnowField, Surface, SurfaceFeel } from './snow';
 import { SNOW } from './snow';
 import type { RiderKind } from './types';
@@ -296,6 +298,8 @@ export interface RideState {
   pushPose: number;
   pushCooldown: number;
   pushSide: -1 | 1;
+  air: AirborneRide | null;
+  compression: number;
   /** The snow and the pitch under the rider, and the grade along their heading: positive downhill, negative uphill. */
   surface: Surface;
   pitch: number;
@@ -341,6 +345,10 @@ export interface RideInput {
   tuck?: number;
   /** Hold for rhythmic low-speed pole plants or one-foot kicks. */
   push?: boolean;
+  pop?: boolean;
+  naturalJumps?: boolean;
+  /** Applies just as strictly to a swept airborne path as to a ground approach. */
+  allowed?: (pos: Vec) => boolean;
   /** A spot to ride to when nothing is being steered, and whether it is passed through or stopped on. */
   target: Vec | null;
   through: boolean;
@@ -356,6 +364,10 @@ export interface RideResult {
   /** The target was reached and should be dropped. */
   arrived: boolean;
   pushed?: boolean;
+  launched?: boolean;
+  landing?: RideLanding;
+  impact?: number;
+  closed?: boolean;
 }
 
 export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 }): RideState {
@@ -376,6 +388,8 @@ export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 })
     pushPose: 0,
     pushCooldown: 0,
     pushSide: -1,
+    air: null,
+    compression: 0,
     surface: 'groomed',
     pitch: 0,
     grade: 0,
@@ -586,7 +600,59 @@ export function paceFactor(kind: RiderKind, downhill: number, pitch: number, sur
   return (1 + steep * T.pitchGain * Math.max(0, downhill)) * soft;
 }
 
-function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, out: RideResult): void {
+function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void {
+  const air = r.air!;
+  const stick = Math.hypot(input.steer.x, input.steer.y) >= 0.01 ? input.steer
+    : input.carve != null && Math.abs(input.carve) > RIDE_RULES.carveDead ? carveLine(input.carve) : null;
+  const aim = stick ? wrap(Math.atan2(stick.y, stick.x) - r.heading) : 0;
+  r.heading = wrap(r.heading + clamp(aim * 1.4, -0.5, 0.5) * dt);
+  const d = headingVec(r);
+  const speed = r.speed;
+  r.speed = Math.max(0, speed - Math.min(7, speed * 0.07) * dt);
+  const to = { x: r.pos.x + d.x * r.speed * dt, y: r.pos.y + d.y * r.speed * dt };
+  // Air clears snow, not closures, trees, cliff bands, buildings or boundary walls.
+  if (input.allowed && !input.allowed(to)) {
+    out.closed = true;
+    haltRide(r);
+    return;
+  }
+  const res = moveThrough(r.pos, to, OBSTACLE.rider, true);
+  const moved = Math.hypot(res.pos.x - r.pos.x, res.pos.y - r.pos.y);
+  r.pos = res.pos;
+  r.odometer += moved;
+  out.moved += moved;
+  air.z += (air.vertical - AIR_GRAVITY * dt / 2) * dt;
+  air.vertical -= AIR_GRAVITY * dt;
+  air.duration += dt;
+  air.height = air.z - groundAt(r.pos);
+  air.peak = Math.max(air.peak, air.height);
+  const pitch = Math.atan2(air.vertical, Math.max(r.speed, 1));
+  air.pitch += (clamp(pitch, -0.7, 0.5) - air.pitch) * (1 - Math.exp(-5 * dt));
+  if (air.height > 0 && !res.hit) return;
+
+  const sideImpact = res.hit ? speed * Math.max(0, -d.x * res.hit.normal.x - d.y * res.hit.normal.y) : 0;
+  if (res.hit) {
+    r.lastHit = out.hit = res.hit;
+    out.impact = sideImpact;
+    if (r.touching <= 0 && sideImpact > RIDE_RULES.bumpAt) r.bumps++;
+    r.touching = RIDE_RULES.touchGap;
+  }
+  const landing = judgeLanding(air, r.speed, groundGrade(r.pos, d), sideImpact);
+  if (res.hit && landing.quality === 'clean') landing.quality = 'rough';
+  out.landing = landing;
+  r.air = null;
+  r.compression = clamp(0.35 + landing.impact / 48, 0.35, 1);
+  if (landing.quality === 'fall') {
+    r.tumbles++;
+    r.down = RIDE_RULES.tumbleTime;
+    r.speed = 0;
+    out.tumbled = true;
+  } else {
+    r.speed *= landing.quality === 'clean' ? 0.97 : res.hit ? 0.28 : 0.64;
+  }
+}
+
+function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, out: RideResult, pop: boolean): void {
   const T = RIDE[r.kind];
   const slope = slopeAt(r.pos);
   const surface = snow.surfaceAt(r.pos);
@@ -597,6 +663,12 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   r.sinceRelease += dt;
   r.pushPose = Math.max(0, r.pushPose - dt);
   r.pushCooldown = Math.max(0, r.pushCooldown - dt);
+  r.compression = Math.max(0, r.compression - dt * 3);
+
+  if (r.air) {
+    fly(r, input, dt, out);
+    return;
+  }
 
   if (r.down > 0) {
     r.down = Math.max(0, r.down - dt);
@@ -791,11 +863,33 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   const stride = r.speed * dt;
   if (stride <= 1e-6) return;
   const from = r.pos;
-  const res = moveThrough(from, { x: from.x + hx * stride, y: from.y + hy * stride }, OBSTACLE.rider, true);
+  const to = { x: from.x + hx * stride, y: from.y + hy * stride };
+  if (input.allowed && !input.allowed(to)) {
+    out.closed = true;
+    haltRide(r);
+    return;
+  }
+  if (r.speed >= POP_SPEED && !out.landing && !input.target && brake < 0.12 && !skid && Math.abs(r.lean) < 0.58 && r.pushPose <= 0) {
+    const facing = { x: hx, y: hy };
+    const feature = input.naturalJumps ? crossedFeature(from, to, facing, r.speed) : null;
+    if ((pop || feature) && clearAt(to)) {
+      r.air = launchRide(from, facing, r.speed, feature);
+      if (r.air) {
+        r.tuck = r.lean = r.intensity = r.braking = r.turnRate = 0;
+        r.side = 0;
+        r.phase = 'glide';
+        out.launched = true;
+        fly(r, input, dt, out);
+        return;
+      }
+    }
+  }
+  const res = moveThrough(from, to, OBSTACLE.rider, true);
   if (res.hit) {
     const n = res.hit.normal;
     const square = Math.max(0, -(hx * n.x + hy * n.y));
     const impact = r.speed * square;
+    out.impact = Math.max(out.impact ?? 0, impact);
     r.lastHit = res.hit;
     out.hit = res.hit;
     // Sliding along something is one touch, however long it lasts.
@@ -844,7 +938,7 @@ export function stepRide(r: RideState, input: RideInput, snow: SnowField, dt: nu
   if (dt <= 0) return out;
   const n = Math.max(1, Math.ceil(dt / RIDE_RULES.step - 1e-9));
   const h = dt / n;
-  for (let i = 0; i < n; i++) substep(r, input, snow, h, out);
+  for (let i = 0; i < n; i++) substep(r, input, snow, h, out, i === 0 && !!input.pop);
   return out;
 }
 
@@ -857,6 +951,8 @@ export function haltRide(r: RideState): void {
   r.braking = 0;
   r.tuck = 0;
   r.pushPose = r.pushCooldown = 0;
+  r.air = null;
+  r.compression = 0;
   r.side = 0;
   r.strain = 0;
   r.stalled = 0;

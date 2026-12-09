@@ -150,7 +150,7 @@ export function rideFeel(ride: RideState, wasAggressive = false): RideFeel {
   const F = RIDE_FEEL;
   const carve = silent();
   const rough = silent();
-  if (ride.down > 0 || ride.speed < F.minSpeed) return { carve, rough, grade: 'none' };
+  if (ride.air || ride.down > 0 || ride.speed < F.minSpeed) return { carve, rough, grade: 'none' };
   const pace = clamp(ride.speed / RIDE[ride.kind].down, 0, 1);
   const i = ride.intensity;
   const aggressive = ride.side !== 0 && ride.phase !== 'brake' && i >= (wasAggressive ? F.aggressiveBelow : F.aggressiveFrom);
@@ -299,7 +299,8 @@ export class SimHaptics {
       case 'ride':
         // The Lead riding by themselves is theirs to feel, not the hands that are on Moxie.
         if (dog) break;
-        if (event.cue === 'push') this.cue('ride-push', 'event', 'ride:push');
+        if (event.cue === 'push' || event.cue === 'takeoff' || event.cue === 'land' || event.cue === 'hard-land')
+          this.cue(`ride-${event.cue}`, 'event', `ride:${event.cue}`);
         else if (event.cue === 'tumble') this.cue('ride-tumble', 'event', 'ride:tumble');
         else if (event.cue === 'bump') {
           // How hard it was is the speed the rider had before the hit took it.

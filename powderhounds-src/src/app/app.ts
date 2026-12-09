@@ -1397,6 +1397,7 @@ export class App {
       else if (p.hit(XB.up)) this.overlay = 'commands';
       return;
     }
+    if (this.dayOff && p.hit(XB.rb) && this.sim.requestRidePop()) return;
     if (this.dayOff && (p.hit(XB.up) || p.hit(XB.x))) this.padHud = true;
     else if (cycle && !this.playground && !this.dayOff) this.cycleTool(cycle);
     else if (p.hit(XB.up)) this.overlay = 'commands';
@@ -1420,6 +1421,7 @@ export class App {
       // In reach of a search, on foot, with no tool picked and nothing else asking for A, A is the Echo Probe.
       else if (probeTakesA(this)) this.useAbility('probe');
       else if (!this.sim.currentInteraction() && this.sim.canPropelRide()) this.padPushHeld = true;
+      else if (!this.sim.currentInteraction() && this.sim.requestRidePop()) return;
       else {
         this.padDigHeld = this.sim.currentInteraction()?.id === 'dig';
         this.interact();
@@ -1632,7 +1634,8 @@ export class App {
         this.sound.play('found');
         break;
       case 'ride':
-        this.sound.play(event.cue === 'bump' || event.cue === 'tumble' ? event.cue : 'click');
+        this.sound.play(event.cue === 'hard-land' || event.cue === 'land' ? 'bump'
+          : event.cue === 'bump' || event.cue === 'tumble' ? event.cue : 'click');
         break;
       case 'delivered':
       case 'rescued':
@@ -2601,6 +2604,7 @@ export class App {
       this.keys.add(e.code);
       return;
     }
+    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && this.sim.requestRidePop()) return;
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();

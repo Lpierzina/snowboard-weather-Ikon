@@ -11,6 +11,9 @@ export type HapticPatternId =
   | 'ride-impact'
   | 'ride-tumble'
   | 'ride-push'
+  | 'ride-takeoff'
+  | 'ride-land'
+  | 'ride-hard-land'
   | 'sled-engine'
   | 'sled-rough'
   | 'sled-traction'
@@ -142,6 +145,9 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   }),
   // --- the ride ---------------------------------------------------------------
   'ride-push': pattern('ride-push', 18, { segments: [{ ms: 56, weak: .22, to: { weak: .05 } }], cooldownMs: 300 }),
+  'ride-takeoff': pattern('ride-takeoff', 23, { segments: [{ ms: 52, weak: .38, to: { weak: .08 } }], cooldownMs: 180 }),
+  'ride-land': pattern('ride-land', 29, { segments: [{ ms: 60, strong: .37, weak: .24 }, { ms: 46, weak: .12 }], cooldownMs: 180 }),
+  'ride-hard-land': pattern('ride-hard-land', 35, { segments: [{ ms: 85, strong: .67, weak: .27 }, { ms: 68, strong: .22 }], cooldownMs: 220 }),
   /** A new edge bites: one light tick, under the finger on the side of the turn. */
   'carve-gentle': pattern('carve-gentle', 20, {
     segments: [{ ms: 45, weak: 0.22, leftTrigger: 0.3, rightTrigger: 0.3, to: { weak: 0.08, leftTrigger: 0.1, rightTrigger: 0.1 } }],

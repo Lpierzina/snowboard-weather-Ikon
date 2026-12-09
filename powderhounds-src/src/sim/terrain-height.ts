@@ -8,6 +8,7 @@
 
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, distanceToPolygonEdge, pointInPolygon, polygonBounds } from './geometry';
+import { featureRelief, featureRock } from './natural-features';
 import { crestY, elevation, fbm, smoothstep } from './relief';
 import { HOURGLASS_CLIFFS, KESTREL_RIBS, ROCKS, WORLD, gullyFloor, routeClearance } from './resort';
 import { snowFeatureHeight } from './snow-features';
@@ -143,7 +144,7 @@ function eastSpur(x: number, y: number): number {
  */
 export function rockAt(x: number, y: number): number {
   const apron = wallApron(x, y);
-  return Math.max(wallAt(x, y), apron * 0.54, buttressAt(x, y) * 0.88, ribAt(x, y), cliffAt(x, y), eastSpur(x, y) * 0.63);
+  return Math.max(wallAt(x, y), apron * 0.54, buttressAt(x, y) * 0.88, ribAt(x, y), cliffAt(x, y), eastSpur(x, y) * 0.63, featureRock(x, y));
 }
 
 /**
@@ -151,7 +152,7 @@ export function rockAt(x: number, y: number): number {
  * time for the same point. World coordinates stay the authority: this adds a third number to them.
  */
 export function terrainHeight(x: number, y: number): number {
-  let h = elevation(x, y) + snowFeatureHeight(x, y);
+  let h = elevation(x, y) + snowFeatureHeight(x, y) + featureRelief(x, y);
 
   // The summit ridge: the skyline the painter drew as a line becomes a crest with peaks on it.
   const skyline = crestY(x);

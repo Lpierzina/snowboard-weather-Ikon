@@ -296,6 +296,10 @@ export class DayOffSim extends MissionSim {
     return !zone || (zone.kind !== 'boundary' && this.state.zones[zone.id].status === 'open');
   }
 
+  protected override allowsRideFlight(at: Vec): boolean {
+    return this.groundOpen(at);
+  }
+
   private measure(from: Vec, out: RideResult | null, dt: number): void {
     const { line, current, lineReached } = this.day;
     if (!line || !current) return;
@@ -352,6 +356,10 @@ export class DayOffSim extends MissionSim {
       let out: RideResult | null = null;
       if (p.hike) this.hikePlayer(dt);
       else out = this.ridePlayer(dt);
+      if (out?.closed && s.clock.shift >= this.boundaryNoticeAt) {
+        this.toast('Closed terrain: take an open line', 'warn');
+        this.boundaryNoticeAt = s.clock.shift + 3;
+      }
       // Sample the segment so a skier or hiker cannot step across a thin closed strip.
       const steps = Math.ceil(dist(before, p.pos) / 6);
       for (let i = 1; i <= steps; i++) {

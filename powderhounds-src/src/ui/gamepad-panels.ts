@@ -42,7 +42,8 @@ export function gamepadPrompts(app: App): string {
   const sled = app.sim.state.snowmobile.motion;
   const action = app.sim.currentInteraction();
   const riderA = action ? esc(actionLabel(action, app.sim.state).title)
-    : app.sim.canPropelRide() ? player.gear === 'ski' ? 'Hold: Pole push' : 'Hold: Kick push' : 'Interact';
+    : app.sim.canPropelRide() ? player.gear === 'ski' ? 'Hold: Pole push' : 'Hold: Kick push'
+    : app.sim.canPopRide() ? 'Pop' : 'Interact';
   const glyphs = (rows: readonly (readonly [string, string])[]): string =>
     rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');
   if (app.modal || paused || app.padHud) {
@@ -69,7 +70,7 @@ export function gamepadPrompts(app: App): string {
           ['X', sled?.status === 'tipped' || sled?.status === 'crashed' ? 'Right sled' : 'Hold + steer: pivot'],
           ...(sled && (canRockSnowmobile(sled) || (sled.status === 'bogged' && !isSnowmobileDeepStuck(sled))) ? [['B', 'Rock']] : []),
           ['A', 'Dismount stopped'], ['D-pad ↑', 'Commands']]
-          : app.dayOff ? [['A', riderA], ['D-pad ↑', 'Day controls']]
+          : app.dayOff ? [['A', riderA], ...(player.mode === 'ski' && !player.hike ? [['RB', 'Pop']] : []), ['D-pad ↑', 'Day controls']]
           : [['A', probeTakesA(app) ? 'Ping' : riderA], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),

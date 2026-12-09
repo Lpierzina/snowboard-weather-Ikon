@@ -22,6 +22,8 @@ export interface DogControl {
   velocity: Vec;
   speed: number;
   jumpHeight: number;
+  /** Completed jumps off authored terrain, independent of in-place hops. */
+  featureJumps: number;
   gait: DogGait;
   surface: Surface;
   clue: number;
@@ -121,7 +123,7 @@ export function newControlOwnership(): ControlOwnership {
   return {
     owner: 'lead', notice: '', noticeUntil: 0, camera: 'follow', leadStatus: '', leadResponse: idleLeadResponse(),
     moxie: {
-      heading: -Math.PI / 2, velocity: { x: 0, y: 0 }, speed: 0, jumpHeight: 0, gait: 'idle',
+      heading: -Math.PI / 2, velocity: { x: 0, y: 0 }, speed: 0, jumpHeight: 0, featureJumps: 0, gait: 'idle',
       surface: 'groomed', clue: 0, digProgress: 0, cameraYaw: 0, interaction: '',
     },
   };

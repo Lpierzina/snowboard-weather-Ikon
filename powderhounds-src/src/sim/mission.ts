@@ -61,6 +61,7 @@ import { MoxiePlayer } from './moxie-player';
 import type { RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
 import { RIDE_RULES, canPushRide, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
+import { POP_SPEED } from './ride-air';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
@@ -217,6 +218,7 @@ export class MissionSim {
   protected carve: number | null = null;
   protected tuck = 0;
   private ridePush = false;
+  private ridePop = false;
   /** Held brake, how hard it is held from 0 to 1, and whether the click-to-move destination is one to ride through or to stop on. */
   protected brake = false;
   protected brakeAmount = 0;
@@ -570,6 +572,7 @@ export class MissionSim {
     if (this.state.player.mode === 'snowmobile' && towHoldsControl(this.state.snowmobile.recovery)) return 'Wait for Tomas to unhitch the snowmobile';
     if (this.state.player.mode === 'snowmobile' && !this.snowmobileCanDismount()) return 'Stop the snowmobile before switching characters';
     if (this.patientAboardSnowcat()) return 'Finish transporting the patient first';
+    if (this.state.player.ride?.air) return 'Land before switching characters';
     return this.liftNetwork.locate('lead') ? 'Wait for everyone to unload from transport' : characterSwitchBlock(this.state);
   }
 
@@ -623,6 +626,7 @@ export class MissionSim {
     this.carve = null;
     this.tuck = 0;
     this.ridePush = false;
+    this.ridePop = false;
     this.brake = false;
     this.brakeAmount = 0;
     this.through = false;
@@ -1018,6 +1022,7 @@ export class MissionSim {
     if (p.hike) return null;
     if (p.mode !== 'ski' || !p.ride) return 'You are not on skis or a board';
     if (p.ride.down > 0) return 'Get up first';
+    if (p.ride.air) return 'Land before taking your gear off';
     if (p.ride.speed > RIDE_RULES.hikeBelow) return 'Stop before you step out';
     return null;
   }
@@ -1153,6 +1158,21 @@ export class MissionSim {
     this.ridePush = held && this.state.control.owner === 'lead';
   }
 
+  canPopRide(): boolean {
+    const { player: p, paused, phase, control } = this.state;
+    return !paused && phase !== 'debrief' && control.owner === 'lead' && p.mode === 'ski' && !p.hike && !p.channel
+      && !!p.ride && p.ride.speed >= POP_SPEED && !p.ride.air && p.ride.down <= 0 && !this.liftNetwork.locate('lead');
+  }
+
+  requestRidePop(): boolean {
+    if (!this.canPopRide()) return false;
+    this.ridePop = true;
+    this.ridePush = false;
+    return true;
+  }
+
+  protected allowsRideFlight(_at: Vec): boolean { return true; }
+
   protected ridePlayer(dt: number, pace = 1): RideResult {
     const p = this.state.player;
     if (!p.ride) this.mount();
@@ -1164,6 +1184,8 @@ export class MissionSim {
     const steering = this.rideSteered();
     // Hands on a patient or a control point: only a deliberate turn of the stick moves the rider, as with the keys.
     const busy = p.channel !== null;
+    const pop = this.ridePop;
+    this.ridePop = false;
     const out = stepRide(
       ride,
       {
@@ -1173,6 +1195,9 @@ export class MissionSim {
         brakeAmount: this.brakeAmount,
         tuck: busy ? 0 : this.tuck,
         push: !busy && pace === 1 && this.ridePush,
+        pop: !busy && pop,
+        naturalJumps: !busy && pace === 1 && this.state.control.owner === 'lead' && (this.state.phase === 'day-off' || this.state.phase === 'practice'),
+        allowed: (at) => this.allowsRideFlight(at),
         target: steering ? null : p.moveTarget,
         through: this.through,
         pace,
@@ -1182,9 +1207,12 @@ export class MissionSim {
     );
     if (out.arrived) p.moveTarget = null;
     if (out.pushed) this.emit({ kind: 'ride', cue: 'push', at: { ...ride.pos } });
+    if (out.launched) this.emit({ kind: 'ride', cue: 'takeoff', at: { ...ride.pos } });
+    if (out.landing && !out.tumbled) this.emit({ kind: 'ride', cue: out.landing.quality === 'clean' ? 'land' : 'hard-land', at: { ...ride.pos } });
     if (out.tumbled) {
       this.emit({ kind: 'ride', cue: 'tumble', at: { ...ride.pos } });
-      this.toast(`You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Unhurt: take it slower through here`, 'warn');
+      this.toast(out.landing && !out.hit ? 'Hard landing. Take a moment to recover, then ride on.'
+        : `You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Take it slower through here`, 'warn');
     } else if (out.hit && ride.bumps !== this.bumpsSeen && out.hit.kind !== 'edge') {
       this.emit({ kind: 'ride', cue: 'bump', at: { ...ride.pos } });
     }
