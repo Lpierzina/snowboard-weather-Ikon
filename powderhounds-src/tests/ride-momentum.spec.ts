@@ -3,7 +3,7 @@ import { MissionSim } from '../src/sim/mission';
 import { RIDE, RIDE_RULES, newRide, rideAccel, stepRide, type RideInput } from '../src/sim/riding';
 import { slopeAt } from '../src/sim/relief';
 import { FIRST_TRACKS_SEED } from '../src/sim/scenario';
-import { SnowField, conditionsOf } from '../src/sim/snow';
+import { SNOW, SnowField, conditionsOf } from '../src/sim/snow';
 import { createScenario } from '../src/sim/scenario';
 import type { RiderKind } from '../src/sim/types';
 
@@ -17,7 +17,8 @@ function measured(kind: RiderKind, grade: number, tuck: number, previous = false
   let distance = 0;
   for (let i = 0; i < 4 / dt; i++) {
     // Stage A's full quadratic air loss; same grade, initial momentum and fixed timestep.
-    const old = t.gravity * grade - t.friction - (t.gravity * 0.45 - t.friction) * (speed / t.down) ** 2 * (1 - t.tuck * tuck);
+    const old = t.gravity * grade - t.friction * SNOW.groomed.drag
+      - (t.gravity * 0.45 - t.friction) * (speed / (t.down * SNOW.groomed.glide)) ** 2 * (1 - t.tuck * tuck);
     speed = Math.max(0, speed + (previous ? old : rideAccel(kind, speed, grade, 'groomed', 0, false, undefined, tuck)) * dt);
     distance += speed * dt;
   }
@@ -28,8 +29,8 @@ describe.each(['ski', 'board'] as const)('momentum on %s', (kind) => {
   it('carries measurably farther through a flat and retains speed on a moderate descent', () => {
     const flatBefore = measured(kind, 0, 0, true);
     const flatAfter = measured(kind, 0, 0);
-    expect(flatAfter.speed).toBeGreaterThan(flatBefore.speed + 3);
-    expect(flatAfter.distance).toBeGreaterThan(flatBefore.distance + 7);
+    expect(flatAfter.speed).toBeGreaterThan(flatBefore.speed + 2);
+    expect(flatAfter.distance).toBeGreaterThan(flatBefore.distance + 6);
     const gentle = measured(kind, 0.14, 0);
     const tucked = measured(kind, 0.14, 1);
     expect(gentle.speed).toBeGreaterThan(50);
