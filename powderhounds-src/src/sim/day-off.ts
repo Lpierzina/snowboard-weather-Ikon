@@ -2,8 +2,10 @@ import { PublicTraffic } from './day-off-traffic';
 import type { TrafficClearance } from './day-off-traffic';
 import { DayOffRescue } from './day-off-rescue';
 import type { DayOffRescueState, HazardReport } from './day-off-rescue';
+import { DAY_OFF_LIMIT, DAY_OFF_LINE_IDS, DAY_OFF_RULES, measureClock, measureClosed, measureHike, measureRide, newRun, readLanding, runQualifies, sealRun } from './day-off-scoring';
+import type { DayOffLine, DayOffResult, RunMeasure } from './day-off-scoring';
 import { DOG_SHUTTLE_SPEED, dogShuttleRoute } from './dog-shuttle';
-import { add, dist, lerp, normalize, sub } from './geometry';
+import { add, closestPointOnPolyline, dist, lerp, normalize, sub } from './geometry';
 import type { Vec } from './geometry';
 import { countGuestsIn } from './guests';
 import { BOARD_RANGE, LIFTS } from './lifts';
@@ -12,19 +14,18 @@ import { MissionSim } from './mission';
 import { nearestClear } from './obstacles';
 import { elevation } from './relief';
 import { ITINERARIES, NODES, ZONES, zoneAt } from './resort';
-import type { Itinerary, ZoneId } from './resort';
+import type { ZoneId } from './resort';
 import { haltRide } from './riding';
-import type { RideResult, TurnPhase } from './riding';
+import type { RideResult } from './riding';
 import { followPath } from './routes';
 import { FIRST_TRACKS_SEED } from './scenario';
-import type { Surface } from './snow';
 import { TIMBERLINE, TIMBERLINE_CONNECTORS, TIMBERLINE_ID, atTimberlineFinish, holdTimberline, onTimberline, recordTimberlineInspection, timberlineNotice, timberlineShut, timberlineStart } from './timberline';
 import type { TimberlineStatus } from './timberline';
 import { OK, no } from './types';
 import type { AbilityStatus, Interaction, Result } from './types';
 import { TourWeather } from './weather';
 
-export const DAY_OFF_LIMIT = 10;
+export { DAY_OFF_LIMIT } from './day-off-scoring';
 
 export function dayClock(hour: number): string {
   const mins = Math.floor(hour * 60) % (24 * 60);
@@ -33,13 +34,13 @@ export function dayClock(hour: number): string {
 
 const RENDEZVOUS_RANGE = 125;
 const RUN_OUT_RANGE = 167;
-const MIN_RIDE = 900;
-const MIN_DROP = 160;
 const HOMEWARD_CHECK = { x: 2080, y: 1600 };
 const MAIN = LIFTS['summit-express'];
+/** Homeward's own ground: the groomed run from the summit to the Cache, where every other line joins it, and this far either side. */
+const HOMEWARD_OWN: readonly Vec[] = [NODES.summit, { x: 1960, y: 1150 }, HOMEWARD_CHECK, NODES.cache];
+const HOMEWARD_WIDTH = 150;
 
-/** A sector's itinerary, or Hourglass Timberline: a run with a gate of its own that ends at the Patrol Hut. */
-export type DayOffLine = Itinerary['id'] | typeof TIMBERLINE_ID;
+export type { DayOffLine, DayOffResult } from './day-off-scoring';
 /**
  * The weather that holds the Timberline gate and what lifts the hold, apart so the rope does not flap, and how
  * long patrol's recheck takes once it is off. Tighter than the tows' hold: a tight line in the trees wants to be seen.
@@ -53,21 +54,6 @@ export const DAY_OFF_LINES: Record<DayOffLine, { name: string; detail: string }>
   [TIMBERLINE_ID]: { name: TIMBERLINE.name, detail: 'Double black · tight timber from Hourglass Toe to the Patrol Hut' },
 };
 
-interface RideStats {
-  distance: number;
-  topSpeed: number;
-  cleanCarves: number;
-  bestCarve: number | null;
-  falls: number;
-  snow: Surface;
-}
-
-export interface DayOffResult extends RideStats {
-  line: DayOffLine;
-  weather: string;
-  hour: number;
-}
-
 export interface DayOffState {
   stage: 'base' | 'ascending' | 'choose-line' | 'riding' | 'run-complete' | 'finished';
   intro: boolean;
@@ -75,12 +61,53 @@ export interface DayOffState {
   line: DayOffLine | null;
   lineReached: boolean;
   hour: number;
-  current: RideStats | null;
+  /** The run being measured. It is never a result: only `results` holds those. */
+  current: RunMeasure | null;
+  /** Finished runs, each one sealed and validated by the scoring rules. */
   results: DayOffResult[];
+  /** The line Replay asked for: picked again at the next upper station if it is still open. */
+  replay: DayOffLine | null;
+  /** Runs that were started and dropped at a lift or at the end of the day. They are counted here and scored nowhere. */
+  unfinished: number;
   endReason: string;
   /** A serious fall and the rescue that follows it. Null on a day nobody is carried down from. */
   rescue: DayOffRescueState | null;
 }
+
+/** Whether a spot is on a line's own ground: inside its sector, or on Homeward above the Cache and in no sector. */
+export function onDayOffLine(line: DayOffLine, pos: Vec): boolean {
+  if (line === TIMBERLINE_ID) return onTimberline(pos);
+  const zone = ITINERARIES.find((it) => it.id === line)?.zoneId ?? null;
+  const at = zoneAt(pos);
+  return zone ? at?.id === zone : !at && closestPointOnPolyline(pos, HOMEWARD_OWN).distance < HOMEWARD_WIDTH;
+}
+
+/** The height of each line's own ground along its marked way down, in metres. A run has to lose a share of it there. */
+export const DAY_OFF_LINE_VERTICAL: Record<DayOffLine, number> = (() => {
+  const out = {} as Record<DayOffLine, number>;
+  for (const id of DAY_OFF_LINE_IDS) {
+    if (id === TIMBERLINE_ID) {
+      out[id] = elevation(TIMBERLINE.gate.x, TIMBERLINE.gate.y) - elevation(TIMBERLINE.foot.x, TIMBERLINE.foot.y);
+      continue;
+    }
+    const it = ITINERARIES.find((candidate) => candidate.id === id)!;
+    const way = it.zoneId ? [...it.approach, ...it.descent] : HOMEWARD_OWN;
+    let high = -Infinity;
+    let low = Infinity;
+    for (let i = 0; i < way.length - 1; i++) {
+      const steps = Math.max(1, Math.ceil(dist(way[i], way[i + 1]) / 8));
+      for (let k = 0; k <= steps; k++) {
+        const p = lerp(way[i], way[i + 1], k / steps);
+        if (it.zoneId && zoneAt(p)?.id !== it.zoneId) continue;
+        const h = elevation(p.x, p.y);
+        high = Math.max(high, h);
+        low = Math.min(low, h);
+      }
+    }
+    out[id] = high - low;
+  }
+  return out;
+})();
 
 interface Transfer {
   id: LiftId;
@@ -88,6 +115,15 @@ interface Transfer {
   shuttle: { pos: Vec; facing: Vec; path: Vec[]; pathIndex: number };
   unload: 'top' | 'base' | null;
   shuttleDone: boolean;
+}
+
+/** Whether the ride reported that its step swept closed ground: a flag, or the sectors it crossed. */
+function closedSweep(out: RideResult): boolean {
+  const closed = (out as { closed?: unknown }).closed;
+  if (closed === true) return true;
+  if (typeof closed === 'string') return closed.length > 0;
+  if (Array.isArray(closed)) return closed.length > 0;
+  return closed instanceof Set && closed.size > 0;
 }
 
 /**
@@ -100,8 +136,10 @@ export class DayOffSim extends MissionSim {
   private transfer: Transfer | null = null;
   private firstBoardedAt: number | null = null;
   private firstTracksDone = false;
-  private upperElevation = 0;
-  private previousTurn: TurnPhase = 'glide';
+  /** Moxie's feature jumps already credited to a finished run. */
+  private moxieJumpsCredited = 0;
+  /** The height Summit Express last set the Lead down at, until another lift is boarded: where a full descent starts. */
+  private summitHeight: number | null = null;
   private boundaryNoticeAt = 0;
   /** Timberline: the stop the waypoint is on, and whether the Lead was already inside the gate last step. */
   private timberlineStop = 0;
@@ -135,7 +173,7 @@ export class DayOffSim extends MissionSim {
     s.radio.length = 0;
     s.dayOff = {
       stage: 'base', intro: true, firstSummit: false, line: null, lineReached: false,
-      hour: 7.5, current: null, results: [], endReason: '', rescue: null,
+      hour: 7.5, current: null, results: [], replay: null, unfinished: 0, endReason: '', rescue: null,
     };
     s.player.pos = nearestClear(add(MAIN.base, { x: -28, y: 24 }));
     s.player.facing = normalize(sub(MAIN.top, MAIN.base));
@@ -183,10 +221,8 @@ export class DayOffSim extends MissionSim {
     this.day.lineReached = false;
     this.day.intro = false;
     const it = ITINERARIES.find((candidate) => candidate.id === id);
-    this.day.current ??= {
-      distance: 0, topSpeed: 0, cleanCarves: 0, bestCarve: null, falls: 0,
-      snow: this.snow.surfaceAt(this.state.player.pos),
-    };
+    this.day.current ??= newRun(this.snow.surfaceAt(this.state.player.pos));
+    this.day.current.lineDrop = 0;
     if (!it) this.pointToTimberline(true);
     else this.setWaypoint(it.zoneId ? it.approach[it.approach.length - 1] : HOMEWARD_CHECK, `${DAY_OFF_LINES[id].name} · head this way`);
     return OK;
@@ -208,7 +244,39 @@ export class DayOffSim extends MissionSim {
     return OK;
   }
 
+  /** Why the run just finished cannot be lined up again, or null. */
+  checkReplay(): string | null {
+    if (this.day.stage !== 'run-complete' || !this.day.results.length) return 'Finish a run first';
+    if (this.state.control.owner !== 'lead') return 'Switch to Lead to replay a run';
+    return null;
+  }
+
+  /** Line the last run up again: it is picked at the next upper station, where any other open line can still be chosen. */
+  replayRun(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkReplay();
+    if (reason) return no(reason);
+    const line = this.day.results[this.day.results.length - 1].line;
+    if (this.day.replay === line) return OK;
+    this.day.replay = line;
+    this.setWaypoint(MAIN.base, 'Summit Express · loading');
+    this.toast(`${DAY_OFF_LINES[line].name} again: take Summit Express`, 'info');
+    return OK;
+  }
+
+  /** Stop measuring the run in progress. It was not finished, so it is not a result. */
+  private dropRun(): void {
+    const day = this.day;
+    if (day.current && day.current.distance > 0) day.unfinished++;
+    day.current = null;
+    day.line = null;
+    day.lineReached = false;
+  }
+
   private endDay(reason: string): void {
+    this.dropRun();
+    this.day.replay = null;
     this.day.stage = 'finished';
     this.day.endReason = reason;
     this.state.liftRunning = false;
@@ -286,8 +354,12 @@ export class DayOffSim extends MissionSim {
     const lift = LIFTS[event.liftId];
     if (event.cue === 'boarded') {
       this.firstBoardedAt ??= s.clock.shift;
+      // A chair or a tow in the middle of a run ends it: a run is one descent, and the next starts from a station.
+      const resume = this.day.stage === 'riding' ? 'choose-line' : this.day.stage;
+      this.dropRun();
+      this.summitHeight = null;
       this.transfer = {
-        id: lift.id, resume: this.day.stage,
+        id: lift.id, resume,
         shuttle: { pos: { ...m.pos }, facing: { ...m.facing }, path: [...dogShuttleRoute(lift.id), lift.top], pathIndex: 0 },
         unload: null, shuttleDone: false,
       };
@@ -332,14 +404,21 @@ export class DayOffSim extends MissionSim {
     this.say('Dispatch', 'Moxie is off the shuttle and back with you.', 'good');
     if (tr.id === MAIN.id) {
       this.day.firstSummit = true;
-      this.day.line = null;
-      this.day.lineReached = false;
-      this.day.current = null;
-      this.previousTurn = 'glide';
       const { x, y } = this.state.player.pos;
-      this.upperElevation = elevation(x, y);
+      this.summitHeight = elevation(x, y);
     }
-    this.day.stage = this.day.line ? 'riding' : 'choose-line';
+    this.day.stage = 'choose-line';
+    const again = this.day.replay;
+    this.day.replay = null;
+    if (!again) return;
+    const picked = this.selectLine(again);
+    if (!picked.ok) this.toast(`${DAY_OFF_LINES[again].name}: ${picked.reason}. Choose another line`, 'warn');
+  }
+
+  /** Feature jumps Moxie has made today, as the dog's own controls count them. 0 until they do. */
+  private moxieJumps(): number {
+    const n = (this.state.control.moxie as { featureJumps?: unknown }).featureJumps;
+    return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0;
   }
 
   /** Rescue work the public has to keep clear of. None on an ordinary day off. */
@@ -376,35 +455,28 @@ export class DayOffSim extends MissionSim {
     if (!line || !current) return;
     const p = this.state.player;
     const ride = p.ride;
-    const gap = dist(from, p.pos);
+    // Ground the rider has no business on: where they stand now, or what the ride says its step swept across.
+    // A step that was stopped at the edge went nowhere, and is only left unmeasured.
+    const swept = out !== null && closedSweep(out);
+    if (!this.groundOpen(p.pos) || (swept && dist(from, p.pos) > 0)) measureClosed(current);
     if (out && ride) {
-      current.distance += gap;
-      current.topSpeed = Math.max(current.topSpeed, ride.speed);
-      if (out.tumbled) current.falls++;
-      if (gap > 0 && ride.phase === 'carve' && ride.down === 0 && ride.speed >= 26 && Math.abs(ride.turnRate) >= 0.12) {
-        if (this.previousTurn !== 'carve') current.cleanCarves++;
-        const radius = ride.speed / Math.abs(ride.turnRate);
-        current.bestCarve = Math.min(current.bestCarve ?? radius, radius);
-        this.previousTurn = 'carve';
-      } else if (ride.phase !== 'carve' || gap < dt) this.previousTurn = ride.phase === 'carve' ? 'glide' : ride.phase;
-
-      const zone = ITINERARIES.find((it) => it.id === line)?.zoneId;
-      const reached = line === TIMBERLINE_ID ? onTimberline(p.pos) : zone ? zoneAt(p.pos)?.id === zone : dist(p.pos, HOMEWARD_CHECK) < 225;
-      if (!lineReached && gap > 0.01 && reached) {
+      const on = onDayOffLine(line, p.pos);
+      measureRide(current, {
+        dt, moved: out.moved, speed: ride.speed, phase: ride.phase, turnRate: ride.turnRate, down: ride.down,
+        from: elevation(from.x, from.y), to: elevation(p.pos.x, p.pos.y), tumbled: out.tumbled,
+        landing: readLanding((out as { landing?: unknown }).landing), onLine: on, closed: swept,
+      });
+      if (!lineReached && out.moved > 0.01 && (line === 'homeward' ? dist(p.pos, HOMEWARD_CHECK) < 225 : on)) {
         this.day.lineReached = true;
         current.snow = ride.surface;
         if (line === TIMBERLINE_ID) this.setWaypoint(TIMBERLINE.finish, 'Patrol Hut · foot of the run', 'patrol-hut');
         else this.setWaypoint(NODES.plaza, 'Base Lodge · runout', 'base-lodge');
       }
+    } else if (p.hike && dist(from, p.pos) > 0) {
+      measureHike(current, elevation(from.x, from.y));
     }
-    if (line === TIMBERLINE_ID) {
-      // Timberline does not come out at Base Lodge: the run is down when the Lead is in the Patrol Hut's yard.
-      const down = this.day.lineReached && current.distance >= MIN_RIDE && atTimberlineFinish(p.pos) && !atTimberlineFinish(from);
-      if (down && this.upperElevation - elevation(p.pos.x, p.pos.y) >= MIN_DROP) this.completeRun(line, current);
-      return;
-    }
-    if (!this.day.lineReached || current.distance < MIN_RIDE || !this.atBase() || this.atBase(from)) return;
-    if (this.upperElevation - elevation(p.pos.x, p.pos.y) < MIN_DROP) return;
+    const atFinish = line === TIMBERLINE_ID ? atTimberlineFinish : (pos: Vec) => this.atBase(pos);
+    if (!this.day.lineReached || !runQualifies(current) || !atFinish(p.pos) || atFinish(from)) return;
     this.completeRun(line, current);
   }
 
@@ -478,13 +550,31 @@ export class DayOffSim extends MissionSim {
     this.state.waypoint = null;
   }
 
-  private completeRun(line: DayOffLine, current: RideStats): void {
-    this.day.results.push({ ...current, line, weather: this.state.weather.label, hour: this.day.hour });
+  private completeRun(line: DayOffLine, current: RunMeasure): void {
+    const jumps = this.moxieJumps();
+    const { x, y } = this.state.player.pos;
+    const run = sealRun(current, {
+      line, gear: this.state.player.gear, weather: this.state.weather.label, hour: this.day.hour,
+      lineVertical: DAY_OFF_LINE_VERTICAL[line],
+      // All of the height from where the chair set the Lead down, ridden: nothing walked, and no line picked part-way.
+      fromSummit: this.summitHeight !== null && current.drop >= this.summitHeight - elevation(x, y) - DAY_OFF_RULES.fullSlack,
+      firstToday: !this.day.results.some((earlier) => earlier.line === line && earlier.newLine),
+      moxieJumps: Math.max(0, jumps - this.moxieJumpsCredited),
+    });
+    this.state.waypoint = { pos: { ...MAIN.base }, label: line === TIMBERLINE_ID ? 'Summit Express · along Base Flats' : 'Summit Express · loading', landmarkId: null };
+    if (!run) {
+      // Measurements that do not hold up as a run are dropped, not rounded into one.
+      this.dropRun();
+      this.day.stage = 'choose-line';
+      this.toast('That run could not be measured, so it was not scored', 'warn');
+      return;
+    }
+    this.moxieJumpsCredited = jumps;
+    this.day.results.push(run);
     this.day.current = null;
     this.day.stage = 'run-complete';
-    this.state.waypoint = { pos: { ...MAIN.base }, label: line === TIMBERLINE_ID ? 'Summit Express · along Base Flats' : 'Summit Express · loading', landmarkId: null };
     if (this.day.results.length === DAY_OFF_LIMIT) this.endDay('Ten downhill runs complete. That’s a day!');
-    else this.toast(`Run ${this.day.results.length} of ${DAY_OFF_LIMIT} complete`, 'good');
+    else this.toast(`Run ${this.day.results.length} of ${DAY_OFF_LIMIT} complete · ${run.score.toLocaleString('en-US')} points`, 'good');
   }
 
   protected override tick(dt: number): void {
@@ -496,6 +586,7 @@ export class DayOffSim extends MissionSim {
     s.weather = this.changingWeather.sample(elapsed);
     if (this.day.hour >= 8 && s.weather.label === this.scenario.weatherOpening.label) s.weather.label = 'Clear and cold';
     this.snow.setWind(s.weather.windKmh);
+    if (this.day.current) measureClock(this.day.current, dt);
 
     const transported = this.stepLifts(dt);
     if (this.transfer) this.stepTransfer(dt);
