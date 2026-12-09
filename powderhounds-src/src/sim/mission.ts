@@ -76,6 +76,7 @@ import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, seatSnowcat, snowc
 import type { SnowcatDriveEvent, SnowcatDriveInput, SnowcatWorld } from './snowcat-drive';
 import { CAT_BAY_END, catAim, catConfine, catDepth, catReach, catRecoverySpot, catSolid, shutCatRoads } from './snowcat-ground';
 import type { CatRules } from './snowcat-ground';
+import { holdTimberline, recordTimberlineInspection, requireTimberlineRecheck } from './timberline';
 import { aidBayTarget, navigate, routeClosures } from './wayfinding';
 import { patrolWeather } from './weather';
 import type { MoxieBrain, MoxieContext, MoxieTruth } from './search';
@@ -347,6 +348,7 @@ export class MissionSim {
       tour: null,
       playground: null,
       dayOff: null,
+      timberline: null,
       phase: 'briefing',
       paused: false,
       clock: { shift: 0, incident: null, incidentRunning: false, openingRemaining: TUNING.openingSeconds, phaseElapsed: 0 },
@@ -1221,6 +1223,48 @@ export class MissionSim {
     p.facing = headingVec(ride);
     p.moving = ride.speed > 1.5;
     return out;
+  }
+
+  // -------------------------------------------------------------------------
+  // Hourglass Timberline's gate
+  // -------------------------------------------------------------------------
+
+  /**
+   * Record patrol's look at Hourglass Timberline: the first inspection of the day, or a recheck. A pass opens the
+   * gate, or leaves it on the hold that is still on; a fail closes it. It touches no sector and no gate into the
+   * gully, and none of those touch it.
+   */
+  inspectTimberline(passed: boolean, finding = ''): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    recordTimberlineInspection(gate, passed, finding);
+    return OK;
+  }
+
+  /** The recheck a run posted `needs-recheck` is waiting for. Refused when it is not waiting for one. */
+  recheckTimberline(passed: boolean, finding = ''): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    if (gate.status !== 'needs-recheck') return no('Hourglass Timberline is not waiting on a recheck');
+    recordTimberlineInspection(gate, passed, finding);
+    return OK;
+  }
+
+  /** Put a hold on the Timberline gate, or lift it with null. Lifting one leaves the run needing a recheck. */
+  holdTimberline(reason: string | null): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    holdTimberline(gate, reason);
+    return OK;
+  }
+
+  /** Something has changed on an open or held run: shut it until patrol has rechecked it. */
+  requireTimberlineRecheck(why: string): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    if (gate.status === 'closed' || gate.status === 'pending-inspection') return no('Hourglass Timberline has not passed an inspection today');
+    requireTimberlineRecheck(gate, why);
+    return OK;
   }
 
   // -------------------------------------------------------------------------

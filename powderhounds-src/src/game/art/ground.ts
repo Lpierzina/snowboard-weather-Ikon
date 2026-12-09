@@ -781,7 +781,7 @@ function paintForestFloor(ctx: CanvasRenderingContext2D, props: readonly Prop[])
 
 /** Corridors the routes and the lift cut through the timber, as [points, width] pairs. */
 function corridors(): { pts: Vec[]; width: number }[] {
-  const out = EDGES.map((e) => ({ pts: smoothPath(e.points, 3), width: e.kind === 'groomed' ? 150 : e.kind === 'cat-track' ? 84 : e.kind === 'trail' ? 62 : 44 }));
+  const out = EDGES.map((e) => ({ pts: smoothPath(e.points, 3), width: e.cut ? 2 * Math.min(...e.cut) : e.kind === 'groomed' ? 150 : e.kind === 'cat-track' ? 84 : e.kind === 'trail' ? 62 : 44 }));
   out.push({ pts: [LIFT.base, LIFT.top], width: 84 });
   return out;
 }
@@ -988,7 +988,8 @@ function paintTrails(ctx: CanvasRenderingContext2D, texel: number = TEXEL, x0 = 
   const bed = layer.ctx;
   bed.scale(1 / texel, 1 / texel);
   bed.translate(-x0, -y0);
-  for (const { e, pts } of lines) stroke(bed, pts, e.kind === 'groomed' ? 172 : e.kind === 'cat-track' ? 92 : e.kind === 'trail' ? 58 : 44, '#f4f8ff');
+  // A run cut narrower than its kind is painted as wide as its cut, so no bed is laid under trees left standing.
+  for (const { e, pts } of lines) stroke(bed, pts, e.cut ? 2 * Math.min(...e.cut) : e.kind === 'groomed' ? 172 : e.kind === 'cat-track' ? 92 : e.kind === 'trail' ? 58 : 44, '#f4f8ff');
   for (const p of [LIFT.base, LIFT.top, NODES.cache]) {
     bed.fillStyle = '#f4f8ff';
     bed.beginPath();
@@ -1025,6 +1026,9 @@ function paintTrails(ctx: CanvasRenderingContext2D, texel: number = TEXEL, x0 = 
       stroke(ctx, offsetPath(pts, -50), 10, 'rgba(255,250,242,0.55)');
       stroke(ctx, offsetPath(pts, 44), 4, 'rgba(98,151,191,0.4)');
       stroke(ctx, offsetPath(pts, -44), 4, 'rgba(255,255,255,0.7)');
+    } else if (e.rating) {
+      // A rated run: nobody packs it. One faint line of old tracks down untouched snow.
+      stroke(ctx, pts, 2.2, 'rgba(98,153,191,0.36)', [38, 26]);
     } else if (e.kind === 'trail') {
       // A ski line through the timber: soft snow with a few old tracks in it, and no machine ruts.
       stroke(ctx, pts, 30, 'rgba(250,252,255,0.5)');

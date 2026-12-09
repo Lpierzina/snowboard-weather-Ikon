@@ -12,6 +12,7 @@ import type { SnowmobileState } from './snowmobile';
 import type { TowRecovery } from './snowmobile-recovery';
 import type { SnowcatMotion } from './snowcat-drive';
 import type { DayOffState } from './day-off';
+import type { TimberlineState } from './timberline';
 
 /**
  * A patrol shift runs briefing, opening, storm, incident, evacuation, debrief.
@@ -947,6 +948,11 @@ export interface MissionState {
   playground: PlaygroundState | null;
   /** Null everywhere but Day Off & First Tracks. */
   dayOff: DayOffState | null;
+  /**
+   * The gate on Hourglass Timberline, where the day operates the run. Null where it does not: nothing is posted
+   * there and nothing is restricted. No sector's status moves it and it moves no sector's.
+   */
+  timberline: TimberlineState | null;
   phase: Phase;
   paused: boolean;
   clock: {

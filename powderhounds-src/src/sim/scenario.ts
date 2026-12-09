@@ -29,6 +29,8 @@ export const HOURGLASS_LOADED_SEED = 'HOURGLASS-TOUR-LOADED';
 export const HOURGLASS_CLOSED_SEED = 'HOURGLASS-TOUR-CLOSED';
 export const HOURGLASS_FIVE_SEED = 'HOURGLASS-TOUR-FIVE';
 export const HOURGLASS_TEN_SEED = 'HOURGLASS-TOUR-TEN';
+/** Five guests who are all strong riders: the one booking Hourglass Timberline is offered to as the way off the Toe. */
+export const HOURGLASS_EXPERT_SEED = 'HOURGLASS-TOUR-EXPERT';
 
 /** The Riding Playground: no shift, no group, no incident. A place to ride and tune the riding. */
 export const PLAYGROUND_SEED = 'RIDING-PLAYGROUND';
@@ -78,6 +80,7 @@ export function tourGroupSize(seed: string): number {
   if (key === HOURGLASS_TEN_SEED) return 10;
   if (key === HOURGLASS_LOADED_SEED) return 6;
   if (key === HOURGLASS_CLOSED_SEED) return 7;
+  if (key === HOURGLASS_EXPERT_SEED) return 5;
   return stream(key, 'tour-group').int(5, 10);
 }
 
@@ -99,7 +102,7 @@ export interface HourglassConditions {
 
 export function hourglassConditions(seed: string): HourglassConditions {
   const key = seed.trim().toUpperCase();
-  if (key === HOURGLASS_SEED || key === HOURGLASS_FIVE_SEED || key === HOURGLASS_TEN_SEED) return { ropeGate: true, upperEntry: true, loaded: false, bowlLoaded: false };
+  if (key === HOURGLASS_SEED || key === HOURGLASS_FIVE_SEED || key === HOURGLASS_TEN_SEED || key === HOURGLASS_EXPERT_SEED) return { ropeGate: true, upperEntry: true, loaded: false, bowlLoaded: false };
   if (key === HOURGLASS_LOADED_SEED) return { ropeGate: true, upperEntry: true, loaded: true, bowlLoaded: true };
   if (key === HOURGLASS_CLOSED_SEED) return { ropeGate: false, upperEntry: false, loaded: true, bowlLoaded: true };
   const rng = stream(key, 'hourglass-conditions');

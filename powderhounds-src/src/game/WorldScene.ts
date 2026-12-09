@@ -29,6 +29,7 @@ import { headingVec, RIDE } from '../sim/riding';
 import { MOXIE } from '../sim/search';
 import type { Surface } from '../sim/snow';
 import { SNOW } from '../sim/snow';
+import { TIMBERLINE, timberlineShut } from '../sim/timberline';
 import type { DogGait } from '../sim/control';
 import type { MissionState, Phase, RiderKind, SimEvent, TourState, ZoneStatus } from '../sim/types';
 import type { Frame } from './art/atlas';
@@ -474,7 +475,7 @@ export class WorldScene extends Phaser.Scene {
   /** The posted trail signs: standing sprites in the field view, written boards under the follow cameras. */
   private trailSigns!: TrailSigns;
   private standouts: Standout[] = [];
-  private trailLines: { kind: EdgeKind; pts: Vec[] }[] = [];
+  private trailLines: { kind: EdgeKind; rated: boolean; pts: Vec[] }[] = [];
 
   private labels: Label[] = [];
   private zoneLabels = new Map<ZoneId, Label>();
@@ -483,6 +484,7 @@ export class WorldScene extends Phaser.Scene {
   private labelSlots = new Map<string, number>();
   private labelBoxes: LabelBox[] = [];
   private fences: FenceItem[] = [];
+  private timberlineRope: Img[] = [];
   private fenceLines = new Map<ZoneId, Vec[]>();
   private hatches = new Map<ZoneId, { a: [Vec, Vec][]; b: [Vec, Vec][] }>();
   private chunks: Chunk[] = [];
@@ -676,7 +678,7 @@ export class WorldScene extends Phaser.Scene {
     this.tourLine = this.overlay(DEPTH.trail + 2);
     this.leaders = this.add.graphics().setDepth(DEPTH.leader);
     this.flat.add(this.leaders);
-    this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, pts: smoothPath(edge.points, 3) }));
+    this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, rated: !!edge.rating, pts: smoothPath(edge.points, 3) }));
 
     for (const p of props) {
       const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant}`;
@@ -1336,7 +1338,7 @@ export class WorldScene extends Phaser.Scene {
       const effectScale = puff ? 0.53 : sheet === SHEET.atlas && frame.name === 'paw' ? 0.52 : 1;
       let w = frame.cutWidth * Math.abs(obj.scaleX) * effectScale;
       let h = frame.cutHeight * Math.abs(obj.scaleY) * effectScale;
-      const sign = frame.name === 'boundary-sign' || frame.name === 'closed-sign';
+      const sign = frame.name === 'boundary-sign' || frame.name === 'closed-sign' || frame.name === 'double-black-sign';
       if (sheet === SHEET.atlas && typeof frame.name === 'string' && (sign || frame.name.startsWith('bubble-'))) {
         const depth = rig.project(gx, gy, ground(gx, gy) + (up?.h ?? lift)).depth;
         const cap = sign ? clamp(Math.min(rig.width, rig.height) * 0.14, 48, 96) : 44;
@@ -1606,6 +1608,22 @@ export class WorldScene extends Phaser.Scene {
     this.fine.push(this.sprite('gate-sign', LANDMARKS['hourglass-toe'].pos.x + 52, LANDMARKS['hourglass-toe'].pos.y - 36));
     this.fine.push(this.sprite('boundary-sign', LANDMARKS['rope-gate'].pos.x + 6, LANDMARKS['rope-gate'].pos.y - 48));
     this.fine.push(this.sprite('boundary-sign', LANDMARKS['hourglass-toe'].pos.x - 44, LANDMARKS['hourglass-toe'].pos.y - 44));
+    this.buildTimberlineGate();
+  }
+
+  /**
+   * The gate at the top of Hourglass Timberline. The double-black placard stands beside the line whatever the
+   * day; the rope across it and its CLOSED sign are shown only while the run's own gate is shut.
+   */
+  private buildTimberlineGate(): void {
+    const gate = TIMBERLINE.gate;
+    const run = normalize(sub(TIMBERLINE.line[2], TIMBERLINE.line[0]));
+    const across = { x: -run.y, y: run.x };
+    const half = TIMBERLINE.halfWidth;
+    this.fine.push(this.sprite('double-black-sign', gate.x + across.x * (half + 8), gate.y + across.y * (half + 8)));
+    for (const k of [-1, -0.5, 0.5, 1]) this.timberlineRope.push(this.sprite('rope-post', gate.x + across.x * half * k, gate.y + across.y * half * k));
+    this.timberlineRope.push(this.sprite('closed-sign', gate.x, gate.y));
+    this.fine.push(...this.timberlineRope);
   }
 
   private buildFences(): void {
@@ -1780,9 +1798,10 @@ export class WorldScene extends Phaser.Scene {
       const best = named.get(edge.name);
       if (!best || length > best.length) named.set(edge.name, { length, pos: pointAlong(edge.points, length * 0.5) });
     }
+    const rated = new Set(EDGES.filter((edge) => edge.rating).map((edge) => edge.name));
     for (const [name, at] of named) {
       const main = MAIN_TRAILS.includes(name);
-      const text = this.makeText(name, 10.5, '#dbe7ff', 'italic bold');
+      const text = this.makeText(rated.has(name) ? `◆◆ ${name}` : name, 10.5, '#dbe7ff', 'italic bold');
       this.labels.push({ key: `trail:${name}`, text, pos: at.pos, offsetPx: 4, minZoom: main ? 0 : 0.3, field: false, landmark: null, zone: null, rank: main ? 7 : 7.4, required: false, icon: null, alternates: [] });
     }
     // The tows are named a little way past the middle of their lines, clear of the road they run beside at first.
@@ -3940,6 +3959,8 @@ export class WorldScene extends Phaser.Scene {
       const visible = ZONES[item.zone].kind === 'boundary' || s.zones[item.zone].status !== 'open';
       item.img.setVisible(visible && this.detail > 0.01);
     }
+    const roped = timberlineShut(s.timberline) && this.detail > 0.01;
+    for (const img of this.timberlineRope) img.setVisible(roped);
     const signature = (Object.keys(ZONES) as ZoneId[]).map((id) => s.zones[id].status).join('|');
     if (signature !== this.ropeSignature) {
       this.ropeSignature = signature;
@@ -4351,6 +4372,10 @@ export class WorldScene extends Phaser.Scene {
       } else if (t.kind === 'cat-track') {
         g.lineStyle(2.8 * px, hex(PAL.amber), 1);
         this.dashedLine(g, t.pts, 8 * px, 4.5 * px);
+      } else if (t.rated) {
+        // A double black: black dashes, as its diamonds are, so it is never taken for an easy trail.
+        g.lineStyle(2.8 * px, 0x10161f, 1);
+        this.dashedLine(g, t.pts, 6 * px, 3 * px);
       } else if (t.kind === 'trail') {
         // A ski line through the trees: long green dashes, so it is never taken for a road a vehicle can use.
         g.lineStyle(2.4 * px, 0x1f7a4d, 1);

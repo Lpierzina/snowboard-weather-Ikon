@@ -27,13 +27,21 @@ export const BLADE_STYLE: Record<EdgeKind, { board: string; text: string; rim: s
   trail: { board: '#247a4f', text: PAPER, rim: INK },
 };
 
+/** A double black's board: black, as the diamonds are. */
+const RATED_STYLE = { board: '#141a26', text: PAPER, rim: '#c9d3e6' } as const;
+
+/** The colours one board is painted in: a rated run's own, or its kind of trail's. */
+export function bladeStyle(blade: Pick<SignBlade, 'kind' | 'rating'>): { board: string; text: string; rim: string } {
+  return blade.rating ? RATED_STYLE : BLADE_STYLE[blade.kind];
+}
+
 /** What a board says: where the trail leads, and under it the trail's name, how far, and who it is not for. */
 export function boardText(blade: SignBlade): { title: string; sub: string } {
   // Keep the Lodge's uphill landmark on the patrol blade; the footpath has its own Aid Station blade.
   const to = (blade.edgeId === 'homeward-base' && blade.next.node === 'homeward-low'
     ? blade.to.find(({ node }) => node === 'cache')
     : undefined) ?? blade.to[0];
-  const note = blade.kind === 'trail' ? ' · SKI TRAIL' : blade.snowcat ? '' : ' · NO SNOWCAT';
+  const note = blade.rating === 'double-black' ? ' · DOUBLE BLACK' : blade.kind === 'trail' ? ' · SKI TRAIL' : blade.snowcat ? '' : ' · NO SNOWCAT';
   if (blade.edgeId === 'aid-station-y' && to.node === 'aid') return { title: 'BASE AID STATION', sub: `GROOMED EVAC · ${distanceText(to.distance)}` };
   return { title: to.name.toUpperCase(), sub: `${blade.trail.toUpperCase()} · ${distanceText(to.distance)}${note}` };
 }
@@ -142,7 +150,7 @@ export function titleLines(title: string): [string, string] | null {
 function paintBoard(c: Ctx, cell: BoardCell, blade: SignBlade, side: BoardSide, far: boolean): void {
   const w: number = CELL.w;
   const h: number = CELL.h;
-  const style = BLADE_STYLE[blade.kind];
+  const style = bladeStyle(blade);
   const text = boardText(blade);
   const tip = SIGN.blade.tip * PX;
   // Lettering starts clear of the post, which stands through the board near its tail.
@@ -416,7 +424,7 @@ export function paintFieldSign(c: Ctx, sign: FieldSign): void {
   c.stroke();
   // Lowest finger first, so the top board lies over the ones under it.
   for (const f of [...sign.fingers].sort((a, b) => b.blade.tier - a.blade.tier)) {
-    const style = BLADE_STYLE[f.blade.kind];
+    const style = bladeStyle(f.blade);
     const half = FIELD_SIGN.thick / 2;
     c.save();
     c.translate(f.root.x, f.root.y);
