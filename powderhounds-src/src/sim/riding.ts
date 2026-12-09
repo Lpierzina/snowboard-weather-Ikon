@@ -195,7 +195,7 @@ export const RIDE_RULES = {
   strainFrom: 0.55,
   strainTo: 1.45,
   strainRate: 2.6,
-  strainScrub: 0.86,
+  strainScrub: 0.66,
   /** A touch of analog stick is a gentle turn at part speed. */
   analogFloor: 0.45,
   /**
@@ -255,6 +255,18 @@ export const RIDE_RULES = {
   step: 1 / 120,
 } as const;
 
+/** A deliberate pole plant or one-foot kick, separate from the small skating/scooting effort in steering. */
+export const RIDER_PUSH = {
+  ski: { speed: 47, impulse: 13, uphill: 0.115, cooldown: 0.65 },
+  board: { speed: 33, impulse: 11, uphill: 0.045, cooldown: 0.75 },
+} as const;
+export const PUSH_POSE_SECONDS = 0.44;
+
+export function canPushRide(kind: RiderKind, speed: number, grade: number): boolean {
+  const push = RIDER_PUSH[kind];
+  return speed < push.speed - 3 && grade > -push.uphill && grade < 0.17;
+}
+
 /** Where a turn has got to. `brake` is a skidded stop, not part of the cycle. */
 export type TurnPhase = 'glide' | 'initiate' | 'engage' | 'carve' | 'release' | 'transition' | 'brake';
 
@@ -281,6 +293,9 @@ export interface RideState {
   braking: number;
   /** 0..1: how far down in a tuck the rider is, after what an edge, a skid or the brake stands them up by. */
   tuck: number;
+  pushPose: number;
+  pushCooldown: number;
+  pushSide: -1 | 1;
   /** The snow and the pitch under the rider, and the grade along their heading: positive downhill, negative uphill. */
   surface: Surface;
   pitch: number;
@@ -324,6 +339,8 @@ export interface RideInput {
    * nothing steered, a rider already going holds their line.
    */
   tuck?: number;
+  /** Hold for rhythmic low-speed pole plants or one-foot kicks. */
+  push?: boolean;
   /** A spot to ride to when nothing is being steered, and whether it is passed through or stopped on. */
   target: Vec | null;
   through: boolean;
@@ -338,6 +355,7 @@ export interface RideResult {
   tumbled: boolean;
   /** The target was reached and should be dropped. */
   arrived: boolean;
+  pushed?: boolean;
 }
 
 export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 }): RideState {
@@ -355,6 +373,9 @@ export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 })
     intensity: 0,
     braking: 0,
     tuck: 0,
+    pushPose: 0,
+    pushCooldown: 0,
+    pushSide: -1,
     surface: 'groomed',
     pitch: 0,
     grade: 0,
@@ -412,6 +433,15 @@ function frictionOf(T: RideTuning, feel: SurfaceFeel, surface: Surface): number 
   return T.friction * feel.drag * (surface === 'deep' ? 1 - 2 * T.float : 1);
 }
 
+/** Split the reference-speed loss between air and snow shear. Snow shear grows steeply at race speed;
+ * it shouldn't feel like another layer of air drag while crossing a flat at half that speed. */
+const AERO_SHARE = 0.82;
+function speedResistance(T: RideTuning, speed: number, reach: number, glide: number, tuck: number): number {
+  const reference = dragOf(T, reach) * (speed / glide) ** 2;
+  const shear = clamp(speed / reach, 0, 1) ** 3;
+  return reference * (AERO_SHARE * (1 - T.tuck * tuck) + (1 - AERO_SHARE) * shear);
+}
+
 /** The rider's own push at a speed and an uphill grade: all of it standing still on the flat, none of it at speed or on a climb. */
 export function pushOf(kind: RiderKind, speed: number, grade: number): number {
   const T = RIDE[kind];
@@ -436,8 +466,7 @@ export function rideAccel(kind: RiderKind, speed: number, grade: number, surface
   const feel = SNOW[surface];
   const glide = feel.glide + (surface === 'deep' ? T.float : 0);
   const reach = top ?? T.down;
-  const air = (dragOf(T, reach) * speed * speed) / (glide * glide);
-  const drag = tuck > 0 ? air * (1 - T.tuck * tuck) : air;
+  const drag = speedResistance(T, speed, reach, glide, tuck);
   const scrub = T.carve * lean * lean * clamp(speed / reach, 0, 1.2);
   const resist = frictionOf(T, feel, surface) + drag + scrub;
   const own = pushing ? pushOf(kind, speed, grade) : 0;
@@ -453,18 +482,15 @@ export function rideAccel(kind: RiderKind, speed: number, grade: number, surface
  * the ground will not carry them at all. `top` as in `rideAccel`.
  */
 export function steadySpeed(kind: RiderKind, grade: number, surface: Surface, top?: number): number {
-  const T = RIDE[kind];
-  const feel = SNOW[surface];
-  const glide = feel.glide + (surface === 'deep' ? T.float : 0);
-  const a = dragOf(T, top ?? T.down) / (glide * glide);
-  const pull = T.gravity * grade - frictionOf(T, feel, surface);
-  const push = T.push * clamp(1 - Math.max(0, -grade) / T.climbGrade, 0, 1);
-  // Past `pushTo` only the hill is left.
-  const coasting = pull > 0 ? Math.sqrt(pull / a) : 0;
-  if (coasting >= T.pushTo) return coasting;
-  if (pull + push <= 0) return 0;
-  const b = push / T.pushTo;
-  return Math.min(T.pushTo, (-b + Math.sqrt(b * b + 4 * a * (pull + push))) / (2 * a));
+  if (rideAccel(kind, 0, grade, surface, 0, true, top) <= 0) return 0;
+  let low = 0;
+  let high = (top ?? RIDE[kind].down) * 2;
+  for (let i = 0; i < 16; i++) {
+    const mid = (low + high) / 2;
+    if (rideAccel(kind, mid, grade, surface, 0, true, top) > 0) low = mid;
+    else high = mid;
+  }
+  return (low + high) / 2;
 }
 
 /**
@@ -473,7 +499,7 @@ export function steadySpeed(kind: RiderKind, grade: number, surface: Surface, to
  * share. 1 standing up; about 1.16 on skis and 1.1 on a board all the way down.
  */
 export function tuckGain(kind: RiderKind, tuck: number): number {
-  const off = RIDE[kind].tuck * clamp(tuck, 0, 1);
+  const off = AERO_SHARE * RIDE[kind].tuck * clamp(tuck, 0, 1);
   return off > 0 ? 1 / Math.sqrt(1 - Math.min(off, 0.9)) : 1;
 }
 
@@ -569,6 +595,8 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   r.pitch = slope.pitch;
   r.phaseTime += dt;
   r.sinceRelease += dt;
+  r.pushPose = Math.max(0, r.pushPose - dt);
+  r.pushCooldown = Math.max(0, r.pushCooldown - dt);
 
   if (r.down > 0) {
     r.down = Math.max(0, r.down - dt);
@@ -578,6 +606,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     r.intensity = 0;
     r.braking = 0;
     r.tuck = 0;
+    r.pushPose = 0;
     r.side = 0;
     r.stalled = 0;
     return;
@@ -634,12 +663,12 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
         }
       }
     }
-  } else if (touch < 0.01 && brake < 1 && r.speed >= RIDE_RULES.standBelow && (axis !== null || crouch >= 0.01)) {
+  } else if (touch < 0.01 && brake < 1 && (input.push || (r.speed >= RIDE_RULES.standBelow && (axis !== null || crouch >= 0.01)))) {
     // Nothing steered, and going: a centred axis is straight down the map, the middle of every turn, and a tuck
     // on its own holds the line the rider is on. Neither lets the run go, and neither is a push. Any slower, or
     // with the brake hard on, this is what letting go of the keys is.
-    wx = axis !== null ? 0 : Math.cos(r.heading);
-    wy = axis !== null ? 1 : Math.sin(r.heading);
+    wx = axis !== null && !input.push ? 0 : Math.cos(r.heading);
+    wy = axis !== null && !input.push ? 1 : Math.sin(r.heading);
     touch = 1;
     coasting = true;
   }
@@ -656,7 +685,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   const wanted = brake > 0 ? steered * (1 - brake) : steered;
   // Stepping round on the spot answers at once; a carve rolls on to its edge at the rider's own rate.
   const slow = 1 - smoothstep(T.pivotBelow, T.pivotAbove, r.speed);
-  const answer = T.response + (30 - T.response) * slow;
+  const answer = (T.response + (30 - T.response) * slow) * (1 - r.tuck * 0.22);
   r.turnRate += (wanted - r.turnRate) * (1 - Math.exp(-answer * dt));
   let turn = r.turnRate * dt;
   if (steering && Math.abs(turn) > Math.abs(off) && turn * off > 0) {
@@ -678,13 +707,21 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   // crawl all stand the rider up out of it.
   const tucked =
     crouch > 0 && riding && brake <= 0 && !skid && input.pace >= 1
-      ? crouch * (1 - smoothstep(RIDE_RULES.tuckLeanFrom, RIDE_RULES.tuckLeanTo, Math.abs(r.lean))) * smoothstep(RIDE_RULES.standBelow * 0.5, RIDE_RULES.standBelow * 1.5, r.speed)
+      ? crouch * (1 - smoothstep(RIDE_RULES.tuckLeanFrom, RIDE_RULES.tuckLeanTo, Math.abs(r.lean))) * smoothstep(RIDE_RULES.standBelow * 0.5, RIDE_RULES.standBelow * 1.5, r.speed) * (r.pushPose > 0 ? 0 : 1)
       : 0;
   r.tuck = tucked;
+  if (input.push && !input.target && brake <= 0 && !skid && r.pushCooldown <= 0 && canPushRide(r.kind, r.speed, grade)) {
+    const push = RIDER_PUSH[r.kind];
+    r.speed = Math.min(push.speed, r.speed + push.impulse * clamp(1 + grade / push.uphill, 0, 1) / Math.sqrt(feel.drag));
+    r.pushSide = r.pushSide === 1 ? -1 : 1;
+    r.pushPose = PUSH_POSE_SECONDS;
+    r.pushCooldown = push.cooldown;
+    out.pushed = true;
+  }
   let hold = riding ? cruiseSpeed(r.kind, downhill, slope.pitch, feel, surface) * input.pace * firm : 0;
   // Holding the pace down means down from what this ground gives, not from a speed it never would: easing off shows
   // on a gentle run as it does on a steep one.
-  if (input.pace < 1 && hold > 0 && grade > 0) hold = Math.min(hold, Math.max(steadySpeed(r.kind, grade, surface), T.pushTo) * input.pace * firm);
+  if (input.pace < 1 && hold > 0 && grade > 0) hold = Math.min(hold, Math.max(steadySpeed(r.kind, grade, surface), T.pushTo) * input.pace ** 1.1 * firm);
   hold *= 1 - RIDE_RULES.strainScrub * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
   // Down in a tuck the rider lets it run as much faster as the drag they have shed allows, and no faster.
   if (tucked > 0) hold *= tuckGain(r.kind, tucked);
@@ -705,7 +742,8 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     if (r.speed > hold) {
       // Carrying more than the rider wants for this line: they check it, and never gain on it.
       const checking = limit < Infinity || input.pace < 1;
-      const shed = skid ? T.brake * 0.7 : checking ? RIDE_RULES.arriveBrake * 1.25 : T.drag * feel.drag;
+      const shed = skid ? T.brake * 0.7 : checking ? RIDE_RULES.arriveBrake * 1.25
+        : T.drag * feel.drag * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
       v = Math.min(v, Math.max(hold, r.speed - shed * dt));
     } else {
       v = Math.min(v, hold);
@@ -818,6 +856,7 @@ export function haltRide(r: RideState): void {
   r.intensity = 0;
   r.braking = 0;
   r.tuck = 0;
+  r.pushPose = r.pushCooldown = 0;
   r.side = 0;
   r.strain = 0;
   r.stalled = 0;

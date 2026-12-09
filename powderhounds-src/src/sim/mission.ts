@@ -60,7 +60,7 @@ import { OBSTACLE, moveThrough, wayAround } from './obstacles';
 import { MoxiePlayer } from './moxie-player';
 import type { RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
-import { RIDE_RULES, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
+import { RIDE_RULES, canPushRide, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
@@ -216,6 +216,7 @@ export class MissionSim {
   /** What a controller sent with the movement input: its carve axis, null when there is none, and how far down in a tuck it asks for. */
   protected carve: number | null = null;
   protected tuck = 0;
+  private ridePush = false;
   /** Held brake, how hard it is held from 0 to 1, and whether the click-to-move destination is one to ride through or to stop on. */
   protected brake = false;
   protected brakeAmount = 0;
@@ -621,6 +622,7 @@ export class MissionSim {
     this.catInput = null;
     this.carve = null;
     this.tuck = 0;
+    this.ridePush = false;
     this.brake = false;
     this.brakeAmount = 0;
     this.through = false;
@@ -1140,6 +1142,17 @@ export class MissionSim {
    * One step of the player's ride: what is being steered, the brake, a spot to ride to, and whatever is in the way.
    * `pace` is a share of cruising speed, for a Lead holding the group's pace down.
    */
+  canPropelRide(): boolean {
+    const { player: p, paused, phase, control } = this.state;
+    return !paused && phase !== 'debrief' && control.owner === 'lead' && p.mode === 'ski' && !p.hike
+      && !p.channel && !!p.ride && p.ride.down <= 0 && !this.liftNetwork.locate('lead')
+      && canPushRide(p.gear, p.ride.speed, this.gradeAlong(p.pos, headingVec(p.ride)));
+  }
+
+  setRidePush(held: boolean): void {
+    this.ridePush = held && this.state.control.owner === 'lead';
+  }
+
   protected ridePlayer(dt: number, pace = 1): RideResult {
     const p = this.state.player;
     if (!p.ride) this.mount();
@@ -1159,6 +1172,7 @@ export class MissionSim {
         brake: this.brake,
         brakeAmount: this.brakeAmount,
         tuck: busy ? 0 : this.tuck,
+        push: !busy && pace === 1 && this.ridePush,
         target: steering ? null : p.moveTarget,
         through: this.through,
         pace,
@@ -1167,6 +1181,7 @@ export class MissionSim {
       dt,
     );
     if (out.arrived) p.moveTarget = null;
+    if (out.pushed) this.emit({ kind: 'ride', cue: 'push', at: { ...ride.pos } });
     if (out.tumbled) {
       this.emit({ kind: 'ride', cue: 'tumble', at: { ...ride.pos } });
       this.toast(`You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Unhurt: take it slower through here`, 'warn');

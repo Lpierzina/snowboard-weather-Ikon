@@ -299,7 +299,8 @@ export class SimHaptics {
       case 'ride':
         // The Lead riding by themselves is theirs to feel, not the hands that are on Moxie.
         if (dog) break;
-        if (event.cue === 'tumble') this.cue('ride-tumble', 'event', 'ride:tumble');
+        if (event.cue === 'push') this.cue('ride-push', 'event', 'ride:push');
+        else if (event.cue === 'tumble') this.cue('ride-tumble', 'event', 'ride:tumble');
         else if (event.cue === 'bump') {
           // How hard it was is the speed the rider had before the hit took it.
           const before = this.ride?.speed ?? state.player.ride?.speed ?? 0;

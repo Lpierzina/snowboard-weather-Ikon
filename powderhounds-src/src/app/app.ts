@@ -365,6 +365,7 @@ export class App {
   private padFocused = true;
   private padNotified = false;
   private padDigHeld = false;
+  private padPushHeld = false;
   private toolIndex = -1;
   /**
    * Playing as Moxie. The simulation owns who is being played (`sim.state.control`) and everything she does; these are
@@ -814,6 +815,7 @@ export class App {
       return;
     }
     const padRide = padManual && s.player.mode === 'ski' && !s.player.hike;
+    this.sim.setRidePush(padRide ? this.padPushHeld && this.pad.down(XB.a) : manual && !padManual && this.keys.has('KeyZ'));
     const raw = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
     const padSteering = padRide && Math.abs(this.pad.steer) >= RIDE_RULES.carveDead;
     // What is held is read against the picture on screen when it was first held, never against the camera's orbit
@@ -1314,6 +1316,7 @@ export class App {
     const paused = this.sim.state.paused;
     // Out on the snow with nothing over it: the only place a held D-pad Left changes places, and where B is Moxie's own.
     const afield = this.view === 'field' && !this.modal && !paused && !this.padHud;
+    if (!p.down(XB.a) || !afield || this.playingMoxie) this.padPushHeld = false;
     if (!afield) {
       this.switcher.reset();
       this.switchHold = 0;
@@ -1416,6 +1419,7 @@ export class App {
       if (this.padTool && this.sim.state.player.mode !== 'snowmobile') this.usePadTool();
       // In reach of a search, on foot, with no tool picked and nothing else asking for A, A is the Echo Probe.
       else if (probeTakesA(this)) this.useAbility('probe');
+      else if (!this.sim.currentInteraction() && this.sim.canPropelRide()) this.padPushHeld = true;
       else {
         this.padDigHeld = this.sim.currentInteraction()?.id === 'dig';
         this.interact();
@@ -1628,7 +1632,7 @@ export class App {
         this.sound.play('found');
         break;
       case 'ride':
-        this.sound.play(event.cue === 'hike' || event.cue === 'clip-in' ? 'click' : event.cue);
+        this.sound.play(event.cue === 'bump' || event.cue === 'tumble' ? event.cue : 'click');
         break;
       case 'delivered':
       case 'rescued':
@@ -2591,6 +2595,10 @@ export class App {
       // Held, the look behind lasts as long as the key: `leadRear` reads it. A tap is long enough to see something.
       if (this.view === 'field' && !this.modal) this.keys.add(e.code);
       this.glanceLead(REAR_TAP);
+      return;
+    }
+    if (e.code === 'KeyZ' && this.view === 'field' && !this.modal && this.sim.state.player.mode === 'ski') {
+      this.keys.add(e.code);
       return;
     }
     if (e.code === 'KeyE') {
