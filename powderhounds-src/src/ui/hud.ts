@@ -519,6 +519,9 @@ export class Hud {
       case 'day-finish':
         app.finishDayOff();
         break;
+      case 'day-replay':
+        app.replayDayRun();
+        break;
       case 'report':
         app.reportTerrainSet();
         break;

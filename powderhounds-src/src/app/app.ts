@@ -18,7 +18,7 @@ import { AID_UNLOAD } from '../sim/evacuation';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
-import { DayOffSim } from '../sim/day-off';
+import { DAY_OFF_LINES, DayOffSim } from '../sim/day-off';
 import type { DayOffLine } from '../sim/day-off';
 import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
@@ -34,6 +34,7 @@ import {
   SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, resolveLeadCamera,
   resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
+import { DayOffStore, browserStorage } from './day-off-store';
 import { CatGauge, catCompassMove, catEngaged, catMotion, compassCatInput, padCatInput, sendCatInput } from './cat-drive';
 import type { DogAction, DogHold, DogIntent } from './character';
 import { ChaseFrame, DOG_HELD_KEYS, DogPadReader, HoldSwitch, NORTH, dogIdle, dogInput, keyDogIntent, leadOnlyReason, touchDogIntent, withTaps } from './character';
@@ -628,6 +629,21 @@ export class App {
     if (this.dayOff && this.attempt(this.dayOff.finishDay())) this.padHud = false;
   }
 
+  /** Day Off personal bests kept on this device. Only finished, validated runs ever reach it. */
+  readonly dayRecords = new DayOffStore(browserStorage());
+
+  replayDayRun(): void {
+    if (this.dayOff && this.attempt(this.dayOff.replayRun())) this.padHud = false;
+  }
+
+  private recordDayRuns(): void {
+    const day = this.sim.state.dayOff;
+    if (!day) return;
+    for (const note of this.dayRecords.sync(day)) {
+      if (note.bests.includes('score')) this.toast(`Personal best on ${DAY_OFF_LINES[note.run.line].name}: ${note.run.score.toLocaleString()} points`, 'good');
+    }
+  }
+
   // --- riding ----------------------------------------------------------------
 
   /** Skis or a snowboard, on a tour and in the playground. Remembered for next time. */
@@ -776,6 +792,7 @@ export class App {
     if (s.dayOff) {
       const chair = s.lifts['summit-express'].passengers.some((p) => p.rider === 'lead');
       this.sound.setChairWind(chair && !s.paused && this.view === 'field' ? 0.045 + s.weather.windKmh / 1100 : 0);
+      this.recordDayRuns();
     }
     if (this.profileSimulation) this.simulationMs = performance.now() - simStart;
     this.stepLeadCamera(dt);
