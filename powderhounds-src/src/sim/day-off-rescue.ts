@@ -80,8 +80,7 @@ export interface HazardReport {
  * What the riding physics may add to a step's result. Absent, the closing speed is worked out from the hit.
  * `drop` is the net descent from takeoff to impact; `height` is the peak clearance, and stands in for it when it is all there is.
  */
-export type RideOutcome = RideResult & {
-  impact?: number;
+export type RideOutcome = Omit<RideResult, 'landing'> & {
   landing?: { quality: 'clean' | 'rough' | 'fall'; height: number; impact: number; drop?: number };
 };
 
