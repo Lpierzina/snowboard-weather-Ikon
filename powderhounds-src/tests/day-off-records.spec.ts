@@ -66,7 +66,7 @@ class MemoryStorage implements KeyValueStorage {
 
 /** The part of a day the store reads, with everything else a day carries. */
 function day(results: DayOffResult[], over: Partial<DayOffState> = {}): DayOffState {
-  return { stage: 'run-complete', intro: false, firstSummit: true, line: null, lineReached: false, hour: 9, current: null, results, replay: null, unfinished: 0, endReason: '', ...over };
+  return { stage: 'run-complete', intro: false, firstSummit: true, line: null, lineReached: false, hour: 9, current: null, results, replay: null, unfinished: 0, endReason: '', rescue: null, ...over };
 }
 
 describe('Day Off records', () => {
