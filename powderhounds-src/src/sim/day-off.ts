@@ -18,6 +18,8 @@ import type { RideResult, TurnPhase } from './riding';
 import { followPath } from './routes';
 import { FIRST_TRACKS_SEED } from './scenario';
 import type { Surface } from './snow';
+import { TIMBERLINE, TIMBERLINE_CONNECTORS, TIMBERLINE_ID, atTimberlineFinish, holdTimberline, onTimberline, recordTimberlineInspection, timberlineNotice, timberlineShut, timberlineStart } from './timberline';
+import type { TimberlineStatus } from './timberline';
 import { OK, no } from './types';
 import type { AbilityStatus, Interaction, Result } from './types';
 import { TourWeather } from './weather';
@@ -36,12 +38,19 @@ const MIN_DROP = 160;
 const HOMEWARD_CHECK = { x: 2080, y: 1600 };
 const MAIN = LIFTS['summit-express'];
 
-export type DayOffLine = Itinerary['id'];
+/** A sector's itinerary, or Hourglass Timberline: a run with a gate of its own that ends at the Patrol Hut. */
+export type DayOffLine = Itinerary['id'] | typeof TIMBERLINE_ID;
+/**
+ * The weather that holds the Timberline gate and what lifts the hold, apart so the rope does not flap, and how
+ * long patrol's recheck takes once it is off. Tighter than the tows' hold: a tight line in the trees wants to be seen.
+ */
+const TIMBERLINE_HOLD = { below: 0.62, clear: 0.68, reason: 'the visibility in the timber is too poor', recheckSeconds: 18 } as const;
 export const DAY_OFF_LINES: Record<DayOffLine, { name: string; detail: string }> = {
   homeward: { name: 'Homeward', detail: 'Groomed · easiest way back to Base Lodge' },
   'north-bowl': { name: 'North Bowl', detail: 'Open alpine powder · joins Homeward at the Cache' },
   'kestrel-chutes': { name: 'Kestrel Chutes', detail: 'Expert alpine terrain · exits toward the Cache' },
   'spruce-glades': { name: 'Spruce Glades', detail: 'Marked tree lanes · enters below the Cache' },
+  [TIMBERLINE_ID]: { name: TIMBERLINE.name, detail: 'Double black · tight timber from Hourglass Toe to the Patrol Hut' },
 };
 
 interface RideStats {
@@ -94,6 +103,12 @@ export class DayOffSim extends MissionSim {
   private upperElevation = 0;
   private previousTurn: TurnPhase = 'glide';
   private boundaryNoticeAt = 0;
+  /** Timberline: the stop the waypoint is on, and whether the Lead was already inside the gate last step. */
+  private timberlineStop = 0;
+  private insideTimberline = false;
+  private timberlinePosted: TimberlineStatus = 'pending-inspection';
+  /** When patrol's recheck after a weather hold is done. Null while none is under way. */
+  private timberlineRecheckAt: number | null = null;
   private handingOver = false;
   private readonly rescue = new DayOffRescue({
     state: this.state,
@@ -116,6 +131,7 @@ export class DayOffSim extends MissionSim {
     s.guests = [];
     s.phase = 'day-off';
     s.liftRunning = true;
+    s.timberline = timberlineStart();
     s.radio.length = 0;
     s.dayOff = {
       stage: 'base', intro: true, firstSummit: false, line: null, lineReached: false,
@@ -143,13 +159,14 @@ export class DayOffSim extends MissionSim {
   }
 
   checkLine(id: DayOffLine): string | null {
-    const line = ITINERARIES.find((it) => it.id === id);
-    if (!line) return 'Unknown downhill line';
     if (this.day.rescue) return 'The Lead is hurt';
+    const line = id === TIMBERLINE_ID ? null : ITINERARIES.find((it) => it.id === id);
+    if (line === undefined) return 'Unknown downhill line';
     if (this.day.stage !== 'choose-line' && this.day.stage !== 'riding') return 'Ride to an upper station first';
     if (this.atBase()) return 'Take another chair to pick a line from the top';
     if (this.state.control.owner !== 'lead') return 'Switch to Lead to choose a line';
     if (this.day.lineReached && this.day.line !== id) return 'Finish the line you started';
+    if (!line) return this.checkTimberline();
     const zone = line.zoneId && this.state.zones[line.zoneId];
     if (zone && zone.status !== 'open') return `${ZONES[zone.id].name} ${zone.status === 'needs-recheck' ? 'needs recheck' : 'is closed'}`;
     return null;
@@ -165,12 +182,13 @@ export class DayOffSim extends MissionSim {
     this.day.line = id;
     this.day.lineReached = false;
     this.day.intro = false;
-    const it = ITINERARIES.find((candidate) => candidate.id === id)!;
+    const it = ITINERARIES.find((candidate) => candidate.id === id);
     this.day.current ??= {
       distance: 0, topSpeed: 0, cleanCarves: 0, bestCarve: null, falls: 0,
       snow: this.snow.surfaceAt(this.state.player.pos),
     };
-    this.setWaypoint(it.zoneId ? it.approach[it.approach.length - 1] : HOMEWARD_CHECK, `${DAY_OFF_LINES[id].name} · head this way`);
+    if (!it) this.pointToTimberline(true);
+    else this.setWaypoint(it.zoneId ? it.approach[it.approach.length - 1] : HOMEWARD_CHECK, `${DAY_OFF_LINES[id].name} · head this way`);
     return OK;
   }
 
@@ -343,6 +361,8 @@ export class DayOffSim extends MissionSim {
   }
 
   private groundOpen(pos: Vec): boolean {
+    // Nobody is let through a shut Timberline gate. Somebody already below it when it shuts rides on out.
+    if (!this.insideTimberline && timberlineShut(this.state.timberline) && onTimberline(pos)) return false;
     const zone = zoneAt(pos);
     return !zone || (zone.kind !== 'boundary' && this.state.zones[zone.id].status === 'open');
   }
@@ -368,23 +388,101 @@ export class DayOffSim extends MissionSim {
         this.previousTurn = 'carve';
       } else if (ride.phase !== 'carve' || gap < dt) this.previousTurn = ride.phase === 'carve' ? 'glide' : ride.phase;
 
-      const zone = ITINERARIES.find((it) => it.id === line)!.zoneId;
-      if (!lineReached && gap > 0.01 && (zone ? zoneAt(p.pos)?.id === zone : dist(p.pos, HOMEWARD_CHECK) < 225)) {
+      const zone = ITINERARIES.find((it) => it.id === line)?.zoneId;
+      const reached = line === TIMBERLINE_ID ? onTimberline(p.pos) : zone ? zoneAt(p.pos)?.id === zone : dist(p.pos, HOMEWARD_CHECK) < 225;
+      if (!lineReached && gap > 0.01 && reached) {
         this.day.lineReached = true;
         current.snow = ride.surface;
-        this.setWaypoint(NODES.plaza, 'Base Lodge · runout', 'base-lodge');
+        if (line === TIMBERLINE_ID) this.setWaypoint(TIMBERLINE.finish, 'Patrol Hut · foot of the run', 'patrol-hut');
+        else this.setWaypoint(NODES.plaza, 'Base Lodge · runout', 'base-lodge');
       }
+    }
+    if (line === TIMBERLINE_ID) {
+      // Timberline does not come out at Base Lodge: the run is down when the Lead is in the Patrol Hut's yard.
+      const down = this.day.lineReached && current.distance >= MIN_RIDE && atTimberlineFinish(p.pos) && !atTimberlineFinish(from);
+      if (down && this.upperElevation - elevation(p.pos.x, p.pos.y) >= MIN_DROP) this.completeRun(line, current);
+      return;
     }
     if (!this.day.lineReached || current.distance < MIN_RIDE || !this.atBase() || this.atBase(from)) return;
     if (this.upperElevation - elevation(p.pos.x, p.pos.y) < MIN_DROP) return;
     this.completeRun(line, current);
   }
 
+  // -------------------------------------------------------------------------
+  // Hourglass Timberline: its gate, and the way to it
+  // -------------------------------------------------------------------------
+
+  private checkTimberline(): string | null {
+    const gate = this.state.timberline;
+    if (gate && timberlineShut(gate)) return timberlineNotice(gate);
+    if (!this.day.lineReached && this.state.player.pos.y > TIMBERLINE.gate.y + 40) return `The ${TIMBERLINE.name} gate is above you: take another chair`;
+    return null;
+  }
+
+  /** Put the waypoint on the next place the way to the gate is given by. `restart` picks it again from where the Lead stands. */
+  private pointToTimberline(restart = false): void {
+    const p = this.state.player.pos;
+    const last = TIMBERLINE_CONNECTORS.length - 1;
+    let i = restart ? 0 : this.timberlineStop;
+    while (i < last && (dist(p, TIMBERLINE_CONNECTORS[i].pos) < 110 || p.y > TIMBERLINE_CONNECTORS[i].pos.y + 30)) i++;
+    if (!restart && i === this.timberlineStop) return;
+    this.timberlineStop = i;
+    const stop = TIMBERLINE_CONNECTORS[i];
+    this.setWaypoint(stop.pos, stop.label, stop.landmarkId);
+  }
+
+  /**
+   * Patrol's side of the gate. The run is inspected while the first chair is on its way up and the result is
+   * given at the top. After that the weather in the timber puts it on hold; when the hold comes off the run
+   * needs a recheck, and opens only when patrol has made it. No sector's status is read here.
+   */
+  private stepTimberline(): void {
+    const gate = this.state.timberline;
+    if (!gate) return;
+    const now = this.state.clock.shift;
+    if (gate.status === 'pending-inspection' && this.day.firstSummit) recordTimberlineInspection(gate, true);
+    const visibility = this.state.weather.visibility;
+    if (gate.hold === null && visibility < TIMBERLINE_HOLD.below) holdTimberline(gate, TIMBERLINE_HOLD.reason);
+    else if (gate.hold === TIMBERLINE_HOLD.reason && visibility >= TIMBERLINE_HOLD.clear) {
+      holdTimberline(gate, null);
+      if (gate.status === 'needs-recheck') this.timberlineRecheckAt = now + TIMBERLINE_HOLD.recheckSeconds;
+    }
+    if (gate.status !== 'needs-recheck') this.timberlineRecheckAt = null;
+    else if (this.timberlineRecheckAt !== null && now >= this.timberlineRecheckAt) recordTimberlineInspection(gate, true);
+    if (gate.status !== this.timberlinePosted) this.announceTimberline();
+
+    const riding = this.day.line === TIMBERLINE_ID && this.day.stage === 'riding';
+    if (riding && !this.day.lineReached) this.pointToTimberline();
+  }
+
+  private announceTimberline(): void {
+    const gate = this.state.timberline;
+    if (!gate) return;
+    const was = this.timberlinePosted;
+    this.timberlinePosted = gate.status;
+    if (gate.status === 'open') {
+      const how = was === 'needs-recheck' ? 'rechecked and open again' : 'inspected and open';
+      this.say('Patrol', `${TIMBERLINE.name} is ${how}. Double black: strong riders only. It comes out at the Patrol Hut.`, 'good');
+      return;
+    }
+    const tail = gate.status === 'hold' ? ' The gate is roped, and patrol rechecks the run before it reopens.' : gate.status === 'needs-recheck' ? ' The gate stays roped until that is done.' : '';
+    this.say('Patrol', `${timberlineNotice(gate)}.${tail}`, 'warn');
+    if (this.day.line !== TIMBERLINE_ID || this.day.stage !== 'riding') return;
+    if (this.day.lineReached) {
+      if (was === 'open') this.toast('The gate has closed behind you: ride on out to the Patrol Hut', 'warn');
+      return;
+    }
+    this.toast(`${timberlineNotice(gate)}. Pick another line`, 'warn');
+    this.day.line = null;
+    this.day.stage = 'choose-line';
+    this.state.waypoint = null;
+  }
+
   private completeRun(line: DayOffLine, current: RideStats): void {
     this.day.results.push({ ...current, line, weather: this.state.weather.label, hour: this.day.hour });
     this.day.current = null;
     this.day.stage = 'run-complete';
-    this.state.waypoint = { pos: { ...MAIN.base }, label: 'Summit Express · loading', landmarkId: null };
+    this.state.waypoint = { pos: { ...MAIN.base }, label: line === TIMBERLINE_ID ? 'Summit Express · along Base Flats' : 'Summit Express · loading', landmarkId: null };
     if (this.day.results.length === DAY_OFF_LIMIT) this.endDay('Ten downhill runs complete. That’s a day!');
     else this.toast(`Run ${this.day.results.length} of ${DAY_OFF_LIMIT} complete`, 'good');
   }
@@ -401,6 +499,7 @@ export class DayOffSim extends MissionSim {
 
     const transported = this.stepLifts(dt);
     if (this.transfer) this.stepTransfer(dt);
+    this.stepTimberline();
     const p = s.player;
     const before = p.pos;
     if (this.day.rescue) this.rescue.step(dt);
@@ -428,6 +527,7 @@ export class DayOffSim extends MissionSim {
         break;
       }
       if (!out || !this.rescue.observeRide(entering, out)) this.measure(before, out, dt);
+      this.insideTimberline = onTimberline(p.pos);
     } else if (s.control.owner === 'moxie') {
       this.stopLead();
       this.leadStatus('Lead is waiting for Moxie');
