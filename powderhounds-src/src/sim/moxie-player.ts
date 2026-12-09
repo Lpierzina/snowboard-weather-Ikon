@@ -2,9 +2,11 @@ import type { DogInput } from './control';
 import { LEAD_RESPONSE } from './control';
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, scale, sub } from './geometry';
-import { clearAt, moveThrough } from './obstacles';
+import { crossedFeature } from './natural-features';
+import { clearAt, moveThrough, terrainAt } from './obstacles';
 import { slopeAt } from './relief';
 import { zoneAt } from './resort';
+import { groundAt, groundGrade } from './ride-air';
 import type { MoxieBrain, MoxieContext, ScentTarget } from './search';
 import { MOXIE, holdMoxieAlert } from './search';
 import type { SnowField } from './snow';
@@ -26,6 +28,7 @@ export class MoxiePlayer {
   private input = ZERO;
   private pressed: Partial<Record<Action, boolean>> = {};
   private jumpSpeed = 0;
+  private featureFlight: { z: number; vertical: number; distance: number } | null = null;
   private handoff = 0;
   private orbitGrace = 0;
   private nextPulse = 0;
@@ -50,6 +53,7 @@ export class MoxiePlayer {
   settleForTransition(s: MissionState): void {
     this.release();
     this.handoff = this.jumpSpeed = 0;
+    this.featureFlight = null;
     this.sitting = false;
     const c = s.control.moxie;
     this.clearDig(c);
@@ -243,8 +247,35 @@ export class MoxiePlayer {
     const blend = 1 - Math.exp(-dt * (steering ? 5.2 : 8.5));
     c.velocity = add(c.velocity, scale(sub(v, c.velocity), blend));
 
-    if (jump && c.jumpHeight <= 0 && !this.digTarget && !focus) this.jumpSpeed = 25;
-    if (c.jumpHeight > 0 || this.jumpSpeed > 0) {
+    const speed = length(c.velocity);
+    if (!focus && steering && !this.featureFlight && c.jumpHeight <= 0 && speed >= 34
+      && (s.phase === 'day-off' || s.phase === 'practice')) {
+      const direction = scale(c.velocity, 1 / speed);
+      const feature = crossedFeature(m.pos, add(m.pos, scale(direction, speed * dt)), direction, speed, true);
+      if (feature) {
+        const grade = groundGrade(m.pos, direction, 5, 0.5);
+        const z = groundAt(m.pos) + 0.04;
+        const vertical = speed * grade + 22;
+        // Check the whole likely arc, including the actual ground slope and the existing solid geometry.
+        // The player can still steer, but a newly closed or obstructed line below ends the jump safely.
+        let safe = Number.isFinite(grade) && Math.abs(grade) <= 0.72;
+        let lands = false;
+        for (let t = 0.035; safe && t <= 0.84; t += 0.035) {
+          const at = add(m.pos, scale(direction, speed * t));
+          safe = allowed(at) && clearAt(at, MOXIE.girth + 1) && Math.abs(groundGrade(at, direction)) < 0.84;
+          if (safe && z + vertical * t - JUMP_GRAVITY * t * t / 2 <= groundAt(at)) {
+            lands = t >= 0.105;
+            break;
+          }
+        }
+        if (safe && lands) {
+          this.featureFlight = { z, vertical, distance: 0 };
+          c.jumpHeight = 0.04;
+        }
+      }
+    }
+    if (jump && c.jumpHeight <= 0 && !this.featureFlight && !this.digTarget && !focus) this.jumpSpeed = 25;
+    if (!this.featureFlight && (c.jumpHeight > 0 || this.jumpSpeed > 0)) {
       c.jumpHeight = Math.max(0, c.jumpHeight + this.jumpSpeed * dt);
       this.jumpSpeed -= JUMP_GRAVITY * dt;
       if (c.jumpHeight === 0) {
@@ -255,13 +286,19 @@ export class MoxiePlayer {
 
     const from = m.pos;
     let bank = false;
+    let flightBlocked = false;
     if (length(c.velocity) > 0.5) {
       // Substeps stay smaller than a trunk, including when taking over a fast AI companion.
       const steps = Math.max(1, Math.ceil(length(c.velocity) * dt / 2.5));
       for (let i = 0; i < steps; i++) {
         const at = m.pos;
         const want = add(at, scale(c.velocity, dt / steps));
-        const next = moveThrough(at, want, MOXIE.girth, true).pos;
+        const { pos: next, hit } = moveThrough(at, want, MOXIE.girth, true);
+        if (this.featureFlight && (hit || !allowed(next) || terrainAt(next) === 'cliff-edge'
+          || Math.abs(groundAt(next) - groundAt(at)) > Math.max(0.7, dist(next, at) * 0.84))) {
+          flightBlocked = true;
+          break;
+        }
         if (!clearAt(next, MOXIE.girth - 0.02) && clearAt(at, MOXIE.girth - 0.02)) break;
         if (!allowed(next) && (allowed(at) || zoneAt(at)?.id !== zoneAt(next)?.id)) break;
         if (dist(at, next) > 0.001) {
@@ -274,6 +311,19 @@ export class MoxiePlayer {
     }
     c.velocity = scale(sub(m.pos, from), 1 / dt);
     c.speed = length(c.velocity);
+    if (this.featureFlight) {
+      const f = this.featureFlight;
+      f.z += (f.vertical - JUMP_GRAVITY * dt / 2) * dt;
+      f.vertical -= JUMP_GRAVITY * dt;
+      f.distance += dist(from, m.pos);
+      c.jumpHeight = Math.max(0, f.z - groundAt(m.pos));
+      if (flightBlocked || c.jumpHeight === 0) {
+        this.featureFlight = null;
+        c.jumpHeight = 0;
+        if (!flightBlocked && f.distance > 5) c.featureJumps++;
+        emit({ kind: 'moxie-motion', cue: 'land' });
+      }
+    }
     m.moving = c.speed > 1;
     c.gait = c.jumpHeight > 0 ? 'jump' : focus && c.speed <= FOCUS_SPEED * 1.14 ? 'sniff' : c.speed < 1 ? 'idle'
       : bank ? 'climb' : c.speed < 39 ? 'walk' : c.speed < 79 ? 'trot'

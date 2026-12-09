@@ -60,7 +60,8 @@ import { OBSTACLE, moveThrough, wayAround } from './obstacles';
 import { MoxiePlayer } from './moxie-player';
 import type { RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
-import { RIDE_RULES, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
+import { RIDE_RULES, canPushRide, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
+import { POP_SPEED } from './ride-air';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
 import { createScenario } from './scenario';
@@ -75,6 +76,7 @@ import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, seatSnowcat, snowc
 import type { SnowcatDriveEvent, SnowcatDriveInput, SnowcatWorld } from './snowcat-drive';
 import { CAT_BAY_END, catAim, catConfine, catDepth, catReach, catRecoverySpot, catSolid, shutCatRoads } from './snowcat-ground';
 import type { CatRules } from './snowcat-ground';
+import { holdTimberline, recordTimberlineInspection, requireTimberlineRecheck } from './timberline';
 import { aidBayTarget, navigate, routeClosures } from './wayfinding';
 import { patrolWeather } from './weather';
 import type { MoxieBrain, MoxieContext, MoxieTruth } from './search';
@@ -216,6 +218,8 @@ export class MissionSim {
   /** What a controller sent with the movement input: its carve axis, null when there is none, and how far down in a tuck it asks for. */
   protected carve: number | null = null;
   protected tuck = 0;
+  private ridePush = false;
+  private ridePop = false;
   /** Held brake, how hard it is held from 0 to 1, and whether the click-to-move destination is one to ride through or to stop on. */
   protected brake = false;
   protected brakeAmount = 0;
@@ -344,6 +348,7 @@ export class MissionSim {
       tour: null,
       playground: null,
       dayOff: null,
+      timberline: null,
       phase: 'briefing',
       paused: false,
       clock: { shift: 0, incident: null, incidentRunning: false, openingRemaining: TUNING.openingSeconds, phaseElapsed: 0 },
@@ -534,6 +539,14 @@ export class MissionSim {
     return instability(t.load, t.weakLayer, r.slope, r.tempTrend);
   }
 
+  /** Accumulate fresh loading without throwing away what the crew has learned of the buried layer. */
+  protected loadSnowpack(id: ZoneId, load: number): void {
+    const pack = this.#hidden.zones[id];
+    pack.load = Math.min(1, pack.load + load);
+    this.state.zones[id].readings.loadEstimate = Math.round(pack.load * 20) / 20;
+    this.refreshEstimate(id);
+  }
+
   protected refreshEstimate(id: ZoneId): void {
     const z = this.state.zones[id];
     z.estimate = estimateBand(z.readings, this.#hidden.zones[id], this.#hidden.knowledge[id]);
@@ -569,6 +582,7 @@ export class MissionSim {
     if (this.state.player.mode === 'snowmobile' && towHoldsControl(this.state.snowmobile.recovery)) return 'Wait for Tomas to unhitch the snowmobile';
     if (this.state.player.mode === 'snowmobile' && !this.snowmobileCanDismount()) return 'Stop the snowmobile before switching characters';
     if (this.patientAboardSnowcat()) return 'Finish transporting the patient first';
+    if (this.state.player.ride?.air) return 'Land before switching characters';
     return this.liftNetwork.locate('lead') ? 'Wait for everyone to unload from transport' : characterSwitchBlock(this.state);
   }
 
@@ -621,6 +635,8 @@ export class MissionSim {
     this.catInput = null;
     this.carve = null;
     this.tuck = 0;
+    this.ridePush = false;
+    this.ridePop = false;
     this.brake = false;
     this.brakeAmount = 0;
     this.through = false;
@@ -1016,6 +1032,7 @@ export class MissionSim {
     if (p.hike) return null;
     if (p.mode !== 'ski' || !p.ride) return 'You are not on skis or a board';
     if (p.ride.down > 0) return 'Get up first';
+    if (p.ride.air) return 'Land before taking your gear off';
     if (p.ride.speed > RIDE_RULES.hikeBelow) return 'Stop before you step out';
     return null;
   }
@@ -1140,6 +1157,32 @@ export class MissionSim {
    * One step of the player's ride: what is being steered, the brake, a spot to ride to, and whatever is in the way.
    * `pace` is a share of cruising speed, for a Lead holding the group's pace down.
    */
+  canPropelRide(): boolean {
+    const { player: p, paused, phase, control } = this.state;
+    return !paused && phase !== 'debrief' && control.owner === 'lead' && p.mode === 'ski' && !p.hike
+      && !p.channel && !!p.ride && p.ride.down <= 0 && !this.liftNetwork.locate('lead')
+      && canPushRide(p.gear, p.ride.speed, this.gradeAlong(p.pos, headingVec(p.ride)));
+  }
+
+  setRidePush(held: boolean): void {
+    this.ridePush = held && this.state.control.owner === 'lead';
+  }
+
+  canPopRide(): boolean {
+    const { player: p, paused, phase, control } = this.state;
+    return !paused && phase !== 'debrief' && control.owner === 'lead' && p.mode === 'ski' && !p.hike && !p.channel
+      && !!p.ride && p.ride.speed >= POP_SPEED && !p.ride.air && p.ride.down <= 0 && !this.liftNetwork.locate('lead');
+  }
+
+  requestRidePop(): boolean {
+    if (!this.canPopRide()) return false;
+    this.ridePop = true;
+    this.ridePush = false;
+    return true;
+  }
+
+  protected allowsRideFlight(_at: Vec): boolean { return true; }
+
   protected ridePlayer(dt: number, pace = 1): RideResult {
     const p = this.state.player;
     if (!p.ride) this.mount();
@@ -1151,6 +1194,8 @@ export class MissionSim {
     const steering = this.rideSteered();
     // Hands on a patient or a control point: only a deliberate turn of the stick moves the rider, as with the keys.
     const busy = p.channel !== null;
+    const pop = this.ridePop;
+    this.ridePop = false;
     const out = stepRide(
       ride,
       {
@@ -1159,6 +1204,10 @@ export class MissionSim {
         brake: this.brake,
         brakeAmount: this.brakeAmount,
         tuck: busy ? 0 : this.tuck,
+        push: !busy && pace === 1 && this.ridePush,
+        pop: !busy && pop,
+        naturalJumps: !busy && pace === 1 && this.state.control.owner === 'lead' && (this.state.phase === 'day-off' || this.state.phase === 'practice'),
+        allowed: (at) => this.allowsRideFlight(at),
         target: steering ? null : p.moveTarget,
         through: this.through,
         pace,
@@ -1167,9 +1216,13 @@ export class MissionSim {
       dt,
     );
     if (out.arrived) p.moveTarget = null;
+    if (out.pushed) this.emit({ kind: 'ride', cue: 'push', at: { ...ride.pos } });
+    if (out.launched) this.emit({ kind: 'ride', cue: 'takeoff', at: { ...ride.pos } });
+    if (out.landing && !out.tumbled) this.emit({ kind: 'ride', cue: out.landing.quality === 'clean' ? 'land' : 'hard-land', at: { ...ride.pos } });
     if (out.tumbled) {
       this.emit({ kind: 'ride', cue: 'tumble', at: { ...ride.pos } });
-      this.toast(`You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Unhurt: take it slower through here`, 'warn');
+      this.toast(out.landing && !out.hit ? 'Hard landing. Take a moment to recover, then ride on.'
+        : `You hit ${HIT_WORDS[ride.lastHit?.kind ?? 'rock']} and went down. Take it slower through here`, 'warn');
     } else if (out.hit && ride.bumps !== this.bumpsSeen && out.hit.kind !== 'edge') {
       this.emit({ kind: 'ride', cue: 'bump', at: { ...ride.pos } });
     }
@@ -1178,6 +1231,48 @@ export class MissionSim {
     p.facing = headingVec(ride);
     p.moving = ride.speed > 1.5;
     return out;
+  }
+
+  // -------------------------------------------------------------------------
+  // Hourglass Timberline's gate
+  // -------------------------------------------------------------------------
+
+  /**
+   * Record patrol's look at Hourglass Timberline: the first inspection of the day, or a recheck. A pass opens the
+   * gate, or leaves it on the hold that is still on; a fail closes it. It touches no sector and no gate into the
+   * gully, and none of those touch it.
+   */
+  inspectTimberline(passed: boolean, finding = ''): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    recordTimberlineInspection(gate, passed, finding);
+    return OK;
+  }
+
+  /** The recheck a run posted `needs-recheck` is waiting for. Refused when it is not waiting for one. */
+  recheckTimberline(passed: boolean, finding = ''): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    if (gate.status !== 'needs-recheck') return no('Hourglass Timberline is not waiting on a recheck');
+    recordTimberlineInspection(gate, passed, finding);
+    return OK;
+  }
+
+  /** Put a hold on the Timberline gate, or lift it with null. Lifting one leaves the run needing a recheck. */
+  holdTimberline(reason: string | null): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    holdTimberline(gate, reason);
+    return OK;
+  }
+
+  /** Something has changed on an open or held run: shut it until patrol has rechecked it. */
+  requireTimberlineRecheck(why: string): Result {
+    const gate = this.state.timberline;
+    if (!gate) return no('Hourglass Timberline is not operated today');
+    if (gate.status === 'closed' || gate.status === 'pending-inspection') return no('Hourglass Timberline has not passed an inspection today');
+    requireTimberlineRecheck(gate, why);
+    return OK;
   }
 
   // -------------------------------------------------------------------------

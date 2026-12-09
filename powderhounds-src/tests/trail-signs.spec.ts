@@ -4,7 +4,7 @@ import type { BoardList, BoardView } from '../src/game/sign-boards';
 import { BOARD_DETAIL, BOARD_LEVELS, BOARD_RANGE, FIELD_SIGN, SIGN_SHEET, boardKey, boardLevel, boardSheet, boardText, emitBoards, fieldSign, levelKey, titleLines } from '../src/game/sign-boards';
 import type { Heightfield } from '../src/game/terrain3d/heightfield';
 import { buildHeightfield } from '../src/game/terrain3d/heightfield';
-import { BLADE_RGB, SIGN_VERTEX, bladeFrame, signpostMesh } from '../src/game/terrain3d/signposts';
+import { BLADE_RGB, SIGN_VERTEX, bladeFrame, bladeRgb, signpostMesh } from '../src/game/terrain3d/signposts';
 import { buildStanding } from '../src/game/terrain3d/standing';
 import { buildStructures } from '../src/game/terrain3d/structures';
 import { EDGES, NODES } from '../src/sim/resort';
@@ -64,7 +64,9 @@ describe('the solid signs', () => {
         expect(f.across[0] * blade.dir.x + f.across[1] * blade.dir.y).toBeCloseTo(0, 6);
         // The point of the board is in the mesh, at mid height, in the board's colour.
         const mid = (f.lo + f.hi) / 2;
-        const [r, g, b] = BLADE_RGB[blade.kind];
+        // A rated run's board is black; every other board is its kind of trail's colour, as it always was.
+        const [r, g, b] = bladeRgb(blade);
+        if (!blade.rating) expect([r, g, b]).toEqual(BLADE_RGB[blade.kind]);
         let tip = false;
         for (let i = 0; i < mesh.vertices.length && !tip; i += SIGN_VERTEX) {
           const v = mesh.vertices;

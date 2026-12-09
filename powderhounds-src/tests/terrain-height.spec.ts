@@ -1,21 +1,23 @@
 // The height model the Dimensional Map is built from. It has to make the named terrain a shape and not a
 // shade, and it must not change the mountain the rules know: the same zones, routes and relief.
 
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { pointInPolygon } from '../src/sim/geometry';
+import { NATURAL_FEATURES } from '../src/sim/natural-features';
+import { groundAt } from '../src/sim/ride-air';
 import { crestY, elevation } from '../src/sim/relief';
 import { EDGES, KESTREL_RIBS, LANDMARKS, NODES, PLAY_BOUNDS, ROCKS, ZONES, gullyFloor, zoneAt } from '../src/sim/resort';
 import type { LandmarkId, ZoneId } from '../src/sim/resort';
 import { SCULPT, rockAt, terrainHeight } from '../src/sim/terrain-height';
+import { TIMBERLINE_ID } from '../src/sim/timberline';
 
 const sculpt = (x: number, y: number): number => terrainHeight(x, y) - elevation(x, y);
 
-/** Every route, sampled every few metres. */
+/** Established routes sampled every few metres. Timberline has its own rock bypass and corridor tests. */
 function routePoints(): { x: number; y: number }[] {
   const out: { x: number; y: number }[] = [];
   for (const edge of EDGES) {
+    if (edge.id === TIMBERLINE_ID) continue;
     for (let i = 0; i < edge.points.length - 1; i++) {
       const a = edge.points[i];
       const b = edge.points[i + 1];
@@ -184,14 +186,10 @@ describe('the height model leaves the mountain as it was', () => {
     }
   });
 
-  test('only snowmobile ground contact and snowcat lift clearance read the height model, not ski physics', () => {
-    const sim = join(import.meta.dirname, '..', 'src', 'sim');
-    const heightUsers = new Set(['snowmobile-ground.ts', 'snowcat-ground.ts']);
-    for (const name of readdirSync(sim)) {
-      if (!name.endsWith('.ts') || name === 'terrain-height.ts') continue;
-      const source = readFileSync(join(sim, name), 'utf8');
-      if (heightUsers.has(name)) expect(source, name).toMatch(/terrain-height/);
-      else expect(source, name).not.toMatch(/terrain-height/);
+  test('ride flight and rendered geometry read the same height at natural features', () => {
+    for (const { lip } of NATURAL_FEATURES) {
+      expect(groundAt(lip)).toBe(terrainHeight(lip.x, lip.y));
+      expect(groundAt(lip)).not.toBe(elevation(lip.x, lip.y));
     }
   });
 });

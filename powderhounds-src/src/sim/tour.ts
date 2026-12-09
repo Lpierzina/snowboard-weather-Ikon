@@ -42,9 +42,10 @@ import type { RideState } from './riding';
 import { RIDE_RULES, haltRide, hikeSpeed, paceFactor, rideAccel, steadySpeed, walkShare } from './riding';
 import { elevation, slopeAt } from './relief';
 import { findRoute, followPath, remainingPath } from './routes';
-import { tourGroupSize } from './scenario';
+import { HOURGLASS_EXPERT_SEED, tourGroupSize } from './scenario';
 import { MOXIE, resumeMoxie } from './search';
 import { RELEASE_THRESHOLD, bandLabel, describeSurface } from './snowpack';
+import { TIMBERLINE, onTimberline, timberlineConditions, timberlineGroupIssue, timberlineLine, timberlineNotice, timberlineShut } from './timberline';
 import { buildTourDebrief } from './tour-scoring';
 import type { GateState, RouteSeed, TourDef, TourExposure, TourFeature, TourPreset } from './tour-terrain';
 import { checkRoute, featureCovered, gateAt, inBounds, placeName, rideableSpot } from './tour-terrain';
@@ -227,6 +228,18 @@ const ARCHETYPES: readonly Trait[] = [
   { ability: 0.5, confidence: 0.2, follow: 0.92 },
 ];
 
+/**
+ * The booking Hourglass Timberline is offered to: five strong riders who stay on the Lead's track. Named, as the
+ * other authored mornings are, because a drawn group always has somebody in it a double black is not for.
+ */
+const EXPERT_ARCHETYPES: readonly Trait[] = [
+  { ability: 0.9, confidence: 0.84, follow: 0.82 },
+  { ability: 0.82, confidence: 0.72, follow: 0.88 },
+  { ability: 0.86, confidence: 0.78, follow: 0.74 },
+  { ability: 0.8, confidence: 0.66, follow: 0.9 },
+  { ability: 0.88, confidence: 0.8, follow: 0.78 },
+];
+
 function describe(t: Trait, kind: RiderKind): string {
   const rides = kind === 'ski' ? 'skier' : 'snowboarder';
   const level = t.ability > 0.72 ? `Strong ${rides}` : t.ability > 0.4 ? `Steady ${rides}` : `Careful ${rides}, slower than the rest`;
@@ -398,6 +411,16 @@ export class TourSim extends MissionSim {
   private exitSaid = false;
   private refusedToast = false;
   private inClosed = false;
+  /** Timberline: the Lead has taken the expert exit, has been told it is barred, and has ridden the run. */
+  private expertTaken = false;
+  /** The marked line as it stood before the expert exit was taken: what the group goes back to if the run shuts before they are on it. */
+  private expertFallback: TourState['route'] | null = null;
+  private timberlineStopAt = -Infinity;
+  private shutBehind = false;
+  private ropeToast = false;
+  /** Where each guest last stood, and whether that was on Hourglass Timberline: the rope holds them where they were. */
+  private ropeSide: { on: boolean; pos: Vec }[] = [];
+  private rodeTimberline = false;
   private places: number[] = [];
   private tail = 0;
   private lastAlertAt = -1000;
@@ -415,6 +438,8 @@ export class TourSim extends MissionSim {
     this.bonusTerrain = new Set(MANAGED_ZONE_IDS.filter((id) => !def.offTour.includes(id)));
     const s = this.state;
     for (const id of def.closedAtStart) s.zones[id].status = 'closed';
+    // The run's gate is posted from a draw of its own: not from the sectors above, and not from the gully's gates.
+    if (def.expertExit) s.timberline = timberlineConditions(seed);
     s.liftRunning = false;
     s.guests.length = 0;
 
@@ -427,7 +452,7 @@ export class TourSim extends MissionSim {
       tourId: def.id,
       stage: 'plan',
       bonus: null,
-      conditions: [...this.scenario.stormBoard],
+      conditions: s.timberline ? [...this.scenario.stormBoard, timberlineLine(s.timberline)] : [...this.scenario.stormBoard],
       guideNotes: [],
       route: [],
       hazards: [],
@@ -511,8 +536,9 @@ export class TourSim extends MissionSim {
     const names = shuffle([...GUEST_NAMES, ...NEW_NAMES]).slice(0, count);
     const outfits = shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).slice(0, count);
     const traits: Trait[] = [];
+    const archetypes = seed.trim().toUpperCase() === HOURGLASS_EXPERT_SEED ? EXPERT_ARCHETYPES : ARCHETYPES;
     for (let i = 0; i < count; i++) {
-      const base = ARCHETYPES[i] ?? { ability: rng.range(0.4, 0.9), confidence: rng.range(0.42, 0.74), follow: rng.range(0.55, 0.9) };
+      const base = archetypes[i] ?? { ability: rng.range(0.4, 0.9), confidence: rng.range(0.42, 0.74), follow: rng.range(0.55, 0.9) };
       const wobble = (): number => rng.range(-0.04, 0.04);
       traits.push({ ability: clamp(base.ability + wobble(), 0.05, 0.98), confidence: clamp(base.confidence + wobble(), 0.05, 0.98), follow: clamp(base.follow + wobble(), 0.05, 0.98) });
     }
@@ -784,7 +810,7 @@ export class TourSim extends MissionSim {
     }
     const gates = this.gateStates();
     t.access = gates.map((g) => ({ id: g.id, name: g.name[0].toUpperCase() + g.name.slice(1), open: g.open, note: g.open ? `Open. Beyond it is ${ZONES[g.zone].name}: no control work, no patrol sweep.` : `Closed: ${g.why}.` }));
-    t.check = checkRoute({ points: t.route, zones: s.zones, debris: s.debris, exitZones: this.slideDone ? def.slab.exitZones : undefined, start: def.start, end: def.end, backcountry: def.backcountry, gates });
+    t.check = checkRoute({ points: t.route, zones: s.zones, debris: s.debris, exitZones: this.slideDone ? def.slab.exitZones : undefined, start: def.start, end: def.end, backcountry: def.backcountry, gates, timberline: this.timberlineRouteBar() });
     const line = t.route.map((p) => p.pos);
     t.guideNotes = def.features
       .filter((f) => !def.notesByLine || line.length < 2 || closestPointOnPolyline(f.lure ?? f.pos, line).distance < TOUR.noteRange)
@@ -1817,7 +1843,8 @@ export class TourSim extends MissionSim {
       if (g.trouble === 'refusing') {
         // They will come to the Lead, but only over open ground.
         const zone = zoneAt(s.player.pos);
-        if ((zone && this.shut(zone.id, s.player.pos)) || !this.rideableLine(s.guests[g.id].pos, s.player.pos)) {
+        const underRope = onTimberline(s.player.pos) && !onTimberline(s.guests[g.id].pos) && this.timberlineBar() !== null;
+        if ((zone && this.shut(zone.id, s.player.pos)) || underRope || !this.rideableLine(s.guests[g.id].pos, s.player.pos)) {
           this.toast(`${g.name} will not cross closed terrain to reach you`, 'warn');
           continue;
         }
@@ -2052,6 +2079,9 @@ export class TourSim extends MissionSim {
     if ((bonus?.stage === 'summit' || bonus?.stage === 'tow-top') && bonus.liftId) {
       return dist(p, LIFTS[bonus.liftId].top) < 110 && this.bonusGroundOpen(p);
     }
+    // Moxie does not go under the run's rope either, unless someone from the tour is already down there.
+    if (s.timberline && timberlineShut(s.timberline) && onTimberline(p) && s.phase !== 'incident'
+      && !onTimberline(s.moxie.pos) && !onTimberline(s.player.pos) && !this.guestsOnTimberline()) return false;
     const zone = zoneAt(p);
     if (!zone) return true;
     if (s.phase === 'incident' && s.incident && dist(p, s.incident.searchArea.center) <= s.incident.searchArea.radius + 135) {
@@ -2381,7 +2411,7 @@ export class TourSim extends MissionSim {
       this.toast('Interrupted', 'warn');
     }
     const out = this.ridePlayer(dt, s.phase === 'tour' && (this.t.pace === 'slow' || s.control.owner === 'moxie') ? TOUR.slowPace : 1);
-    if (this.stopInactiveLeadAtBoundary(before)) return;
+    if (this.stopInactiveLeadAtBoundary(before) || this.stopAtTimberlineRope(before)) return;
     if (this.stopAtBonusBoundary(before)) return;
     this.t.stats.distance += out.moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
@@ -2401,7 +2431,7 @@ export class TourSim extends MissionSim {
       }
       const before = p.pos;
       const moved = this.hikePlayer(dt);
-      if (this.keepLeadOnOpenGround(before) || this.stopInactiveLeadAtBoundary(before)) return;
+      if (this.keepLeadOnOpenGround(before) || this.stopInactiveLeadAtBoundary(before) || this.stopAtTimberlineRope(before)) return;
       if (this.stopAtBonusBoundary(before)) return;
       this.t.stats.distance += moved;
       if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
@@ -2426,7 +2456,7 @@ export class TourSim extends MissionSim {
     const moved = dist(from, next);
     p.moving = moved > 0.01;
     p.pos = next;
-    if (this.keepLeadOnOpenGround(from) || this.stopInactiveLeadAtBoundary(from)) return;
+    if (this.keepLeadOnOpenGround(from) || this.stopInactiveLeadAtBoundary(from) || this.stopAtTimberlineRope(from)) return;
     if (this.stopAtBonusBoundary(from)) return;
     this.t.stats.distance += moved;
     if (dist(this.trail[this.trail.length - 1], p.pos) >= TOUR.trailStep) this.pushTrail(p.pos);
@@ -2443,6 +2473,66 @@ export class TourSim extends MissionSim {
     }
     p.moving = false;
     return true;
+  }
+
+  /**
+   * The rope on Hourglass Timberline. The Lead of a guided group is not let on to the run while its gate is on hold,
+   * waiting on a recheck or closed, or while anyone in the group is not a strong rider: the step that would cross
+   * into its corridor is not taken, from the gate or from the timber beside it. A Lead already on the run when it
+   * shuts rides on out, and so does one going in after a guest who is on it.
+   */
+  private stopAtTimberlineRope(before: Vec): boolean {
+    const s = this.state;
+    const p = s.player;
+    if (p.pos === before || onTimberline(before)) return false;
+    const steps = Math.max(1, Math.ceil(dist(before, p.pos) / 6));
+    let crosses = false;
+    for (let i = 1; i <= steps && !crosses; i++) crosses = onTimberline(lerp(before, p.pos, i / steps));
+    if (!crosses) return false;
+    const bar = this.timberlineBar();
+    if (bar === null || this.guestsOnTimberline()) return false;
+    p.pos = before;
+    if (p.ride) {
+      p.ride.pos = { ...before };
+      haltRide(p.ride);
+    }
+    p.moveTarget = null;
+    p.moving = false;
+    if (s.clock.shift >= this.timberlineStopAt) {
+      this.timberlineStopAt = s.clock.shift + 4;
+      const fallback = this.def.expertExit ? `. ${this.def.expertExit.fallback} is the way down` : '';
+      this.toast(`${TIMBERLINE.name} ${bar.replace(/^which /, '')}${fallback}`, 'warn');
+      this.log('tour', `Stopped at the rope of ${TIMBERLINE.name}, ${bar}.`);
+    }
+    return true;
+  }
+
+  /** Anyone booked on the tour and still on the hill who is on the run, however they came to be there. */
+  private guestsOnTimberline(): boolean {
+    const s = this.state;
+    return this.t.guests.some((g) => g.status !== 'at-lodge' && g.status !== 'handed-off' && onTimberline(s.guests[g.id].pos));
+  }
+
+  /**
+   * The rope, for the guests. Whatever moved them this tick — the Lead's track, a place in the huddle round the
+   * Lead, a slide — nobody who was off the run ends the tick on it while it is barred to the group. Anyone who was
+   * already on it stays free to ride on out.
+   */
+  private holdGuestsAtTimberlineRope(): void {
+    const s = this.state;
+    let bar: string | null | undefined;
+    for (const gs of s.guests) {
+      const was = this.ropeSide[gs.id];
+      const on = onTimberline(gs.pos);
+      if (on && was && !was.on) {
+        bar ??= this.timberlineBar();
+        if (bar !== null) {
+          gs.pos = { ...was.pos };
+          continue;
+        }
+      }
+      this.ropeSide[gs.id] = { on, pos: { ...gs.pos } };
+    }
   }
 
   private stopAtBonusBoundary(before: Vec): boolean {
@@ -2504,6 +2594,7 @@ export class TourSim extends MissionSim {
       if (this.laneArc !== null && !this.tookTurn && turn.taken(s.player.pos)) this.tookTurn = true;
     }
     for (const [id, range] of PASSED) if (dist(s.player.pos, NODES[id]) < range) this.visited.add(id);
+    if (!this.rodeTimberline && s.phase === 'tour' && onTimberline(s.player.pos) && closestPointOnPolyline(s.player.pos, TIMBERLINE.line).along > (TIMBERLINE.gateAlong + TIMBERLINE.footAlong) / 2) this.rodeTimberline = true;
 
     t.offRoute = here.distance > TOUR.corridor && s.phase === 'tour';
     this.stepNav(here.distance);
@@ -3013,6 +3104,25 @@ export class TourSim extends MissionSim {
       }
     }
 
+    // The rope on Hourglass Timberline: nobody still above it follows a track that goes under it once the run is
+    // shut, or while it is not a run for this group. Whoever is already on it rides on out.
+    const bar = line.some((i) => onTimberline(this.trailAt(this.riders[i].arc + 26).point) && !onTimberline(s.guests[i].pos)) ? this.timberlineBar() : null;
+    if (bar !== null) {
+      for (const i of line) {
+        const r = this.riders[i];
+        const g = t.guests[i];
+        if (g.trouble !== null || onTimberline(s.guests[i].pos) || !onTimberline(this.trailAt(r.arc + 26).point)) continue;
+        r.halt = true;
+        g.trouble = 'refusing';
+        g.line = `Stopped at the rope: ${TIMBERLINE.name} ${bar.replace(/^which /, '')}`;
+        if (!this.ropeToast) {
+          this.ropeToast = true;
+          this.toast(`The group has stopped at the rope: ${TIMBERLINE.name} ${bar.replace(/^which /, '')}`, 'warn');
+          this.log('tour', `Guests stopped at the rope of ${TIMBERLINE.name}, ${bar}, rather than follow.`);
+        }
+      }
+    }
+
     // An exposed pitch: someone careful stops above it unless the pace is slow or the group has just been gathered and shown it.
     for (const i of line) {
       const g = t.guests[i];
@@ -3116,6 +3226,7 @@ export class TourSim extends MissionSim {
     const leadIn = closedAt(s.player.pos);
     const guestsIn = this.line().some((i) => closedAt(s.guests[i].pos) !== null);
     const onDebris = this.slideDone && this.line().some((i) => pointInPolygon(s.guests[i].pos, this.slabDebris));
+    // Hourglass Timberline with its gate shut, or with a group it is not for, is ground a guided group is kept off too.
     if (onDebris && !this.debrisToast) {
       this.debrisToast = true;
       this.log('tour', 'Led the group across the avalanche debris.');
@@ -4116,8 +4227,10 @@ export class TourSim extends MissionSim {
       this.stepPending(dt);
       this.stepIncident(dt);
       this.stepClosed(dt);
+      this.stepTimberlineRope();
       this.stepFlow(dt);
     } else this.driveInactiveLead(dt);
+    this.holdGuestsAtTimberlineRope();
     this.stepTomas(dt);
     this.stepTransport(dt);
     this.stepDrone(dt);
@@ -4275,7 +4388,7 @@ export class TourSim extends MissionSim {
     if (accounted && this.wrapTimer < 0 && t.stage !== 'complete') {
       if (t.bonus?.stage === 'descent' && dist(s.player.pos, this.def.end) > TOUR.lodgeRange) return;
       t.stage = 'complete';
-      t.stats.exit = this.def.exit(this.visited);
+      t.stats.exit = this.rodeTimberline ? 'timberline' : this.def.exit(this.visited);
       this.wrapTimer = TOUR.wrapSeconds;
       this.log('tour', `Headcount complete: ${t.guests.filter((g) => g.status === 'at-lodge').length} at Base Lodge, ${t.guests.filter((g) => g.status === 'handed-off').length} handed off at the Base Aid Station.`);
       this.say('Dispatch', `Headcount is complete: all ${t.guests.length} accounted for. Good work, Lead.`, 'good');
@@ -4426,7 +4539,7 @@ export class TourSim extends MissionSim {
       for (let k = alt.points.length - 2; k >= 0; k--) {
         const tail = alt.points.slice(k, -1).map((seed) => ({ id: -1, pos: { ...seed.pos }, regroup: !!seed.regroup, name: seed.name ?? '', fixed: false, reached: false }));
         const route = [...t.route.slice(0, head + 1), stand, ...tail, end];
-        const check = checkRoute({ points: route, zones: s.zones, debris: s.debris, start: def.start, end: def.end, backcountry: def.backcountry, gates });
+        const check = checkRoute({ points: route, zones: s.zones, debris: s.debris, start: def.start, end: def.end, backcountry: def.backcountry, gates, timberline: this.timberlineRouteBar() });
         if (check.issues.every((issue) => issue.leg < head + 1) && !tail.some((p) => this.def.backcountry.some((id) => pointInPolygon(p.pos, ZONES[id].polygon)))) return { name: alt.name, route };
       }
     }
@@ -4467,6 +4580,144 @@ export class TourSim extends MissionSim {
     this.emit({ kind: 'tour', cue: 'hold' });
     this.say('Dispatch', `Copy, alternate exit: ${found.name}. Your line is on it now.`, 'good');
     this.toast(`Alternate exit: ${found.name}`, 'good');
+    return OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // The expert exit: Hourglass Timberline
+  // -------------------------------------------------------------------------
+
+  /**
+   * Why a guided line may not go down Hourglass Timberline right now, in words that follow its name, or null
+   * when it may: the run's own gate is open and every guest still with the group is a strong rider. It reads the
+   * run's gate and the roster and nothing else: not a sector, not a gate into the gully.
+   */
+  private timberlineBar(): string | null {
+    const gate = this.state.timberline;
+    if (!gate || !this.def.expertExit) return 'which is not part of this tour';
+    if (timberlineShut(gate)) return `which ${gate.status === 'needs-recheck' ? 'needs a recheck' : gate.status === 'hold' ? 'is on hold' : 'is closed'}: ${gate.reason}`;
+    const issue = timberlineGroupIssue(this.t.guests.filter((g) => g.status !== 'at-lodge' && g.status !== 'handed-off'));
+    return issue ? `which is a double black: ${issue}` : null;
+  }
+
+  /** The same, for a marked line. A group already on the run when it shut is on its way out, and its line is not a closure broken. */
+  private timberlineRouteBar(): string | null {
+    const bar = this.timberlineBar();
+    return bar !== null && this.def.expertExit && (this.rodeTimberline || onTimberline(this.state.player.pos) || this.guestsOnTimberline()) ? null : bar;
+  }
+
+  /**
+   * The run shutting on a group that has taken the expert exit. Before anyone is on it, the marked line goes back
+   * to what it was, the fallback down from the Toe. With the group on it, they ride on out: it is said once, and
+   * it is not time in closed terrain.
+   */
+  private stepTimberlineRope(): void {
+    const s = this.state;
+    const exit = this.def.expertExit;
+    const gate = s.timberline;
+    if (!exit || !gate || s.phase !== 'tour') return;
+    const bar = this.expertTaken || this.shutBehind ? this.timberlineBar() : null;
+    if (bar === null) {
+      this.shutBehind = false;
+      return;
+    }
+    const inside = onTimberline(s.player.pos) || this.guestsOnTimberline();
+    if (inside) {
+      if (this.shutBehind) return;
+      this.shutBehind = true;
+      this.log('tour', `${TIMBERLINE.name} shut with the group on it, ${bar}. They rode on out.`);
+      this.say('Dispatch', `${timberlineNotice(gate)}. You are below the rope: keep them moving and ride on out to the Patrol Hut.`, 'warn');
+      this.toast(`${TIMBERLINE.name} has shut behind you: ride on out to the Patrol Hut`, 'warn');
+      return;
+    }
+    if (!this.expertTaken || !this.expertFallback || this.rodeTimberline) return;
+    const t = this.t;
+    const back = this.expertFallback;
+    for (const p of t.route) if (!back.includes(p)) this.gates.delete(p.id);
+    t.route = back;
+    this.expertFallback = null;
+    this.expertTaken = false;
+    this.rename();
+    this.refreshCheck();
+    this.decide('expert-exit', `${timberlineNotice(gate)} before the group was on it: back to the marked line down the ${exit.fallback}.`);
+    this.say('Dispatch', `${timberlineNotice(gate)}. Your line is back on the ${exit.fallback}.`, 'warn');
+    this.toast(`${TIMBERLINE.name} ${bar.replace(/^which /, '')}. ${exit.fallback} is the way down`, 'warn');
+  }
+
+  /** The marked line with everything below where the Lead stands replaced by the expert exit, or null when that cannot be ridden. */
+  private expertRoute(): TourState['route'] | null {
+    const exit = this.def.expertExit;
+    if (!exit) return null;
+    const s = this.state;
+    const t = this.t;
+    let head = 0;
+    t.route.forEach((p, i) => {
+      if (p.reached) head = i;
+    });
+    const stand = { id: -1, pos: { ...s.player.pos }, regroup: false, name: '', fixed: false, reached: true };
+    const tail = exit.points.map((seed) => ({ id: -1, pos: { ...seed.pos }, regroup: !!seed.regroup, name: seed.name ?? '', fixed: false, reached: false }));
+    const route = [...t.route.slice(0, head + 1), stand, ...tail, t.route[t.route.length - 1]];
+    const check = checkRoute({ points: route, zones: s.zones, debris: s.debris, start: this.def.start, end: this.def.end, backcountry: this.def.backcountry, gates: this.gateStates(), timberline: this.timberlineBar() });
+    return check.issues.every((issue) => issue.leg < head + 1) ? route : null;
+  }
+
+  /** The expert exit as it stands, for the roster panel: what it is, and why it is not on offer if it is not. */
+  expertExitOffer(): { name: string; at: string; fallback: string; status: string; reason: string | null } | null {
+    const exit = this.def.expertExit;
+    const gate = this.state.timberline;
+    if (!exit || !gate) return null;
+    return { name: exit.name, at: exit.atName, fallback: exit.fallback, status: timberlineLine(gate), reason: this.checkExpertExit() };
+  }
+
+  checkExpertExit(): string | null {
+    const s = this.state;
+    const t = this.t;
+    const exit = this.def.expertExit;
+    const gate = s.timberline;
+    if (!exit || !gate) return 'This tour has no expert exit';
+    if (s.phase === 'debrief') return 'The tour is over';
+    if (t.bonus?.stage === 'descent') return 'Not on the extra run';
+    if (this.expertTaken) return `Your line is already on ${exit.name}`;
+    // The run's own gate first, then who is in the group: either one leaves the marked line as the way down.
+    if (timberlineShut(gate)) return `${timberlineNotice(gate)}. ${exit.fallback} is the way down`;
+    const issue = timberlineGroupIssue(t.guests.filter((g) => g.status === 'with-group'));
+    if (issue) return `${issue[0].toUpperCase()}${issue.slice(1)}. ${exit.fallback} is the way down`;
+    const away = t.guests.filter((g) => g.status !== 'with-group').length;
+    if (away > 0) return `Not with the group short: ${away} of ${t.guests.length} ${away === 1 ? 'is' : 'are'} not with you`;
+    if (s.phase === 'incident') return 'Finish here first: the group is waiting for you';
+    if (s.phase !== 'tour') return `Offered at ${exit.atName}, once the whole group has gathered there`;
+    const gathered = t.order === 'hold' && !!t.hold && dist(t.hold.pos, exit.at) < 140 && t.hold.gathered >= t.hold.of;
+    if (dist(s.player.pos, exit.at) > exit.range || !gathered) return `Gather the whole group at ${exit.atName} first`;
+    if (!this.expertRoute()) return `${exit.name} cannot be ridden from here`;
+    return null;
+  }
+
+  /**
+   * The expert exit: with every guest a strong rider, all of them gathered at the Toe and the run's gate open, the
+   * Lead moves the rest of the line on to Hourglass Timberline. It is never required. Left alone, the marked line
+   * by the Tower Trail is the way down, and that is as good a result.
+   */
+  takeExpertExit(): Result {
+    const blocked = this.guard();
+    if (blocked) return blocked;
+    const reason = this.checkExpertExit();
+    if (reason) return no(reason);
+    const exit = this.def.expertExit as NonNullable<TourDef['expertExit']>;
+    const route = this.expertRoute() as TourState['route'];
+    const t = this.t;
+    for (const p of route) if (p.id < 0) p.id = this.markerId++;
+    for (const p of t.route) if (!route.includes(p)) this.gates.delete(p.id);
+    const stand = route.find((p) => p.reached && !t.route.includes(p));
+    this.expertFallback = t.route;
+    t.route = route;
+    if (stand) this.gates.set(stand.id, this.leadArc);
+    this.expertTaken = true;
+    this.rename();
+    this.refreshCheck();
+    this.decide('expert-exit', `Took the expert exit at ${exit.atName}: ${exit.name} to the Patrol Hut, with all ${t.guests.length} guests strong riders, gathered, and the run's gate open.`);
+    this.emit({ kind: 'tour', cue: 'hold' });
+    this.say('Dispatch', `Copy, ${exit.name}. Double black, single file on your track. Your line is on it now, out at the Patrol Hut and along Base Flats.`, 'good');
+    this.toast(`Expert exit: ${exit.name}`, 'good');
     return OK;
   }
 

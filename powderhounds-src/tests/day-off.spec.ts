@@ -42,8 +42,8 @@ function lap(sim: DayOffSim): void {
 }
 
 describe('Day Off & First Tracks', () => {
-  it('registers a fifth scenario, spawns both characters by a ready lift and starts without patrol work', () => {
-    expect(SCENARIOS).toHaveLength(5);
+  it('registers First Tracks, spawns both characters by a ready lift and starts without patrol work', () => {
+    expect(SCENARIOS[4]).toMatchObject({ seed: FIRST_TRACKS_SEED, kind: 'day-off' });
     expect(scenarioKind(FIRST_TRACKS_SEED)).toBe('day-off');
     expect(createScenario(FIRST_TRACKS_SEED).name).toBe('Day Off & First Tracks');
     const sim = new DayOffSim();
@@ -57,7 +57,7 @@ describe('Day Off & First Tracks', () => {
     expect(sim.state.zones.hourglass.status).toBe('closed');
   });
 
-  it('uses the lift and shuttle, prevents double boarding, then gradually starts public lift traffic', () => {
+  it('uses the lift and shuttle, prevents double boarding, and keeps the mountain empty until first tracks are made', () => {
     const sim = new DayOffSim();
     expect(sim.interact().ok).toBe(true);
     expect(sim.interact().ok).toBe(false);
@@ -72,9 +72,13 @@ describe('Day Off & First Tracks', () => {
     expect(sim.state.moxie).toMatchObject({ aboard: false, shuttle: false });
     expect(sim.state.guests).toHaveLength(0);
     expect(sim.day.results).toHaveLength(0);
+    // The reunion no longer opens the resort: first tracks come first.
+    for (let i = 0; i < 30 / DT; i++) sim.step(DT);
+    expect(sim.state.guests).toHaveLength(0);
+    lap(sim);
     until(sim, () => sim.state.lifts[MAIN.id].passengers.some((p) => p.rider.startsWith('patrol:')), 20);
     expect(sim.state.guests.length).toBeLessThanOrEqual(3);
-    expect(sim.day.results).toHaveLength(0);
+    expect(sim.day.results).toHaveLength(1);
   });
 
   it('keeps Lead safely parked while a playable Moxie jumps, and refuses a closed route', () => {

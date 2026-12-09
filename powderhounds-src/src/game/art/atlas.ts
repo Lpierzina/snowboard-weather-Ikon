@@ -656,6 +656,16 @@ def('closed-sign', 58, 76, 0.5, 70 / 76, (c) => {
   label(c, 'CLOSED', 29, 54, 10, INK, 900);
 });
 
+// The placard at the top of a double black: two black diamonds, and who the run is for.
+def('double-black-sign', 58, 76, 0.5, 70 / 76, (c) => {
+  rr(c, 26, 40, 6, 32, 2, PAL.timberDark, 2.5);
+  rr(c, 3, 4, 52, 42, 4, '#f6f9ff', 3);
+  poly(c, [17, 12, 28, 25, 17, 38, 6, 25], INK, 0);
+  poly(c, [41, 12, 52, 25, 41, 38, 30, 25], INK, 0);
+  rr(c, 0, 48, 58, 15, 3, INK, 0);
+  label(c, 'EXPERTS', 29, 56, 9, '#f6f9ff', 900);
+});
+
 def('boundary-sign', 58, 76, 0.5, 70 / 76, (c) => {
   rr(c, 26, 40, 6, 32, 2, PAL.timberDark, 2.5);
   poly(c, [29, 2, 55, 46, 3, 46], PAL.amber, 3);

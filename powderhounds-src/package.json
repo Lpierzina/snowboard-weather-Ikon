@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "node scripts/e2e.mjs",
+    "day-off-check": "node scripts/day-off-check.mjs",
     "gamepad-check": "node scripts/gamepad-check.mjs",
     "probe-pad-check": "node scripts/probe-pad-check.mjs",
     "evac-check": "node scripts/evac-check.mjs",

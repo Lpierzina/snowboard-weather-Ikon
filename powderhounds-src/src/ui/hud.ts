@@ -519,6 +519,9 @@ export class Hud {
       case 'day-finish':
         app.finishDayOff();
         break;
+      case 'day-replay':
+        app.replayDayRun();
+        break;
       case 'report':
         app.reportTerrainSet();
         break;
@@ -666,6 +669,9 @@ export class Hud {
         break;
       case 'tour-alternate':
         app.alternateExit();
+        break;
+      case 'tour-expert':
+        app.expertExit();
         break;
       case 'tour-hold-top':
         app.holdAtTop();
@@ -1379,7 +1385,7 @@ export class Hud {
     ctx.lineJoin = 'round';
 
     for (const e of EDGES) {
-      ctx.strokeStyle = e.kind === 'groomed' ? 'rgba(255,255,255,0.75)' : e.kind === 'cat-track' ? 'rgba(255,196,110,0.8)' : 'rgba(150,200,255,0.7)';
+      ctx.strokeStyle = e.rating ? 'rgba(16,22,34,0.82)' : e.kind === 'groomed' ? 'rgba(255,255,255,0.75)' : e.kind === 'cat-track' ? 'rgba(255,196,110,0.8)' : 'rgba(150,200,255,0.7)';
       ctx.lineWidth = 16;
       ctx.beginPath();
       e.points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));

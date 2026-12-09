@@ -29,6 +29,8 @@ export const HOURGLASS_LOADED_SEED = 'HOURGLASS-TOUR-LOADED';
 export const HOURGLASS_CLOSED_SEED = 'HOURGLASS-TOUR-CLOSED';
 export const HOURGLASS_FIVE_SEED = 'HOURGLASS-TOUR-FIVE';
 export const HOURGLASS_TEN_SEED = 'HOURGLASS-TOUR-TEN';
+/** Five guests who are all strong riders: the one booking Hourglass Timberline is offered to as the way off the Toe. */
+export const HOURGLASS_EXPERT_SEED = 'HOURGLASS-TOUR-EXPERT';
 
 /** The Riding Playground: no shift, no group, no incident. A place to ride and tune the riding. */
 export const PLAYGROUND_SEED = 'RIDING-PLAYGROUND';
@@ -61,6 +63,7 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
   { seed: TOUR_SEED, kind: 'tour', title: 'Kestrel to the Cache', label: 'Guided tour', blurb: 'Kestrel to the Cache' },
   { seed: HOURGLASS_SEED, kind: 'tour', title: 'The Hourglass Traverse', label: 'Advanced tour', blurb: 'The Hourglass Traverse' },
   { seed: FIRST_TRACKS_SEED, kind: 'day-off', title: 'Day Off & First Tracks', label: 'Day Off & First Tracks', blurb: 'No guests. First chair with Moxie, fresh snow, and ten runs.' },
+  { seed: HOURGLASS_EXPERT_SEED, kind: 'tour', title: 'The Hourglass Traverse — Expert Group', label: 'Expert tour', blurb: 'Strong riders, with an optional double-black finish if Timberline is open.' },
 ];
 
 /** `tour` is the morning after: the storm has gone through and left its snow behind. */
@@ -78,6 +81,7 @@ export function tourGroupSize(seed: string): number {
   if (key === HOURGLASS_TEN_SEED) return 10;
   if (key === HOURGLASS_LOADED_SEED) return 6;
   if (key === HOURGLASS_CLOSED_SEED) return 7;
+  if (key === HOURGLASS_EXPERT_SEED) return 5;
   return stream(key, 'tour-group').int(5, 10);
 }
 
@@ -99,7 +103,7 @@ export interface HourglassConditions {
 
 export function hourglassConditions(seed: string): HourglassConditions {
   const key = seed.trim().toUpperCase();
-  if (key === HOURGLASS_SEED || key === HOURGLASS_FIVE_SEED || key === HOURGLASS_TEN_SEED) return { ropeGate: true, upperEntry: true, loaded: false, bowlLoaded: false };
+  if (key === HOURGLASS_SEED || key === HOURGLASS_FIVE_SEED || key === HOURGLASS_TEN_SEED || key === HOURGLASS_EXPERT_SEED) return { ropeGate: true, upperEntry: true, loaded: false, bowlLoaded: false };
   if (key === HOURGLASS_LOADED_SEED) return { ropeGate: true, upperEntry: true, loaded: true, bowlLoaded: true };
   if (key === HOURGLASS_CLOSED_SEED) return { ropeGate: false, upperEntry: false, loaded: true, bowlLoaded: true };
   const rng = stream(key, 'hourglass-conditions');
@@ -245,6 +249,15 @@ function createFirstTracksScenario(): Scenario {
     name: 'Day Off & First Tracks',
     stormBoard: ['You’re off duty today. First chair is yours. Enjoy the fresh snow!'],
     weatherOpening: { label: 'Clear at first light', windKmh: 10, ceiling: 'flyable', snowRate: 0.02, visibility: 1, cloudCover: 0.2 },
+    zones: {
+      ...sc.zones,
+      'north-bowl': {
+        ...sc.zones['north-bowl'],
+        // A dormant weak layer can react only after several sustained loading fronts, not on first chair.
+        truth: { ...sc.zones['north-bowl'].truth, weakLayer: 0.7 },
+        archive: [archive('North Bowl was quiet at opening. Watch the upper slopes if the wind starts loading them.', 60, false)],
+      },
+    },
   };
 }
 

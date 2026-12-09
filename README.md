@@ -178,7 +178,7 @@ An advanced tour on the same mountain, out of bounds and back in: Bowl Shoulder,
 
 **Look.** Spindrift blows across the gully, riders throw heavier spray on the steep turns, Moxie wades through deep snow behind the last guest, and tracks stay in the snow. The Patrol Camera's captions follow the tour (the Lead reading the upper route, Moxie at Bowl Shoulder, Moxie searching the timber, Tomas with the patient). There is no photograph of the guests, so the group's moments (dropping in, regrouping, reaching the lodge) show the group's game icon with a caption, not a photo of someone else.
 
-`?fixture=hourglass-five`, `?fixture=hourglass-ten`, `?fixture=hourglass-loaded` and `?fixture=hourglass-closed` open a group of five, a group of ten, a morning when the gully is loaded, and a morning when both ways in are posted closed.
+`?fixture=hourglass-five`, `?fixture=hourglass-ten`, `?fixture=hourglass-loaded` and `?fixture=hourglass-closed` open a group of five, a group of ten, a morning when the gully is loaded, and a morning when both ways in are posted closed. `?fixture=hourglass-expert` opens five strong riders (`HOURGLASS-TOUR-EXPERT`), the group the optional Hourglass Timberline exit from the Toe is offered to.
 
 ### Riding
 

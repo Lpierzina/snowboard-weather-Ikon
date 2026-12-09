@@ -3,6 +3,7 @@ import type { Surface } from '../../sim/snow';
 import type { MoxieState } from '../../sim/types';
 import type { DogPose } from './dog-art';
 import { CHARACTER_ATLAS } from './manifest';
+import { TUCK_SHOWN, rideMotion, type RideMotionSource } from './ride-motion';
 import type { RiderPose } from './rider-art';
 
 const TAU = Math.PI * 2;
@@ -15,13 +16,23 @@ export function directionIndex(angle: number): number {
 
 export const directionAngle = (index: number): number => index * TAU / CHARACTER_ATLAS.directions;
 
-/** Separate posture from heading: only the simulation decides which way the equipment and feet move. */
-export function ridingPose(ride: Pick<RideState, 'down' | 'speed' | 'braking' | 'phase' | 'intensity'>, holding: boolean, muster: boolean): RiderPose {
+type RidePosture = Pick<RideState, 'down' | 'speed' | 'braking' | 'phase' | 'intensity'> & Partial<Pick<RideState, 'kind'>> & RideMotionSource;
+
+/**
+ * Separate posture from heading: only the simulation decides which way the equipment and feet move.
+ * In the air nothing else shows; a push shows even from a standstill, as a pole plant on skis and a kick on a board.
+ */
+export function ridingPose(ride: RidePosture, holding: boolean, muster: boolean): RiderPose {
   if (ride.down > 0) return ride.down > 0.3 ? 'fall' : 'recover';
+  const motion = rideMotion(ride);
+  if (motion.air) return 'air';
   if (ride.braking > 0.1 && ride.speed > 2) return ride.speed < 13 ? 'stop' : 'brake';
+  if (motion.pushing) return ride.kind === 'board' ? 'kick' : 'push';
   if (ride.speed < 3) return holding ? 'regroup' : 'ready';
   if (muster) return 'ready';
   if (ride.phase === 'carve' && ride.intensity >= 0.34) return 'carve';
+  // A tuck is held through an easy turn, banked by the same lean; only a committed carve stands the rider up.
+  if (motion.tuck > TUCK_SHOWN) return 'tuck';
   if (ride.phase !== 'glide' && ride.phase !== 'brake' && ride.intensity > 0.08) return 'turn';
   return 'ride';
 }

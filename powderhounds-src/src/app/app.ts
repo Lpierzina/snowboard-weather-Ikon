@@ -18,7 +18,7 @@ import { AID_UNLOAD } from '../sim/evacuation';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
-import { DayOffSim } from '../sim/day-off';
+import { DAY_OFF_LINES, DayOffSim } from '../sim/day-off';
 import type { DayOffLine } from '../sim/day-off';
 import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
@@ -34,6 +34,7 @@ import {
   SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, resolveLeadCamera,
   resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
+import { DayOffStore, browserStorage } from './day-off-store';
 import { CatGauge, catCompassMove, catEngaged, catMotion, compassCatInput, padCatInput, sendCatInput } from './cat-drive';
 import type { DogAction, DogHold, DogIntent } from './character';
 import { ChaseFrame, DOG_HELD_KEYS, DogPadReader, HoldSwitch, NORTH, dogIdle, dogInput, keyDogIntent, leadOnlyReason, touchDogIntent, withTaps } from './character';
@@ -365,6 +366,7 @@ export class App {
   private padFocused = true;
   private padNotified = false;
   private padDigHeld = false;
+  private padPushHeld = false;
   private toolIndex = -1;
   /**
    * Playing as Moxie. The simulation owns who is being played (`sim.state.control`) and everything she does; these are
@@ -627,6 +629,21 @@ export class App {
     if (this.dayOff && this.attempt(this.dayOff.finishDay())) this.padHud = false;
   }
 
+  /** Day Off personal bests kept on this device. Only finished, validated runs ever reach it. */
+  readonly dayRecords = new DayOffStore(browserStorage());
+
+  replayDayRun(): void {
+    if (this.dayOff && this.attempt(this.dayOff.replayRun())) this.padHud = false;
+  }
+
+  private recordDayRuns(): void {
+    const day = this.sim.state.dayOff;
+    if (!day) return;
+    for (const note of this.dayRecords.sync(day)) {
+      if (note.bests.includes('score')) this.toast(`Personal best on ${DAY_OFF_LINES[note.run.line].name}: ${note.run.score.toLocaleString()} points`, 'good');
+    }
+  }
+
   // --- riding ----------------------------------------------------------------
 
   /** Skis or a snowboard, on a tour and in the playground. Remembered for next time. */
@@ -775,6 +792,7 @@ export class App {
     if (s.dayOff) {
       const chair = s.lifts['summit-express'].passengers.some((p) => p.rider === 'lead');
       this.sound.setChairWind(chair && !s.paused && this.view === 'field' ? 0.045 + s.weather.windKmh / 1100 : 0);
+      this.recordDayRuns();
     }
     if (this.profileSimulation) this.simulationMs = performance.now() - simStart;
     this.stepLeadCamera(dt);
@@ -814,6 +832,7 @@ export class App {
       return;
     }
     const padRide = padManual && s.player.mode === 'ski' && !s.player.hike;
+    this.sim.setRidePush(padRide ? this.padPushHeld && this.pad.down(XB.a) : manual && !padManual && this.keys.has('KeyZ'));
     const raw = manual ? padManual ? (padRide ? ZERO : this.pad.left) : this.moveVector() : ZERO;
     const padSteering = padRide && Math.abs(this.pad.steer) >= RIDE_RULES.carveDead;
     // What is held is read against the picture on screen when it was first held, never against the camera's orbit
@@ -1314,6 +1333,7 @@ export class App {
     const paused = this.sim.state.paused;
     // Out on the snow with nothing over it: the only place a held D-pad Left changes places, and where B is Moxie's own.
     const afield = this.view === 'field' && !this.modal && !paused && !this.padHud;
+    if (!p.down(XB.a) || !afield || this.playingMoxie) this.padPushHeld = false;
     if (!afield) {
       this.switcher.reset();
       this.switchHold = 0;
@@ -1394,6 +1414,7 @@ export class App {
       else if (p.hit(XB.up)) this.overlay = 'commands';
       return;
     }
+    if (this.dayOff && p.hit(XB.rb) && this.sim.requestRidePop()) return;
     if (this.dayOff && (p.hit(XB.up) || p.hit(XB.x))) this.padHud = true;
     else if (cycle && !this.playground && !this.dayOff) this.cycleTool(cycle);
     else if (p.hit(XB.up)) this.overlay = 'commands';
@@ -1416,6 +1437,8 @@ export class App {
       if (this.padTool && this.sim.state.player.mode !== 'snowmobile') this.usePadTool();
       // In reach of a search, on foot, with no tool picked and nothing else asking for A, A is the Echo Probe.
       else if (probeTakesA(this)) this.useAbility('probe');
+      else if (!this.sim.currentInteraction() && this.sim.canPropelRide()) this.padPushHeld = true;
+      else if (!this.sim.currentInteraction() && this.sim.requestRidePop()) return;
       else {
         this.padDigHeld = this.sim.currentInteraction()?.id === 'dig';
         this.interact();
@@ -1519,6 +1542,7 @@ export class App {
     this.holdInteract = false;
     this.holdBrake = false;
     this.padGlide = false;
+    this.padPushHeld = false;
     this.dogHold.sprint = false;
     for (const hook of this.releaseHooks) hook();
   }
@@ -1600,6 +1624,9 @@ export class App {
         if (event.phase === 'incident') this.sound.play('alarm');
         if (event.phase === 'evacuation') this.targeting = null;
         break;
+      case 'day-off-rescue':
+        if (event.cue === 'incident') this.sound.play('alarm');
+        break;
       case 'landmark':
         this.banner = { text: event.name, until: this.now + 2.6 };
         break;
@@ -1628,7 +1655,8 @@ export class App {
         this.sound.play('found');
         break;
       case 'ride':
-        this.sound.play(event.cue === 'hike' || event.cue === 'clip-in' ? 'click' : event.cue);
+        this.sound.play(event.cue === 'hard-land' || event.cue === 'land' ? 'bump'
+          : event.cue === 'bump' || event.cue === 'tumble' ? event.cue : 'click');
         break;
       case 'delivered':
       case 'rescued':
@@ -2125,6 +2153,12 @@ export class App {
     this.attempt(tour.takeAlternate(), null);
   }
 
+  expertExit(): void {
+    const tour = this.tour;
+    if (!tour || this.modal) return;
+    this.attempt(tour.takeExpertExit(), null);
+  }
+
   // --- bonus run -------------------------------------------------------------
 
   /**
@@ -2593,6 +2627,11 @@ export class App {
       this.glanceLead(REAR_TAP);
       return;
     }
+    if (e.code === 'KeyZ' && this.view === 'field' && !this.modal && this.sim.state.player.mode === 'ski') {
+      this.keys.add(e.code);
+      return;
+    }
+    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && this.sim.requestRidePop()) return;
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();

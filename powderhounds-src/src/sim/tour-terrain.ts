@@ -10,6 +10,7 @@ import { closestPointOnPolyline, dist, lerp, pointInPolygon } from './geometry';
 import type { ManagedZoneId, NodeId, ZoneId } from './resort';
 import { GLADE_LANE, HOURGLASS_CLIFFS, KESTREL_RIBS, LANDMARKS, NODES, NODE_NAMES, PLAY_BOUNDS, TREELINE_BAND, ZONES, inBuilding, inRock, openSnow, treelineY, zoneAt } from './resort';
 import type { TourId } from './scenario';
+import { TIMBERLINE, onTimberline } from './timberline';
 import type { DebrisField, TourHazardKind, TourIncidentKind, TourRouteCheck, TourRouteIssue, TourStats, ZoneStatus } from './types';
 
 /** The flat beside the top of the Stormline Chair, clear of the station roof and the lift line, where the group gathers. */
@@ -263,6 +264,11 @@ export interface RouteCheckInput {
   /** Out-of-bounds zones this tour may enter, and the gates it may enter them by. */
   backcountry?: readonly ZoneId[];
   gates?: readonly GateState[];
+  /**
+   * Why a guided line may not go down Hourglass Timberline, in words that follow its name: its gate is not open,
+   * or the group is not one for a double black. Null or absent when it may.
+   */
+  timberline?: string | null;
 }
 
 type Found = { kind: TourRouteIssue['kind']; what: string };
@@ -291,6 +297,7 @@ function issueAt(p: Vec, input: RouteCheckInput, entry: Found | null): Found | n
   if (inRock(p) || nearRib(p)) return { kind: 'rock', what: 'runs onto rock' };
   if (inBuilding(p)) return { kind: 'rock', what: 'runs into a building' };
   if (inTimber(p)) return { kind: 'timber', what: 'leaves the cut runs into standing timber' };
+  if (input.timberline && onTimberline(p)) return { kind: 'closed', what: `goes down ${TIMBERLINE.name}, ${input.timberline}` };
   const zone = zoneAt(p);
   if (zone) {
     if (zone.kind === 'boundary') {
@@ -363,6 +370,22 @@ export function checkRoute(input: RouteCheckInput): TourRouteCheck {
 // ---------------------------------------------------------------------------
 // A tour, as data
 // ---------------------------------------------------------------------------
+
+/**
+ * An optional way down for strong riders only, offered where the whole group has gathered. It replaces the rest
+ * of the marked line when the Lead takes it. Left alone, the marked line is the way down: that is the fallback.
+ */
+export interface TourExpertExit {
+  name: string;
+  /** Where it is offered, and how near the Lead has to be. */
+  at: Vec;
+  atName: string;
+  range: number;
+  /** The line from there to the lodge, without either end. */
+  points: readonly RouteSeed[];
+  /** What the marked line does instead, for the words that turn the offer down. */
+  fallback: string;
+}
 
 /** A way out of bounds: where it is, what it leads into and what has to be true for it to be open. */
 export interface TourGate {
@@ -468,6 +491,8 @@ export interface TourDef {
   confine: ((p: Vec) => number | null) | null;
   /** In-bounds ways down the Lead can switch to on the hill, each ending at the lodge. */
   alternates: readonly { id: string; name: string; points: readonly RouteSeed[] }[];
+  /** A harder way down offered to a group that is up to it, or null. Never the marked line: it is taken on the hill. */
+  expertExit: TourExpertExit | null;
   /** Where Tomas waits with the sled. Summit Station unless the tour moves him. */
   tomasPost: NodeId;
   tomasStatus: string;
@@ -546,6 +571,7 @@ export const KESTREL_TOUR: TourDef = {
   exposures: [],
   confine: null,
   alternates: [],
+  expertExit: null,
   tomasPost: 'summit',
   tomasStatus: 'At Summit Station with the sled',
   canCancel: false,

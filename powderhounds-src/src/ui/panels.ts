@@ -151,7 +151,7 @@ export function statusBar(app: App): string {
   if (s.dayOff) {
     const day = s.dayOff;
     const run = day.stage === 'run-complete' || day.stage === 'finished' ? day.results.length : day.results.length + 1;
-    clock = `<div class="clock">${ICON.clock}<span>${dayClock(day.hour)}</span><b>Run ${run}/${DAY_OFF_LIMIT}</b></div>`;
+    clock = `<div class="clock${day.rescue && day.rescue.stage !== 'handed-off' ? ' clock--warn' : ''}">${ICON.clock}<span>${dayClock(day.hour)}</span><b>${day.rescue ? 'Rescue' : `Run ${run}/${DAY_OFF_LIMIT}`}</b></div>`;
   } else if (s.playground) {
     const c = s.playground.course;
     clock = `<div class="clock${c.state === 'running' ? ' is-running' : ''}" role="timer" aria-label="Course clock">${ICON.clock}<span>${c.state === 'ready' ? (c.best !== null ? 'Best run' : 'Linked turns') : c.state === 'running' ? 'On the course' : 'Last run'}</span><b id="course-clock">${c.state === 'ready' ? (c.best !== null ? `${c.best.toFixed(1)} s` : 'ready') : `${c.time.toFixed(1)} s`}</b></div>`;
@@ -1066,6 +1066,7 @@ const CONTROLS: [string, string][] = [
   ['Right-click / Shift-click', 'Set a waypoint'],
   ['G', 'Follow the route to the waypoint'],
   ['E', 'Interact: mount, dismount at a stop, right or push the snowmobile, inspect, dig (hold), stabilise, load or deliver'],
+  ['Riding: hold Z / tap X', 'Plant your poles or kick with one foot at low speed / pop once you have approach speed'],
   ['1 – 8', 'Abilities, left to right'],
   ['Hover / click a crew card', 'Patrol Camera: preview that photo, or pin it. Illustrative stills, not a live feed'],
   ['M', 'Operations map / field view'],
@@ -1140,10 +1141,10 @@ const CONTROLLER_KEYS: [string, string][] = [
   ['R3 (click)', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. With the view turned, the first click puts it back behind the Lead'],
   ['R3 (hold)', 'Look behind for as long as it is held. From either view above, brings the camera down to Third-Person Follow'],
   ['LT / RT', 'Brake progressively / tuck to reduce drag. Zoom out / in on the Operations Map'],
-  ['A / B', 'Interact (hold to dig), use a tool or confirm / cancel or browse the field HUD'],
+  ['A / B', 'Interact (hold to dig), use a tool or confirm. With no interaction in reach, hold A to pole or kick at low speed, or tap A to pop at riding speed. B cancels or browses the field HUD'],
   ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
   ['D-pad', 'Menus: move focus. Map: snap to features. Field: up for group and Moxie, down for Slow the Pace, left/right to inspect guests. Hold left to change places with Moxie'],
-  ['LB / RB', 'Cycle equipment in the field. Cycle map tools during planning'],
+  ['LB / RB', 'Cycle equipment in the field; on First Tracks, RB pops while riding. Cycle map tools during planning'],
   ['View / Menu', 'Operations Map or field / Pause and Settings'],
   ['Snowmobile: LS · RT · LT · A', 'Steer · throttle · brake or reverse from rest · mount or dismount at a stop'],
   ['Snowmobile: B · hold X + LS', 'Rock in low traction · pivot at a crawl. Use A for the recovery shovel or D-pad Up → Call Tomas'],

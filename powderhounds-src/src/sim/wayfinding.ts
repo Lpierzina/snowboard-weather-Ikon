@@ -5,11 +5,13 @@
 import type { Vec } from './geometry';
 import { AID_UNLOAD } from './evacuation';
 import { closestPointOnPolyline, closestPointOnSegment, dist, distanceToPolygonEdge, normalize, pointAlong, pointInPolygon, sub } from './geometry';
-import type { EdgeKind, LandmarkId, ManagedZoneId, NodeId, RouteEdge, TravelMode, ZoneId } from './resort';
+import type { EdgeKind, LandmarkId, ManagedZoneId, NodeId, RouteEdge, TrailRating, TravelMode, ZoneId } from './resort';
 import { EDGES, LIFT, LIFT_HALF_WIDTH, MANAGED_ZONE_IDS, NODES, NODE_NAMES, PLAY_BOUNDS, RUN_HALF_WIDTH, ZONES, edgeAllows, inBuilding, inRock, zoneAt } from './resort';
 import { findRoute } from './routes';
 import type { Prop } from './scenery';
 import { buildScenery } from './scenery';
+import type { TimberlineState, TimberlineStatus } from './timberline';
+import { TIMBERLINE, TIMBERLINE_ID, timberlineNotice, timberlineShut } from './timberline';
 import type { DebrisField, MissionState, ZoneState } from './types';
 
 // ---------------------------------------------------------------------------
@@ -61,6 +63,8 @@ export interface SignBlade {
   /** The trail's own name: Cache Road, Homeward. */
   trail: string;
   kind: EdgeKind;
+  /** Set on a rated ski run: its board is the run's own colour and says who it is for. */
+  rating: TrailRating | null;
   /** Unit vector along the trail as it leaves the junction, and the same as a compass bearing. */
   dir: Vec;
   bearing: number;
@@ -153,7 +157,7 @@ function bladeFor(node: NodeId, edge: RouteEdge): SignBlade {
   }
   if (to.length === 0) to.push(next);
   const dir = leavingDir(edge, node);
-  return { edgeId: edge.id, trail: edge.name, kind: edge.kind, dir, bearing: bearingOf(dir), next, to: to.slice(0, 3), snowcat, zoneId: edge.zoneId ?? null, tier: 0 };
+  return { edgeId: edge.id, trail: edge.name, kind: edge.kind, rating: edge.rating ?? null, dir, bearing: bearingOf(dir), next, to: to.slice(0, 3), snowcat, zoneId: edge.zoneId ?? null, tier: 0 };
 }
 
 /** A junction is signed where a driver has a choice to make, or where the road changes its name. */
@@ -271,9 +275,12 @@ export function signpostAt(node: NodeId): Signpost | null {
 export interface RouteClosure {
   edgeId: string;
   trail: string;
-  reason: 'zone' | 'debris';
-  /** The zone whose closure shut the trail, or whose debris lies on it. */
-  zoneId: ZoneId;
+  /** `run` is a rated run shut at its own gate: no zone's status has anything to do with it. */
+  reason: 'zone' | 'debris' | 'run';
+  /** The zone whose closure shut the trail, or whose debris lies on it. Null for a run shut at its own gate. */
+  zoneId: ZoneId | null;
+  /** For a run shut at its own gate: which of the ways it can be shut this is. A hold and a recheck are not a closure. */
+  status?: TimberlineStatus;
   /** A few words for a readout: "Bowl Traverse closed: North Bowl". */
   text: string;
   /** Where on the trail to mark it. */
@@ -284,6 +291,8 @@ export interface RouteClosure {
 export interface ClosureSource {
   zones: Record<ZoneId, Pick<ZoneState, 'status'>>;
   debris: readonly Pick<DebrisField, 'zoneId' | 'polygon' | 'coverage'>[];
+  /** The gate on Hourglass Timberline. Absent or null where the day does not operate the run. */
+  timberline?: TimberlineState | null;
 }
 
 const shut = (status: ZoneState['status']): boolean => status === 'closed' || status === 'needs-recheck';
@@ -302,6 +311,8 @@ export function routeClosures(source: ClosureSource, restricted?: (id: ZoneId) =
       out.push({ edgeId: edge.id, trail: edge.name, reason: 'debris', zoneId: buried.zoneId, text: `${edge.name} buried: ${ZONES[buried.zoneId].name} debris`, at: { ...at } });
     } else if (edge.zoneId && closed(edge.zoneId)) {
       out.push({ edgeId: edge.id, trail: edge.name, reason: 'zone', zoneId: edge.zoneId, text: `${edge.name} closed: ${ZONES[edge.zoneId].name}`, at: pointAlong(edge.points, edge.length / 2) });
+    } else if (edge.id === TIMBERLINE_ID && source.timberline && timberlineShut(source.timberline)) {
+      out.push({ edgeId: edge.id, trail: edge.name, reason: 'run', zoneId: null, text: timberlineNotice(source.timberline), status: source.timberline.status, at: { ...TIMBERLINE.gate } });
     }
   }
   return out;

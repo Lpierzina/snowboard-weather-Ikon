@@ -29,6 +29,7 @@ import { headingVec, RIDE } from '../sim/riding';
 import { MOXIE } from '../sim/search';
 import type { Surface } from '../sim/snow';
 import { SNOW } from '../sim/snow';
+import { TIMBERLINE, timberlineShut } from '../sim/timberline';
 import type { DogGait } from '../sim/control';
 import type { MissionState, Phase, RiderKind, SimEvent, TourState, ZoneStatus } from '../sim/types';
 import type { Frame } from './art/atlas';
@@ -52,7 +53,8 @@ import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
-import type { RiderLook, RiderPose } from './characters/rider-art';
+import { airGather, airPitch, pushContact, pushLands, rideMotion } from './characters/ride-motion';
+import type { RiderLook, RiderMotionFit, RiderPose } from './characters/rider-art';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
@@ -161,6 +163,18 @@ const DRIFT = { desktop: 16, touch: 7, tint: 0x8aa2da, alpha: 0.9, reach: 1.15 }
 const GULLY_BOUNDS = polygonBounds(ZONES.hourglass.polygon);
 /** How far Moxie wades between the puffs she kicks up in deep snow. */
 const MOXIE_WADE = 26;
+/**
+ * Snow knocked up where something comes down or digs in: puffs for a full-strength one on fresh powder, and how
+ * fast they leave. A hard landing also jolts the picture. A rider's shadow shrinks to nothing by `shadow` up.
+ */
+const KICKED = {
+  takeoff: { count: 3, power: 0.5, out: 26 },
+  land: { count: 6, power: 0.7, out: 44 },
+  hard: { count: 10, power: 1, out: 62, shake: [0.0024, 170] },
+  push: { count: 2, power: 0.35, out: 16 },
+  moxie: { count: 3, power: 0.45, out: 24 },
+  shadow: 90,
+} as const;
 /** Her prints in soft snow: one every `stride` metres, each fading over `life` seconds. */
 const MOXIE_PRINTS = { stride: 13, life: 7 } as const;
 /** Half the gap between a skier's two skis, in metres. */
@@ -474,7 +488,7 @@ export class WorldScene extends Phaser.Scene {
   /** The posted trail signs: standing sprites in the field view, written boards under the follow cameras. */
   private trailSigns!: TrailSigns;
   private standouts: Standout[] = [];
-  private trailLines: { kind: EdgeKind; pts: Vec[] }[] = [];
+  private trailLines: { kind: EdgeKind; rated: boolean; pts: Vec[] }[] = [];
 
   private labels: Label[] = [];
   private zoneLabels = new Map<ZoneId, Label>();
@@ -483,6 +497,7 @@ export class WorldScene extends Phaser.Scene {
   private labelSlots = new Map<string, number>();
   private labelBoxes: LabelBox[] = [];
   private fences: FenceItem[] = [];
+  private timberlineRope: Img[] = [];
   private fenceLines = new Map<ZoneId, Vec[]>();
   private hatches = new Map<ZoneId, { a: [Vec, Vec][]; b: [Vec, Vec][] }>();
   private chunks: Chunk[] = [];
@@ -633,6 +648,10 @@ export class WorldScene extends Phaser.Scene {
   private groundArt = new WeakSet<object>();
   /** Things drawn up the screen from the place they are over: where that place is, how high, and how far to one side. */
   private aloft = new WeakMap<object, { x: number; y: number; h: number; aside: number }>();
+  /** Skis and boards in the air under a rider: how far the follow camera tips them, tips up positive. */
+  private pitched = new WeakMap<object, number>();
+  /** How far through a push the Lead was last drawn, so the pole or the boot throws its snow once, as it goes down. */
+  private leadPush = 0;
 
   constructor(private readonly app: App) {
     super('world');
@@ -676,7 +695,7 @@ export class WorldScene extends Phaser.Scene {
     this.tourLine = this.overlay(DEPTH.trail + 2);
     this.leaders = this.add.graphics().setDepth(DEPTH.leader);
     this.flat.add(this.leaders);
-    this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, pts: smoothPath(edge.points, 3) }));
+    this.trailLines = EDGES.map((edge) => ({ kind: edge.kind, rated: !!edge.rating, pts: smoothPath(edge.points, 3) }));
 
     for (const p of props) {
       const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant}`;
@@ -1085,6 +1104,8 @@ export class WorldScene extends Phaser.Scene {
       const heading = chair ? Math.atan2(lift.top.y - lift.base.y, lift.top.x - lift.base.x) : view.yaw;
       const chairClearance = chair
         ? Math.max(0, chase.lift.cable(p.pos.y, -1)[2] - 4 - CHAIR.seat - chase.ground(p.pos.x, p.pos.y)) : null;
+      // On skis or a board the Lead's own momentum frames the shot: how high they are, how low, and where they are going.
+      const riding = lead && !chair && p.mode === 'ski' && !p.hike && p.ride ? rideMotion(p.ride) : null;
       const sampleGroup = lead && app.now >= this.groupSampleAt;
       let group = { room: 0, side: 0, ahead: 0 };
       if (lead) {
@@ -1106,7 +1127,7 @@ export class WorldScene extends Phaser.Scene {
         pos: outside ? s.cat.pos : lead ? p.pos : m.pos,
         heading: follow ? heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
         speed,
-        jump: outside ? 0 : lead ? chairClearance ?? motion?.clearance ?? 0 : jump,
+        jump: outside ? 0 : lead ? chairClearance ?? motion?.clearance ?? riding?.air?.height ?? 0 : jump,
         orbit: follow ? view.orbit : played ? d.cameraYaw : 0,
         distance: !follow && played ? d.cameraDistance : undefined,
         lead: outside ? {
@@ -1116,6 +1137,7 @@ export class WorldScene extends Phaser.Scene {
           groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: view.pitch,
           bank: driving ? 0 : (p.ride?.lean ?? 0) * 0.028, direct: true, vehicle: driving ? 1 : 0,
           distance: app.settings.gamepad.followDistance,
+          ...(riding && p.ride ? { ride: { travel: p.ride.heading, tuck: riding.tuck, compression: riding.compression } } : {}),
         } : undefined,
         reduced,
         swoop: this.chaseSwoop,
@@ -1218,7 +1240,7 @@ export class WorldScene extends Phaser.Scene {
     const at = cat ? s.cat.pos : lead ? s.player.pos : m.pos;
     const mounted = s.player.mode === 'snowmobile';
     const motion = s.snowmobile.motion;
-    const parked = s.tour?.parkedSled;
+    const parked = s.tour?.parkedSled ?? s.dayOff?.rescue?.parked;
     const sled = parked ?? s.snowmobile;
     const recoveryTow = s.snowmobile.recovery?.rope.hitched;
     const dig = s.player.channel?.kind === 'shovel-snowmobile' ? s.player.channel : null;
@@ -1336,7 +1358,7 @@ export class WorldScene extends Phaser.Scene {
       const effectScale = puff ? 0.53 : sheet === SHEET.atlas && frame.name === 'paw' ? 0.52 : 1;
       let w = frame.cutWidth * Math.abs(obj.scaleX) * effectScale;
       let h = frame.cutHeight * Math.abs(obj.scaleY) * effectScale;
-      const sign = frame.name === 'boundary-sign' || frame.name === 'closed-sign';
+      const sign = frame.name === 'boundary-sign' || frame.name === 'closed-sign' || frame.name === 'double-black-sign';
       if (sheet === SHEET.atlas && typeof frame.name === 'string' && (sign || frame.name.startsWith('bubble-'))) {
         const depth = rig.project(gx, gy, ground(gx, gy) + (up?.h ?? lift)).depth;
         const cap = sign ? clamp(Math.min(rig.width, rig.height) * 0.14, 48, 96) : 44;
@@ -1362,6 +1384,11 @@ export class WorldScene extends Phaser.Scene {
       }
       const tint = obj.isTinted ? obj.tintTopLeft : 0xffffff;
       const lying = this.groundArt.has(obj);
+      const tipped = lying && lift > 0 ? this.pitched.get(obj) : undefined;
+      if (!up && tipped !== undefined) {
+        list.plank(sheet, gx, gy, ground(gx, gy) + lift, w, h, ox, obj.originY, u0, v0, u1, v1, obj.rotation + turn, tipped, tint, alpha, ground);
+        continue;
+      }
       if (!up && (lying || obj.depth < 0)) {
         list.flat(sheet, gx, gy, w, h, ox, obj.originY, u0, v0, u1, v1, obj.rotation + (lying ? turn : 0), tint, alpha, ground);
         continue;
@@ -1606,6 +1633,22 @@ export class WorldScene extends Phaser.Scene {
     this.fine.push(this.sprite('gate-sign', LANDMARKS['hourglass-toe'].pos.x + 52, LANDMARKS['hourglass-toe'].pos.y - 36));
     this.fine.push(this.sprite('boundary-sign', LANDMARKS['rope-gate'].pos.x + 6, LANDMARKS['rope-gate'].pos.y - 48));
     this.fine.push(this.sprite('boundary-sign', LANDMARKS['hourglass-toe'].pos.x - 44, LANDMARKS['hourglass-toe'].pos.y - 44));
+    this.buildTimberlineGate();
+  }
+
+  /**
+   * The gate at the top of Hourglass Timberline. The double-black placard stands beside the line whatever the
+   * day; the rope across it and its CLOSED sign are shown only while the run's own gate is shut.
+   */
+  private buildTimberlineGate(): void {
+    const gate = TIMBERLINE.gate;
+    const run = normalize(sub(TIMBERLINE.line[2], TIMBERLINE.line[0]));
+    const across = { x: -run.y, y: run.x };
+    const half = TIMBERLINE.halfWidth;
+    this.fine.push(this.sprite('double-black-sign', gate.x + across.x * (half + 8), gate.y + across.y * (half + 8)));
+    for (const k of [-1, -0.5, 0.5, 1]) this.timberlineRope.push(this.sprite('rope-post', gate.x + across.x * half * k, gate.y + across.y * half * k));
+    this.timberlineRope.push(this.sprite('closed-sign', gate.x, gate.y));
+    this.fine.push(...this.timberlineRope);
   }
 
   private buildFences(): void {
@@ -1780,9 +1823,10 @@ export class WorldScene extends Phaser.Scene {
       const best = named.get(edge.name);
       if (!best || length > best.length) named.set(edge.name, { length, pos: pointAlong(edge.points, length * 0.5) });
     }
+    const rated = new Set(EDGES.filter((edge) => edge.rating).map((edge) => edge.name));
     for (const [name, at] of named) {
       const main = MAIN_TRAILS.includes(name);
-      const text = this.makeText(name, 10.5, '#dbe7ff', 'italic bold');
+      const text = this.makeText(rated.has(name) ? `◆◆ ${name}` : name, 10.5, '#dbe7ff', 'italic bold');
       this.labels.push({ key: `trail:${name}`, text, pos: at.pos, offsetPx: 4, minZoom: main ? 0 : 0.3, field: false, landmark: null, zone: null, rank: main ? 7 : 7.4, required: false, icon: null, alternates: [] });
     }
     // The tows are named a little way past the middle of their lines, clear of the road they run beside at first.
@@ -2843,6 +2887,7 @@ export class WorldScene extends Phaser.Scene {
     const k = this.actorScale();
     const p = s.player;
     const f = this.facingX;
+    const rescue = s.dayOff?.rescue;
 
     const playerSide = this.seenFacing(p.facing).x;
     if (Math.abs(playerSide) > 0.25) f.player = playerSide > 0 ? 1 : -1;
@@ -2867,15 +2912,15 @@ export class WorldScene extends Phaser.Scene {
       this.place(this.player, p.pos, k);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
-    this.player.setVisible(p.mode !== 'snowcat');
-    this.contactShadow(this.playerShadow, p.pos, k, p.mode === 'snowmobile' ? 1.5 : 0.8, 0.95, p.mode !== 'snowcat');
+    this.player.setVisible(!rescue && p.mode !== 'snowcat');
+    this.contactShadow(this.playerShadow, p.pos, k, p.mode === 'snowmobile' ? 1.5 : 0.8, 0.95, this.player.visible);
 
     const sledSide = this.seenFacing(s.snowmobile.facing).x;
     if (Math.abs(sledSide) > 0.25) f.snowmobile = sledSide > 0 ? 1 : -1;
     // A tour starts at the top of the lift on skis: the snowmobile stays in the shed. The one out on a tour is
     // Tomas's, standing where its tracks ran out while he goes on from there on foot.
-    const parked = s.tour?.parkedSled ?? null;
-    this.snowmobile.setVisible(parked ? s.phase !== 'debrief' : p.mode !== 'snowmobile' && !s.tour);
+    const parked = s.tour?.parkedSled ?? rescue?.parked ?? null;
+    this.snowmobile.setVisible(parked ? s.phase !== 'debrief' : p.mode !== 'snowmobile' && !s.tour && !rescue);
     this.place(this.snowmobile, parked ? parked.pos : s.snowmobile.pos, k, parked ? false : f.snowmobile < 0);
 
     // Moxie
@@ -2934,13 +2979,15 @@ export class WorldScene extends Phaser.Scene {
     const tomasSide = this.seenFacing(t.facing).x;
     if (Math.abs(tomasSide) > 0.25) f.tomas = tomasSide > 0 ? 1 : -1;
     // Pulling the sled out by hand, he is on foot with the rope over his shoulder: the snowmobile is where he left it.
-    const hauling = t.state === 'transport' && !!s.tour?.transport?.hauling;
-    const riding = !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport' || t.state === 'vehicle-recovery');
+    const hauling = t.state === 'transport' && !!(rescue?.hauling || s.tour?.transport?.hauling);
+    const riding = rescue ? rescue.travel === 'snowmobile' && !hauling
+      : !hauling && (t.state === 'traveling' || t.state === 'responding' || t.state === 'transport' || t.state === 'vehicle-recovery');
     const walked = this.tomasLast !== null && dist(this.tomasLast, t.pos) > 0.04;
     this.tomasLast = { ...t.pos };
     if (riding && !this.mapActors) this.setFrame(this.tomas, 'snowmobile-tomas');
     else if (this.actorInView(t.pos)) {
-      const working = t.state === 'on-scene' && !!s.search.strike && !s.patient && dist(t.pos, s.search.strike) < 80;
+      const working = rescue?.stage === 'stabilizing' || rescue?.stage === 'packaging' || rescue?.stage === 'extricating'
+        || (t.state === 'on-scene' && !!s.search.strike && !s.patient && dist(t.pos, s.search.strike) < 80);
       const pose: RiderPose = hauling ? 'sled' : walked ? 'walk' : working ? 'assist'
         : t.state === 'rechecking' ? 'inspect' : this.animT < this.tomasRadioUntil ? 'radio' : 'stand';
       this.characters.rider(this.tomas, 'tomas', 'foot', this.actorHeading(t.pos, t.facing), pose);
@@ -2994,7 +3041,7 @@ export class WorldScene extends Phaser.Scene {
     this.patient.setVisible(!!patient && patient.carrier === 'snow');
     this.sled.setVisible(!!patient && patient.carrier === 'sled');
     if (patient?.carrier === 'snow') this.place(this.patient, patient.pos, k);
-    if (patient?.carrier === 'sled') this.place(this.sled, patient.pos, k, f.player < 0);
+    if (patient?.carrier === 'sled') this.place(this.sled, patient.pos, k, (rescue ? f.tomas : f.player) < 0);
 
     // Everyone already dug out and stabilised waits where they were found, sheltered, for the follow-up team.
     this.sheltered.forEach((img, i) => {
@@ -3013,10 +3060,9 @@ export class WorldScene extends Phaser.Scene {
       const a = ZONES[s.mark].anchor;
       this.place(this.markPin, { x: a.x, y: a.y - 46 }, k);
     }
-    const incident = s.incident;
-    const searching = !!incident && !s.patient;
-    this.lastKnown.setVisible(searching);
-    if (incident) this.lastKnown.setPosition(incident.lastKnown.x, incident.lastKnown.y).setScale(k / SUPERSAMPLE);
+    const lastKnown = !s.patient ? s.incident?.lastKnown ?? rescue?.at : null;
+    this.lastKnown.setVisible(!!lastKnown);
+    if (lastKnown) this.lastKnown.setPosition(lastKnown.x, lastKnown.y).setScale(k / SUPERSAMPLE);
     this.strikeFlag.setVisible(!!s.search.strike && !s.patient);
     if (s.search.strike) this.place(this.strikeFlag, { x: s.search.strike.x + 26, y: s.search.strike.y - 8 }, k);
 
@@ -3199,7 +3245,7 @@ export class WorldScene extends Phaser.Scene {
    * skis or the board are thrown across the hill. `chest` is which way a snowboarder faces: 1 regular, -1 goofy.
    */
   private poseRider(rider: RiderView, pose: Pose, variant: RiderLook, bodyScale: number, gearScale: number, chest: number,
-    action: RiderPose, bodyLean: number, fraction?: number, onScreen = true): void {
+    action: RiderPose, bodyLean: number, fraction?: number, onScreen = true, motion?: RiderMotionFit, height = 0): void {
     const board = pose.kind === 'board';
     const fx = pose.facing.x;
     const fy = pose.facing.y;
@@ -3227,8 +3273,9 @@ export class WorldScene extends Phaser.Scene {
       skiFan: fan,
       stance: chest,
       pace: clamp(pose.speed / RIDE[pose.kind].down, 0, 1),
+      ...(motion ? { motion } : {}),
     });
-    this.place(rider.body, feet, bodyScale);
+    this.place(rider.body, feet, bodyScale, false, height);
     rider.body.setRotation(0);
     if (this.mapActors) {
       rider.body.setDepth(DEPTH.marker + pose.pos.y / 10000);
@@ -3241,14 +3288,24 @@ export class WorldScene extends Phaser.Scene {
     // Seen from above, an edged ski or board shows less of its base.
     const edged = 1 - (board ? 0.42 : 0.5) * over;
     const depth = rider.body.depth - 0.0001;
+    // Off the snow the skis or the board go up with the boots, tipped along the line of the flight.
+    const tip = height > 0 ? motion?.pitch ?? 0 : 0;
+    const long = gs * Math.cos(tip);
     for (const gear of [rider.gear, rider.gear2]) {
       this.groundArt.add(gear);
       this.aloft.delete(gear);
+      if (height > 0) {
+        this.lifted.set(gear, height);
+        this.pitched.set(gear, tip);
+      } else {
+        this.lifted.delete(gear);
+        this.pitched.delete(gear);
+      }
     }
     rider.gear.setVisible(true);
     if (board) {
       this.setFrame(rider.gear, `deck-${variant}`);
-      rider.gear.setPosition(feet.x, feet.y).setScale(gs, gs * edged).setRotation(angle).setDepth(depth);
+      rider.gear.setPosition(feet.x, feet.y - height).setScale(long, gs * edged).setRotation(angle).setDepth(depth);
       rider.gear2.setVisible(false);
       return;
     }
@@ -3257,13 +3314,13 @@ export class WorldScene extends Phaser.Scene {
     rider.gear2.setVisible(true);
     // The inside ski leads through the turn; in a snowplough the tips come together.
     rider.gear
-      .setPosition(feet.x - steer.y * stance + steer.x * lead, feet.y + steer.x * stance + steer.y * lead)
-      .setScale(gs, gs * edged)
+      .setPosition(feet.x - steer.y * stance + steer.x * lead, feet.y + steer.x * stance + steer.y * lead - height)
+      .setScale(long, gs * edged)
       .setRotation(angle + fan)
       .setDepth(depth);
     rider.gear2
-      .setPosition(feet.x + steer.y * stance - steer.x * lead, feet.y - steer.x * stance - steer.y * lead)
-      .setScale(gs, gs * edged)
+      .setPosition(feet.x + steer.y * stance - steer.x * lead, feet.y - steer.x * stance - steer.y * lead - height)
+      .setScale(long, gs * edged)
       .setRotation(angle - fan)
       .setDepth(depth);
   }
@@ -3367,6 +3424,10 @@ export class WorldScene extends Phaser.Scene {
   private unseat(rider: RiderView): void {
     rider.chair.setVisible(false);
     this.lifted.delete(rider.gear);
+    // Otherwise the next airborne pose's positive lift puts the body back on the chair cable in Follow.
+    this.cabled.delete(rider.body);
+    this.cabled.delete(rider.gear);
+    this.cabled.delete(rider.chair);
   }
 
   /** Hangs something from the cable going up: drawn this far across and this far below the grip. */
@@ -3382,6 +3443,15 @@ export class WorldScene extends Phaser.Scene {
   private syncLead(s: MissionState, dt: number, gk: number, budget: { spacing: number; points: number; perBite: number }, cap: number, fx: boolean): void {
     const p = s.player;
     const rider = this.leadRider;
+    if (s.dayOff?.rescue) {
+      // The patient or their sled is drawn by syncActors. A buried Lead has no surface figure.
+      this.unseat(rider);
+      rider.gear.setVisible(false);
+      rider.gear2.setVisible(false);
+      this.breakTrack(rider);
+      rider.owed = 0;
+      return;
+    }
     const transit = this.leadTransit;
     const aboard = transit?.passenger ?? null;
     const lift = transit && aboard ? LIFTS[transit.id] : null;
@@ -3435,16 +3505,44 @@ export class WorldScene extends Phaser.Scene {
       wedge: 0,
     };
     const onMap = this.app.camera.blend > 0.5;
-    this.poseRider(rider, pose, 'lead', k, Math.max(k, gk), 1,
-      (this.animT < this.guestContactUntil && ride.speed < 3 && ride.down === 0) ? 'assist'
-        : ridingPose(ride, s.tour?.order === 'hold', s.phase === 'muster'), ride.lean,
-      ride.down > 0 ? clamp(1 - ride.down / 0.3, 0, 1) : undefined);
+    // Momentum and air, as the ride reports them. A ride that reports none of it is drawn as it always was.
+    const motion = rideMotion(ride);
+    const action: RiderPose = (this.animT < this.guestContactUntil && ride.speed < 3 && ride.down === 0) ? 'assist'
+      : ridingPose(ride, s.tour?.order === 'hold', s.phase === 'muster');
+    const air = action === 'air' ? motion.air : null;
+    const pushing = action === 'push' || action === 'kick';
+    // Only what the pose in hand shows goes to the painter, so a value it ignores never costs a repaint.
+    const shape: RiderMotionFit = {
+      tuck: action === 'tuck' ? motion.tuck : 0,
+      side: action === 'push' ? motion.pushSide : 1,
+      pitch: air ? airPitch(air) : 0,
+      gather: air ? airGather(air) : 0,
+      press: air || ride.down > 0 ? 0 : motion.compression,
+    };
+    this.poseRider(rider, pose, 'lead', k, Math.max(k, gk), 1, action, ride.lean,
+      ride.down > 0 ? clamp(1 - ride.down / 0.3, 0, 1) : pushing ? motion.push : undefined, true, shape, air && !onMap ? air.height : 0);
     if (onMap) {
       this.player.setDepth(DEPTH.marker + 1 + this.player.y / 10000);
       rider.gear.setDepth(this.player.depth - 0.0001);
       rider.gear2.setDepth(this.player.depth - 0.0001);
     }
-    if (ride.speed < 1.5 || s.phase === 'muster' || ride.down > 0) {
+    if (air && this.playerShadow.visible) {
+      // The shadow stays on the snow under them, smaller and fainter the higher they are.
+      const near = 1 - 0.6 * clamp(air.height / KICKED.shadow, 0, 1);
+      this.playerShadow.setScale(this.playerShadow.scaleX * near, this.playerShadow.scaleY * near).setAlpha(this.playerShadow.alpha * near);
+    }
+    // The pole or the kicking boot throws its bit of snow as it goes down, from where it is drawn going down.
+    const before = pushing && motion.push >= this.leadPush ? this.leadPush : 0;
+    this.leadPush = pushing ? motion.push : 0;
+    if (pushing && fx && pushLands(ride.kind, before, motion.push)) {
+      const at = pushContact(ride.kind, ride.kind === 'ski' ? motion.pushSide : 1, ride.kind === 'ski' ? (SKI_STANCE * Math.max(k, gk)) / k : 0);
+      this.kickSnow({
+        x: p.pos.x + (p.facing.x * at.along - p.facing.y * at.across) * k,
+        y: p.pos.y + (p.facing.y * at.along + p.facing.x * at.across) * k,
+      }, p.facing, -(10 + ride.speed * 0.3), KICKED.push, 1);
+    }
+    if (ride.speed < 1.5 || s.phase === 'muster' || ride.down > 0 || air) {
+      // In the air nothing is cut into the snow and nothing comes off an edge: the line starts again where they land.
       this.breakTrack(rider);
       rider.edge = ride.edge;
       rider.owed = 0;
@@ -3577,6 +3675,8 @@ export class WorldScene extends Phaser.Scene {
       this.printAt = null;
       return;
     }
+    // Off the snow in a jump she leaves no prints and wades through nothing; both pick up again where she lands.
+    if (s.control.moxie.jumpHeight > 0) return;
     const surface = this.app.sim.snow.surfaceAt(m.pos);
     const soft = surface === 'powder' || surface === 'deep' || surface === 'tracked';
     const facing = Math.hypot(m.facing.x, m.facing.y) > 0.1 ? m.facing : { x: 0, y: 1 };
@@ -3597,7 +3697,8 @@ export class WorldScene extends Phaser.Scene {
     } else {
       this.printAt = null;
     }
-    const wading = on && (surface === 'deep' || surface === 'powder' || this.deepSnow(m.pos)) && (s.phase === 'tour' || s.phase === 'incident' || s.phase === 'muster');
+    const wading = on && (surface === 'deep' || surface === 'powder' || this.deepSnow(m.pos))
+      && (s.phase === 'tour' || s.phase === 'incident' || s.phase === 'muster' || s.phase === 'practice' || s.phase === 'day-off');
     if (!wading) {
       this.moxieWade = null;
       return;
@@ -3799,6 +3900,67 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Loose snow knocked up from one spot: a pole going in, a boot kicking, skis leaving a lip, a rider or Moxie
+   * coming down. It goes out all round and `carry` world units a second along `dir`; how much and how far is the
+   * snow's own doing, as it is for an edge. From the riders' pool, so it shows in the field view and behind the
+   * follow camera alike, and never more of it than the pool has free.
+   */
+  private kickSnow(at: Vec, dir: Vec, carry: number, kind: { count: number; power: number; out: number }, strength: number): void {
+    if (this.app.settings.reducedMotion || this.mapActors || this.detail <= 0.3) return;
+    const view = this.seen();
+    if (at.x < view.x - 40 || at.x > view.right + 40 || at.y < view.y - 40 || at.y > view.bottom + 40) return;
+    const budget = this.app.touch ? TRACKS.touch : TRACKS.desktop;
+    const cap = Math.max(6, Math.round(budget.spray * this.quality));
+    const feel = SNOW[this.app.sim.snow.surfaceAt(at)];
+    const force = clamp(strength, 0.3, 1.3);
+    const count = Math.max(1, Math.round(kind.count * force * clamp(feel.spray, 0.45, 1.2) * (this.app.touch ? 0.6 : 1)));
+    const turn = Math.atan2(dir.y, dir.x);
+    for (let i = 0; i < count; i++) {
+      const drop = this.freeSpray(cap);
+      if (!drop) return;
+      const fan = ((i * 5 + Math.round(this.animT * 47)) % 7) / 7;
+      const chunk = (this.sprayCount++ % PLUME.chunkEvery) === PLUME.chunkEvery - 1;
+      // Evenly round the spot, started from the line of travel so both sides of it get their share.
+      const a = turn + ((i + 0.5) / count) * Math.PI * 2;
+      const out = kind.out * force * (0.55 + 0.75 * fan) * (chunk ? 1.3 : 1);
+      this.setFrame(drop.img, chunk ? 'clump' : 'plume');
+      drop.age = 0;
+      drop.life = PLUME.life * (0.65 + 0.45 * fan) * feel.billow * (chunk ? 0.8 : 1);
+      drop.size = chunk ? 0.45 + 0.4 * fan : PLUME.size.ski * (0.55 + 0.45 * feel.billow) * (0.6 + 0.6 * kind.power * force);
+      drop.drag = (PLUME.drag / Math.sqrt(feel.billow)) * (chunk ? 0.75 : 1);
+      drop.grow = chunk ? 0 : 0.42 + 0.42 * feel.billow;
+      drop.alpha = chunk ? 1 : 0.7 + 0.3 * Math.min(1, feel.spray);
+      drop.vx = Math.cos(a) * out + dir.x * carry;
+      drop.vy = Math.sin(a) * out * 0.8 + dir.y * carry - 14 * feel.billow;
+      drop.img
+        .setPosition(at.x + Math.cos(a) * 3, at.y + Math.sin(a) * 3 - 1)
+        .setRotation(0)
+        .setDepth(at.y + 1)
+        .setVisible(true);
+    }
+  }
+
+  /** What the Lead's momentum does to the snow: off a lip, down again, and a pole plant or a kick nothing was drawn for. */
+  private rideSnow(cue: string, at: Vec): void {
+    const p = this.app.sim.state.player;
+    const ride = p.mode === 'ski' ? p.ride : null;
+    const speed = ride?.speed ?? 0;
+    const motion = rideMotion(ride);
+    if (cue === 'takeoff') {
+      // The tails flick the lip's snow back along the track.
+      this.kickSnow(at, p.facing, -(16 + speed * 0.16), KICKED.takeoff, 0.6 + speed / 200);
+    } else if (cue === 'land' || cue === 'hard-land') {
+      const hard = cue === 'hard-land';
+      // As hard as the legs were folded by it, where the ride says; a landing it says nothing of is a fair one.
+      this.kickSnow(at, p.facing, 8 + speed * 0.22, hard ? KICKED.hard : KICKED.land, hard ? 1 : 0.6 + 0.4 * motion.compression);
+      if (hard) this.shake(KICKED.hard.shake[0], KICKED.hard.shake[1]);
+    } else if (cue === 'push' && !motion.pushing) {
+      // No stroke to draw it from: the snow comes up beside the boots as the push is made.
+      this.kickSnow(at, p.facing, -(10 + speed * 0.3), KICKED.push, 1);
+    }
+  }
+
   private stepSpray(dt: number): void {
     let live = 0;
     for (const drop of this.spray) {
@@ -3940,6 +4102,8 @@ export class WorldScene extends Phaser.Scene {
       const visible = ZONES[item.zone].kind === 'boundary' || s.zones[item.zone].status !== 'open';
       item.img.setVisible(visible && this.detail > 0.01);
     }
+    const roped = timberlineShut(s.timberline) && this.detail > 0.01;
+    for (const img of this.timberlineRope) img.setVisible(roped);
     const signature = (Object.keys(ZONES) as ZoneId[]).map((id) => s.zones[id].status).join('|');
     if (signature !== this.ropeSignature) {
       this.ropeSignature = signature;
@@ -4351,6 +4515,10 @@ export class WorldScene extends Phaser.Scene {
       } else if (t.kind === 'cat-track') {
         g.lineStyle(2.8 * px, hex(PAL.amber), 1);
         this.dashedLine(g, t.pts, 8 * px, 4.5 * px);
+      } else if (t.rated) {
+        // A double black: black dashes, as its diamonds are, so it is never taken for an easy trail.
+        g.lineStyle(2.8 * px, 0x10161f, 1);
+        this.dashedLine(g, t.pts, 6 * px, 3 * px);
       } else if (t.kind === 'trail') {
         // A ski line through the trees: long green dashes, so it is never taken for a road a vehicle can use.
         g.lineStyle(2.4 * px, 0x1f7a4d, 1);
@@ -4523,7 +4691,7 @@ export class WorldScene extends Phaser.Scene {
     drawNavOverlay(g, navView(this.app), px, this.animT, still);
 
     // You are here.
-    const p = s.player.pos;
+    const p = s.dayOff?.rescue ? s.moxie.pos : s.player.pos;
     const pulse = still ? 0.5 : (Math.sin(this.animT * 3) + 1) / 2;
     g.lineStyle(2.4 * px, 0xffffff, 0.95);
     g.strokeCircle(p.x, p.y - 8 * px, (17 + pulse * 5) * px);
@@ -4882,14 +5050,16 @@ export class WorldScene extends Phaser.Scene {
     const apart = 60 * px;
     const area = s.incident && !s.patient ? s.incident.searchArea : null;
     actor('Search area', area ? { x: area.center.x, y: area.center.y + area.radius } : null, 0, 4, 0);
-    actor('Last seen', s.incident && !s.patient ? s.incident.lastKnown : null, 0, 14, 0.1);
-    actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
-    actor('You', s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
+    const rescueMark = !s.patient ? s.dayOff?.rescue : null;
+    actor(rescueMark?.located ? 'Moxie’s alert' : 'Last seen', !s.patient ? s.incident?.lastKnown ?? rescueMark?.at ?? null : null, 0, 14, 0.1);
+    const rescueDog = s.dayOff?.rescue ? s.moxie.pos : null;
+    actor('Patient', s.patient && (s.patient.carrier === 'snow' || s.patient.carrier === 'sled') && dist(s.patient.pos, rescueDog ?? s.player.pos) > apart ? s.patient.pos : null, 22, 3, 0.2);
+    actor('You', rescueDog ?? s.player.pos, s.player.mode === 'snowcat' ? 58 : 46, 3, 1.5);
     actor('Helicopter', s.heli.state === 'inbound' || s.heli.state === 'landed' ? s.heli.pos : null, 50, 3, 1.6);
     actor('Drone', droneAirborne(s.drone) ? s.drone.pos : null, 0, 8, 1.7);
     actor('Snowcat', s.player.mode === 'snowcat' ? null : s.cat.pos, 58, 3, 4);
-    actor('Moxie', s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
-    actor('Tomas', dist(s.tomas.pos, s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
+    actor('Moxie', rescueDog || s.moxie.aboard || dist(s.moxie.pos, s.player.pos) < apart ? null : s.moxie.pos, 30, 3, 4.1);
+    actor('Tomas', dist(s.tomas.pos, rescueDog ?? s.player.pos) < apart ? null : s.tomas.pos, 44, 3, 4.2);
     const tour = s.tour;
     if (tour) {
       const group = this.groupCentre(s, tour);
@@ -5070,11 +5240,25 @@ export class WorldScene extends Phaser.Scene {
       case 'found':
         if (this.app.sim.state.search.strike) this.burst(this.app.sim.state.search.strike, 8, 90, 2);
         break;
-      case 'ride':
+      case 'ride': {
+        // Leaving the snow, coming back to it and pushing along it throw their own snow, from the riders' pool.
+        const cue: string = event.cue;
+        if (cue === 'takeoff' || cue === 'land' || cue === 'hard-land' || cue === 'push') {
+          this.rideSnow(cue, event.at);
+          break;
+        }
         // Into a tree, a boulder or the rock: snow off whatever was hit, and a jolt for a real fall.
         if (this.app.settings.reducedMotion || event.cue === 'hike' || event.cue === 'clip-in') break;
         this.burst(event.at, event.cue === 'tumble' ? 6 : 2, event.cue === 'tumble' ? 54 : 26, event.cue === 'tumble' ? 1.5 : 0.9);
         if (event.cue === 'tumble') this.shake(0.003, 180);
+        break;
+      }
+      case 'moxie-motion':
+        // Down from a jump on her own four feet: a little snow where she lands, carried the way she is going.
+        if (event.cue === 'land') {
+          const m = this.app.sim.state.moxie;
+          this.kickSnow(m.pos, m.facing, 6 + this.moxieSpeed * 0.2, KICKED.moxie, 0.8);
+        }
         break;
       case 'snowmobile':
         if (event.cue === 'shovel') {

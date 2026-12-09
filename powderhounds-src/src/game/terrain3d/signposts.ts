@@ -20,6 +20,10 @@ export const BLADE_RGB: Record<EdgeKind, RGB> = {
   traverse: [0.16, 0.30, 0.56],
   trail: [0.14, 0.48, 0.31],
 };
+/** A double black's board: black, as its diamonds are. */
+export const RATED_RGB: RGB = [0.08, 0.10, 0.15];
+/** The colour one board is: a rated run's own, or its kind of trail's. */
+export const bladeRgb = (blade: Pick<SignBlade, 'kind' | 'rating'>): RGB => (blade.rating ? RATED_RGB : BLADE_RGB[blade.kind]);
 const POST: RGB = [0.24, 0.19, 0.16];
 const RIM: RGB = [0.10, 0.12, 0.17];
 const SNOW: RGB = [0.88, 0.93, 0.97];
@@ -104,7 +108,7 @@ export function signpostMesh(sample: (x: number, y: number) => number, posts: re
       });
       const near = side(1);
       const far = side(-1);
-      const color = BLADE_RGB[blade.kind];
+      const color = bladeRgb(blade);
       face(near, [f.across[0], f.across[1], 0], color, 0.12);
       face(far, [-f.across[0], -f.across[1], 0], color, 0.12);
       const centre: Point = [(f.tail[0] + f.tip[0]) / 2, (f.tail[1] + f.tip[1]) / 2, mid];

@@ -1,5 +1,21 @@
-export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive';
+import { pushStroke } from './ride-motion';
+
+export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive';
 export type RiderLook = 'lead' | 'tomas' | 'ines' | number;
+
+/** Momentum and air, as the scene reads them off the ride (`ride-motion.ts`). Each only shapes the pose it belongs to. */
+export interface RiderMotionFit {
+  /** 0..1, how deep the `tuck` pose is: 0 is the ride pose. */
+  tuck: number;
+  /** The side a `push` plants its pole on: 1 the rider's right, -1 their left. */
+  side: number;
+  /** Radians the `air` pose is pitched along the line of travel, tips up positive. */
+  pitch: number;
+  /** 0..1, how far the knees are drawn up in the `air` pose. */
+  gather: number;
+  /** 0..1, how far a landing has folded the legs, in any riding pose. */
+  press: number;
+}
 
 /** Scene-owned fit for the boots, relative to the common equipment origin. */
 export interface RiderFit {
@@ -9,6 +25,7 @@ export interface RiderFit {
   skiFan: number;
   stance: number;
   pace: number;
+  motion?: RiderMotionFit;
 }
 
 type Equipment = 'foot' | 'ski' | 'board';
@@ -97,6 +114,16 @@ function put(at: V, f: V, x: number, s: V, y: number, z: number): V {
 function project(p: V): Point { return { x: p.x, y: p.y - p.z * RISE }; }
 function depth(p: V): number { return p.y * RISE + p.z; }
 function clamp(n: number, lo: number, hi: number): number { return Math.min(hi, Math.max(lo, n)); }
+function ease(t: number): number {
+  const k = clamp(t, 0, 1);
+  return k * k * (3 - 2 * k);
+}
+/** `b`, or the nearest point to it that an arm of this length rooted at `a` can reach. */
+function within(a: V, b: V, length: number): V {
+  const d = sub(b, a);
+  const far = Math.hypot(d.x, d.y, d.z);
+  return far > length ? add(a, mul(d, length / far)) : b;
+}
 
 function frame(up: V, forward: V): Frame {
   const side = unit(cross(up, forward));
@@ -240,6 +267,11 @@ const POSTURES: Record<RiderPose, Posture> = {
   walk:    [1.8, 0.09, 0.10, 1, 1.8, 15],
   ready:   [3.7, 0.20, 0.14, 8, 2.8, 10],
   ride:    [4.6, 0.32, 0.32, 9.5, 3.3, 10],
+  // Chest down on the thighs, hands together ahead of the chin: blended in from `ride` by how deep the tuck is.
+  tuck:    [10.4, 1.12, 0.3, 6.6, -3.5, 6.2],
+  push:    [3.9, 0.38, 0.16, 9, 3.1, 9.5],
+  kick:    [3.4, 0.24, 0.1, 5, 4.4, 10],
+  air:     [3.2, 0.2, 0.26, 6, 7.4, 5.5],
   turn:    [5.4, 0.35, 0.51, 9, 4.2, 10],
   carve:   [6.8, 0.43, 0.87, 8, 4.7, 11],
   brake:   [6.3, 0.09, 0.52, 9, 5.3, 8],
@@ -284,16 +316,36 @@ interface Rig {
   shovel?: [V, V];
 }
 
+const POLE = 21.5;
+
 function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit): Rig {
-  const [crouch, pitch, bank, reach, spread, drop] = POSTURES[pose];
-  const stride = Math.sin(TAU * phase);
-  const roll = Math.cos(TAU * phase);
   const flex = o.flex;
   const h = o.height;
   const w = o.width;
   const ski = equipment === 'ski';
   const board = equipment === 'board';
-  const carving = pose === 'ride' || pose === 'turn' || pose === 'carve' || pose === 'brake';
+  const motion = fit?.motion;
+  const tucked = pose === 'tuck';
+  const airborne = pose === 'air';
+  // A push is one stroke played through, not a cycle: `phase` is how far through it is.
+  const stroke = pose === 'push' && ski ? pushStroke('ski', phase) : pose === 'kick' && board ? pushStroke('board', phase) : null;
+  const poling = !!stroke && ski;
+  const kicking = !!stroke && board;
+  // 0 at either end of the stroke, where the ride pose takes over again, and 1 all the while the snow is touched.
+  const engaged = stroke ? ease(phase / 0.16) * (1 - stroke.recover) : 0;
+  const drive = stroke ? stroke.sweep * (1 - stroke.recover) : 0;
+  const pushSide = (motion?.side ?? 1) < 0 ? -1 : 1;
+  const blend = tucked ? ease(motion?.tuck ?? 1) : stroke ? engaged : 1;
+  const [crouch, pitch, bank, reach, spread, drop] = tucked || stroke
+    ? POSTURES[pose].map((to, i) => POSTURES.ride[i] + (to - POSTURES.ride[i]) * blend)
+    : POSTURES[pose];
+  const stowed = tucked ? blend : 0;
+  const stride = stroke ? 0 : Math.sin(TAU * phase);
+  const roll = stroke ? 0 : Math.cos(TAU * phase);
+  const carving = pose === 'ride' || pose === 'turn' || pose === 'carve' || pose === 'brake' || pose === 'tuck' || pose === 'push' || pose === 'kick' || airborne;
+  const press = carving ? clamp(motion?.press ?? 0, 0, 1) : 0;
+  const gather = airborne ? clamp(motion?.gather ?? 0.6, 0, 1) : 0;
+  const fly = airborne ? clamp(motion?.pitch ?? 0, -0.7, 0.7) : 0;
   const walking = pose === 'walk';
   const recovering = pose === 'recover';
   const fall = pose === 'fall';
@@ -305,23 +357,28 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const fallingSide = lean < 0 ? -1 : 1;
   const travel = ground(angle);
   const across = ground(angle + Math.PI / 2);
-  const bodyAngle = angle + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04)) : (carving ? -lean * 0.16 : 0));
+  // Kicking along, a snowboarder opens the chest toward where the board is going.
+  const bodyAngle = angle + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04) - (kicking ? 0.6 * engaged : 0)) : (carving ? -lean * 0.16 : 0));
   const front = ground(bodyAngle);
   const side = ground(bodyAngle + Math.PI / 2);
   const sway = carving ? stride * 0.45 : walking ? roll * 0.85 : stride * 0.25;
   const pace = fit?.pace ?? 0.5;
-  const sink = (carving ? flex * crouch + 0.8 * Math.abs(lean) + 0.48 * roll + 1.65 * pace : crouch * (recovering ? 1 - 0.65 * phase : 1))
-    + (recovering ? 1.25 * (1 - phase) : 0);
+  // Legs fold under a landing, draw up in the air and load through a push; never further than the fall's own heap.
+  const sink = Math.min(20.5, (carving ? flex * crouch + 0.8 * Math.abs(lean) + 0.48 * roll + 1.65 * pace + 7.4 * press + 7.2 * gather + 1.5 * drive
+    : crouch * (recovering ? 1 - 0.65 * phase : 1)) + (recovering ? 1.25 * (1 - phase) : 0));
   const hipForward = fall ? -3.2 : seated ? -4 : kneeling ? -2.6 : carving ? -(board ? 0.1 : pitch * 4.8) : 0;
-  const hips = put(EMPTY, front, hipForward, across, lean * bank * 4.8 + sway, (27.8 - sink) * h);
+  // The weight goes over the planted pole, and over the front foot while the back one kicks.
+  const hips = put(put(EMPTY, front, hipForward, across, lean * bank * 4.8 + sway + (poling ? pushSide * 1.1 * drive : 0), (27.8 - sink) * h),
+    travel, kicking ? 3.3 * engaged : 0, across, kicking ? stance * 1.2 * engaged : 0, 0);
   const recovery = recovering ? 1 - phase : 1;
-  const tilt = fall ? put(EMPTY, travel, 0.46, across, fallingSide * 0.83, 0.29) :
-    put(EMPTY, front, (pitch - (shoveling ? 0.16 * stride : 0)) * recovery * (board && carving ? 0.54 : 1), across, lean * bank * flex, 1);
+  const lay = put(EMPTY, front, (pitch + 0.2 * drive + 0.1 * press - (shoveling ? 0.16 * stride : 0)) * recovery * (board && carving ? 0.54 + 0.3 * stowed : 1), across, lean * bank * flex, 1);
+  // In the air the body stays square to the skis or board: tips up, it lies back along the line of flight.
+  const tilt = fall ? put(EMPTY, travel, 0.46, across, fallingSide * 0.83, 0.29) : fly ? put(lay, travel, -Math.sin(fly) * 0.72, across, 0, 0) : lay;
   const body = frame(unit(tilt), front);
   const chest = add(hips, mul(body.up, 16.4 * h));
   const head = put(add(chest, mul(body.up, 6.05 * h)), body.front, 1, body.side, 0, 0);
   const glance = pose === 'regroup' ? stride * 0.43 : pose === 'radio' ? -0.24 : carving ? lean * 0.17 : 0;
-  const faceDirection = ground(bodyAngle + glance - (board ? stance * (carving ? 0.96 : 0.72) : 0));
+  const faceDirection = ground(bodyAngle + glance - (board ? stance * (carving ? 0.96 - (kicking ? 0.5 * engaged : 0) : 0.72) : 0));
   const headDip = pose === 'inspect' || pose === 'probe' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
   const face = frame(unit(put(EMPTY, faceDirection, fall ? 0.63 : headDip, across, lean * bank * 0.23, fall ? 0.75 : 1)), faceDirection);
   const legs: Leg[] = [];
@@ -344,17 +401,21 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     // Rotate the hips and the feet as a pair: body-right points toward the
     // tail in regular stance, and toward the nose in goofy stance.
     const boardSide = -s * stance;
-    const foot = board
-      ? put(EMPTY, travel, boardSide * stanceHalf, across, fall ? bootOffset : 0, 0)
+    let foot = board
+      ? put(EMPTY, travel, boardSide * stanceHalf * Math.cos(fly), across, fall ? bootOffset : 0, 0)
       : put(EMPTY, travel, bootOffset, across, s * stanceHalf, 0);
-    foot.z = (walking ? Math.max(0, step) * 2.6 : fall && s > 0 ? 2.3 : 0);
+    // A board pitched in the air carries its boots with it: the nose foot up, the tail foot down.
+    foot.z = (walking ? Math.max(0, step) * 2.6 : fall && s > 0 ? 2.3 : board ? boardSide * stanceHalf * Math.sin(fly) : 0);
     if (fall && !board) {
       foot.x += across.x * s * 4.4;
       foot.y += across.y * s * 4.4;
     }
+    // The back foot comes out of its binding to the toe side, goes down on the snow and pushes the board along.
+    const kick = kicking && boardSide < 0 && stroke ? engaged : 0;
+    if (kick && stroke) foot = mix(foot, put(EMPTY, travel, stroke.along, across, stance * stroke.out, stroke.lift), kick);
     const ankle = add(foot, v(0, 0, 3.65 * h));
     const pelvis = put(hips, body.front, -0.45, body.side, s * 3.65 * w, -0.55);
-    const footForward = ground(board ? angle + stance * Math.PI / 2 + s * 0.23 :
+    const footForward = ground(board ? angle + stance * Math.PI / 2 * (1 - 0.72 * kick) + s * 0.23 :
       angle + s * (fit?.skiFan ?? (pose === 'brake' ? 0.22 : 0.065)));
     const kneeBend = board ? add(footForward, mul(travel, boardSide * 0.42)) :
       put(EMPTY, footForward, kneeling && s < 0 ? 0.9 : 1, across, s * (carving ? 0.22 : 0.1), seated ? 0.8 : -0.16);
@@ -364,10 +425,10 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     const shoulder = put(add(chest, mul(body.up, -1.65)), body.front, -0.3, body.side, s * 6.3 * w, 0);
     // A board stance balances with the arms along the board rather than reaching
     // ahead like a skier. Edge load drops the inside hand and opens the other.
-    const armReach = board && carving ? 2.2 + s * 1.7 : reach;
-    const armSpread = board && carving ? 5.6 + Math.abs(lean) * 2.7 : spread;
+    const armReach = board && carving ? 2.2 + s * 1.7 + stowed * (1.6 - s * 0.9) + (kicking ? -s * stance * 3 * (drive - 0.5) * engaged : 0) : reach;
+    const armSpread = board && carving ? 5.6 + Math.abs(lean) * 2.7 - 3.6 * stowed + 2.6 * gather : spread;
     let hand = put(shoulder, front, armReach + (walking ? -step * 5.8 : stride * (carving ? s * 1.25 : 0.45)),
-      side, s * armSpread, -drop + (carving ? -s * lean * 2.6 : 0));
+      side, s * armSpread, -drop + (carving ? -s * lean * 2.6 : 0) - 2.2 * press);
     if (search && probe) hand = add(probeGrip, s > 0 ? EMPTY : v(front.x * 0.4, front.y * 0.4, -3.0));
     if (shovel) hand = mix(shovel[0], shovel[1], s > 0 ? 0.36 : 0.05);
     if (pose === 'radio' && s > 0) hand = put(head, front, 3.15, side, 3.6 * w, -4.6);
@@ -376,6 +437,13 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     if (kneeling && s < 0) hand = put(shoulder, front, 5.9, side, -3, -13.1);
     if (recovering && s > 0) hand = put(hips, front, 8.4, side, 8.2, -11.8);
     if (fall) hand = put(shoulder, travel, s * 5.3, across, s * 5.8, -3.25 + s);
+    // The pole goes in beside the boot nearly upright and is driven back past the hip, tip fixed where it went in.
+    const plant = poling && stroke && s === pushSide
+      ? put(EMPTY, travel, stroke.along + skiLead, across, s * (stanceHalf + stroke.out), stroke.lift) : null;
+    if (plant && stroke) {
+      const rake = 0.16 + 0.8 * stroke.sweep;
+      hand = mix(hand, within(shoulder, put(plant, travel, Math.sin(rake) * POLE, across, -s * 2.4, Math.cos(rake) * POLE), 16 * h), engaged);
+    }
     const elbow = hinge(shoulder, hand, 8.5 * h, 7.9 * h,
       put(EMPTY, front, -0.64, side, s * 0.61, pose === 'radio' && s > 0 ? -0.94 : -0.55));
     let tip: V | undefined;
@@ -387,6 +455,10 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
         const planted = pose === 'turn' ? Math.max(0, -s * lean) : 0;
         tip = put(hand, travel, trailing + s * stride * 1.9 + 7.8 * planted,
           across, s * (1.3 + Math.abs(lean) * 2), -hand.z + (recovering ? 0 : (1 - planted) * (pose === 'brake' ? 0.7 : 3.4)));
+        // Tucked, the poles lie back under the arms; in the air they are carried clear of the snow.
+        if (stowed) tip = mix(tip, put(hand, travel, -19.2, across, s * 2.6, 1.8), stowed);
+        if (airborne) tip = put(hand, travel, -10.5 - 3 * Math.sin(fly), across, s * 5.5, -15);
+        if (plant) tip = mix(tip, plant, engaged);
       } else {
         tip = put(hand, front, pose === 'radio' && s > 0 ? -10 : -1.2, side, s * 1.1, -hand.z);
       }
@@ -710,6 +782,11 @@ function drawShaft(c: CanvasRenderingContext2D, jobs: Job[], hand: V, tip: V, co
   } });
 }
 
+function outfit(look: RiderLook): Outfit {
+  return look === 'lead' ? LEAD : look === 'tomas' ? TOMAS : look === 'ines' ? INES :
+    GUESTS[((Math.trunc(look) % GUESTS.length) + GUESTS.length) % GUESTS.length] ?? GUESTS[0];
+}
+
 /**
  * Paint only the rider and their hand-held gear at the supplied ground anchor.
  * The scene owns terrain shadows, ski/board edges, bindings' underlying
@@ -717,8 +794,7 @@ function drawShaft(c: CanvasRenderingContext2D, jobs: Job[], hand: V, tip: V, co
  */
 export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipment: Equipment,
   angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit): void {
-  const o = look === 'lead' ? LEAD : look === 'tomas' ? TOMAS : look === 'ines' ? INES :
-    GUESTS[((Math.trunc(look) % GUESTS.length) + GUESTS.length) % GUESTS.length] ?? GUESTS[0];
+  const o = outfit(look);
   const rig = buildRig(o, equipment, angle, pose, phase, clamp(lean, -1, 1), fit);
   const jobs: Job[] = [];
   for (const leg of rig.legs) drawLeg(c, jobs, leg, o, equipment);
@@ -745,4 +821,29 @@ export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipmen
   c.lineCap = 'round';
   for (const job of jobs) job.draw();
   c.restore();
+}
+
+type Joint = Readonly<{ x: number; y: number; z: number }>;
+
+/** Where the rig puts a rider's joints: x east and y south of the ground anchor, z above the snow, in art units. */
+export interface RiderJoints {
+  hips: Joint;
+  chest: Joint;
+  head: Joint;
+  /** Left then right: the boot soles, the knees, the hands, and the pole tips of a skier. */
+  soles: readonly [Joint, Joint];
+  knees: readonly [Joint, Joint];
+  hands: readonly [Joint, Joint];
+  tips: readonly [Joint | null, Joint | null];
+}
+
+/** The same skeleton `drawRider` paints, as numbers: for the scene to find a contact, and for the tests. */
+export function riderJoints(look: RiderLook, equipment: Equipment, angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit): RiderJoints {
+  const rig = buildRig(outfit(look), equipment, angle, pose, phase, clamp(lean, -1, 1), fit);
+  const [l, r] = rig.legs;
+  const [la, ra] = rig.arms;
+  return {
+    hips: rig.hips, chest: rig.chest, head: rig.head,
+    soles: [l.sole, r.sole], knees: [l.knee, r.knee], hands: [la.hand, ra.hand], tips: [la.tip ?? null, ra.tip ?? null],
+  };
 }

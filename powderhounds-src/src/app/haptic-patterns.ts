@@ -10,6 +10,10 @@ export type HapticPatternId =
   | 'ride-rough'
   | 'ride-impact'
   | 'ride-tumble'
+  | 'ride-push'
+  | 'ride-takeoff'
+  | 'ride-land'
+  | 'ride-hard-land'
   | 'sled-engine'
   | 'sled-rough'
   | 'sled-traction'
@@ -69,6 +73,9 @@ export type HapticPatternId =
   | 'rescue-found'
   | 'rescue-step'
   | 'rescue-complete'
+  | 'day-incident'
+  | 'day-responding'
+  | 'day-handoff'
   | 'completion';
 
 const pattern = (id: HapticPatternId, priority: number, rest: Omit<HapticPattern, 'id' | 'priority'>): HapticPattern => ({ id, priority, ...rest });
@@ -140,6 +147,10 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
     segments: [{ ms: 64, strong: .24 }, { ms: 50 }, { ms: 84, weak: .26 }], retrigger: 'ignore', cooldownMs: 1000,
   }),
   // --- the ride ---------------------------------------------------------------
+  'ride-push': pattern('ride-push', 18, { segments: [{ ms: 56, weak: .22, to: { weak: .05 } }], cooldownMs: 300 }),
+  'ride-takeoff': pattern('ride-takeoff', 23, { segments: [{ ms: 52, weak: .38, to: { weak: .08 } }], cooldownMs: 180 }),
+  'ride-land': pattern('ride-land', 29, { segments: [{ ms: 60, strong: .37, weak: .24 }, { ms: 46, weak: .12 }], cooldownMs: 180 }),
+  'ride-hard-land': pattern('ride-hard-land', 35, { segments: [{ ms: 85, strong: .67, weak: .27 }, { ms: 68, strong: .22 }], cooldownMs: 220 }),
   /** A new edge bites: one light tick, under the finger on the side of the turn. */
   'carve-gentle': pattern('carve-gentle', 20, {
     segments: [{ ms: 45, weak: 0.22, leftTrigger: 0.3, rightTrigger: 0.3, to: { weak: 0.08, leftTrigger: 0.1, rightTrigger: 0.1 } }],
@@ -190,6 +201,20 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
     ],
     retrigger: 'restart',
     cooldownMs: 300,
+  }),
+
+  // Day Off: an urgent three-beat call, an answering double tap and a rising medical handoff.
+  'day-incident': pattern('day-incident', 82, {
+    segments: [{ ms: 125, strong: .95, weak: .7 }, { ms: 80 }, { ms: 94, strong: .75, weak: .55 }, { ms: 70 }, { ms: 155, strong: .62 }],
+    duck: 0, interrupt: 'lower', cooldownMs: 1200,
+  }),
+  'day-responding': pattern('day-responding', 57, {
+    segments: [{ ms: 54, weak: .4 }, { ms: 75 }, { ms: 102, weak: .54, strong: .2 }],
+    duck: 0, interrupt: 'lower', cooldownMs: 1000,
+  }),
+  'day-handoff': pattern('day-handoff', 76, {
+    segments: [{ ms: 55, weak: .24 }, { ms: 48 }, { ms: 78, weak: .45, strong: .28 }, { ms: 47 }, { ms: 130, weak: .57, strong: .45 }],
+    duck: 0, interrupt: 'lower', cooldownMs: 1000,
   }),
 
   // --- the group --------------------------------------------------------------

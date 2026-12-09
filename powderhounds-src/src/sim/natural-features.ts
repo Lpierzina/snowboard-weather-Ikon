@@ -1,0 +1,80 @@
+import type { Vec } from './geometry';
+
+export interface NaturalFeature {
+  id: string;
+  name: string;
+  lip: Vec;
+  forward: Vec;
+  width: number;
+  runup: number;
+  tail: number;
+  rise: number;
+  minSpeed: number;
+  dog: boolean;
+  rock: boolean;
+}
+
+function lip(id: string, name: string, x: number, y: number, heading: number, width: number, runup: number, tail: number,
+  rise: number, minSpeed: number, dog: boolean, rock = false): NaturalFeature {
+  return { id, name, lip: { x, y }, forward: { x: Math.sin(heading), y: Math.cos(heading) },
+    width, runup, tail, rise, minSpeed, dog, rock };
+}
+
+/** Optional side hits. The width is the half-width of the snow shape, not the size of the usable takeoff. */
+export const NATURAL_FEATURES: readonly NaturalFeature[] = [
+  lip('bowl-roll', 'Bowl shoulder roll', 1338, 1185, -0.10, 23, 25, 32, 4.3, 37, true),
+  lip('kestrel-lip', 'Kestrel snow lip', 2495, 1358, -0.17, 18, 24, 35, 3.8, 45, false, true),
+  lip('glades-pillow', 'Spruce powder pillow', 2640, 2858, -0.10, 17, 26, 42, 2.6, 33, true),
+  lip('spruce-gap-roll', 'Spruce Gap shoulder', 2172, 2390, -0.23, 20, 24, 24, 4.3, 38, true),
+  lip('timberline-boulder', 'Timberline boulder', 764, 2880, -0.055, 13, 24, 34, 3.8, 41, false, true),
+  lip('timberline-pillow', 'Timberline powder pillow', 766, 3095, 0.12, 12, 23, 29, 2.4, 35, false),
+  lip('timberline-roll', 'Timberline exit roll', 835, 3950, 0.05, 12, 24, 30, 2.8, 35, true),
+  lip('homeward-roll', 'Lower Homeward roll', 1803, 3808, -0.15, 24, 28, 29, 4.0, 32, true),
+];
+
+export function featureCoordinates(f: NaturalFeature, at: Vec): { along: number; side: number } {
+  const x = at.x - f.lip.x;
+  const y = at.y - f.lip.y;
+  return { along: x * f.forward.x + y * f.forward.y, side: x * f.forward.y - y * f.forward.x };
+}
+
+export function featureRelief(x: number, y: number): number {
+  let height = 0;
+  for (const f of NATURAL_FEATURES) {
+    const reach = f.width + Math.max(f.runup, f.tail);
+    if (Math.abs(x - f.lip.x) > reach || Math.abs(y - f.lip.y) > reach) continue;
+    const { along, side } = featureCoordinates(f, { x, y });
+    const u = Math.abs(along) / (along < 0 ? f.runup : f.tail);
+    const v = side / f.width;
+    if (u >= 1 || Math.abs(v) >= 1) continue;
+    height += f.rise * (0.5 + 0.5 * Math.cos(Math.PI * u)) * (1 - v * v) ** 2;
+  }
+  return height;
+}
+
+/** Exposed flanks of rock-backed lips; the rideable crown remains snow-covered. */
+export function featureRock(x: number, y: number): number {
+  for (const f of NATURAL_FEATURES) {
+    if (!f.rock || Math.abs(x - f.lip.x) > f.width * 2 || Math.abs(y - f.lip.y) > f.runup * 2) continue;
+    const { along, side } = featureCoordinates(f, { x, y });
+    const flank = (Math.abs(side) / f.width - 0.69) / 0.24;
+    const patch = ((along + 0.19 * f.runup) / (0.42 * f.runup)) ** 2 + flank ** 2;
+    if (patch < 1) return 0.7 * (1 - patch) ** 2;
+  }
+  return 0;
+}
+
+/** Swept lip crossing, not a global zone trigger. A rider alongside a feature can carve past it. */
+export function crossedFeature(from: Vec, to: Vec, facing: Vec, speed: number, dog = false): NaturalFeature | null {
+  for (const f of NATURAL_FEATURES) {
+    if (Math.abs(from.x - f.lip.x) > f.width + 12 || Math.abs(from.y - f.lip.y) > f.width + 12) continue;
+    if (dog && !f.dog || speed < (dog ? f.minSpeed * 1.15 : f.minSpeed)) continue;
+    if (facing.x * f.forward.x + facing.y * f.forward.y < 0.89) continue;
+    const a = featureCoordinates(f, from);
+    const b = featureCoordinates(f, to);
+    if (a.along >= -2.5 || b.along < -2.5) continue;
+    const t = (-2.5 - a.along) / (b.along - a.along);
+    if (Math.abs(a.side + (b.side - a.side) * t) <= f.width * (dog ? 0.46 : 0.52)) return f;
+  }
+  return null;
+}

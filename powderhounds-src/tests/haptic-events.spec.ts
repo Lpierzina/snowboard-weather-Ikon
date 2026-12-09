@@ -314,7 +314,7 @@ describe('the patterns', () => {
   });
 
   it('put people before the feel of the snow, and a slide before everything', () => {
-    const ride = ids.filter((id) => id.startsWith('carve-') || id === 'ride-rough' || id === 'ride-brush');
+    const ride = ids.filter((id) => id.startsWith('carve-') || id.startsWith('ride-') && id !== 'ride-tumble');
     const people = ids.filter((id) => id.startsWith('guest-') || id.startsWith('avalanche-') || id === 'moxie-alert');
     for (const r of ride) for (const p of people) expect(priority(p)).toBeGreaterThan(priority(r));
     for (const id of ids) if (id !== 'avalanche-impact') expect(priority('avalanche-impact')).toBeGreaterThan(priority(id));
@@ -324,7 +324,7 @@ describe('the patterns', () => {
   });
 
   it('let an alert cut through a carve, and keep the carve from starting over it', () => {
-    for (const alert of ['avalanche-impact', 'avalanche-active', 'guest-separated'] as const) {
+    for (const alert of ['avalanche-impact', 'avalanche-active', 'guest-separated', 'day-incident'] as const) {
       const engine = new HapticsEngine({ output: nowhere() });
       installHapticPatterns(engine);
       engine.play('carve-aggressive');
@@ -355,6 +355,13 @@ describe('events', () => {
   it.each([
     [{ kind: 'ride', cue: 'tumble', at: { x: 0, y: 0 } }, 'ride-tumble'],
     [{ kind: 'ride', cue: 'bump', at: { x: 0, y: 0 } }, 'ride-impact'],
+    [{ kind: 'ride', cue: 'push', at: { x: 0, y: 0 } }, 'ride-push'],
+    [{ kind: 'ride', cue: 'takeoff', at: { x: 0, y: 0 } }, 'ride-takeoff'],
+    [{ kind: 'ride', cue: 'land', at: { x: 0, y: 0 } }, 'ride-land'],
+    [{ kind: 'ride', cue: 'hard-land', at: { x: 0, y: 0 } }, 'ride-hard-land'],
+    [{ kind: 'day-off-rescue', cue: 'incident' }, 'day-incident'],
+    [{ kind: 'day-off-rescue', cue: 'responding' }, 'day-responding'],
+    [{ kind: 'day-off-rescue', cue: 'handoff' }, 'day-handoff'],
     [{ kind: 'moxie', cue: 'alert' }, 'moxie-alert'],
     [{ kind: 'moxie', cue: 'clue' }, 'moxie-find'],
     [{ kind: 'found' }, 'rescue-found'],
@@ -567,6 +574,9 @@ describe('the feel of a ride', () => {
     expect(cues).toEqual([]);
     expect(haptics.diagnostics().status).toBe('suspended');
 
+    // Measure the live pass on the same groomed stretch; the first pass may
+    // now carry far enough to end at a different pitch or next to a tree.
+    expect(sim.goStation('groomed').ok).toBe(true);
     const edgesBefore = sim.state.player.ride!.edge;
     weave(8, true);
     const ticks = named(cues, 'carve-');

@@ -84,7 +84,7 @@ function signature(s: MissionState, target: NavTarget | null): string {
   const zones = (Object.keys(s.zones) as ZoneId[]).map((id) => s.zones[id].status[0]).join('');
   const debris = s.debris.map((d) => `${d.zoneId}${d.coverage > 0.5 ? 1 : 0}`).join('');
   const facing = Math.round(Math.atan2(s.cat.facing.y, s.cat.facing.x) * 20);
-  return `${s.player.mode}|${s.phase}|${s.patient?.carrier ?? '-'}|${zones}|${debris}|${facing}|${target ? `${target.name}@${Math.round(target.pos.x)},${Math.round(target.pos.y)}` : '-'}|${navAid()}`;
+  return `${s.player.mode}|${s.phase}|${s.patient?.carrier ?? '-'}|${zones}|${s.timberline?.status ?? '-'}|${debris}|${facing}|${target ? `${target.name}@${Math.round(target.pos.x)},${Math.round(target.pos.y)}` : '-'}|${navAid()}`;
 }
 
 /** The navigation as it stands. Cheap to ask every frame: it is worked out a few times a second at most. */
