@@ -2153,6 +2153,12 @@ export class App {
     this.attempt(tour.takeAlternate(), null);
   }
 
+  expertExit(): void {
+    const tour = this.tour;
+    if (!tour || this.modal) return;
+    this.attempt(tour.takeExpertExit(), null);
+  }
+
   // --- bonus run -------------------------------------------------------------
 
   /**

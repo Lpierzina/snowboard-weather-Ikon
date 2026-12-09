@@ -194,6 +194,15 @@ function gates(app: App): string {
     .join('')}</ul>`;
 }
 
+/** The optional double black off the Toe: how its own gate is posted, and the button that takes it when it is on offer. */
+function expertExit(app: App): string {
+  const offer = app.tour?.expertExitOffer();
+  if (!offer) return '';
+  return `<h3>Expert exit <small>optional · strong riders only</small></h3>
+      <p class="panel__note" id="tour-expert-status">${esc(offer.status)}</p>
+      ${button('tour-expert', `Take ${offer.name}`, { icon: 'flag', small: true, reason: offer.reason, hint: `from ${offer.at} to the Patrol Hut · leave it and ${offer.fallback} is the way down` })}`;
+}
+
 // --- the plan ------------------------------------------------------------------
 
 export function tourPlanPanel(app: App, min = false): string {
@@ -298,6 +307,7 @@ export function tourRosterPanel(app: App, min = false): string {
       ${roster(app, false)}
       <div class="panel__actions">${button('tour-hold', 'Hold / Regroup', { icon: 'hold', small: true, reason: tour.checkHold() })}${button('tour-follow', 'Follow Me', { icon: 'follow', small: true, reason: tour.checkFollow() })}${tour.paceControl ? button('tour-slow', 'Slow the Pace', { icon: 'slow', small: true, reason: tour.checkSlow() }) : ''}</div>
       ${tour.tourDef.alternates.length > 0 ? `<h3>Alternate exit <small>turn round before the gate</small></h3>${button('tour-alternate', 'Take the Alternate Exit', { icon: 'flag', small: true, reason: tour.checkAlternate(), hint: 'moves the rest of the line inside the resort' })}` : ''}
+      ${expertExit(app)}
       <h3>Marked line <small>move a marker if the plan has changed</small></h3>
       ${routeCheck(app)}
     </div>`}

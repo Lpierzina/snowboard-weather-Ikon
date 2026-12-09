@@ -670,6 +670,9 @@ export class Hud {
       case 'tour-alternate':
         app.alternateExit();
         break;
+      case 'tour-expert':
+        app.expertExit();
+        break;
       case 'tour-hold-top':
         app.holdAtTop();
         break;
