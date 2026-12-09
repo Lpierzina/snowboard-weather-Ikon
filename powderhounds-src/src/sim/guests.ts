@@ -18,7 +18,8 @@ import type { Rng } from './rng';
 import type { GuestState, RiderKind, ZoneState } from './types';
 
 export const GUEST_COUNT = 12;
-const QUEUE_SPEED = 70;
+/** How fast someone shuffles through a lift line or across the base on their skis or board. */
+export const QUEUE_SPEED = 70;
 const FIRST_CHAIR_DELAY = 4;
 const CHAIR_SPACING = 3.5;
 const WEIGHTS: Record<Itinerary['id'], number> = { homeward: 0.25, 'north-bowl': 0.3, 'kestrel-chutes': 0.25, 'spruce-glades': 0.2 };
@@ -47,7 +48,9 @@ export const CARVE = {
   bendShare: 0.3,
 } as const;
 
-const SAMPLE = 10;
+/** Metres between the points of a rider's line. The last point closes the line and may sit nearer. */
+export const LINE_SAMPLE = 10;
+const SAMPLE = LINE_SAMPLE;
 
 /** A run's centre line, resampled, with the room for turns on either side of it. */
 export interface RiderLine {
@@ -78,6 +81,8 @@ export interface GuestBrain {
   bias: number;
   /** Where the rider actually was when they picked up this line, relative to its start. Eased out over the first turn. */
   join: Vec;
+  /** Metres held off their own line to pass someone standing in it, positive toward the rider's right. Never beyond the room for turns. */
+  dodge?: number;
 }
 
 function queueSpot(id: number): Vec {
@@ -262,7 +267,8 @@ function ride(g: GuestState, b: GuestBrain, line: RiderLine, dt: number): void {
   const centre = b.bias * Math.max(0, room - 14);
   const swing = Math.max(0, Math.min(b.amplitude, room - Math.abs(centre)));
   const wave = Math.sin(b.phase);
-  const offset = (centre + swing * wave) * ease;
+  const own = (centre + swing * wave) * ease;
+  const offset = b.dodge ? clamp(own + b.dodge, Math.min(own, -at.left), Math.max(own, at.right)) : own;
 
   const before = g.pos;
   const joining = 1 - smoothstep(0, Math.min(line.length, Math.max(CARVE.taper, Math.hypot(b.join.x, b.join.y) * 3)), b.travelled);
