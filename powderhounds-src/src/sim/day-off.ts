@@ -19,6 +19,7 @@ import { haltRide } from './riding';
 import type { RideResult } from './riding';
 import { followPath } from './routes';
 import { FIRST_TRACKS_SEED } from './scenario';
+import { NATURAL_THRESHOLD } from './snowpack';
 import { TIMBERLINE, TIMBERLINE_CONNECTORS, TIMBERLINE_ID, atTimberlineFinish, holdTimberline, onTimberline, recordTimberlineInspection, timberlineNotice, timberlineShut, timberlineStart } from './timberline';
 import type { TimberlineStatus } from './timberline';
 import { OK, no } from './types';
@@ -147,6 +148,9 @@ export class DayOffSim extends MissionSim {
   private timberlinePosted: TimberlineStatus = 'pending-inspection';
   /** When patrol's recheck after a weather hold is done. Null while none is under way. */
   private timberlineRecheckAt: number | null = null;
+  private driftLoad = 0;
+  // Someone already inside a sector as a live release shuts it can leave. This is not a new entry permission.
+  private slideExit: ZoneId | null = null;
   private handingOver = false;
   private readonly rescue = new DayOffRescue({
     state: this.state,
@@ -446,7 +450,26 @@ export class DayOffSim extends MissionSim {
     // Nobody is let through a shut Timberline gate. Somebody already below it when it shuts rides on out.
     if (!this.insideTimberline && timberlineShut(this.state.timberline) && onTimberline(pos)) return false;
     const zone = zoneAt(pos);
-    return !zone || (zone.kind !== 'boundary' && this.state.zones[zone.id].status === 'open');
+    return !zone || (zone.kind !== 'boundary' && (zone.id === this.slideExit || this.state.zones[zone.id].status === 'open'));
+  }
+
+  private loadBowl(dt: number): void {
+    const s = this.state;
+    const id = 'north-bowl';
+    const wx = s.weather;
+    if (this.day.rescue || s.zones[id].released || wx.windKmh + (wx.gustKmh ?? 0) < 30 || wx.snowRate < 0.45) return;
+    // The lee bowl collects snow only while a sustained blowing front supplies it.
+    // Once loaded, the regular patrol snowpack decides whether it releases.
+    this.driftLoad += 0.0045 * dt * wx.snowRate;
+    if (this.driftLoad < 0.025) return;
+    this.loadSnowpack(id, this.driftLoad);
+    this.driftLoad = 0;
+    if (this.instabilityOf(id) < NATURAL_THRESHOLD) return;
+    if (zoneAt(s.player.pos)?.id === id && s.zones[id].status === 'open') {
+      this.slideExit = id;
+      if (this.day.current) measureClosed(this.day.current);
+    }
+    this.naturalReleases();
   }
 
   protected override allowsRideFlight(at: Vec): boolean {

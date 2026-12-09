@@ -248,6 +248,15 @@ function createFirstTracksScenario(): Scenario {
     name: 'Day Off & First Tracks',
     stormBoard: ['You’re off duty today. First chair is yours. Enjoy the fresh snow!'],
     weatherOpening: { label: 'Clear at first light', windKmh: 10, ceiling: 'flyable', snowRate: 0.02, visibility: 1, cloudCover: 0.2 },
+    zones: {
+      ...sc.zones,
+      'north-bowl': {
+        ...sc.zones['north-bowl'],
+        // A dormant weak layer can react only after several sustained loading fronts, not on first chair.
+        truth: { ...sc.zones['north-bowl'].truth, weakLayer: 0.7 },
+        archive: [archive('North Bowl was quiet at opening. Watch the upper slopes if the wind starts loading them.', 60, false)],
+      },
+    },
   };
 }
 

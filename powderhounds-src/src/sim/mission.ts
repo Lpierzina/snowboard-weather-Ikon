@@ -539,6 +539,14 @@ export class MissionSim {
     return instability(t.load, t.weakLayer, r.slope, r.tempTrend);
   }
 
+  /** Accumulate fresh loading without throwing away what the crew has learned of the buried layer. */
+  protected loadSnowpack(id: ZoneId, load: number): void {
+    const pack = this.#hidden.zones[id];
+    pack.load = Math.min(1, pack.load + load);
+    this.state.zones[id].readings.loadEstimate = Math.round(pack.load * 20) / 20;
+    this.refreshEstimate(id);
+  }
+
   protected refreshEstimate(id: ZoneId): void {
     const z = this.state.zones[id];
     z.estimate = estimateBand(z.readings, this.#hidden.zones[id], this.#hidden.knowledge[id]);
