@@ -43,6 +43,16 @@ describe('terrain flight', () => {
     expect(ride.compression).toBeGreaterThan(0.3);
   });
 
+  it.each(NATURAL_FEATURES.filter((f) => f.id.startsWith('timberline-')))('$name can be passed without taking its lip', (f) => {
+    const across = { x: f.forward.y, y: -f.forward.x };
+    const passages = [-1, 1].map((side) => {
+      const bypass = add(f.lip, scale(across, side * (f.width + 3)));
+      return Array.from({ length: 16 }, (_, i) => add(bypass, scale(f.forward, -24 + 4 * i)))
+        .every((p) => clearAt(p));
+    });
+    expect(passages).toContain(true);
+  });
+
   it('uses the real approach speed, applies gravity, and has bounded airtime steering', () => {
     const start = add(home.lip, scale(home.forward, -30));
     const slow = newRide('board', start, home.forward);
