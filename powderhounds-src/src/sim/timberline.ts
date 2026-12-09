@@ -45,11 +45,21 @@ export const TIMBERLINE = {
   minAbility: 0.72,
 } as const;
 
+/** The run's bounds on the map: nearly every rider on the mountain is nowhere near them. */
+const BOX = {
+  x0: Math.min(...LINE.map((q) => q.x)),
+  x1: Math.max(...LINE.map((q) => q.x)),
+  y0: Math.min(...LINE.map((q) => q.y)),
+  y1: Math.max(...LINE.map((q) => q.y)),
+};
+
 /**
  * On the part of the run the gate controls: inside its corridor, between the gate and the foot, and not on
  * snow another trail shares. The Toe clearing, the Tower Trail and the Cache Road apron are never part of it.
  */
 export function onTimberline(p: Vec, margin = 0): boolean {
+  const reach = HALF + margin;
+  if (p.x < BOX.x0 - reach || p.x > BOX.x1 + reach || p.y < BOX.y0 - reach || p.y > BOX.y1 + reach) return false;
   const hit = closestPointOnPolyline(p, LINE);
   if (hit.distance > HALF + margin || hit.along < TIMBERLINE.gateAlong || hit.along > TIMBERLINE.footAlong) return false;
   return !SHARED.some((other) => closestPointOnPolyline(p, other.points).distance <= other.half);

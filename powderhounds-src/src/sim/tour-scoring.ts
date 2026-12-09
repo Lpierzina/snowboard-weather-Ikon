@@ -143,7 +143,9 @@ const HOURGLASS_VOICE: Voice = {
     return out;
   },
   finished: (t) =>
-    t.stats.exit === 'glades-runout'
+    t.stats.exit === 'timberline'
+      ? `Down Hourglass Timberline from the Toe to the Patrol Hut${t.stats.decisions.some((d) => d.kind === 'expert-exit') ? ', the expert exit, with a group that was up to it' : ''}, and along Base Flats to Base Lodge.`
+      : t.stats.exit === 'glades-runout'
       ? `${wentOut(t) ? 'Tower Trail through the timber to Tower Three, the Cache Cutoff, then down' : 'Down'} the lane through Spruce Glades and out by the Glades Runout to Base Lodge.`
       : t.stats.exit === 'homeward'
         ? 'Down groomed Homeward to Base Lodge.'

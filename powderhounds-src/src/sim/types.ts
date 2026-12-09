@@ -752,7 +752,8 @@ export interface TourStats {
   falls: number;
   /** Seconds guests stood waiting during incidents. */
   waitSeconds: number;
-  exit: 'cache-road' | 'homeward' | 'glades-runout' | 'other' | null;
+  /** `timberline`: the expert exit, down Hourglass Timberline to the Patrol Hut and along Base Flats. */
+  exit: 'cache-road' | 'homeward' | 'glades-runout' | 'timberline' | 'other' | null;
   /** Times the Lead called Slow the Pace. */
   slows: number;
   /** Times a careful rider stopped above an exposed pitch and had to be talked down it. */
@@ -787,7 +788,7 @@ export interface TourStats {
 }
 
 export interface TourDecision {
-  kind: 'proceed' | 'reroute' | 'hold' | 'alternate' | 'cancel';
+  kind: 'proceed' | 'reroute' | 'hold' | 'alternate' | 'expert-exit' | 'cancel';
   text: string;
   /** Tour-clock second, or -1 before leading out. */
   at: number;

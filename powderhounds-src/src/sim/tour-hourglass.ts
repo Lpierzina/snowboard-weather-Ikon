@@ -12,6 +12,7 @@
 import type { Vec } from './geometry';
 import { dist, pointInPolygon } from './geometry';
 import { NODES, ZONES, gullyFloor } from './resort';
+import { TIMBERLINE, onTimberline } from './timberline';
 import type { RouteSeed, TourDef, TourFeature, TourPreset } from './tour-terrain';
 
 /**
@@ -50,6 +51,17 @@ const TOE_TO_LODGE: RouteSeed[] = [
   { pos: { x: 2300, y: 2490 } },
   { pos: NODES['cache-turn'], regroup: true, name: 'Top of the glade lane' },
   ...GLADES_TO_LODGE,
+];
+
+/**
+ * The expert exit from the Toe: Hourglass Timberline to the Patrol Hut, then Base Flats to the lodge. The run's
+ * own line, point for point, with a stop where it doglegs and another where it comes out of the trees.
+ */
+const TIMBERLINE_STOPS: Record<number, string> = { 7: 'Timberline dogleg', 13: 'Foot of Timberline' };
+const TIMBERLINE_TO_LODGE: RouteSeed[] = [
+  ...TIMBERLINE.line.slice(1, -1).map((pos, i): RouteSeed => (TIMBERLINE_STOPS[i + 1] ? { pos, regroup: true, name: TIMBERLINE_STOPS[i + 1] } : i === 0 ? { pos, name: 'Timberline gate' } : { pos })),
+  { pos: NODES.hut, regroup: true, name: 'Patrol Hut' },
+  { pos: { x: 1290, y: 4352 } },
 ];
 
 /** Round the west side of North Bowl, clear of where its debris runs, to Bowl Gate and along the High Traverse. */
@@ -266,11 +278,13 @@ export const HOURGLASS_TOUR: TourDef = {
     { id: 'gate-step', name: 'the step down from the Rope Gate', pos: { x: 552, y: 1358 }, radius: 70 },
   ],
   // A third of the floor at most: at the pinch that is barely a ski length either side of the Lead's track.
-  confine: (p) => (dist(p, NODES['hourglass-toe']) < 140 ? 16 : inGully(p) ? gullyFloor(p.y).half * 0.3 : null),
+  // On Timberline the cut is a few metres wider than a rider and a trunk: single file on the Lead's track.
+  confine: (p) => (dist(p, NODES['hourglass-toe']) < 140 ? 16 : inGully(p) ? gullyFloor(p.y).half * 0.3 : onTimberline(p, 12) ? 7 : null),
   alternates: [
     { id: 'bowl-exit', name: 'North Bowl and the High Traverse', points: [...BOWL_SKIRT, ...GLADES_TO_LODGE] },
     { id: 'ridge-homeward', name: 'Ridge Road and Homeward', points: RIDGE_HOME },
   ],
+  expertExit: { name: TIMBERLINE.name, at: TOE, atName: 'Hourglass Toe', range: 150, points: TIMBERLINE_TO_LODGE, fallback: 'Tower Trail' },
   tomasPost: 'bowl-bench',
   tomasStatus: 'At Bowl Bench with the sled',
   canCancel: true,
