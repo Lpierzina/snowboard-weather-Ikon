@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { closestPointOnPolyline, dist, pointAlong } from '../src/sim/geometry';
 import { OBSTACLE, clearAt, nearestObstacle } from '../src/sim/obstacles';
 import { elevation, slopeAt } from '../src/sim/relief';
-import { EDGES, LANDMARKS, NODES, PLAY_BOUNDS, RUN_HALF_WIDTH, TIMBERLINE_FOOT, TIMBERLINE_GATE, ZONES, clearedHalfWidth, edgeAllows, edgeClearance, inBuilding, inRock, openSnow, routeClearance, zoneAt } from '../src/sim/resort';
+import { AID_BAY, AID_BAY_CENTER, EDGES, LANDMARKS, LIFT, LIFT_HALF_WIDTH, NODES, PLAY_BOUNDS, RUN_HALF_WIDTH, TIMBERLINE_FOOT, TIMBERLINE_GATE, ZONES, clearedHalfWidth, edgeAllows, edgeClearance, inBuilding, inRock, openSnow, routeClearance, zoneAt } from '../src/sim/resort';
 import type { RouteEdge } from '../src/sim/resort';
 import { buildScenery } from '../src/sim/scenery';
 import { conditionsOf, baseSurface } from '../src/sim/snow';
@@ -24,6 +24,15 @@ const gateAlong = closestPointOnPolyline(TIMBERLINE_GATE, RUN.points).along;
 const footAlong = closestPointOnPolyline(TIMBERLINE_FOOT, RUN.points).along;
 
 describe('Hourglass Timberline on the mountain', () => {
+  test('the hillshade clearance broad phase retains the exact signed clearance', () => {
+    for (let x = -405; x <= 3600; x += 87) for (let y = -180; y <= 5100; y += 81) {
+      const p = { x, y };
+      const unpruned = Math.max(LIFT_HALF_WIDTH - closestPointOnPolyline(p, [LIFT.base, LIFT.top]).distance,
+        AID_BAY.clearing - dist(p, AID_BAY_CENTER), ...EDGES.map((edge) => edgeClearance(edge, p)));
+      expect(routeClearance(p)).toBeCloseTo(unpruned, 8);
+    }
+  });
+
   test('is one rated run from the fixed Hourglass Toe to the Patrol Hut, and not Tower Trail or Toe Trail', () => {
     expect(RUN).toMatchObject({ name: 'Hourglass Timberline', kind: 'trail', a: 'hourglass-toe', b: 'hut', rating: 'double-black' });
     expect(RUN.points[0]).toEqual({ x: 640, y: 2250 });
