@@ -53,9 +53,15 @@ export function rideState(app: App): { text: string; cls: string } {
   }
   const ride = p.ride;
   if (!ride) return { text: '', cls: '' };
+  if (ride.air) return { text: `Airborne · ${Math.max(0, ride.air.height).toFixed(1)} m`, cls: 'accel' };
   if (ride.down > 0) return { text: 'Down: getting up', cls: 'down' };
+  if (ride.compression > 0.12 && ride.lastLanding) {
+    return ride.lastLanding === 'clean' ? { text: 'Clean landing', cls: 'carve' } : { text: 'Hard landing', cls: 'brake' };
+  }
+  if (ride.pushPose > 0) return { text: p.gear === 'ski' ? 'Pole plant' : 'One-foot push', cls: 'accel' };
   if (ride.speed < 3) return ride.stalled > 0 && ride.grade < -0.01 ? { text: 'Stopped: out of momentum', cls: 'stalled' } : { text: 'Stopped', cls: 'stopped' };
   if (ride.phase === 'brake' || ride.braking > 0.25) return { text: 'Braking', cls: 'brake' };
+  if (ride.tuck > 0.5) return { text: 'Tucked', cls: 'glide' };
   const accel = app.rideHud.accel;
   if (ride.grade < -0.02 && accel < -1.5) return { text: 'Uphill: losing speed', cls: 'climb' };
   if (ride.phase === 'carve' || ride.phase === 'engage') return { text: `Carving ${ride.side < 0 ? 'left' : 'right'}`, cls: 'carve' };

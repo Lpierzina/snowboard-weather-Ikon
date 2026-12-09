@@ -300,6 +300,7 @@ export interface RideState {
   pushSide: -1 | 1;
   air: AirborneRide | null;
   compression: number;
+  lastLanding: RideLanding['quality'] | null;
   /** The snow and the pitch under the rider, and the grade along their heading: positive downhill, negative uphill. */
   surface: Surface;
   pitch: number;
@@ -390,6 +391,7 @@ export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 })
     pushSide: -1,
     air: null,
     compression: 0,
+    lastLanding: null,
     surface: 'groomed',
     pitch: 0,
     grade: 0,
@@ -655,6 +657,7 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
   if (res.hit && landing.quality === 'clean') landing.quality = 'rough';
   out.landing = landing;
   r.air = null;
+  r.lastLanding = landing.quality;
   r.compression = clamp(0.35 + landing.impact / 48, 0.35, 1);
   if (landing.quality === 'fall') {
     r.tumbles++;
@@ -967,6 +970,7 @@ export function haltRide(r: RideState): void {
   r.pushPose = r.pushCooldown = 0;
   r.air = null;
   r.compression = 0;
+  r.lastLanding = null;
   r.side = 0;
   r.strain = 0;
   r.stalled = 0;
