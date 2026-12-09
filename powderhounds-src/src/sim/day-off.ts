@@ -1,5 +1,7 @@
 import { PublicTraffic } from './day-off-traffic';
 import type { TrafficClearance } from './day-off-traffic';
+import { DayOffRescue } from './day-off-rescue';
+import type { DayOffRescueState, HazardReport } from './day-off-rescue';
 import { DOG_SHUTTLE_SPEED, dogShuttleRoute } from './dog-shuttle';
 import { add, dist, lerp, normalize, sub } from './geometry';
 import type { Vec } from './geometry';
@@ -67,6 +69,8 @@ export interface DayOffState {
   current: RideStats | null;
   results: DayOffResult[];
   endReason: string;
+  /** A serious fall and the rescue that follows it. Null on a day nobody is carried down from. */
+  rescue: DayOffRescueState | null;
 }
 
 interface Transfer {
@@ -90,6 +94,19 @@ export class DayOffSim extends MissionSim {
   private upperElevation = 0;
   private previousTurn: TurnPhase = 'glide';
   private boundaryNoticeAt = 0;
+  private handingOver = false;
+  private readonly rescue = new DayOffRescue({
+    state: this.state,
+    surfaceAt: (p) => this.snow.surfaceAt(p),
+    crewGroundOpen: (p) => this.responseGroundOpen(p),
+    say: (from, text, tone) => this.say(from, text, tone),
+    log: (tag, text) => this.log(tag, text),
+    toast: (text, tone) => this.toast(text, tone),
+    emit: (event) => this.emit(event),
+    handToMoxie: () => this.handToMoxie(),
+    leadInTransit: () => !!this.transfer || !!this.liftNetwork.locate('lead'),
+    endDay: (reason) => this.endDay(reason),
+  });
 
   constructor() {
     super(FIRST_TRACKS_SEED);
@@ -102,7 +119,7 @@ export class DayOffSim extends MissionSim {
     s.radio.length = 0;
     s.dayOff = {
       stage: 'base', intro: true, firstSummit: false, line: null, lineReached: false,
-      hour: 7.5, current: null, results: [], endReason: '',
+      hour: 7.5, current: null, results: [], endReason: '', rescue: null,
     };
     s.player.pos = nearestClear(add(MAIN.base, { x: -28, y: 24 }));
     s.player.facing = normalize(sub(MAIN.top, MAIN.base));
@@ -128,6 +145,7 @@ export class DayOffSim extends MissionSim {
   checkLine(id: DayOffLine): string | null {
     const line = ITINERARIES.find((it) => it.id === id);
     if (!line) return 'Unknown downhill line';
+    if (this.day.rescue) return 'The Lead is hurt';
     if (this.day.stage !== 'choose-line' && this.day.stage !== 'riding') return 'Ride to an upper station first';
     if (this.atBase()) return 'Take another chair to pick a line from the top';
     if (this.state.control.owner !== 'lead') return 'Switch to Lead to choose a line';
@@ -157,6 +175,7 @@ export class DayOffSim extends MissionSim {
   }
 
   checkFinishDay(): string | null {
+    if (this.day.rescue) return 'The Lead is being brought down to the Base Aid Station';
     if (this.transfer || this.liftNetwork.locate('lead')) return 'Finish using the lift first';
     if (!this.atBase()) return 'Return to Base Lodge to finish the day';
     return null;
@@ -205,7 +224,30 @@ export class DayOffSim extends MissionSim {
     return reason ? { ...action, ok: false, reason } : action;
   }
 
+  /**
+   * Something the Lead hit or came down off, and how hard: the one way a serious incident starts. The riding step
+   * reports its own hits; anything else that can hurt a rider reports here. Refused for anything the Lead gets up from.
+   */
+  reportHazard(report: HazardReport): Result {
+    return this.rescue.report(report);
+  }
+
+  /** The Lead cannot be played, whatever would normally hold the switch up. The fall's own "unhurt" line is taken back. */
+  private handToMoxie(): void {
+    this.stopLead();
+    this.events = this.events.filter((e) => !(e.kind === 'toast' && e.text.includes('Unhurt')));
+    if (this.state.control.owner !== 'lead') return;
+    this.handingOver = true;
+    try {
+      this.switchCharacter();
+    } finally {
+      this.handingOver = false;
+    }
+  }
+
   override characterSwitchBlock(): string | null {
+    if (this.handingOver) return null;
+    if (this.day.rescue) return 'The Lead is hurt and cannot be played';
     return this.transfer ? 'Wait for Moxie’s shuttle to arrive' : super.characterSwitchBlock();
   }
 
@@ -361,8 +403,10 @@ export class DayOffSim extends MissionSim {
     if (this.transfer) this.stepTransfer(dt);
     const p = s.player;
     const before = p.pos;
-    if (!transported && !this.transfer && s.control.owner === 'lead') {
+    if (this.day.rescue) this.rescue.step(dt);
+    else if (!transported && !this.transfer && s.control.owner === 'lead') {
       let out: RideResult | null = null;
+      const entering = { speed: p.ride?.speed ?? 0, heading: p.ride?.heading ?? 0 };
       if (p.hike) this.hikePlayer(dt);
       else out = this.ridePlayer(dt);
       if (out?.closed && s.clock.shift >= this.boundaryNoticeAt) {
@@ -383,7 +427,7 @@ export class DayOffSim extends MissionSim {
         }
         break;
       }
-      this.measure(before, out, dt);
+      if (!out || !this.rescue.observeRide(entering, out)) this.measure(before, out, dt);
     } else if (s.control.owner === 'moxie') {
       this.stopLead();
       this.leadStatus('Lead is waiting for Moxie');
@@ -394,7 +438,9 @@ export class DayOffSim extends MissionSim {
       playerPos: p.pos, playerFacing: p.facing, playerMode: p.mode, catPos: s.cat.pos,
       truth: null, emit: (e) => this.emit(e), say: (text) => this.say('Moxie', text, 'dog'),
       mark: () => undefined, onAlert: () => undefined, onInterest: () => undefined,
+      onBark: () => this.rescue.onBark(),
     });
+    if (this.day.rescue?.prompt && s.control.owner === 'moxie') s.control.moxie.interaction = this.day.rescue.prompt;
     this.trackLandmarks();
   }
 }
