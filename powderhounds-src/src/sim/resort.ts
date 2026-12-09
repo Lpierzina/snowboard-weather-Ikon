@@ -700,6 +700,14 @@ export const AID_BAY_CENTER: Vec = pointAlong((EDGES.find((e) => e.id === AID_BA
  * An edge with a `cut` of its own is narrower than this: `clearedHalfWidth` is what is open on it.
  */
 export const RUN_HALF_WIDTH: Record<EdgeKind, number> = { groomed: 96, 'cat-track': 56, traverse: 34, trail: 40 };
+const ROUTE_PAINT_BOUNDS = EDGES.map((edge) => ({
+  edge,
+  minX: Math.min(...edge.points.map((p) => p.x)),
+  maxX: Math.max(...edge.points.map((p) => p.x)),
+  minY: Math.min(...edge.points.map((p) => p.y)),
+  maxY: Math.max(...edge.points.map((p) => p.y)),
+  width: edge.cut ? Math.max(...edge.cut) : RUN_HALF_WIDTH[edge.kind],
+}));
 /** The cut under the chairlift cable. */
 export const LIFT_HALF_WIDTH = 58;
 /**
@@ -863,8 +871,18 @@ export function walkable(p: Vec): boolean {
 /** How far inside a route corridor a point sits: positive inside, negative outside. */
 export function routeClearance(p: Vec): number {
   let best = LIFT_HALF_WIDTH - closestPointOnPolyline(p, [LIFT.base, LIFT.top]).distance;
-  for (const e of EDGES) best = Math.max(best, edgeClearance(e, p));
-  return Math.max(best, AID_BAY.clearing - Math.hypot(p.x - AID_BAY_CENTER.x, p.y - AID_BAY_CENTER.y));
+  best = Math.max(best, AID_BAY.clearing - Math.hypot(p.x - AID_BAY_CENTER.x, p.y - AID_BAY_CENTER.y));
+  // Hillshade calls this for the whole mountain. If the enclosing box is already
+  // too far away to improve the answer, there is no need to scan every bend.
+  for (const b of ROUTE_PAINT_BOUNDS) {
+    const reach = b.width - best;
+    if (reach <= 0) continue;
+    const dx = Math.max(b.minX - p.x, p.x - b.maxX, 0);
+    const dy = Math.max(b.minY - p.y, p.y - b.maxY, 0);
+    if (dx * dx + dy * dy >= reach * reach) continue;
+    best = Math.max(best, edgeClearance(b.edge, p));
+  }
+  return best;
 }
 
 /**
