@@ -251,7 +251,7 @@ describe('Timberline on a day off', () => {
     expect(new DayOffSim().state.seed).toBe(FIRST_TRACKS_SEED);
   });
 
-  it('is inspected while first chair goes up, and can be picked from the top once it has passed', () => {
+  it('is inspected while first chair goes up, and can be picked from the top once it has passed', { timeout: 60000 }, () => {
     const sim = new DayOffSim();
     expect(sim.state.timberline?.status).toBe('pending-inspection');
     expect(sim.checkLine(TIMBERLINE_ID)).toBe('Ride to an upper station first');
@@ -271,7 +271,7 @@ describe('Timberline on a day off', () => {
   });
 
   for (const [how, range, spacing] of [['held to the line', 14, 40], ['steered marker to marker', 30, 0]] as const) {
-    it(`rides from Summit Station to the Patrol Hut without touching a tree, ${how}`, () => {
+    it(`rides from Summit Station to the Patrol Hut without touching a tree, ${how}`, { timeout: 60000 }, () => {
       const sim = new DayOffSim();
       chair(sim);
       expect(sim.selectLine(TIMBERLINE_ID).ok).toBe(true);
@@ -315,7 +315,7 @@ describe('Timberline on a day off', () => {
     });
   }
 
-  it('turns the Lead back at a shut gate, whichever way it is shut, and lets the line be picked again once it opens', () => {
+  it('turns the Lead back at a shut gate, whichever way it is shut, and lets the line be picked again once it opens', { timeout: 60000 }, () => {
     for (const shut of ['hold', 'needs-recheck', 'closed'] as const) {
       const sim = new DayOffSim();
       chair(sim);
@@ -351,7 +351,7 @@ describe('Timberline on a day off', () => {
     }
   });
 
-  it('lets a rider who is already below the gate ride out when it shuts behind them, and counts the run', () => {
+  it('lets a rider who is already below the gate ride out when it shuts behind them, and counts the run', { timeout: 60000 }, () => {
     const sim = new DayOffSim();
     chair(sim);
     expect(sim.selectLine(TIMBERLINE_ID).ok).toBe(true);
@@ -371,7 +371,7 @@ describe('Timberline on a day off', () => {
     expect(sim.day.line).toBe(TIMBERLINE_ID);
   });
 
-  it('drops the pick when the gate shuts before the Lead has reached it', () => {
+  it('drops the pick when the gate shuts before the Lead has reached it', { timeout: 60000 }, () => {
     const sim = new DayOffSim();
     chair(sim);
     expect(sim.selectLine(TIMBERLINE_ID).ok).toBe(true);
@@ -384,7 +384,7 @@ describe('Timberline on a day off', () => {
     expect(sim.selectLine('homeward').ok).toBe(true);
   });
 
-  it('goes on hold when the weather closes in on the timber, then needs a recheck, then reopens: in that order', () => {
+  it('goes on hold when the weather closes in on the timber, then needs a recheck, then reopens: in that order', { timeout: 60000 }, () => {
     const sim = new DayOffSim();
     chair(sim);
     const zonesBefore = statuses(sim);

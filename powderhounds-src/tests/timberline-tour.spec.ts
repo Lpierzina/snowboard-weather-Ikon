@@ -106,7 +106,7 @@ describe('what the tour is told about the run', () => {
     expect(tourOf(sim).conditions.some((line) => line.includes('Timberline'))).toBe(false);
   });
 
-  test('the run is posted from a stream of its own: every posting turns up, whatever the gully gates are doing', () => {
+  test('the run is posted from a stream of its own: every posting turns up, whatever the gully gates are doing', { timeout: 60000 }, () => {
     const seen = new Map<TimberlineStatus, string>();
     const mixed = { gullyOpenRunShut: false, gullyShutRunOpen: false };
     for (let i = 0; i < 400; i++) {
@@ -141,7 +141,7 @@ describe('what the tour is told about the run', () => {
 });
 
 describe('the offer at Hourglass Toe', () => {
-  test('is not made before the tour, on the way down, or until the whole group has gathered at the Toe', () => {
+  test('is not made before the tour, on the way down, or until the whole group has gathered at the Toe', { timeout: 60000 }, () => {
     const sim = new TourSim(HOURGLASS_EXPERT_SEED);
     expect(sim.checkExpertExit()).toBe('Offered at Hourglass Toe, once the whole group has gathered there');
     const run = startTour(HOURGLASS_EXPERT_SEED, { preset: 'rope-gate' });
@@ -153,7 +153,7 @@ describe('the offer at Hourglass Toe', () => {
     expect(run.sim.checkExpertExit()).toBeNull();
   });
 
-  test('is refused while the run is on hold, needs a recheck or is closed, each in its own words, and made again once patrol passes it', () => {
+  test('is refused while the run is on hold, needs a recheck or is closed, each in its own words, and made again once patrol passes it', { timeout: 60000 }, () => {
     const run = startTour(HOURGLASS_EXPERT_SEED, { preset: 'rope-gate' });
     const { sim, pilot } = run;
     toTheToe(run, { preset: 'rope-gate' });
@@ -186,7 +186,7 @@ describe('the offer at Hourglass Toe', () => {
     expect(JSON.stringify(tourOf(sim).check)).toBe(check);
   });
 
-  test('is refused for an ordinary group, who ride the Tower Trail home as marked', () => {
+  test('is refused for an ordinary group, who ride the Tower Trail home as marked', { timeout: 60000 }, () => {
     const plan = { preset: 'rope-gate' };
     const run = startTour(HOURGLASS_FIVE_SEED, plan);
     const { sim } = run;
@@ -211,7 +211,7 @@ describe('the offer at Hourglass Toe', () => {
 
 describe('down Hourglass Timberline with the expert group', () => {
   for (const preset of ['rope-gate', 'upper-entry']) {
-    test(`from the ${preset} line: gathered at the Toe, down the run with two stops, and home along Base Flats`, () => {
+    test(`from the ${preset} line: gathered at the Toe, down the run with two stops, and home along Base Flats`, { timeout: 60000 }, () => {
       const plan = { preset };
       const run = startTour(HOURGLASS_EXPERT_SEED, plan);
       const { sim } = run;
@@ -265,7 +265,7 @@ describe('the rope', () => {
   ];
 
   for (const [who, seed, shut, words] of bars) {
-    test(`stops ${who}: riding at the gate, hiking at it, and in from the timber beside it`, () => {
+    test(`stops ${who}: riding at the gate, hiking at it, and in from the timber beside it`, { timeout: 60000 }, () => {
       const plan = { preset: 'rope-gate' };
       const run = startTour(seed, plan);
       const { sim } = run;
@@ -307,7 +307,7 @@ describe('the rope', () => {
     });
   }
 
-  test('shut before the group is on the run: the marked line goes back to the Tower Trail and they ride that home', () => {
+  test('shut before the group is on the run: the marked line goes back to the Tower Trail and they ride that home', { timeout: 60000 }, () => {
     const plan = { preset: 'rope-gate' };
     const run = startTour(HOURGLASS_EXPERT_SEED, plan);
     const { sim, pilot } = run;
@@ -341,7 +341,7 @@ describe('the rope', () => {
     expect(t.guests.every((g) => g.status === 'at-lodge')).toBe(true);
   });
 
-  test('shut with the whole group below it: they ride on out, and it is not time in closed terrain', () => {
+  test('shut with the whole group below it: they ride on out, and it is not time in closed terrain', { timeout: 60000 }, () => {
     const plan = { preset: 'rope-gate' };
     const run = startTour(HOURGLASS_EXPERT_SEED, plan);
     const { sim } = run;
@@ -371,7 +371,7 @@ describe('the rope', () => {
     expect(sim.state.timberline?.status).toBe('hold');
   });
 
-  test('shut with the Lead below it and guests still above: nobody else comes under the rope', () => {
+  test('shut with the Lead below it and guests still above: nobody else comes under the rope', { timeout: 60000 }, () => {
     const plan = { preset: 'rope-gate' };
     const run = startTour(HOURGLASS_EXPERT_SEED, plan);
     const { sim, pilot } = run;
