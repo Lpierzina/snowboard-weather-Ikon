@@ -163,6 +163,12 @@ export class DayOffSim extends MissionSim {
     handToMoxie: () => this.handToMoxie(),
     leadInTransit: () => !!this.transfer || !!this.liftNetwork.locate('lead'),
     endDay: (reason) => this.endDay(reason),
+    bury: (truth) => this.addMissing([truth])[0],
+    stepBuried: (dt) => this.stepBuried(dt),
+    located: (id) => this.locate(id, 'moxie'),
+    buriedAt: (id) => this.missingAt(id),
+    unbury: (id, pos) => this.raisePatient(id, pos),
+    mark: (kind, center, radius, label, personId) => this.addMarker(kind, center, radius, label, undefined, personId),
   });
 
   constructor() {
@@ -320,6 +326,24 @@ export class DayOffSim extends MissionSim {
    */
   reportHazard(report: HazardReport): Result {
     return this.rescue.report(report);
+  }
+
+  /**
+   * A slide of `zoneId` has reached the Lead and taken them. For whatever models the slide: it has to be running, or
+   * to have left its debris. From here until `reportBuried` the Lead is the slide's to carry down, by moving them.
+   */
+  reportCaught(zoneId: ZoneId): Result {
+    return this.rescue.caught(zoneId);
+  }
+
+  /** The slide has stopped and the Lead is under it, where they are now. The search for them starts here. */
+  reportBuried(): Result {
+    return this.rescue.buried();
+  }
+
+  /** Moxie works the debris of the slope that took the Lead, shut as it is: it has already slid. */
+  protected override dogGroundOpen(p: Vec): boolean {
+    return super.dogGroundOpen(p) || (!!this.day.rescue?.slideZone && zoneAt(p)?.id === this.day.rescue.slideZone);
   }
 
   /** The Lead cannot be played, whatever would normally hold the switch up. The fall's own "unhurt" line is taken back. */
@@ -660,11 +684,13 @@ export class DayOffSim extends MissionSim {
     this.activateTraffic(dt);
     if (!this.transfer) this.stepMoxieControl(dt, {
       playerPos: p.pos, playerFacing: p.facing, playerMode: p.mode, catPos: s.cat.pos,
-      truth: null, emit: (e) => this.emit(e), say: (text) => this.say('Moxie', text, 'dog'),
-      mark: () => undefined, onAlert: () => undefined, onInterest: () => undefined,
+      truth: this.rescue.scent(), emit: (e) => this.emit(e), say: (text) => this.say('Moxie', text, 'dog'),
+      mark: (kind, center, radius, label, personId) => this.addMarker(kind, center, radius, label, undefined, personId),
+      onAlert: (id) => this.rescue.onAlert(id), onInterest: () => undefined,
       onBark: () => this.rescue.onBark(),
     });
-    if (this.day.rescue?.prompt && s.control.owner === 'moxie') s.control.moxie.interaction = this.day.rescue.prompt;
+    // What the player can do for the Lead goes where Moxie's own prompt goes, except while she has a scent to work: that is hers to say.
+    if (this.day.rescue?.prompt && s.control.owner === 'moxie' && !this.rescue.scent()) s.control.moxie.interaction = this.day.rescue.prompt;
     this.trackLandmarks();
   }
 }
