@@ -1525,6 +1525,7 @@ export class App {
     this.holdInteract = false;
     this.holdBrake = false;
     this.padGlide = false;
+    this.padPushHeld = false;
     this.dogHold.sprint = false;
     for (const hook of this.releaseHooks) hook();
   }
