@@ -83,10 +83,10 @@ try {
     sim.step = (dt) => {
       if (drive.freeze) return;
       // Short rule steps still move everybody normally during the wait for Tomas.
-      for (let i = 0; i < (drive.advance ? 5 : 1); i++) {
+      for (let i = 0; i < (drive.advance ? 5 : drive.keys === 'navigate' ? 4 : 1); i++) {
         drive.setup?.(sim);
         step(drive.advance ? 0.25 : drive.keys?.startsWith('dog') ? 1 / 60
-          : drive.keys ? Math.min(dt, 1 / 30) : dt);
+          : drive.keys === 'navigate' ? 1 / 15 : drive.keys ? Math.min(dt, 1 / 30) : dt);
         const rescue = sim.state.dayOff.rescue;
         if (rescue && (rescue.stage !== drive.rescue || rescue.block !== drive.block)) {
           drive.rescue = rescue.stage;
@@ -128,6 +128,7 @@ try {
   const resume = () => page.evaluate(() => Object.assign(window.dayOffDrive, { freeze: false, stop: null, keys: null, setup: null }));
   const navigate = (points, { radius = 30, cap = 85 } = {}) => page.evaluate(({ points, radius, cap }) => {
     let active = null;
+    window.dayOffDrive.keys = 'navigate';
     window.dayOffDrive.setup = (sim) => {
       const gap = (p) => Math.hypot(p.x - sim.state.player.pos.x, p.y - sim.state.player.pos.y);
       if (!active || gap(active) < radius) {
@@ -225,6 +226,7 @@ try {
     targets.push(runup);
     const driver = window.dayOffDrive;
     let active = null;
+    driver.keys = 'navigate';
     driver.setup = (sim) => {
       const gap = (p) => Math.hypot(p.x - sim.state.player.pos.x, p.y - sim.state.player.pos.y);
       if (!active || gap(active) < (active === runup ? 10 : 30)) {
@@ -306,6 +308,7 @@ try {
     const { ITINERARIES } = await import(new URL('src/sim/resort.ts', location.href).href);
     let active = null;
     const targets = ITINERARIES[0].approach.slice(-3);
+    window.dayOffDrive.keys = 'navigate';
     window.dayOffDrive.setup = (sim) => {
       if (sim.day.results.length) return;
       if (!active || Math.hypot(active.x - sim.state.player.pos.x, active.y - sim.state.player.pos.y) < 30) {
