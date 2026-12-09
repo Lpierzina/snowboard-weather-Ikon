@@ -19,6 +19,8 @@ import type { AbilityId, StationId, TourMarkerKind } from '../sim/types';
 import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
+import { dayOffDebrief, dayOffDeck, dayOffPanel } from './day-off-panels';
+import type { DayOffLine } from '../sim/day-off';
 import './bonus.css';
 import './moxie.css';
 import { morph } from './morph';
@@ -508,6 +510,15 @@ export class Hud {
       case 'interact':
         app.interact();
         break;
+      case 'day-intro':
+        app.dayOff?.dismissIntro();
+        break;
+      case 'day-line':
+        app.chooseDayLine(d.id as DayOffLine);
+        break;
+      case 'day-finish':
+        app.finishDayOff();
+        break;
       case 'report':
         app.reportTerrainSet();
         break;
@@ -740,6 +751,7 @@ export class Hud {
     const briefing = s.phase === 'briefing' || s.phase === 'muster';
     const tour = app.tour !== null;
     const playground = app.playground !== null;
+    const dayOff = app.dayOff !== null;
 
     if (app.generation !== this.generation) {
       this.generation = app.generation;
@@ -876,7 +888,7 @@ export class Hud {
     app.rideHud.focus = focus;
     const wide = layout === 'wide';
     // Field view on a wide screen with a mouse: the group commands and the abilities dock in the bottom right corner.
-    const dockOn = wide && !touch && !ops && !playground && !hasPanel && s.phase !== 'debrief';
+    const dockOn = wide && !touch && !ops && !playground && !dayOff && !hasPanel && s.phase !== 'debrief';
     // Field view on a wide screen: what needs saying goes under the status bar, not over the snow ahead.
     const linesTop = wide && !ops;
 
@@ -911,11 +923,12 @@ export class Hud {
 
     morph(this.slots.top, panels.statusBar(app) + panels.topButtons(app, { open: logOpen, unread: lastRadio > this.radioSeen }));
     // On a phone the portraits are too small to press; everywhere else a crew card pins its photo.
-    morph(this.slots.left, playground ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
+    morph(this.slots.left, playground || dayOff ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
 
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
     const showMinimap = !ops && !narrow && !briefing;
-    const head = targeting && !app.modal ? panels.targetBar(app) : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
+    const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app))
+      : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
     // On a phone the riding controls card takes the passing-message strip under the objective: clear of the rider and the thumbs.
     const strip = compactTouch && tutorialOpen ? rideTutorial(app) : playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
     // The snowcat driver's navigation: beside the minimap on a wide screen, a single row under the objective on a narrow one.
@@ -934,7 +947,7 @@ export class Hud {
     }
 
     // Someone riding has the riding controls card instead, in its own place.
-    const hint = !app.controllerActive && !rider && !dog && !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
+    const hint = !dayOff && !app.controllerActive && !rider && !dog && !hintSeen && playing && !this.trayOpen && !targeting ? panels.hintCard(app) : '';
     const tutorial = tutorialOpen ? rideTutorial(app) : '';
     // A wide screen has a corner for the ride readout. A narrow one keeps it as a single line above the thumbs.
     morph(this.slots.ride, wide && rider ? `${tutorial}${ridePanel(app, tutorialOpen)}` : '');
@@ -950,7 +963,7 @@ export class Hud {
       this.slots.bottom,
       dog
         ? `${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
-        : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${catDashLine(app)}${panels.leadCameraStrip(app)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dockOn ? '' : panels.abilityBar(app)}`,
+        : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${catDashLine(app)}${panels.leadCameraStrip(app)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dayOff || dockOn ? '' : panels.abilityBar(app)}`,
     );
     const mapTools = app.modal ? '' : panels.mapTools(app);
     // Stepped back for the ride, the radio is one passing line when someone calls. The riding controls card takes its room while it is up.
@@ -960,7 +973,7 @@ export class Hud {
     morph(this.slots.toasts, characterNotice(app) + panels.toasts(app) + gamepadStatus(app) + switchHoldStatus(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
     morph(this.slots.maptools, narrow ? mapTools : '');
-    morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : dog ? moxieDeck(app) : panels.deck(app, this.trayOpen)) : '');
+    morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : dog ? moxieDeck(app) : dayOff ? dayOffDeck(app) : panels.deck(app, this.trayOpen)) : '');
     morph(this.slots.tray, deckOn && this.trayOpen ? panels.toolsTray(app, this.trayInfo) : '');
 
     let overlay = '';
@@ -984,7 +997,7 @@ export class Hud {
       overlay = dog ? moxieCommandsOverlay(app) : commandsOverlay(app);
       key = 'commands';
     } else if (s.phase === 'debrief') {
-      overlay = panels.debriefOverlay(app);
+      overlay = dayOff ? dayOffDebrief(app) : panels.debriefOverlay(app);
       // The bonus section coming or going moves the main button, so the focus is put again.
       key = `debrief:${app.generation}:${bonusDebriefKey(app)}`;
     } else if (s.paused) {

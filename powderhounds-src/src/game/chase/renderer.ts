@@ -42,6 +42,7 @@ export interface ChaseFrame {
   storm: number;
   visibility: number;
   cloud: number;
+  dawn?: number;
   /** Flakes to draw, and how far the air has carried them since the last frame: east, south, up. */
   flakes: number;
   drift: { x: number; y: number; z: number };
@@ -1021,8 +1022,9 @@ export class ChaseRenderer {
 
     // The air. In a whiteout the far slope is gone a few dozen dog-lengths out; on a clear day the eye carries to the ridge.
     const storm = frame.storm;
+    const dawn = (frame.dawn ?? 0) * (1 - storm);
     const range = 230 + 7200 * Math.pow(Math.max(0, Math.min(1, frame.visibility)), 2.2);
-    const fog = [0.80 - 0.06 * storm, 0.87 - 0.09 * storm, 0.95 - 0.13 * storm, 1 / range];
+    const fog = [0.80 - 0.06 * storm + 0.13 * dawn, 0.87 - 0.09 * storm - 0.055 * dawn, 0.95 - 0.13 * storm - 0.17 * dawn, 1 / range];
 
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.BLEND);
@@ -1036,6 +1038,7 @@ export class ChaseRenderer {
     gl.useProgram(sky.program);
     gl.uniform4f(sky.u('uFog'), fog[0], fog[1], fog[2], fog[3]);
     gl.uniform1f(sky.u('uStorm'), storm);
+    gl.uniform1f(sky.u('uDawn'), dawn);
     gl.uniform3f(sky.u('uRight'), rig.right[0], rig.right[1], rig.right[2]);
     gl.uniform3f(sky.u('uUp'), rig.up[0], rig.up[1], rig.up[2]);
     gl.uniform3f(sky.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);

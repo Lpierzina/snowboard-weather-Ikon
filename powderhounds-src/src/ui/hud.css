@@ -4291,6 +4291,37 @@ button.member:hover,
 .hud--narrow .board__seeds:not(.board__seeds--qa) {
   grid-template-columns: 1fr;
 }
+
+/* First Tracks needs a small line picker and results, with no patrol tracker. */
+.day-off .tracker__head {
+  display: grid;
+  gap: 4px;
+}
+.day-off .tracker__now {
+  white-space: normal;
+}
+.day-off__body {
+  padding: 6px 10px 9px;
+  font-size: 13px;
+}
+.day-off__body p {
+  margin: 4px 0 7px;
+}
+.day-off__body > :last-child {
+  margin-bottom: 0;
+}
+.day-off__lines {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.day-off .stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 0 8px;
+}
+.hud--narrow .day-off__lines {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .gates {
   display: grid;
   gap: 5px;

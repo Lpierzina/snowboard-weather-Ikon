@@ -482,6 +482,7 @@ export const SKY_FRAG = /* glsl */ `#version 300 es
 precision highp float;
 uniform vec4 uFog;
 uniform float uStorm;
+uniform float uDawn;
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
@@ -495,11 +496,13 @@ void main() {
   vec3 dir = normalize(uForward + uRight * (vNdc.x - uLens.z) * uLens.x + uUp * (vNdc.y - uLens.w) * uLens.y);
   float up = dir.z;
   vec3 zenith = mix(vec3(0.27, 0.47, 0.78), vec3(0.50, 0.54, 0.60), uStorm);
+  zenith = mix(zenith, vec3(0.31, 0.37, 0.59), uDawn);
   vec3 color = mix(uFog.rgb, zenith, pow(clamp(up, 0.0, 1.0), 0.55));
   vec2 plane = dir.xy / max(up, 0.04);
   float bank = texture(uNoise, plane * 0.035 + uCloud.yz).r * 0.62 + texture(uNoise, plane * 0.11 - uCloud.yz * 1.7).r * 0.38;
   float cloud = smoothstep(0.78 - uCloud.x * 0.62, 0.98 - uCloud.x * 0.5, bank) * smoothstep(0.0, 0.16, up);
   vec3 cloudColor = mix(vec3(0.97, 0.98, 1.0), vec3(0.62, 0.65, 0.70), uStorm);
+  cloudColor = mix(cloudColor, vec3(1.0, 0.79, 0.71), uDawn);
   color = mix(color, cloudColor, cloud * 0.85);
   float glow = pow(max(0.0, dot(dir, uSun)), 90.0) + 0.25 * pow(max(0.0, dot(dir, uSun)), 9.0);
   color += vec3(1.0, 0.93, 0.80) * glow * (1.0 - uStorm) * (1.0 - cloud * 0.8) * 0.55;

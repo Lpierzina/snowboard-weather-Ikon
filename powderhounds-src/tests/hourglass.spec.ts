@@ -11,6 +11,7 @@ import { checkRoute } from '../src/sim/tour-terrain';
 import {
   ALTERNATE_SEED,
   DEFAULT_SEED,
+  FIRST_TRACKS_SEED,
   HOURGLASS_CLOSED_SEED,
   HOURGLASS_FIVE_SEED,
   HOURGLASS_LOADED_SEED,
@@ -59,7 +60,7 @@ const everyLine = (run: TourRun): string => {
 
 describe('the fourth scenario', () => {
   test('sits in the briefing selector after the three that were there, on its own seed', () => {
-    expect(SCENARIOS.map((s) => s.seed)).toEqual([DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED, HOURGLASS_SEED]);
+    expect(SCENARIOS.map((s) => s.seed)).toEqual([DEFAULT_SEED, ALTERNATE_SEED, TOUR_SEED, HOURGLASS_SEED, FIRST_TRACKS_SEED]);
     expect(HOURGLASS_SEED).toBe('HOURGLASS-TOUR-0801');
     const entry = SCENARIOS[3];
     expect(entry.title).toBe('The Hourglass Traverse');

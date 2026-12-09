@@ -34,6 +34,7 @@ export class Sound {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
+  private chairWind: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
 
   /** Browsers only allow audio after a gesture, so this is called from the first key or click. */
   unlock(): void {
@@ -59,8 +60,42 @@ export class Sound {
 
   setEnabled(on: boolean): void {
     this.enabled = on;
+    if (!on) this.setChairWind(0);
     if (!on && this.ctx) void this.ctx.suspend();
     if (on) this.unlock();
+  }
+
+  /** One quiet, filtered wind bed during the off-duty chair ride. */
+  setChairWind(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || level <= 0) {
+      if (this.chairWind) {
+        this.chairWind.gain.gain.setTargetAtTime(0, now, 0.1);
+        this.chairWind.source.stop(now + 0.4);
+        this.chairWind = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.chairWind) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      source.loop = true;
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.value = 680;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      source.connect(tone).connect(gain).connect(this.master);
+      source.onended = () => { source.disconnect(); tone.disconnect(); gain.disconnect(); };
+      source.start(now);
+      this.chairWind = { source, gain, level: 0 };
+    }
+    if (Math.abs(level - this.chairWind.level) < 0.01) return;
+    this.chairWind.level = level;
+    this.chairWind.gain.gain.setTargetAtTime(level, now, 0.3);
   }
 
   private tone(freq: number, to: number, duration: number, type: OscillatorType, gain: number, delay = 0): void {

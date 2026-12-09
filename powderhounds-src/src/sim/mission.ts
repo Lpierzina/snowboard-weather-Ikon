@@ -343,6 +343,7 @@ export class MissionSim {
       scenarioName: sc.name,
       tour: null,
       playground: null,
+      dayOff: null,
       phase: 'briefing',
       paused: false,
       clock: { shift: 0, incident: null, incidentRunning: false, openingRemaining: TUNING.openingSeconds, phaseElapsed: 0 },
