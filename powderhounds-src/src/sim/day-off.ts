@@ -616,6 +616,7 @@ export class DayOffSim extends MissionSim {
     s.weather = this.changingWeather.sample(elapsed);
     if (this.day.hour >= 8 && s.weather.label === this.scenario.weatherOpening.label) s.weather.label = 'Clear and cold';
     this.snow.setWind(s.weather.windKmh);
+    this.loadBowl(dt);
     if (this.day.current) measureClock(this.day.current, dt);
 
     const transported = this.stepLifts(dt);
@@ -649,11 +650,13 @@ export class DayOffSim extends MissionSim {
       }
       if (!out || !this.rescue.observeRide(entering, out)) this.measure(before, out, dt);
       this.insideTimberline = onTimberline(p.pos);
+      if (this.slideExit && zoneAt(p.pos)?.id !== this.slideExit) this.slideExit = null;
     } else if (s.control.owner === 'moxie') {
       this.stopLead();
       this.leadStatus('Lead is waiting for Moxie');
     }
     if (this.day.stage === 'finished') return;
+    this.stepSlides(dt);
     this.activateTraffic(dt);
     if (!this.transfer) this.stepMoxieControl(dt, {
       playerPos: p.pos, playerFacing: p.facing, playerMode: p.mode, catPos: s.cat.pos,
