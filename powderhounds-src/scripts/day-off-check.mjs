@@ -366,10 +366,17 @@ try {
   await pick('Finish the Day', '[data-act="day-finish"]');
   await wait(() => window.__powderhounds.state.phase === 'debrief');
   assert.match(await page.locator('.debrief').innerText(), new RegExp(`${runCount}\\s*/\\s*10`));
+  await shot('first_tracks_day_summary');
+  const bests = page.locator('.day-off__bests');
+  assert.equal(await bests.locator('tbody tr').count(), Object.keys(saved.lines).length);
+  await bests.scrollIntoViewIfNeeded();
   await shot('first_tracks_personal_bests');
   await openFixture();
   await wait(() => window.__powderhounds?.state.dayOff?.stage === 'base', undefined, 180_000);
   assert.deepEqual(await loadRecord(), saved);
+  const visibleBests = page.locator('.day-off__saved [data-line]');
+  assert.equal(await visibleBests.count(), Object.keys(saved.lines).length);
+  await shot('first_tracks_reloaded_bests');
   console.log('Passed: Xbox first chair and line selection, shuttle reunion, both maps, Lead and Moxie natural jumps, first-descent exclusivity, public traffic, measured run score, debrief and personal-best reload.');
   } else {
     await openFixture();
