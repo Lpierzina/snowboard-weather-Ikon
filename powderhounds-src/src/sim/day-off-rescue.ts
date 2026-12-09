@@ -384,7 +384,6 @@ export class DayOffRescue {
     s.facts.tomasFrom = from;
     r.times.rolledAt = s.clock.shift;
     r.stage = 'responding';
-    host.emit({ kind: 'day-off-rescue', cue: 'responding' });
     const nav = this.roadIn(closures);
     if (nav) {
       this.takeRoad(nav, closures);
@@ -601,6 +600,7 @@ export class DayOffRescue {
     r.remaining = 0;
     this.timer = TUNING.stabilizeStepSeconds;
     s.facts.tomasArrivedAt = s.clock.shift;
+    this.host.emit({ kind: 'day-off-rescue', cue: 'responding' });
     if (dist(this.track[this.track.length - 1], t.pos) > 0.5) this.track.push({ ...t.pos });
     this.host.log('crew', `Tomas reached the Lead ${Math.round(s.clock.shift - (r.alarm?.at ?? r.downAt))} s after the alarm, from ${s.facts.tomasFrom}.`);
     this.host.say('Tomas', 'With the Lead. Breathing, and talking to me. Stabilising before we move.', 'good');
