@@ -26,6 +26,9 @@ export const NATURAL_FEATURES: readonly NaturalFeature[] = [
   lip('kestrel-lip', 'Kestrel snow lip', 2495, 1358, -0.17, 18, 24, 35, 3.8, 45, false, true),
   lip('glades-pillow', 'Spruce powder pillow', 2640, 2858, -0.10, 17, 26, 42, 2.6, 33, true),
   lip('spruce-gap-roll', 'Spruce Gap shoulder', 2172, 2390, -0.23, 20, 24, 24, 4.3, 38, true),
+  lip('timberline-boulder', 'Timberline boulder', 764, 2880, -0.055, 13, 24, 34, 3.8, 41, false, true),
+  lip('timberline-pillow', 'Timberline powder pillow', 766, 3095, 0.12, 12, 23, 29, 2.4, 35, false),
+  lip('timberline-roll', 'Timberline exit roll', 835, 3950, 0.05, 12, 24, 30, 2.8, 35, true),
   lip('homeward-roll', 'Lower Homeward roll', 1803, 3808, -0.15, 24, 28, 29, 4.0, 32, true),
 ];
 
