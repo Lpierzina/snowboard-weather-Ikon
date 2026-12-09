@@ -18,6 +18,8 @@ import { AID_UNLOAD } from '../sim/evacuation';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
 import { PlaygroundSim, STATIONS } from '../sim/playground';
+import { DayOffSim } from '../sim/day-off';
+import type { DayOffLine } from '../sim/day-off';
 import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
@@ -166,7 +168,8 @@ function createSim(seed: string, gear: RiderKind): MissionSim {
   const kind = scenarioKind(seed);
   // Numbers tuned in the playground stay in the playground.
   if (kind !== 'playground') resetRideTuning();
-  const sim = kind === 'playground' ? new PlaygroundSim(seed) : kind === 'tour' ? new TourSim(seed) : new MissionSim(seed);
+  const sim = kind === 'playground' ? new PlaygroundSim(seed) : kind === 'tour' ? new TourSim(seed)
+    : kind === 'day-off' ? new DayOffSim() : new MissionSim(seed);
   if (kind !== 'shift' && gear === 'board') sim.setGear('board');
   return sim;
 }
@@ -468,7 +471,7 @@ export class App {
     this.sim.setSnowmobilePreset(this.settings.sledPreset);
     this.sim.drainEvents();
     this.resetCharacter();
-    this.enterPlayground();
+    this.enterRecreation();
     this.bindKeys();
     this.bindPointers();
   }
@@ -478,6 +481,7 @@ export class App {
   // --- lifecycle -------------------------------------------------------------
 
   restart(seed: string): void {
+    this.sound.setChairWind(0);
     this.seed = seed.trim() || DEFAULT_SEED;
     this.sim = createSim(this.seed, this.settings.gear);
     this.sim.setSnowmobilePreset(this.settings.sledPreset);
@@ -489,7 +493,7 @@ export class App {
     this.targeting = null;
     this.dialog = null;
     this.overlay = 'stormboard';
-    this.enterPlayground();
+    this.enterRecreation();
     this.toasts = [];
     this.banner = null;
     this.route = [];
@@ -595,9 +599,12 @@ export class App {
     this.sound.play('click');
   }
 
-  /** The Riding Playground has no opening screen and no briefing: straight onto the snow, in the field view. */
-  private enterPlayground(): void {
-    if (!this.playground) return;
+  private dayOffCamera: LeadCameraMode | null = null;
+
+  /** Recreation scenarios start straight on the snow. */
+  private enterRecreation(): void {
+    this.dayOffCamera = this.dayOff ? this.cameraPin ?? 'follow' : null;
+    if (!this.playground && !this.dayOff) return;
     this.title = false;
     this.overlay = null;
     this.view = 'field';
@@ -606,6 +613,18 @@ export class App {
   /** The Riding Playground, when that is what is open. */
   get playground(): PlaygroundSim | null {
     return this.sim instanceof PlaygroundSim ? this.sim : null;
+  }
+
+  get dayOff(): DayOffSim | null {
+    return this.sim instanceof DayOffSim ? this.sim : null;
+  }
+
+  chooseDayLine(id: DayOffLine): void {
+    if (this.dayOff && this.attempt(this.dayOff.selectLine(id))) this.padHud = false;
+  }
+
+  finishDayOff(): void {
+    if (this.dayOff && this.attempt(this.dayOff.finishDay())) this.padHud = false;
   }
 
   // --- riding ----------------------------------------------------------------
@@ -753,6 +772,10 @@ export class App {
     else this.driveLead(manual, dt);
     const simStart = this.profileSimulation ? performance.now() : 0;
     this.sim.step(dt * this.speed);
+    if (s.dayOff) {
+      const chair = s.lifts['summit-express'].passengers.some((p) => p.rider === 'lead');
+      this.sound.setChairWind(chair && !s.paused && this.view === 'field' ? 0.045 + s.weather.windKmh / 1100 : 0);
+    }
     if (this.profileSimulation) this.simulationMs = performance.now() - simStart;
     this.stepLeadCamera(dt);
     this.noteCharacter();
@@ -1059,7 +1082,8 @@ export class App {
    * stands in for it. Everything that asks which camera is in use asks here.
    */
   get leadCamera(): LeadCameraMode {
-    return resolveLeadCamera(this.settings, { available: this.dogFollowAvailable, software: this.map.software });
+    const preference = this.dayOffCamera ? { ...this.settings, ...leadCameraPatch(this.dayOffCamera) } : this.settings;
+    return resolveLeadCamera(preference, { available: this.dogFollowAvailable, software: this.map.software });
   }
 
   /** Third-Person Follow is the picture the Lead is being seen in right now, not a view from above standing in for it. */
@@ -1087,6 +1111,7 @@ export class App {
       return false;
     }
     const changed = mode !== this.leadCamera;
+    if (this.dayOff) this.dayOffCamera = mode;
     this.saveSettings(leadCameraPatch(mode));
     this.padCameraCenter++;
     this.rearUntil = 0;
@@ -1369,7 +1394,8 @@ export class App {
       else if (p.hit(XB.up)) this.overlay = 'commands';
       return;
     }
-    if (cycle && !this.playground) this.cycleTool(cycle);
+    if (this.dayOff && (p.hit(XB.up) || p.hit(XB.x))) this.padHud = true;
+    else if (cycle && !this.playground && !this.dayOff) this.cycleTool(cycle);
     else if (p.hit(XB.up)) this.overlay = 'commands';
     else if (p.hit(XB.down)) this.slowPace();
     else if (p.hit(XB.left)) this.cycleGuest(-1);
@@ -2263,7 +2289,7 @@ export class App {
   }
 
   useAbility(id: AbilityId): void {
-    if (this.modal || this.playground || this.leadOnly()) return;
+    if (this.modal || this.playground || this.dayOff || this.leadOnly()) return;
     // A tool that is about to be refused brings its reason to the camera with it; one that works needs none.
     const refused = this.sim.abilities().some((a) => a.id === id && !a.ok);
     this.cue(ABILITY_SUBJECT[id], refused ? id : null);
@@ -2355,6 +2381,7 @@ export class App {
 
   zoneAction(action: string, zone: ZoneId): void {
     if (this.dialog) return;
+    if (this.dayOff && action !== 'mark' && action !== 'waypoint') return;
     // Marking a sector and setting a waypoint are the map's, whoever is being played. The rest is patrol work.
     if (action !== 'mark' && action !== 'waypoint' && this.leadOnly()) return;
     const sim = this.sim;
@@ -2576,11 +2603,11 @@ export class App {
       return;
     }
     // C is the camera, everywhere. The gear swap it used to be is on N.
-    if (e.code === 'KeyN' && (this.playground || this.tour) && !this.modal) {
+    if (e.code === 'KeyN' && (this.playground || this.tour || this.dayOff) && !this.modal) {
       this.setGear(this.sim.state.player.gear === 'ski' ? 'board' : 'ski');
       return;
     }
-    if (e.code === 'KeyV' && (this.playground || this.tour)) {
+    if (e.code === 'KeyV' && (this.playground || this.tour || this.dayOff)) {
       this.toggleHike();
       return;
     }

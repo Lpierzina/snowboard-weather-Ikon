@@ -66,6 +66,7 @@ export function gamepadPrompts(app: App): string {
           ['X', sled?.status === 'tipped' || sled?.status === 'crashed' ? 'Right sled' : 'Hold + steer: pivot'],
           ...(sled && (canRockSnowmobile(sled) || (sled.status === 'bogged' && !isSnowmobileDeepStuck(sled))) ? [['B', 'Rock']] : []),
           ['A', 'Dismount stopped'], ['D-pad ↑', 'Commands']]
+          : app.dayOff ? [['A', 'Interact'], ['D-pad ↑', 'Day controls']]
           : [['A', probeTakesA(app) ? 'Ping' : 'Interact'], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),

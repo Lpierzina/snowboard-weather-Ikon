@@ -26,6 +26,7 @@ import type { LeadResponse, LeadSupervision } from './control';
 import { LEAD_RESPONSE } from './control';
 import { GUEST_NAMES } from './dispatch';
 import { BONUS_ROUTES, bonusLine } from './bonus-routes';
+import { DOG_SHUTTLE_SPEED, dogShuttleRoute } from './dog-shuttle';
 import { AID_UNLOAD, EVAC, VITALITY, conditionOf, drainPatient, endAtAidBay } from './evacuation';
 import { CARVE, countGuestsIn, turnToward } from './guests';
 import { BOARD_RANGE, LIFTS, LIFT_IDS, liftPosition, liftTerrainIssue } from './lifts';
@@ -903,17 +904,10 @@ export class TourSim extends MissionSim {
     gs.hiking = true;
   }
 
-  private shuttleRoute(id: LiftId): Vec[] {
-    const lift = LIFTS[id];
-    return id === 'summit-express'
-      ? findRoute('plaza', 'summit', 'snowmobile')?.points ?? []
-      : lift.path.map((p, i) => i === lift.path.length - 1 ? p : { x: p.x, y: p.y + 22 });
-  }
-
   private dispatchShuttle(tr: GuidedTransfer): void {
     const m = this.state.moxie;
     const lift = LIFTS[tr.id];
-    const service = this.shuttleRoute(tr.id);
+    const service = dogShuttleRoute(tr.id);
     tr.shuttle = { pos: { ...m.pos }, facing: { ...m.facing }, path: [...service, lift.top], pathIndex: 0 };
     m.aboard = true;
     m.shuttle = true;
@@ -1008,7 +1002,7 @@ export class TourSim extends MissionSim {
         tr.shuttle.path = [...tr.shuttle.path.slice(0, tr.shuttle.pathIndex).reverse(), lift.base];
         tr.shuttle.pathIndex = 0;
       }
-      const done = followPath(tr.shuttle, 238, dt);
+      const done = followPath(tr.shuttle, DOG_SHUTTLE_SPEED, dt);
       m.pos = { ...tr.shuttle.pos };
       m.facing = { ...tr.shuttle.facing };
       if (done) {
@@ -1048,7 +1042,7 @@ export class TourSim extends MissionSim {
   /** Clear both terminals if the lift stops while the party is split across them. */
   private stepTransferRecovery(tr: GuidedTransfer, dt: number): void {
     const s = this.state;
-    const path = (): Vec[] => [...this.shuttleRoute(tr.id).reverse(), LIFTS[tr.id].base];
+    const path = (): Vec[] => [...dogShuttleRoute(tr.id).reverse(), LIFTS[tr.id].base];
     const riders: LiftRider[] = [...tr.arrived].map((id) => `tour:${id}` as const);
     if (tr.leadArrived) riders.push('lead');
     let dispatched = false;

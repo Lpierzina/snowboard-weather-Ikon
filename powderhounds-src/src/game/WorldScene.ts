@@ -346,6 +346,7 @@ const OBJECTIVE_PLACES: Record<Phase, readonly LandmarkId[]> = {
   muster: ['summit-station'],
   tour: ['base-lodge', 'aid-station'],
   practice: [],
+  'day-off': ['summit-station', 'base-lodge'],
 };
 
 /** Trail names worth printing on the overview; the rest appear on zoom. */
@@ -921,7 +922,10 @@ export class WorldScene extends Phaser.Scene {
     // At the snowcat's sticks the camera is the machine's own, whichever of the Lead's is picked: the driver's seat
     // or the view from outside. The Lead's is what is on screen again when they step down.
     if (s.player.mode === 'snowcat') return this.app.catCamera === 'above' ? null : 'cat';
-    return this.app.leadCamera === 'follow' && !this.leadTransit?.passenger ? 'lead' : null;
+    const chair = this.leadTransit?.id === 'summit-express' ? this.leadTransit.passenger : null;
+    const chairView = !!s.dayOff && !!chair && chair.elapsed > 1.2;
+    if (s.dayOff && !chair && s.dayOff.stage === 'base' && dist(s.player.pos, LIFTS['summit-express'].base) < 100) return null;
+    return this.app.leadCamera === 'follow' && (!this.leadTransit?.passenger || chairView) ? 'lead' : null;
   }
 
   /** The follow camera is in the picture this frame, wholly or on its way in or out. */
@@ -1074,9 +1078,13 @@ export class WorldScene extends Phaser.Scene {
       const view = app.leadRig;
       const driving = p.mode === 'snowmobile';
       const motion = driving ? s.snowmobile.motion : undefined;
-      const speed = outside ? Math.abs(app.catGauge.speed)
+      const chair = lead && s.dayOff && this.leadTransit?.id === 'summit-express' ? this.leadTransit.passenger : null;
+      const lift = LIFTS['summit-express'];
+      const speed = chair ? lift.speed : outside ? Math.abs(app.catGauge.speed)
         : lead ? (p.mode === 'ski' && !p.hike ? p.ride?.speed ?? 0 : motion?.speed ?? 0) : played ? d.speed : this.moxieSpeed;
-      const heading = view.yaw;
+      const heading = chair ? Math.atan2(lift.top.y - lift.base.y, lift.top.x - lift.base.x) : view.yaw;
+      const chairClearance = chair
+        ? Math.max(0, chase.lift.cable(p.pos.y, -1)[2] - 4 - CHAIR.seat - chase.ground(p.pos.x, p.pos.y)) : null;
       const sampleGroup = lead && app.now >= this.groupSampleAt;
       let group = { room: 0, side: 0, ahead: 0 };
       if (lead) {
@@ -1098,7 +1106,7 @@ export class WorldScene extends Phaser.Scene {
         pos: outside ? s.cat.pos : lead ? p.pos : m.pos,
         heading: follow ? heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
         speed,
-        jump: outside ? 0 : lead ? motion?.clearance ?? 0 : jump,
+        jump: outside ? 0 : lead ? chairClearance ?? motion?.clearance ?? 0 : jump,
         orbit: follow ? view.orbit : played ? d.cameraYaw : 0,
         distance: !follow && played ? d.cameraDistance : undefined,
         lead: outside ? {
@@ -1151,7 +1159,7 @@ export class WorldScene extends Phaser.Scene {
         : !chase && this.chaseBuilder ? "Preparing the snowcat's camera…"
         : held ? 'No room for the camera outside the snowcat here: it is back as soon as there is.' : '')
       : app.leadCamera !== 'follow' ? ''
-      : want !== 'lead' ? (s.phase === 'briefing' || s.phase === 'debrief' || this.chaseFailed ? '' : 'Riding along: the follow camera is back when you step off.')
+      : want !== 'lead' ? (s.dayOff || s.phase === 'briefing' || s.phase === 'debrief' || this.chaseFailed ? '' : 'Riding along: the follow camera is back when you step off.')
       : !chase && this.chaseBuilder ? 'Preparing the follow camera…'
       : held ? 'No room for the follow camera here: it is back as soon as there is.' : '';
     if (!app.leadFollowActive || !lead) {
@@ -1272,6 +1280,7 @@ export class WorldScene extends Phaser.Scene {
       storm: this.storm,
       visibility: s.weather.visibility,
       cloud: s.weather.cloudCover ?? 0,
+      dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
       subject: { x: at.x, y: at.y, h: cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 : base + 16 },
@@ -2457,7 +2466,7 @@ export class WorldScene extends Phaser.Scene {
   /** Whether the player is out riding or walking with their gear carried: the views the riding camera frames. */
   private riderOut(s: MissionState): boolean {
     const p = s.player;
-    return (s.phase === 'tour' || s.phase === 'practice') && (p.hike !== null || (p.mode === 'ski' && p.ride !== null));
+    return (s.phase === 'tour' || s.phase === 'practice' || s.phase === 'day-off') && (p.hike !== null || (p.mode === 'ski' && p.ride !== null));
   }
 
   /**

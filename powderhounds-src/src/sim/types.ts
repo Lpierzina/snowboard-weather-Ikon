@@ -11,13 +11,14 @@ import type { ControlOwnership } from './control';
 import type { SnowmobileState } from './snowmobile';
 import type { TowRecovery } from './snowmobile-recovery';
 import type { SnowcatMotion } from './snowcat-drive';
+import type { DayOffState } from './day-off';
 
 /**
  * A patrol shift runs briefing, opening, storm, incident, evacuation, debrief.
  * A guided tour runs briefing (the plan), muster, tour, and drops into incident
  * and back out of it as often as the run needs, then debrief.
  */
-export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief' | 'muster' | 'tour' | 'practice';
+export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief' | 'muster' | 'tour' | 'practice' | 'day-off';
 
 /** Every legal phase change on a patrol shift. Anything else is a bug. */
 export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
@@ -30,6 +31,7 @@ export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   muster: [],
   tour: [],
   practice: [],
+  'day-off': ['debrief'],
 };
 
 /** Every legal phase change on a guided tour. An incident can open and close more than once. */
@@ -44,6 +46,7 @@ export const TOUR_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   evacuation: [],
   debrief: ['tour'],
   practice: [],
+  'day-off': [],
 };
 
 export type Result = { ok: true } | { ok: false; reason: string };
@@ -941,6 +944,8 @@ export interface MissionState {
   tour: TourState | null;
   /** Null everywhere but the Riding Playground. */
   playground: PlaygroundState | null;
+  /** Null everywhere but Day Off & First Tracks. */
+  dayOff: DayOffState | null;
   phase: Phase;
   paused: boolean;
   clock: {

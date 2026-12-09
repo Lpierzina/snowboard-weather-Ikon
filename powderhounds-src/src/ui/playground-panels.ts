@@ -3,6 +3,7 @@
 // everything here reads shared state and returns a string.
 
 import type { App } from '../app/app';
+import { findLiftRider } from '../sim/lifts';
 import { TERRAIN_WORDS, terrainAt } from '../sim/obstacles';
 import { PLAYGROUND, STATIONS, carveWords } from '../sim/playground';
 import { RIDE, RIDE_RULES, TUNABLE, rideTuned } from '../sim/riding';
@@ -37,6 +38,7 @@ export function riderOut(app: App): boolean {
   const s = app.sim.state;
   const p = s.player;
   if (app.view !== 'field' || s.phase === 'muster' || s.phase === 'briefing' || s.phase === 'debrief') return false;
+  if (s.dayOff && (s.dayOff.stage === 'ascending' || findLiftRider(s.lifts, 'lead'))) return false;
   return p.hike !== null || (p.mode === 'ski' && p.ride !== null);
 }
 

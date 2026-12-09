@@ -120,16 +120,23 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 
 The controls follow whichever input was used last, so a touchscreen laptop can switch between the two at any time. A phone held upright gets a bottom sheet for the briefing and zone details that folds to one row; on its side the sheet takes the right-hand side. Setting a waypoint on open snow, away from any zone or landmark, is still a right-click or Shift-click.
 
-Four scenarios are built in. Add `?seed=` to the URL or pick one on the storm board:
+Five scenarios are built in. Add `?seed=` to the URL or pick one on the storm board:
 
 - `STORMLINE-0412` (default): the weather closes in and the helicopter is grounded. Where the snowcat spent the morning decides the ground evacuation.
 - `CLEARING-0907`: the ceiling holds, so the airlift from Bench Landing Zone is available.
 - `KESTREL-TOUR-0601`: Kestrel to the Cache, the guided tour described below.
 - `HOURGLASS-TOUR-0801`: The Hourglass Traverse, the advanced tour described below.
+- `FIRST-TRACKS-1001`: Day Off & First Tracks. Take Summit Express with Moxie and make up to ten laps on the open mountain. No guests to guide and no patrol assignments.
 
-Both patrol shifts bury one person. Any other seed draws one, two or three (75%, 22%, 3%) from a random stream of its own, so the terrain, weather and landmarks of a shared seed are the same whoever is under the snow. Dispatch says how many are missing and the objective counts them off (`1 of 2 rescued`). Moxie's alert marks a find; the dig and the stabilising are still the patroller's to do, and when someone is still missing she ranges out again on her own. The shift only moves on to the evacuation when everyone is accounted for.
+Both named patrol shifts bury one person. Other patrol seeds draw one, two or three (75%, 22%, 3%) from a random stream of their own, so the terrain, weather and landmarks of a shared seed are the same whoever is under the snow. Dispatch says how many are missing and the objective counts them off (`1 of 2 rescued`). Moxie's alert marks a find; the dig and the stabilising are still the patroller's to do, and when someone is still missing she ranges out again on her own. The shift only moves on to the evacuation when everyone is accounted for.
 
 For testing, `?fixture=one`, `?fixture=two` and `?fixture=three` open a seed known to bury that many (`RESCUE-ONE-01`, `RESCUE-TWO-07`, `RESCUE-THREE-31`), and the storm board then offers all three.
+
+### Day Off & First Tracks
+
+Board Summit Express with `E`, Xbox `A`, or **Board Summit Express**. Meet Moxie as she comes off the tracked shuttle at Summit Station. Choose Homeward, North Bowl, Kestrel Chutes or Spruce Glades (Xbox: D-pad Up opens the HUD for navigation). The marker points toward the selected line, but riding off the exact centerline is fine. Use the Base Lodge runout to complete a lap, then board again or finish the day. `Tab` or holding Xbox D-pad Left switches between Lead and Moxie. Both Operations Maps remain available.
+
+The [First Tracks implementation notes](powderhounds-src/docs/first-tracks.md) describe what this milestone covers, the remaining terrain and rescue work, and how to repeat the checks.
 
 ### Kestrel to the Cache
 

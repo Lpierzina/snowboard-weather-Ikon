@@ -12,7 +12,7 @@ import { ENCOUNTER_FIXTURES } from '../sim/fixtures';
 import { findLiftRider, LIFTS, LIFT_IDS, liftAccepting } from '../sim/lifts';
 import { STABILIZE_STEPS, TUNING, rescueProgress } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
-import { LANDMARKS, MANAGED_ZONE_IDS, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
+import { LANDMARKS, MANAGED_ZONE_IDS, NODES, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
 import { SNOW } from '../sim/snow';
 import { ALTERNATE_SEED, DEFAULT_SEED, PLAYGROUND_SEED, HOURGLASS_CLOSED_SEED, HOURGLASS_FIVE_SEED, HOURGLASS_LOADED_SEED, HOURGLASS_SEED, HOURGLASS_TEN_SEED, SCENARIOS, TOUR_FIVE_SEED, TOUR_LOADED_SEED, TOUR_SEED, TOUR_TEN_SEED } from '../sim/scenario';
 import { clockText } from '../sim/scoring';
@@ -31,6 +31,7 @@ import { bonusCancelButton, bonusDebriefSection, bonusPhaseName, bonusTransit } 
 import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, tourDebriefSection, tourDeckCommands, tourGroupCard, tourNotices, tourObjectives, tourSectorLine } from './tour-panels';
 import { moxieHelp, switchCommand, switchTool } from './moxie-panels';
 import { GAIT_WORD } from '../app/character';
+import { dayClock, DAY_OFF_LIMIT } from '../sim/day-off';
 
 const PHASE_NAME: Record<Phase, string> = {
   briefing: 'Briefing at the Patrol Hut',
@@ -42,6 +43,7 @@ const PHASE_NAME: Record<Phase, string> = {
   muster: 'Meeting the group',
   tour: 'Leading the tour',
   practice: 'Riding Playground',
+  'day-off': 'Day Off & First Tracks',
 };
 
 const ABILITY_INFO: Record<AbilityId, { name: string; text: string }> = {
@@ -126,6 +128,10 @@ export function statusChip(app: App, id: ZoneId): string {
 export function whereAmI(s: MissionState, p = s.player.pos): string {
   const zone = zoneAt(p);
   if (zone) return zone.name;
+  if (s.dayOff) {
+    if (dist(p, LIFTS['summit-express'].base) < 70) return 'At Summit Express loading';
+    if (dist(p, NODES.plaza) < 170) return 'At the Base Lodge runout';
+  }
   let best: { name: string; d: number } | null = null;
   for (const id of Object.keys(LANDMARKS) as LandmarkId[]) {
     const l = LANDMARKS[id];
@@ -142,7 +148,11 @@ export function whereAmI(s: MissionState, p = s.player.pos): string {
 export function statusBar(app: App): string {
   const s = app.sim.state;
   let clock: string;
-  if (s.playground) {
+  if (s.dayOff) {
+    const day = s.dayOff;
+    const run = day.stage === 'run-complete' || day.stage === 'finished' ? day.results.length : day.results.length + 1;
+    clock = `<div class="clock">${ICON.clock}<span>${dayClock(day.hour)}</span><b>Run ${run}/${DAY_OFF_LIMIT}</b></div>`;
+  } else if (s.playground) {
     const c = s.playground.course;
     clock = `<div class="clock${c.state === 'running' ? ' is-running' : ''}" role="timer" aria-label="Course clock">${ICON.clock}<span>${c.state === 'ready' ? (c.best !== null ? 'Best run' : 'Linked turns') : c.state === 'running' ? 'On the course' : 'Last run'}</span><b id="course-clock">${c.state === 'ready' ? (c.best !== null ? `${c.best.toFixed(1)} s` : 'ready') : `${c.time.toFixed(1)} s`}</b></div>`;
   } else if (s.tour) {
@@ -167,7 +177,7 @@ export function statusBar(app: App): string {
   return `<div class="status">
     <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? PHASE_NAME[s.phase])}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s, app.playingMoxie ? s.moxie.pos : s.player.pos))}</span></div>
     ${clock}
-    <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
+    <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground || s.dayOff ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
   </div>`;
 }
 
@@ -797,6 +807,13 @@ export function zonePanel(app: App, id: ZoneId, min = false): string {
   const zone = ZONES[id];
   const z = s.zones[id];
   const boundary = zone.kind === 'boundary';
+  if (s.dayOff) {
+    return `<aside class="panel panel--zone${min ? ' is-min' : ''}" aria-label="${esc(zone.name)}">
+      <header class="panel__head"><div><h2>${esc(zone.name)}</h2>${statusChip(app, id)}</div><div class="panel__btns">${panelToggle(min)}<button type="button" class="tbtn" data-act="deselect" aria-label="Close panel">${ICON.cross}</button></div></header>
+      ${min ? '' : `<div class="panel__scroll"><p class="panel__note">${boundary ? 'Out of bounds. Choose a resort line instead.' : z.status !== 'open' ? 'This terrain is not open for recreational riding.' : 'Open resort terrain.'}</p>
+        ${!boundary && z.status === 'open' ? button('zone', 'Set waypoint', { data: { zone: id, action: 'waypoint' }, icon: 'flag', small: true }) : ''}</div>`}
+    </aside>`;
+  }
   const band = z.estimate;
   const segments = HAZARD_LABELS.map((label, i) => `<span class="seg${i >= band.min && i <= band.max ? ' seg--in' : ''} seg--${i}">${label}</span>`).join('');
   const confidence =
@@ -1244,9 +1261,9 @@ export function pauseOverlay(app: App): string {
   const s = app.sim.state;
   return `<div class="overlay overlay--pause" role="dialog" aria-modal="true" aria-labelledby="pause-title"><div class="sheet sheet--narrow">
     <h2 id="pause-title">${ICON.pause}Paused</h2>
-    <p>${app.playground ? 'The playground is stopped where you left it.' : `The shift clock, the weather, Moxie, the snowcat and every cooldown are stopped.${s.clock.incident !== null ? ` Incident clock holds at <b>${clockText(s.clock.incident)}</b>.` : ''}`}</p>
+    <p>${app.dayOff ? 'The resort, weather and your run are paused.' : app.playground ? 'The playground is stopped where you left it.' : `The shift clock, the weather, Moxie, the snowcat and every cooldown are stopped.${s.clock.incident !== null ? ` Incident clock holds at <b>${clockText(s.clock.incident)}</b>.` : ''}`}</p>
     ${button('pause', 'Resume', { primary: true, icon: 'play', hint: app.controllerActive ? 'A or Menu' : app.touch ? undefined : 'Space' })}
-    <div class="sheet__row">${button('help', 'Controls', { small: true, icon: 'help' })}${button('settings', 'Settings', { small: true, icon: 'gear' })}${app.playground ? button('restart', 'Back to patrol', { small: true, data: { seed: DEFAULT_SEED } }) : button('restart', 'Restart shift', { small: true, data: { seed: app.seed } })}</div>
+    <div class="sheet__row">${button('help', 'Controls', { small: true, icon: 'help' })}${button('settings', 'Settings', { small: true, icon: 'gear' })}${app.playground || app.dayOff ? button('restart', 'Scenario board', { small: true, data: { seed: DEFAULT_SEED } }) : button('restart', 'Restart shift', { small: true, data: { seed: app.seed } })}</div>
     ${bonusCancelButton(app)}
   </div></div>`;
 }

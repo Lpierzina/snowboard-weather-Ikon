@@ -1,5 +1,5 @@
-// Seed to scenario. Four seeds are documented and supported in the menus: two
-// patrol shifts and two guided tours. Any other seed string still produces a
+// Seed to scenario. The menus offer two patrol shifts, two guided tours and a
+// free-ride day. Any other seed string still produces a
 // complete, deterministic shift, any seed that starts KESTREL-TOUR the Kestrel
 // tour, and any seed that starts HOURGLASS-TOUR the Hourglass Traverse.
 
@@ -32,12 +32,13 @@ export const HOURGLASS_TEN_SEED = 'HOURGLASS-TOUR-TEN';
 
 /** The Riding Playground: no shift, no group, no incident. A place to ride and tune the riding. */
 export const PLAYGROUND_SEED = 'RIDING-PLAYGROUND';
+export const FIRST_TRACKS_SEED = 'FIRST-TRACKS-1001';
 
 const TOUR_PREFIX = 'KESTREL-TOUR';
 const HOURGLASS_PREFIX = 'HOURGLASS-TOUR';
 const PLAYGROUND_PREFIX = 'RIDING-PLAYGROUND';
 
-export type ScenarioKind = 'shift' | 'tour' | 'playground';
+export type ScenarioKind = 'shift' | 'tour' | 'playground' | 'day-off';
 /** Which guided tour a tour seed plays. Both run on the same rules; the definition in sim/tours.ts is what differs. */
 export type TourId = 'kestrel' | 'hourglass';
 
@@ -47,7 +48,9 @@ export function tourIdOf(seed: string): TourId | null {
 }
 
 export function scenarioKind(seed: string): ScenarioKind {
-  if (seed.trim().toUpperCase().startsWith(PLAYGROUND_PREFIX)) return 'playground';
+  const key = seed.trim().toUpperCase();
+  if (key.startsWith(PLAYGROUND_PREFIX)) return 'playground';
+  if (key === FIRST_TRACKS_SEED) return 'day-off';
   return tourIdOf(seed) ? 'tour' : 'shift';
 }
 
@@ -57,6 +60,7 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
   { seed: ALTERNATE_SEED, kind: 'shift', title: 'Clearing', label: 'Alternate shift', blurb: 'Storm breaking' },
   { seed: TOUR_SEED, kind: 'tour', title: 'Kestrel to the Cache', label: 'Guided tour', blurb: 'Kestrel to the Cache' },
   { seed: HOURGLASS_SEED, kind: 'tour', title: 'The Hourglass Traverse', label: 'Advanced tour', blurb: 'The Hourglass Traverse' },
+  { seed: FIRST_TRACKS_SEED, kind: 'day-off', title: 'Day Off & First Tracks', label: 'Day Off & First Tracks', blurb: 'No guests. First chair with Moxie, fresh snow, and ten runs.' },
 ];
 
 /** `tour` is the morning after: the storm has gone through and left its snow behind. */
@@ -144,6 +148,7 @@ const archive = (text: string, ageMinutesAtBriefing: number, stale: boolean): Ob
 
 export function createScenario(seed: string): Scenario {
   const pattern = patternForSeed(seed);
+  if (scenarioKind(seed) === 'day-off') return createFirstTracksScenario();
   if (scenarioKind(seed) === 'playground') return createPlaygroundScenario(seed);
   if (pattern === 'tour') return tourIdOf(seed) === 'hourglass' ? createHourglassScenario(seed) : createTourScenario(seed);
   const rng = stream(seed, 'snowpack');
@@ -229,6 +234,17 @@ export function createScenario(seed: string): Scenario {
     weatherBuilding,
     weatherStorm,
     zones,
+  };
+}
+
+function createFirstTracksScenario(): Scenario {
+  const sc = createPlaygroundScenario(FIRST_TRACKS_SEED);
+  return {
+    ...sc,
+    kind: 'day-off',
+    name: 'Day Off & First Tracks',
+    stormBoard: ['You’re off duty today. First chair is yours. Enjoy the fresh snow!'],
+    weatherOpening: { label: 'Clear at first light', windKmh: 10, ceiling: 'flyable', snowRate: 0.02, visibility: 1, cloudCover: 0.2 },
   };
 }
 
