@@ -802,7 +802,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   if (input.push && !input.target && brake <= 0 && !skid && r.pushCooldown <= 0 && canPushRide(r.kind, r.speed, grade)) {
     const push = RIDER_PUSH[r.kind];
     r.speed = Math.min(push.speed, r.speed + push.impulse * clamp(1 + grade / push.uphill, 0, 1) / Math.sqrt(feel.drag));
-    r.pushSide = r.pushSide === 1 ? -1 : 1;
+    r.pushSide = r.kind === 'ski' && r.pushSide === 1 ? -1 : 1;
     r.pushPose = PUSH_POSE_SECONDS;
     r.pushCooldown = push.cooldown;
     out.pushed = true;

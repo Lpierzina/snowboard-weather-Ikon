@@ -63,7 +63,7 @@ describe.each(['ski', 'board'] as const)('momentum on %s', (kind) => {
     expect(ride.speed).toBeLessThan(kind === 'ski' ? 48 : 34);
     expect(beats.length).toBeGreaterThan(2);
     expect(beats.slice(1).every((n, i) => n - beats[i] >= (kind === 'ski' ? 38 : 44))).toBe(true);
-    expect(ride.pushSide).toBe(beats.length % 2 ? 1 : -1);
+    expect(ride.pushSide).toBe(kind === 'ski' && beats.length % 2 === 0 ? -1 : 1);
     stepRide(ride, { ...push, brake: true }, snow, 0.3);
     expect(ride.speed).toBe(0);
   });
