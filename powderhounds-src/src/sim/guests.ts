@@ -226,8 +226,8 @@ export function createGuests(rng: Rng, riders: Rng): { guests: GuestState[]; bra
   return { guests, brains };
 }
 
-function chooseItinerary(rng: Rng, zones: Record<ZoneId, ZoneState>, liftRunning: boolean): Itinerary {
-  const options = ITINERARIES.filter((it) => it.zoneId === null || (liftRunning && zones[it.zoneId].status === 'open'));
+function chooseItinerary(rng: Rng, zones: Record<ZoneId, ZoneState>, liftRunning: boolean, offered?: GuestWorld['offered']): Itinerary {
+  const options = ITINERARIES.filter((it) => it.zoneId === null || (liftRunning && zones[it.zoneId].status === 'open' && (offered?.(it) ?? true)));
   const total = options.reduce((sum, it) => sum + WEIGHTS[it.id], 0);
   let roll = rng.next() * total;
   for (const it of options) {
@@ -275,6 +275,105 @@ function ride(g: GuestState, b: GuestBrain, line: RiderLine, dt: number): void {
   if (!wasEngaged && Math.abs(wave) >= CARVE.biteAt && g.carve > 0.35) g.edge++;
 }
 
+/** What one rider is told about the mountain for a step. */
+export interface GuestWorld {
+  zones: Record<ZoneId, ZoneState>;
+  rng: Rng;
+  shiftClock: number;
+  liftRunning: boolean;
+  network: LiftNetwork;
+  /** Whether a line through open terrain is on offer just now. An alpine line on a wind hold is not. Absent, every open line is. */
+  offered?: (itinerary: Itinerary) => boolean;
+}
+
+/** One rider, one step. Nothing here reads or moves any other rider. */
+export function stepGuest(g: GuestState, b: GuestBrain, world: GuestWorld, dt: number): void {
+  const { zones, rng, shiftClock, liftRunning, network } = world;
+  const rider = patrolRider(g.id);
+  const op = network.operations[b.liftId];
+  if (b.arrival) {
+    const arrived = b.arrival;
+    b.arrival = null;
+    if (arrived !== 'summit-express') {
+      enterLine(g, b, 'descent', towLine(arrived, 'exit'));
+      return;
+    }
+    b.laps++;
+    // Only a few riders on each lap take a side trip; keep the original variety of runs and patrol traffic.
+    const tow = (g.id + b.laps * 2) % 12;
+    const next = tow < 4 ? (tow % 2 === 0 ? 'kestrel-tow' : 'boulder-tow') : null;
+    if (next && liftAccepting(network.operations[next])) {
+      b.liftId = next;
+      enterLine(g, b, 'tow-access', towLine(next, 'access'));
+    } else {
+      b.itinerary = chooseItinerary(rng, zones, liftRunning, world.offered);
+      enterLine(g, b, 'approach', riderLine(b.itinerary, 'approach'));
+    }
+    if (b.line) g.facing = { ...b.line.tangents[0] };
+    return;
+  }
+
+  if (g.state === 'lift') {
+    const p = network.locate(rider)?.passenger;
+    if (p) {
+      const next = liftPosition(LIFTS[b.liftId], p.elapsed, p.slot);
+      if (dist(g.pos, next) > 0.001) g.facing = normalize(sub(next, g.pos));
+      g.pos = next;
+    }
+    return;
+  }
+
+  if (g.state === 'waiting' || g.state === 'held') {
+    g.lean = 0;
+    g.carve = 0;
+    const accepting = liftRunning && liftAccepting(op);
+    if (!accepting && b.liftId !== 'summit-express') {
+      enterLine(g, b, 'tow-return', towLine(b.liftId, 'return'));
+      return;
+    }
+    g.state = accepting ? 'waiting' : 'held';
+    if (accepting && shiftClock >= b.boardAt && !network.locate(rider)) network.join(b.liftId, rider);
+    const queueIndex = op.queue.indexOf(rider);
+    const base = LIFTS[b.liftId].base;
+    const staging = b.liftId === 'summit-express' ? queueSpot(g.id)
+      : add(base, scale(normalize(sub(LIFTS['summit-express'].top, base)), Math.min(42, 12 * (1 + queueIndex))));
+    const capacity = LIFTS[b.liftId].capacity;
+    const spot = queueIndex >= 0 && queueIndex < capacity
+      ? add(base, { x: (queueIndex - (capacity - 1) / 2) * 6, y: 0 }) : staging;
+    const gap = dist(g.pos, spot);
+    if (gap <= QUEUE_SPEED * dt) g.pos = spot;
+    else {
+      const toward = normalize(sub(spot, g.pos));
+      g.facing = turnToward(g.facing, toward, CARVE.turnRate * dt);
+      g.pos = add(g.pos, scale(toward, QUEUE_SPEED * dt));
+    }
+    return;
+  }
+
+  if (g.state === 'shaken') {
+    g.lean = 0;
+    g.carve = 0;
+    b.shakenFor -= dt;
+    if (b.shakenFor <= 0) g.state = 'skiing';
+    return;
+  }
+
+  if (!b.line) return;
+  ride(g, b, b.line, dt);
+  if (b.travelled < b.line.length) return;
+
+  if (b.stage === 'tow-access') {
+    standInQueue(g, b, b.liftId, shiftClock + 0.35 + (g.id % 3) * 0.35);
+  } else if (b.stage === 'approach' && b.itinerary.zoneId) {
+    // The gate decision: a rope across the gate sends them round.
+    const open = zones[b.itinerary.zoneId].status === 'open' && (world.offered?.(b.itinerary) ?? true);
+    const stage = open ? 'descent' : 'bypass';
+    enterLine(g, b, stage, riderLine(b.itinerary, stage));
+  } else {
+    standInQueue(g, b, 'summit-express', shiftClock + 1.5 + (g.id % 4) * 0.8);
+  }
+}
+
 export function stepGuests(
   guests: GuestState[],
   brains: GuestBrain[],
@@ -285,94 +384,8 @@ export function stepGuests(
   network: LiftNetwork,
   dt: number,
 ): void {
-  for (let i = 0; i < guests.length; i++) {
-    const g = guests[i];
-    const b = brains[i];
-
-    const rider = patrolRider(g.id);
-    const op = network.operations[b.liftId];
-    if (b.arrival) {
-      const arrived = b.arrival;
-      b.arrival = null;
-      if (arrived !== 'summit-express') {
-        enterLine(g, b, 'descent', towLine(arrived, 'exit'));
-        continue;
-      }
-      b.laps++;
-      // Only a few riders on each lap take a side trip; keep the original variety of runs and patrol traffic.
-      const tow = (g.id + b.laps * 2) % 12;
-      const next = tow < 4 ? (tow % 2 === 0 ? 'kestrel-tow' : 'boulder-tow') : null;
-      if (next && liftAccepting(network.operations[next])) {
-        b.liftId = next;
-        enterLine(g, b, 'tow-access', towLine(next, 'access'));
-      } else {
-        b.itinerary = chooseItinerary(rng, zones, liftRunning);
-        enterLine(g, b, 'approach', riderLine(b.itinerary, 'approach'));
-      }
-      if (b.line) g.facing = { ...b.line.tangents[0] };
-      continue;
-    }
-
-    if (g.state === 'lift') {
-      const p = network.locate(rider)?.passenger;
-      if (p) {
-        const next = liftPosition(LIFTS[b.liftId], p.elapsed, p.slot);
-        if (dist(g.pos, next) > 0.001) g.facing = normalize(sub(next, g.pos));
-        g.pos = next;
-      }
-      continue;
-    }
-
-    if (g.state === 'waiting' || g.state === 'held') {
-      g.lean = 0;
-      g.carve = 0;
-      const accepting = liftRunning && liftAccepting(op);
-      if (!accepting && b.liftId !== 'summit-express') {
-        enterLine(g, b, 'tow-return', towLine(b.liftId, 'return'));
-        continue;
-      }
-      g.state = accepting ? 'waiting' : 'held';
-      if (accepting && shiftClock >= b.boardAt && !network.locate(rider)) network.join(b.liftId, rider);
-      const queueIndex = op.queue.indexOf(rider);
-      const base = LIFTS[b.liftId].base;
-      const staging = b.liftId === 'summit-express' ? queueSpot(g.id)
-        : add(base, scale(normalize(sub(LIFTS['summit-express'].top, base)), Math.min(42, 12 * (1 + queueIndex))));
-      const capacity = LIFTS[b.liftId].capacity;
-      const spot = queueIndex >= 0 && queueIndex < capacity
-        ? add(base, { x: (queueIndex - (capacity - 1) / 2) * 6, y: 0 }) : staging;
-      const gap = dist(g.pos, spot);
-      if (gap <= QUEUE_SPEED * dt) g.pos = spot;
-      else {
-        const toward = normalize(sub(spot, g.pos));
-        g.facing = turnToward(g.facing, toward, CARVE.turnRate * dt);
-        g.pos = add(g.pos, scale(toward, QUEUE_SPEED * dt));
-      }
-      continue;
-    }
-
-    if (g.state === 'shaken') {
-      g.lean = 0;
-      g.carve = 0;
-      b.shakenFor -= dt;
-      if (b.shakenFor <= 0) g.state = 'skiing';
-      continue;
-    }
-
-    if (!b.line) continue;
-    ride(g, b, b.line, dt);
-    if (b.travelled < b.line.length) continue;
-
-    if (b.stage === 'tow-access') {
-      standInQueue(g, b, b.liftId, shiftClock + 0.35 + (g.id % 3) * 0.35);
-    } else if (b.stage === 'approach' && b.itinerary.zoneId) {
-      // The gate decision: a rope across the gate sends them round.
-      const open = zones[b.itinerary.zoneId].status === 'open';
-      const stage = open ? 'descent' : 'bypass';
-      enterLine(g, b, stage, riderLine(b.itinerary, stage));
-    } else {
-      standInQueue(g, b, 'summit-express', shiftClock + 1.5 + (g.id % 4) * 0.8);
-    }
-  }
+  const world: GuestWorld = { zones, rng, shiftClock, liftRunning, network };
+  for (let i = 0; i < guests.length; i++) stepGuest(guests[i], brains[i], world, dt);
 }
 
 export function patrolRider(id: number): LiftRider {
