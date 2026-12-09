@@ -76,6 +76,8 @@ export function conditionsOf(scenario: Scenario, windKmh: number): SnowCondition
 export function baseSurface(p: Vec, cond: SnowConditions): Surface {
   let packed: Surface | null = null;
   for (const e of EDGES) {
+    // A rated run is nobody's road and sees too few riders to pack: it keeps the snow that fell on it.
+    if (e.rating) continue;
     if (closestPointOnPolyline(p, e.points).distance > RUN_HALF_WIDTH[e.kind]) continue;
     // The cat grooms what it can drive; a traverse or a ski trail is packed by the people on it.
     if (e.kind === 'groomed' || e.kind === 'cat-track') return 'groomed';

@@ -4,6 +4,7 @@
 // the map, a trunk in the field view and a trunk a ski hits are the same trunk.
 
 import type { Vec } from './geometry';
+import type { RouteEdge } from './resort';
 import { closestPointOnPolyline, closestPointOnSegment, dist, offsetPath, pointInPolygon, samplePath } from './geometry';
 import {
   AID_BAY,
@@ -20,11 +21,11 @@ import {
   NODES,
   PLAY_BOUNDS,
   ROCKS,
-  RUN_HALF_WIDTH,
   SPRUCE_LINE,
   TREELINE_BAND,
   WORLD,
   ZONES,
+  edgeClearance,
   inBuilding,
   treelineY,
 } from './resort';
@@ -38,9 +39,9 @@ export interface Prop {
   scale: number;
 }
 
-function nearRoute(p: Vec, extra = 0): boolean {
-  for (const e of EDGES) {
-    if (closestPointOnPolyline(p, e.points).distance < RUN_HALF_WIDTH[e.kind] + extra) return true;
+function nearRoute(p: Vec, extra: number, edges: readonly RouteEdge[]): boolean {
+  for (const e of edges) {
+    if (edgeClearance(e, p) > -extra) return true;
   }
   if (dist(p, AID_BAY_CENTER) < AID_BAY.clearing + extra) return true;
   return dist(p, closestPointOnSegment(p, LIFT.base, LIFT.top)) < LIFT_HALF_WIDTH + extra;
@@ -57,7 +58,11 @@ function nearPlace(p: Vec): boolean {
 const STEP_X = 74;
 const STEP_Y = 58;
 
-export function buildScenery(): Prop[] {
+/**
+ * `edges` is the route network the timber is cut for: the resort's own, always, in the game. A test passes the
+ * network without one run to show that cutting it felled the trees on its line and moved nothing else.
+ */
+export function buildScenery(edges: readonly RouteEdge[] = EDGES): Prop[] {
   const rng = stream('stormline-ridge-art', 'scenery');
   const props: Prop[] = [];
 
@@ -65,7 +70,7 @@ export function buildScenery(): Prop[] {
   for (const run of SPRUCE_LINE) {
     for (const [row, offset] of [-17, 17].entries()) {
       for (const s of samplePath(offsetPath(run, offset), 36, row * 18)) {
-        if (nearRoute(s.pos, -8)) continue;
+        if (nearRoute(s.pos, -8, edges)) continue;
         // The rows open at Glades Gate, where guests ski through the line.
         if (closestPointOnPolyline(s.pos, GLADE_LANE).distance < GLADE_GATE_HALF_WIDTH) continue;
         if (dist(s.pos, GLADE_LANE[0]) < GLADE_GATE_CLEARING) continue;
@@ -84,7 +89,7 @@ export function buildScenery(): Prop[] {
       if (p.x < PLAY_BOUNDS.minX - 20 || p.x > WORLD.width - 40) continue;
       const density = forestDensity(p.x, p.y);
       if (roll > density * 0.97) continue;
-      if (nearRoute(p) || nearPlace(p)) continue;
+      if (nearRoute(p, 0, edges) || nearPlace(p)) continue;
       if (closestPointOnPolyline(p, GLADE_LANE).distance < GLADE_LANE_HALF_WIDTH) continue;
       // The drone pad sits in a clearing, open on the downhill side so no tree stands in front of it.
       if (Math.abs(p.x - DRONE_PAD.pos.x) < 64 && p.y > DRONE_PAD.pos.y - 44 && p.y < DRONE_PAD.pos.y + 140) continue;
@@ -102,7 +107,7 @@ export function buildScenery(): Prop[] {
     const roll = rng.next();
     const scale = rng.range(0.8, 1.25);
     const variant = rng.int(0, 1);
-    if (nearRoute(p, 30) || nearPlace(p)) continue;
+    if (nearRoute(p, 30, edges) || nearPlace(p)) continue;
     if (ROCKS.some((r) => pointInPolygon(p, r.polygon))) continue;
     const above = treelineY(p.x) - p.y;
     if (above < TREELINE_BAND.above) continue;

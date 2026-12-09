@@ -501,6 +501,9 @@ export const NODE_NAMES: Record<NodeId, string> = {
  */
 export type EdgeKind = 'groomed' | 'cat-track' | 'traverse' | 'trail';
 
+/** A run that is posted for expert riders only. Unrated routes are the patrol's roads, traverses and easy trails. */
+export type TrailRating = 'double-black';
+
 export interface RouteEdge {
   id: string;
   name: string;
@@ -512,6 +515,14 @@ export interface RouteEdge {
   length: number;
   /** Set when the edge crosses a managed zone, so closures can restrict it. */
   zoneId?: ManagedZoneId;
+  /** Set on a rated ski run. Nobody packs or grooms one: it rides as the snow that fell on it. */
+  rating?: TrailRating;
+  /**
+   * Set on a run that was cut by hand and not to its kind's full width: how far the timber stands back from the
+   * line at each of `points`, in metres, and in between by the distance along. Trees are left standing inside the
+   * corridor the map draws; only this much is open snow.
+   */
+  cut?: readonly number[];
 }
 
 const HOMEWARD_MID_VIA: Vec[] = [
@@ -532,6 +543,41 @@ const HOMEWARD_LODGE_VIA: Vec[] = [
   { x: 1450, y: 4015 },
   { x: 1450, y: 4260 },
   { x: 1505, y: 4283 },
+];
+
+/**
+ * Hourglass Timberline, the double black out of the bottom of Hourglass Gully. It leaves the Toe between the Tower
+ * Trail, which turns east, and the fall line straight below the Toe, which stays uncut old spruce with tree wells
+ * in it. The first marker is its gate, clear of the Toe clearing and of the Tower Trail. From there it staircases
+ * down through the timber west of Cache Road, doglegs west and back, crosses Cache Road above the Patrol Hut and
+ * comes round the hut's east gable to the door. It never touches the gully, rock or a building.
+ */
+export const TIMBERLINE_GATE: Vec = { x: 712, y: 2386 };
+/** Where the run comes out of the timber above the Patrol Hut. Below it the snow is shared with Cache Road. */
+export const TIMBERLINE_FOOT: Vec = { x: 940, y: 4180 };
+/**
+ * How far the timber stands back from the line at the Toe, at each point below and at the hut. A sawyer's line and
+ * not a piste: a dozen metres more than a rider and a trunk take up where it runs straight, and a little more where
+ * it turns, at the gate and where it comes out.
+ */
+const TIMBERLINE_CUT: readonly number[] = [24, 22, 20, 22, 18, 15, 20, 24, 20, 18, 22, 15, 18, 24, 24, 24, 24, 24];
+const TIMBERLINE_VIA: Vec[] = [
+  TIMBERLINE_GATE,
+  { x: 752, y: 2520 },
+  { x: 722, y: 2640 },
+  { x: 760, y: 2790 },
+  { x: 748, y: 3000 },
+  { x: 770, y: 3190 },
+  { x: 684, y: 3330 },
+  { x: 700, y: 3450 },
+  { x: 752, y: 3570 },
+  { x: 838, y: 3680 },
+  { x: 842, y: 3900 },
+  { x: 850, y: 4060 },
+  TIMBERLINE_FOOT,
+  { x: 1040, y: 4262 },
+  { x: 1068, y: 4320 },
+  { x: 1066, y: 4385 },
 ];
 
 function edge(id: string, name: string, kind: EdgeKind, a: NodeId, b: NodeId, via: Vec[] = [], zoneId?: ManagedZoneId): RouteEdge {
@@ -605,7 +651,33 @@ export const EDGES: readonly RouteEdge[] = [
     { x: 1905, y: 4100 },
   ]),
   edge('homeward-chair', 'Homeward', 'groomed', 'homeward-low', 'plaza', HOMEWARD_BASE_VIA),
+  { ...edge('hourglass-timberline', 'Hourglass Timberline', 'trail', 'hourglass-toe', 'hut', TIMBERLINE_VIA), rating: 'double-black', cut: TIMBERLINE_CUT },
 ];
+
+const CUT_MARKS = new Map<string, number[]>();
+
+/** How far the timber stands back from an edge's line, `along` metres down it: its kind's width, or its own cut. */
+export function clearedHalfWidth(e: RouteEdge, along: number): number {
+  const cut = e.cut;
+  if (!cut) return RUN_HALF_WIDTH[e.kind];
+  let marks = CUT_MARKS.get(e.id);
+  if (!marks) {
+    marks = [0];
+    for (let i = 1; i < e.points.length; i++) marks.push(marks[i - 1] + Math.hypot(e.points[i].x - e.points[i - 1].x, e.points[i].y - e.points[i - 1].y));
+    CUT_MARKS.set(e.id, marks);
+  }
+  let i = 1;
+  while (i < marks.length - 1 && marks[i] < along) i++;
+  const span = marks[i] - marks[i - 1];
+  const t = span > 0 ? Math.max(0, Math.min(1, (along - marks[i - 1]) / span)) : 0;
+  return cut[i - 1] + (cut[i] - cut[i - 1]) * t;
+}
+
+/** How far inside one edge's cleared snow a point is: positive inside, negative in the timber beside it. */
+export function edgeClearance(e: RouteEdge, p: Vec): number {
+  const hit = closestPointOnPolyline(p, e.points);
+  return clearedHalfWidth(e, hit.along) - hit.distance;
+}
 
 /**
  * Roads wide enough for a snowcat that it is kept off all the same. The piste to the chair and the lift's own apron
@@ -625,6 +697,7 @@ export const AID_BAY_CENTER: Vec = pointAlong((EDGES.find((e) => e.id === AID_BA
 /**
  * How far either side of its centre line each kind of route is cut through the timber.
  * The painted mountain plants nothing inside it and riders never carve outside it.
+ * An edge with a `cut` of its own is narrower than this: `clearedHalfWidth` is what is open on it.
  */
 export const RUN_HALF_WIDTH: Record<EdgeKind, number> = { groomed: 96, 'cat-track': 56, traverse: 34, trail: 40 };
 /** The cut under the chairlift cable. */
@@ -790,7 +863,7 @@ export function walkable(p: Vec): boolean {
 /** How far inside a route corridor a point sits: positive inside, negative outside. */
 export function routeClearance(p: Vec): number {
   let best = LIFT_HALF_WIDTH - closestPointOnPolyline(p, [LIFT.base, LIFT.top]).distance;
-  for (const e of EDGES) best = Math.max(best, RUN_HALF_WIDTH[e.kind] - closestPointOnPolyline(p, e.points).distance);
+  for (const e of EDGES) best = Math.max(best, edgeClearance(e, p));
   return Math.max(best, AID_BAY.clearing - Math.hypot(p.x - AID_BAY_CENTER.x, p.y - AID_BAY_CENTER.y));
 }
 
