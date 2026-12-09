@@ -51,6 +51,18 @@ function rideOut(run: TourRun, plan: TourPlan = {}): void {
   throw new Error('the group never reached the lodge');
 }
 
+/** Push the Lead at a spot for a while, as a player holding the stick toward it would. */
+function push(run: TourRun, target: { x: number; y: number }, seconds: number): void {
+  const { sim, pilot } = run;
+  for (let left = seconds; left > 0; left -= pilot.dt) {
+    const pos = sim.state.player.pos;
+    if (dist(pos, target) < 8) break;
+    sim.setMoveInput({ x: target.x - pos.x, y: target.y - pos.y });
+    pilot.run(pilot.dt);
+  }
+  sim.setMoveInput({ x: 0, y: 0 });
+}
+
 const logged = (sim: TourSim, text: string): boolean => sim.state.timeline.some((e) => e.text.includes(text));
 
 describe('the expert group', () => {
@@ -241,60 +253,156 @@ describe('down Hourglass Timberline with the expert group', () => {
       expect(debrief.total).toBeGreaterThanOrEqual(90);
     });
   }
+});
 
-  test('the gate shutting once the line is on the run shows on the route check, hold and recheck apart', () => {
+describe('the rope', () => {
+  const SIDE = { x: 800, y: 2338 };
+  const bars: [string, string, (sim: TourSim) => void, string][] = [
+    ['an ordinary group, with the run open', HOURGLASS_FIVE_SEED, () => undefined, 'which is a double black: '],
+    ['the expert group, with the run on hold', HOURGLASS_EXPERT_SEED, (sim) => void sim.holdTimberline('a fallen spruce across the line'), 'which is on hold: a fallen spruce across the line'],
+    ['the expert group, with the run waiting on a recheck', HOURGLASS_EXPERT_SEED, (sim) => void sim.requireTimberlineRecheck('patrol rechecks it after the wind'), 'which needs a recheck: patrol rechecks it after the wind'],
+    ['the expert group, with the run closed', HOURGLASS_EXPERT_SEED, (sim) => void sim.inspectTimberline(false, 'open tree wells below the dogleg'), 'which is closed: open tree wells below the dogleg'],
+  ];
+
+  for (const [who, seed, shut, words] of bars) {
+    test(`stops ${who}: riding at the gate, hiking at it, and in from the timber beside it`, () => {
+      const plan = { preset: 'rope-gate' };
+      const run = startTour(seed, plan);
+      const { sim } = run;
+      const t = tourOf(sim);
+      toTheToe(run, plan);
+      shut(sim);
+      expect(sim.takeExpertExit().ok).toBe(false);
+      const marked = t.route.map((p) => p.id);
+      sim.follow();
+
+      let entered = false;
+      const step = sim.step.bind(sim);
+      sim.step = (dt: number): void => {
+        step(dt);
+        if (onTimberline(sim.state.player.pos) || sim.state.guests.some((g) => onTimberline(g.pos))) entered = true;
+      };
+
+      // Riding: straight at the gate and on down the line.
+      for (const pos of TIMBERLINE.line.slice(1, 4)) moveUntil(run, pos, 30, () => sim.state.phase !== 'tour', 30, false);
+      expect(entered).toBe(false);
+      expect(dist(sim.state.player.pos, TIMBERLINE.gate)).toBeLessThan(60);
+      expect(logged(sim, `Stopped at the rope of Hourglass Timberline, ${words}`)).toBe(true);
+
+      // On foot with the skis carried: the same rope.
+      expect(sim.setHiking(true).ok).toBe(true);
+      push(run, TIMBERLINE.line[2]!, 20);
+      expect(entered).toBe(false);
+      expect(sim.setHiking(false).ok).toBe(true);
+
+      // Round by the Tower Trail and in through the trees beside the run, well below the gate.
+      moveUntil(run, SIDE, 30, () => sim.state.phase !== 'tour', 60, false);
+      push(run, TIMBERLINE.line[2]!, 30);
+      push(run, TIMBERLINE.line[3]!, 30);
+      expect(entered).toBe(false);
+
+      expect(sim.state.phase).toBe('tour');
+      expect(t.stats.closedSeconds).toBe(0);
+      expect(t.route.map((p) => p.id)).toEqual(marked);
+    });
+  }
+
+  test('shut before the group is on the run: the marked line goes back to the Tower Trail and they ride that home', () => {
+    const plan = { preset: 'rope-gate' };
+    const run = startTour(HOURGLASS_EXPERT_SEED, plan);
+    const { sim, pilot } = run;
+    const t = tourOf(sim);
+    toTheToe(run, plan);
+    const marked = t.route.map((p) => p.id);
+    expect(sim.takeExpertExit().ok).toBe(true);
+    expect(t.route.map((p) => p.id)).not.toEqual(marked);
+
+    sim.holdTimberline('a fallen spruce across the line');
+    pilot.run(1);
+    expect(t.route.map((p) => p.id)).toEqual(marked);
+    expect(t.check.ok).toBe(true);
+    expect(sim.state.radio.some((m) => m.text === 'Hourglass Timberline on hold: a fallen spruce across the line. Your line is back on the Tower Trail.')).toBe(true);
+    // Lifting the hold does not put the offer back: the run waits on its recheck.
+    sim.holdTimberline(null);
+    pilot.run(1);
+    expect(sim.checkExpertExit()).toMatch(/^Hourglass Timberline needs recheck: /);
+
+    let entered = false;
+    const step = sim.step.bind(sim);
+    sim.step = (dt: number): void => {
+      step(dt);
+      if (onTimberline(sim.state.player.pos) || sim.state.guests.some((g) => onTimberline(g.pos))) entered = true;
+    };
+    rideOut(run, plan);
+    expect(finishTour(run)).toBe(true);
+    expect(entered).toBe(false);
+    expect(t.stats.exit).toBe('glades-runout');
+    expect(t.stats.closedSeconds).toBe(0);
+    expect(t.guests.every((g) => g.status === 'at-lodge')).toBe(true);
+  });
+
+  test('shut with the whole group below it: they ride on out, and it is not time in closed terrain', () => {
+    const plan = { preset: 'rope-gate' };
+    const run = startTour(HOURGLASS_EXPERT_SEED, plan);
+    const { sim } = run;
+    const t = tourOf(sim);
+    toTheToe(run, plan);
+    expect(sim.takeExpertExit().ok).toBe(true);
+    const everyoneIn = (): boolean => onTimberline(sim.state.player.pos) && sim.state.guests.every((g) => onTimberline(g.pos));
+    for (let n = 0; n < 10 && !everyoneIn(); n++) {
+      if (rideLine(run, plan, everyoneIn)) break;
+      if (!everyoneIn()) sim.follow();
+    }
+    expect(everyoneIn()).toBe(true);
+    const marked = t.route.map((p) => p.id);
+
+    sim.holdTimberline('the visibility in the timber is too poor');
+    run.pilot.run(1);
+    expect(t.route.map((p) => p.id)).toEqual(marked);
+    expect(t.check.ok).toBe(true);
+    expect(sim.state.radio.some((m) => m.text.startsWith('Hourglass Timberline on hold: the visibility in the timber is too poor. You are below the rope'))).toBe(true);
+
+    rideOut(run, plan);
+    expect(finishTour(run)).toBe(true);
+    expect(t.stats.exit).toBe('timberline');
+    expect(t.stats.closedSeconds).toBe(0);
+    expect(t.stats.falls).toBe(0);
+    expect(t.guests.every((g) => g.status === 'at-lodge')).toBe(true);
+    expect(sim.state.timberline?.status).toBe('hold');
+  });
+
+  test('shut with the Lead below it and guests still above: nobody else comes under the rope', () => {
     const plan = { preset: 'rope-gate' };
     const run = startTour(HOURGLASS_EXPERT_SEED, plan);
     const { sim, pilot } = run;
     const t = tourOf(sim);
     toTheToe(run, plan);
     expect(sim.takeExpertExit().ok).toBe(true);
-    expect(t.check.ok).toBe(true);
-
-    sim.holdTimberline('a fallen spruce across the line');
-    pilot.run(1);
-    expect(t.check.ok).toBe(false);
-    expect(t.check.issues[0]).toMatchObject({ kind: 'closed' });
-    expect(t.check.issues[0]!.text).toContain('goes down Hourglass Timberline, which is on hold: a fallen spruce across the line');
-
-    sim.holdTimberline(null);
-    pilot.run(1);
-    expect(t.check.issues[0]!.text).toContain('goes down Hourglass Timberline, which needs a recheck: ');
-
-    expect(sim.recheckTimberline(true).ok).toBe(true);
-    pilot.run(1);
-    expect(t.check.ok).toBe(true);
-  });
-});
-
-describe('down it anyway', () => {
-  test('an ordinary group led on to the run is on ground a guided group is kept off, and the debrief counts it', () => {
-    const plan = { preset: 'rope-gate' };
-    const run = startTour(HOURGLASS_FIVE_SEED, plan);
-    const { sim } = run;
-    const t = tourOf(sim);
-    toTheToe(run, plan);
-    expect(t.stats.closedSeconds).toBe(0);
     sim.follow();
-    for (const pos of TIMBERLINE.line.slice(1, 4)) moveUntil(run, pos, 30, () => sim.state.phase !== 'tour', 60, false);
-    expect(onTimberline(sim.state.player.pos)).toBe(true);
-    expect(t.stats.closedSeconds).toBeGreaterThan(1);
-    expect(logged(sim, 'Led down Hourglass Timberline, which is a double black: ')).toBe(true);
-    expect(sim.state.timberline?.status).toBe('open');
-  });
+    const split = (): boolean => onTimberline(sim.state.player.pos) && sim.state.guests.some((g) => !onTimberline(g.pos, 12));
+    for (const pos of TIMBERLINE.line.slice(1, 5)) if (!split()) moveUntil(run, pos, 30, split, 60, false);
+    expect(split()).toBe(true);
+    const above = sim.state.guests.filter((g) => !onTimberline(g.pos, 12)).map((g) => g.id);
+    expect(above.length).toBeGreaterThan(0);
 
-  test('the expert group led down it while it needs a recheck is counted the same way, in those words', () => {
-    const plan = { preset: 'rope-gate' };
-    const run = startTour(HOURGLASS_EXPERT_SEED, plan);
-    const { sim } = run;
-    const t = tourOf(sim);
-    toTheToe(run, plan);
     sim.requireTimberlineRecheck('patrol rechecks it after the wind');
-    expect(sim.takeExpertExit().ok).toBe(false);
-    sim.follow();
-    for (const pos of TIMBERLINE.line.slice(1, 4)) moveUntil(run, pos, 30, () => sim.state.phase !== 'tour', 60, false);
-    expect(t.stats.closedSeconds).toBeGreaterThan(1);
-    expect(logged(sim, 'Led down Hourglass Timberline, which needs a recheck: patrol rechecks it after the wind.')).toBe(true);
+    let crossed = false;
+    const step = sim.step.bind(sim);
+    sim.step = (dt: number): void => {
+      step(dt);
+      if (above.some((id) => onTimberline(sim.state.guests[id]!.pos))) crossed = true;
+    };
+    // The Lead rides on down, as the gate shutting behind them allows; the track they leave goes under the rope.
+    for (const pos of TIMBERLINE.line.slice(4, 7)) moveUntil(run, pos, 30, () => sim.state.phase !== 'tour', 40, false);
+    pilot.run(10);
+    expect(onTimberline(sim.state.player.pos)).toBe(true);
+    expect(dist(sim.state.player.pos, TIMBERLINE.gate)).toBeGreaterThan(300);
+    expect(crossed).toBe(false);
+    for (const id of above) {
+      expect(t.guests[id]!.trouble).toBe('refusing');
+      expect(t.guests[id]!.line).toBe('Stopped at the rope: Hourglass Timberline needs a recheck: patrol rechecks it after the wind');
+    }
+    expect(t.stats.closedSeconds).toBe(0);
   });
 });
 
