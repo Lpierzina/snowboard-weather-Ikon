@@ -152,7 +152,7 @@ export function seriousCause(report: HazardReport, surface: Surface): RescueCaus
   return 'rock';
 }
 
-export type RescueStage = 'caught' | 'buried' | 'down' | 'responding' | 'approach' | 'probing' | 'digging' | 'stabilizing' | 'packaging' | 'hauling' | 'transport' | 'handed-off';
+export type RescueStage = 'caught' | 'buried' | 'down' | 'responding' | 'approach' | 'probing' | 'digging' | 'extricating' | 'stabilizing' | 'packaging' | 'hauling' | 'transport' | 'handed-off';
 export type RescueBlock = LeadResponseBlock;
 
 export interface DayOffRescueState {
@@ -922,6 +922,9 @@ export class DayOffRescue {
       case 'approach':
         this.stepApproach(dt);
         break;
+      case 'extricating':
+        this.stepTreeWell(dt);
+        break;
       case 'stabilizing':
         this.stepStabilize(dt);
         break;
@@ -989,9 +992,29 @@ export class DayOffRescue {
       this.host.say('Tomas', r.located ? 'At Moxie’s mark. Probing out from it.' : `At ${r.place}, where the Lead was last seen. No mark to work from: probing down the debris.`, r.located ? 'info' : 'warn');
       return;
     }
+    if (r.cause === 'tree-well' && r.times.dugOutAt === null) {
+      r.stage = 'extricating';
+      r.progress = 0;
+      this.host.say('Tomas', 'At the tree well. The Lead is stuck. Clearing the snow before I move them.', 'info');
+      return;
+    }
+    this.startStabilizing(r);
+  }
+
+  private startStabilizing(r: DayOffRescueState): void {
     r.stage = 'stabilizing';
     this.timer = TUNING.stabilizeStepSeconds;
     this.host.say('Tomas', 'With the Lead. Breathing, and talking to me. Stabilising before we move.', 'good');
+  }
+
+  private stepTreeWell(dt: number): void {
+    const r = this.rescue as DayOffRescueState;
+    r.progress = Math.min(1, r.progress + DIG.tomasPerSecond * dt);
+    if (r.progress < 1) return;
+    r.progress = 0;
+    r.times.dugOutAt = this.host.state.clock.shift;
+    this.host.log('rescue', `Tomas freed the Lead from the tree well at ${r.place}.`);
+    this.startStabilizing(r);
   }
 
   /**
@@ -1382,6 +1405,10 @@ export class DayOffRescue {
         break;
       case 'stabilizing':
         status = `Tomas is stabilising the Lead: step ${Math.min(r.stabilizeStep + 1, TUNING.stabilizeSteps)} of ${TUNING.stabilizeSteps}`;
+        break;
+      case 'extricating':
+        status = `Tomas is clearing snow from the tree well: ${Math.round(r.progress * 100)}%`;
+        prompt = 'Keep a little space while Tomas works';
         break;
       case 'packaging':
         status = 'Tomas is packaging the Lead in the rescue sled';

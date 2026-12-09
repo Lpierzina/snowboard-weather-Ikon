@@ -2986,7 +2986,7 @@ export class WorldScene extends Phaser.Scene {
     this.tomasLast = { ...t.pos };
     if (riding && !this.mapActors) this.setFrame(this.tomas, 'snowmobile-tomas');
     else if (this.actorInView(t.pos)) {
-      const working = rescue?.stage === 'stabilizing' || rescue?.stage === 'packaging'
+      const working = rescue?.stage === 'stabilizing' || rescue?.stage === 'packaging' || rescue?.stage === 'extricating'
         || (t.state === 'on-scene' && !!s.search.strike && !s.patient && dist(t.pos, s.search.strike) < 80);
       const pose: RiderPose = hauling ? 'sled' : walked ? 'walk' : working ? 'assist'
         : t.state === 'rechecking' ? 'inspect' : this.animT < this.tomasRadioUntil ? 'radio' : 'stand';

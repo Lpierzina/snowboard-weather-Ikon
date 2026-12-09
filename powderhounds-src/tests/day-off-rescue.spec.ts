@@ -282,7 +282,7 @@ describe('Tomas bringing the Lead down', () => {
     const seen: Record<string, Vec> = {};
     const trace = run(sim, never, 600, (now) => {
       seen[now.stage] ??= { ...s.tomas.pos };
-      if (now.stage === 'stabilizing' || now.stage === 'packaging') {
+      if (now.stage === 'extricating' || now.stage === 'stabilizing' || now.stage === 'packaging') {
         // He is with the Lead, and the Lead has not been moved.
         expect(dist(s.tomas.pos, r.at)).toBeLessThanOrEqual(RESCUE.reach + 0.5);
         expect(dist(s.patient!.pos, r.at)).toBe(0);
@@ -290,16 +290,17 @@ describe('Tomas bringing the Lead down', () => {
       if (now.stage !== 'transport' && now.stage !== 'handed-off' && now.stage !== 'hauling') expect(s.patient!.carrier).toBe('snow');
     });
 
-    expect(trace.stages).toEqual(['responding', 'approach', 'stabilizing', 'packaging', 'hauling', 'transport', 'handed-off']);
+    expect(trace.stages).toEqual(['responding', 'approach', 'extricating', 'stabilizing', 'packaging', 'hauling', 'transport', 'handed-off']);
     // Nobody is ever put anywhere: the longest step anyone takes is their speed for one tick.
     expect(trace.tomas).toBeLessThanOrEqual(RESCUE.rideSpeed * DT + 1e-6);
     expect(trace.patient).toBeLessThanOrEqual(RESCUE.sledSpeed * DT + 1e-6);
     expect(trace.lead).toBeLessThanOrEqual(RESCUE.sledSpeed * DT + 1e-6);
 
     const t = r.times;
-    expect(t.rolledAt! < t.parkedAt! && t.parkedAt! < t.arrivedAt! && t.arrivedAt! < t.stabilizedAt!).toBe(true);
+    expect(t.rolledAt! < t.parkedAt! && t.parkedAt! < t.arrivedAt! && t.arrivedAt! < t.dugOutAt! && t.dugOutAt! < t.stabilizedAt!).toBe(true);
     expect(t.stabilizedAt! < t.packagedAt! && t.packagedAt! < t.hitchedAt! && t.hitchedAt! < t.deliveredAt!).toBe(true);
-    expect(t.stabilizedAt! - t.arrivedAt!).toBeCloseTo(TUNING.stabilizeSteps * TUNING.stabilizeStepSeconds, 0);
+    expect(t.dugOutAt! - t.arrivedAt!).toBeCloseTo(1 / DIG.tomasPerSecond, 0);
+    expect(t.stabilizedAt! - t.dugOutAt!).toBeCloseTo(TUNING.stabilizeSteps * TUNING.stabilizeStepSeconds, 0);
     expect(t.packagedAt! - t.stabilizedAt!).toBeCloseTo(RESCUE.packageSeconds, 0);
     expect(r.stabilizeStep).toBe(TUNING.stabilizeSteps);
 
@@ -324,6 +325,7 @@ describe('Tomas bringing the Lead down', () => {
     expect(s.radio.filter((m) => m.from === 'Tomas').map((m) => m.text.split('.')[0])).toEqual([
       expect.stringContaining('Responding from Summit Station with the sled'),
       expect.stringContaining('Off the snowmobile'),
+      'At the tree well',
       'With the Lead',
       'Lead is packaged',
       'Sled is hitched',
