@@ -3424,6 +3424,10 @@ export class WorldScene extends Phaser.Scene {
   private unseat(rider: RiderView): void {
     rider.chair.setVisible(false);
     this.lifted.delete(rider.gear);
+    // Otherwise the next airborne pose's positive lift puts the body back on the chair cable in Follow.
+    this.cabled.delete(rider.body);
+    this.cabled.delete(rider.gear);
+    this.cabled.delete(rider.chair);
   }
 
   /** Hangs something from the cable going up: drawn this far across and this far below the grip. */
