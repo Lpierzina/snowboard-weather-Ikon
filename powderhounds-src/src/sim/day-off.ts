@@ -1,3 +1,5 @@
+import { PublicTraffic } from './day-off-traffic';
+import type { TrafficClearance } from './day-off-traffic';
 import { DOG_SHUTTLE_SPEED, dogShuttleRoute } from './dog-shuttle';
 import { add, dist, lerp, normalize, sub } from './geometry';
 import type { Vec } from './geometry';
@@ -15,7 +17,7 @@ import { followPath } from './routes';
 import { FIRST_TRACKS_SEED } from './scenario';
 import type { Surface } from './snow';
 import { OK, no } from './types';
-import type { AbilityStatus, GuestState, Interaction, Result } from './types';
+import type { AbilityStatus, Interaction, Result } from './types';
 import { TourWeather } from './weather';
 
 export const DAY_OFF_LIMIT = 10;
@@ -81,10 +83,10 @@ interface Transfer {
  */
 export class DayOffSim extends MissionSim {
   private readonly changingWeather: TourWeather;
-  private readonly traffic: GuestState[];
+  private readonly traffic: PublicTraffic;
   private transfer: Transfer | null = null;
   private firstBoardedAt: number | null = null;
-  private trafficStarts = Infinity;
+  private firstTracksDone = false;
   private upperElevation = 0;
   private previousTurn: TurnPhase = 'glide';
   private boundaryNoticeAt = 0;
@@ -93,7 +95,7 @@ export class DayOffSim extends MissionSim {
     super(FIRST_TRACKS_SEED);
     const s = this.state;
     this.changingWeather = new TourWeather(this.scenario);
-    this.traffic = s.guests;
+    this.traffic = new PublicTraffic(this.scenario.seed, s.guests, this.guestBrains);
     s.guests = [];
     s.phase = 'day-off';
     s.liftRunning = true;
@@ -269,7 +271,6 @@ export class DayOffSim extends MissionSim {
     }
     this.say('Dispatch', 'Moxie is off the shuttle and back with you.', 'good');
     if (tr.id === MAIN.id) {
-      if (!this.day.firstSummit) this.trafficStarts = this.state.clock.shift + 8;
       this.day.firstSummit = true;
       this.day.line = null;
       this.day.lineReached = false;
@@ -281,13 +282,21 @@ export class DayOffSim extends MissionSim {
     this.day.stage = this.day.line ? 'riding' : 'choose-line';
   }
 
+  /** Rescue work the public has to keep clear of. None on an ordinary day off. */
+  protected trafficClearance(): TrafficClearance | null {
+    return null;
+  }
+
   private activateTraffic(dt: number): void {
     const s = this.state;
-    if (s.clock.shift < this.trafficStarts) return;
-    // Only one new rider at a time; the existing AI owns boarding and return laps.
-    const count = Math.min(this.traffic.length, 1 + Math.floor((s.clock.shift - this.trafficStarts) / 30), 3 + this.day.results.length * 2);
-    while (s.guests.length < count) s.guests.push(this.traffic[s.guests.length]);
-    this.stepGuestTraffic(dt);
+    // First chair and first tracks are the Lead's alone. The descent is over with its result, or back at the lodge without one.
+    this.firstTracksDone ||= this.day.firstSummit && (this.day.results.length > 0
+      || (this.atBase() && !this.transfer && !this.liftNetwork.locate('lead')));
+    this.traffic.step({
+      clock: s.clock.shift, firstTracksDone: this.firstTracksDone, runs: this.day.results.length,
+      guests: s.guests, zones: s.zones, weather: s.weather, liftRunning: s.liftRunning, network: this.liftNetwork,
+      rng: this.guestRng, lead: s.player.pos, moxie: s.moxie.pos, clearance: this.trafficClearance(),
+    }, dt);
     for (const id of Object.keys(ZONES) as ZoneId[]) s.zones[id].guestsInside = countGuestsIn(s.guests, id);
   }
 
