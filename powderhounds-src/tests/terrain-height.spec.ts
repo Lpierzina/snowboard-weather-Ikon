@@ -1,10 +1,10 @@
 // The height model the Dimensional Map is built from. It has to make the named terrain a shape and not a
 // shade, and it must not change the mountain the rules know: the same zones, routes and relief.
 
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { pointInPolygon } from '../src/sim/geometry';
+import { NATURAL_FEATURES } from '../src/sim/natural-features';
+import { groundAt } from '../src/sim/ride-air';
 import { crestY, elevation } from '../src/sim/relief';
 import { EDGES, KESTREL_RIBS, LANDMARKS, NODES, PLAY_BOUNDS, ROCKS, ZONES, gullyFloor, zoneAt } from '../src/sim/resort';
 import type { LandmarkId, ZoneId } from '../src/sim/resort';
@@ -184,14 +184,10 @@ describe('the height model leaves the mountain as it was', () => {
     }
   });
 
-  test('only snowmobile ground contact and snowcat lift clearance read the height model, not ski physics', () => {
-    const sim = join(import.meta.dirname, '..', 'src', 'sim');
-    const heightUsers = new Set(['snowmobile-ground.ts', 'snowcat-ground.ts']);
-    for (const name of readdirSync(sim)) {
-      if (!name.endsWith('.ts') || name === 'terrain-height.ts') continue;
-      const source = readFileSync(join(sim, name), 'utf8');
-      if (heightUsers.has(name)) expect(source, name).toMatch(/terrain-height/);
-      else expect(source, name).not.toMatch(/terrain-height/);
+  test('ride flight and rendered geometry read the same height at natural features', () => {
+    for (const { lip } of NATURAL_FEATURES) {
+      expect(groundAt(lip)).toBe(terrainHeight(lip.x, lip.y));
+      expect(groundAt(lip)).not.toBe(elevation(lip.x, lip.y));
     }
   });
 });

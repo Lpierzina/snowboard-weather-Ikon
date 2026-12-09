@@ -496,15 +496,29 @@ export function rideAccel(kind: RiderKind, speed: number, grade: number, surface
  * the ground will not carry them at all. `top` as in `rideAccel`.
  */
 export function steadySpeed(kind: RiderKind, grade: number, surface: Surface, top?: number): number {
-  if (rideAccel(kind, 0, grade, surface, 0, true, top) <= 0) return 0;
-  let low = 0;
-  let high = (top ?? RIDE[kind].down) * 2;
-  for (let i = 0; i < 16; i++) {
-    const mid = (low + high) / 2;
-    if (rideAccel(kind, mid, grade, surface, 0, true, top) > 0) low = mid;
-    else high = mid;
+  const T = RIDE[kind];
+  const feel = SNOW[surface];
+  const reach = top ?? T.down;
+  const glide = feel.glide + (surface === 'deep' ? T.float : 0);
+  const a = dragOf(T, reach) / (glide * glide);
+  const pull = T.gravity * grade - frictionOf(T, feel, surface);
+  const push = T.push * clamp(1 - Math.max(0, -grade) / T.climbGrade, 0, 1);
+  if (pull + push <= 0) return 0;
+  // Solve the brace-free quadratic first, then correct for speed-dependent snow shear.
+  const b = push / T.pushTo;
+  const coast = pull > 0 ? Math.sqrt(pull / a) : 0;
+  let speed = coast >= T.pushTo ? coast : 2 * (pull + push) / (b + Math.sqrt(b * b + 4 * a * (pull + push)));
+  for (let i = 0; i < 5; i++) {
+    const ratio = speed / reach;
+    const aero = AERO_SHARE;
+    const shear = (1 - aero) * Math.min(ratio, 1) ** 3;
+    const pushing = speed < T.pushTo;
+    const force = pull + (pushing ? push - b * speed : 0) - a * speed * speed * (aero + shear);
+    if (Math.abs(force) < 0.0001) break;
+    const derivative = a * speed * (2 * aero + (ratio < 1 ? 5 : 2) * shear) + (pushing ? b : 0);
+    speed += force / derivative;
   }
-  return (low + high) / 2;
+  return speed;
 }
 
 /**

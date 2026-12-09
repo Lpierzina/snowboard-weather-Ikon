@@ -567,6 +567,9 @@ describe('the feel of a ride', () => {
     expect(cues).toEqual([]);
     expect(haptics.diagnostics().status).toBe('suspended');
 
+    // Measure the live pass on the same groomed stretch; the first pass may
+    // now carry far enough to end at a different pitch or next to a tree.
+    expect(sim.goStation('groomed').ok).toBe(true);
     const edgesBefore = sim.state.player.ride!.edge;
     weave(8, true);
     const ticks = named(cues, 'carve-');
