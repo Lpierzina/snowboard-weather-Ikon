@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MissionSim } from '../src/sim/mission';
-import { RIDE, RIDE_RULES, newRide, rideAccel, stepRide, type RideInput } from '../src/sim/riding';
+import { RIDE, RIDE_RULES, newRide, rideAccel, steadySpeed, stepRide, type RideInput } from '../src/sim/riding';
 import { slopeAt } from '../src/sim/relief';
 import { FIRST_TRACKS_SEED } from '../src/sim/scenario';
 import { SNOW, SnowField, conditionsOf } from '../src/sim/snow';
@@ -26,6 +26,16 @@ function measured(kind: RiderKind, grade: number, tuck: number, previous = false
 }
 
 describe.each(['ski', 'board'] as const)('momentum on %s', (kind) => {
+  it('solves the sustained pace consistently with the shared force model', () => {
+    for (const grade of [-0.3, -0.02, 0, 0.03, 0.14, 0.45, 0.82]) {
+      for (const snow of ['tracked', 'deep'] as const) {
+        const speed = steadySpeed(kind, grade, snow);
+        expect(speed).toBeGreaterThanOrEqual(0);
+        expect(rideAccel(kind, speed, grade, snow)).toBeCloseTo(0, 3);
+      }
+    }
+  });
+
   it('carries measurably farther through a flat and retains speed on a moderate descent', () => {
     const flatBefore = measured(kind, 0, 0, true);
     const flatAfter = measured(kind, 0, 0);
