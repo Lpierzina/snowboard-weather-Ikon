@@ -23,6 +23,7 @@
 // goes to where the Lead was last seen. He probes out to a strike, digs, and only then has a patient to stabilise.
 
 import type { LeadResponseBlock } from './control';
+import type { TrafficClearance } from './day-off-traffic';
 import { EVAC, VITALITY, conditionOf, drainPatient } from './evacuation';
 import { footRoute } from './foot-route';
 import type { FootPoint } from './foot-route';
@@ -281,6 +282,22 @@ export class DayOffRescue {
 
   private get rescue(): DayOffRescueState | null {
     return this.host.state.dayOff?.rescue ?? null;
+  }
+
+  /** Reserve only the active response, not every road the crew could have considered. */
+  trafficClearance(): TrafficClearance | null {
+    const r = this.rescue;
+    if (!r || r.stage === 'handed-off') return null;
+    const { tomas, patient } = this.host.state;
+    const routes: Vec[][] = [];
+    if (tomas.pathIndex < tomas.path.length) routes.push([tomas.pos, ...tomas.path.slice(tomas.pathIndex)]);
+    if (this.long) routes.push([tomas.pos, ...this.long.points.slice(this.long.i).map((p) => p.pos)]);
+    else if (this.walk?.via) routes.push([tomas.pos, this.walk.via]);
+    return {
+      site: patient?.pos ?? r.at,
+      responders: r.alarm ? [tomas.pos, ...(r.parked ? [r.parked.pos] : [])] : [],
+      routes,
+    };
   }
 
   /**

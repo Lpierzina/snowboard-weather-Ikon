@@ -2,6 +2,7 @@ import { PublicTraffic } from './day-off-traffic';
 import type { TrafficClearance } from './day-off-traffic';
 import { DayOffRescue } from './day-off-rescue';
 import type { DayOffRescueState, HazardReport } from './day-off-rescue';
+import { daySlideCarry, daySlideContact, type DaySlideContact } from './day-off-slide';
 import { DAY_OFF_LIMIT, DAY_OFF_LINE_IDS, DAY_OFF_RULES, measureClock, measureClosed, measureHike, measureRide, newRun, readLanding, runQualifies, sealRun } from './day-off-scoring';
 import type { DayOffLine, DayOffResult, RunMeasure } from './day-off-scoring';
 import { DOG_SHUTTLE_SPEED, dogShuttleRoute } from './dog-shuttle';
@@ -151,6 +152,9 @@ export class DayOffSim extends MissionSim {
   private driftLoad = 0;
   // Someone already inside a sector as a live release shuts it can leave. This is not a new entry permission.
   private slideExit: ZoneId | null = null;
+  private dogExit: ZoneId | null = null;
+  private dogInsideTimberline = false;
+  private slideCarry: DaySlideContact | null = null;
   private handingOver = false;
   private readonly rescue = new DayOffRescue({
     state: this.state,
@@ -341,11 +345,6 @@ export class DayOffSim extends MissionSim {
     return this.rescue.buried();
   }
 
-  /** Moxie works the debris of the slope that took the Lead, shut as it is: it has already slid. */
-  protected override dogGroundOpen(p: Vec): boolean {
-    return super.dogGroundOpen(p) || (!!this.day.rescue?.slideZone && zoneAt(p)?.id === this.day.rescue.slideZone);
-  }
-
   /** The Lead cannot be played, whatever would normally hold the switch up. The fall's own "unhurt" line is taken back. */
   private handToMoxie(): void {
     this.dropRun();
@@ -454,7 +453,7 @@ export class DayOffSim extends MissionSim {
 
   /** Rescue work the public has to keep clear of. None on an ordinary day off. */
   protected trafficClearance(): TrafficClearance | null {
-    return null;
+    return this.rescue.trafficClearance();
   }
 
   private activateTraffic(dt: number): void {
@@ -493,7 +492,36 @@ export class DayOffSim extends MissionSim {
       this.slideExit = id;
       if (this.day.current) measureClosed(this.day.current);
     }
+    if (zoneAt(s.moxie.pos)?.id === id && s.zones[id].status === 'open') this.dogExit = id;
     this.naturalReleases();
+  }
+
+  private slideReachedLead(from: Vec, to: Vec, dt: number): boolean {
+    const hit = daySlideContact(this.state.slides, from, to, dt);
+    if (!hit) return false;
+    const p = this.state.player;
+    const before = p.pos;
+    p.pos = hit.at;
+    if (!this.reportCaught(hit.zoneId).ok) {
+      p.pos = before;
+      return false;
+    }
+    this.slideCarry = hit;
+    this.slideExit = null;
+    return true;
+  }
+
+  private carryLead(): void {
+    const carry = this.slideCarry;
+    if (!carry) return;
+    const s = this.state;
+    const slide = s.slides.find((entry) => entry.id === carry.id);
+    const at = daySlideCarry(carry, slide?.progress ?? 1);
+    s.player.pos = slide ? at : nearestClear(at);
+    if (s.player.ride) s.player.ride.pos = s.player.pos;
+    if (slide) return;
+    this.slideCarry = null;
+    this.reportBuried();
   }
 
   protected override allowsRideFlight(at: Vec): boolean {
@@ -501,7 +529,12 @@ export class DayOffSim extends MissionSim {
   }
 
   protected override dogGroundOpen(at: Vec): boolean {
-    return super.dogGroundOpen(at) && !(timberlineShut(this.state.timberline) && onTimberline(at));
+    if (!this.dogInsideTimberline && timberlineShut(this.state.timberline) && onTimberline(at)) return false;
+    const id = zoneAt(at)?.id;
+    const rescueZone = this.day.rescue?.slideZone;
+    // Let her leave a newly closed bowl and search a spent release, but never send her into the live flow.
+    return super.dogGroundOpen(at) || (!!id && (id === this.dogExit
+      || (id === rescueZone && !this.state.slides.some((slide) => slide.zoneId === id))));
   }
 
   private measure(from: Vec, out: RideResult | null, dt: number): void {
@@ -672,15 +705,16 @@ export class DayOffSim extends MissionSim {
         }
         break;
       }
-      if (!out || !this.rescue.observeRide(entering, out)) this.measure(before, out, dt);
+      if (!this.slideReachedLead(before, p.pos, dt) && (!out || !this.rescue.observeRide(entering, out))) this.measure(before, out, dt);
       this.insideTimberline = onTimberline(p.pos);
       if (this.slideExit && zoneAt(p.pos)?.id !== this.slideExit) this.slideExit = null;
     } else if (s.control.owner === 'moxie') {
       this.stopLead();
-      this.leadStatus('Lead is waiting for Moxie');
+      if (!transported && !this.transfer && !this.slideReachedLead(p.pos, p.pos, dt)) this.leadStatus('Lead is waiting for Moxie');
     }
     if (this.day.stage === 'finished') return;
     this.stepSlides(dt);
+    this.carryLead();
     this.activateTraffic(dt);
     if (!this.transfer) this.stepMoxieControl(dt, {
       playerPos: p.pos, playerFacing: p.facing, playerMode: p.mode, catPos: s.cat.pos,
@@ -691,6 +725,8 @@ export class DayOffSim extends MissionSim {
     });
     // What the player can do for the Lead goes where Moxie's own prompt goes, except while she has a scent to work: that is hers to say.
     if (this.day.rescue?.prompt && s.control.owner === 'moxie' && !this.rescue.scent()) s.control.moxie.interaction = this.day.rescue.prompt;
+    this.dogInsideTimberline = onTimberline(s.moxie.pos);
+    if (this.dogExit && zoneAt(s.moxie.pos)?.id !== this.dogExit) this.dogExit = null;
     this.trackLandmarks();
   }
 }
