@@ -591,6 +591,69 @@ describe('the feel of a ride', () => {
   });
 });
 
+describe('pushing and tucking', () => {
+  const ridingState = (gear: 'ski' | 'board', patch: Partial<RideState> = {}): MissionState => {
+    const state = shiftState();
+    state.player.gear = gear;
+    state.player.mode = 'ski';
+    state.player.ride = { ...newRide(gear, state.player.pos), speed: 60, ...patch };
+    return state;
+  };
+
+  it('feels a board’s one-foot kick apart from a pole push, both under every alert', () => {
+    for (const [gear, pattern] of [['ski', 'ride-push'], ['board', 'ride-kick']] as const) {
+      const sink = new Sink();
+      new SimHaptics(sink).handleEvent(event({ kind: 'ride', cue: 'push', at: { x: 0, y: 0 } }), ridingState(gear));
+      expect(sink.ids).toEqual([pattern]);
+    }
+    const kick = HAPTIC_PATTERNS['ride-kick'];
+    const pole = HAPTIC_PATTERNS['ride-push'];
+    // The kick is on the heavy motor, the pole plant on the light one.
+    expect(Math.max(...kick.segments.map((g) => g.strong ?? 0))).toBeGreaterThan(Math.max(...pole.segments.map((g) => g.strong ?? 0)));
+    for (const alert of ['guest-separated', 'avalanche-warning', 'moxie-alert', 'day-incident'] as const) {
+      expect(kick.priority).toBeLessThan(HAPTIC_PATTERNS[alert].priority);
+      expect(HAPTIC_PATTERNS['ride-tuck'].priority).toBeLessThan(HAPTIC_PATTERNS[alert].priority);
+    }
+  });
+
+  it('settles once into a tuck at speed, and not again until the rider has stood up', () => {
+    const sink = new Sink();
+    const haptics = new SimHaptics(sink);
+    const state = ridingState('ski');
+    const ride = state.player.ride!;
+    const tucks = (): number => sink.ids.filter((id) => id === 'ride-tuck').length;
+    const at = (tuck: number, speed = 60): void => {
+      ride.tuck = tuck;
+      ride.speed = speed;
+      haptics.observe(state);
+    };
+    at(0);
+    expect(tucks()).toBe(0);
+    at(0.8);
+    expect(tucks()).toBe(1);
+    at(1);
+    at(0.4);
+    at(0.9);
+    expect(tucks()).toBe(1);
+    at(0.1);
+    at(0.9);
+    expect(tucks()).toBe(2);
+    // Crouched standing still is nothing to feel.
+    at(0.1, 5);
+    at(0.9, 5);
+    expect(tucks()).toBe(2);
+    // With riding vibration off it is not felt at all.
+    const quiet = new Sink();
+    const off = new SimHaptics(quiet);
+    off.setIntensity(0, 1);
+    const still = ridingState('ski', { tuck: 0 });
+    off.observe(still);
+    still.player.ride!.tuck = 1;
+    off.observe(still);
+    expect(quiet.ids.filter((id) => id === 'ride-tuck')).toEqual([]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Whole runs
 // ---------------------------------------------------------------------------

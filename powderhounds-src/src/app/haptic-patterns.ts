@@ -11,6 +11,8 @@ export type HapticPatternId =
   | 'ride-impact'
   | 'ride-tumble'
   | 'ride-push'
+  | 'ride-kick'
+  | 'ride-tuck'
   | 'ride-takeoff'
   | 'ride-land'
   | 'ride-hard-land'
@@ -148,6 +150,13 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   }),
   // --- the ride ---------------------------------------------------------------
   'ride-push': pattern('ride-push', 18, { segments: [{ ms: 56, weak: .22, to: { weak: .05 } }], cooldownMs: 300 }),
+  /**
+   * A board's one-foot kick: not a pole plant's light tick but one low shove through the back foot, on the heavy motor.
+   * Felt apart from the pole push without looking.
+   */
+  'ride-kick': pattern('ride-kick', 18, { segments: [{ ms: 34 }, { ms: 70, strong: .26, weak: .08, to: { strong: .04, weak: 0 } }], cooldownMs: 340 }),
+  /** Folded into a tuck: the faintest settle on the light motor, once, as the drag comes off. Under every other cue. */
+  'ride-tuck': pattern('ride-tuck', 12, { segments: [{ ms: 90, weak: .12, to: { weak: .02 } }], retrigger: 'ignore', cooldownMs: 1600 }),
   'ride-takeoff': pattern('ride-takeoff', 23, { segments: [{ ms: 52, weak: .38, to: { weak: .08 } }], cooldownMs: 180 }),
   'ride-land': pattern('ride-land', 29, { segments: [{ ms: 60, strong: .37, weak: .24 }, { ms: 46, weak: .12 }], cooldownMs: 180 }),
   'ride-hard-land': pattern('ride-hard-land', 35, { segments: [{ ms: 85, strong: .67, weak: .27 }, { ms: 68, strong: .22 }], cooldownMs: 220 }),

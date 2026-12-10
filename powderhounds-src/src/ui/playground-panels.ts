@@ -61,7 +61,8 @@ export function rideState(app: App): { text: string; cls: string } {
   if (ride.pushPose > 0) return { text: p.gear === 'ski' ? 'Pole plant' : 'One-foot push', cls: 'accel' };
   if (ride.speed < 3) return ride.stalled > 0 && ride.grade < -0.01 ? { text: 'Stopped: out of momentum', cls: 'stalled' } : { text: 'Stopped', cls: 'stopped' };
   if (ride.phase === 'brake' || ride.braking > 0.25) return { text: 'Braking', cls: 'brake' };
-  if (ride.tuck > 0.5) return { text: 'Tucked', cls: 'glide' };
+  // A tuck says what it buys: less drag, nothing else.
+  if (ride.tuck > 0.5) return { text: 'TUCK — Reduced Drag', cls: 'tuck' };
   const accel = app.rideHud.accel;
   if (ride.grade < -0.02 && accel < -1.5) return { text: 'Uphill: losing speed', cls: 'climb' };
   if (ride.phase === 'carve' || ride.phase === 'engage') return { text: `Carving ${ride.side < 0 ? 'left' : 'right'}`, cls: 'carve' };
@@ -177,6 +178,8 @@ export function rideTutorial(app: App): string {
     <ul class="hint__rows">
       ${row('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Steer. Downhill for speed, across to slow')}
       ${row('<kbd>B</kbd>', 'Brake. Let go to glide to a stop')}
+      ${row('<kbd>Z</kbd>', `Hold at low speed: ${app.sim.state.player.gear === 'board' ? 'one-foot kick' : 'pole push'}`)}
+      ${row('<kbd>X</kbd>', 'Jump (pop) once you have approach speed')}
       ${row('<kbd>V</kbd>', 'Walk / Hike when the hill takes your speed')}
       ${tour ? row('<kbd>G</kbd>', 'Ride the marked line') : ''}
       ${tour ? row('<kbd>R</kbd><kbd>T</kbd>', 'Hold / Regroup, Follow Me') : ''}

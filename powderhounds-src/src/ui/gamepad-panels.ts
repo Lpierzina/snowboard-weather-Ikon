@@ -1,6 +1,7 @@
 import type { App } from '../app/app';
 import { padGlyph } from '../app/gamepad-ui';
 import type { GamepadSettings } from '../app/gamepad';
+import { padRideHelpRows, padRideHelpShown } from '../app/pad-ride-help';
 import { probeTakesA } from '../app/probe-pad';
 import { rosterWord } from '../app/roster';
 import { actionLabel } from '../app/touch';
@@ -43,7 +44,7 @@ export function gamepadPrompts(app: App): string {
   const action = app.sim.currentInteraction();
   const riderA = action ? esc(actionLabel(action, app.sim.state).title)
     : app.sim.canPropelRide() ? player.gear === 'ski' ? 'Hold: Pole push' : 'Hold: Kick push'
-    : app.sim.canPopRide() ? 'Pop' : 'Interact';
+    : app.sim.canPopRide() ? 'Jump' : 'Interact';
   const glyphs = (rows: readonly (readonly [string, string])[]): string =>
     rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');
   if (app.modal || paused || app.padHud) {
@@ -70,7 +71,7 @@ export function gamepadPrompts(app: App): string {
           ['X', sled?.status === 'tipped' || sled?.status === 'crashed' ? 'Right sled' : 'Hold + steer: pivot'],
           ...(sled && (canRockSnowmobile(sled) || (sled.status === 'bogged' && !isSnowmobileDeepStuck(sled))) ? [['B', 'Rock']] : []),
           ['A', 'Dismount stopped'], ['D-pad ↑', 'Commands']]
-          : app.dayOff ? [['A', riderA], ...(player.mode === 'ski' && !player.hike ? [['RB', 'Pop']] : []), ['D-pad ↑', 'Day controls']]
+          : app.dayOff ? [['A', riderA], ...(player.mode === 'ski' && !player.hike ? [['RB', 'Jump']] : []), ['D-pad ↑', 'Day controls']]
           : [['A', probeTakesA(app) ? 'Ping' : riderA], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),
@@ -97,7 +98,19 @@ export function gamepadStatus(app: App): string {
   }
   const guest = selectedGuestText(app);
   const gp = app.settings.gamepad;
-  return `${card}${probePadTutorial(app, gp.enabled && gp.vibration)}${guest ? `<div class="pad-status" role="status">${esc(guest)}</div>` : ''}`;
+  return `${card}${padRideHelp(app)}${probePadTutorial(app, gp.enabled && gp.vibration)}${guest ? `<div class="pad-status" role="status">${esc(guest)}</div>` : ''}`;
+}
+
+/** First Tracks' first run with a controller: every riding control on one card, until B puts it away. */
+export function padRideHelp(app: App): string {
+  if (!padRideHelpShown(app)) return '';
+  const gear = app.sim.state.player.gear;
+  const rows = padRideHelpRows(gear).map(([button, text]) => `<li><span class="pad-ride-help__key">${padGlyph(button)}</span><span>${esc(text)}</span></li>`).join('');
+  return `<div class="pad-ride-help" role="note" data-key="pad-ride-help">
+    <b class="pad-ride-help__title">Riding with a controller · ${gear === 'ski' ? 'skis' : 'snowboard'}</b>
+    <ul>${rows}</ul>
+    <p class="pad-ride-help__foot"><span>${padGlyph('View')} Map ${padGlyph('Menu')} Pause</span><b>${padGlyph('B')} Got it</b></p>
+  </div>`;
 }
 
 export function commandsOverlay(app: App): string {
