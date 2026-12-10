@@ -15,7 +15,7 @@ import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, poly
 import { leanWithLook, LookRig, TACTICAL_ZOOM, tourAlerting, type SnowcatCameraMode } from '../app/camera';
 import { catMotion } from '../app/cat-drive';
 import { droneAirborne } from '../sim/drone';
-import { findLiftRider, liftAccepting, liftPosition, LIFTS, unloadPosition } from '../sim/lifts';
+import { findLiftRider, liftAccepting, liftPosition, liftStatusWord, LIFTS, unloadPosition } from '../sim/lifts';
 import type { LiftDefinition, LiftId, LiftOperation, LiftPassenger, LiftRider } from '../sim/lifts';
 import { snowParticleCount } from '../sim/weather';
 import { TUNING } from '../sim/mission';
@@ -63,7 +63,7 @@ import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
 import type { Terrain, TerrainProbe } from './terrain3d';
 import { createTerrain, probeTerrain } from './terrain3d';
-import { TOW_LINES, TowLifts, towHeading } from './tow-lifts';
+import { TOW_LINES, TowLifts, towHeading, towNear } from './tow-lifts';
 import type { Box } from './terrain3d/projection';
 import type { WarpState } from './terrain3d/warp-graphics';
 import { WarpGraphics } from './terrain3d/warp-graphics';
@@ -479,6 +479,10 @@ export class WorldScene extends Phaser.Scene {
   /** The surface tows: their supports, ropes and handles, and their marks on the map. */
   private tows!: TowLifts;
   private towLabels: { id: LiftId; label: Label; shown: string }[] = [];
+  /** The tow under the pointer on a map, and the one last clicked: both drawn lit, their names placed first. */
+  private towHover: LiftId | null = null;
+  private towPicked: LiftId | null = null;
+  private pointerScreen: Vec | null = null;
   /** Where the lift network has the Lead this frame: in a queue, aboard, or neither. */
   private leadTransit: ReturnType<typeof findLiftRider> = null;
   private guestRiders = new Map<number, { tour: LiftRider; patrol: LiftRider }>();
@@ -1876,10 +1880,11 @@ export class WorldScene extends Phaser.Scene {
     }
     // The tows are named a little way past the middle of their lines, clear of the road they run beside at first.
     for (const { def } of TOW_LINES) {
-      const text = this.makeText(def.name, 10.5, TOW_TINT.ready, 'italic bold');
-      const label: Label = { key: `lift:${def.id}`, text, pos: pointAlong(def.path, def.length * 0.58), offsetPx: 4, minZoom: 0.24, field: false, landmark: null, zone: null, rank: 6.6, required: false, icon: null, alternates: [] };
+      // Named with their state at every zoom, and in the field view too: a surface lift is easy to miss beside the chair.
+      const text = this.makeText(`${def.name} · Operating`, 11, TOW_TINT.ready, 'italic bold');
+      const label: Label = { key: `lift:${def.id}`, text, pos: pointAlong(def.path, def.length * 0.58), offsetPx: 4, minZoom: 0, field: true, landmark: null, zone: null, rank: 4.6, required: true, icon: null, alternates: [] };
       this.labels.push(label);
-      this.towLabels.push({ id: def.id, label, shown: 'ready' });
+      this.towLabels.push({ id: def.id, label, shown: 'Operating' });
     }
     for (const key of ['You', 'Moxie', 'Tomas', 'Snowcat', 'Helicopter', 'Drone', 'Patient', 'Search area', 'Last seen', 'Group', 'Sled', 'tour-selected', 'tour-next']) {
       this.actorLabels.set(key, this.makeText(key, 11.5, '#ffe2a8'));
@@ -2005,6 +2010,7 @@ export class WorldScene extends Phaser.Scene {
         this.zoomOps(factor, { x, y });
       },
       hover: (point) => {
+        this.pointerScreen = point ? { x: point.x, y: point.y } : null;
         if (!point) {
           app.pointerWorld = null;
           return;
@@ -2034,7 +2040,17 @@ export class WorldScene extends Phaser.Scene {
           return;
         }
         const ordered = !tap.secondary && app.view === 'field' && usable() && app.targeting === null;
-        app.worldClick(pos, tap.secondary, this.hitTest(pos, screen, tap.kind !== 'mouse'));
+        const hit = this.hitTest(pos, screen, tap.kind !== 'mouse');
+        // A click on a tow's line, clear of any landmark, picks the tow: it is lit and named with its state.
+        if (app.view === 'ops' && !placing && !marker && !tap.secondary && app.targeting === null && usable() && !app.sim.state.paused) {
+          const tow = hit.landmark ? null : towNear(screen, tap.kind !== 'mouse' ? 22 : 12, (p) => this.worldToScreen(p));
+          if (tow) {
+            this.pickTow(tow);
+            return;
+          }
+          this.towPicked = null;
+        }
+        app.worldClick(pos, tap.secondary, hit);
         // The ring marks a place the patroller was sent. A tap that placed a target sent nobody.
         if (ordered) this.rings.push({ pos, born: app.now, life: 0.5, color: 0xffffff, maxRadius: 26 });
       },
@@ -4607,10 +4623,26 @@ export class WorldScene extends Phaser.Scene {
    * The trail network and the lift, drawn live from the route data under every sprite.
    * Four line styles: a solid white run, an amber dashed cat track, a dotted patrol traverse, a green dashed ski trail.
    */
+  /** A tow picked on the map: lit, its name placed first, and what it is said once. Nothing else is selected with it. */
+  private pickTow(id: LiftId): void {
+    const app = this.app;
+    const def = LIFTS[id];
+    const op = app.sim.state.lifts[id];
+    const top = (Object.keys(LANDMARKS) as LandmarkId[]).find((l) => dist(LANDMARKS[l].pos, def.top) < 1);
+    this.towPicked = id;
+    app.selection = { zone: null, landmark: null };
+    app.tourMarker = null;
+    app.toast(`${def.name} · ${liftStatusWord(op)} · surface tow: load at the foot, unload at ${top ? LANDMARKS[top].name : 'the top'}${op.reason && !liftAccepting(op) ? ` · ${op.reason}` : ''}`, liftAccepting(op) ? 'info' : 'warn');
+    app.sound.play('click');
+  }
+
   private drawTrails(s: MissionState): void {
     const g = this.trails;
     g.clear();
     const e = this.app.camera.blend;
+    // The tow under the pointer is looked for only on the map, and only while nothing is held over it.
+    this.towHover = this.app.view === 'ops' && this.pointerScreen && !this.app.modal ? towNear(this.pointerScreen, 12, (p) => this.worldToScreen(p)) : null;
+    if (this.towPicked && (this.app.view !== 'ops' || this.app.selection.zone || this.app.selection.landmark)) this.towPicked = null;
     if (e < 0.02) return;
     const px = 1 / this.cameras.main.zoom;
     g.setAlpha(e);
@@ -4673,7 +4705,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     // The tows: a line of handles in each tow's state colour, running while its rope is turning.
-    this.tows.drawMap(g, s.lifts, px, this.detail, this.app.settings.reducedMotion);
+    this.tows.drawMap(g, s.lifts, px, this.detail, this.app.settings.reducedMotion, new Set([this.towHover, this.towPicked].filter((id): id is LiftId => id !== null)));
 
     // Trails buried by dense debris.
     for (const debris of s.debris) {
@@ -5064,6 +5096,15 @@ export class WorldScene extends Phaser.Scene {
     this.leaders.clear();
     this.labelBoxes = [];
 
+    // Each tow's name carries its state, on the map and in the field view alike.
+    for (const tow of this.towLabels) {
+      const op = s.lifts[tow.id];
+      const shown = liftStatusWord(op);
+      if (shown === tow.shown) continue;
+      tow.shown = shown;
+      tow.label.text.setText(`${LIFTS[tow.id].name} · ${shown}`).setColor(TOW_TINT[liftAccepting(op) ? 'ready' : op.status]);
+    }
+
     if (this.app.camera.blend <= 0.5) {
       // Field view: a name under each place, nothing else.
       for (const label of this.labels) {
@@ -5084,21 +5125,13 @@ export class WorldScene extends Phaser.Scene {
     const specs: LabelSpec[] = [];
     const obstacles: Rect[] = [...this.app.hudRects];
 
-    // A tow that is not taking riders says so beside its name.
-    for (const tow of this.towLabels) {
-      const op = s.lifts[tow.id];
-      const shown = liftAccepting(op) ? 'ready' : op.status;
-      if (shown === tow.shown) continue;
-      tow.shown = shown;
-      tow.label.text.setText(shown === 'ready' ? LIFTS[tow.id].name : `${LIFTS[tow.id].name} · ${shown.replaceAll('-', ' ')}`).setColor(TOW_TINT[shown]);
-    }
-
     for (const label of this.labels) {
       const chosen = (label.landmark !== null && (selection.landmark === label.landmark || s.waypoint?.landmarkId === label.landmark)) || (label.zone !== null && selection.zone === label.zone);
       const wanted = label.landmark !== null && objective.has(label.landmark);
       const anchor = this.worldToScreen(label.pos);
       if (!(zoom >= label.minZoom || chosen || wanted) || !near(anchor)) continue;
-      const priority = chosen ? 1 : wanted ? 1.2 : label.rank;
+      const towLit = label.key === `lift:${this.towHover}` || label.key === `lift:${this.towPicked}`;
+      const priority = chosen || towLit ? 1 : wanted ? 1.2 : label.rank;
       if (label.zone !== null) {
         const style = this.zoneStyle(s, label.zone);
         const chip = CHIP[style];

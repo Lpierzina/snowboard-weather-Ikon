@@ -9,7 +9,7 @@ import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
 import { ENCOUNTER_FIXTURES } from '../sim/fixtures';
-import { findLiftRider, LIFTS, LIFT_IDS, liftAccepting } from '../sim/lifts';
+import { findLiftRider, LIFTS, LIFT_IDS, liftAccepting, liftStatusWord } from '../sim/lifts';
 import { STABILIZE_STEPS, TUNING, rescueProgress } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { LANDMARKS, MANAGED_ZONE_IDS, NODES, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
@@ -951,7 +951,7 @@ export function mapTools(app: App): string {
     <span><i class="lg lg--open"></i>Open to guests</span><span><i class="lg lg--closed"></i>Closed</span><span><i class="lg lg--recheck"></i>Needs recheck</span><span><i class="lg lg--oob"></i>Out of bounds</span>
     ${LIFT_IDS.map((id) => {
       const op = app.sim.state.lifts[id];
-      return `<span title="${esc(op.reason || `${op.queue.length} waiting`)}"><i class="lg lg--${liftAccepting(op) ? 'open' : 'closed'}"></i>${LIFTS[id].name} · ${op.status.replaceAll('-', ' ')}</span>`;
+      return `<span title="${esc(op.reason || `${op.queue.length} waiting`)}"><i class="lg lg--${liftAccepting(op) ? 'open' : 'closed'}"></i>${LIFTS[id].name} · ${liftStatusWord(op)}</span>`;
     }).join('')}
     <span class="legend__tip">Open is access, not a snowpack verdict. ${touch ? 'Tap a zone or landmark, then Set Waypoint · drag to move · pinch to zoom' : 'Click a zone or landmark · right-click sets a waypoint · drag and scroll to move'}</span>
   </div>`;
