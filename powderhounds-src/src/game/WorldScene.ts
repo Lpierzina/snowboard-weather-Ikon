@@ -15,8 +15,8 @@ import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, poly
 import { leanWithLook, LookRig, TACTICAL_ZOOM, tourAlerting, type SnowcatCameraMode } from '../app/camera';
 import { catMotion } from '../app/cat-drive';
 import { droneAirborne } from '../sim/drone';
-import { findLiftRider, liftAccepting, liftPosition, LIFTS } from '../sim/lifts';
-import type { LiftId, LiftOperation, LiftPassenger, LiftRider } from '../sim/lifts';
+import { findLiftRider, liftAccepting, liftPosition, LIFTS, unloadPosition } from '../sim/lifts';
+import type { LiftDefinition, LiftId, LiftOperation, LiftPassenger, LiftRider } from '../sim/lifts';
 import { snowParticleCount } from '../sim/weather';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
@@ -55,6 +55,9 @@ import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
 import { airGather, airPitch, pushContact, pushLands, rideMotion } from './characters/ride-motion';
 import type { RiderLook, RiderMotionFit, RiderPose } from './characters/rider-art';
+import { riderJoints } from './characters/rider-art';
+import { directionAngle, directionIndex } from './characters/pose';
+import { CHAIR_ART, CHAIR_SEAT, anchorForSeat, boardBlend, chairFrame, gearPlace, chairPlace, chairRiders, chairWidth, pelvisPlace, seatedArt, unloadBlend, type SeatedArt } from './chair-seat';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
@@ -72,11 +75,11 @@ const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, tra
 const CABLE_HEIGHT = 166;
 /**
  * A chair on the Summit Express. The cable going up runs this far to the left of the lift line as the field view
- * draws it; riders sit this far below the grip, their skis or board a little lower; riders who boarded together
- * share the one chair, this far apart along its bench, and the chair is drawn this much wider for each of them.
+ * draws it. Where riders sit on it, and which way they face, is `chair-seat.ts`'s to say.
  */
-const CHAIR = { cable: 27, seat: 62, gear: 63, pitch: 13, widen: 0.36 } as const;
-const ALONE = { index: 0, count: 1 } as const;
+const CHAIR = { cable: 27 } as const;
+/** The Summit Express chair's own frame: up its line. */
+const CHAIR_FRAME = chairFrame(LIFTS['summit-express']);
 /** How a tow's name reads on the map while it is not taking riders. */
 const TOW_TINT: Record<LiftOperation['status'], string> = {
   ready: '#d9f3ee',
@@ -227,6 +230,33 @@ interface Rut {
   by: number;
   board: boolean;
   born: number;
+}
+
+/** Something hung from the chairlift's rope, and where (see `chair-seat.ts` for the chair's own frame). */
+interface Hung {
+  /** Which rope: -1 going up, 1 coming back. */
+  side: number;
+  /** The picture's own offset across the screen from its anchor; and how far below the grip its anchor hangs. */
+  dx: number;
+  drop: number;
+  /** In the chair's frame: up the line and along the bench, in world units. */
+  along: number;
+  across: number;
+  /** The grip's place up the lift line (map y), for an object not drawn at the grip itself. */
+  y?: number;
+}
+
+/** A rider's chair on the Summit Express, as `seatRider` draws it. */
+interface ChairRide {
+  over: Vec;
+  slot: number;
+  capacity: number;
+  first: boolean;
+  elapsed: number;
+  duration: number;
+  returning?: boolean;
+  /** Where the network will let them off: null for a rider it does not carry. */
+  unloadAt: Vec | null;
 }
 
 interface RiderView {
@@ -443,7 +473,9 @@ export class WorldScene extends Phaser.Scene {
    * What hangs from the chairlift's cable: which cable (-1 going up, 1 coming back), and where the object is drawn
    * from the grip, in map units. The Dimensional Map hangs these from the cable the terrain renderer draws.
    */
-  private cabled = new WeakMap<object, { side: number; dx: number; drop: number }>();
+  private cabled = new WeakMap<object, Hung>();
+  /** A seated figure's pelvis and boots in its own picture, for each look and direction it has been painted at. */
+  private seatedArts = new Map<string, SeatedArt>();
   /** The surface tows: their supports, ropes and handles, and their marks on the map. */
   private tows!: TowLifts;
   private towLabels: { id: LiftId; label: Label; shown: string }[] = [];
@@ -890,7 +922,9 @@ export class WorldScene extends Phaser.Scene {
       this.movedAt.push(obj.x, obj.y);
       const hung = lift > 0 ? this.cabled.get(obj) : undefined;
       if (hung) {
-        const [x, y, h] = terrain.lift.cable(gy, hung.side);
+        const [cx, cy, h] = terrain.lift.cable(hung.y ?? gy, hung.side);
+        const x = cx + CHAIR_FRAME.forward.x * hung.along + CHAIR_FRAME.across.x * hung.across;
+        const y = cy + CHAIR_FRAME.forward.y * hung.along + CHAIR_FRAME.across.y * hung.across;
         projection.project(x, y, h - 4, out);
         obj.x += (out.x + hung.dx - obj.x) * t;
         obj.y += (out.y + hung.drop - obj.y) * t;
@@ -1102,8 +1136,15 @@ export class WorldScene extends Phaser.Scene {
       const speed = chair ? lift.speed : outside ? Math.abs(app.catGauge.speed)
         : lead ? (p.mode === 'ski' && !p.hike ? p.ride?.speed ?? 0 : motion?.speed ?? 0) : played ? d.speed : this.moxieSpeed;
       const heading = chair ? Math.atan2(lift.top.y - lift.base.y, lift.top.x - lift.base.x) : view.yaw;
-      const chairClearance = chair
-        ? Math.max(0, chase.lift.cable(p.pos.y, -1)[2] - 4 - CHAIR.seat - chase.ground(p.pos.x, p.pos.y)) : null;
+      // Seated, the camera frames the Lead on their own seat of the chair: the boots hang about a lower leg under the bench.
+      let seatAt: Vec | null = null;
+      let chairClearance: number | null = null;
+      if (chair) {
+        const [cx, cy, rope] = chase.lift.cable(lift.path[0].y + (lift.path[1].y - lift.path[0].y) * clamp(chair.elapsed / lift.duration, 0, 1), -1);
+        const place = pelvisPlace(lift.capacity, chair.slot);
+        seatAt = { x: cx + CHAIR_FRAME.forward.x * place.along + CHAIR_FRAME.across.x * place.across, y: cy + CHAIR_FRAME.forward.y * place.along + CHAIR_FRAME.across.y * place.across };
+        chairClearance = Math.max(0, rope - 4 - place.drop - 12 * CHAIR_SEAT.body - chase.ground(seatAt.x, seatAt.y));
+      }
       // On skis or a board the Lead's own momentum frames the shot: how high they are, how low, and where they are going.
       const riding = lead && !chair && p.mode === 'ski' && !p.hike && p.ride ? rideMotion(p.ride) : null;
       const sampleGroup = lead && app.now >= this.groupSampleAt;
@@ -1124,7 +1165,7 @@ export class WorldScene extends Phaser.Scene {
         width: this.scale.width,
         height: this.scale.height,
         clear: app.clear,
-        pos: outside ? s.cat.pos : lead ? p.pos : m.pos,
+        pos: outside ? s.cat.pos : lead ? seatAt ?? p.pos : m.pos,
         heading: follow ? heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
         speed,
         jump: outside ? 0 : lead ? chairClearance ?? motion?.clearance ?? riding?.air?.height ?? 0 : jump,
@@ -1395,7 +1436,11 @@ export class WorldScene extends Phaser.Scene {
       }
       const hung = lift > 0 ? this.cabled.get(obj) : undefined;
       if (hung) {
-        const [x, y, height] = chase.lift.cable(gy, hung.side);
+        // Placed in the chair's own frame from the rope the follow camera draws: along the line and across the bench in
+        // the world, and down from the grip. Only `dx`, the picture's own offset from its anchor, is across the screen.
+        const [cx, cy, height] = chase.lift.cable(hung.y ?? gy, hung.side);
+        const x = cx + CHAIR_FRAME.forward.x * hung.along + CHAIR_FRAME.across.x * hung.across;
+        const y = cy + CHAIR_FRAME.forward.y * hung.along + CHAIR_FRAME.across.y * hung.across;
         list.upright(sheet, x, y, height - 4 - hung.drop, w, h, ox, obj.originY, u0, v0, u1, v1, obj.rotation, tint, obj.alpha, false, hung.dx);
         continue;
       }
@@ -1611,7 +1656,7 @@ export class WorldScene extends Phaser.Scene {
       const chair = this.sprite('chair', 0, 0);
       this.chairs.push(chair);
       this.fine.push(chair);
-      this.cabled.set(chair, { side: 1, dx: 0, drop: 0 });
+      this.cabled.set(chair, { side: 1, dx: 0, drop: 0, along: 0, across: 0 });
     }
   }
 
@@ -3134,11 +3179,17 @@ export class WorldScene extends Phaser.Scene {
       if (g.state !== 'skiing') this.breakTrack(rider);
 
       if (seated) {
-        const lift = transit ? LIFTS[transit.id] : null;
-        const over = lift && aboard ? pointAlong(lift.path, clamp(aboard.elapsed * lift.speed, 0, lift.length)) : g.pos;
-        // Skis or board hang under the boots on the way up.
-        this.seatRider(rider, variant, board ? `deck-${variant}` : 'skis', board ? 0.5 : 0.22, over,
-          transit && aboard ? this.chairSeat(s.lifts[transit.id], aboard) : ALONE, g.pos, 0.82, gk);
+        const lift = LIFTS[transit?.id ?? 'summit-express'];
+        const chair = this.chairRide(lift, transit && aboard ? s.lifts[transit.id] : null, aboard, g.pos);
+        // Seated on their own seat of the bench, skis or board hanging from the boots on the way up.
+        const standing = this.seatRider(rider, variant, board ? `deck-${variant}` : 'skis', board ? 0.35 : 0, chair, g.pos, CHAIR_SEAT.body * 0.93, gk);
+        if (standing) {
+          // Getting on or off: on their own feet, facing up the line, as the chair scoops them up or lets them go.
+          this.poseRider(rider, {
+            id: g.id, pos: standing, facing: CHAIR_FRAME.forward, kind: g.kind, lean: 0, intensity: 0, braking: 0,
+            speed: 0, surface: 'groomed', edge: g.edge, wedge: 0,
+          }, variant, gk, gk, g.id % 3 === 0 ? -1 : 1, 'ready', 0, undefined, this.actorInView(standing));
+        }
         rider.edge = g.edge;
         rider.last = null;
         return;
@@ -3371,53 +3422,114 @@ export class WorldScene extends Phaser.Scene {
     return findLiftRider(s.lifts, s.tour ? riders.tour : riders.patrol) ?? findLiftRider(s.lifts, s.tour ? riders.patrol : riders.tour);
   }
 
-  /** Riders who boarded together are on one chair: which of them this one is, counting across it, and how many there are. */
-  private chairSeat(op: LiftOperation, passenger: LiftPassenger): { index: number; count: number } {
-    let index = 0;
-    let count = 0;
-    for (const other of op.passengers) {
-      if (other.returning !== passenger.returning || Math.abs(other.elapsed - passenger.elapsed) > 0.02) continue;
-      count++;
-      if (other.slot < passenger.slot) index++;
+  /**
+   * A rider aboard the Summit Express, as the view needs them: the place on the lift line their chair is over, their
+   * seat on its bench (the network's own `slot`), whether they draw the chair (the lowest seat taken does), and how far
+   * up the line they are, to get on and off.
+   */
+  private chairRide(lift: LiftDefinition, op: LiftOperation | null, passenger: LiftPassenger | null, ground: Vec): ChairRide {
+    if (!op || !passenger) {
+      // The lift-line guests the network does not carry ride a chair of their own, wherever the rules have them.
+      return { over: ground, slot: 1, capacity: lift.capacity, first: true, elapsed: lift.duration / 2, duration: lift.duration, unloadAt: null };
     }
-    return { index, count: Math.max(1, count) };
+    const over = pointAlong(lift.path, clamp(passenger.elapsed * lift.speed, 0, lift.length));
+    return {
+      over, slot: passenger.slot, capacity: lift.capacity, first: chairRiders(op, passenger).first,
+      elapsed: passenger.elapsed, duration: lift.duration, returning: passenger.returning,
+      unloadAt: unloadPosition(lift, passenger.slot, passenger.returning ? lift.base : lift.top),
+    };
+  }
+
+  /** A seated figure's pelvis and boots in its own picture: the rig's joints for the direction the atlas paints. */
+  private seatedArt(look: RiderLook, angle: number): SeatedArt {
+    const dir = directionIndex(angle);
+    const key = `${look}/${dir}`;
+    let art = this.seatedArts.get(key);
+    if (!art) {
+      const joints = riderJoints(look, 'foot', directionAngle(dir), 'seated', 0, 0);
+      art = seatedArt(joints.hips, joints.soles);
+      this.seatedArts.set(key, art);
+    }
+    return art;
   }
 
   /**
-   * Sit a rider on a chair of the Summit Express. `over` is the place on the lift line the chair is above. The chair
-   * hangs from the cable going up, and riders who boarded together sit side by side on the one chair, drawn wide
-   * enough for them, with their skis or board under their own boots. On the overview a rider is a marker at
-   * `ground`, where the rules have them.
+   * Sit a rider on their chair of the Summit Express. Everything is placed in the chair's own frame (`chair-seat.ts`):
+   * the chair hangs from its grip on the rope going up, the rider's pelvis rests on their own seat of the bench and
+   * they face up the line, and their skis or board hang from their boots in front of the bench. The backrest is on
+   * the far side of the rider from wherever the picture is seen. On the overview a rider is a marker at `ground`,
+   * where the rules have them.
+   *
+   * Getting on and getting off, the rider stands: returned is where, on the snow under their seat, and the caller
+   * poses them standing there. Null while they are sitting.
    */
-  private seatRider(rider: RiderView, look: RiderLook, gear: string, gearTurn: number, over: Vec, seat: { index: number; count: number },
-    ground: Vec, bodyScale: number, markerScale: number): void {
-    if (this.actorInView(ground)) this.characters.rider(rider.body, look, 'foot', Math.PI / 3, 'seated');
-    rider.body.setRotation(0);
+  private seatRider(rider: RiderView, look: RiderLook, gear: string, gearTurn: number, ride: ChairRide,
+    ground: Vec, bodyScale: number, markerScale: number): Vec | null {
+    const board = boardBlend(ride.elapsed);
+    const unload = unloadBlend(ride.elapsed, ride.duration, ride.returning);
+    const grip = { x: ride.over.x - CHAIR.cable, y: ride.over.y };
+    const hang = this.cableLift(ride.over.y);
+    const seat = pelvisPlace(ride.capacity, ride.slot);
+    const at = {
+      x: grip.x + CHAIR_FRAME.forward.x * seat.along + CHAIR_FRAME.across.x * seat.across,
+      y: grip.y + CHAIR_FRAME.forward.y * seat.along + CHAIR_FRAME.across.y * seat.across,
+    };
     if (this.mapActors) {
+      if (this.actorInView(ground)) this.characters.rider(rider.body, look, 'foot', this.actorHeading(ground, CHAIR_FRAME.forward), 'seated');
+      rider.body.setRotation(0);
       rider.chair.setVisible(false);
       rider.gear.setVisible(false);
       this.place(rider.body, ground, markerScale);
       rider.body.setDepth(DEPTH.marker + (look === 'lead' ? 1 : 0) + ground.y / 10000);
-      return;
+      return null;
     }
-    const hang = this.cableLift(over.y);
-    const grip = { x: over.x - CHAIR.cable, y: over.y };
-    const across = (seat.index - (seat.count - 1) / 2) * CHAIR.pitch;
-    rider.chair.setVisible(seat.index === 0);
-    if (seat.index === 0) {
-      this.place(rider.chair, grip, 1, false, hang);
-      rider.chair.setScale((1 + CHAIR.widen * (seat.count - 1)) / SUPERSAMPLE, 1 / SUPERSAMPLE).setDepth(over.y + 1);
-      this.hang(rider.chair, 0, 0);
+
+    // The chair, drawn once for everyone on it, hung by its bench so a view sorts its backrest behind the pelvis.
+    rider.chair.setVisible(ride.first);
+    if (ride.first) {
+      const place = chairPlace();
+      const p = { x: grip.x + CHAIR_FRAME.forward.x * place.along, y: grip.y + CHAIR_FRAME.forward.y * place.along };
+      this.place(rider.chair, p, 1, false, hang - CHAIR_ART.bench);
+      rider.chair.setOrigin(0.5, CHAIR_ART.bench / CHAIR_ART.height).setScale(chairWidth(ride.capacity) / SUPERSAMPLE, 1 / SUPERSAMPLE);
+      this.cabled.set(rider.chair, { side: -1, dx: 0, drop: CHAIR_ART.bench, along: place.along, across: 0, y: grip.y });
     }
-    this.place(rider.body, { x: grip.x + across - 1, y: grip.y }, bodyScale, false, hang - CHAIR.seat);
-    rider.body.setDepth(over.y + 2 + seat.index * 0.01);
-    this.hang(rider.body, across - 1, CHAIR.seat);
+
+    if (board < 0.5 || unload > 0.5) {
+      // Standing on the snow under the seat while the chair comes round behind them, or stood up at the top and
+      // sliding down the ramp to where the network lets them off.
+      this.cabled.delete(rider.body);
+      this.cabled.delete(rider.gear);
+      this.lifted.delete(rider.gear);
+      if (unload <= 0.5 || !ride.unloadAt) return at;
+      const k = (unload - 0.5) * 2;
+      return { x: at.x + (ride.unloadAt.x - at.x) * k, y: at.y + (ride.unloadAt.y - at.y) * k };
+    }
+
+    // Seated, facing up the line. The picture's pelvis is put on the seat; the anchor hangs below it by as much.
+    const angle = this.actorHeading(at, CHAIR_FRAME.forward);
+    if (this.actorInView(ground)) this.characters.rider(rider.body, look, 'foot', angle, 'seated');
+    rider.body.setRotation(0);
+    const art = this.seatedArt(look, angle);
+    const pelvis = anchorForSeat({ x: 0, y: seat.drop }, art, bodyScale);
+    const dx = pelvis.anchor.x;
+    const drop = pelvis.anchor.y;
+    this.place(rider.body, { x: at.x + dx, y: at.y }, bodyScale, false, hang - drop);
+    const depth = ride.over.y + 2 + ride.slot * 0.01;
+    rider.body.setDepth(depth);
+    this.cabled.set(rider.body, { side: -1, dx, drop, along: seat.along, across: seat.across, y: grip.y });
+
+    // Skis or the board hang from the boots in front of the bench, pointed the way the rider faces.
+    const hangs = gearPlace(ride.capacity, ride.slot, bodyScale);
+    const away = Math.sin(angle) < 0;
     this.setFrame(rider.gear, gear);
     this.groundArt.delete(rider.gear);
     this.aloft.delete(rider.gear);
-    this.place(rider.gear, { x: grip.x + across + 7, y: grip.y }, 0.74, false, hang - CHAIR.gear);
-    rider.gear.setRotation(gearTurn).setDepth(over.y + 3 + seat.index * 0.01).setVisible(true);
-    this.hang(rider.gear, across + 7, CHAIR.gear);
+    const gx = { x: at.x + CHAIR_FRAME.forward.x * (hangs.along - seat.along), y: at.y + CHAIR_FRAME.forward.y * (hangs.along - seat.along) };
+    this.place(rider.gear, gx, CHAIR_SEAT.gear, false, hang - hangs.drop);
+    rider.gear.setRotation(angle + gearTurn).setDepth(depth + (away ? -0.004 : 0.004)).setVisible(true);
+    this.cabled.set(rider.gear, { side: -1, dx: 0, drop: hangs.drop, along: hangs.along, across: seat.across, y: grip.y });
+    if (ride.first) rider.chair.setDepth(depth + (away ? 0.006 : -0.006));
+    return null;
   }
 
   /** Off the chair: no chair, and the skis or the board are back on the snow, where the riding pose puts them. */
@@ -3428,15 +3540,6 @@ export class WorldScene extends Phaser.Scene {
     this.cabled.delete(rider.body);
     this.cabled.delete(rider.gear);
     this.cabled.delete(rider.chair);
-  }
-
-  /** Hangs something from the cable going up: drawn this far across and this far below the grip. */
-  private hang(obj: object, dx: number, drop: number): void {
-    const hung = this.cabled.get(obj);
-    if (hung) {
-      hung.dx = dx;
-      hung.drop = drop;
-    } else this.cabled.set(obj, { side: -1, dx, drop });
   }
 
   /** The Lead on a tour: the body, the skis or the board, the track and the plume, all from the ride the rules step. */
@@ -3457,8 +3560,17 @@ export class WorldScene extends Phaser.Scene {
     const lift = transit && aboard ? LIFTS[transit.id] : null;
     if (lift && aboard && transit && lift.kind === 'chair') {
       rider.gear2.setVisible(false);
-      this.seatRider(rider, 'lead', p.gear === 'board' ? 'deck-lead' : 'skis', 0.35,
-        pointAlong(lift.path, clamp(aboard.elapsed * lift.speed, 0, lift.length)), this.chairSeat(s.lifts[transit.id], aboard), p.pos, 0.88, this.actorScale());
+      const chair = this.chairRide(lift, s.lifts[transit.id], aboard, p.pos);
+      const standing = this.seatRider(rider, 'lead', p.gear === 'board' ? 'deck-lead' : 'skis', p.gear === 'board' ? 0.35 : 0,
+        chair, p.pos, CHAIR_SEAT.body, this.actorScale());
+      if (standing) {
+        // Getting on or off: on their own skis or board, facing up the line, as the chair scoops them up or lets them go.
+        const k = this.actorScale();
+        this.poseRider(rider, {
+          id: 99, pos: standing, facing: CHAIR_FRAME.forward, kind: p.gear, lean: 0, intensity: 0, braking: 0,
+          speed: 0, surface: 'groomed', edge: rider.edge, wedge: 0,
+        }, 'lead', k, Math.max(k, gk), 1, 'ready', 0);
+      }
       this.breakTrack(rider);
       return;
     }
