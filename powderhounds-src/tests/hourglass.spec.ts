@@ -798,7 +798,10 @@ describe('hazards the plan leaves unmarked', () => {
 
 describe('incidents on the traverse', () => {
   test('an injury below the cliff band: Moxie finds, the Lead stabilises, Tomas walks in and pulls the sled out by hand', { timeout: 60000 }, () => {
-    const plan: TourPlan = { preset: 'upper-entry', mark: [] };
+    // The cliff band is left unmarked: this is the rescue under test. The stands beside the glade lane, far down the tour,
+    // are marked, so a confident guest the bench lure just missed is not drawn into a tree well there instead, and the
+    // sled is parked once, for this injury.
+    const plan: TourPlan = { preset: 'upper-entry', mark: ['lane-wells'] };
     const run = startTour(HOURGLASS_SEED, plan);
     const { sim } = run;
     const t = tourOf(sim);

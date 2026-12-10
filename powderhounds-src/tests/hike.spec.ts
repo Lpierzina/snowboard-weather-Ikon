@@ -319,8 +319,12 @@ describe('route guidance', () => {
     rideLine(run, {}, () => t.route[7].reached);
     if (t.order === 'hold') gatherAndGo(run);
     let rejoin: { pos: { x: number; y: number }; name: string } | null = null;
+    // Down the fall line, edging a touch east of it, away from where the line bends back west: the next marker is
+    // left above the Lead rather than grazed at the edge of its reach, whatever the exact speed down the pitch.
     for (let i = 0; i < 10 / pilot.dt && sim.state.phase === 'tour' && !rejoin; i++) {
-      sim.setMoveInput(slopeAt(sim.state.player.pos).fall);
+      const fall = slopeAt(sim.state.player.pos).fall;
+      const steer = { x: fall.x + fall.y * 0.08, y: fall.y - fall.x * 0.08 };
+      sim.setMoveInput({ x: steer.x / Math.hypot(steer.x, steer.y), y: steer.y / Math.hypot(steer.x, steer.y) });
       pilot.run(pilot.dt);
       if (t.nav?.rejoin) rejoin = t.nav.rejoin;
     }
