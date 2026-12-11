@@ -143,7 +143,7 @@ Six cliffs, 42 to 58 units tall (several times anything a rider lands), stand of
 - **Warnings.** The Lead is warned inside a band above the lip: the cliff's name in red on the panel, three short haptic taps with a cooldown, and red ticks along the lip on the minimap and the Wild Mountain map.
 - **Guests.** They steer away from a lip their line would cross. A guest who goes over anyway, carried by their own speed and line, ends the expedition the same way. Nothing random puts anyone there.
 - **Moxie is never at risk.** She is excluded from every lethal check.
-- **Going over ends the expedition.** The riding stops at once, and nobody rides on. The panel shows **EXPEDITION ENDED** with who, which cliff and where, and one **End the expedition** button. There is no bonus drop, and the run scores zero for safety and style. The debrief records it plainly. The haptic for it is a single short pulse: no long or repeating rumble.
+- **Going over ends the expedition.** The riding stops at once, and nobody rides on. The panel shows **EXPEDITION ENDED** with who, which cliff and where, and one **End the expedition** button. There is no bonus drop, nobody can switch to Moxie (so the AI Lead never moves the fallen Lead), and the run scores zero for safety and style. The debrief records it plainly. The haptic for it is a single short pulse: no long or repeating rumble.
 
 #### Downed timber and boulders
 
@@ -370,13 +370,36 @@ Each step through the descent complete screen was played with the simulated pad.
 | `04-pilot-dialogue.jpg` | The pilot's question: recon pass or straight to the top. |
 | `05-route-board.jpg` | Over the Wild Mountain after the recon: the route board, what was seen, and the refusals with their reasons. |
 | `06-summit-drop.jpg` | Dropped at Summit Landing. The Wild Mountain's own ground and line, and its place names on the HUD. |
+| `06b-summit-follow.jpg` | The Follow camera at the summit, shown without being chosen: the Wild Mountain's 3D ground and forest, with the group and Moxie. |
+| `06c-summit-elevated.jpg` | R3 to the Elevated camera, used for the scripted ride, which steers in map directions. |
 | `07-bowl-rim.jpg` | Ridden to Bowl Rim with the stick, A and LT. The group gathered and the next stop ringed. |
 | `08-rim-decision.jpg` | The call at the rim: ski cut one at a time, or drop in together. |
-| `09-wild-map.jpg` | The Wild Mountain's map: its legend, its lines, its landing zones and its names. No resort art. |
+| `09-wild-map.jpg` | The Wild Mountain's map: its legend (lethal cliffs, small drops, downed timber), its lines, its landing zones and its names. No resort art. |
+| `09b-rim-follow.jpg` | Back in Follow at the rim after the map. |
 | `10-valley-pickup.jpg` | Everyone at the valley pickup, the regroups on the way, and the board button. |
 | `11-descent-complete.jpg` | **WILD MOUNTAIN — DESCENT COMPLETE!** with the run's measured numbers. |
 | `12-no-second-drop.jpg` or `12-one-more-drop.jpg` | The bonus decision. This careful descent ran past the last drop time, so the pilot says why there is no second drop and flies home. A faster descent gets **ONE MORE HELI DROP?**, which `tests/heli-drop.spec.ts` flies, at most once. |
 | `13-results.jpg` | Trip results and the debrief, with **Fly again** and **Show explanations again**. |
+
+### Freeride captures
+
+`scripts/heli-freeride-captures.mjs` takes these, in `docs/heli-drop/`, with the same simulated pad on `HELI-DROP-1201`. The trip is started and the checklist and flight are played on the HUD. On the Wild Mountain the Lead is then **placed** at each feature through the dev fixture, printed with its position. Each sequence is then played with the pad (see *Known limitations*).
+
+| Capture | What it shows |
+|---|---|
+| `f01-summit-follow-minimap.jpg` | Follow at Summit Landing, with the Wild Mountain minimap: the line, the stops, the cliff lips, the next regroup and the distance to the pickup. |
+| `f02-cliff-warning.jpg` | 30 units above the Glacier Bowl sidewall: the lip in the Follow view, **CLIFF AHEAD** at the top of the panel, and the lip's red ticks on the minimap. |
+| `f03-drop-trick-air.jpg` | Off Apron Ledge: RT held, A popped at the lip and A again in the air for a Mute Grab, airborne. |
+| `f04-drop-landing.jpg` | The landing: **Mute Grab · clean landing · 115 pts**, as the riding model judged it. |
+| `f05-downed-timber.jpg` | Fallen trunks and the forest in the glades, in Follow and on the minimap. |
+| `f06-moxie-ai-lead.jpg` | Playing Moxie: the AI Lead on the line, holding with the reason on the panel. |
+| `f07-expedition-ended.jpg` | The Lead placed over the Glacier Bowl sidewall's lip: **EXPEDITION ENDED**, the one button, and the radio calls. The minimap steps aside. |
+
+For the Apron Ledge sequence only, the sim's step is scaled to a quarter, as `?speed=0.25` does. At about ten frames a second, a normal step would be most of the drop's half-second flight. The physics and the pad input are unchanged.
+
+```bash
+node scripts/heli-freeride-captures.mjs --url http://127.0.0.1:5173/powderhounds/ --captures docs/heli-drop
+```
 
 ## Performance findings
 
@@ -388,6 +411,23 @@ The numbers were measured in this repository's headless Chromium, with SwiftShad
 | Wild Mountain, Summit Landing | 78.3 ms | 88.7 ms | 10.1 ms | 1 of 3,797 |
 | Wild Mountain, in the timber | 88.5 ms | 97.7 ms | 4.7 ms | 235 of 3,797 |
 | Wild Mountain, whole map | 74.9 ms | 82.0 ms | 0.9 ms | 3,797 of 3,797 |
+
+**The Follow camera on the Wild Mountain** (this change, same machine, from the browser check's camera readout at Summit Landing):
+
+| Measure | Value |
+|---|---|
+| Median frame, Follow at the summit | about 88 ms (83–92 ms across runs), against 78 ms for the overhead view there before |
+| Sim update | about 13.5 ms |
+| Triangles drawn | 80,076, in 20 draw calls and 10 terrain chunks |
+| Trees in the chase | 3,560 |
+| Chase render resolution | 448 × 280 (scale 0.35, the software renderer's low detail) |
+| Building the wild chase | about 1.4 s, during the flight in, where nothing is interactive |
+
+- The Follow view costs about 10 ms a frame more than the overhead view on SwiftShader, which renders on the CPU. A GPU should take this in its stride, but **this has not been measured on real hardware**.
+- `?chase-quality=full` runs at about one frame a second on SwiftShader, so the captures use the default quality.
+- The wild chase is built once per trip and released on restart. The resort's chase is kept, so going back to the resort costs nothing.
+
+**The overhead views** (from the first Heli-Drop pass, unchanged):
 
 - **No regression against the resort.** On the Wild Mountain, a frame costs no more than at the resort. The resort's art is hidden rather than drawn underneath, so it costs nothing there.
 - **The build is a one-off of about 1.5 s here.** It covers painting a 1,100 × 2,500 ground texture from 172,000 terrain samples and planting 3,797 props. It is not repeated, and it is released when the scenario ends.
@@ -410,4 +450,5 @@ These parts are not done, or are done only in part:
 5. **Physical Xbox vibration** has not been verified on real hardware. The browser checks record the Gamepad API calls only.
 6. **The freeride captures are set up by placement.** `scripts/heli-freeride-captures.mjs` puts the party at each feature (the Apron Ledge, a cliff lip, the timber) and then plays it with the simulated pad. The cliff, drop and trick physics are the game's own, but the run between them is not ridden. `scripts/heli-check.mjs --rest` rides the whole descent.
 7. **One test is load-sensitive.** In `tests/riding.spec.ts`, "holding the pace down..." once took 5.2 s, over its 5 s limit, while the full suite was running. It passes alone and on reruns. It is unrelated to this change, and its assertion was not weakened.
-8. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
+8. **Follow-camera performance on real GPUs** has not been measured; the figures above are SwiftShader's.
+9. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
