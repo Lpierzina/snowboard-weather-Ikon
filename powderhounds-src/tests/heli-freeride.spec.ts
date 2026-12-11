@@ -17,7 +17,7 @@ import type { SnowConditions } from '../src/sim/snow';
 import { TRICKS, advanceTrick, pickTrick, scoreTrick, startTrick, trickAtTouchdown } from '../src/sim/tricks';
 import { DROP_LANDING, LETHAL_CLIFFS, cliffWarnBand, WILD_DROPS, cliffMargin, lethalCliffAt, readCliff } from '../src/sim/wild-hazards';
 import { WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, wildDebris, wildTerrainHeight } from '../src/sim/wild-mountain';
-import { DT, doChecklist, flyToRouteBoard, stepFor, waitForDescent } from './heli-drive';
+import { DT, doChecklist, flyToRouteBoard, rideDown, stepFor, waitForDescent } from './heli-drive';
 
 const CONDITIONS: SnowConditions = {
   windKmh: 20,
@@ -495,6 +495,23 @@ describe('the AI Lead while the player is Moxie', () => {
     }
     expect(waited).toMatch(/Bowl Rim/);
     expect(sim.hd.decisions.some((d) => d.stop === 'bowl-rim')).toBe(false);
+  });
+});
+
+describe('one at a time', () => {
+  it('a guest gathered in behind the Lead counts as at the stop for the rider behind them, so the group always closes up', () => {
+    const sim = onTheMountain();
+    const bench = WILD_ROUTES['glacier-bowl'].stops.find((s) => s.id === 'bowl-floor')!;
+    // Down to the bench one at a time, the Lead stopping just inside the stop, so the gather slots behind the Lead
+    // are beyond the stop's own radius: the regroup counts them as here, and so must the order they go in.
+    rideDown(sim, { choose: () => 'one-at-a-time', onStep: () => sim.hd.stopIndex === 1 && dist(sim.state.player.pos, bench.pos) < 88 });
+    expect(sim.hd.spacing).toBe('one-at-a-time');
+    sim.setMoveInput({ x: 0, y: 0 });
+    sim.setBrake(true);
+    stepFor(sim, 3);
+    expect(dist(sim.state.player.pos, bench.pos)).toBeLessThan(90);
+    expect(stepFor(sim, 240, () => !!sim.hd.regroup?.gathered)).toBe(true);
+    expect(sim.hd.regroup?.here).toBe(4);
   });
 });
 

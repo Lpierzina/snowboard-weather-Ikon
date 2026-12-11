@@ -1771,8 +1771,8 @@ export class HeliDropSim extends MissionSim {
         continue;
       }
       let allowed = gathering ? this.leadArc - GROUP.gather * (rank + 1) : this.leadArc - this.gapFor(rank);
-      // One at a time: nobody goes until the rider ahead is at the stop.
-      if (hd.spacing === 'one-at-a-time' && ahead && stop && dist(ahead.pos, stop.pos) >= GROUP.here) {
+      // One at a time: nobody goes until the rider ahead is at the stop, as the regroup counts them.
+      if (hd.spacing === 'one-at-a-time' && ahead && stop && !this.atStop(ahead.pos, stop)) {
         allowed = Math.min(allowed, this.riders[ahead.id].arc - GROUP.gap['one-at-a-time']);
       }
       let hold = hd.order === 'hold' || r.arc >= allowed - 4 || (!!ahead && dist(ahead.pos, g.pos) < 14 && this.riders[ahead.id].arc > r.arc);
@@ -2027,6 +2027,12 @@ export class HeliDropSim extends MissionSim {
 
   // --- regroup points ------------------------------------------------------------
 
+  /** Here is at the stop, or gathered in behind a Lead who has stopped at it: one test for the count and the order. */
+  private atStop(p: Vec, stop: { pos: Vec }): boolean {
+    const lead = this.state.player.pos;
+    return dist(p, stop.pos) < GROUP.here || (dist(lead, stop.pos) < 90 && dist(p, lead) < GROUP.here);
+  }
+
   private stepStops(): void {
     const hd = this.hd;
     const s = this.state;
@@ -2037,8 +2043,7 @@ export class HeliDropSim extends MissionSim {
     }
     const near = dist(s.player.pos, stop.pos) < 90;
     const active = this.activeGuests();
-    // Here is at the stop, or gathered in behind a Lead who has stopped at it.
-    const here = active.filter((g) => dist(g.pos, stop.pos) < GROUP.here || (near && dist(g.pos, s.player.pos) < GROUP.here)).length;
+    const here = active.filter((g) => this.atStop(g.pos, stop)).length;
     if (near || hd.regroup?.name === stop.name) hd.regroup = { name: stop.name, here, total: active.length, gathered: this.gatheredAt.has(stop.id) };
     if (near && stop.kind === 'decision' && !hd.decisions.some((d) => d.stop === stop.id && d.at >= this.runStart) && !hd.decision) {
       hd.decision = this.decisionFor(stop);
