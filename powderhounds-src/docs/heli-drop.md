@@ -68,7 +68,7 @@ The routes can also be closed by recon findings. **No drop: fly home** is always
     - **Slow the pace.**
     - Spacing calls at the decision stops (together, one at a time).
   - **Regroup stops** count the group in. The Lead is told when someone is missing.
-- **Switching to Moxie.** Hold **D-pad Left** to switch between the Lead and Moxie. While you play Moxie, the AI Lead holds at the next stop for the group. It never takes the couloir or crosses a closed line on its own: "Only the Lead commits to the Fang".
+- **Switching to Moxie.** Hold **D-pad Left** to switch between the Lead and Moxie. While you play Moxie, the AI Lead rides the route at an expert's pace and holds at the next stop for the group. Moxie sweeps behind the last guest. The AI Lead never takes the couloir or crosses a closed line on its own: "Only the Lead commits to the Fang".
 - **Incidents come only from modelled conditions.** The bowl rim's wind slab, for example, can release only if the party crosses the loaded rim together. That is the decision at Bowl Rim, so the call is the player's.
 
 ### Expert freeride
@@ -163,11 +163,20 @@ The Lead can hop a log with A (see *The A button*). A guest who sees the Lead ho
 The guests used to fall early and often, and that slowed the trip. They no longer do:
 
 - With no call from the Lead, a guest takes the careful option.
-- They keep to the Lead's track in the timber, below 20 units of speed.
+- They keep to the Lead's track in the timber, below 20 units of speed. They look a speed's length ahead and check their speed before they reach the trees, not once they are in them.
 - They get up again in 6 s.
 - They go round a hazard rather than into it.
+- **They do not get stuck.** A guest who stalls for 1.2 s, whether on a flat, on an uphill traverse a snowboard cannot push up, or pinned against a log they cannot see past, steps off and **skates**. They skate along the Lead's track at walking-plus pace until the ground falls away again, then click back in and ride off at speed. Before this change a guest waited 5 s, walked a short way and stood back up at a standstill, so a snowboarder on a long flat could stop again and again.
 
 The **Black Fang** is wider at the top and runs a more pronounced S. A guest follows the Lead's track down it, so if the Lead rides it clean, so do they.
+
+**The couloir, whichever way the Lead comes into it.** Guests are spaced and slowed for the couloir on every route, not only on the Black Fang:
+
+- **They slow before the entrance.** Above the narrows, a guest brakes to under about 40 to 50, depending on their precision. Before this change a guest could reach over 100 on the steep approach.
+- **They look ahead in proportion to their speed** (2.5 s of travel), so they see the narrows coming in time.
+- **They keep 320 units of the Lead's track between them** in the couloir. This holds even with no spacing call, because the sluff from one rider above another is what buries a guest. On **one at a time**, the next guest drops in only once the one ahead is 150 units out of the narrows.
+
+`tests/heli-group-flow.spec.ts` rides the couloir as part of the Glacier Bowl route three ways: on its line, tucked flat out, and hard against one wall. Each run must be clean: no incident, no fall, no collision, and never a guest under another in the narrows.
 
 #### The Follow camera in the trees
 
@@ -179,11 +188,14 @@ While you play Moxie, the Lead rides under the AI Lead, on the riding model, alo
 
 - It holds at the next stop until the group is in, and waits for a decision that is the player's.
 - It stops when someone is down on a landing, or when guests have fallen well behind.
-- It rides round every drop: it shows the group nothing, so nobody jumps.
-- It never steers toward a lethal cliff.
+- **It rides like an expert.** It holds about 52 on open snow and 40 through light trees. It slows to 28 in dense timber, on technical ground and near the couloir. On **Slow the pace** it rides slower.
+- **It hits the jumps.** It airs a roll, a step or a ledge when it is carrying the speed for it, and goes round one when it is not. A drop it airs is shown to the group, so each guest makes their own call on it, as they would behind the player. It never airs a drop that needs a trick to land (the Rim Cliffs), and it never steers toward a lethal cliff.
 - It never takes the group into the couloir: "Switch to the Lead to commit."
 - It never crosses the loaded rim unless the group is going one at a time.
-- It slows to 20 in the timber and on technical ground, and holds 30 on open snow.
+
+Before this change it held 20 in the timber and 30 on open snow and went round every drop. On the Glacier Bowl route the group now reaches the valley in about 250 s instead of about 390 s. Through Timber Ghost it takes about 330 s instead of about 480 s.
+
+**Moxie sweeps.** When you play the Lead, Moxie heels on you as she always has. When you play Moxie and leave the stick alone, she rides at heel behind the **last guest**, not behind the Lead, and the panel says "Sweeping behind" and the guest's name. Push the stick and she is yours again, as before. `tests/heli-group-flow.spec.ts` checks she stays nearer the last guest than the Lead for a whole descent.
 
 The panel shows what the AI Lead is doing and why it is waiting.
 
@@ -347,7 +359,7 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
   - the jump calls: from the forecast, every reason, the four experts' different calls at the same lip, the weather;
   - the flight forecast against the riding model;
   - the Lead going over a cliff ends the expedition at once; a guest's own path over a lip ends the tour, with nothing random putting them there; no false fatality riding along above a lip, or at the foot of a face; airing off a lip is the same as riding over it; Moxie stops at a lip;
-  - the AI Lead: it carries on down the route at a moderate pace with the group, no step longer than a rider's (no teleport), never onto a lethal cliff and with no jumps; switching back leaves the Lead where it rode to; it waits for the Lead's call at a decision point;
+  - the AI Lead: it carries on down the route at an expert's pace with the group (faster than 42, never faster than 60), no step longer than a rider's (no teleport), never onto a lethal cliff and with no jumps; switching back leaves the Lead where it rode to; it waits for the Lead's call at a decision point;
   - one at a time: a guest gathered in behind a stopped Lead counts as at the stop for the rider behind, so the group always closes up;
   - the leadership measures and score.
 - **`tests/wild-minimap.spec.ts`** (3): the zooms, what is shown, and that a buried guest and an incident site stay hidden until they are located.
@@ -356,6 +368,7 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
 - **`tests/heli-expert-ride.spec.ts`** (8): hoppable logs exist; the Lead hops a log with A and strikes it without; hop timing and kick limits; guests hop the Lead's log with no strikes or incidents; the skate-hop on the flat beats gliding; no hop below hop speed; the expert tuck is faster; the resort and the helipad are unchanged.
 - **`tests/heli-cliffs.spec.ts`** (6): the lethal cliffs are exactly three times their old heights; the Rim Cliffs are not lethal; their shape and lip tiling; landing them without a trick is a fall, not a death; a trick lands them; the guests go round.
 - **`tests/chase-trunks.spec.ts`**: the Follow camera's tree solids are trunk-sized, and a blocked view dims and holds before it changes.
+- **`tests/heli-group-flow.spec.ts`** (8): the couloir ridden as part of the Glacier Bowl route on its line, tucked and against one wall, each with no incident, fall or collision and never a guest within 170 under another; no guest stalls 3 s in the timber, even with the Lead off the line; a hard-riding guest hits no trees; the AI Lead is down Glacier Bowl and Timber Ghost quickly, faster than 45, airing a drop on the way with no incident; Moxie sweeps behind the last guest.
 - **`tests/aircraft-visual.spec.ts`** (8): the helicopter mesh fits its buffer at both details, stands on its skids or flies at its height, turns with its heading and rotor, and has its own slot in the Follow camera and on the Dimensional Map, posed from Heli-Drop's aircraft.
 - **`scripts/heli-check.mjs`**: a browser check played with a simulated Xbox pad through the standard Gamepad API. It drives the real HUD with the stick, the D-pad and A:
   - the stick walks the Lead to each guest (round the aid station when it is in the way), and each guest is checked in with one press on the panel;
@@ -464,7 +477,7 @@ The numbers were measured in this repository's headless Chromium, with SwiftShad
 - **Tree culling.** The trees are culled to the camera each frame, so in the field only the trees in view are drawn. The first browser run had 3,831 objects visible at the summit, before culling.
   - On the whole-mountain map every tree is drawn. It still measures the fastest here, because the ground texture dominates under SwiftShader.
   - On real GPUs, drawing the forest as masses on the overview, as the resort's overview painting does, would be the next step if the map is found to be slow.
-- **Sim cost.** The Heli-Drop sim, with four guests riding the full riding model, Moxie, the aircraft and the weather, steps in 1–13 ms per frame. The figure is highest on the helipad, where the resort's own simulation also runs.
+- **Sim cost.** The Heli-Drop sim, with four guests riding the full riding model, Moxie, the aircraft and the weather, steps in 1–13 ms per frame. The figure is highest on the helipad, where the resort's own simulation also runs. Steering round a wall (`roundWall` in `src/sim/obstacles.ts`) works out each wall's corner-to-corner legs once and checks a leg only when the route would use it. It no longer searches every way round for a target inside the rock, which can never be reached. A guest riding the couloir hard against a wall once cost up to 4 s of CPU per simulated second; it now costs about 20 ms.
 - **Ground resolution.** The first painting sampled the terrain every 16 units and smoothed it up, so rock outcrops were soft blurs at the field camera's zoom. Rock is now kept as a separate layer and thresholded per ground pixel with fixed-hash noise. Its edges are crisp and broken at no extra terrain-sampling cost.
 
 ## Known limitations and remaining work

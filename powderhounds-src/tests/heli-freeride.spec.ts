@@ -459,7 +459,7 @@ describe('a fall from a lethal cliff', () => {
 });
 
 describe('the AI Lead while the player is Moxie', () => {
-  it('carries on down the route at a moderate pace with the group, never into a lethal cliff, and the Lead is where it rode to', () => {
+  it('carries on down the route at an expert’s pace with the group, never into a lethal cliff, and the Lead is where it rode to', () => {
     const sim = onTheMountain();
     expect(sim.switchCharacter().ok).toBe(true);
     const start = { ...sim.state.player.pos };
@@ -475,13 +475,17 @@ describe('the AI Lead while the player is Moxie', () => {
       expect(lethalCliffAt(sim.state.player.pos)).toBeNull();
     }
     expect(sim.state.player.pos.y - start.y).toBeGreaterThan(600);
-    expect(fastest).toBeLessThan(42);
-    expect(jump).toBeLessThan(6);
+    // Quick, as an expert guide rides it, but under control: no faster than its open-snow pace allows.
+    expect(fastest).toBeGreaterThan(42);
+    expect(fastest).toBeLessThan(60);
+    // Ridden, not moved: no step longer than a rider at that pace covers.
+    expect(jump).toBeLessThan(6.5);
     // Every guest is still with the group.
     expect(sim.hd.guests.filter((g) => g.mode === 'riding' || g.mode === 'held' || g.mode === 'walking')).toHaveLength(4);
     expect(sim.hd.guests.every((g) => dist(g.pos, sim.state.player.pos) < 700)).toBe(true);
-    // The AI Lead shows nobody a feature and jumps none.
+    // It throws no tricks, and never takes the Rim Cliffs, whose landing needs one: that huck is the player's.
     expect(sim.hd.freeride.leadership.tricks).toHaveLength(0);
+    expect(sim.hd.freeride.shown.some((id) => id.startsWith('rim-cliffs'))).toBe(false);
     const here = { ...sim.state.player.pos };
     expect(sim.switchCharacter().ok).toBe(true);
     expect(sim.state.control.owner).toBe('lead');
