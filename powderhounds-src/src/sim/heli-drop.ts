@@ -49,7 +49,8 @@ import { walkable } from './resort';
 import { MOXIE } from './search';
 import { EVAC } from './evacuation';
 import { HELI_DROP_TRANSITIONS, OK, no } from './types';
-import type { AbilityStatus, Interaction, PatientState, Phase, Result, RiderKind } from './types';
+import type { AbilityId, AbilityStatus, Interaction, PatientState, Phase, Result, RiderKind } from './types';
+import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX } from './wild-mountain';
@@ -283,6 +284,12 @@ const WILD_EXIT: Vec = { x: 4700, y: 8000 };
 /** The recon pass: down the Fang Band, along the couloir, then up the spine. */
 const RECON_PATH: readonly Vec[] = [{ x: 3200, y: 4200 }, { x: 2160, y: 3400 }, { x: 2190, y: 2100 }, { x: 2210, y: 1500 }, { x: 2860, y: 1800 }, { x: 2900, y: 2800 }, { x: 2600, y: 1300 }];
 const SUMMIT_HOVER: Vec = { x: 2200, y: 1060 };
+
+/** The height the shared helicopter view draws as fully aloft, in terrain height units. */
+const AIRCRAFT_DRAW_HEIGHT = 460;
+
+const RESORT_ONLY = 'Stays at the resort on a heli trip';
+const HELI_TOOLS: ReadonlySet<AbilityId> = new Set<AbilityId>(['moxie-search', 'moxie-recall', 'probe']);
 
 function regionTerrain(id: RegionId): RegionTerrain | null {
   return id === 'wild' ? WILD_TERRAIN : null;
@@ -1923,6 +1930,8 @@ export class HeliDropSim extends MissionSim {
         if (hd.heli.at !== hd.extraction.lz) return bad('heli-handoff', 'Hand off to the flight crew', hd.heli.hold ? `Aircraft holding: ${hd.heli.hold}` : 'The aircraft is on its way');
         return good('heli-handoff', 'Hand off to the flight crew');
       }
+      // The resort's snowcat and its helicopter pad are not out here: the tow ends at the landing zone.
+      return null;
     }
     if (hd.stage === 'pickup' && this.nearAircraft()) {
       const r = this.checkBoardPickup();
@@ -1962,8 +1971,12 @@ export class HeliDropSim extends MissionSim {
     }
   }
 
-  override abilities(): AbilityStatus[] {
-    return [];
+  /**
+   * The rescue tools travel with the Lead and Moxie: her search and recall, and the Echo Probe. The resort's own
+   * (patrol charges, the ridge cannon, the drone, the snowcat, the resort helicopter call) stay at the resort.
+   */
+  override abilities(target?: ZoneId | null): AbilityStatus[] {
+    return super.abilities(target ?? null).map((a) => (HELI_TOOLS.has(a.id) ? a : { ...a, ok: false, active: false, reason: RESORT_ONLY }));
   }
 
   override characterSwitchBlock(): string | null {
@@ -1977,6 +1990,24 @@ export class HeliDropSim extends MissionSim {
   override checkMoxieSearch(target: Vec | null): string | null {
     if (this.hd.stage !== 'descent') return 'Moxie works on the mountain';
     return super.checkMoxieSearch(target);
+  }
+
+  // The resort's machines and explosives stay at the resort. The calls are refused here as well as greyed in the
+  // dock, so no path round the HUD reaches them.
+  override launchDrone(_zoneId: ZoneId | null): Result {
+    return no(RESORT_ONLY);
+  }
+
+  override callSnowcat(): Result {
+    return no(RESORT_ONLY);
+  }
+
+  override fireCannon(_zoneId: ZoneId): Result {
+    return no(RESORT_ONLY);
+  }
+
+  override useCharge(): Result {
+    return no(RESORT_ONLY);
   }
 
   override checkCallHelicopter(): string | null {
@@ -2180,7 +2211,22 @@ export class HeliDropSim extends MissionSim {
   }
 
   /** The renderer's and the HUD's view of the guests: everyone drawn where they are, nobody drawn who is in a seat or under the snow. */
+  /**
+   * The shared helicopter every view already draws, set from the aircraft when it is over the party's mountain: on
+   * the ground, or in the air at its height. Over the other mountain, or between them, it is not drawn here.
+   */
+  private syncAircraftView(): void {
+    const s = this.state;
+    const h = this.hd.heli;
+    const here = h.region === this.hd.region;
+    s.heli.state = !here ? 'gone' : h.agl < 1 ? 'landed' : 'inbound';
+    s.heli.pos = { ...h.pos };
+    s.heli.altitude = here ? clamp(h.agl / AIRCRAFT_DRAW_HEIGHT, 0, 1) : 0;
+    s.heli.status = h.status;
+  }
+
   private syncGuests(): void {
+    this.syncAircraftView();
     const s = this.state;
     const hd = this.hd;
     s.guests = hd.guests.map((g) => ({

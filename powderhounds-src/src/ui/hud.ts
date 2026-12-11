@@ -937,7 +937,8 @@ export class Hud {
     morph(this.slots.left, playground || dayOff ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
 
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
-    const showMinimap = !ops && !narrow && !briefing;
+    // The minimap is the resort's trails and zones: on the Wild Mountain the operations map is the backcountry map.
+    const showMinimap = !ops && !narrow && !briefing && app.heli?.hd.region !== 'wild';
     const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app))
       : heliOn && s.phase !== 'debrief' ? heliPanel(app)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';

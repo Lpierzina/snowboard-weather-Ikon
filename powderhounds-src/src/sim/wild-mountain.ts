@@ -570,7 +570,7 @@ export function wildScenery(): readonly RegionProp[] {
       }
       // Boulders on the open alpine faces, never on a route's line or a landing bench.
       if (density === 0 && roll > 0.985 && p.y > crestY(p.x) + 200 && !wildOpenSnowStrict(p) && !inCouloir(p) && !insideRock(p, 30)) {
-        out.push({ kind: 'rock', variant: rng.int(0, 2), pos: p, scale: rng.range(0.7, 1.2) });
+        out.push({ kind: 'rock', variant: rng.int(0, 1), pos: p, scale: rng.range(0.7, 1.2) });
       }
     }
   }
@@ -668,4 +668,20 @@ export function routeProfile(id: WildRouteId): { drop: number; length: number; s
     for (let k = 0; k < n; k++) steepest = Math.max(steepest, wildSlope(lerp(line[i], line[i + 1], k / n)).pitch);
   }
   return { drop: wildElevation(line[0].x, line[0].y) - wildElevation(line[line.length - 1].x, line[line.length - 1].y), length: polylineLength(line), steepest };
+}
+
+/** Where a point on the Wild Mountain is, in the guide's words: the nearest stop, landing zone or named rock, else
+ *  above or below the timber. The resort's place names never apply here. */
+export function wildWhere(p: Vec): string {
+  let best: { name: string; d: number } | null = null;
+  const consider = (name: string, at: Vec): void => {
+    const d = Math.hypot(p.x - at.x, p.y - at.y);
+    if (d < 320 && (!best || d < best.d)) best = { name, d };
+  };
+  for (const id of LANDING_ZONE_IDS) consider(LANDING_ZONES[id].name, LANDING_ZONES[id].pos);
+  for (const id of WILD_ROUTE_IDS) for (const s of WILD_ROUTES[id].stops) consider(s.name, s.pos);
+  const found = best as { name: string; d: number } | null;
+  if (found) return found.d < 90 ? `At ${found.name}` : `Near ${found.name}`;
+  if (inCouloir(p)) return 'In the Black Fang Couloir';
+  return p.y > wildTreeline(p.x) ? 'In the Wild Mountain timber' : 'Alpine, the Wild Mountain';
 }

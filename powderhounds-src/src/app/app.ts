@@ -405,7 +405,7 @@ export class App {
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
-  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0 };
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0 };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -1838,6 +1838,10 @@ export class App {
     if (this.modal && this.overlay !== 'settings') return;
     if (!this.map.available || this.mapPin !== null) {
       this.toast(this.map.available ? 'The map view is fixed by this page’s address.' : 'The Dimensional Map needs WebGL 2, which this browser is not providing. The classic map is in use.', 'warn');
+      return;
+    }
+    if (mode === 'dimensional' && this.heli?.hd.region === 'wild') {
+      this.toast('The Dimensional Map is the resort’s. The Wild Mountain is drawn on its own Classic map.', 'info');
       return;
     }
     if (mode === this.mapMode) return;

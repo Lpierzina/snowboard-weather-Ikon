@@ -1616,6 +1616,30 @@ button:focus-visible {
   background: repeating-linear-gradient(45deg, rgba(255, 107, 107, 0.5) 0 2px, transparent 2px 5px), repeating-linear-gradient(-45deg, rgba(255, 107, 107, 0.5) 0 2px, transparent 2px 5px);
 }
 
+/* The Wild Mountain's legend: the guide's lines and the landing zones (wild-view.ts draws the same marks). */
+.lg--line {
+  border-top: 4px dashed rgba(40, 90, 160, 0.9);
+}
+.lg--fang {
+  border-top: 4px dashed rgba(170, 40, 50, 0.9);
+}
+.lg--lz,
+.lg--lz-closed,
+.lg--next {
+  width: 12px;
+  height: 12px;
+  border: 2.5px solid #e6781e;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.7);
+}
+.lg--lz-closed {
+  background: linear-gradient(45deg, transparent 42%, #d8333f 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, #d8333f 42% 58%, transparent 58%), rgba(255, 255, 255, 0.7);
+}
+.lg--next {
+  border-color: #ffb02e;
+  background: transparent;
+}
+
 /* --- overlays ------------------------------------------------------------- */
 
 .hud-overlay {

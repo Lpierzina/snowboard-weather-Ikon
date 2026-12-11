@@ -36,6 +36,8 @@ import type { Frame } from './art/atlas';
 import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
 import { treeFrame } from './art/species';
+import { WildView } from './wild-view';
+import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
@@ -465,6 +467,12 @@ export class WorldScene extends Phaser.Scene {
   private readonly warp: WarpState = { t: 0, zoom: 1, projection: null };
   /** Scenery the terrain renderer draws standing on the mountain. The scene's own copies sit out while the map is tilted. */
   private terrainArt: Img[] = [];
+  /** The Wild Mountain's own ground and trees: built the first time the party is over it, released on restart. */
+  private wild: WildView | null = null;
+  /** Which mountain the map is drawing. */
+  private shownRegion: 'resort' | 'wild' = 'resort';
+  /** The resort's own art, with whether each was showing, while the Wild Mountain is drawn instead. */
+  private resortHidden = new Map<Phaser.GameObjects.Components.Visible, boolean>();
   /** The painted top-down ground. It gives way to the terrain as the map tilts. */
   private painted: Img[] = [];
   /** Objects placed in map coordinates already: labels and their leader lines, the lift cable. */
@@ -974,6 +982,8 @@ export class WorldScene extends Phaser.Scene {
   private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | null {
     const m = s.moxie;
     if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return null;
+    // The follow camera stands on the resort's heightfield; on the Wild Mountain the field view is top-down.
+    if (this.shownRegion === 'wild') return null;
     if (this.app.view !== 'field' || s.phase === 'briefing' || s.phase === 'debrief') return null;
     if (this.chaseForced || s.control.owner === 'moxie') {
       return !m.aboard && !m.shuttle && (this.chaseForced || s.control.camera === 'follow') ? 'moxie' : null;
@@ -1598,7 +1608,13 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private mapResort(): Box {
+    if (this.shownRegion === 'wild') return WILD_PLAY;
     return this.tilt > 0 && this.terrain ? this.terrain.projection.resortBoxAt(this.tilt) : RESORT_BOUNDS;
+  }
+
+  /** The size of the mountain being drawn, for the field camera's edges. */
+  private worldSize(): { width: number; height: number } {
+    return this.shownRegion === 'wild' ? WILD : WORLD;
   }
 
   /** What may be skipped as off screen. On the tilted map the screen is not a rectangle of the world, so nothing is. */
@@ -1915,7 +1931,56 @@ export class WorldScene extends Phaser.Scene {
     this.fog.setSize(this.scale.width, this.scale.height);
   }
 
+  /**
+   * Draw the mountain the party is on. The resort's art is put away, as it was, while the Wild Mountain is shown,
+   * and put back exactly as it was after. Each mountain is drawn in its own coordinates; nothing of one is moved
+   * onto the other.
+   */
+  private switchRegion(): void {
+    const want = this.app.heli?.hd.region ?? 'resort';
+    if (want === this.shownRegion) return;
+    this.shownRegion = want;
+    if (want === 'wild') {
+      this.wild ??= new WildView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, markDepth: DEPTH.ops, labelDepth: DEPTH.label });
+      this.wild.build();
+      this.wild.setVisible(true);
+      this.app.perf.wildBuildMs = this.wild.buildMs;
+      this.app.perf.wildProps = this.wild.count;
+      const resort: Phaser.GameObjects.Components.Visible[] = [
+        ...this.painted, this.overview, ...this.terrainArt, ...this.fine, ...this.props, ...this.chunks.map((c) => c.img),
+        ...this.labels.map((l) => l.text), ...this.zoneChips.values(), ...this.towLabels.map((t) => t.label.text), ...this.poles, ...this.tourMarkers,
+        this.cable, this.trails, this.ropes, this.ops, this.tourLine, this.leaders,
+      ];
+      for (const obj of resort) if (!this.resortHidden.has(obj)) this.resortHidden.set(obj, obj.visible);
+      for (const obj of this.resortHidden.keys()) obj.setVisible(false);
+      this.tows.hideAll();
+      this.trails.clear();
+      this.ops.clear();
+      this.tourLine.clear();
+    } else this.showResort();
+    this.opsAdjusted = false;
+    this.cameras.main.setAlpha(1);
+  }
+
+  private showResort(): void {
+    this.shownRegion = 'resort';
+    this.wild?.setVisible(false);
+    for (const [obj, was] of this.resortHidden) obj.setVisible(was);
+    this.resortHidden.clear();
+    this.detailShown = -1;
+    this.tiltShown = -1;
+  }
+
+  /** The resort's people and machines stay at the resort: Tomas on base radio, Ines and her snowcat, the lift. */
+  private hideResortActors(): void {
+    for (const obj of [this.tomas, this.tomasShadow, this.cat, this.snowmobile, this.drone, this.droneShadow, this.dogShuttle, ...this.chairs]) obj.setVisible(false);
+  }
+
   private onRestart(): void {
+    // A new scenario starts at the resort. The Wild Mountain is released, and built again if it is flown to.
+    if (this.shownRegion === 'wild') this.showResort();
+    this.wild?.destroy();
+    this.wild = null;
     this.generation = this.app.generation;
     this.chaseMix = this.chaseSwoop = this.dogFocus = 0;
     this.chase?.rig.snap();
@@ -2410,6 +2475,8 @@ export class WorldScene extends Phaser.Scene {
       } else if (--this.terrainIn === 0) this.buildTerrain();
     }
     this.terrain?.renderer.setDetail(app.settings.terrain === 'low' ? 'low' : 'high');
+    this.switchRegion();
+    const wild = this.shownRegion === 'wild';
     this.revealSelection(dt);
     this.leadTransit = findLiftRider(s.lifts, 'lead');
     this.updateCamera(dt, s);
@@ -2423,8 +2490,21 @@ export class WorldScene extends Phaser.Scene {
     this.syncActors(s);
     this.syncRiders(s, frozen ? 0 : dt);
     this.characters.flush();
-    this.syncScenery(s);
-    this.tows.sync({
+    if (wild) {
+      this.hideResortActors();
+      const hd = app.heli!.hd;
+      const stop = hd.route && hd.stage === 'descent' ? WILD_ROUTES[hd.route].stops[hd.stopIndex] ?? null : null;
+      this.wild?.sync({
+        zoom: this.cameras.main.zoom,
+        seen: this.cameras.main.worldView,
+        closed: LANDING_ZONE_IDS.filter((id) => hd.lzs[id] !== null).map((id) => LANDING_ZONES[id].pos),
+        next: stop?.pos ?? null,
+        map: app.view === 'ops',
+      });
+      app.perf.wildDrawn = this.wild?.drawn ?? 0;
+    }
+    if (!wild) this.syncScenery(s);
+    if (!wild) this.tows.sync({
       lifts: s.lifts,
       simDt,
       detail: this.detail,
@@ -2434,12 +2514,14 @@ export class WorldScene extends Phaser.Scene {
     });
     this.thinCover(s, dt);
     this.drawDecals(s);
-    this.drawTrails(s);
-    this.drawOps(s);
-    this.trailSigns.sync(navView(app).closures);
-    this.syncTour(s, frozen ? 0 : dt);
-    this.syncPlayground(s);
-    this.updateLabels(s);
+    if (!wild) {
+      this.drawTrails(s);
+      this.drawOps(s);
+      this.trailSigns.sync(navView(app).closures);
+      this.syncTour(s, frozen ? 0 : dt);
+      this.syncPlayground(s);
+      this.updateLabels(s);
+    }
     this.updateWeather(s, frozen ? 0 : dt);
     this.updateMs += (performance.now() - began - this.updateMs) * 0.06;
     const perf = app.perf;
@@ -2691,6 +2773,7 @@ export class WorldScene extends Phaser.Scene {
     const e = this.blend * this.blend * (3 - 2 * this.blend);
     this.stepTilt(dt, e, s);
 
+    const W = this.worldSize();
     const fit = this.fitZoom();
     if (this.refitting) {
       // Fit Resort: ease back to the whole mountain, then hand over to the fitted view.
@@ -2732,8 +2815,8 @@ export class WorldScene extends Phaser.Scene {
       const cx = p.x + look.x + (cam.width / 2 - (c.l + c.r) / 2) / fz;
       const cy = p.y + look.y + (cam.height / 2 - (c.t + c.b) / 2) / fz;
       return {
-        x: clamp(cx, Math.min(halfW - c.l / fz, WORLD.width / 2), Math.max(WORLD.width - halfW + (cam.width - c.r) / fz, WORLD.width / 2)),
-        y: clamp(cy, Math.min(halfH - c.t / fz, WORLD.height / 2), Math.max(WORLD.height - halfH + (cam.height - c.b) / fz, WORLD.height / 2)),
+        x: clamp(cx, Math.min(halfW - c.l / fz, W.width / 2), Math.max(W.width - halfW + (cam.width - c.r) / fz, W.width / 2)),
+        y: clamp(cy, Math.min(halfH - c.t / fz, W.height / 2), Math.max(W.height - halfH + (cam.height - c.b) / fz, W.height / 2)),
       };
     };
     const c = app.clear;
@@ -2762,8 +2845,8 @@ export class WorldScene extends Phaser.Scene {
       const legacy = { x: Math.max(0, halfW - app.insets.left / fz - 80), y: Math.max(0, halfH - over.top - 60) };
       const room = { x: legacy.x + (half.x - legacy.x) * w, y: legacy.y + (half.y - legacy.y) * w };
       const lean = this.withAhead(!s.tour ? (this.look = { x: 0, y: 0 }) : s.phase !== 'incident' ? this.groupLook(dt, s, room) : this.alertLook(dt, s, room), room);
-      fx = WORLD.width > halfW * 2 ? clamp(p.x + lean.x, halfW, WORLD.width - halfW) : WORLD.width / 2;
-      fy = WORLD.height > halfH * 2 ? clamp(p.y + lean.y, halfH - over.top, WORLD.height - halfH + over.bottom) : WORLD.height / 2;
+      fx = W.width > halfW * 2 ? clamp(p.x + lean.x, halfW, W.width - halfW) : W.width / 2;
+      fy = W.height > halfH * 2 ? clamp(p.y + lean.y, halfH - over.top, W.height - halfH + over.bottom) : W.height / 2;
       if (w > 0.001) {
         const at = framed(f, lean);
         fx += (at.x - fx) * w;
@@ -2796,7 +2879,8 @@ export class WorldScene extends Phaser.Scene {
   private stepTilt(dt: number, e: number, s: MissionState): void {
     const app = this.app;
     const terrain = this.terrain;
-    const on = terrain !== null && !terrain.renderer.lost && app.mapMode === 'dimensional' ? 1 : 0;
+    // The Dimensional Map is the resort's: over the Wild Mountain the map stays flat.
+    const on = terrain !== null && !terrain.renderer.lost && app.mapMode === 'dimensional' && this.shownRegion === 'resort' ? 1 : 0;
     // With no graphics hardware every frame of the turn is a wait, so there the map changes in one step.
     if (app.settings.reducedMotion || this.terrainProbe.software) this.dimEase = on;
     else this.dimEase = on > this.dimEase ? Math.min(on, this.dimEase + dt * TILT.rate) : Math.max(on, this.dimEase - dt * TILT.rate);
@@ -2890,6 +2974,8 @@ export class WorldScene extends Phaser.Scene {
    * Landmark buildings and Tower Three grow a little on the overview so they can be picked out at a glance.
    */
   private syncDetail(): void {
+    // The resort's painting and detail stay put away while the Wild Mountain is shown; showResort makes this redo it.
+    if (this.shownRegion === 'wild') return;
     const detail = this.detail;
     const tilt = this.tilt;
     const turned = tilt !== this.tiltShown;

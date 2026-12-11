@@ -11,7 +11,10 @@ import type { PlayOptions, PlayResult } from '../src/app/haptics';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED } from '../src/sim/scenario';
 import type { HeliCue, SimEvent } from '../src/sim/types';
+import { LANDMARKS } from '../src/sim/resort';
+import { wildWhere } from '../src/sim/wild-mountain';
 import { heliDebrief, heliPanel } from '../src/ui/heli-panels';
+import { whereAmI } from '../src/ui/panels';
 import { DT, doChecklist, flyToRouteBoard, stepFor, waitForDescent } from './heli-drive';
 
 class Memory implements KeyValueStorage {
@@ -155,5 +158,48 @@ describe('heli-drop haptics', () => {
     expect(cues[0]).toBe('hold');
     expect(cues).toContain('spool');
     expect(cues.indexOf('liftoff')).toBeGreaterThan(cues.indexOf('spool'));
+  });
+});
+
+describe('heli-drop on the shared views', () => {
+  it('the resort’s machines and explosives stay at the resort: greyed in the dock and refused by the sim', () => {
+    const sim = new HeliDropSim(HELI_DROP_SEED);
+    const tools = sim.abilities();
+    for (const a of tools) {
+      if (a.id === 'moxie-search' || a.id === 'moxie-recall' || a.id === 'probe') continue;
+      expect(a.ok, a.id).toBe(false);
+      expect(a.reason).toBe('Stays at the resort on a heli trip');
+    }
+    for (const r of [sim.launchDrone(null), sim.callSnowcat(), sim.fireCannon('north-bowl'), sim.useCharge(), sim.callHelicopter()]) expect(r.ok).toBe(false);
+    expect(sim.state.heli.state).not.toBe('inbound');
+  });
+
+  it('the shared aircraft the map draws is the trip’s own helicopter, in the region the party is in', () => {
+    const sim = new HeliDropSim(HELI_DROP_SEED);
+    stepFor(sim, 1);
+    expect(sim.state.heli.state).toBe('landed');
+    expect(sim.state.heli.pos).toEqual(sim.hd.heli.pos);
+    doChecklist(sim);
+    stepFor(sim, 30, () => sim.hd.heli.agl > 100);
+    expect(sim.state.heli.state).toBe('inbound');
+    expect(sim.state.heli.altitude).toBeGreaterThan(0);
+    flyToRouteBoard(sim, false);
+    expect(sim.hd.region).toBe('wild');
+    expect(sim.state.heli.pos).toEqual(sim.hd.heli.pos);
+  });
+
+  it('the HUD names Wild Mountain places there, never the resort’s', () => {
+    const sim = new HeliDropSim(HELI_DROP_SEED);
+    doChecklist(sim);
+    flyToRouteBoard(sim, false);
+    expect(sim.chooseRoute('glacier-bowl').ok).toBe(true);
+    waitForDescent(sim);
+    const where = whereAmI(sim.state);
+    expect(where).toBe('At Summit Landing');
+    for (const p of [{ x: 1540, y: 1260 }, { x: 2260, y: 6300 }, { x: 600, y: 5000 }, { x: 2200, y: 1500 }]) {
+      const w = wildWhere(p);
+      for (const id of Object.keys(LANDMARKS)) expect(w).not.toContain(LANDMARKS[id as keyof typeof LANDMARKS].name);
+    }
+    expect(wildWhere({ x: 1540, y: 1260 })).toBe('At Bowl Rim');
   });
 });
