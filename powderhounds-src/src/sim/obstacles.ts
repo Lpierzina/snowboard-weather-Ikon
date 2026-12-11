@@ -17,6 +17,8 @@ import { buildScenery } from './scenery';
 export const OBSTACLE = {
   /** Half the width of a rider on the snow. */
   rider: 5,
+  /** Of that width, the share that has to clear a fallen trunk in the air: the skis or the board under the rider. */
+  overLog: 0.4,
   trunk: 5.5,
   oldTrunk: 6.5,
   krummholz: 8,
@@ -243,7 +245,8 @@ export function moveThrough(from: Vec, to: Vec, radius: number = OBSTACLE.rider,
       const dx = pos.x - o.pos.x;
       const dy = pos.y - o.pos.y;
       const d = Math.hypot(dx, dy);
-      const reach = o.r + radius;
+      // In the air over a fallen trunk only the skis or the board have to clear it, not the rider's whole footprint.
+      const reach = o.r + (clearance > 0 && o.log ? radius * OBSTACLE.overLog : radius);
       if (d >= reach) continue;
       // Dead centre has no side to slide to; pick the one the step was already leaning toward, or the left.
       let nx = d > 1e-6 ? dx / d : 0;
@@ -443,6 +446,33 @@ export function wayAround(from: Vec, to: Vec, radius: number = OBSTACLE.rider): 
   const side = first.across > 0 ? -1 : 1;
   const out = first.o.r + radius + AVOID.room;
   return { x: first.o.pos.x + -uy * side * out, y: first.o.pos.y + ux * side * out };
+}
+
+/**
+ * The first fallen trunk lying across a line from `from` along the unit `dir`, within `reach`: which log, how high it
+ * stands and how far ahead its near side is. Only a log low enough to hop (`under`) counts; anything else is ridden
+ * round, not over.
+ */
+export function logAcross(from: Vec, dir: Vec, reach: number, under: number, radius: number = OBSTACLE.rider): { id: number; height: number; gap: number; span: number } | null {
+  let best: { id: number; height: number; gap: number; span: number } | null = null;
+  const seen = new Set<Obstacle>();
+  for (let d = 0; d <= reach + OBSTACLE.cell; d += OBSTACLE.cell * 0.5) {
+    const at = Math.min(d, reach);
+    for (const o of cellAt({ x: from.x + dir.x * at, y: from.y + dir.y * at })) {
+      if (seen.has(o) || !o.log || o.height === undefined || o.height > under) continue;
+      seen.add(o);
+      const along = (o.pos.x - from.x) * dir.x + (o.pos.y - from.y) * dir.y;
+      const across = (o.pos.x - from.x) * -dir.y + (o.pos.y - from.y) * dir.x;
+      if (along < 0 || along - o.r > reach || Math.abs(across) >= o.r + radius) continue;
+      // Measured to where the skis or the board, in the air, would meet the trunk: on the snow the rider's full
+      // footprint meets it sooner, `radius * (1 - OBSTACLE.overLog)` before the gap closes.
+      const reachOver = o.r + radius * OBSTACLE.overLog;
+      const gap = Math.max(0, along - reachOver);
+      if (!best || gap < best.gap) best = { id: o.log.id, height: o.height, gap, span: 2 * reachOver };
+    }
+    if (at >= reach) break;
+  }
+  return best;
 }
 
 /** What kind of ground this is to ride. */

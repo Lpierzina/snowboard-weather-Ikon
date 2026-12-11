@@ -47,9 +47,9 @@ export function gamepadPrompts(app: App): string {
   const takeoff = !action && !trick && app.sim.canPopRide() ? app.sim.takeoffAhead() : null;
   const riderA = action ? esc(actionLabel(action, app.sim.state).title)
     : trick ? `Trick: ${esc(trick)}`
-    : app.sim.canPropelRide() ? player.gear === 'ski' ? 'Hold: Pole push' : 'Hold: Kick push'
+    : app.sim.rideAHint() ?? (app.sim.canPropelRide() ? player.gear === 'ski' ? 'Hold: Pole push' : 'Hold: Kick push'
     : takeoff ? `Jump: ${esc(takeoff)}`
-    : app.sim.canPopRide() ? 'Jump' : 'Interact';
+    : app.sim.canPopRide() ? 'Jump' : 'Interact');
   const glyphs = (rows: readonly (readonly [string, string])[]): string =>
     rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');
   if (app.modal || paused || app.padHud) {

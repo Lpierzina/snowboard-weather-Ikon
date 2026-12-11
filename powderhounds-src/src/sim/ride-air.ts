@@ -5,6 +5,8 @@ import { terrainHeight } from './terrain-height';
 /** Vertical simulation uses the same accelerated gameplay clock as horizontal travel. */
 export const AIR_GRAVITY = 116;
 export const POP_SPEED = 22;
+/** The least speed a hop (over a log, or a skate-hop on open snow) leaves the snow from. */
+export const HOP_SPEED = 8;
 
 export interface AirborneRide {
   z: number;
@@ -44,11 +46,11 @@ export function launchKick(speed: number, feature: { rise: number } | null): num
   return clamp(6 + speed * 0.11, 10, 17);
 }
 
-export function launchRide(at: Vec, direction: Vec, speed: number, feature: NaturalFeature | null): AirborneRide | null {
+export function launchRide(at: Vec, direction: Vec, speed: number, feature: NaturalFeature | null, kickOverride?: number): AirborneRide | null {
   const grade = groundGrade(at, direction, 5, 0.5);
   if (!Number.isFinite(grade) || Math.abs(grade) > (feature ? 0.95 : 0.73)) return null;
   // The actual approach supplies tangent velocity. Pop/roll adds only vertical separation, never forward speed.
-  const kick = launchKick(speed, feature);
+  const kick = kickOverride ?? launchKick(speed, feature);
   const startZ = groundAt(at);
   return { z: startZ + 0.025, startZ, vertical: speed * grade + kick, height: 0.025, peak: 0, pitch: Math.atan(grade),
     duration: 0, feature: feature?.id ?? null };

@@ -55,11 +55,12 @@ import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
 import { cliffMargin, cliffWarnBand, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
-import { bypassPoint, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
+import { EXPERT, bypassPoint, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
 import { featureAhead, featureCoordinates, type NaturalFeature } from './natural-features';
 import { scoreTrick } from './tricks';
 import { stream } from './rng';
-import { terrainAt, wayAround } from './obstacles';
+import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
+import { HOP_SPEED } from './ride-air';
 import { pointInPolygon } from './geometry';
 
 // --- tuning -------------------------------------------------------------------------
@@ -1213,6 +1214,8 @@ export class HeliDropSim extends MissionSim {
 
   private startDescent(): void {
     this.leadPrev = null;
+    this.leadHopped.clear();
+    this.hopArmed = null;
     const hd = this.hd;
     const s = this.state;
     const route = this.route as WildRoute;
@@ -1556,6 +1559,68 @@ export class HeliDropSim extends MissionSim {
   private leadEdges: { edge: number; at: number }[] = [];
   /** Where the Lead was last step, to tell going over a lip from arriving at the foot of a face. */
   private leadPrev: Vec | null = null;
+  /** The logs the Lead has hopped this drop: a guest following hops the same ones. */
+  private readonly leadHopped = new Set<number>();
+  /** Seconds until the next skate-hop: A held down does not machine-gun them. */
+  private skateCooldown = 0;
+  /** A hop the Lead asked for, waiting for the log it is for, and the seconds it stays armed. */
+  private hopArmed: { id: number; left: number } | null = null;
+
+  /** On the Wild Mountain the Lead rides as the expert they are: a tighter tuck for more speed. */
+  protected override leadRideStyle(): { tuckBoost?: number } {
+    return this.hd.stage === 'descent' && this.hd.region === 'wild' ? { tuckBoost: EXPERT.tuck } : {};
+  }
+
+  /**
+   * A on the snow, on the Wild Mountain. A log across the line just ahead: a hop sized to clear it, which the guests
+   * behind follow. A lip just ahead: the pop. Open snow at any pace: a skate-hop, off the snow and a little faster.
+   * Slower than a hop, or anywhere else, it is the push it always was.
+   */
+  /** What A does for the Lead on the wild descent, if anything: hop the log ahead, pop the lip ahead, or skate on. */
+  private rideAChoice(): { kind: 'log'; id: number; height: number } | { kind: 'lip' } | { kind: 'skate' } | null {
+    const s = this.state;
+    const p = s.player;
+    const ride = p.ride;
+    if (this.hd.stage !== 'descent' || this.hd.region !== 'wild' || s.paused || s.control.owner !== 'lead') return null;
+    if (p.mode !== 'ski' || p.hike || p.channel || !ride || ride.air || ride.down > 0 || ride.speed < HOP_SPEED) return null;
+    const dir = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+    const log = logAcross(ride.pos, dir, Math.max(10, ride.speed * 0.45), EXPERT.logUnder);
+    if (log) return { kind: 'log', id: log.id, height: log.height };
+    if (featureAhead(ride.pos, dir, Math.max(6, ride.speed * 0.25))) return { kind: 'lip' };
+    return { kind: 'skate' };
+  }
+
+  protected override armedHop(): { kick: number; boost: number; to: number } | null {
+    const armed = this.hopArmed;
+    const ride = this.state.player.ride;
+    if (!armed || !ride || ride.air || ride.down > 0) return null;
+    const log = logAcross(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, Math.max(10, ride.speed * 0.45), EXPERT.logUnder);
+    if (!log || log.id !== armed.id || !hopNow(log.gap, log.span, log.height, ride.speed)) return null;
+    this.hopArmed = null;
+    return { kick: hopKick(log.height, log.gap, log.span, ride.speed, ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }), boost: 0, to: 0 };
+  }
+
+  override rideAHint(): string | null {
+    const c = this.rideAChoice();
+    return !c ? null : c.kind === 'log' ? 'Hop the log' : c.kind === 'lip' ? null : 'Skate-hop';
+  }
+
+  override requestRideA(): boolean {
+    const c = this.rideAChoice();
+    const ride = this.state.player.ride;
+    if (!c || !ride) return false;
+    if (c.kind === 'log') {
+      // Armed, and sprung at the trunk by armedHop: the A can come early, the hop never does.
+      this.hopArmed = { id: c.id, left: EXPERT.hopArmed };
+      this.leadHopped.add(c.id);
+      return true;
+    }
+    if (c.kind === 'lip') return this.requestRidePop();
+    if (this.skateCooldown > 0) return true;
+    this.rideHop = { kick: EXPERT.skate.kick, boost: EXPERT.skate.boost, to: EXPERT.skate.to[ride.kind] };
+    this.skateCooldown = EXPERT.skate.cooldown;
+    return true;
+  }
 
   /**
    * Every step, whoever is playing: the Lead against the lethal cliffs. Close above a lip it is shown and felt;
@@ -1565,6 +1630,8 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     const s = this.state;
     const p = s.player;
+    this.skateCooldown = Math.max(0, this.skateCooldown - dt);
+    if (this.hopArmed && (this.hopArmed.left -= dt) <= 0) this.hopArmed = null;
     if (hd.freeride.fatal || hd.stage !== 'descent') return;
     const ride = p.ride;
     const now = s.clock.shift;
@@ -1838,13 +1905,22 @@ export class HeliDropSim extends MissionSim {
       // Through the trees an expert looks ahead and picks the gap: round the next trunk or log on their line, at a
       // pace their precision holds. Off a feature they are committed to, the line is the feature's.
       const timber = wildForest(ride.pos.x, ride.pos.y) > 0.3 || inCouloir(ride.pos);
-      if (!jump && !hold) aim = wayAround(ride.pos, aim);
+      // A log across their line that the Lead hopped: they hop it too, timed to be over it at the top of the hop.
+      // Any other log, and every trunk, they ride round.
+      let hop: number | undefined;
+      const along = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+      // Seen as far ahead as they would start to ride round it, so they commit to the Lead's line over it instead.
+      const log = !jump && !hold && !ride.air ? logAcross(ride.pos, along, AVOID.look, EXPERT.logUnder) : null;
+      if (log && this.leadHopped.has(log.id) && ride.speed >= HOP_SPEED && hd.order !== 'slow') {
+        aim = track;
+        if (hopNow(log.gap, log.span, log.height, ride.speed)) hop = hopKick(log.height, log.gap, log.span, ride.speed, ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) });
+      } else if (!jump && !hold) aim = wayAround(ride.pos, aim);
       if (timber && ride.speed > GROUP.timberSpeed + 14 * style.precision) brake = true;
       const deep = ride.surface === 'deep';
       const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1) * (deep ? style.powder : 1) * (1 - 0.15 * this.fatigue(g.id));
       const steer = hold ? { x: 0, y: 0 } : sub(aim, ride.pos);
       const out: RideResult = stepRide(ride, {
-        steer, brake, target: null, through: true, pace, push: !hold && ride.speed < 4,
+        steer, brake, target: null, through: true, pace, push: !hold && ride.speed < 4, hop,
         naturalJumps: jump, spot: style.airControl,
       }, this.snow, dt);
       const moved = dist(g.pos, ride.pos);
