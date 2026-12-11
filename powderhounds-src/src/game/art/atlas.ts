@@ -382,12 +382,17 @@ function tower(c: Ctx, n: number, banded: boolean): void {
 
 for (let n = 1; n <= 5; n++) def(`tower-${n}`, 80, 198, 0.5, 190 / 198, (c) => tower(c, n, n === 3));
 
-def('chair', 34, 46, 0.5, 0, (c) => {
-  seg(c, [17, 1, 17, 22], PAL.steelDark, 3);
-  rr(c, 4, 22, 26, 5, 2, PAL.steel, 2);
-  rr(c, 3, 30, 28, 8, 3, '#2f4a78', 2.2);
-  seg(c, [5, 27, 5, 34], PAL.steelDark, 2.5);
-  seg(c, [29, 27, 29, 34], PAL.steelDark, 2.5);
+// A chair as `chair-seat.ts` measures it: the grip at the top, the hanger, the backrest from 30 down, the bench from
+// 39 down, and a footrest bar below the bench. 50 tall: what the lift's clearance rules allow for an empty chair.
+def('chair', 34, 50, 0.5, 0, (c) => {
+  seg(c, [17, 1, 17, 30], PAL.steelDark, 3);
+  seg(c, [17, 22, 5, 30], PAL.steelDark, 2.2);
+  seg(c, [17, 22, 29, 30], PAL.steelDark, 2.2);
+  rr(c, 4, 30, 26, 4, 2, PAL.steel, 2);
+  seg(c, [5, 34, 5, 44], PAL.steelDark, 2.5);
+  seg(c, [29, 34, 29, 44], PAL.steelDark, 2.5);
+  rr(c, 3, 39, 28, 7, 3, '#2f4a78', 2.2);
+  seg(c, [6, 48.4, 28, 48.4], PAL.steelDark, 1.8);
 });
 
 def('terminal', 190, 150, 0.5, 132 / 150, (c) => {

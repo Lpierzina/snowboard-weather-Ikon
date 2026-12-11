@@ -9,7 +9,7 @@ import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
 import { ENCOUNTER_FIXTURES } from '../sim/fixtures';
-import { findLiftRider, LIFTS, LIFT_IDS, liftAccepting } from '../sim/lifts';
+import { findLiftRider, LIFTS, LIFT_IDS, liftAccepting, liftStatusWord } from '../sim/lifts';
 import { STABILIZE_STEPS, TUNING, rescueProgress } from '../sim/mission';
 import type { LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { LANDMARKS, MANAGED_ZONE_IDS, NODES, ZONES, controlPointOf, treelineY, zoneAt } from '../sim/resort';
@@ -32,6 +32,7 @@ import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, 
 import { moxieHelp, switchCommand, switchTool } from './moxie-panels';
 import { GAIT_WORD } from '../app/character';
 import { dayClock, DAY_OFF_LIMIT } from '../sim/day-off';
+import { metres, metresText } from '../sim/units';
 
 const PHASE_NAME: Record<Phase, string> = {
   briefing: 'Briefing at the Patrol Hut',
@@ -290,7 +291,7 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
   const moxie = member('moxie', 'moxie', dog ? 'Moxie (you)' : 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
 
   const tomas = member('tomas', 'tomas', 'Tomas', s.tomas.status);
-  const cat = member('ines', 'ines', 'Ines · Snowcat', s.cat.state === 'enroute' && !tour ? `Climbing: ${Math.round(s.cat.remaining)} m to Bowl Bench` : s.cat.status);
+  const cat = member('ines', 'ines', 'Ines · Snowcat', s.cat.state === 'enroute' && !tour ? `Climbing: ${metresText(s.cat.remaining)} to Bowl Bench` : s.cat.status);
   // A tour has no flight crew. Its fifth card is the group itself: one pip per guest.
   const flight = tour || s.phase === 'briefing' ? '' : member('flight', 'flight', 'Flight', s.heli.status, '', s.heli.state === 'grounded' ? 'member--off' : '');
   const g = tourGroupCard(app);
@@ -446,14 +447,14 @@ export function routeButton(app: App, withPlace: boolean): string {
     // Before a bonus descent the only place to walk the group to is the one the lift transfer names.
     if (bonusTransit(app)) {
       const to = app.bonusWaypoint();
-      return button('ride', to?.retreat ? 'Walk Back' : 'Go to the Lift', { icon: 'flag', small: true, hint: to && withPlace ? `${to.name} · ${Math.round(dist(to.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
+      return button('ride', to?.retreat ? 'Walk Back' : 'Go to the Lift', { icon: 'flag', small: true, hint: to && withPlace ? `${to.name} · ${metresText(dist(to.pos, app.sim.state.player.pos))}` : undefined, reason: app.checkRide() });
     }
     const next = app.sim.state.tour?.route.find((p) => !p.reached);
-    return button('ride', 'Ride the Line', { icon: 'flag', small: true, hint: next && withPlace ? `${next.name} · ${Math.round(dist(next.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
+    return button('ride', 'Ride the Line', { icon: 'flag', small: true, hint: next && withPlace ? `${next.name} · ${metresText(dist(next.pos, app.sim.state.player.pos))}` : undefined, reason: app.checkRide() });
   }
   const place = !withPlace ? undefined
     : app.sim.state.player.mode === 'snowcat' && app.sim.state.patient?.carrier === 'snowcat' ? 'Base Aid Station bay'
-    : wp ? `${wp.label} · ${Math.round(dist(wp.pos, app.sim.state.player.pos))} m` : undefined;
+    : wp ? `${wp.label} · ${metresText(dist(wp.pos, app.sim.state.player.pos))}` : undefined;
   return button('ride', 'Follow Route', { icon: 'flag', small: true, hint: place, reason: app.checkRide() });
 }
 
@@ -480,7 +481,7 @@ function touchTracker(app: App, open: boolean): string {
   // During a bonus-run lift transfer the waypoint is the simulation's, and the route button beside the heading names it.
   const transit = bonusTransit(app);
   const waypoint = wp && !transit && !evacuating
-    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))} m</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
+    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${metresText(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))}</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
@@ -509,17 +510,17 @@ export function tracker(app: App, open: boolean): string {
   const next = app.tour && app.sim.state.phase === 'tour' && !transit ? app.sim.state.tour?.route.find((x) => !x.reached) : null;
   const dogWaypoint = next ? { pos: next.pos, label: next.name } : wp;
   const waypoint = dog
-    ? dogWaypoint ? `<div class="tracker__wp">${ICON.flag}<span>${esc(dogWaypoint.label)} · ${Math.round(dist(dogWaypoint.pos, p))} m</span></div>` : ''
+    ? dogWaypoint ? `<div class="tracker__wp">${ICON.flag}<span>${esc(dogWaypoint.label)} · ${metresText(dist(dogWaypoint.pos, p))}</span></div>` : ''
     : transit
     ? to
-      ? `<div class="tracker__wp" id="bonus-waypoint">${ICON.flag}<span>${esc(to.name)} · ${Math.round(dist(to.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop walking to ${esc(to.name)}">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Walk to ${esc(to.name)} (G)">Go <kbd>G</kbd></button>`}</div>`
+      ? `<div class="tracker__wp" id="bonus-waypoint">${ICON.flag}<span>${esc(to.name)} · ${metresText(dist(to.pos, p))}</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop walking to ${esc(to.name)}">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Walk to ${esc(to.name)} (G)">Go <kbd>G</kbd></button>`}</div>`
       : ''
     : next
-    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(next.name)} · ${Math.round(dist(next.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop riding the marked line">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Ride the marked line to the next regroup point (G)">Ride <kbd>G</kbd></button>`}</div>`
+    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(next.name)} · ${metresText(dist(next.pos, p))}</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop riding the marked line">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Ride the marked line to the next regroup point (G)">Ride <kbd>G</kbd></button>`}</div>`
     : evacuating
       ? `<div class="tracker__wp">${routeButton(app, true)}</div>`
     : wp
-      ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, p))} m</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
+      ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${metresText(dist(wp.pos, p))}</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
       : '';
   return `<section class="tracker${open ? ' is-open' : ''}" aria-label="Objectives">
     <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${drone}</button>
@@ -912,7 +913,7 @@ export function landmarkPanel(app: App, id: LandmarkId, min = false): string {
   if (id === 'bowl-bench' && s.cat.state === 'waiting') here.push('The snowcat is waiting here.');
   if (id === 'bench-lz') here.push(s.heli.status);
   if (id === 'ridge-cannon') here.push(s.cannonCooldown > 0 ? `Crew resetting: ${Math.ceil(s.cannonCooldown)} s` : 'Crew standing by.');
-  const d = Math.round(dist(l.pos, app.playingMoxie ? s.moxie.pos : s.player.pos));
+  const d = metres(dist(l.pos, app.playingMoxie ? s.moxie.pos : s.player.pos));
   const flags = !s.tour || s.phase === 'incident';
   const setWaypoint = !flags ? '' : button('landmark-waypoint', app.touch ? 'Set Waypoint' : 'Set waypoint', { data: { id }, icon: 'flag', small: app.touch, selected: s.waypoint?.landmarkId === id });
   return `<aside class="panel panel--landmark${min ? ' is-min' : ''}" aria-label="${esc(l.name)}">
@@ -951,7 +952,7 @@ export function mapTools(app: App): string {
     <span><i class="lg lg--open"></i>Open to guests</span><span><i class="lg lg--closed"></i>Closed</span><span><i class="lg lg--recheck"></i>Needs recheck</span><span><i class="lg lg--oob"></i>Out of bounds</span>
     ${LIFT_IDS.map((id) => {
       const op = app.sim.state.lifts[id];
-      return `<span title="${esc(op.reason || `${op.queue.length} waiting`)}"><i class="lg lg--${liftAccepting(op) ? 'open' : 'closed'}"></i>${LIFTS[id].name} · ${op.status.replaceAll('-', ' ')}</span>`;
+      return `<span title="${esc(op.reason || `${op.queue.length} waiting`)}"><i class="lg lg--${liftAccepting(op) ? 'open' : 'closed'}"></i>${LIFTS[id].name} · ${liftStatusWord(op)}</span>`;
     }).join('')}
     <span class="legend__tip">Open is access, not a snowpack verdict. ${touch ? 'Tap a zone or landmark, then Set Waypoint · drag to move · pinch to zoom' : 'Click a zone or landmark · right-click sets a waypoint · drag and scroll to move'}</span>
   </div>`;
@@ -1066,7 +1067,7 @@ const CONTROLS: [string, string][] = [
   ['Right-click / Shift-click', 'Set a waypoint'],
   ['G', 'Follow the route to the waypoint'],
   ['E', 'Interact: mount, dismount at a stop, right or push the snowmobile, inspect, dig (hold), stabilise, load or deliver'],
-  ['Riding: hold Z / tap X', 'Plant your poles or kick with one foot at low speed / pop once you have approach speed'],
+  ['Riding: hold Z / tap X', 'Pole push on skis, one-foot kick on a board, at low speed / jump (pop) once you have approach speed'],
   ['1 – 8', 'Abilities, left to right'],
   ['Hover / click a crew card', 'Patrol Camera: preview that photo, or pin it. Illustrative stills, not a live feed'],
   ['M', 'Operations map / field view'],
@@ -1140,11 +1141,11 @@ const CONTROLLER_KEYS: [string, string][] = [
   ['Right stick', 'Turn and tip the follow camera round the Lead. It stays where you leave it, and goes back behind them by itself once you are moving. It never changes which way the left stick steers'],
   ['R3 (click)', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. With the view turned, the first click puts it back behind the Lead'],
   ['R3 (hold)', 'Look behind for as long as it is held. From either view above, brings the camera down to Third-Person Follow'],
-  ['LT / RT', 'Brake progressively / tuck to reduce drag. Zoom out / in on the Operations Map'],
-  ['A / B', 'Interact (hold to dig), use a tool or confirm. With no interaction in reach, hold A to pole or kick at low speed, or tap A to pop at riding speed. B cancels or browses the field HUD'],
+  ['LT / RT', 'Brake progressively / tuck: less drag where the hill is pulling, never a push of its own (the ride readout says TUCK — Reduced Drag). Zoom out / in on the Operations Map'],
+  ['A / B', 'Interact (hold to dig), use a tool or confirm. With no interaction in reach, hold A to pole push (skis) or kick (board) at low speed, or tap A to jump at riding speed. The prompt bar names which before you press. B cancels or browses the field HUD'],
   ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
   ['D-pad', 'Menus: move focus. Map: snap to features. Field: up for group and Moxie, down for Slow the Pace, left/right to inspect guests. Hold left to change places with Moxie'],
-  ['LB / RB', 'Cycle equipment in the field; on First Tracks, RB pops while riding. Cycle map tools during planning'],
+  ['LB / RB', 'Cycle equipment in the field; on First Tracks, RB jumps (pops) while riding. Cycle map tools during planning'],
   ['View / Menu', 'Operations Map or field / Pause and Settings'],
   ['Snowmobile: LS · RT · LT · A', 'Steer · throttle · brake or reverse from rest · mount or dismount at a stop'],
   ['Snowmobile: B · hold X + LS', 'Rock in low traction · pivot at a crawl. Use A for the recovery shovel or D-pad Up → Call Tomas'],

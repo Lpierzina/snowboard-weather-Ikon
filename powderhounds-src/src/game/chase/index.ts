@@ -12,6 +12,7 @@ import { DAYLIGHT, lightDirection } from '../terrain3d/light';
 import { DRAPE, paintStructureGround } from '../terrain3d/masks';
 import { buildSpriteSheet, type SpriteSheet } from '../terrain3d/sprites';
 import { buildStanding, type Standing } from '../terrain3d/standing';
+import { FIGURE } from '../figure-scale';
 import { buildStructures, type Structures } from '../terrain3d/structures';
 import { DogMesh } from './dog';
 import { GroundOverlay } from './overlay';
@@ -84,7 +85,9 @@ export class ChaseBuilder {
           this.shading = shadeHeightfield(this.field as Heightfield, 1, sun);
           break;
         case 2:
-          this.standing = buildStanding(this.props, this.field as Heightfield);
+          // The same trees as every view, where the rules stand them; a little taller against the smaller people the
+          // follow camera draws (see figure-scale.ts). The camera's trunk check measures the trees as drawn.
+          this.standing = buildStanding(this.props, this.field as Heightfield).map((tree) => ({ ...tree, scale: tree.scale * FIGURE.trees }));
           this.sheet = buildSpriteSheet();
           this.structures = buildStructures(this.field as Heightfield, this.props);
           break;

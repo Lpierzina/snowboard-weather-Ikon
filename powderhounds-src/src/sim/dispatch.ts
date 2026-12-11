@@ -14,6 +14,7 @@ import { LANDMARKS, NODES, ZONES, walkable } from './resort';
 import type { Rng } from './rng';
 import { stream } from './rng';
 import { ALTERNATE_SEED, DEFAULT_SEED } from './scenario';
+import { metresText } from './units';
 
 /** Search radius with and without a morning terrain photo of the gully. */
 export const SEARCH_RADIUS_BLIND = 300;
@@ -326,8 +327,8 @@ const PARTY = ['', 'their partner', 'two riders', 'a party of three'];
 
 export function dispatchCall(intel: boolean, radius: number, count: number = 1): string {
   const area = intel
-    ? `Your morning photo of the gully is on file, so the first search area is ${radius} m across the lower waist.`
-    : `No recent look at that gully, so the first search area is wide: ${radius} m around the waist.`;
+    ? `Your morning photo of the gully is on file, so the first search area is ${metresText(radius)} across the lower waist.`
+    : `No recent look at that gully, so the first search area is wide: ${metresText(radius)} around the waist.`;
   if (count <= 1) return `Witness at the west rope line: their partner ducked into Hourglass and a natural slide took them. Last seen dropping through the waist. ${area}`;
   const took = count === 2 ? 'took them both. Two people are missing' : 'took all three. Three people are missing';
   return `Witness at the west rope line: ${PARTY[Math.min(count, 3)]} ducked into Hourglass and a natural slide ${took}. Last seen dropping through the waist. ${area}`;

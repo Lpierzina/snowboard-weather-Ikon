@@ -95,14 +95,14 @@ export const RIDE: Record<RiderKind, RideTuning> = {
     pushTo: 46,
     climbGrade: 0.16,
     gravity: 120,
-    friction: 6,
+    friction: 3.6,
     carve: 12,
     pitchGain: 0.22,
     float: 0,
     drag: 42,
     settle: 150,
     brake: 300,
-    tuck: 0.26,
+    tuck: 0.42,
     radius: 22,
     radiusPerSpeed: 0.17,
     pivotRate: 8.5,
@@ -127,14 +127,14 @@ export const RIDE: Record<RiderKind, RideTuning> = {
     pushTo: 22,
     climbGrade: 0.02,
     gravity: 128,
-    friction: 7,
+    friction: 4.2,
     carve: 9,
     pitchGain: 0.24,
     float: 0.07,
     drag: 34,
     settle: 130,
     brake: 260,
-    tuck: 0.17,
+    tuck: 0.3,
     radius: 38,
     radiusPerSpeed: 0.27,
     pivotRate: 6.5,
@@ -193,6 +193,13 @@ export const RIDE_RULES = {
   rearmAt: 0.16,
   /** How long after an edge lets go the next turn still counts as linked to it, in seconds. */
   linkWindow: 0.45,
+  /**
+   * Asking for a line back up the hill: none of it while the line asked for falls at least `uphillAskFrom` (a little
+   * uphill of straight across), all of it by `uphillAskTo`. Only such a line can throw the skis or board sideways or
+   * strain the rider; a turn from one traverse to the other through the fall line is carved and keeps its momentum.
+   */
+  uphillAskFrom: -0.12,
+  uphillAskTo: -0.42,
   /** Holding a turn the rider cannot make sheds speed until they can: off the line by more than `strainFrom` radians, fully by `strainTo`. */
   strainFrom: 0.55,
   strainTo: 1.45,
@@ -526,7 +533,7 @@ export function steadySpeed(kind: RiderKind, grade: number, surface: Surface, to
 /**
  * How much faster a tuck lets a rider run where the hill is doing the work: the speed at which the pull and the
  * drag balance goes up as the drag comes down, and the speed the rider holds themselves to goes up by the same
- * share. 1 standing up; about 1.16 on skis and 1.1 on a board all the way down.
+ * share. 1 standing up; about 1.23 on skis and 1.15 on a board all the way down.
  */
 export function tuckGain(kind: RiderKind, tuck: number): number {
   const off = AERO_SHARE * RIDE[kind].tuck * clamp(tuck, 0, 1);
@@ -766,7 +773,13 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
 
   // Turning. The rider steers toward the line asked for, no faster than the edge will hold at this speed.
   const off = steering ? wrap(Math.atan2(wy, wx) - r.heading) : 0;
-  const skid = steering && Math.abs(off) > T.skidFrom && r.speed > T.pivotBelow;
+  // Where the line asked for runs on the hill: 1 straight down it, 0 across it, -1 straight back up it. Swinging from
+  // one traverse to the other is a turn carved through the fall line, however far the stick goes over: it keeps its
+  // momentum. Only a line pointed back up the hill is checking speed: asked too sharply it throws the skis or the
+  // board sideways, and held against what the edge can make it strains the rider, as far as it points uphill.
+  const ask = steering ? (wx * slope.fall.x + wy * slope.fall.y) / (Math.hypot(wx, wy) || 1) : 1;
+  const climbing = slope.pitch > 0.02 ? smoothstep(RIDE_RULES.uphillAskFrom, RIDE_RULES.uphillAskTo, ask) : 1;
+  const skid = steering && Math.abs(off) > T.skidFrom && r.speed > T.pivotBelow && climbing > 0;
   const firm = RIDE_RULES.analogFloor + (1 - RIDE_RULES.analogFloor) * touch;
   const most = turnLimit(r.kind, r.speed, feel) * (skid ? T.skidTurn : 1);
   // The harder the brake is on, the less of the edge is left to turn with: none at all with it hard on.
@@ -782,7 +795,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     r.turnRate = off / dt;
   }
   r.heading = wrap(r.heading + turn);
-  r.strain += ((steering ? Math.abs(off) : 0) - r.strain) * (1 - Math.exp(-RIDE_RULES.strainRate * dt));
+  r.strain += ((steering ? Math.abs(off) * climbing : 0) - r.strain) * (1 - Math.exp(-RIDE_RULES.strainRate * dt));
 
   // Speed. The hill pulls along the heading: with the rider pointed down it, against them pointed up it. Friction and
   // drag take a share whatever the heading, a hard carve scrubs a little more, and the rider's own push only counts

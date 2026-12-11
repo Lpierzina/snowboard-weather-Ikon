@@ -8,6 +8,7 @@ import type { NodeId, RouteEdge } from './resort';
 import { AID_BAY, EDGES, LANDMARKS, NODES } from './resort';
 import { findRoute, followPath, remainingPath } from './routes';
 import type { Condition, HelicopterState, PatientState, SnowcatState, Weather } from './types';
+import { metresText } from './units';
 
 export const EVAC = {
   /** Ines climbing to a pickup in storm conditions. */
@@ -181,7 +182,7 @@ export function stepSnowcat(cat: SnowcatState, dt: number): boolean {
   if (cat.state !== 'enroute') return false;
   const arrived = followPath(cat, EVAC.catClimbSpeed, dt);
   cat.remaining = remainingPath(cat);
-  cat.status = `Climbing: ${Math.round(cat.remaining)} m to ${LANDMARKS['bowl-bench'].name}`;
+  cat.status = `Climbing: ${metresText(cat.remaining)} to ${LANDMARKS['bowl-bench'].name}`;
   if (arrived) {
     cat.state = 'waiting';
     cat.at = EVAC.pickupNode;

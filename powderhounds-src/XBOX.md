@@ -8,8 +8,8 @@ The browser build uses the Gamepad API's `standard` layout. Connect an Xbox Seri
 |---|---|---|
 | Left stick | X carves on skis/board; both axes move while walking, hiking or driving | Pan |
 | Right stick | Third-Person Follow: turn and tip the camera round the Lead. It stays where you leave it and goes back behind them once you are moving. From above: look ahead, and release to recenter | Aim the map cursor |
-| LT / RT | Progressive brake / tuck to reduce drag | Zoom out / in |
-| A | Interact or use the selected tool; in a search, ping the Echo Probe (below); hold to dig when prompted | Open the aimed feature, place an armed marker, or confirm a target |
+| LT / RT | Progressive brake / tuck: less drag where the hill is pulling, never a push of its own. The rider folds down and the ride readout says **TUCK — Reduced Drag** | Zoom out / in |
+| A | Interact or use the selected tool; in a search, ping the Echo Probe (below); hold to dig when prompted. Riding with nothing to interact with: hold at low speed for a pole push (skis) or a one-foot kick (snowboard), tap at speed to jump. The prompt bar names which (`Hold: Pole push`, `Hold: Kick push` or `Jump`) before you press | Open the aimed feature, place an armed marker, or confirm a target |
 | B | Back/cancel; with nothing to cancel, browse HUD controls | Back, cancel an armed tool, close the selected feature, or return to the field |
 | X / Y | Hold / Regroup; Follow Me | Browse HUD controls; set waypoint at cursor (when not targeting/placing a marker) |
 | LB / RB | Previous / next equipment; A uses it | Previous / next marker tool during route editing; otherwise Fit Resort / switch map style |
@@ -21,6 +21,13 @@ The browser build uses the Gamepad API's `standard` layout. Connect an Xbox Seri
 Use the **D-pad**, **A**, and **B** in menus and while browsing HUD controls. Up/down moves through controls, left/right adjusts sliders, and the **right stick** scrolls read-only text. To pick a route preset, inspect the zone you selected, or select `Meet the Group`, open HUD controls with **X** on the map. **B** puts the focus back on the map without changing the route. `Classic 2D` is always the fallback when the Dimensional Map cannot show the ground under a ridge.
 
 At the muster point, use **B** to browse the HUD and select `Check beacons`, then `Proceed`/`Lead Out`. In the field, **D-pad Up** opens the guest roster and quick commands, including `Ride the Line`, `Moxie: Search`, `Moxie: Recall`, and `Echo Probe`. Aim the map cursor after choosing Search. **View** brings you back to the field for on-the-snow interactions. **X**, **Y** and the quick commands are requests: the tour can still refuse to release the group before a regroup, an inspection, or a required route check. Ines's existing assignments are snowcat staging and pickup; there is no separate advance-guide order to issue.
+
+### Riding: tuck, push and jump
+
+- **RT** is a tuck, not a throttle. It takes drag off, so it pays most on a long steep pitch and does nothing standing still or going uphill. Held with nothing steered, a rider already moving keeps their line.
+- **A** keeps every context action it had (boarding, rescue steps, tools) first. With none in reach it is the rider's own: held below push speed on near-flat snow it plants the poles on skis or kicks with the back foot on a board, each with its own pose, snow and vibration; tapped at riding speed it jumps. On First Tracks **RB** also jumps.
+- The first run of **Day Off & First Tracks** with a controller shows a riding card (LS, RT, LT, A, RB, R3, L3) over the field. It does not stop play; **B** puts it away and it is not shown again (`padRideHintSeen` in the saved settings).
+- Vibration on the ride: a light tick per carved edge and a heavier one laid right over, a faint settle once as a tuck goes in, a light tick for a pole push, a low shove on the heavy motor for a board kick, a lift for takeoff, a firm landing and a heavier hard landing. Boarding and leaving a chair have their own pulses. All of them sit under guest, Moxie, rescue and avalanche alerts, which cut through them.
 
 On a clean tour debrief, select **Take Another Run** with **A**, or use **B** to finish the original tour. Approach the loading area on the left stick, or use **D-pad Up → Ride the Line**. When the group is in and the **Board** prompt is ready, press **A**. **B** can leave the queue before boarding. Once aboard, the right stick moves the camera, **View** toggles the map, and **Menu** pauses the lift with the rest of the game. Use **D-pad** and **A** at Summit Station to select an available route, and **A** on **Lead Out** after a tow's upper-terminal headcount.
 

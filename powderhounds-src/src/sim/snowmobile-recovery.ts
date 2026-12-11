@@ -29,6 +29,7 @@ import { findRoute } from './routes';
 import type { SnowmobileStatus } from './snowmobile';
 import { sledGroundHeight, sledSolid } from './snowmobile-ground';
 import type { Phase, PlayerMode, TomasState } from './types';
+import { metresText } from './units';
 
 /** Tunable. Lengths are world units, speeds world units a second. */
 export const TOW = {
@@ -1042,11 +1043,11 @@ function describe(r: TowRecovery): string {
   const trail = r.plan.drop.trail;
   switch (r.phase) {
     case 'approach':
-      return `Riding to your snowmobile: ${Math.round(Math.max(0, r.plan.approachLength - r.along))} m`;
+      return `Riding to your snowmobile: ${metresText(Math.max(0, r.plan.approachLength - r.along))}`;
     case 'hitching':
       return 'Hitching your snowmobile';
     case 'towing':
-      return `Towing you to ${trail}: ${Math.round(r.remaining)} m`;
+      return `Towing you to ${trail}: ${metresText(r.remaining)}`;
     case 'releasing':
       return `Unhitching on ${trail}`;
     default:

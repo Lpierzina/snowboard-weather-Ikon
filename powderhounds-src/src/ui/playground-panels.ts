@@ -14,13 +14,13 @@ import { ICON } from './icons';
 import { keyHint } from '../app/gamepad-ui';
 import { esc } from './morph';
 import { button, panelToggle } from './panels';
+import { kmh, metresText, toMetres } from '../sim/units';
 
 /**
- * Speeds are shown in the game's own kilometres an hour: world units a second, scaled so a fast groomed run
- * reads like one. A display convention, not a measurement.
+ * Speeds are shown in kilometres an hour and distances in metres, both from the one scale the whole game reads
+ * world units with (`sim/units.ts`), so the speedometer and a run's length agree.
  */
-export const KMH = 0.45;
-export const kmh = (speed: number): number => Math.round(speed * KMH);
+export { KMH_PER_UNIT as KMH, kmh } from '../sim/units';
 
 const GEAR_NAME: Record<RiderKind, string> = { ski: 'Skis', board: 'Snowboard' };
 
@@ -53,7 +53,7 @@ export function rideState(app: App): { text: string; cls: string } {
   }
   const ride = p.ride;
   if (!ride) return { text: '', cls: '' };
-  if (ride.air) return { text: `Airborne · ${Math.max(0, ride.air.height).toFixed(1)} m`, cls: 'accel' };
+  if (ride.air) return { text: `Airborne · ${toMetres(Math.max(0, ride.air.height)).toFixed(1)} m`, cls: 'accel' };
   if (ride.down > 0) return { text: 'Down: getting up', cls: 'down' };
   if (ride.compression > 0.12 && ride.lastLanding) {
     return ride.lastLanding === 'clean' ? { text: 'Clean landing', cls: 'carve' } : { text: 'Hard landing', cls: 'brake' };
@@ -61,7 +61,8 @@ export function rideState(app: App): { text: string; cls: string } {
   if (ride.pushPose > 0) return { text: p.gear === 'ski' ? 'Pole plant' : 'One-foot push', cls: 'accel' };
   if (ride.speed < 3) return ride.stalled > 0 && ride.grade < -0.01 ? { text: 'Stopped: out of momentum', cls: 'stalled' } : { text: 'Stopped', cls: 'stopped' };
   if (ride.phase === 'brake' || ride.braking > 0.25) return { text: 'Braking', cls: 'brake' };
-  if (ride.tuck > 0.5) return { text: 'Tucked', cls: 'glide' };
+  // A tuck says what it buys: less drag, nothing else.
+  if (ride.tuck > 0.5) return { text: 'TUCK — Reduced Drag', cls: 'tuck' };
   const accel = app.rideHud.accel;
   if (ride.grade < -0.02 && accel < -1.5) return { text: 'Uphill: losing speed', cls: 'climb' };
   if (ride.phase === 'carve' || ride.phase === 'engage') return { text: `Carving ${ride.side < 0 ? 'left' : 'right'}`, cls: 'carve' };
@@ -177,6 +178,8 @@ export function rideTutorial(app: App): string {
     <ul class="hint__rows">
       ${row('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Steer. Downhill for speed, across to slow')}
       ${row('<kbd>B</kbd>', 'Brake. Let go to glide to a stop')}
+      ${row('<kbd>Z</kbd>', `Hold at low speed: ${app.sim.state.player.gear === 'board' ? 'one-foot kick' : 'pole push'}`)}
+      ${row('<kbd>X</kbd>', 'Jump (pop) once you have approach speed')}
       ${row('<kbd>V</kbd>', 'Walk / Hike when the hill takes your speed')}
       ${tour ? row('<kbd>G</kbd>', 'Ride the marked line') : ''}
       ${tour ? row('<kbd>R</kbd><kbd>T</kbd>', 'Hold / Regroup, Follow Me') : ''}
@@ -203,9 +206,9 @@ function readouts(app: App): string {
     ${row('Ground', `${esc(TERRAIN_WORDS[terrain])} · pitch ${ride.pitch.toFixed(2)}`, 'pg-terrain')}
     ${row('Turn', esc(ride.down > 0 ? 'Down' : carveWords(ride.phase, ride.side)), 'pg-turn')}
     ${row('Lean', `${Math.round(Math.abs(ride.lean) * 100)}%${ride.lean < -0.05 ? ' left' : ride.lean > 0.05 ? ' right' : ''}`, 'pg-lean')}
-    ${row('Turn radius', `${num(r.radius, 0, ' m')} <small>tightest ${num(r.tightest, 0, ' m')}</small>`, 'pg-radius')}
+    ${row('Turn radius', `${num(r.radius === null ? null : toMetres(r.radius), 0, ' m')} <small>tightest ${num(r.tightest === null ? null : toMetres(r.tightest), 0, ' m')}</small>`, 'pg-radius')}
     ${row(`0 to ${kmh(PLAYGROUND.toSpeed)} km/h`, num(r.toSpeed, 1, ' s'), 'pg-accel')}
-    ${row('Last hard stop', r.brakeDistance === null ? '–' : `${Math.round(r.brakeDistance)} m from ${kmh(r.brakeFrom ?? 0)} km/h`, 'pg-brake')}
+    ${row('Last hard stop', r.brakeDistance === null ? '–' : `${metresText(r.brakeDistance)} from ${kmh(r.brakeFrom ?? 0)} km/h`, 'pg-brake')}
     ${row('Edges · bumps · tumbles', `${ride.edge} · ${ride.bumps} · ${ride.tumbles}`, 'pg-hits')}
   </dl>`;
 }
@@ -222,7 +225,7 @@ function course(app: App): string {
       ? `Cross the line at ${kmh(PLAYGROUND.measureFrom)} km/h or more, then stop`
       : stop.state === 'stopping'
         ? `Over the line at ${kmh(stop.from)} km/h: stop`
-        : `${Math.round(stop.distance ?? 0)} m from ${kmh(stop.from)} km/h${(stop.distance ?? 0) <= stop.length ? ', inside the box' : ', past the box'}`;
+        : `${metresText(stop.distance ?? 0)} from ${kmh(stop.from)} km/h${(stop.distance ?? 0) <= stop.length ? ', inside the box' : ', past the box'}`;
   return `<div class="pgcourse">
     <div><b>Linked turns</b><span class="pggates" aria-label="${c.cleared} of ${pg.gates.length} gates cleared, ${c.missed} missed">${gates}</span><span id="pg-course">${esc(state)}</span>${c.best !== null ? `<small id="pg-best">best ${c.best.toFixed(1)} s</small>` : ''}</div>
     <div><b>Stopping area</b><span id="pg-stop">${esc(stopWords)}</span></div>

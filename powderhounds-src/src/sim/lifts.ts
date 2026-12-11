@@ -120,6 +120,20 @@ export function liftAccepting(op: LiftOperation): boolean {
   return op.status === 'ready' || op.status === 'running';
 }
 
+/**
+ * A lift's state in a word or two, as the maps, the legend and the field view name it: Operating while it is taking
+ * riders, and otherwise what has stopped it. The same rules decide it as decide boarding: this only words them.
+ */
+export function liftStatusWord(op: LiftOperation): string {
+  if (liftAccepting(op)) return 'Operating';
+  switch (op.status) {
+    case 'closing': return 'Closing';
+    case 'suspended': return 'On hold';
+    case 'out-of-service': return 'Out of service';
+    default: return 'Closed';
+  }
+}
+
 /** Stations and all riders share the same world path. Chair seats are offset across the cable. */
 export function liftPosition(lift: LiftDefinition, elapsed: number, slot = 0): Vec {
   const pos = pointAlong(lift.path, Math.max(0, Math.min(lift.length, elapsed * lift.speed)));

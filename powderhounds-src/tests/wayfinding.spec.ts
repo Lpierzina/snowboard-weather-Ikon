@@ -31,6 +31,7 @@ import {
   signpostAt,
   signposts,
 } from '../src/sim/wayfinding';
+import { METRES_PER_UNIT } from '../src/sim/units';
 
 const edge = (id: string) => EDGES.find((e) => e.id === id)!;
 const shut = (id: string): RouteClosure => {
@@ -58,11 +59,14 @@ describe('compass', () => {
   });
 
   test('distances read as a sign gives them', () => {
-    expect(distanceText(4)).toBe('10 m');
-    expect(distanceText(344)).toBe('340 m');
-    expect(distanceText(994)).toBe('990 m');
-    expect(distanceText(1040)).toBe('1.0 km');
-    expect(distanceText(3841)).toBe('3.8 km');
+    // Given in world units, read in metres (see units.ts).
+    const u = (m: number): number => m / METRES_PER_UNIT;
+    expect(distanceText(u(4))).toBe('10 m');
+    expect(distanceText(u(344))).toBe('340 m');
+    expect(distanceText(u(994))).toBe('990 m');
+    expect(distanceText(u(1040))).toBe('1.0 km');
+    expect(distanceText(u(3841))).toBe('3.8 km');
+    expect(distanceText(1720)).toBe('340 m');
   });
 });
 

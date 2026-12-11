@@ -306,7 +306,10 @@ describe('a tuck takes drag off and does nothing else', () => {
   it('a rider side on to the hill has less to gain than one facing down it', () => {
     expect(RIDE.board.tuck).toBeLessThan(RIDE.ski.tuck);
     expect(tuckGain('board', 1)).toBeLessThan(tuckGain('ski', 1));
-    expect(tuckGain('ski', 1)).toBeLessThan(1.2);
+    // A full tuck is worth having: about a fifth more speed on skis where the hill is doing the work, never a motor.
+    expect(tuckGain('ski', 1)).toBeGreaterThan(1.18);
+    expect(tuckGain('ski', 1)).toBeLessThan(1.25);
+    expect(tuckGain('board', 1)).toBeGreaterThan(1.1);
     expect(tuckGain('board', 0.5)).toBeLessThan(tuckGain('board', 1));
   });
 

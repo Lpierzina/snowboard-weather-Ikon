@@ -19,6 +19,7 @@ import type { TurnPhase } from './riding';
 import { haltRide } from './riding';
 import type { AbilityStatus, Interaction, PlaygroundState, PracticeGate, Result, StationId } from './types';
 import { OK, no } from './types';
+import { metresText } from './units';
 
 /** Tunable: the course, the stopping area and what counts as a measurement. */
 export const PLAYGROUND = {
@@ -322,7 +323,7 @@ export class PlaygroundSim extends MissionSim {
       stop.state = 'stopped';
       stop.distance = dist(this.stopFrom, at);
       const inside = stop.distance <= stop.length;
-      this.toast(`Stopped in ${Math.round(stop.distance)} m${inside ? ', inside the box' : ', past the box'}`, inside ? 'good' : 'info');
+      this.toast(`Stopped in ${metresText(stop.distance)}${inside ? ', inside the box' : ', past the box'}`, inside ? 'good' : 'info');
     }
   }
 }

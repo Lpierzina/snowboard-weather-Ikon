@@ -190,7 +190,13 @@ interface RideMemory {
   aggressive: boolean;
   nextCarve: number;
   nextRough: number;
+  /** Down in a tuck, past `TUCK_FELT`, and not yet back up past `TUCK_RISEN`. */
+  tucked: boolean;
 }
+
+/** How far down a tuck is felt settling in, and how far back up it has to come before the next one is. */
+const TUCK_FELT = 0.6;
+const TUCK_RISEN = 0.25;
 
 /** Reads the simulation and plays the controller. One per App; it follows whichever simulation it is shown. */
 export class SimHaptics {
@@ -299,7 +305,9 @@ export class SimHaptics {
       case 'ride':
         // The Lead riding by themselves is theirs to feel, not the hands that are on Moxie.
         if (dog) break;
-        if (event.cue === 'push' || event.cue === 'takeoff' || event.cue === 'land' || event.cue === 'hard-land')
+        // A board's push is a one-foot kick, not a pole plant, and it is felt as one.
+        if (event.cue === 'push') this.cue(state.player.gear === 'board' ? 'ride-kick' : 'ride-push', 'event', 'ride:push');
+        else if (event.cue === 'takeoff' || event.cue === 'land' || event.cue === 'hard-land')
           this.cue(`ride-${event.cue}`, 'event', `ride:${event.cue}`);
         else if (event.cue === 'tumble') this.cue('ride-tumble', 'event', 'ride:tumble');
         else if (event.cue === 'bump') {
@@ -446,7 +454,7 @@ export class SimHaptics {
     let was = this.ride;
     // A new ride (clipping back in, a restart of the station) counts its edges from nothing again.
     if (!was || was.ride !== ride || ride.edge < was.edge || ride.brushes < was.brushes) {
-      was = this.ride = { ride, edge: ride.edge, brushes: ride.brushes, speed: ride.speed, aggressive: false, nextCarve: -Infinity, nextRough: -Infinity };
+      was = this.ride = { ride, edge: ride.edge, brushes: ride.brushes, speed: ride.speed, aggressive: false, nextCarve: -Infinity, nextRough: -Infinity, tucked: ride.tuck > TUCK_FELT };
     }
     const feel = rideFeel(ride, was.aggressive);
     const side: Partial<HapticLevels> = { leftTrigger: ride.side < 0 ? 1 : 0, rightTrigger: ride.side > 0 ? 1 : 0 };
@@ -459,6 +467,10 @@ export class SimHaptics {
     } else if (feel.grade === 'gentle' && ride.edge !== was.edge) {
       this.cue('carve-gentle', 'state', 'ride.edge', { gain: { strong: 1, weak: 0.6 + 0.4 * pace, ...side } });
     }
+    // Folding into a tuck at speed: felt once as it settles, faintly, and not again until the rider has stood up.
+    if (!was.tucked && ride.tuck > TUCK_FELT && ride.speed > 20 && !ride.air) this.cue('ride-tuck', 'state', 'ride.tuck');
+    if (ride.tuck > TUCK_FELT) was.tucked = true;
+    else if (ride.tuck < TUCK_RISEN) was.tucked = false;
     if (ride.brushes !== was.brushes) this.cue('ride-brush', 'state', 'ride.brushes');
     if (feel.rough.weak > .12 && now >= was.nextRough) {
       this.cue('ride-rough', 'state', 'ride.surface', { gain: Math.min(1, feel.rough.weak * 2.5) });

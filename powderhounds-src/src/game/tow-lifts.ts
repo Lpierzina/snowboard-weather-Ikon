@@ -14,10 +14,9 @@
 
 import Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
-import { closestPointOnPolyline, normalize, pointAlong, polylineLength, sub } from '../sim/geometry';
-import type { LiftDefinition, LiftId, LiftOperation, LiftOperations, LiftStatus } from '../sim/lifts';
-import { LIFTS, LIFT_IDS, liftAccepting } from '../sim/lifts';
-import { LIFT } from '../sim/resort';
+import { normalize, pointAlong, sub } from '../sim/geometry';
+import type { LiftId, LiftOperation, LiftOperations, LiftStatus } from '../sim/lifts';
+import { liftAccepting } from '../sim/lifts';
 import { SUPERSAMPLE } from './art/atlas';
 import { PAL, hex } from './art/palette';
 import type { WarpState } from './terrain3d/warp-graphics';
@@ -26,132 +25,11 @@ import { WarpGraphics } from './terrain3d/warp-graphics';
 type Gfx = Phaser.GameObjects.Graphics;
 type Img = Phaser.GameObjects.Image;
 
-/** The tow's own measurements, in world units. */
-export const TOW = {
-  /** Height of the haul rope above the snow: a rider passes under it. */
-  rope: 58,
-  /** Height of a support. */
-  mast: 66,
-  /** Half the gap between the rope going up and the rope coming back. The supports stand in the middle of it. */
-  arm: 12,
-  /** How far the rope runs past each end of the tow line to its wheel. */
-  tail: 10,
-  /** Height a rider holds a handle at, and how far up the line from their feet. */
-  grip: 24,
-  reach: 5,
-  /** Longest piece of rope laid over the terrain on the Dimensional Map. */
-  piece: 26,
-} as const;
-
-/** One place the rope is carried: a wheel at either end, a support in between. */
-export interface TowHanger {
-  /** Distance up the rope from the drive wheel. */
-  at: number;
-  /** On the snow under the rope going up, under the rope coming back, and where the mast stands between them. */
-  up: Vec;
-  down: Vec;
-  foot: Vec;
-  wheel: boolean;
-}
-
-export interface TowLine {
-  id: LiftId;
-  def: LiftDefinition;
-  /** Which side of the tow line, looking up it, the supports and the returning rope are on. */
-  side: 1 | -1;
-  /** The rope going up, from the drive wheel along the tow line to the return wheel; and coming back, top to bottom. */
-  up: Vec[];
-  upLength: number;
-  down: Vec[];
-  downLength: number;
-  hangers: TowHanger[];
-  bounds: { minX: number; minY: number; maxX: number; maxY: number };
-}
+export { TOW, TOW_IDS, TOW_LINES, towEnds, towHeading, towLine, towNear } from './tow-geometry';
+export type { TowHanger, TowLine } from './tow-geometry';
+import { TOW, TOW_LINES, towHeading, type TowLine } from './tow-geometry';
 
 const perp = (v: Vec): Vec => ({ x: -v.y, y: v.x });
-
-/** The Summit Express top terminal is a big open-sided shed: a tow's drive wheel must not stand underneath it. */
-const underTerminal = (p: Vec): boolean => Math.abs(p.x - LIFT.top.x) < 107 && p.y > LIFT.top.y - 140 && p.y < LIFT.top.y + 30;
-
-/** Where the rope, the supports and the wheels of a tow stand, from its definition alone. */
-export function towLine(def: LiftDefinition): TowLine {
-  const path = def.path;
-  const last = path.length - 1;
-  const first = normalize(sub(path[1], path[0]));
-  const final = normalize(sub(path[last], path[last - 1]));
-  const up: Vec[] = [
-    { x: path[0].x - first.x * TOW.tail, y: path[0].y - first.y * TOW.tail },
-    ...path.map((p) => ({ x: p.x, y: p.y })),
-    { x: path[last].x + final.x * TOW.tail, y: path[last].y + final.y * TOW.tail },
-  ];
-  // To the right of travel at each corner of the rope, lengthened at a bend so the two ropes stay the same distance apart.
-  const normals = up.map((p, i) => {
-    const before = perp(normalize(sub(p, up[Math.max(0, i - 1)])));
-    const after = perp(normalize(sub(up[Math.min(up.length - 1, i + 1)], p)));
-    const a = i === 0 ? after : before;
-    const b = i === up.length - 1 ? before : after;
-    const mid = normalize({ x: a.x + b.x, y: a.y + b.y });
-    const stretch = 1 / Math.max(0.5, mid.x * a.x + mid.y * a.y);
-    return { x: mid.x * stretch, y: mid.y * stretch };
-  });
-
-  // The supports stand up the screen from the tow line, so nobody rides up behind one.
-  let lean = 0;
-  for (let i = 0; i < last; i++) lean += perp(sub(path[i + 1], path[i])).y;
-  let side: 1 | -1 = lean > 0 ? -1 : 1;
-  if (underTerminal({ x: up[0].x + normals[0].x * side * TOW.arm, y: up[0].y + normals[0].y * side * TOW.arm })) side = side === 1 ? -1 : 1;
-
-  const marks: number[] = [0];
-  for (let i = 1; i < up.length; i++) marks.push(marks[i - 1] + Math.hypot(up[i].x - up[i - 1].x, up[i].y - up[i - 1].y));
-  const upLength = marks[marks.length - 1];
-  const normalAt = (d: number): Vec => {
-    for (let i = 0; i < marks.length; i++) if (Math.abs(marks[i] - d) < 0.5) return normals[i];
-    let i = 1;
-    while (i < marks.length - 1 && marks[i] < d) i++;
-    return perp(normalize(sub(up[i], up[i - 1])));
-  };
-  const hanger = (at: number, wheel: boolean): TowHanger => {
-    const on = pointAlong(up, at);
-    const n = normalAt(at);
-    return {
-      at,
-      up: on,
-      down: { x: on.x + n.x * side * TOW.arm * 2, y: on.y + n.y * side * TOW.arm * 2 },
-      foot: { x: on.x + n.x * side * TOW.arm, y: on.y + n.y * side * TOW.arm },
-      wheel,
-    };
-  };
-  const hangers = [
-    hanger(0, true),
-    ...def.supports.map((p) => TOW.tail + closestPointOnPolyline(p, path).along).sort((a, b) => a - b).map((at) => hanger(at, false)),
-    hanger(upLength, true),
-  ];
-  const down = up.map((p, i) => ({ x: p.x + normals[i].x * side * TOW.arm * 2, y: p.y + normals[i].y * side * TOW.arm * 2 })).reverse();
-
-  const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const p of [...up, ...down]) {
-    bounds.minX = Math.min(bounds.minX, p.x - 40);
-    bounds.maxX = Math.max(bounds.maxX, p.x + 40);
-    bounds.minY = Math.min(bounds.minY, p.y - TOW.mast - 30);
-    bounds.maxY = Math.max(bounds.maxY, p.y + 30);
-  }
-  return { id: def.id, def, side, up, upLength, down, downLength: polylineLength(down), hangers, bounds };
-}
-
-export const TOW_IDS: readonly LiftId[] = LIFT_IDS.filter((id) => LIFTS[id].kind === 'tow');
-export const TOW_LINES: readonly TowLine[] = TOW_IDS.map((id) => towLine(LIFTS[id]));
-
-/** Which way a rider on a tow is being pulled, `elapsed` seconds up it. */
-export function towHeading(def: LiftDefinition, elapsed: number): Vec {
-  const path = def.path;
-  let left = Math.max(0, Math.min(def.length, elapsed * def.speed));
-  for (let i = 0; i < path.length - 1; i++) {
-    const length = Math.hypot(path[i + 1].x - path[i].x, path[i + 1].y - path[i].y);
-    if (left <= length || i === path.length - 2) return normalize(sub(path[i + 1], path[i]));
-    left -= length;
-  }
-  return { x: 0, y: -1 };
-}
 
 /** How a tow in each state is shown: its colour on the map and on its lamp, and whether the rope is turning. */
 const STATE: Record<LiftStatus, { tone: number; turning: boolean }> = {
@@ -257,24 +135,31 @@ export class TowLifts {
   // --- the map symbol ----------------------------------------------------------
 
   /**
-   * The tows as the map marks them, on the layer the trails are drawn on: a dark line carrying short dashes in the
-   * tow's state colour, a tick at each support, an arrowhead where it loads and a bar where it lets go. The dashes
-   * run up the line while the rope is turning, and are long, still and broken while it is not, so the state reads
-   * without the colour. `fade` thins the symbol out close up, where the tow itself is drawn.
+   * The tows as the map marks them, on the layer the trails are drawn on: a surface lift, not a chair. A dark line
+   * carrying short dashes in the tow's state colour, a tick at each support, a loading disc with an arrowhead up the
+   * line where it loads and an unloading disc with a bar where it lets go. The dashes run up the line while the
+   * rope is turning, and are long, still and broken while it is not, so the state reads without the colour.
+   * `fade` thins the symbol out close up, where the tow itself is drawn; one in `focus` (hovered or picked) has a
+   * light halo under it and does not thin out.
    */
-  drawMap(g: Gfx, lifts: LiftOperations, px: number, fade: number, still: boolean): void {
+  drawMap(g: Gfx, lifts: LiftOperations, px: number, fade: number, still: boolean, focus: ReadonlySet<LiftId> = new Set()): void {
     for (const view of this.views) {
       const { line } = view;
       const op = lifts[line.id];
       const state = STATE[op.status];
       const open = liftAccepting(op);
       const pts = line.def.path as Vec[];
-      const alpha = 1 - 0.55 * fade;
-      g.lineStyle(4.6 * px, INK, 0.9 * alpha);
+      const lit = focus.has(line.id);
+      const alpha = lit ? 1 : 1 - 0.45 * fade;
+      if (lit) {
+        g.lineStyle(13 * px, 0xf1f5fb, 0.55);
+        g.strokePoints(pts, false);
+      }
+      g.lineStyle(6.4 * px, INK, 0.92 * alpha);
       g.strokePoints(pts, false);
-      const period = Math.max(9 * px, line.def.length / 70);
-      const dash = period * (open ? 0.4 : 0.66);
-      g.lineStyle(2.5 * px, state.tone, alpha);
+      const period = Math.max(10 * px, line.def.length / 60);
+      const dash = period * (open ? 0.42 : 0.66);
+      g.lineStyle(3.4 * px, state.tone, alpha);
       const moving = state.turning && !still;
       const reversed = op.passengers.some((p) => p.returning);
       const phase = moving ? ((reversed ? -view.travel : view.travel) % period + period) % period : 0;
@@ -294,10 +179,19 @@ export class TowLifts {
         g.lineBetween(ax + n.x * px, ay + n.y * px, bx - n.x * px, by - n.y * px);
       }
 
-      // Where it loads: an arrowhead up the line. Shut, a bar across the way on to it as well.
+      // Where it loads: a disc in the tow's state colour with an arrowhead up the line. Shut, a bar across the way on
+      // to it as well. Where it lets go: a white disc with a bar across the line.
       const base = pts[0];
       const dir = normalize(sub(pts[1], base));
       const n = perp(dir);
+      const disc = (at: Vec, r: number, tone: number): void => {
+        g.fillStyle(INK, alpha);
+        g.fillCircle(at.x, at.y, r + 1.6 * px);
+        g.fillStyle(tone, alpha);
+        g.fillCircle(at.x, at.y, r);
+      };
+      disc(base, 6.2 * px, state.tone);
+      disc(pts[pts.length - 1], 5.6 * px, 0xf1f5fb);
       const head = (size: number, tone: number): void => {
         g.fillStyle(tone, alpha);
         g.fillTriangle(
@@ -306,8 +200,8 @@ export class TowLifts {
           base.x - dir.x * size * 0.7 - n.x * size, base.y - dir.y * size * 0.7 - n.y * size,
         );
       };
-      head(6.6 * px, INK);
-      head(4.3 * px, state.tone);
+      head(4.6 * px, INK);
+      head(3 * px, 0xf1f5fb);
       const bar = (at: Vec, across: Vec, half: number, tone: number): void => {
         g.lineStyle(4.6 * px, INK, alpha);
         g.lineBetween(at.x - across.x * (half + px), at.y - across.y * (half + px), at.x + across.x * (half + px), at.y + across.y * (half + px));
@@ -316,7 +210,7 @@ export class TowLifts {
       };
       if (!open) bar({ x: base.x + dir.x * 11 * px, y: base.y + dir.y * 11 * px }, n, 5.5 * px, state.tone);
       const top = pts[pts.length - 1];
-      bar(top, perp(normalize(sub(top, pts[pts.length - 2]))), 4.6 * px, 0xf1f5fb);
+      bar(top, perp(normalize(sub(top, pts[pts.length - 2]))), 4.2 * px, INK);
     }
   }
 

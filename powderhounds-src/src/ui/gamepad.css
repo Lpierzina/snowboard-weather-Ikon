@@ -119,6 +119,26 @@
   75% { translate: 5px; }
 }
 
+/* First Tracks' first run with a controller: the riding controls. B puts it away for good. */
+.pad-ride-help {
+  width: fit-content;
+  max-width: min(460px, 88vw);
+  margin: 0 auto 4px;
+  padding: 8px 12px;
+  border: 1px solid #69c5af;
+  border-radius: 6px;
+  background: #122137f2;
+  color: #d7eee8;
+  font-size: 0.8rem;
+  text-align: left;
+}
+.pad-ride-help__title { display: block; color: #8fe0cc; margin-bottom: 4px; }
+.pad-ride-help ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.pad-ride-help li { display: grid; grid-template-columns: 3.4em 1fr; gap: 8px; align-items: baseline; }
+.pad-ride-help__key { white-space: nowrap; }
+.pad-ride-help__foot { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0 0; color: #a9c0cf; }
+.pad-ride-help__foot b { color: #d7eee8; }
+
 /* Its first-time tutorial. B puts it away for good. */
 .probe-tutorial {
   width: fit-content;

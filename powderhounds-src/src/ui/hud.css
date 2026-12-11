@@ -4844,6 +4844,11 @@ button.member:hover,
 .ridepanel--down .ridepanel__state {
   color: var(--amber);
 }
+.ridepanel--tuck .ridepanel__state,
+.rideline--tuck .rideline__turn {
+  color: var(--teal);
+  letter-spacing: 0.04em;
+}
 .ridepanel--stalled .ridepanel__state {
   color: var(--red);
 }

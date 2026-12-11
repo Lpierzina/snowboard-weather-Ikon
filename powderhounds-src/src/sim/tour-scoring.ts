@@ -15,6 +15,7 @@ import { clockText } from './scoring';
 import type { TourDef } from './tour-terrain';
 import { KESTREL_TOUR } from './tour-terrain';
 import type { Debrief, MissionState, ScoreCard, ScoreLine, TourDebrief, TourGuest, TourIncidentRecord, TourState } from './types';
+import { metresText } from './units';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const ramp = (value: number, best: number, worst: number): number => clamp01((worst - value) / (worst - best));
@@ -186,7 +187,7 @@ function planCard(t: TourState, v: Voice): ScoreCard {
   const plan = t.stats.plan;
   const regroups = plan?.regroupPoints.length ?? 0;
   lines.push({
-    text: plan ? `Marked line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${Math.round(plan.length / 10) * 10} m with ${plural(regroups, 'regroup point')} before the lodge.` : v.nowhere,
+    text: plan ? `Marked line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${metresText(plan.length, 10)} with ${plural(regroups, 'regroup point')} before the lodge.` : v.nowhere,
     points: Math.round(30 * clamp01(regroups / 4)),
     max: 30,
   });

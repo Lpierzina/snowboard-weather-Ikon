@@ -45,6 +45,7 @@ import { GamepadRumble } from './haptics';
 import { GameHaptics } from './haptic-events';
 import { HAPTIC_PATTERNS } from './haptic-patterns';
 import { ProbePad, probeTakesA } from './probe-pad';
+import { dismissPadRideHelp } from './pad-ride-help';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
@@ -83,6 +84,8 @@ export interface Settings {
   touchHintSeen: boolean;
   /** True once the controller's Echo Probe tutorial has been put away with B. */
   probePadHintSeen: boolean;
+  /** True once the controller's First Tracks riding card has been put away with B. */
+  padRideHintSeen: boolean;
   /** Riding HUD: while the player is riding, everything that is not needed to ride steps back. Off keeps the whole HUD up. */
   rideHud: boolean;
   /**
@@ -213,6 +216,7 @@ function loadSettings(): Settings {
     hintSeen: false,
     touchHintSeen: false,
     probePadHintSeen: false,
+    padRideHintSeen: false,
     rideHud: true,
     mapMode: 'auto',
     terrain: handheld ? 'low' : 'high',
@@ -1473,6 +1477,7 @@ export class App {
     // The group is standing at the top waiting for the call. Backing out of it would leave them there.
     else if (this.bonusDecision) this.toast(this.bonusDecision === 'summit' ? 'The group is waiting on your call: choose a run, or return to Base Lodge' : 'The group is waiting on your call: lead out when you are ready', 'info');
     else if (this.padHud) this.padHud = false;
+    else if (dismissPadRideHelp(this)) return;
     else if (this.probePad.dismissTutorial(this)) return;
     else if (this.padTool) this.padTool = null;
     else if (this.cancelAction()) return;

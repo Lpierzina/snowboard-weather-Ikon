@@ -122,7 +122,7 @@ describe('what the boards say', () => {
   test('a board names where its trail leads, the trail, the distance, and who it is not for', () => {
     const plaza = signpostAt('plaza')!;
     const up = plaza.blades.find((b) => b.edgeId === 'homeward-base')!;
-    expect(boardText(up)).toEqual({ title: 'TIMBERLINE CACHE', sub: 'HOMEWARD · 2.8 km' });
+    expect(boardText(up)).toEqual({ title: 'TIMBERLINE CACHE', sub: 'HOMEWARD · 560 m' });
     const gate = signpostAt('bowl-gate')!;
     expect(boardText(gate.blades.find((b) => b.edgeId === 'bowl-traverse')!).sub).toMatch(/^BOWL TRAVERSE · \d+ m · NO SNOWCAT$/);
     const tower = signpostAt('tower-three')!;

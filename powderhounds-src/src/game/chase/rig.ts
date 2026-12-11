@@ -89,6 +89,12 @@ export interface RigInput {
   /** The field camera this one rises to and comes down from. */
   field: { x: number; y: number; zoom: number };
   /**
+   * The size people and the dog are drawn at, as a share of their full size (see figure-scale.ts). The sphere that
+   * holds the subject and the distance the camera stands back shrink with it, so a subject drawn smaller fills the
+   * same share of the picture and the mountain round them looks bigger. A machine keeps its own size. Left out, 1.
+   */
+  figure?: number;
+  /**
    * Omitted for the original Moxie framing.
    *
    * `direct`: `heading` is already where the camera should look, eased by whoever worked it out, and is taken as it
@@ -195,9 +201,13 @@ export class ChaseRig {
     this.sled += (clamp(lead?.vehicle ?? 0, 0, 1) - this.sled) * ease(3);
     const sled = lead ? this.sled : 0;
     const machine: { radius: number; height: number; frame?: number } = lead?.machine ?? SLED_BOUND;
-    const bound = !lead ? DOG_BOUND : sled <= 0 ? LEAD_BOUND : {
-      radius: LEAD_BOUND.radius + ((machine.frame ?? machine.radius) - LEAD_BOUND.radius) * sled,
-      height: LEAD_BOUND.height + (machine.height - LEAD_BOUND.height) * sled,
+    const figure = clamp(input.figure ?? 1, 0.2, 1);
+    const person = { radius: LEAD_BOUND.radius * figure, height: LEAD_BOUND.height * figure };
+    // How far the framing is a person's: aboard a machine, the machine's size frames the shot.
+    const size = figure + (1 - figure) * sled;
+    const bound = !lead ? { radius: DOG_BOUND.radius * figure, height: DOG_BOUND.height * figure } : sled <= 0 ? person : {
+      radius: person.radius + ((machine.frame ?? machine.radius) - person.radius) * sled,
+      height: person.height + (machine.height - person.height) * sled,
     };
     const w = (this.width = Math.max(1, input.width));
     const h = (this.height = Math.max(1, input.height));
@@ -237,19 +247,21 @@ export class ChaseRig {
     const focal = h / 2 / Math.tan(fov / 2);
     const room = Math.max(40, Math.min(ax - usable.l, usable.r - ax, ay - usable.t, usable.b - ay) - 10);
     const fit = (bound.radius * focal) / room;
-    const want = Math.max(lead ? (200 + 34 * sled) * (lead.distance ?? 1)
-      + (reduced ? 0 : (58 + 26 * sled) * pace + 36 * this.room + MOMENTUM.boom * rush) : ChaseRig.boomFor(input.distance), fit);
+    const want = Math.max(lead ? ((200 + 34 * sled) * (lead.distance ?? 1)
+      + (reduced ? 0 : (58 + 26 * sled) * pace + 36 * this.room + MOMENTUM.boom * rush)) * size : ChaseRig.boomFor(input.distance) * figure, fit);
 
     const ground = this.ground(pos.x, pos.y);
     const air = ride && input.jump > 0 ? input.jump : 0;
+    // How much of a rise the focus is let to lag below the subject: a share of the rise, which with the camera stood in
+    // nearer for a smaller figure is a share as much smaller, so the subject keeps the same place in the picture.
     const fh = ground + bound.height + (ride
-      ? air - (reduced ? MOMENTUM.still : MOMENTUM.lag) * Math.min(air, MOMENTUM.hop) - (reduced ? 0 : MOMENTUM.tuck * tuck + MOMENTUM.dip * press)
-      : input.jump * (reduced ? 0.25 : 0.55));
+      ? air - (reduced ? MOMENTUM.still : MOMENTUM.lag) * Math.min(air, MOMENTUM.hop) * figure - (reduced ? 0 : (MOMENTUM.tuck * tuck + MOMENTUM.dip * press) * figure)
+      : input.jump * (1 - (reduced ? 0.75 : 0.45) * figure));
     this.focusH = this.ready && Math.abs(fh - this.focusH) < 160 ? this.focusH + (fh - this.focusH) * ease(reduced ? 7 : 13) : fh;
     this.focusH = Math.max(ground + bound.height * 0.7, this.focusH);
     // The model changes immediately on mounting. Its clipping guard must cover the
     // actual rider and sled even while the more generous vehicle framing eases in.
-    const body = (lead?.vehicle ?? 0) > 0 ? machine : LEAD_BOUND;
+    const body = (lead?.vehicle ?? 0) > 0 ? machine : person;
     const bodyH = ground + body.height + input.jump;
     const minBoom = lead ? (body.radius + NEAR + Math.abs(this.focusH - bodyH)) / 0.97 : 24;
     const reachAt = (yaw: number, tilt: number, distance: number, trace = true): number => {
