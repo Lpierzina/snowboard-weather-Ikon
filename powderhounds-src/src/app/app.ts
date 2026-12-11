@@ -24,6 +24,10 @@ import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
+import { HeliDropSim } from '../sim/heli-drop';
+import type { GroupOrder } from '../sim/heli-drop';
+import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
+import type { WildRouteId } from '../sim/wild-mountain';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
@@ -35,6 +39,7 @@ import {
   resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
 import { DayOffStore, browserStorage } from './day-off-store';
+import { loadLearned, resetLearned, saveLearned } from './heli-store';
 import { CatGauge, catCompassMove, catEngaged, catMotion, compassCatInput, padCatInput, sendCatInput } from './cat-drive';
 import type { DogAction, DogHold, DogIntent } from './character';
 import { ChaseFrame, DOG_HELD_KEYS, DogPadReader, HoldSwitch, NORTH, dogIdle, dogInput, keyDogIntent, leadOnlyReason, touchDogIntent, withTaps } from './character';
@@ -173,7 +178,7 @@ function createSim(seed: string, gear: RiderKind): MissionSim {
   // Numbers tuned in the playground stay in the playground.
   if (kind !== 'playground') resetRideTuning();
   const sim = kind === 'playground' ? new PlaygroundSim(seed) : kind === 'tour' ? new TourSim(seed)
-    : kind === 'day-off' ? new DayOffSim() : new MissionSim(seed);
+    : kind === 'day-off' ? new DayOffSim() : kind === 'heli-drop' ? new HeliDropSim(seed, { learned: loadLearned(browserStorage()) }) : new MissionSim(seed);
   if (kind !== 'shift' && gear === 'board') sim.setGear('board');
   return sim;
 }
@@ -610,7 +615,8 @@ export class App {
   /** Recreation scenarios start straight on the snow. */
   private enterRecreation(): void {
     this.dayOffCamera = this.dayOff ? this.cameraPin ?? 'follow' : null;
-    if (!this.playground && !this.dayOff) return;
+    this.heliLearned = this.heli?.hd.learned.length ?? 0;
+    if (!this.playground && !this.dayOff && !this.heli) return;
     this.title = false;
     this.overlay = null;
     this.view = 'field';
@@ -623,6 +629,77 @@ export class App {
 
   get dayOff(): DayOffSim | null {
     return this.sim instanceof DayOffSim ? this.sim : null;
+  }
+
+  /** Heli-Drop, when that is the scenario being played. */
+  get heli(): HeliDropSim | null {
+    return this.sim instanceof HeliDropSim ? this.sim : null;
+  }
+
+  /** How many explanations storage holds, so a newly read one is saved once. */
+  private heliLearned = 0;
+
+  /**
+   * Every Heli-Drop panel button comes here: the same sim command a test or the interact key reaches, with its reason
+   * shown when it is refused. Choices that close a panel hand the controller back to the field.
+   */
+  heliCommand(cmd: string, a = '', b = ''): void {
+    const sim = this.heli;
+    if (!sim || this.menu) return;
+    const id = Number(a);
+    let result: Result;
+    let closes = false;
+    switch (cmd) {
+      case 'meet': result = sim.meetGuest(id); break;
+      case 'check': result = sim.checkGuest(id, b as GearCheck); break;
+      case 'fix': result = sim.fixGuest(id, b as GearCheck); break;
+      case 'moxie': result = sim.readyMoxie(); break;
+      case 'briefing': result = sim.takeBriefing(); break;
+      case 'board': result = sim.board(); closes = true; break;
+      case 'explained': sim.dismissExplanation(); this.sound.play('click'); return;
+      case 'explain-reset':
+        resetLearned(browserStorage());
+        this.toast('Heli-Drop explanations will show again on the next trip', 'info');
+        return;
+      case 'dialogue': result = sim.chooseDialogue(a); closes = true; break;
+      case 'authorise': result = sim.requestAuthorisation(); break;
+      case 'route': result = sim.chooseRoute(a as WildRouteId); closes = true; break;
+      case 'abort': result = sim.abortDrop(); break;
+      case 'skip': result = sim.skipFlight(); break;
+      case 'camera': this.toast(`Flight camera: ${sim.cycleCamera()}`, 'info'); this.sound.play('click'); return;
+      case 'decide': result = sim.decide(a); closes = true; break;
+      case 'order': result = sim.orderGroup(a as GroupOrder); break;
+      case 'board-pickup': result = sim.boardPickup(); break;
+      case 'continue': result = sim.continueFromCompletion(); break;
+      case 'bonus-yes': result = sim.acceptBonus(); closes = true; break;
+      case 'bonus-no': result = sim.declineBonus(); closes = true; break;
+      default: return;
+    }
+    if (this.attempt(result) && closes) this.padHud = false;
+  }
+
+  private heliChoice = '';
+
+  /**
+   * A question the trip cannot go on without (the pilot's, the route board, a call at a stop, the completion screen,
+   * one more drop) puts the controller on the panel that asks it, once, as a dialog would.
+   */
+  private offerHeliChoice(): void {
+    const hd = this.heli?.hd;
+    if (!hd) return;
+    const key = hd.dialogue ? `dialogue:${hd.dialogue.text}` : hd.decision ? `decision:${hd.decision.stopId}`
+      : hd.routes.length && !hd.route && hd.heli.phase === 'hover' ? `routes:${hd.drops}` : hd.stage === 'complete' || hd.stage === 'bonus-offer' ? hd.stage : '';
+    if (key === this.heliChoice) return;
+    this.heliChoice = key;
+    if (key && this.controllerActive && !this.playingMoxie) this.padHud = true;
+  }
+
+  /** Keep newly read explanations, so the next trip skips them. The checks themselves are never kept. */
+  private saveHeliLearned(): void {
+    const learned: readonly ExplanationId[] = this.heli?.hd.learned ?? [];
+    if (learned.length === this.heliLearned) return;
+    this.heliLearned = learned.length;
+    saveLearned(browserStorage(), learned);
   }
 
   chooseDayLine(id: DayOffLine): void {
@@ -797,6 +874,10 @@ export class App {
       const chair = s.lifts['summit-express'].passengers.some((p) => p.rider === 'lead');
       this.sound.setChairWind(chair && !s.paused && this.view === 'field' ? 0.045 + s.weather.windKmh / 1100 : 0);
       this.recordDayRuns();
+    }
+    if (this.heli) {
+      this.saveHeliLearned();
+      this.offerHeliChoice();
     }
     if (this.profileSimulation) this.simulationMs = performance.now() - simStart;
     this.stepLeadCamera(dt);
@@ -1420,6 +1501,7 @@ export class App {
     }
     if (this.dayOff && p.hit(XB.rb) && this.sim.requestRidePop()) return;
     if (this.dayOff && (p.hit(XB.up) || p.hit(XB.x))) this.padHud = true;
+    else if (this.heli && p.hit(XB.up)) this.padHud = true;
     else if (cycle && !this.playground && !this.dayOff) this.cycleTool(cycle);
     else if (p.hit(XB.up)) this.overlay = 'commands';
     else if (p.hit(XB.down)) this.slowPace();
@@ -2101,6 +2183,10 @@ export class App {
   }
 
   holdGroup(): void {
+    if (this.heli) {
+      if (!this.modal && !this.leadOnly()) this.heliCommand('order', 'hold');
+      return;
+    }
     const tour = this.tour;
     if (!tour || this.modal || this.leadOnly()) return;
     // A Lead who calls a halt stops too: the group gathers where the Lead is standing, not where the line would have taken them.
@@ -2108,12 +2194,20 @@ export class App {
   }
 
   followMe(): void {
+    if (this.heli) {
+      if (!this.modal && !this.leadOnly()) this.heliCommand('order', 'follow');
+      return;
+    }
     const tour = this.tour;
     if (!tour || this.modal || this.leadOnly()) return;
     this.attempt(tour.follow(), null);
   }
 
   slowPace(): void {
+    if (this.heli) {
+      if (!this.modal && !this.leadOnly()) this.heliCommand('order', 'slow');
+      return;
+    }
     const tour = this.tour;
     if (!tour?.paceControl || this.modal || this.leadOnly()) return;
     this.attempt(tour.slow(), null);

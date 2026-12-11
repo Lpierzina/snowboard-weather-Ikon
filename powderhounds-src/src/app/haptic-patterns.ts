@@ -78,6 +78,13 @@ export type HapticPatternId =
   | 'day-incident'
   | 'day-responding'
   | 'day-handoff'
+  | 'heli-spool'
+  | 'heli-liftoff'
+  | 'heli-touchdown'
+  | 'heli-skid'
+  | 'heli-shutdown'
+  | 'heli-hold'
+  | 'heli-downwash'
   | 'completion';
 
 const pattern = (id: HapticPatternId, priority: number, rest: Omit<HapticPattern, 'id' | 'priority'>): HapticPattern => ({ id, priority, ...rest });
@@ -413,6 +420,27 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   }),
 
   // --- lift and good news ----------------------------------------------------
+  // --- the helicopter -------------------------------------------------------------
+  // The aircraft is felt, not heard through the hands: a turbine winding up, the skids leaving and finding the snow,
+  // the downwash on the snow at the door. All of it under every probe, rescue and guest alert.
+  /** The rotor winding up on the pad: a low build that settles, once. */
+  'heli-spool': pattern('heli-spool', 16, {
+    segments: [{ ms: 420, strong: .06, weak: .1, to: { strong: .2, weak: .24 } }, { ms: 220, strong: .2, weak: .24, to: { strong: .08, weak: .1 } }],
+    retrigger: 'ignore',
+    cooldownMs: 3000,
+  }),
+  /** Light on the skids, then off the ground. */
+  'heli-liftoff': pattern('heli-liftoff', 24, { segments: [{ ms: 90, strong: .3, weak: .22 }, { ms: 160, strong: .18, weak: .12, to: { strong: 0, weak: 0 } }], cooldownMs: 1500 }),
+  /** The skids on the snow: one firm settle. */
+  'heli-touchdown': pattern('heli-touchdown', 28, { segments: [{ ms: 70, strong: .46, weak: .26 }, { ms: 110, strong: .16, to: { strong: 0 } }], cooldownMs: 1500 }),
+  /** A skid finding uneven snow on a bench. */
+  'heli-skid': pattern('heli-skid', 22, { segments: [{ ms: 45, strong: .28 }, { ms: 40 }, { ms: 55, weak: .2 }], cooldownMs: 900 }),
+  /** The rotor running down after shutdown. */
+  'heli-shutdown': pattern('heli-shutdown', 14, { segments: [{ ms: 500, weak: .2, to: { weak: 0 } }], retrigger: 'ignore', cooldownMs: 3000 }),
+  /** The pilot holds for weather: two soft pulses, not an alarm. */
+  'heli-hold': pattern('heli-hold', 26, { segments: [{ ms: 70, weak: .3 }, { ms: 90 }, { ms: 70, weak: .3 }], cooldownMs: 4000 }),
+  /** Downwash on the snow at the door: a short buffet. */
+  'heli-downwash': pattern('heli-downwash', 15, { segments: [{ ms: 40, weak: .18 }, { ms: 30 }, { ms: 50, weak: .22 }, { ms: 30 }, { ms: 40, weak: .16 }], cooldownMs: 1600, retrigger: 'ignore' }),
   'lift-board': pattern('lift-board', 29, {
     segments: [{ ms: 90, weak: .42, strong: .18, to: { weak: .16, strong: 0 } }],
   }),

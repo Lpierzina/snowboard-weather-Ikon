@@ -705,6 +705,14 @@ export class HeliDropSim extends MissionSim {
   /** The aircraft follows its plan one leg at a time. It never jumps: it flies, climbs, hovers, lands. */
   private stepCraft(dt: number): void {
     const h = this.hd.heli;
+    const held = h.hold;
+    this.flyLeg(dt);
+    // A hold beginning is felt once, as the pilot says it.
+    if (h.hold && !held) this.emit({ kind: 'heli', cue: 'hold', at: { ...h.pos }, strength: 0.6 });
+  }
+
+  private flyLeg(dt: number): void {
+    const h = this.hd.heli;
     const leg = this.legs[0];
     const burn = (rate: number): void => {
       h.fuel = Math.max(0, h.fuel - rate * dt);
@@ -843,6 +851,8 @@ export class HeliDropSim extends MissionSim {
           h.doorOpen = true;
           h.status = `On the ground at ${leg.at === 'helipad' ? 'the resort pad' : LANDING_ZONES[leg.at].name}`;
           this.emit({ kind: 'heli', cue: 'touchdown', at: { ...h.pos }, strength: 1 });
+          // A bench on the mountain is never quite level: the skids settle onto it.
+          if (leg.at !== 'helipad' && LANDING_ZONES[leg.at].exposure >= 0.45) this.emit({ kind: 'heli', cue: 'skid', at: { ...h.pos }, strength: 0.6 });
           this.legs.shift();
           this.landed(leg.at);
         }
@@ -1802,11 +1812,17 @@ export class HeliDropSim extends MissionSim {
     return OK;
   }
 
+  checkContinue(): string | null {
+    if (this.hd.stage !== 'complete') return 'Nothing to continue';
+    if (!this.allAboard()) return 'Wait for everyone to board';
+    return null;
+  }
+
   /** Off the completion screen: one more drop is offered if it can be flown, otherwise home. */
   continueFromCompletion(): Result {
     const hd = this.hd;
-    if (hd.stage !== 'complete') return no('Nothing to continue');
-    if (!this.allAboard()) return no('Wait for everyone to board');
+    const reason = this.checkContinue();
+    if (reason) return no(reason);
     hd.completion = null;
     const block = bonusBlock({ drops: hd.drops, fuel: hd.heli.fuel, hour: hd.hour, sky: this.skyNow('wild'), openIncident: this.state.phase !== 'heli-drop', groupSize: hd.guests.filter((g) => g.mode === 'seated').length });
     hd.bonusReason = block;
