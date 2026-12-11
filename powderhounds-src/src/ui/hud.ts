@@ -946,7 +946,8 @@ export class Hud {
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
     // The resort's minimap is its trails and zones; over the Wild Mountain the minimap is the Wild Mountain's own.
     const wildMap = app.heli?.hd.region === 'wild';
-    const showMinimap = !ops && !narrow && !briefing;
+    // Once an expedition has ended on a cliff, the panel's one remaining action needs the room more than the map.
+    const showMinimap = !ops && !narrow && !briefing && !(wildMap && app.heli?.hd.freeride.fatal);
     const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app))
       : heliOn && s.phase !== 'debrief' ? heliPanel(app)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';

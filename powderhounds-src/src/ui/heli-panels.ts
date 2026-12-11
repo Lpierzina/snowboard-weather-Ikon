@@ -143,10 +143,14 @@ function descent(app: App, sim: HeliDropSim): string {
   const orders = (['hold', 'follow', 'slow'] as const).map((o) => heli('order', o === 'hold' ? 'Hold' : o === 'follow' ? 'Follow me' : 'Slow the pace', {
     selected: hd.order === o, reason: sim.checkGroupOrder(o), data: { a: o }, hint: app.controllerActive ? (o === 'hold' ? 'X' : o === 'follow' ? 'Y' : 'D-pad ↓') : '',
   })).join('');
-  return `<p>${esc(route?.name ?? '')} · next: ${esc(stop ? stop.name : 'valley pickup')} · group ${active} of ${hd.guests.filter((g) => g.mode !== 'evacuated').length} · spacing ${esc(hd.spacing)}${left !== null ? ` · ${metresText(left)} to go` : ''}</p>
+  // After a fall from a lethal cliff the panel is what happened and the one thing left to do, nothing else. Otherwise
+  // the freeride's lines (a cliff ahead first) come before the route, so a panel short of room never hides them.
+  if (hd.freeride.fatal) return freeride(app, sim);
+  const aiLead = hd.aiLead && app.sim.state.control.owner === 'moxie' ? hd.aiLead : '';
+  return `${freeride(app, sim)}<p>${esc(route?.name ?? '')} · next: ${esc(stop ? stop.name : 'valley pickup')} · group ${active} of ${hd.guests.filter((g) => g.mode !== 'evacuated').length} · spacing ${esc(hd.spacing)}${left !== null ? ` · ${metresText(left)} to go` : ''}</p>
     ${hd.regroup ? `<p class="panel__note">Regroup at ${esc(hd.regroup.name)}: ${hd.regroup.here} of ${hd.regroup.total} here${hd.regroup.gathered ? ' · everyone in' : ''}</p>` : ''}
-    ${hd.aiLead ? `<p class="panel__note">${esc(hd.aiLead)}</p>` : ''}
-    ${freeride(app, sim)}${incident}${rescue}${call}<div class="heli__row">${orders}</div>`;
+    ${aiLead ? `<p class="panel__note">${esc(aiLead)}</p>` : ''}
+    ${incident}${rescue}${call}<div class="heli__row">${orders}</div>`;
 }
 
 /** How long a passing line (a trick, a guest's call, a clean line) stays on the panel, in seconds of the game clock. */
