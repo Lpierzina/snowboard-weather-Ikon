@@ -255,8 +255,13 @@ const cameraFrom = async (mode) => {
   for (let i = 0; i < 4 && (await page.evaluate(() => window.__powderhounds.leadCamera.mode)) !== mode; i++) await press(B.rs);
   assert.equal(await page.evaluate(() => window.__powderhounds.leadCamera.mode), mode, `R3 reached the ${mode} camera`);
 };
+// The Wild Mountain's own minimap, with the next regroup and what is left of the line.
+const mini = await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? null);
+assert.ok(mini && /Bowl Rim · \d+ m/.test(mini) && /To pickup/.test(mini), `the Wild Mountain minimap is up with the next regroup (${mini})`);
 // The scripted ride below steers by map direction, which a view from above reads directly.
 await cameraFrom('elevated');
+await frames(10);
+await shot('06c-summit-elevated');
 
 // --- the first pitch with the stick, and a group order from the HUD ---------------
 await padButton('order', 'hold');

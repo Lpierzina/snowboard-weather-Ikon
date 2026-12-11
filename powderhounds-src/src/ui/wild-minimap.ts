@@ -1,0 +1,242 @@
+// The Wild Mountain's own minimap: centred on whoever is being played, in the Wild Mountain's own coordinates, with
+// the line being ridden, the next regroup, the landings, the lethal cliffs, the Lead, Moxie and the guests. What it
+// shows is worked out in `wildMinimapModel`, plain numbers a test can read; `drawWildMinimap` only paints it.
+//
+// It never shows what the party does not know: a guest buried in a slide is not drawn until the incident is located,
+// and an incident's place appears only once someone has found it.
+
+import type { Vec } from '../sim/geometry';
+import { closestPointOnPolyline, dist, polylineLength } from '../sim/geometry';
+import type { HeliDropState } from '../sim/heli-drop';
+import { toMetres } from '../sim/units';
+import { LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
+import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, type LandingZoneId, type WildRouteId } from '../sim/wild-mountain';
+
+/** How far the minimap reaches either side of its centre at each zoom, in world units. */
+export const WILD_MINIMAP_ZOOMS = [700, 1300, 2600] as const;
+
+export interface WildMinimapModel {
+  /** The world box shown, in the Wild Mountain's own coordinates. */
+  window: { x: number; y: number; w: number; h: number };
+  centre: Vec;
+  /** The way the one being played faces, radians in map convention (0 east, +pi/2 south). */
+  heading: number;
+  lead: Vec;
+  moxie: Vec | null;
+  playing: 'lead' | 'moxie';
+  guests: { id: number; pos: Vec; down: boolean }[];
+  /** A found incident's place. Never one nobody has found. */
+  incident: Vec | null;
+  route: { id: WildRouteId; line: readonly Vec[] } | null;
+  /** Lines not chosen, and whether each is closed today. */
+  others: { id: WildRouteId; line: readonly Vec[]; closed: boolean }[];
+  nextStop: { name: string; pos: Vec; distance: number } | null;
+  landings: { id: LandingZoneId; pos: Vec; closed: boolean; summit: boolean; pickup: boolean }[];
+  cliffs: { id: string; edge: readonly Vec[]; toward: Vec }[];
+  drops: { id: string; lip: Vec }[];
+  /** On the line: the distance and vertical left to the pickup, in world and height units. */
+  remaining: { distance: number; vertical: number } | null;
+}
+
+/**
+ * What the minimap shows this frame. `zoom` picks one of WILD_MINIMAP_ZOOMS; `aspect` is the minimap's height over
+ * its width.
+ */
+export function wildMinimapModel(
+  hd: HeliDropState,
+  at: { lead: Vec; leadFacing: Vec; moxie: Vec; moxieFacing: Vec; playing: 'lead' | 'moxie' },
+  zoom: number,
+  aspect: number,
+): WildMinimapModel {
+  const centre = at.playing === 'moxie' ? at.moxie : at.lead;
+  const facing = at.playing === 'moxie' ? at.moxieFacing : at.leadFacing;
+  const half = WILD_MINIMAP_ZOOMS[Math.max(0, Math.min(WILD_MINIMAP_ZOOMS.length - 1, zoom))];
+  const w = half * 2;
+  const h = w * aspect;
+  const window = { x: centre.x - w / 2, y: centre.y - h / 2, w, h };
+
+  // The incident still open, if there is one. Its place is shown once it has been found, never before.
+  const open = hd.incidents.find((i) => i.outcome === null) ?? null;
+  const incident = open && open.located ? open.at : null;
+  const guests = hd.guests
+    .filter((g) => g.region === 'wild' && g.mode !== 'seated' && g.mode !== 'evacuated' && g.mode !== 'boarding')
+    // A guest under the snow is where nobody can see them until they are found.
+    .filter((g) => g.mode !== 'buried' || (open?.guestId === g.id && !!open.located))
+    .map((g) => ({ id: g.id, pos: { ...g.pos }, down: g.mode === 'buried' || g.mode === 'patient' }));
+
+  const routeId = hd.route;
+  const route = routeId ? { id: routeId, line: WILD_ROUTES[routeId].line } : null;
+  const offered = new Map(hd.routes.map((r) => [r.id, r.available]));
+  const others = WILD_ROUTE_IDS.filter((id) => id !== routeId).map((id) => ({ id, line: WILD_ROUTES[id].line, closed: offered.get(id) === false }));
+  const stop = routeId ? WILD_ROUTES[routeId].stops[hd.stopIndex] ?? null : null;
+  const nextStop = stop ? { name: stop.name, pos: stop.pos, distance: dist(at.lead, stop.pos) } : null;
+  let remaining: WildMinimapModel['remaining'] = null;
+  if (route) {
+    const along = closestPointOnPolyline(at.lead, route.line);
+    const end = route.line[route.line.length - 1];
+    remaining = {
+      distance: Math.max(0, polylineLength(route.line) - along.along),
+      vertical: Math.max(0, WILD_TERRAIN.elevation(at.lead.x, at.lead.y) - WILD_TERRAIN.elevation(end.x, end.y)),
+    };
+  }
+  const landings = LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
+  return {
+    window,
+    centre: { ...centre },
+    heading: Math.atan2(facing.y, facing.x),
+    lead: { ...at.lead },
+    moxie: hd.moxieAboard ? null : { ...at.moxie },
+    playing: at.playing,
+    guests,
+    incident: incident ? { ...incident } : null,
+    route,
+    others,
+    nextStop,
+    landings,
+    cliffs: LETHAL_CLIFFS.map((c) => ({ id: c.id, edge: c.edge, toward: c.toward })),
+    drops: WILD_DROPS.map((d) => ({ id: d.id, lip: d.lip })),
+    remaining,
+  };
+}
+
+const INK = '#0f1a2c';
+const RED = '#e5484d';
+const TEAL = '#49d6c4';
+const AMBER = '#ffb02e';
+const LEAD_RED = '#d93b30';
+const MOXIE = '#c8742c';
+const GUEST = '#f3f6fb';
+
+/** Paints the minimap. `ground` is the Wild Mountain's small overview, covering the whole mountain. */
+export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number; h: number }, m: WildMinimapModel, ground: HTMLCanvasElement | null): void {
+  const k = size.w / m.window.w;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, size.w, size.h);
+  ctx.fillStyle = '#7d8ea6';
+  ctx.fillRect(0, 0, size.w, size.h);
+  if (ground) {
+    const gk = ground.width / WILD.width;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(ground, 0, 0, ground.width, ground.height, -m.window.x * k, -m.window.y * k, WILD.width * k, ground.height / gk * k);
+  }
+  ctx.save();
+  ctx.scale(k, k);
+  ctx.translate(-m.window.x, -m.window.y);
+  const px = 1 / k;
+  const path = (line: readonly Vec[]): void => {
+    ctx.beginPath();
+    line.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  };
+  ctx.lineJoin = ctx.lineCap = 'round';
+  for (const o of m.others) {
+    path(o.line);
+    ctx.strokeStyle = o.closed ? 'rgba(229,72,77,0.7)' : 'rgba(40,70,120,0.45)';
+    ctx.lineWidth = 2 * px;
+    ctx.setLineDash(o.closed ? [5 * px, 4 * px] : [3 * px, 4 * px]);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  if (m.route) {
+    path(m.route.line);
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 5 * px;
+    ctx.stroke();
+    ctx.strokeStyle = '#2f6fd6';
+    ctx.lineWidth = 2.6 * px;
+    ctx.stroke();
+  }
+  // Lethal cliffs: a red edge with ticks toward the drop, the way a map marks a cliff.
+  for (const c of m.cliffs) {
+    path(c.edge);
+    ctx.strokeStyle = RED;
+    ctx.lineWidth = 2.4 * px;
+    ctx.stroke();
+    for (let i = 0; i < c.edge.length - 1; i++) {
+      const a = c.edge[i];
+      const b = c.edge[i + 1];
+      const n = Math.max(1, Math.round(dist(a, b) / (14 * px)));
+      for (let j = 0; j <= n; j++) {
+        const x = a.x + ((b.x - a.x) * j) / n;
+        const y = a.y + ((b.y - a.y) * j) / n;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + c.toward.x * 6 * px, y + c.toward.y * 6 * px);
+        ctx.stroke();
+      }
+    }
+  }
+  for (const d of m.drops) {
+    ctx.fillStyle = AMBER;
+    ctx.beginPath();
+    ctx.moveTo(d.lip.x, d.lip.y - 4 * px);
+    ctx.lineTo(d.lip.x + 4 * px, d.lip.y + 3 * px);
+    ctx.lineTo(d.lip.x - 4 * px, d.lip.y + 3 * px);
+    ctx.closePath();
+    ctx.fill();
+  }
+  for (const l of m.landings) {
+    ctx.beginPath();
+    ctx.arc(l.pos.x, l.pos.y, (l.summit || l.pickup ? 6 : 4) * px, 0, Math.PI * 2);
+    ctx.fillStyle = l.closed ? RED : l.pickup ? TEAL : '#f39a4a';
+    ctx.fill();
+    ctx.lineWidth = 1.4 * px;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+  }
+  if (m.nextStop) {
+    ctx.beginPath();
+    ctx.arc(m.nextStop.pos.x, m.nextStop.pos.y, 7 * px, 0, Math.PI * 2);
+    ctx.strokeStyle = AMBER;
+    ctx.lineWidth = 2.4 * px;
+    ctx.stroke();
+  }
+  if (m.incident) {
+    ctx.beginPath();
+    ctx.arc(m.incident.x, m.incident.y, 8 * px, 0, Math.PI * 2);
+    ctx.strokeStyle = RED;
+    ctx.lineWidth = 2.4 * px;
+    ctx.setLineDash([3 * px, 2 * px]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  const dot = (p: Vec, r: number, fill: string): void => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * px, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 1.2 * px;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+  };
+  for (const g of m.guests) dot(g.pos, 3, g.down ? RED : GUEST);
+  if (m.moxie) dot(m.moxie, 3.2, MOXIE);
+  dot(m.lead, 3.6, LEAD_RED);
+  ctx.restore();
+  // The one being played, with which way they face, at the centre.
+  const cx = size.w / 2;
+  const cy = size.h / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(m.heading + Math.PI / 2);
+  ctx.beginPath();
+  ctx.moveTo(0, -9);
+  ctx.lineTo(6, 6);
+  ctx.lineTo(0, 3);
+  ctx.lineTo(-6, 6);
+  ctx.closePath();
+  ctx.fillStyle = m.playing === 'moxie' ? MOXIE : LEAD_RED;
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** The minimap's lines of text: the next regroup, and what is left of the line. */
+export function wildMinimapText(m: WildMinimapModel): string[] {
+  const metres = toMetres;
+  const out: string[] = [];
+  if (m.nextStop) out.push(`${m.nextStop.name} · ${Math.round(metres(m.nextStop.distance))} m`);
+  if (m.remaining) out.push(`To pickup · ${(metres(m.remaining.distance) / 1000).toFixed(1)} km · ${Math.round(metres(m.remaining.vertical))} m vert`);
+  return out;
+}

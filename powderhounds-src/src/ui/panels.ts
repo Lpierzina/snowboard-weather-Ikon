@@ -953,6 +953,7 @@ function wildMapTools(app: App): string {
   <div class="legend legend--wild" aria-label="Wild Mountain map legend">
     <span><i class="lg lg--line"></i>Guided line</span><span><i class="lg lg--fang"></i>Black Fang Couloir (Extreme)</span>
     <span><i class="lg lg--lz"></i>Landing zone</span><span><i class="lg lg--lz-closed"></i>Landing zone closed by weather</span><span><i class="lg lg--next"></i>Next stop</span>
+    <span><i class="lg lg--cliff"></i>Lethal cliff: no line crosses it</span><span><i class="lg lg--drop"></i>Small drop: jump it or ride round</span><span><i class="lg lg--log"></i>Downed timber</span>
     ${closed.map((id) => `<span class="legend__tip"><b>${esc(LANDING_ZONES[id].name)}</b>: ${esc(hd.lzs[id] ?? '')}</span>`).join('')}
     <span class="legend__tip">Unpatrolled backcountry: no groomers, lifts or closures ropes here. The lines are the guide's, not a promise about the snow.</span>
   </div>`;

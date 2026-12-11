@@ -7,7 +7,8 @@ import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { clamp } from '../sim/geometry';
 import { withRegion } from '../sim/region';
-import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_PLAY, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, inCouloir } from '../sim/wild-mountain';
+import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_PLAY, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, inCouloir, wildDebris } from '../sim/wild-mountain';
+import { LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
 import { treeFrame } from './art/species';
 
 /** World units per ground pixel. Coarser than the resort's: the mountain is twice the size and seen from higher. */
@@ -196,6 +197,57 @@ export function paintWildGround(): HTMLCanvasElement {
   });
 }
 
+/** The downed timber, the cliffs' lips and the small drops, on a graphics layer over the painted ground. */
+function drawHazards(g: Phaser.GameObjects.Graphics): void {
+  for (const d of wildDebris()) {
+    if (d.kind === 'rock') {
+      g.fillStyle(0x5d5a5e, 1);
+      g.fillCircle(d.a.x, d.a.y, d.r);
+      g.fillStyle(0xeef3fa, 0.9);
+      g.fillCircle(d.a.x - d.r * 0.25, d.a.y - d.r * 0.3, d.r * 0.55);
+      continue;
+    }
+    if (d.kind === 'stump' || d.kind === 'branches') {
+      g.fillStyle(d.kind === 'stump' ? 0x5a3f2c : 0x6b5440, 0.9);
+      g.fillCircle(d.a.x, d.a.y, d.r * (d.kind === 'stump' ? 1 : 0.8));
+      continue;
+    }
+    // A trunk on the snow: dark bark, a line of snow along its top; a buried one shows as a low hump.
+    const buried = d.kind === 'buried-log';
+    g.lineStyle(d.r * 2, buried ? 0x8a7a6c : 0x4a3426, buried ? 0.55 : 1);
+    g.lineBetween(d.a.x, d.a.y, d.b.x, d.b.y);
+    g.lineStyle(d.r * 0.7, 0xf2f6fb, buried ? 0.7 : 0.85);
+    g.lineBetween(d.a.x, d.a.y - d.r * 0.35, d.b.x, d.b.y - d.r * 0.35);
+  }
+  for (const c of LETHAL_CLIFFS) {
+    // The lip in dark rock with red ticks pointing over the drop: readable at any zoom and in any weather.
+    g.lineStyle(7, 0x1c1a20, 0.9);
+    g.strokePoints(c.edge as Vec[], false);
+    g.lineStyle(4, 0xd8333f, 0.95);
+    g.strokePoints(c.edge as Vec[], false);
+    for (let i = 0; i < c.edge.length - 1; i++) {
+      const a = c.edge[i];
+      const b = c.edge[i + 1];
+      const n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 22));
+      for (let j = 0; j < n; j++) {
+        const x = a.x + ((b.x - a.x) * j) / n;
+        const y = a.y + ((b.y - a.y) * j) / n;
+        g.lineBetween(x, y, x + c.toward.x * 16, y + c.toward.y * 16);
+      }
+    }
+  }
+  for (const d of WILD_DROPS) {
+    // A small drop: an amber bar across its lip, as wide as the step, with a chevron pointing down it.
+    const ax = { x: d.forward.y, y: -d.forward.x };
+    const half = d.width * 0.8;
+    g.lineStyle(4, 0xffb02e, 0.95);
+    g.lineBetween(d.lip.x - ax.x * half, d.lip.y - ax.y * half, d.lip.x + ax.x * half, d.lip.y + ax.y * half);
+    const tip = { x: d.lip.x + d.forward.x * 12, y: d.lip.y + d.forward.y * 12 };
+    g.lineBetween(d.lip.x - ax.x * 8, d.lip.y - ax.y * 8, tip.x, tip.y);
+    g.lineBetween(d.lip.x + ax.x * 8, d.lip.y + ax.y * 8, tip.x, tip.y);
+  }
+}
+
 /** A small overview of the Wild Mountain, for the minimap. */
 export function wildMinimap(ground: HTMLCanvasElement, width = 160): HTMLCanvasElement {
   const height = Math.round((width * WILD.height) / WILD.width);
@@ -219,6 +271,7 @@ export class WildView {
   private ground: Img | null = null;
   private trees: Img[] = [];
   private marks: Phaser.GameObjects.Graphics | null = null;
+  private hazards: Phaser.GameObjects.Graphics | null = null;
   private names: { text: Phaser.GameObjects.Text; at: Vec; major: boolean }[] = [];
   private shown = false;
   /** Trees inside the camera's view last frame, for the performance notes. */
@@ -248,6 +301,10 @@ export class WildView {
       img.setScale(img.scaleX * p.scale);
       this.trees.push(img);
     }
+    // What lies on the snow and stands out of it: the downed timber, the lip of each lethal cliff with ticks toward
+    // the drop, and the small drops on the lines. Drawn once, where the rules put them and as large as they are.
+    this.hazards = scene.add.graphics().setDepth(this.host.groundDepth + 1);
+    drawHazards(this.hazards);
     // Live marks over the painted ground: a landing zone the weather has closed, and the next stop on the line.
     this.marks = scene.add.graphics().setDepth(this.host.markDepth);
     const name = (text: string, at: Vec, major: boolean): void => {
@@ -258,6 +315,7 @@ export class WildView {
       this.names.push({ text: t, at, major });
     };
     for (const id of LANDING_ZONE_IDS) name(LANDING_ZONES[id].name, LANDING_ZONES[id].pos, true);
+    for (const c of LETHAL_CLIFFS) name(`${c.name} · cliff`, c.edge[Math.floor(c.edge.length / 2)], false);
     const seen = new Set(LANDING_ZONE_IDS.map((id) => LANDING_ZONES[id].name));
     for (const id of WILD_ROUTE_IDS) {
       for (const stop of WILD_ROUTES[id].stops) {
@@ -273,6 +331,7 @@ export class WildView {
     this.shown = on;
     this.ground?.setVisible(on);
     this.marks?.setVisible(on);
+    this.hazards?.setVisible(on);
     for (const n of this.names) n.text.setVisible(on);
     for (const t of this.trees) t.setVisible(on);
   }
@@ -324,6 +383,8 @@ export class WildView {
     this.trees = [];
     this.marks?.destroy();
     this.marks = null;
+    this.hazards?.destroy();
+    this.hazards = null;
     for (const n of this.names) n.text.destroy();
     this.names = [];
     this.ground = null;

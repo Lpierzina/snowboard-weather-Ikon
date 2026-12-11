@@ -2019,6 +2019,7 @@ export class WorldScene extends Phaser.Scene {
       this.app.perf.wildBuildMs = this.wild.buildMs;
       this.app.perf.wildProps = this.wild.count;
     }
+    this.app.wildGround = this.wild.minimap;
     return this.wild;
   }
 
@@ -2041,6 +2042,7 @@ export class WorldScene extends Phaser.Scene {
     if (this.shownRegion === 'wild') this.showResort();
     this.wild?.destroy();
     this.wild = null;
+    this.app.wildGround = null;
     // The Wild Mountain's follow camera goes with it.
     if (this.chases.wild) {
       this.chases.wild.renderer.dispose();

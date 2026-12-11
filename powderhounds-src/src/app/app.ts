@@ -306,6 +306,10 @@ export class App {
   fitRequests = 0;
   /** The painted mountain, shared with the minimap. */
   ground: HTMLCanvasElement | null = null;
+  /** The Wild Mountain's small overview, for its minimap, while it is built. */
+  wildGround: HTMLCanvasElement | null = null;
+  /** Which of the Wild Mountain minimap's zooms is in use. */
+  wildMinimapZoom = 1;
   /** True while the on-screen interact button is held down, the pointer's version of holding E. */
   holdInteract = false;
   /**
@@ -679,6 +683,7 @@ export class App {
       case 'continue': result = sim.continueFromCompletion(); break;
       case 'bonus-yes': result = sim.acceptBonus(); closes = true; break;
       case 'bonus-no': result = sim.declineBonus(); closes = true; break;
+      case 'end-expedition': result = sim.endExpedition(); closes = true; break;
       default: return;
     }
     if (this.attempt(result) && closes) this.padHud = false;
