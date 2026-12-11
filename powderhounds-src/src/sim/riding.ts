@@ -25,6 +25,7 @@ import type { Hit } from './obstacles';
 import { OBSTACLE, clearAt, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import { slopeAt } from './relief';
 import { AIR_GRAVITY, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, type AirborneRide, type RideLanding } from './ride-air';
+import { advanceTrick, trickAtTouchdown, type TrickLanding, type TrickState } from './tricks';
 import type { SnowField, Surface, SurfaceFeel } from './snow';
 import { SNOW } from './snow';
 import type { RiderKind } from './types';
@@ -306,6 +307,8 @@ export interface RideState {
   pushCooldown: number;
   pushSide: -1 | 1;
   air: AirborneRide | null;
+  /** A trick under way in the air, if one was asked for. Always null on the snow. */
+  trick: TrickState | null;
   compression: number;
   lastLanding: RideLanding['quality'] | null;
   /** The snow and the pitch under the rider, and the grade along their heading: positive downhill, negative uphill. */
@@ -355,6 +358,11 @@ export interface RideInput {
   push?: boolean;
   pop?: boolean;
   naturalJumps?: boolean;
+  /**
+   * 0..1: how well the rider brings their skis or board to the slope they are about to land on while in the air.
+   * Left out, the attitude follows the flight alone, as it always has.
+   */
+  spot?: number;
   /** Applies just as strictly to a swept airborne path as to a ground approach. */
   allowed?: (pos: Vec) => boolean;
   /** A spot to ride to when nothing is being steered, and whether it is passed through or stopped on. */
@@ -374,6 +382,8 @@ export interface RideResult {
   pushed?: boolean;
   launched?: boolean;
   landing?: RideLanding;
+  /** The trick that was under way at touchdown, and what it did to the landing. */
+  trick?: TrickLanding;
   impact?: number;
   closed?: boolean;
 }
@@ -397,6 +407,7 @@ export function newRide(kind: RiderKind, pos: Vec, facing: Vec = { x: 0, y: 1 })
     pushCooldown: 0,
     pushSide: -1,
     air: null,
+    trick: null,
     compression: 0,
     lastLanding: null,
     surface: 'groomed',
@@ -639,7 +650,8 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
     haltRide(r);
     return;
   }
-  const res = moveThrough(r.pos, to, OBSTACLE.rider, true);
+  // Whatever lies lower than the rider is under them, not in the way.
+  const res = moveThrough(r.pos, to, OBSTACLE.rider, true, air.height);
   const moved = Math.hypot(res.pos.x - r.pos.x, res.pos.y - r.pos.y);
   r.pos = res.pos;
   r.odometer += moved;
@@ -651,6 +663,12 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
   air.peak = Math.max(air.peak, air.height);
   const pitch = Math.atan2(air.vertical, Math.max(r.speed, 1));
   air.pitch += (clamp(pitch, -0.7, 0.5) - air.pitch) * (1 - Math.exp(-5 * dt));
+  // A rider who spots the landing brings their attitude round to the slope below them, as far as they are able.
+  if (input.spot && input.spot > 0 && air.vertical < 0) {
+    const slope = Math.atan(groundGrade(r.pos, d));
+    air.pitch += (slope - air.pitch) * (1 - Math.exp(-4 * clamp(input.spot, 0, 1) * dt));
+  }
+  if (r.trick) advanceTrick(r.trick, dt);
   if (air.height > 0 && !res.hit) return;
 
   const sideImpact = res.hit ? speed * Math.max(0, -d.x * res.hit.normal.x - d.y * res.hit.normal.y) : 0;
@@ -662,6 +680,14 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
   }
   const landing = judgeLanding(air, r.speed, groundGrade(r.pos, d), sideImpact, groundAt(r.pos));
   if (res.hit && landing.quality === 'clean') landing.quality = 'rough';
+  if (r.trick) {
+    // A rotation not brought round, or a grab still held, meets the snow badly whatever the flight was.
+    const trick = trickAtTouchdown(r.trick, r.kind);
+    if (trick.penalty === 2) landing.quality = 'fall';
+    else if (trick.penalty === 1 && landing.quality === 'clean') landing.quality = 'rough';
+    out.trick = trick;
+    r.trick = null;
+  }
   out.landing = landing;
   r.air = null;
   r.lastLanding = landing.quality;
@@ -951,7 +977,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
 
   if (r.speed > 24) {
     const near = nearestObstacle(r.pos, OBSTACLE.brush);
-    const prop = near && near.obstacle.kind !== 'boulder' ? near.obstacle.prop : null;
+    const prop = near && near.obstacle.prop >= 0 && near.obstacle.kind !== 'boulder' ? near.obstacle.prop : null;
     if (prop !== null && prop !== r.brushed) r.brushes++;
     r.brushed = prop;
   } else {
@@ -982,6 +1008,7 @@ export function haltRide(r: RideState): void {
   r.tuck = 0;
   r.pushPose = r.pushCooldown = 0;
   r.air = null;
+  r.trick = null;
   r.compression = 0;
   r.lastLanding = null;
   r.side = 0;

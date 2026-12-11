@@ -22,7 +22,7 @@ import { DAY_OFF_LINES, DayOffSim } from '../sim/day-off';
 import type { DayOffLine } from '../sim/day-off';
 import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
-import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
+import { DEFAULT_SEED, canonicalSeed, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
 import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
@@ -452,7 +452,7 @@ export class App {
     const params = new URLSearchParams(window.location.search);
     this.profileSimulation = params.get('perf') === '1';
     // ?fixture=one|two|three is shorthand for a seed known to draw that many buried people.
-    this.seed = (params.get('seed') ?? '').trim() || fixtureSeed(params.get('fixture')) || DEFAULT_SEED;
+    this.seed = canonicalSeed(params.get('seed') ?? '') || fixtureSeed(params.get('fixture')) || DEFAULT_SEED;
     this.qa = params.has('fixture');
     const speed = Number(params.get('speed'));
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
@@ -1382,6 +1382,12 @@ export class App {
     });
   }
 
+  /** The keys held, as a trick stick: up on the screen is up. */
+  private trickStickFromKeys(): Vec {
+    const v = this.moveVector();
+    return { x: v.x, y: -v.y };
+  }
+
   private moveVector(): Vec {
     if (this.inputSource === 'touch') return this.stick;
     const v = { x: 0, y: 0 };
@@ -1534,6 +1540,8 @@ export class App {
       if (this.padTool && this.sim.state.player.mode !== 'snowmobile') this.usePadTool();
       // In reach of a search, on foot, with no tool picked and nothing else asking for A, A is the Echo Probe.
       else if (probeTakesA(this)) this.useAbility('probe');
+      // In the air, A is a trick, picked by the left stick. A rescue or anything else offered still comes first.
+      else if (!this.sim.currentInteraction() && this.sim.requestRideTrick({ x: this.pad.left.x, y: -this.pad.left.y })) return;
       else if (!this.sim.currentInteraction() && this.sim.canPropelRide()) this.padPushHeld = true;
       else if (!this.sim.currentInteraction() && this.sim.requestRidePop()) return;
       else {
@@ -2745,7 +2753,7 @@ export class App {
       this.keys.add(e.code);
       return;
     }
-    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && this.sim.requestRidePop()) return;
+    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && (this.sim.requestRideTrick(this.trickStickFromKeys()) || this.sim.requestRidePop())) return;
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();
