@@ -16,6 +16,7 @@ export type HapticPatternId =
   | 'ride-takeoff'
   | 'ride-land'
   | 'ride-hard-land'
+  | 'ride-trick'
   | 'sled-engine'
   | 'sled-rough'
   | 'sled-traction'
@@ -85,6 +86,9 @@ export type HapticPatternId =
   | 'heli-shutdown'
   | 'heli-hold'
   | 'heli-downwash'
+  | 'cliff-warning'
+  | 'clean-line'
+  | 'expedition-ended'
   | 'completion';
 
 const pattern = (id: HapticPatternId, priority: number, rest: Omit<HapticPattern, 'id' | 'priority'>): HapticPattern => ({ id, priority, ...rest });
@@ -167,6 +171,8 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   'ride-takeoff': pattern('ride-takeoff', 23, { segments: [{ ms: 52, weak: .38, to: { weak: .08 } }], cooldownMs: 180 }),
   'ride-land': pattern('ride-land', 29, { segments: [{ ms: 60, strong: .37, weak: .24 }, { ms: 46, weak: .12 }], cooldownMs: 180 }),
   'ride-hard-land': pattern('ride-hard-land', 35, { segments: [{ ms: 85, strong: .67, weak: .27 }, { ms: 68, strong: .22 }], cooldownMs: 220 }),
+  /** Into a trick: a light flick on the small motor, felt and gone before the landing. */
+  'ride-trick': pattern('ride-trick', 22, { segments: [{ ms: 34, weak: .3 }, { ms: 26 }, { ms: 30, weak: .2 }], cooldownMs: 240 }),
   /** A new edge bites: one light tick, under the finger on the side of the turn. */
   'carve-gentle': pattern('carve-gentle', 20, {
     segments: [{ ms: 45, weak: 0.22, leftTrigger: 0.3, rightTrigger: 0.3, to: { weak: 0.08, leftTrigger: 0.1, rightTrigger: 0.1 } }],
@@ -440,6 +446,15 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   /** The pilot holds for weather: two soft pulses, not an alarm. */
   'heli-hold': pattern('heli-hold', 26, { segments: [{ ms: 70, weak: .3 }, { ms: 90 }, { ms: 70, weak: .3 }], cooldownMs: 4000 }),
   /** Downwash on the snow at the door: a short buffet. */
+  /** Close above a lethal cliff's lip: three sharp, separate taps. A warning, ranked with the operational alerts. */
+  'cliff-warning': pattern('cliff-warning', 78, {
+    segments: [{ ms: 55, strong: .5, weak: .6 }, { ms: 70 }, { ms: 55, strong: .5, weak: .6 }, { ms: 70 }, { ms: 55, strong: .5, weak: .6 }],
+    duck: 0, interrupt: 'lower', retrigger: 'ignore', cooldownMs: 2600,
+  }),
+  /** Every guest landed the same feature clean: a short rising pair. */
+  'clean-line': pattern('clean-line', 30, { segments: [{ ms: 50, weak: .3 }, { ms: 50 }, { ms: 80, weak: .45, strong: .12 }], cooldownMs: 1500 }),
+  /** The expedition is ended by a fall. One short, low pulse; nothing prolonged and nothing that dramatises it. */
+  'expedition-ended': pattern('expedition-ended', 90, { segments: [{ ms: 120, strong: .35 }], retrigger: 'ignore', cooldownMs: 10000 }),
   'heli-downwash': pattern('heli-downwash', 15, { segments: [{ ms: 40, weak: .18 }, { ms: 30 }, { ms: 50, weak: .22 }, { ms: 30 }, { ms: 40, weak: .16 }], cooldownMs: 1600, retrigger: 'ignore' }),
   'lift-board': pattern('lift-board', 29, {
     segments: [{ ms: 90, weak: .42, strong: .18, to: { weak: .16, strong: 0 } }],

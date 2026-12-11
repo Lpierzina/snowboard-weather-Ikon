@@ -106,7 +106,10 @@ function flight(sim: HeliDropSim): string {
   const ask = d ? `<div class="heli__dialogue" role="group" aria-label="${esc(d.speaker)}"><p><b>${esc(d.speaker)}:</b> ${esc(d.text)}</p>
     ${d.options.map((o) => heli('dialogue', o.label, { hint: o.detail, data: { a: o.id } })).join('')}</div>` : '';
   const recon = hd.recon.flown ? `<p class="panel__note">Recon: couloir ${hd.recon.fang}, spine ${hd.recon.spine}, bowl rim ${hd.recon.rim}.</p>` : '';
-  return `${ask}${recon}<div class="heli__row">
+  // Who is in the cabin, read from the aircraft's own seats: Moxie flies harnessed in hers, every leg.
+  const names = hd.heli.seats.filter((x) => x !== null).map((x) => x === 'lead' ? 'Lead' : x === 'moxie' ? 'Moxie (harnessed)' : x === 'patient' ? 'Patient' : hd.guests[x as number].name.split(' ')[0]);
+  const manifest = names.length ? `<p class="panel__note heli__manifest" data-moxie-aboard="${hd.moxieAboard}">Aboard: ${names.map(esc).join(' · ')}</p>` : '';
+  return `${ask}${manifest}${recon}<div class="heli__row">
     ${heli('skip', 'Skip to the end of this leg', { reason: sim.checkSkip(), hint: 'The flight still runs: fuel, weather and time pass as flown' })}
     ${heli('camera', `Camera: ${hd.camera}`, { hint: 'Exterior · cabin · tactical' })}
   </div>`;

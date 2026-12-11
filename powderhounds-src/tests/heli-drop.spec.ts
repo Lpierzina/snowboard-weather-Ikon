@@ -117,6 +117,37 @@ describe('heli-drop: the flight', () => {
     expect(activeRegion()).toBe('resort');
   });
 
+  it('Moxie rides in the helicopter to the Wild Mountain: in her seat every step of the flight, off at the summit with the group', () => {
+    const sim = new HeliDropSim(HELI_DROP_SEED);
+    doChecklist(sim);
+    // Nobody lifts without her: the aircraft only spools once she is harnessed in her seat.
+    let liftedWithoutMoxie = false;
+    let airborneSteps = 0;
+    let offSeat = 0;
+    let sawTransit = false;
+    for (let t = 0; t < 400 && sim.hd.stage !== 'route-plan' && !(sim.hd.routes.length && sim.hd.heli.phase === 'hover'); t += DT) {
+      sim.step(DT);
+      if (sim.hd.dialogue) sim.chooseDialogue('direct');
+      const h = sim.hd.heli;
+      if (h.agl > 1) {
+        airborneSteps++;
+        if (!sim.hd.moxieAboard || !h.seats.includes('moxie')) liftedWithoutMoxie = true;
+        if (dist(sim.state.moxie.pos, h.pos) > 40) offSeat++;
+      }
+      if (h.region === 'transit') sawTransit = true;
+    }
+    expect(airborneSteps).toBeGreaterThan(100);
+    expect(sawTransit).toBe(true);
+    expect(liftedWithoutMoxie).toBe(false);
+    expect(offSeat).toBe(0);
+    sim.chooseRoute('glacier-bowl');
+    waitForDescent(sim);
+    // Off with the group on the summit bench, on the Wild Mountain.
+    expect(sim.hd.moxieAboard).toBe(false);
+    expect(sim.hd.region).toBe('wild');
+    expect(dist(sim.state.moxie.pos, LANDING_ZONES['summit-lz'].pos)).toBeLessThan(150);
+  });
+
   it('three cameras in the air', () => {
     const sim = new HeliDropSim(HELI_DROP_SEED);
     const seen = new Set([sim.hd.camera]);
@@ -303,7 +334,9 @@ describe('heli-drop: a slide, a search and a flight out', () => {
     expect(run.guestsStarted).toBe(4);
     expect(run.guestsDown).toBe(3);
     expect(run.incidents).toBe(1);
-    expect(sim.hd.results?.evacuated).toEqual(['Priya Raman']);
+    // The guest the slab caught is the one flown out: Jonas, the quickest to follow the Lead onto the rim.
+    expect(sim.hd.results?.evacuated).toEqual([sim.hd.incidents[0].name]);
+    expect(sim.hd.results?.evacuated).toEqual(['Jonas Weller']);
     expect(sim.hd.results?.guestsHome).toBe(3);
     expect(sim.hd.base).toMatch(/aid team/);
     expect(sim.state.phase).toBe('debrief');
