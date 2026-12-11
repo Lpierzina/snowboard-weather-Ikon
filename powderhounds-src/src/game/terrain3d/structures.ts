@@ -34,7 +34,8 @@ export interface Structures {
   /** Where door light falls on the snow. */
   lights: StructureLight[];
   cameraSolids: CameraSolid[];
-  lift: ReturnType<typeof liftModel>;
+  /** The chairlift, on the resort; a mountain with no lift has none. */
+  lift: ReturnType<typeof liftModel> | null;
 }
 
 export function buildStructures(field: Heightfield, props: readonly Prop[]): Structures {
@@ -77,36 +78,41 @@ export function buildStructures(field: Heightfield, props: readonly Prop[]): Str
   }
   // Existing boulder sites retain their exact collision centres. The visual-only mesh
   // is sunk into its footing and has irregular facets and a comparatively flat snow cap.
-  for (const prop of props) {
-    if (prop.kind !== 'rock') continue;
-    const start = mesh.mark;
-    const { x, y } = prop.pos;
-    const seed = Math.round(x * 13 + y * 7);
-    const w = 19 + hash2(seed, 13) * 13;
-    const h = (12 + hash2(seed, 31) * 17) * prop.scale;
-    const floor = field.sample(x, y) - 3;
-    const angle = hash2(seed, 44) * Math.PI * 2;
-    const ring = Array.from({ length: 6 }, (_, i) => {
-      const a = i * Math.PI / 3 + angle;
-      const size = w * prop.scale * (0.77 + hash2(seed, i) * 0.42);
-      return [Math.cos(a) * size, Math.sin(a) * size * 0.72] as const;
-    });
-    const lo: Point[] = ring.map(([dx, dy]) => [x + dx, y + dy, field.sample(x + dx, y + dy) - 8]);
-    const mid: Point[] = ring.map(([dx, dy], i) => [x + dx * 0.79, y + dy * 0.81, floor + h * (0.38 + hash2(seed, 15 + i) * 0.35)]);
-    const cap: Point[] = ring.map(([dx, dy], i) => [x + dx * 0.39 - 2, y + dy * 0.49, floor + h * (0.81 + hash2(seed, 65 + i) * 0.13)]);
-    mesh.face(cap, SNOW);
-    for (let i = 0; i < ring.length; i++) {
-      const j = (i + 1) % ring.length;
-      const tone = 0.30 + hash2(seed, 80 + i) * 0.16;
-      mesh.face([lo[i], lo[j], mid[j], mid[i]], [tone, tone * 0.94, tone * 0.88]);
-      mesh.face([mid[i], mid[j], cap[j], cap[i]], i % 3 === prop.variant ? SNOW : [tone, tone * 0.95, tone * 0.91]);
-    }
-    shadows.push({ x, y, half: w * 0.72, height: h });
-    mesh.solidSince(start);
-  }
+  for (const prop of props) if (prop.kind === 'rock') raiseBoulder(mesh, field, prop, shadows);
   // The posted trail signs stand with the rest of the built mountain. Nothing collides with them and no camera minds them.
   const signs = signpostMesh((x, y) => field.sample(x, y));
   mesh.append(signs.vertices);
   for (const shadow of signs.shadows) shadows.push(shadow);
   return { ...mesh.finish(), shadows, lights, cameraSolids: mesh.cameraSolids, lift };
+}
+
+/**
+ * A boulder at a scenery rock: sunk into its footing, with irregular facets and a flatter snow cap. Its collision
+ * centre is the prop's, unchanged; the camera solid is the drawn rock.
+ */
+export function raiseBoulder(mesh: SolidMesh, field: Heightfield, prop: Pick<Prop, 'pos' | 'scale' | 'variant'>, shadows: StructureShadow[]): void {
+  const start = mesh.mark;
+  const { x, y } = prop.pos;
+  const seed = Math.round(x * 13 + y * 7);
+  const w = 19 + hash2(seed, 13) * 13;
+  const h = (12 + hash2(seed, 31) * 17) * prop.scale;
+  const floor = field.sample(x, y) - 3;
+  const angle = hash2(seed, 44) * Math.PI * 2;
+  const ring = Array.from({ length: 6 }, (_, i) => {
+    const a = i * Math.PI / 3 + angle;
+    const size = w * prop.scale * (0.77 + hash2(seed, i) * 0.42);
+    return [Math.cos(a) * size, Math.sin(a) * size * 0.72] as const;
+  });
+  const lo: Point[] = ring.map(([dx, dy]) => [x + dx, y + dy, field.sample(x + dx, y + dy) - 8]);
+  const mid: Point[] = ring.map(([dx, dy], i) => [x + dx * 0.79, y + dy * 0.81, floor + h * (0.38 + hash2(seed, 15 + i) * 0.35)]);
+  const cap: Point[] = ring.map(([dx, dy], i) => [x + dx * 0.39 - 2, y + dy * 0.49, floor + h * (0.81 + hash2(seed, 65 + i) * 0.13)]);
+  mesh.face(cap, SNOW);
+  for (let i = 0; i < ring.length; i++) {
+    const j = (i + 1) % ring.length;
+    const tone = 0.30 + hash2(seed, 80 + i) * 0.16;
+    mesh.face([lo[i], lo[j], mid[j], mid[i]], [tone, tone * 0.94, tone * 0.88]);
+    mesh.face([mid[i], mid[j], cap[j], cap[i]], i % 3 === prop.variant ? SNOW : [tone, tone * 0.95, tone * 0.91]);
+  }
+  shadows.push({ x, y, half: w * 0.72, height: h });
+  mesh.solidSince(start);
 }

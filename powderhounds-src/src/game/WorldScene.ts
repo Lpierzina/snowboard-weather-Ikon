@@ -44,7 +44,7 @@ import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
-import type { Chase, ChaseFrame, ChaseStats, DrawnLayer } from './chase';
+import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
 import { towStrap } from '../sim/snowmobile-recovery';
@@ -642,7 +642,10 @@ export class WorldScene extends Phaser.Scene {
    * game's. Built the first time she is played with it. Null before that, and for good where WebGL2 cannot be had:
    * the field view then follows her from above, as it follows the Lead.
    */
+  /** The follow camera of the mountain being shown. Each mountain has its own, built the first time it is wanted. */
   private chase: Chase | null = null;
+  private chases: Partial<Record<ChaseRegion, Chase>> = {};
+  private wildPrebuild: ChaseBuilder | null = null;
   private chaseBuilder: ChaseBuilder | null = null;
   private chaseFailed = false;
   /** 0 the field view's own picture, 1 the follow camera's: how far the one has given way to the other. */
@@ -982,8 +985,9 @@ export class WorldScene extends Phaser.Scene {
   private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | null {
     const m = s.moxie;
     if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return null;
-    // The follow camera stands on the resort's heightfield; on the Wild Mountain the field view is top-down.
-    if (this.shownRegion === 'wild') return null;
+    // Aboard the helicopter nobody is on the snow: the field view follows the aircraft from above.
+    const hd = this.app.heli?.hd;
+    if (hd && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie'))) return null;
     if (this.app.view !== 'field' || s.phase === 'briefing' || s.phase === 'debrief') return null;
     if (this.chaseForced || s.control.owner === 'moxie') {
       return !m.aboard && !m.shuttle && (this.chaseForced || s.control.camera === 'follow') ? 'moxie' : null;
@@ -1044,10 +1048,16 @@ export class WorldScene extends Phaser.Scene {
     const cat = this.chaseSubject === 'cat';
     const cab = cat && seat === 'cab';
     const detail = app.settings.terrain === 'low' ? 'low' : 'high';
+    this.prebuildWildChase(detail);
     if (want && !this.chase) {
       // A step a frame, so the game keeps moving; the toast gets a frame to show before the first of them.
-      if (!this.chaseBuilder) {
-        this.chaseBuilder = new ChaseBuilder(this.sceneryProps, this.terrain?.field ?? null, detail, this.terrainProbe.software && !this.chaseFull);
+      if (this.shownRegion === 'wild' && this.wildPrebuild) {
+        // The one started in the flight finishes first.
+      } else if (!this.chaseBuilder) {
+        const region = this.shownRegion;
+        this.chaseBuilder = region === 'wild'
+          ? new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild')
+          : new ChaseBuilder(this.sceneryProps, this.terrain?.field ?? null, detail, this.terrainProbe.software && !this.chaseFull);
         if (want === 'moxie') app.toast('Bringing the camera down behind Moxie…', 'info');
       } else {
         const built = this.chaseBuilder.step();
@@ -1059,6 +1069,7 @@ export class WorldScene extends Phaser.Scene {
           app.toast('The follow camera is not available here. Using the elevated view.', 'info');
         } else if (built) {
           this.chase = built;
+          this.chases[built.region] = built;
           this.chaseBuilder = null;
           this.game.canvas.parentElement?.insertBefore(built.renderer.canvas, this.game.canvas);
           built.renderer.setSheet(SHEET.atlas, this.textures.get('atlas').getSourceImage() as HTMLCanvasElement);
@@ -1155,7 +1166,7 @@ export class WorldScene extends Phaser.Scene {
       // Seated, the camera frames the Lead on their own seat of the chair: the boots hang about a lower leg under the bench.
       let seatAt: Vec | null = null;
       let chairClearance: number | null = null;
-      if (chair) {
+      if (chair && chase.lift) {
         const [cx, cy, rope] = chase.lift.cable(lift.path[0].y + (lift.path[1].y - lift.path[0].y) * clamp(chair.elapsed / lift.duration, 0, 1), -1);
         const carrier = this.figureSize();
         const place = pelvisPlace(lift.capacity, chair.slot, carrier);
@@ -1347,7 +1358,8 @@ export class WorldScene extends Phaser.Scene {
     }
     // Whatever the field view has drawn on the snow, laid on the ground round her.
     if (this.chaseTick++ % (low ? 4 : 2) === 0) {
-      chase.overlay.draw(at.x, at.y, [this.decals, this.rutLayer, this.tracks, this.trails, this.tourLine] as unknown as DrawnLayer[]);
+      const layers = [this.decals, this.rutLayer, this.tracks, this.trails, this.tourLine].filter((layer) => layer.visible);
+      chase.overlay.draw(at.x, at.y, layers as unknown as DrawnLayer[]);
     }
     const machines = this.machinePoses(ground);
     this.mirrorScene(chase, solid, at, pose ? (mounted ? 'ridden' : 'parked') : null);
@@ -1455,8 +1467,8 @@ export class WorldScene extends Phaser.Scene {
         list.flat(sheet, gx, gy, w, h, ox, obj.originY, u0, v0, u1, v1, obj.rotation + (lying ? turn : 0), tint, alpha, ground);
         continue;
       }
-      const hung = lift > 0 ? this.cabled.get(obj) : undefined;
-      if (hung) {
+      const hung = lift > 0 && chase.lift ? this.cabled.get(obj) : undefined;
+      if (hung && chase.lift) {
         // Placed in the chair's own frame from the rope the follow camera draws: along the line and across the bench in
         // the world, and down from the grip. Only `dx`, the picture's own offset from its anchor, is across the screen.
         const [cx, cy, height] = chase.lift.cable(hung.y ?? gy, hung.side);
@@ -1469,11 +1481,12 @@ export class WorldScene extends Phaser.Scene {
     }
 
     // Closure ropes: the lines the scene strung between its posts, hung at their height over the ground they cross.
-    const key = `${this.ropeSignature}|${this.ropes.commandBuffer.length}`;
+    // The resort's ropes are put away over the Wild Mountain, and stay out of its follow camera too.
+    const key = `${this.ropeSignature}|${this.ropes.commandBuffer.length}|${this.ropes.visible}`;
     if (key !== this.chaseRopeKey) {
       this.chaseRopeKey = key;
       const drawn: number[] = [];
-      strokes(this.ropes as unknown as DrawnLayer, drawn);
+      if (this.ropes.visible) strokes(this.ropes as unknown as DrawnLayer, drawn);
       const ropes: number[] = (this.chaseRopes = []);
       for (let i = 0; i < drawn.length; i += 7) {
         const ax = drawn[i];
@@ -1522,7 +1535,9 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // The writing on the posted signs, and CLOSED over any whose trail is shut.
+    // The writing on the posted signs, and CLOSED over any whose trail is shut. The signs are the resort's: the Wild
+    // Mountain has none.
+    if (chase.region !== 'resort') return;
     const nav = navView(this.app);
     const step = nav.aid === 'guided' && nav.nav?.reachable ? nav.nav.next : null;
     this.trailSigns.mirror(chase.renderer, {
@@ -1943,6 +1958,7 @@ export class WorldScene extends Phaser.Scene {
     const want = this.app.heli?.hd.region ?? 'resort';
     if (want === this.shownRegion) return;
     this.shownRegion = want;
+    this.swapChase(want);
     if (want === 'wild') {
       this.buildWild().setVisible(true);
       const resort: Phaser.GameObjects.Components.Visible[] = [
@@ -1959,6 +1975,41 @@ export class WorldScene extends Phaser.Scene {
     } else this.showResort();
     this.opsAdjusted = false;
     this.cameras.main.setAlpha(1);
+  }
+
+  /**
+   * The Wild Mountain's follow camera is built a stage a frame while the aircraft is between the mountains, so the
+   * descent starts with it ready rather than paying for it on the summit.
+   */
+  private prebuildWildChase(detail: 'low' | 'high'): void {
+    if (this.chases.wild || this.chaseFailed || !this.terrainProbe.available) return;
+    const transit = this.app.heli?.hd.heli.region === 'transit';
+    if (!transit && this.wildPrebuild === null) return;
+    this.wildPrebuild ??= new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild');
+    const built = this.wildPrebuild.step();
+    if (built === null) return;
+    this.wildPrebuild = null;
+    if (built === 'failed') return;
+    this.chases.wild = built;
+    built.renderer.canvas.style.visibility = 'hidden';
+    this.game.canvas.parentElement?.insertBefore(built.renderer.canvas, this.game.canvas);
+    built.renderer.setSheet(SHEET.atlas, this.textures.get('atlas').getSourceImage() as HTMLCanvasElement);
+    this.app.perf.wildChaseMs = built.buildMs;
+    if (this.shownRegion === 'wild' && !this.chase) {
+      this.chase = built;
+      this.chaseSheet = -1;
+    }
+  }
+
+  /** The follow camera goes with the mountain: the one shown is put away, the other mountain's is brought out. */
+  private swapChase(region: ChaseRegion): void {
+    if (this.chase && this.chase.region !== region) this.chase.renderer.canvas.style.visibility = 'hidden';
+    if (this.chaseBuilder && this.chaseBuilder.region !== region) this.chaseBuilder = null;
+    this.chase = this.chases[region] ?? null;
+    this.chaseSheet = -1;
+    this.chaseMix = this.chaseSwoop = 0;
+    this.chaseFrame = null;
+    this.chase?.rig.snap();
   }
 
   private buildWild(): WildView {
@@ -1990,6 +2041,14 @@ export class WorldScene extends Phaser.Scene {
     if (this.shownRegion === 'wild') this.showResort();
     this.wild?.destroy();
     this.wild = null;
+    // The Wild Mountain's follow camera goes with it.
+    if (this.chases.wild) {
+      this.chases.wild.renderer.dispose();
+      delete this.chases.wild;
+    }
+    if (this.chaseBuilder?.region === 'wild') this.chaseBuilder = null;
+    this.wildPrebuild = null;
+    this.chase = this.chases.resort ?? null;
     this.generation = this.app.generation;
     this.chaseMix = this.chaseSwoop = this.dogFocus = 0;
     this.chase?.rig.snap();

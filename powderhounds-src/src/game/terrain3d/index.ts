@@ -19,7 +19,7 @@ export interface Terrain {
   field: Heightfield;
   projection: MapProjection;
   renderer: TerrainRenderer;
-  lift: Structures['lift'];
+  lift: NonNullable<Structures['lift']>;
   /** How long the one-off build took, in milliseconds. */
   buildMs: number;
 }
@@ -64,7 +64,7 @@ export function createTerrain(props: readonly Prop[], detail: TerrainDetail, cam
     const shade = paintShade(standing, sheet, structures.shadows, sun, texel * 2, projection.exaggeration);
     const renderer = TerrainRenderer.create({ field, shading, projection, sun, standing, sheet, decal, shade, structures }, detail);
     if (!renderer) return null;
-    return { field, projection, renderer, lift: structures.lift, buildMs: performance.now() - started };
+    return { field, projection, renderer, lift: structures.lift as NonNullable<Structures['lift']>, buildMs: performance.now() - started };
   } catch (error) {
     console.warn('Dimensional Map unavailable; using the classic map.', error);
     return null;

@@ -407,7 +407,7 @@ export class App {
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
-  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0 };
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0 };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -612,11 +612,15 @@ export class App {
     this.sound.play('click');
   }
 
+  /**
+   * The Lead's camera for a day off or a Heli-Drop expedition: Third-Person Follow unless pinned, and whatever the
+   * player picks during it. Patrol shifts keep the camera in the settings.
+   */
   private dayOffCamera: LeadCameraMode | null = null;
 
   /** Recreation scenarios start straight on the snow. */
   private enterRecreation(): void {
-    this.dayOffCamera = this.dayOff ? this.cameraPin ?? 'follow' : null;
+    this.dayOffCamera = this.dayOff || this.heli ? this.cameraPin ?? 'follow' : null;
     this.heliLearned = this.heli?.hd.learned.length ?? 0;
     if (!this.playground && !this.dayOff && !this.heli) return;
     this.title = false;
@@ -1226,7 +1230,7 @@ export class App {
       return false;
     }
     const changed = mode !== this.leadCamera;
-    if (this.dayOff) this.dayOffCamera = mode;
+    if (this.dayOff || this.heli) this.dayOffCamera = mode;
     this.saveSettings(leadCameraPatch(mode));
     this.padCameraCenter++;
     this.rearUntil = 0;

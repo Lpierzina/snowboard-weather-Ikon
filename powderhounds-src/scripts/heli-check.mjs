@@ -14,7 +14,7 @@ const captures = arg('captures', null);
 const devUrl = arg('url', null);
 const rest = process.argv.includes('--rest');
 assert.ok(devUrl, 'Pass --url for the local Vite server (the checklist is played live; --rest needs the dev fixture)');
-const B = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, up: 12, down: 13, left: 14, right: 15 };
+const B = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, ls: 10, rs: 11, up: 12, down: 13, left: 14, right: 15 };
 const size = { width: 1280, height: 800 };
 const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? (CHROME.startsWith('/usr/local') ? '/opt/pw-browsers/chromium' : CHROME),
@@ -142,7 +142,7 @@ async function padButton(cmd, a = '') {
   try {
     await until((sel) => { const b = document.querySelector(sel); return !!b && !b.disabled && !b.getAttribute('aria-disabled'); }, sel, 30_000);
   } catch (error) {
-    const why = await page.evaluate((sel) => document.querySelector(sel)?.textContent ?? 'no such button', sel);
+    const why = await page.evaluate((sel) => `${document.querySelector(sel)?.textContent ?? 'no such button'} lead ${JSON.stringify(window.__powderhounds.state.player.pos)} moxie ${JSON.stringify(window.__powderhounds.state.moxie.pos)} cam ${JSON.stringify(window.__powderhounds.leadCamera)}`, sel);
     throw new Error(`${sel} never became available: ${why}`);
   }
   if (!(await page.evaluate(() => window.__powderhounds.controller.hud))) await press(B.up);
@@ -203,8 +203,12 @@ for (const g of state.guests) {
   assert.ok(g.met, `${g.name} was met`);
   for (const item of ['transceiver', 'helmet', 'radio']) assert.equal(g.checks[item], 'ready', `${g.name}'s ${item} checked ok with the pad`);
 }
-const moxie = await page.evaluate(() => window.__powderhounds.state.moxie.pos);
-await walkTo(moxie, 18);
+// Moxie keeps to heel as the Lead comes, so walk to where she is now until she is in reach.
+for (let i = 0; i < 4; i++) {
+  const gapToMoxie = await page.evaluate(() => { const s = window.__powderhounds.state; return Math.hypot(s.moxie.pos.x - s.player.pos.x, s.moxie.pos.y - s.player.pos.y); });
+  if (gapToMoxie < 40) break;
+  await walkTo(await page.evaluate(() => ({ ...window.__powderhounds.state.moxie.pos })), 18);
+}
 await padButton('moxie');
 await dismiss();
 const heliPos = await page.evaluate(() => window.__powderhoundsFixture.hd.heli.pos);
@@ -240,6 +244,20 @@ assert.equal(state.region, 'wild');
 const where = await page.locator('#where').textContent();
 assert.match(where, /Summit Landing/, 'the HUD names the Wild Mountain landing');
 
+// --- Third-Person Follow on the Wild Mountain ----------------------------------
+// The descent opens in the follow camera, drawn from the Wild Mountain's own field; R3 steps to the views from above.
+await until(() => window.__powderhounds.leadCamera.mode === 'follow' && window.__powderhounds.leadCamera.shown, null, 120_000);
+await frames(20);
+await shot('06b-summit-follow');
+const follow = await page.evaluate(() => ({ ...window.__powderhounds.leadCamera, perf: window.__powderhounds.fieldPerformance }));
+console.log('follow', JSON.stringify(follow));
+const cameraFrom = async (mode) => {
+  for (let i = 0; i < 4 && (await page.evaluate(() => window.__powderhounds.leadCamera.mode)) !== mode; i++) await press(B.rs);
+  assert.equal(await page.evaluate(() => window.__powderhounds.leadCamera.mode), mode, `R3 reached the ${mode} camera`);
+};
+// The scripted ride below steers by map direction, which a view from above reads directly.
+await cameraFrom('elevated');
+
 // --- the first pitch with the stick, and a group order from the HUD ---------------
 await padButton('order', 'hold');
 assert.equal(await page.evaluate(() => window.__powderhoundsFixture.hd.order), 'hold');
@@ -258,6 +276,8 @@ const rode = await page.evaluate(async (rim) => {
   const line = WILD_ROUTES['glacier-bowl'].line;
   const start = performance.now();
   let top = 0;
+  const trace = [];
+  let traced = 0;
   try {
     // Follow the guide's line with the stick, a little ahead of where the Lead is; push with A from a standstill,
     // hold LT to keep the speed down, and stop with LT at the rim.
@@ -266,6 +286,10 @@ const rode = await page.evaluate(async (rim) => {
       const r = Math.hypot(rim.x - p.pos.x, rim.y - p.pos.y);
       const speed = p.ride?.speed ?? 0;
       top = Math.max(top, speed);
+      if (performance.now() - traced > 3000) {
+        traced = performance.now();
+        trace.push([Math.round(p.pos.x), Math.round(p.pos.y), Math.round(speed), p.mode, p.ride?.fallen ?? p.ride?.down ?? '']);
+      }
       // At the stop the rim's call comes up; stop there and answer it.
       const offered = !!window.__powderhoundsFixture?.hd.decision;
       if ((offered || r < 70) && speed < 2) return { r, top, offered };
@@ -279,14 +303,14 @@ const rode = await page.evaluate(async (rim) => {
       pad.buttons[0] = !there && speed < 6 ? 1 : 0;
       await new Promise(requestAnimationFrame);
     }
-    return { r: Math.hypot(rim.x - game.state.player.pos.x, rim.y - game.state.player.pos.y), top };
+    return { r: Math.hypot(rim.x - game.state.player.pos.x, rim.y - game.state.player.pos.y), top, trace };
   } finally {
     pad.axes = [0, 0, 0, 0];
     pad.buttons[6] = 0;
     pad.buttons[0] = 0;
   }
 }, rim);
-assert.ok(rode.r < 90 || rode.offered, `the Lead rode to Bowl Rim and stopped there with the stick and LT (${rode.r?.toFixed(0)} units off, top ${rode.top?.toFixed(0)})`);
+assert.ok(rode.r < 90 || rode.offered, `the Lead rode to Bowl Rim and stopped there with the stick and LT (${rode.r?.toFixed(0)} units off, top ${rode.top?.toFixed(0)}, ${JSON.stringify(rode.trace)})`);
 const after = await page.evaluate(() => ({ ...window.__powderhounds.state.player.pos }));
 assert.ok(gap(after) < gap(before) - 30, `the Lead rode toward Bowl Rim with the stick (${gap(before).toFixed(0)} → ${gap(after).toFixed(0)} units away)`);
 await frames(10);
@@ -301,6 +325,10 @@ await press(B.view);
 await frames(10);
 await shot('09-wild-map');
 await press(B.view);
+await cameraFrom('follow');
+await until(() => window.__powderhounds.leadCamera.shown, null, 60_000);
+await frames(10);
+await shot('09b-rim-follow');
 
 if (rest) {
   // The rest of the trip at simulation speed, through the dev fixture: the same stick-and-brake descent the sim
