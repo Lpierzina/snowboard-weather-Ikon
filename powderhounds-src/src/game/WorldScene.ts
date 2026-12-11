@@ -58,6 +58,7 @@ import type { RiderLook, RiderMotionFit, RiderPose } from './characters/rider-ar
 import { riderJoints } from './characters/rider-art';
 import { directionAngle, directionIndex } from './characters/pose';
 import { CHAIR_ART, CHAIR_SEAT, anchorForSeat, boardBlend, chairFrame, gearPlace, chairPlace, chairRiders, chairWidth, pelvisPlace, seatedArt, unloadBlend, type SeatedArt } from './chair-seat';
+import { FIGURE, figureSize } from './figure-scale';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
@@ -1145,9 +1146,10 @@ export class WorldScene extends Phaser.Scene {
       let chairClearance: number | null = null;
       if (chair) {
         const [cx, cy, rope] = chase.lift.cable(lift.path[0].y + (lift.path[1].y - lift.path[0].y) * clamp(chair.elapsed / lift.duration, 0, 1), -1);
-        const place = pelvisPlace(lift.capacity, chair.slot);
+        const carrier = this.figureSize();
+        const place = pelvisPlace(lift.capacity, chair.slot, carrier);
         seatAt = { x: cx + CHAIR_FRAME.forward.x * place.along + CHAIR_FRAME.across.x * place.across, y: cy + CHAIR_FRAME.forward.y * place.along + CHAIR_FRAME.across.y * place.across };
-        chairClearance = Math.max(0, rope - 4 - place.drop - 12 * CHAIR_SEAT.body - chase.ground(seatAt.x, seatAt.y));
+        chairClearance = Math.max(0, rope - 4 - place.drop - 12 * CHAIR_SEAT.body * carrier - chase.ground(seatAt.x, seatAt.y));
       }
       // On skis or a board the Lead's own momentum frames the shot: how high they are, how low, and where they are going.
       const riding = lead && !chair && p.mode === 'ski' && !p.hike && p.ride ? rideMotion(p.ride) : null;
@@ -1156,10 +1158,10 @@ export class WorldScene extends Phaser.Scene {
       if (lead) {
         if (sampleGroup) {
           this.groupSampleAt = app.now + 0.14;
-          const h = chase.ground(p.pos.x, p.pos.y) + 35;
+          const h = chase.ground(p.pos.x, p.pos.y) + 35 * FIGURE.follow;
           const range = 350 + 330 * s.weather.visibility;
           this.nearbyRiders = groupRiders(s).filter(({ pos, dog }) =>
-            dist(p.pos, pos) <= range && chase.rig.lineVisible(p.pos, h, pos, chase.ground(pos.x, pos.y) + (dog ? 17 : 32)));
+            dist(p.pos, pos) <= range && chase.rig.lineVisible(p.pos, h, pos, chase.ground(pos.x, pos.y) + (dog ? 17 : 32) * FIGURE.follow));
         }
         // A glance behind is a look, not a reframing: the group is framed for the way the camera will be looking again.
         group = groupFrame(p.pos, heading + (view.glancing ? 0 : view.orbit) + chase.rig.swing, this.nearbyRiders);
@@ -1187,6 +1189,8 @@ export class WorldScene extends Phaser.Scene {
         reduced,
         swoop: this.chaseSwoop,
         field: { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom },
+        // People are drawn smaller in the follow camera; it stands in by as much (see figure-scale.ts).
+        figure: FIGURE.follow,
       });
       if (!chase.rig.safe) {
         this.chaseOpen = 0;
@@ -1321,6 +1325,8 @@ export class WorldScene extends Phaser.Scene {
         heading,
         reduced,
         ground: (dx, dy) => sledDog ? 0 : ground(m.pos.x + dx, m.pos.y + dy) - base,
+        // The dog is drawn at the size people are against the mountain; on the sled's rack she sits as she always has.
+        scale: sledDog ? 1 : FIGURE.follow,
       });
     }
     // The riders' picture is repainted as they change pose: it goes across again whenever it has been.
@@ -1350,10 +1356,10 @@ export class WorldScene extends Phaser.Scene {
       dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
-      subject: { x: at.x, y: at.y, h: cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 : base + 16 },
+      subject: { x: at.x, y: at.y, h: cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow },
       dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog ? Math.max(0.25, 1 - jump * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
-      dig: { x: m.pos.x + cos * 13, y: m.pos.y + sin * 13, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
+      dig: { x: m.pos.x + cos * 13 * FIGURE.follow, y: m.pos.y + sin * 13 * FIGURE.follow, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
       overlay: chase.overlay,
       patch: { x: at.x + chase.rig.forward[0] * (lead ? 86 : 46), y: at.y + chase.rig.forward[1] * (lead ? 86 : 46) },
       vehicles: machines.tomas ? (pose ? [pose, machines.tomas] : [machines.tomas]) : pose ? [pose] : undefined,
@@ -2912,6 +2918,11 @@ export class WorldScene extends Phaser.Scene {
     return clamp(0.36 / this.cameras.main.zoom, 1, 3.6);
   }
 
+  /** People against the mountain: a share of `actorScale`, smaller in the follow camera (see figure-scale.ts). */
+  private figureSize(): number {
+    return figureSize(this.chasing, this.actorScale());
+  }
+
   private place(img: Img, pos: Vec, scale: number, flip = false, lift = 0): void {
     img.setPosition(pos.x, pos.y - lift);
     img.setScale((flip ? -scale : scale) / SUPERSAMPLE, scale / SUPERSAMPLE);
@@ -2946,6 +2957,8 @@ export class WorldScene extends Phaser.Scene {
 
   private syncActors(s: MissionState): void {
     const k = this.actorScale();
+    // People and the dog are drawn at their own size against the mountain (see figure-scale.ts); machines and markers keep theirs.
+    const fk = k * this.figureSize();
     const p = s.player;
     const f = this.facingX;
     const rescue = s.dayOff?.rescue;
@@ -2958,7 +2971,7 @@ export class WorldScene extends Phaser.Scene {
       this.place(this.player, p.pos, k, f.player < 0, p.moving ? Math.sin(this.animT * 30) * 0.8 : 0);
     } else if (p.mode === 'ski') {
       // Posed with the riders, from the ride itself.
-      this.place(this.player, p.pos, k);
+      this.place(this.player, p.pos, fk);
     } else {
       const lastProbe = s.search.lastReading;
       const probing = !!lastProbe && s.clock.shift - lastProbe.at < 0.65 && dist(p.pos, lastProbe.pos) < 25;
@@ -2970,11 +2983,11 @@ export class WorldScene extends Phaser.Scene {
           : p.channel ? 'inspect'
             : p.moving || queueing ? (p.mode === 'towing' ? 'sled' : 'walk') : 'stand';
       if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, p.facing), pose);
-      this.place(this.player, p.pos, k);
+      this.place(this.player, p.pos, fk);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
     this.player.setVisible(!rescue && p.mode !== 'snowcat');
-    this.contactShadow(this.playerShadow, p.pos, k, p.mode === 'snowmobile' ? 1.5 : 0.8, 0.95, this.player.visible);
+    this.contactShadow(this.playerShadow, p.pos, p.mode === 'snowmobile' ? k : fk, p.mode === 'snowmobile' ? 1.5 : 0.8, 0.95, this.player.visible);
 
     const sledSide = this.seenFacing(s.snowmobile.facing).x;
     if (Math.abs(sledSide) > 0.25) f.snowmobile = sledSide > 0 ? 1 : -1;
@@ -3002,22 +3015,22 @@ export class WorldScene extends Phaser.Scene {
       const stepping = m.moving && dog !== 'alert' && dog !== 'investigate' && dog !== 'dig';
       this.characters.dog(this.moxie, this.actorHeading(m.pos, m.facing), dog, stepping ? this.moxieStride % 1 : undefined);
     }
-    this.place(this.moxie, m.pos, k);
+    this.place(this.moxie, m.pos, fk);
     this.moxie.setVisible(!m.aboard);
     this.dogShuttle.setVisible(!!m.shuttle);
     if (m.shuttle) this.place(this.dogShuttle, m.pos, Math.min(k, 2.6) * 0.72, f.moxie < 0);
-    this.contactShadow(this.dogShadow, m.pos, k, m.shuttle ? 1.5 : 0.86, dog === 'bound' ? 0.58 : 0.82, !m.aboard || !!m.shuttle);
+    this.contactShadow(this.dogShadow, m.pos, m.shuttle ? k : fk, m.shuttle ? 1.5 : 0.86, dog === 'bound' ? 0.58 : 0.82, !m.aboard || !!m.shuttle);
     this.moxieBubble.setVisible(!!bubble && !m.aboard);
     if (bubble) {
       this.setFrame(this.moxieBubble, bubble);
       const bob = this.app.settings.reducedMotion ? 0 : Math.sin(this.animT * 5) * 2;
-      this.place(this.moxieBubble, m.pos, k, false, (this.mapActors ? 38 : 32) * k - bob);
+      this.place(this.moxieBubble, m.pos, k, false, (this.mapActors ? 38 : 32) * fk - bob);
       this.moxieBubble.setDepth(DEPTH.marker);
     }
     this.moxieBark.setVisible(!m.aboard && !this.mapActors && ((barking && (m.state === 'alert' || m.state === 'interest')) || this.app.now < this.barkUntil));
     if (this.moxieBark.visible) {
       // Keep the readable word on either side of the dog's silhouette, not over her face.
-      this.place(this.moxieBark, { x: m.pos.x + (f.moxie < 0 ? -62 : 22) * k, y: m.pos.y }, 0.61 * k, false, 35 * k);
+      this.place(this.moxieBark, { x: m.pos.x + (f.moxie < 0 ? -62 : 22) * fk, y: m.pos.y }, 0.61 * k, false, 35 * fk);
       this.moxieBark.setDepth(DEPTH.marker + 1);
     }
 
@@ -3053,8 +3066,9 @@ export class WorldScene extends Phaser.Scene {
         : t.state === 'rechecking' ? 'inspect' : this.animT < this.tomasRadioUntil ? 'radio' : 'stand';
       this.characters.rider(this.tomas, 'tomas', 'foot', this.actorHeading(t.pos, t.facing), pose);
     }
-    this.place(this.tomas, t.pos, k, riding && !this.mapActors && f.tomas < 0);
-    this.contactShadow(this.tomasShadow, t.pos, k, riding ? 1.45 : 0.73, 0.86);
+    const tk = riding && !this.mapActors ? k : fk;
+    this.place(this.tomas, t.pos, tk, riding && !this.mapActors && f.tomas < 0);
+    this.contactShadow(this.tomasShadow, t.pos, tk, riding ? 1.45 : 0.73, 0.86);
 
     // Snowcat
     const cat = s.cat;
@@ -3101,7 +3115,7 @@ export class WorldScene extends Phaser.Scene {
     const patient = s.patient;
     this.patient.setVisible(!!patient && patient.carrier === 'snow');
     this.sled.setVisible(!!patient && patient.carrier === 'sled');
-    if (patient?.carrier === 'snow') this.place(this.patient, patient.pos, k);
+    if (patient?.carrier === 'snow') this.place(this.patient, patient.pos, fk);
     if (patient?.carrier === 'sled') this.place(this.sled, patient.pos, k, (rescue ? f.tomas : f.player) < 0);
 
     // Everyone already dug out and stabilised waits where they were found, sheltered, for the follow-up team.
@@ -3109,7 +3123,7 @@ export class WorldScene extends Phaser.Scene {
       const person = s.people[i];
       const show = !!person && person.status === 'rescued' && !!person.pos && patient?.personId !== person.id;
       img.setVisible(show);
-      if (show && person.pos) this.place(img, person.pos, k);
+      if (show && person.pos) this.place(img, person.pos, fk);
     });
 
     // Markers
@@ -3156,7 +3170,8 @@ export class WorldScene extends Phaser.Scene {
    */
   private syncRiders(s: MissionState, dt: number): void {
     const zoom = this.cameras.main.zoom;
-    const gk = clamp(0.2 / zoom, 1, 2) * 0.92;
+    // Guests are people: drawn at the size people are against the mountain (see figure-scale.ts).
+    const gk = clamp(0.2 / zoom, 1, 2) * 0.92 * this.figureSize();
     const budget = this.app.touch ? TRACKS.touch : TRACKS.desktop;
     const still = this.app.settings.reducedMotion;
     const close = this.detail > 0.3;
@@ -3198,7 +3213,7 @@ export class WorldScene extends Phaser.Scene {
         const lift = LIFTS[transit?.id ?? 'summit-express'];
         const chair = this.chairRide(lift, transit && aboard ? s.lifts[transit.id] : null, aboard, g.pos);
         // Seated on their own seat of the bench, skis or board hanging from the boots on the way up.
-        const standing = this.seatRider(rider, variant, board ? `deck-${variant}` : 'skis', board ? 0.35 : 0, chair, g.pos, CHAIR_SEAT.body * 0.93, gk);
+        const standing = this.seatRider(rider, variant, board ? `deck-${variant}` : 'skis', board ? 0.35 : 0, chair, g.pos, CHAIR_SEAT.body * 0.93 * this.figureSize(), gk);
         if (standing) {
           // Getting on or off: on their own feet, facing up the line, as the chair scoops them up or lets them go.
           this.poseRider(rider, {
@@ -3485,7 +3500,9 @@ export class WorldScene extends Phaser.Scene {
     const unload = unloadBlend(ride.elapsed, ride.duration, ride.returning);
     const grip = { x: ride.over.x - CHAIR.cable, y: ride.over.y };
     const hang = this.cableLift(ride.over.y);
-    const seat = pelvisPlace(ride.capacity, ride.slot);
+    // The chair is sized for the people on it: drawn at their share of full size (see figure-scale.ts).
+    const carrier = this.figureSize();
+    const seat = pelvisPlace(ride.capacity, ride.slot, carrier);
     const at = {
       x: grip.x + CHAIR_FRAME.forward.x * seat.along + CHAIR_FRAME.across.x * seat.across,
       y: grip.y + CHAIR_FRAME.forward.y * seat.along + CHAIR_FRAME.across.y * seat.across,
@@ -3503,11 +3520,11 @@ export class WorldScene extends Phaser.Scene {
     // The chair, drawn once for everyone on it, hung by its bench so a view sorts its backrest behind the pelvis.
     rider.chair.setVisible(ride.first);
     if (ride.first) {
-      const place = chairPlace();
+      const place = chairPlace(carrier);
       const p = { x: grip.x + CHAIR_FRAME.forward.x * place.along, y: grip.y + CHAIR_FRAME.forward.y * place.along };
-      this.place(rider.chair, p, 1, false, hang - CHAIR_ART.bench);
-      rider.chair.setOrigin(0.5, CHAIR_ART.bench / CHAIR_ART.height).setScale(chairWidth(ride.capacity) / SUPERSAMPLE, 1 / SUPERSAMPLE);
-      this.cabled.set(rider.chair, { side: -1, dx: 0, drop: CHAIR_ART.bench, along: place.along, across: 0, y: grip.y });
+      this.place(rider.chair, p, 1, false, hang - CHAIR_ART.bench * carrier);
+      rider.chair.setOrigin(0.5, CHAIR_ART.bench / CHAIR_ART.height).setScale(chairWidth(ride.capacity) * carrier / SUPERSAMPLE, carrier / SUPERSAMPLE);
+      this.cabled.set(rider.chair, { side: -1, dx: 0, drop: CHAIR_ART.bench * carrier, along: place.along, across: 0, y: grip.y });
     }
 
     if (board < 0.5 || unload > 0.5) {
@@ -3535,13 +3552,13 @@ export class WorldScene extends Phaser.Scene {
     this.cabled.set(rider.body, { side: -1, dx, drop, along: seat.along, across: seat.across, y: grip.y });
 
     // Skis or the board hang from the boots in front of the bench, pointed the way the rider faces.
-    const hangs = gearPlace(ride.capacity, ride.slot, bodyScale);
+    const hangs = gearPlace(ride.capacity, ride.slot, bodyScale, carrier);
     const away = Math.sin(angle) < 0;
     this.setFrame(rider.gear, gear);
     this.groundArt.delete(rider.gear);
     this.aloft.delete(rider.gear);
     const gx = { x: at.x + CHAIR_FRAME.forward.x * (hangs.along - seat.along), y: at.y + CHAIR_FRAME.forward.y * (hangs.along - seat.along) };
-    this.place(rider.gear, gx, CHAIR_SEAT.gear, false, hang - hangs.drop);
+    this.place(rider.gear, gx, CHAIR_SEAT.gear * carrier, false, hang - hangs.drop);
     rider.gear.setRotation(angle + gearTurn).setDepth(depth + (away ? -0.004 : 0.004)).setVisible(true);
     this.cabled.set(rider.gear, { side: -1, dx: 0, drop: hangs.drop, along: hangs.along, across: seat.across, y: grip.y });
     if (ride.first) rider.chair.setDepth(depth + (away ? 0.006 : -0.006));
@@ -3578,10 +3595,10 @@ export class WorldScene extends Phaser.Scene {
       rider.gear2.setVisible(false);
       const chair = this.chairRide(lift, s.lifts[transit.id], aboard, p.pos);
       const standing = this.seatRider(rider, 'lead', p.gear === 'board' ? 'deck-lead' : 'skis', p.gear === 'board' ? 0.35 : 0,
-        chair, p.pos, CHAIR_SEAT.body, this.actorScale());
+        chair, p.pos, CHAIR_SEAT.body * this.figureSize(), this.actorScale());
       if (standing) {
         // Getting on or off: on their own skis or board, facing up the line, as the chair scoops them up or lets them go.
-        const k = this.actorScale();
+        const k = this.actorScale() * this.figureSize();
         this.poseRider(rider, {
           id: 99, pos: standing, facing: CHAIR_FRAME.forward, kind: p.gear, lean: 0, intensity: 0, braking: 0,
           speed: 0, surface: 'groomed', edge: rider.edge, wedge: 0,
@@ -3593,7 +3610,7 @@ export class WorldScene extends Phaser.Scene {
     this.unseat(rider);
     if (lift && aboard) {
       // On a tow the Lead stands on their own skis or board, on the snow, and is pulled up by the handle.
-      const k = this.actorScale();
+      const k = this.actorScale() * this.figureSize();
       this.poseRider(rider, {
         id: 99, pos: p.pos, facing: towHeading(lift, aboard.elapsed), kind: p.gear, lean: 0, intensity: 0, braking: 0,
         speed: lift.speed * 0.4, surface: 'groomed', edge: rider.edge, wedge: 0,
@@ -3612,13 +3629,13 @@ export class WorldScene extends Phaser.Scene {
       rider.gear.setVisible(false);
       rider.gear2.setVisible(false);
       // Walk / Hike: the walking figure syncActors has drawn, with the skis or the board over a shoulder.
-      if (p.hike && p.mode === 'foot') this.poseHiker(rider, p.pos, p.facing, p.gear, 'lead', this.actorScale(), Math.max(this.actorScale(), gk));
+      if (p.hike && p.mode === 'foot') this.poseHiker(rider, p.pos, p.facing, p.gear, 'lead', this.actorScale() * this.figureSize(), Math.max(this.actorScale() * this.figureSize(), gk));
       this.breakTrack(rider);
       rider.owed = 0;
       rider.edge = -1;
       return;
     }
-    const k = this.actorScale();
+    const k = this.actorScale() * this.figureSize();
     const pose: Pose = {
       id: 99,
       pos: p.pos,
@@ -4216,13 +4233,14 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private syncScenery(s: MissionState): void {
-    // Empty chairs coming back down the far cable.
+    // Empty chairs coming back down the far cable, the size of the chairs people ride up on.
+    const carrier = this.figureSize();
     this.chairs.forEach((chair, i) => {
       const u = (i / this.chairs.length + this.chairPhase) % 1;
       const x = LIFT.top.x + (LIFT.base.x - LIFT.top.x) * u + 27;
       const y = LIFT.top.y + (LIFT.base.y - LIFT.top.y) * u;
       const lift = this.cableLift(y);
-      chair.setPosition(x, y - lift).setDepth(y + 1);
+      chair.setPosition(x, y - lift).setDepth(y + 1).setScale(carrier / SUPERSAMPLE);
       this.lifted.set(chair, lift);
     });
 

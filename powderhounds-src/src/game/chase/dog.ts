@@ -18,6 +18,11 @@ export interface DogPose {
   reduced: boolean;
   /** The ground at a map offset from her, relative to the ground under her. */
   ground(dx: number, dy: number): number;
+  /**
+   * The size she is drawn at, as a share of her full size (see figure-scale.ts). Her paws still meet the snow under
+   * them and she is still `jump` off it: only the dog is smaller. Left out, 1.
+   */
+  scale?: number;
 }
 
 type RGB = readonly [number, number, number];
@@ -93,7 +98,10 @@ export class DogMesh {
     this.sin = Math.sin(pose.heading);
     const c = this.cos;
     const s = this.sin;
-    const ground = (lx: number, ly: number): number => pose.ground(lx * c + ly * s, lx * s - ly * c);
+    // Built at full size and shrunk about the snow under her: a paw built at an offset lands at `size` of it, so the
+    // ground is read where it will be and given back at full size.
+    const size = pose.scale !== undefined && pose.scale > 0 ? pose.scale : 1;
+    const ground = (lx: number, ly: number): number => pose.ground((lx * c + ly * s) * size, (lx * s - ly * c) * size) / size;
     const dt = this.last < 0 ? 1 : clamp(pose.time - this.last, 0, 0.1);
     this.last = pose.time;
     const ease = (rate: number): number => (dt >= 1 ? 1 : 1 - Math.exp(-dt * rate));
@@ -193,6 +201,7 @@ export class DogMesh {
 
     this.extent.front = this.nose.x;
     this.extent.top = Math.max(chestZ, hipZ) + 20 + this.lift;
+    if (size !== 1) this.shrink(size);
     this.poseMs += (performance.now() - started - this.poseMs) * 0.1;
   }
 
@@ -390,6 +399,20 @@ export class DogMesh {
         this.loft(i % 2 ? this.ringA : this.ringB, ring, () => from, () => to, sides);
       }
     }
+  }
+
+  /** Everything just built, drawn at `size` about the snow under her, at the same height off it. */
+  private shrink(size: number): void {
+    const d = this.data;
+    for (let at = 0; at < this.count * DOG_VERTEX; at += DOG_VERTEX) {
+      d[at] *= size;
+      d[at + 1] *= size;
+      d[at + 2] = (d[at + 2] - this.lift) * size + this.lift;
+    }
+    this.nose.x *= size; this.nose.y *= size; this.nose.z *= size;
+    this.extent.front *= size;
+    this.extent.back *= size;
+    this.extent.top = (this.extent.top - this.lift) * size + this.lift;
   }
 
   private vertex(ring: Float64Array, k: number, coat: RGB): void {

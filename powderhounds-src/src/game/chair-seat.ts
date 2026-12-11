@@ -14,6 +14,10 @@
 // skis or board hang from their boots. The chair, the rider and their equipment are all placed from these numbers
 // in every view: the field view from above, the Dimensional Map and the follow camera. Nothing here reads a camera.
 //
+// A chair is sized for the people on it. Where people are drawn smaller against the mountain (see figure-scale.ts),
+// the chair is drawn smaller by the same `carrier` share, its seats closer together and its bench nearer the grip,
+// so everybody still sits in their own seat. The rope and the towers it hangs from keep their size.
+//
 // Getting on and off is a short blend at each terminal: the rider stands at the loading point and the chair scoops
 // them up, and at the top they stand up off the bench and slide down the unload ramp to where the network let them
 // off. The network decides when; this only says how far through it a rider is.
@@ -73,10 +77,10 @@ export function chairFrame(lift: Pick<LiftDefinition, 'base' | 'top'>): ChairFra
 }
 
 /** Where a seat is along the bench, from the middle of the chair: seats are spaced evenly about the middle. */
-export function seatAcross(capacity: number, slot: number): number {
+export function seatAcross(capacity: number, slot: number, carrier = 1): number {
   const seats = Math.max(1, Math.round(capacity));
   const s = clamp(Math.round(slot), 0, seats - 1);
-  return (s - (seats - 1) / 2) * CHAIR_SEAT.pitch;
+  return (s - (seats - 1) / 2) * CHAIR_SEAT.pitch * carrier;
 }
 
 /** How wide the chair is drawn for a lift's capacity, as a share of the one-seat drawing. */
@@ -91,23 +95,23 @@ export interface SeatPlace {
   drop: number;
 }
 
-/** Where a seated rider's pelvis is, in the chair's frame. */
-export function pelvisPlace(capacity: number, slot: number): SeatPlace {
-  return { along: CHAIR_SEAT.sit, across: seatAcross(capacity, slot), drop: CHAIR_ART.bench };
+/** Where a seated rider's pelvis is, in the chair's frame, on a chair drawn at `carrier` of its full size. */
+export function pelvisPlace(capacity: number, slot: number, carrier = 1): SeatPlace {
+  return { along: CHAIR_SEAT.sit * carrier, across: seatAcross(capacity, slot, carrier), drop: CHAIR_ART.bench * carrier };
 }
 
 /**
  * Where skis or a board hang, for a rider drawn at `scale`: from the boots, which are a lower leg below the bench and
  * a thigh in front of the pelvis. The middle of the skis is there, and they point the way the rider faces.
  */
-export function gearPlace(capacity: number, slot: number, scale: number): SeatPlace {
-  const pelvis = pelvisPlace(capacity, slot);
+export function gearPlace(capacity: number, slot: number, scale: number, carrier = 1): SeatPlace {
+  const pelvis = pelvisPlace(capacity, slot, carrier);
   return { along: pelvis.along + CHAIR_SEAT.thigh * scale, across: pelvis.across, drop: pelvis.drop + CHAIR_SEAT.shin * scale };
 }
 
 /** Where the chair's own picture is hung: at the grip, set back by the backrest so views sort it behind the pelvis. */
-export function chairPlace(): SeatPlace {
-  return { along: -CHAIR_SEAT.back + CHAIR_SEAT.sit, across: 0, drop: 0 };
+export function chairPlace(carrier = 1): SeatPlace {
+  return { along: (-CHAIR_SEAT.back + CHAIR_SEAT.sit) * carrier, across: 0, drop: 0 };
 }
 
 /** A chair-local place as a world point, given where the grip is on the map. Height is returned as a drop below the grip. */
