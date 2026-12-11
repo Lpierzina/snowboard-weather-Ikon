@@ -1,0 +1,228 @@
+// The Heli-Drop panels: the departure checklist, an explanation card, the pilot's questions, the route board, the
+// calls at the stops, the group commands, the rescue's next step, the completion screen, one more drop and the
+// trip results. Every button carries the sim's own reason when it is refused, and every choice is a real button, so
+// the controller reaches them all by browsing the HUD (D-pad Up) or when a question takes the controller itself.
+
+import type { App } from '../app/app';
+import type { HeliDropSim, HeliDropState, HeliRunStats } from '../sim/heli-drop';
+import { routeRemaining } from '../sim/heli-drop';
+import { GEAR_CHECKS, departureBlock } from '../sim/heli-drop-plan';
+import type { GearCheck } from '../sim/heli-drop-plan';
+import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES } from '../sim/wild-mountain';
+import { clockText } from '../sim/scoring';
+import { kmh, metresText } from '../sim/units';
+import { esc } from './morph';
+import { button } from './panels';
+
+const STAGE_HEAD: Record<HeliDropState['stage'], string> = {
+  helipad: 'Heli-Drop · Resort helipad',
+  'flight-out': 'In the air · to the Wild Mountain',
+  'route-plan': 'Route board',
+  drop: 'Summit Landing',
+  descent: 'On the Wild Mountain',
+  pickup: 'Valley pickup',
+  complete: 'Descent complete',
+  'bonus-offer': 'One more heli drop?',
+  'return-flight': 'In the air · home to the resort',
+  results: 'Trip over',
+};
+
+const ITEM: Record<GearCheck, string> = { transceiver: 'Transceiver', helmet: 'Helmet', radio: 'Radio' };
+
+const heli = (cmd: string, label: string, o: Parameters<typeof button>[2] = {}): string => button('heli', label, { small: true, ...o, data: { cmd, ...(o.data ?? {}) } });
+
+function hourText(hour: number): string {
+  const h = Math.floor(hour);
+  return `${h}:${String(Math.floor((hour - h) * 60)).padStart(2, '0')}`;
+}
+
+/** One line for the top of the panel: where the party is, what the aircraft is doing, fuel, weather, open landing zones. */
+export function heliStatus(app: App): string {
+  const sim = app.heli!;
+  const hd = sim.hd;
+  const sky = hd.region === 'wild' ? hd.skies.wild : hd.skies.resort;
+  const open = LANDING_ZONE_IDS.filter((id) => hd.lzs[id] === null).length;
+  const bits = [
+    hd.region === 'wild' ? 'Wild Mountain' : 'Resort',
+    hourText(hd.hour),
+    `Aircraft: ${hd.heli.status}${hd.heli.hold ? ` (holding: ${hd.heli.hold})` : ''}`,
+    `Fuel ${Math.round(hd.heli.fuel)} min`,
+    `${sky.label}, wind ${Math.round(sky.windKmh)} km/h`,
+    `Landing zones open ${open}/${LANDING_ZONE_IDS.length}`,
+  ];
+  return `<p class="heli__status" data-heli-status>${bits.map(esc).join(' · ')}</p>`;
+}
+
+function explanationCard(hd: HeliDropState): string {
+  const e = hd.explanation;
+  if (!e) return '';
+  return `<div class="heli__explain" role="note" data-explain="${e.id}"><b>${esc(e.title)}</b><p>${esc(e.text)}</p>
+    ${heli('explained', 'Got it', { primary: true, hint: 'Shown once. The check itself is still required.' })}</div>`;
+}
+
+function checklist(app: App, sim: HeliDropSim): string {
+  const hd = sim.hd;
+  // One line a guest: who they are, the state of each check, and the one thing to do next with them. The findings
+  // are read out for the guest the Lead is standing with, so the list stays short enough to work with a pad.
+  const lead = app.sim.state.player.pos;
+  const nearest = hd.guests.reduce<number | null>((best, g) => {
+    const d = Math.hypot(g.pos.x - lead.x, g.pos.y - lead.y);
+    return d < 60 && (best === null || d < Math.hypot(hd.guests[best].pos.x - lead.x, hd.guests[best].pos.y - lead.y)) ? g.id : best;
+  }, null);
+  const rows = hd.guests.map((g) => {
+    const here = g.id === nearest;
+    const chips = GEAR_CHECKS.map((item) => {
+      const st = g.checks[item];
+      const finding = here && g.checks.findings[item] ? ` · ${esc(g.checks.findings[item] as string)}` : '';
+      return `<span class="chip chip--${st === 'ready' ? 'open' : st === 'fault' ? 'closed' : 'unknown'}">${ITEM[item]}: ${st === 'ready' ? 'ready' : st === 'fault' ? 'fault' : 'not checked'}${finding}</span>`;
+    }).join('');
+    const fault = GEAR_CHECKS.find((item) => g.checks[item] === 'fault');
+    const todo = GEAR_CHECKS.find((item) => g.checks[item] === 'unchecked');
+    const next = !g.met
+      ? heli('meet', `Meet ${g.name.split(' ')[0]}`, { reason: sim.checkMeet(g.id), data: { a: String(g.id) } })
+      : fault
+        ? heli('fix', `Fix ${ITEM[fault].toLowerCase()}`, { reason: sim.checkFix(g.id, fault), data: { a: String(g.id), b: fault } })
+        : todo
+          ? heli('check', `Check ${ITEM[todo].toLowerCase()}`, { reason: sim.checkGearItem(g.id, todo), data: { a: String(g.id), b: todo } })
+          : '';
+    return `<li class="heli__guest${here ? ' is-here' : ''}" data-guest="${g.id}"><b>${esc(g.name)}</b> <span>${g.kind === 'board' ? 'Snowboard' : 'Skis'} · ${esc(g.ability)}</span>
+      <div class="heli__chips">${g.met ? '<span class="chip chip--open">Met</span>' : '<span class="chip chip--unknown">Not met</span>'}${chips}
+      <span class="chip chip--${g.checks.gps === 'tracking' ? 'open' : 'unknown'}" title="The operator's flight-following, not the avalanche transceiver">GPS tracking: ${g.checks.gps === 'tracking' ? 'on' : 'starts with the flight'}</span></div>
+      ${next}</li>`;
+  }).join('');
+  const block = departureBlock(hd.checklist, hd.guests.map((g) => g.name));
+  return `<ol class="heli__checklist">${rows}</ol>
+    <div class="heli__row">
+      ${hd.checklist.moxieReady ? '<span class="chip chip--open">Moxie: harnessed</span>' : heli('moxie', 'Ready Moxie for the cabin', { reason: sim.checkMoxieReady() })}
+      ${hd.checklist.briefing ? '<span class="chip chip--open">Pilot briefing: done</span>' : heli('briefing', 'Pilot briefing', { reason: sim.checkBriefing() })}
+      ${heli('board', 'Board the helicopter', { primary: !block, reason: sim.checkBoard() })}
+    </div>
+    <p class="panel__note">${block ? `Next: ${esc(block)}` : 'Everyone is ready to board.'}${app.controllerActive ? ' · A at a guest does the next check.' : ' · E at a guest does the next check.'}</p>`;
+}
+
+function flight(sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const d = hd.dialogue;
+  const ask = d ? `<div class="heli__dialogue" role="group" aria-label="${esc(d.speaker)}"><p><b>${esc(d.speaker)}:</b> ${esc(d.text)}</p>
+    ${d.options.map((o) => heli('dialogue', o.label, { hint: o.detail, data: { a: o.id } })).join('')}</div>` : '';
+  const recon = hd.recon.flown ? `<p class="panel__note">Recon: couloir ${hd.recon.fang}, spine ${hd.recon.spine}, bowl rim ${hd.recon.rim}.</p>` : '';
+  return `${ask}${recon}<div class="heli__row">
+    ${heli('skip', 'Skip to the end of this leg', { reason: sim.checkSkip(), hint: 'The flight still runs: fuel, weather and time pass as flown' })}
+    ${heli('camera', `Camera: ${hd.camera}`, { hint: 'Exterior · cabin · tactical' })}
+  </div>`;
+}
+
+function routeBoard(sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const cards = hd.routes.map((r) => `<li class="heli__route" data-route="${r.id}" data-available="${r.available}">
+    <b>${esc(r.name)}</b> <span class="chip">${esc(r.rating)}</span>
+    <p>${esc(r.summary)}</p>
+    ${r.seen ? `<p class="panel__note">From the air: ${esc(r.seen)}</p>` : ''}
+    <p class="panel__note">Hazards: ${r.hazards.map(esc).join(', ')}</p>
+    ${heli('route', `Drop for ${r.name}`, { primary: r.available, reason: r.available ? null : r.reasons.join(' · '), data: { a: r.id } })}
+  </li>`).join('');
+  const fang = hd.routes.find((r) => r.id === 'black-fang');
+  const auth = fang && !hd.authorised ? heli('authorise', 'Ask base to authorise Black Fang', { reason: sim.checkAuthorise() }) : '';
+  return `<ul class="heli__routes">${cards}</ul><div class="heli__row">${auth}${heli('abort', 'No drop: fly home', { reason: sim.checkAbort() })}</div>`;
+}
+
+function descent(app: App, sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const route = hd.route ? WILD_ROUTES[hd.route] : null;
+  const stop = route?.stops[hd.stopIndex] ?? null;
+  const active = hd.guests.filter((g) => g.mode === 'riding' || g.mode === 'held' || g.mode === 'walking').length;
+  const d = hd.decision;
+  const call = d ? `<div class="heli__decision" role="group" aria-label="${esc(d.title)}"><p><b>${esc(d.title)}:</b> ${esc(d.text)}</p>
+    ${d.options.map((o) => heli('decide', o.label, { hint: o.detail, reason: sim.checkDecision(o.id), data: { a: o.id } })).join('')}</div>` : '';
+  const rescue = hd.extraction ? `<p class="heli__rescue" aria-live="polite"><b>Extraction:</b> ${esc(hd.extraction.status)} · ${esc(LANDING_ZONES[hd.extraction.lz].name)}</p>` : '';
+  const incident = app.sim.state.phase === 'incident' ? `<p class="heli__rescue" aria-live="assertive"><b>Incident:</b> ${esc(hd.incidents.at(-1)?.cause ?? 'A guest is missing')}. Moxie searches; probe, dig and stabilise, then tow to a landing zone.</p>` : '';
+  const left = route ? routeRemaining(route.id, app.sim.state.player.pos) : null;
+  const orders = (['hold', 'follow', 'slow'] as const).map((o) => heli('order', o === 'hold' ? 'Hold' : o === 'follow' ? 'Follow me' : 'Slow the pace', {
+    selected: hd.order === o, reason: sim.checkGroupOrder(o), data: { a: o }, hint: app.controllerActive ? (o === 'hold' ? 'X' : o === 'follow' ? 'Y' : 'D-pad ↓') : '',
+  })).join('');
+  return `<p>${esc(route?.name ?? '')} · next: ${esc(stop ? stop.name : 'valley pickup')} · group ${active} of ${hd.guests.filter((g) => g.mode !== 'evacuated').length} · spacing ${esc(hd.spacing)}${left !== null ? ` · ${metresText(left)} to go` : ''}</p>
+    ${hd.regroup ? `<p class="panel__note">Regroup at ${esc(hd.regroup.name)}: ${hd.regroup.here} of ${hd.regroup.total} here${hd.regroup.gathered ? ' · everyone in' : ''}</p>` : ''}
+    ${hd.aiLead ? `<p class="panel__note">${esc(hd.aiLead)}</p>` : ''}
+    ${incident}${rescue}${call}<div class="heli__row">${orders}</div>`;
+}
+
+export function runFacts(run: HeliRunStats): string {
+  return `<dl class="stats">
+    <div><dt>Route</dt><dd>${esc(run.name)}</dd></div>
+    <div><dt>Vertical</dt><dd>${metresText(run.vertical)}</dd></div>
+    <div><dt>Distance</dt><dd>${metresText(run.distance)}</dd></div>
+    <div><dt>Time</dt><dd>${clockText(run.seconds)}</dd></div>
+    <div><dt>Top speed</dt><dd>${kmh(run.topSpeed)} km/h</dd></div>
+    <div><dt>Guests down</dt><dd>${run.guestsDown} of ${run.guestsStarted}</dd></div>
+    <div><dt>Regroups</dt><dd>${run.regroups}${run.regroupsMissed ? ` (${run.regroupsMissed} missed)` : ''}</dd></div>
+    <div><dt>Incidents</dt><dd>${run.incidents || 'None'}</dd></div>
+    <div><dt>Moxie ran</dt><dd>${metresText(run.moxieDistance)}</dd></div>
+  </dl>`;
+}
+
+export function heliPanel(app: App): string {
+  const sim = app.heli;
+  if (!sim) return '';
+  const hd = sim.hd;
+  let body = '';
+  switch (hd.stage) {
+    case 'helipad':
+      body = checklist(app, sim);
+      break;
+    case 'flight-out':
+    case 'return-flight':
+    case 'drop':
+      body = flight(sim);
+      if (hd.routes.length && !hd.route && hd.heli.phase === 'hover') body += routeBoard(sim);
+      break;
+    case 'route-plan':
+      body = routeBoard(sim);
+      break;
+    case 'descent':
+      body = descent(app, sim);
+      break;
+    case 'pickup':
+      body = `<p>Everyone is at the valley pickup.</p><div class="heli__row">${heli('board-pickup', 'Board for the flight', { primary: true, reason: sim.checkBoardPickup() })}</div>`;
+      break;
+    case 'complete': {
+      const c = hd.completion;
+      body = c ? `<div class="heli__complete" role="status"><h2>${esc(c.title)}</h2>${runFacts(c.run)}</div>
+        <div class="heli__row">${heli('continue', 'Continue', { primary: true, reason: sim.checkContinue() })}</div>` : '';
+      break;
+    }
+    case 'bonus-offer':
+      body = `<div class="heli__bonus" role="group" aria-label="One more heli drop"><h2>ONE MORE HELI DROP?</h2>
+        <p>Fuel ${Math.round(hd.heli.fuel)} min · ${hourText(hd.hour)} · ${esc(hd.skies.wild.label)}. One more is the most the day allows.</p>
+        ${heli('bonus-yes', 'Yes: back to the summit', { primary: true, reason: sim.checkBonus() })}${heli('bonus-no', 'No: fly home')}</div>`;
+      break;
+    case 'results':
+      body = '<p>Trip over. Results on the debrief.</p>';
+      break;
+  }
+  return `<section class="tracker heli" aria-label="Heli-Drop" data-stage="${hd.stage}">
+    <div class="tracker__row"><div class="tracker__head"><b aria-live="polite">${esc(STAGE_HEAD[hd.stage])}</b><span class="tracker__now">${esc(hd.base)}</span></div></div>
+    <div class="heli__body">${heliStatus(app)}${explanationCard(hd)}${body}
+    ${app.controllerActive && !app.padHud ? '<p class="panel__note">D-pad ↑ to use this panel.</p>' : ''}</div>
+  </section>`;
+}
+
+/** The trip results, on the debrief. Every figure is the simulation's own. */
+export function heliDebrief(app: App): string {
+  const hd = app.heli!.hd;
+  const r = hd.results;
+  return `<div class="overlay overlay--debrief" role="dialog" aria-modal="true" aria-labelledby="debrief-title"><div class="debrief debrief--heli">
+    <header class="debrief__head"><div><p class="board__kicker">HELI-DROP — The Wild Mountain · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
+      <div class="debrief__total"><b>${hd.runs.length}</b><span>${hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
+    <div class="debrief__again">${button('restart', 'Fly again', { primary: true, data: { seed: app.seed }, hint: 'Same seed, same day' })}${button('heli', 'Show explanations again', { data: { cmd: 'explain-reset' } })}</div>
+    <section><h2>The trip</h2><dl class="stats">
+      <div><dt>Guests flown home</dt><dd>${r?.guestsHome ?? 0}</dd></div>
+      <div><dt>Flown out to the aid team</dt><dd>${r?.evacuated.length ? r.evacuated.map(esc).join(', ') : 'Nobody'}</dd></div>
+      <div><dt>Incidents</dt><dd>${r?.incidents ?? 0}</dd></div>
+      <div><dt>Fuel left</dt><dd>${r?.fuelLeft ?? 0} min</dd></div>
+      <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
+      <div><dt>One more drop</dt><dd>${esc(hd.bonus === 'unavailable' ? `Not offered: ${hd.bonusReason ?? ''}` : hd.bonus)}</dd></div>
+    </dl></section>
+    ${hd.runs.map((run) => `<section><h2>Drop ${run.drop} · ${esc(run.name)}</h2>${runFacts(run)}</section>`).join('')}
+    ${hd.incidents.length ? `<section><h2>Incidents</h2><ul>${hd.incidents.map((i) => `<li><b>${esc(i.name)}</b>: ${esc(i.cause)}. ${i.located ? `Located by ${i.located === 'moxie' ? 'Moxie' : 'the probe'}. ` : ''}${esc(i.outcome ?? 'Open')}</li>`).join('')}</ul></section>` : ''}
+  </div></div>`;
+}

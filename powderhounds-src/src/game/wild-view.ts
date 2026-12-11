@@ -1,0 +1,333 @@
+// The Wild Mountain as the Classic map draws it: its own ground, painted from its own terrain (height, rock, forest,
+// the landing zones and the four lines), and its own trees from its own scenery stream. Nothing here is the resort's
+// art moved or stretched. It is built the first time the party is over the Wild Mountain and released when the
+// scenario ends, so the resort's map carries none of it.
+
+import type Phaser from 'phaser';
+import type { Vec } from '../sim/geometry';
+import { clamp } from '../sim/geometry';
+import { withRegion } from '../sim/region';
+import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_PLAY, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, inCouloir } from '../sim/wild-mountain';
+import { treeFrame } from './art/species';
+
+/** World units per ground pixel. Coarser than the resort's: the mountain is twice the size and seen from higher. */
+export const WILD_TEXEL = 4;
+/** World units per terrain sample. The painted ground is smoothed up from this. */
+const SAMPLE = 16;
+const KEY = 'wild-ground';
+
+type Img = Phaser.GameObjects.Image;
+
+/** Light from the north-west, as on the resort's map. */
+const LIGHT = { x: -0.55, y: -0.62, z: 0.56 };
+
+function hex(c: string): [number, number, number] {
+  const n = Number.parseInt(c.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+const SNOW_LIT = hex('#f6f9fd');
+const SNOW_SHADE = hex('#93a9c4');
+const ROCK_LIT = hex('#8d8784');
+const ROCK_SHADE = hex('#3f3d44');
+const FOREST_FLOOR = hex('#c9d4de');
+const OUTSIDE = hex('#7d8ea6');
+
+const mix = (a: readonly number[], b: readonly number[], t: number): number[] => a.map((v, i) => v + (b[i] - v) * t);
+
+/** A terrain sample: the snow's colour (shaded, under the timber, dimmer outside play), how lit the slope is, and
+ *  whether it is rock. Rock is kept apart so its edges can be drawn sharp at the ground's own resolution. */
+function groundSample(x: number, y: number): { snow: number[]; lit: number; rock: boolean } {
+  const t = WILD_TERRAIN;
+  const h = t.terrainHeight(x, y);
+  const dx = (t.terrainHeight(x + SAMPLE, y) - t.terrainHeight(x - SAMPLE, y)) / (2 * SAMPLE);
+  const dy = (t.terrainHeight(x, y + SAMPLE) - t.terrainHeight(x, y - SAMPLE)) / (2 * SAMPLE);
+  // Heights are in the same units as the ground, so the normal is read straight off the gradient, exaggerated a
+  // little so the relief reads from above.
+  const nx = -dx * 1.8;
+  const ny = -dy * 1.8;
+  const len = Math.hypot(nx, ny, 1);
+  const lit = clamp((nx * LIGHT.x + ny * LIGHT.y + LIGHT.z) / len / 0.9, 0, 1);
+  let c = mix(SNOW_SHADE, SNOW_LIT, 0.45 + lit * 0.55);
+  const forest = t.forestDensity(x, y);
+  if (forest > 0.05) c = mix(c, FOREST_FLOOR, clamp(forest, 0, 1) * 0.55);
+  // A faint cool cast with height: the high snow is wind-polished, the valley softer.
+  c = mix(c, [226, 236, 248], clamp((h - 2000) / 3000, 0, 1) * 0.25);
+  if (inCouloir({ x, y })) c = mix(c, [120, 132, 156], 0.2);
+  return { snow: c, lit, rock: t.inRock({ x, y }) };
+}
+
+/** A fixed hash of a ground pixel, 0..1: the grain in the snow and the ragged edge of the rock. */
+function grain(i: number, j: number): number {
+  let n = (i * 374761393 + j * 668265263) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function canvas(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('No 2D canvas for the Wild Mountain');
+  return { canvas: c, ctx };
+}
+
+function path(ctx: CanvasRenderingContext2D, points: readonly Vec[], k: number): void {
+  ctx.beginPath();
+  points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x / k, p.y / k) : ctx.lineTo(p.x / k, p.y / k)));
+}
+
+/** The whole ground of the Wild Mountain, one canvas, at WILD_TEXEL world units a pixel. */
+export function paintWildGround(): HTMLCanvasElement {
+  return withRegion(WILD_TERRAIN, () => {
+    const cols = Math.ceil(WILD.width / SAMPLE);
+    const rows = Math.ceil(WILD.height / SAMPLE);
+    // Two coarse layers, smoothed up to the ground's resolution: the snow's colour, and the rock's share and light.
+    const snow = canvas(cols, rows);
+    const rock = canvas(cols, rows);
+    const snowData = snow.ctx.createImageData(cols, rows);
+    const rockData = rock.ctx.createImageData(cols, rows);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const g = groundSample((i + 0.5) * SAMPLE, (j + 0.5) * SAMPLE);
+        const o = (j * cols + i) * 4;
+        snowData.data[o] = g.snow[0];
+        snowData.data[o + 1] = g.snow[1];
+        snowData.data[o + 2] = g.snow[2];
+        snowData.data[o + 3] = 255;
+        rockData.data[o] = g.rock ? 255 : 0;
+        rockData.data[o + 1] = Math.round(g.lit * 255);
+        rockData.data[o + 3] = 255;
+      }
+    }
+    snow.ctx.putImageData(snowData, 0, 0);
+    rock.ctx.putImageData(rockData, 0, 0);
+    const k = WILD_TEXEL;
+    const w = Math.ceil(WILD.width / k);
+    const hgt = Math.ceil(WILD.height / k);
+    const big = canvas(w, hgt);
+    const rockBig = canvas(w, hgt);
+    for (const [src, dst] of [
+      [snow, big],
+      [rock, rockBig],
+    ] as const) {
+      dst.ctx.imageSmoothingEnabled = true;
+      dst.ctx.imageSmoothingQuality = 'high';
+      dst.ctx.drawImage(src.canvas, 0, 0, w, hgt);
+    }
+    // Per ground pixel: a little grain in the snow, and the rock drawn where its smoothed share passes a ragged
+    // threshold, so outcrops have crisp broken edges rather than a blur.
+    const px = big.ctx.getImageData(0, 0, w, hgt);
+    const rk = rockBig.ctx.getImageData(0, 0, w, hgt).data;
+    const d = px.data;
+    const p = WILD_PLAY;
+    for (let j = 0; j < hgt; j++) {
+      const wy = (j + 0.5) * k;
+      for (let i = 0; i < w; i++) {
+        const o = (j * w + i) * 4;
+        const n = grain(i, j);
+        const share = rk[o] / 255 + (n - 0.5) * 0.45 + (grain(i >> 2, j >> 2) - 0.5) * 0.3;
+        let r = d[o];
+        let gg = d[o + 1];
+        let b = d[o + 2];
+        if (share > 0.5) {
+          const lit = rk[o + 1] / 255;
+          const c = mix(ROCK_SHADE, ROCK_LIT, clamp(lit + (n - 0.5) * 0.25, 0, 1));
+          // A dusting of snow on the ledges, where the rock is only just rock.
+          const dust = share < 0.62 ? 0.35 : 0;
+          r = c[0] + (r - c[0]) * dust;
+          gg = c[1] + (gg - c[1]) * dust;
+          b = c[2] + (b - c[2]) * dust;
+        } else {
+          const tone = (n - 0.5) * 6;
+          r += tone;
+          gg += tone;
+          b += tone;
+        }
+        const wx = (i + 0.5) * k;
+        if (wx < p.minX || wx > p.maxX || wy < p.minY || wy > p.maxY) {
+          r += (OUTSIDE[0] - r) * 0.45;
+          gg += (OUTSIDE[1] - gg) * 0.45;
+          b += (OUTSIDE[2] - b) * 0.45;
+        }
+        d[o] = r;
+        d[o + 1] = gg;
+        d[o + 2] = b;
+      }
+    }
+    big.ctx.putImageData(px, 0, 0);
+    const ctx = big.ctx;
+    // The lines, faint, as a guide's map marks them: the couloir in red, the rest in blue.
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const id of WILD_ROUTE_IDS) {
+      const r = WILD_ROUTES[id];
+      ctx.setLineDash([10, 8]);
+      ctx.strokeStyle = id === 'black-fang' ? 'rgba(170, 40, 50, 0.45)' : 'rgba(40, 90, 160, 0.35)';
+      ctx.lineWidth = 3;
+      path(ctx, r.line, k);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // Landing zones: a trodden pad with its H, ringed by the clear area the pilot needs.
+    for (const id of LANDING_ZONE_IDS) {
+      const lz = LANDING_ZONES[id];
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(lz.pos.x / k, lz.pos.y / k, lz.pad / k, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(230, 120, 30, 0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = 'rgba(230, 120, 30, 0.4)';
+      ctx.beginPath();
+      ctx.arc(lz.pos.x / k, lz.pos.y / k, lz.clear / k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(200, 90, 20, 0.9)';
+      ctx.font = `bold ${Math.round(lz.pad / k)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('H', lz.pos.x / k, lz.pos.y / k + 1);
+    }
+    return big.canvas;
+  });
+}
+
+/** A small overview of the Wild Mountain, for the minimap. */
+export function wildMinimap(ground: HTMLCanvasElement, width = 160): HTMLCanvasElement {
+  const height = Math.round((width * WILD.height) / WILD.width);
+  const m = canvas(width, height);
+  m.ctx.imageSmoothingEnabled = true;
+  m.ctx.drawImage(ground, 0, 0, width, height);
+  return m.canvas;
+}
+
+export interface WildViewHost {
+  scene: Phaser.Scene;
+  /** An atlas sprite in world coordinates, depth-sorted by its foot unless told otherwise. */
+  sprite(name: string, x: number, y: number, depth?: number): Img;
+  groundDepth: number;
+  markDepth: number;
+  labelDepth: number;
+}
+
+/** The Wild Mountain's ground and trees, shown while the party is on it and released when the scenario ends. */
+export class WildView {
+  private ground: Img | null = null;
+  private trees: Img[] = [];
+  private marks: Phaser.GameObjects.Graphics | null = null;
+  private names: { text: Phaser.GameObjects.Text; at: Vec; major: boolean }[] = [];
+  private shown = false;
+  /** Trees inside the camera's view last frame, for the performance notes. */
+  drawn = 0;
+  /** How long the build took, for the performance notes. */
+  buildMs = 0;
+  minimap: HTMLCanvasElement | null = null;
+
+  constructor(private readonly host: WildViewHost) {}
+
+  get built(): boolean {
+    return this.ground !== null;
+  }
+
+  build(): void {
+    if (this.ground) return;
+    const began = performance.now();
+    const { scene } = this.host;
+    const art = paintWildGround();
+    this.minimap = wildMinimap(art);
+    if (scene.textures.exists(KEY)) scene.textures.remove(KEY);
+    scene.textures.addCanvas(KEY, art);
+    this.ground = scene.add.image(0, 0, KEY).setOrigin(0, 0).setScale(WILD_TEXEL).setDepth(this.host.groundDepth);
+    for (const p of WILD_TERRAIN.scenery()) {
+      const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant % 2}`;
+      const img = this.host.sprite(name, p.pos.x, p.pos.y);
+      img.setScale(img.scaleX * p.scale);
+      this.trees.push(img);
+    }
+    // Live marks over the painted ground: a landing zone the weather has closed, and the next stop on the line.
+    this.marks = scene.add.graphics().setDepth(this.host.markDepth);
+    const name = (text: string, at: Vec, major: boolean): void => {
+      const t = scene.add
+        .text(at.x, at.y, text, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: major ? '15px' : '12px', fontStyle: 'bold', color: '#ffffff', stroke: '#1c2b46', strokeThickness: 4 })
+        .setOrigin(0.5, -0.9)
+        .setDepth(this.host.labelDepth);
+      this.names.push({ text: t, at, major });
+    };
+    for (const id of LANDING_ZONE_IDS) name(LANDING_ZONES[id].name, LANDING_ZONES[id].pos, true);
+    const seen = new Set(LANDING_ZONE_IDS.map((id) => LANDING_ZONES[id].name));
+    for (const id of WILD_ROUTE_IDS) {
+      for (const stop of WILD_ROUTES[id].stops) {
+        if (seen.has(stop.name)) continue;
+        seen.add(stop.name);
+        name(stop.name, stop.pos, false);
+      }
+    }
+    this.buildMs = performance.now() - began;
+  }
+
+  setVisible(on: boolean): void {
+    this.shown = on;
+    this.ground?.setVisible(on);
+    this.marks?.setVisible(on);
+    for (const n of this.names) n.text.setVisible(on);
+    for (const t of this.trees) t.setVisible(on);
+  }
+
+  /**
+   * Each frame on the Wild Mountain: only the trees in view are drawn, the names keep a readable size, closed landing
+   * zones are crossed out with the reason in the panel, and the next stop is ringed.
+   */
+  sync(view: { zoom: number; seen: Phaser.Geom.Rectangle; closed: readonly Vec[]; next: Vec | null; map: boolean }): void {
+    if (!this.shown) return;
+    const pad = 160;
+    const { seen } = view;
+    let drawn = 0;
+    for (const t of this.trees) {
+      const on = t.x > seen.x - pad && t.x < seen.right + pad && t.y > seen.y - pad && t.y < seen.bottom + pad * 2;
+      if (t.visible !== on) t.setVisible(on);
+      if (on) drawn++;
+    }
+    this.drawn = drawn;
+    const scale = clamp(1 / view.zoom, 1, 9);
+    for (const n of this.names) {
+      n.text.setScale(scale);
+      // On the close view the minor names wait for a stop of their own; on the map every name shows.
+      n.text.setVisible(n.major || view.map || view.zoom < 0.6);
+    }
+    const g = this.marks;
+    if (!g) return;
+    g.clear();
+    for (const at of view.closed) {
+      const r = 34 * Math.max(1, scale * 0.6);
+      g.lineStyle(6 * Math.max(1, scale * 0.5), 0xd8333f, 0.9);
+      g.lineBetween(at.x - r, at.y - r, at.x + r, at.y + r);
+      g.lineBetween(at.x - r, at.y + r, at.x + r, at.y - r);
+    }
+    if (view.next) {
+      g.lineStyle(3 * Math.max(1, scale * 0.6), 0xffb02e, 0.95);
+      g.strokeCircle(view.next.x, view.next.y, 60 * Math.max(1, scale * 0.4));
+    }
+  }
+
+  /** Trees and props, for the count in the performance notes. */
+  get count(): number {
+    return this.trees.length;
+  }
+
+  destroy(): void {
+    this.ground?.destroy();
+    for (const t of this.trees) t.destroy();
+    this.trees = [];
+    this.marks?.destroy();
+    this.marks = null;
+    for (const n of this.names) n.text.destroy();
+    this.names = [];
+    this.ground = null;
+    this.minimap = null;
+    if (this.host.scene.textures.exists(KEY)) this.host.scene.textures.remove(KEY);
+  }
+}

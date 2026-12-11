@@ -1,4 +1,5 @@
 import type { Vec } from './geometry';
+import { activeTerrain } from './region';
 
 export interface NaturalFeature {
   id: string;
@@ -38,9 +39,9 @@ export function featureCoordinates(f: NaturalFeature, at: Vec): { along: number;
   return { along: x * f.forward.x + y * f.forward.y, side: x * f.forward.y - y * f.forward.x };
 }
 
-export function featureRelief(x: number, y: number): number {
+export function featureRelief(x: number, y: number, features: readonly NaturalFeature[] = NATURAL_FEATURES): number {
   let height = 0;
-  for (const f of NATURAL_FEATURES) {
+  for (const f of features) {
     const reach = f.width + Math.max(f.runup, f.tail);
     if (Math.abs(x - f.lip.x) > reach || Math.abs(y - f.lip.y) > reach) continue;
     const { along, side } = featureCoordinates(f, { x, y });
@@ -66,7 +67,8 @@ export function featureRock(x: number, y: number): number {
 
 /** Swept lip crossing, not a global zone trigger. A rider alongside a feature can carve past it. */
 export function crossedFeature(from: Vec, to: Vec, facing: Vec, speed: number, dog = false): NaturalFeature | null {
-  for (const f of NATURAL_FEATURES) {
+  // Each mountain has its own lips: the resort's are nowhere on another one.
+  for (const f of activeTerrain()?.features ?? NATURAL_FEATURES) {
     if (Math.abs(from.x - f.lip.x) > f.width + 12 || Math.abs(from.y - f.lip.y) > f.width + 12) continue;
     if (dog && !f.dog || speed < (dog ? f.minSpeed * 1.15 : f.minSpeed)) continue;
     if (facing.x * f.forward.x + facing.y * f.forward.y < 0.89) continue;

@@ -20,6 +20,7 @@ import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
 import { dayOffDebrief, dayOffDeck, dayOffPanel } from './day-off-panels';
+import { heliDebrief, heliPanel } from './heli-panels';
 import type { DayOffLine } from '../sim/day-off';
 import './bonus.css';
 import './moxie.css';
@@ -510,6 +511,9 @@ export class Hud {
       case 'interact':
         app.interact();
         break;
+      case 'heli':
+        app.heliCommand(d.cmd ?? '', d.a ?? '', d.b ?? '');
+        break;
       case 'day-intro':
         app.dayOff?.dismissIntro();
         break;
@@ -758,6 +762,7 @@ export class Hud {
     const tour = app.tour !== null;
     const playground = app.playground !== null;
     const dayOff = app.dayOff !== null;
+    const heliOn = app.heli !== null;
 
     if (app.generation !== this.generation) {
       this.generation = app.generation;
@@ -932,8 +937,10 @@ export class Hud {
     morph(this.slots.left, playground || dayOff ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
 
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
-    const showMinimap = !ops && !narrow && !briefing;
+    // The minimap is the resort's trails and zones: on the Wild Mountain the operations map is the backcountry map.
+    const showMinimap = !ops && !narrow && !briefing && app.heli?.hd.region !== 'wild';
     const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app))
+      : heliOn && s.phase !== 'debrief' ? heliPanel(app)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
     // On a phone the riding controls card takes the passing-message strip under the objective: clear of the rider and the thumbs.
     const strip = compactTouch && tutorialOpen ? rideTutorial(app) : playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
@@ -1003,7 +1010,7 @@ export class Hud {
       overlay = dog ? moxieCommandsOverlay(app) : commandsOverlay(app);
       key = 'commands';
     } else if (s.phase === 'debrief') {
-      overlay = dayOff ? dayOffDebrief(app) : panels.debriefOverlay(app);
+      overlay = dayOff ? dayOffDebrief(app) : heliOn ? heliDebrief(app) : panels.debriefOverlay(app);
       // The bonus section coming or going moves the main button, so the focus is put again.
       key = `debrief:${app.generation}:${bonusDebriefKey(app)}`;
     } else if (s.paused) {

@@ -64,6 +64,14 @@ const ACTION: Record<ActionId, ActionLabel> = {
   'deliver-sled': { title: 'Deliver', note: 'Aid Station' },
   rejoin: { title: 'Bring Back', note: 'To the group' },
   handover: { title: 'Hand Over', note: 'To Tomas' },
+  'heli-meet': { title: 'Meet', note: 'Guest' },
+  'heli-check': { title: 'Check', note: 'Guest kit' },
+  'heli-fix': { title: 'Fix', note: 'Guest kit' },
+  'heli-moxie': { title: 'Ready Moxie', note: 'Harness' },
+  'heli-briefing': { title: 'Briefing', note: 'Pilot' },
+  'heli-board': { title: 'Board', note: 'Helicopter' },
+  'heli-handoff': { title: 'Hand Off', note: 'Flight crew' },
+  'heli-board-pickup': { title: 'Board', note: 'Helicopter' },
 };
 
 /** The action button says what it will do. With nothing in reach it says so instead of "Interact". */

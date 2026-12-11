@@ -12,6 +12,7 @@ import type { SnowmobileState } from './snowmobile';
 import type { TowRecovery } from './snowmobile-recovery';
 import type { SnowcatMotion } from './snowcat-drive';
 import type { DayOffState } from './day-off';
+import type { HeliDropState } from './heli-drop';
 import type { TimberlineState } from './timberline';
 
 /**
@@ -19,7 +20,7 @@ import type { TimberlineState } from './timberline';
  * A guided tour runs briefing (the plan), muster, tour, and drops into incident
  * and back out of it as often as the run needs, then debrief.
  */
-export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief' | 'muster' | 'tour' | 'practice' | 'day-off';
+export type Phase = 'briefing' | 'opening' | 'storm' | 'incident' | 'evacuation' | 'debrief' | 'muster' | 'tour' | 'practice' | 'day-off' | 'heli-drop';
 
 /** Every legal phase change on a patrol shift. Anything else is a bug. */
 export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
@@ -33,6 +34,7 @@ export const PHASE_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   tour: [],
   practice: [],
   'day-off': ['debrief'],
+  'heli-drop': [],
 };
 
 /** Every legal phase change on a guided tour. An incident can open and close more than once. */
@@ -46,6 +48,22 @@ export const TOUR_TRANSITIONS: Record<Phase, readonly Phase[]> = {
   storm: [],
   evacuation: [],
   debrief: ['tour'],
+  practice: [],
+  'day-off': [],
+  'heli-drop': [],
+};
+
+/** Every legal phase change on a heli-drop. An incident opens, its patient is evacuated, and the trip goes on. */
+export const HELI_DROP_TRANSITIONS: Record<Phase, readonly Phase[]> = {
+  'heli-drop': ['incident', 'debrief'],
+  incident: ['evacuation', 'heli-drop'],
+  evacuation: ['heli-drop'],
+  debrief: [],
+  briefing: [],
+  opening: [],
+  storm: [],
+  muster: [],
+  tour: [],
   practice: [],
   'day-off': [],
 };
@@ -437,7 +455,15 @@ export interface Interaction {
     | 'deliver-snowcat'
     | 'deliver-sled'
     | 'rejoin'
-    | 'handover';
+    | 'handover'
+    | 'heli-meet'
+    | 'heli-check'
+    | 'heli-fix'
+    | 'heli-moxie'
+    | 'heli-briefing'
+    | 'heli-board'
+    | 'heli-handoff'
+    | 'heli-board-pickup';
   label: string;
   ok: boolean;
   reason: string;
@@ -469,7 +495,11 @@ export type SimEvent =
   | { kind: 'day-off-rescue'; cue: 'incident' | 'responding' | 'handoff' }
   | { kind: 'delivered'; mode: EvacMode }
   | { kind: 'restricted'; zoneId: ZoneId }
-  | { kind: 'tour'; cue: TourCue; guestId?: number };
+  | { kind: 'tour'; cue: TourCue; guestId?: number }
+  /** The helicopter, for sound and the controller: the rotor spooling, lifting, flying, touching down, shutting down. */
+  | { kind: 'heli'; cue: HeliCue; at?: Vec; strength: number };
+
+export type HeliCue = 'spool' | 'liftoff' | 'cruise' | 'touchdown' | 'shutdown' | 'door' | 'hold' | 'skid' | 'downwash';
 
 export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'slow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall' | 'bonus-unlocked';
 
@@ -949,6 +979,8 @@ export interface MissionState {
   playground: PlaygroundState | null;
   /** Null everywhere but Day Off & First Tracks. */
   dayOff: DayOffState | null;
+  /** Null everywhere but HELI-DROP. */
+  heliDrop: HeliDropState | null;
   /**
    * The gate on Hourglass Timberline, where the day operates the run. Null where it does not: nothing is posted
    * there and nothing is restricted. No sector's status moves it and it moves no sector's.

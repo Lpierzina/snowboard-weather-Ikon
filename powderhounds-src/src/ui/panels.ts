@@ -33,6 +33,7 @@ import { moxieHelp, switchCommand, switchTool } from './moxie-panels';
 import { GAIT_WORD } from '../app/character';
 import { dayClock, DAY_OFF_LIMIT } from '../sim/day-off';
 import { metres, metresText } from '../sim/units';
+import { LANDING_ZONE_IDS, LANDING_ZONES, wildWhere } from '../sim/wild-mountain';
 
 const PHASE_NAME: Record<Phase, string> = {
   briefing: 'Briefing at the Patrol Hut',
@@ -45,6 +46,7 @@ const PHASE_NAME: Record<Phase, string> = {
   tour: 'Leading the tour',
   practice: 'Riding Playground',
   'day-off': 'Day Off & First Tracks',
+  'heli-drop': 'HELI-DROP',
 };
 
 const ABILITY_INFO: Record<AbilityId, { name: string; text: string }> = {
@@ -127,6 +129,7 @@ export function statusChip(app: App, id: ZoneId): string {
 }
 
 export function whereAmI(s: MissionState, p = s.player.pos): string {
+  if (s.heliDrop?.region === 'wild') return wildWhere(p);
   const zone = zoneAt(p);
   if (zone) return zone.name;
   if (s.dayOff) {
@@ -938,8 +941,26 @@ function mapModeButton(app: App): string {
   return `<button type="button" class="tbtn tbtn--wide tbtn--fit tbtn--mode${dimensional ? ' is-on' : ''}" data-act="map-mode" data-mode="${app.mapMode}" aria-pressed="${dimensional}" aria-label="Map view: ${now}. Switch to the ${other}${key}"${app.touch ? '' : ` title="Switch to the ${other} (P)"`}>${dimensional ? ICON.relief : ICON.flat}<span>${dimensional ? '3D' : '2D'}<b> ${dimensional ? 'Dimensional' : 'Classic'}</b></span></button>`;
 }
 
+/** The Wild Mountain's map: its own legend, one sheet (the Dimensional Map is the resort's), Fit shows this mountain. */
+function wildMapTools(app: App): string {
+  const hd = app.heli!.hd;
+  const closed = LANDING_ZONE_IDS.filter((id) => hd.lzs[id] !== null);
+  return `<div class="maptools" role="group" aria-label="Map view">
+    <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>
+    <button type="button" class="tbtn" data-act="zoom" data-dir="-1" aria-label="Zoom out">${ICON.minus}</button>
+    <button type="button" class="tbtn tbtn--wide tbtn--fit" data-act="fit" aria-label="Fit: show the whole Wild Mountain${app.touch ? '' : ' (F)'}">${ICON.fit}<span>Fit<b> Mountain</b></span></button>
+  </div>
+  <div class="legend legend--wild" aria-label="Wild Mountain map legend">
+    <span><i class="lg lg--line"></i>Guided line</span><span><i class="lg lg--fang"></i>Black Fang Couloir (Extreme)</span>
+    <span><i class="lg lg--lz"></i>Landing zone</span><span><i class="lg lg--lz-closed"></i>Landing zone closed by weather</span><span><i class="lg lg--next"></i>Next stop</span>
+    ${closed.map((id) => `<span class="legend__tip"><b>${esc(LANDING_ZONES[id].name)}</b>: ${esc(hd.lzs[id] ?? '')}</span>`).join('')}
+    <span class="legend__tip">Unpatrolled backcountry: no groomers, lifts or closures ropes here. The lines are the guide's, not a promise about the snow.</span>
+  </div>`;
+}
+
 export function mapTools(app: App): string {
   if (app.view !== 'ops') return '';
+  if (app.heli?.hd.region === 'wild') return wildMapTools(app);
   const touch = app.touch;
   return `<div class="maptools" role="group" aria-label="Map view">
     <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>

@@ -11,6 +11,7 @@ import { closestPointOnPolyline, distanceToPolygonEdge, pointInPolygon, polygonB
 import { featureRelief, featureRock } from './natural-features';
 import { crestY, elevation, fbm, smoothstep } from './relief';
 import { HOURGLASS_CLIFFS, KESTREL_RIBS, ROCKS, WORLD, gullyFloor, routeClearance } from './resort';
+import { activeTerrain } from './region';
 import { snowFeatureHeight } from './snow-features';
 
 /** Tunable: how tall each sculpted feature stands over the riding relief, in metres. */
@@ -143,6 +144,8 @@ function eastSpur(x: number, y: number): number {
  * the renderer from the slope itself.
  */
 export function rockAt(x: number, y: number): number {
+  const region = activeTerrain();
+  if (region) return region.rockAt(x, y);
   const apron = wallApron(x, y);
   return Math.max(wallAt(x, y), apron * 0.54, buttressAt(x, y) * 0.88, ribAt(x, y), cliffAt(x, y), eastSpur(x, y) * 0.63, featureRock(x, y));
 }
@@ -152,6 +155,8 @@ export function rockAt(x: number, y: number): number {
  * time for the same point. World coordinates stay the authority: this adds a third number to them.
  */
 export function terrainHeight(x: number, y: number): number {
+  const region = activeTerrain();
+  if (region) return region.terrainHeight(x, y);
   let h = elevation(x, y) + snowFeatureHeight(x, y) + featureRelief(x, y);
 
   // The summit ridge: the skyline the painter drew as a line becomes a crest with peaks on it.

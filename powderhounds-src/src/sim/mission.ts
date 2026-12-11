@@ -349,6 +349,7 @@ export class MissionSim {
       tour: null,
       playground: null,
       dayOff: null,
+      heliDrop: null,
       timberline: null,
       phase: 'briefing',
       paused: false,
@@ -1207,7 +1208,7 @@ export class MissionSim {
         tuck: busy ? 0 : this.tuck,
         push: !busy && pace === 1 && this.ridePush,
         pop: !busy && pop,
-        naturalJumps: !busy && pace === 1 && this.state.control.owner === 'lead' && (this.state.phase === 'day-off' || this.state.phase === 'practice'),
+        naturalJumps: !busy && pace === 1 && this.state.control.owner === 'lead' && (this.state.phase === 'day-off' || this.state.phase === 'practice' || this.state.phase === 'heli-drop'),
         allowed: (at) => this.allowsRideFlight(at),
         target: steering ? null : p.moveTarget,
         through: this.through,
@@ -2043,7 +2044,7 @@ export class MissionSim {
       return;
     }
     this.moxieResume = false;
-    if (!resumeMoxie(m, this.moxieBrain, searchPockets(s.incident.searchArea, m.pos, s.search.markers))) {
+    if (!resumeMoxie(m, this.moxieBrain, this.resumePockets(s.incident.searchArea))) {
       this.say('Moxie', 'Moxie has worked every pocket in the search area. Send her somewhere new, or finish with the Echo Probe.', 'dog');
       return;
     }
@@ -2053,7 +2054,12 @@ export class MissionSim {
     this.say('Moxie', 'Moxie is off again without being asked: nose down, casting across the debris for a new line.', 'dog');
   }
 
-  protected dogGroundOpen(p: Vec): boolean {
+  /** Where Moxie works next when she ranges out on her own: the pockets of the search area nobody has cleared. */
+  protected resumePockets(area: { center: Vec; radius: number }): Vec[] {
+    return searchPockets(area, this.state.moxie.pos, this.state.search.markers);
+  }
+
+    protected dogGroundOpen(p: Vec): boolean {
     const z = zoneAt(p);
     return !z || !this.isRestricted(z.id);
   }

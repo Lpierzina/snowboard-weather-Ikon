@@ -278,6 +278,13 @@ export class TowLifts {
     }
   }
 
+  /** Put every part of both tows away while another mountain is drawn. The next sync shows what it should again. */
+  hideAll(): void {
+    this.ground.setVisible(false);
+    this.alpha = -1;
+    for (const view of this.views) this.hide(view);
+  }
+
   private hide(view: TowView): void {
     view.shown = false;
     for (const g of [...view.supports, ...view.stations, ...view.spans]) g.setVisible(false);

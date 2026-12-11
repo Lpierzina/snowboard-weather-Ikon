@@ -14,7 +14,7 @@ import { findLiftRider, LIFTS } from '../sim/lifts';
 import type { RideState } from '../sim/riding';
 import { RIDE, RIDE_RULES } from '../sim/riding';
 import { SNOW } from '../sim/snow';
-import type { MissionState, SimEvent, TourCue } from '../sim/types';
+import type { HeliCue, MissionState, SimEvent, TourCue } from '../sim/types';
 import type { BoundaryZone } from './haptic-boundary';
 import { GUEST_BOUNDARY, GuestBoundary } from './haptic-boundary';
 import type { HapticPatternId } from './haptic-patterns';
@@ -86,6 +86,17 @@ export const DOG_MOTION_HAPTICS: Record<DogMotion, HapticPatternId> = {
  * `warning` is not here: the two troubles that are about leaving the line are felt through the
  * guest boundary, and the rest are sound and screen only. Orders the Lead gives are the player's own doing.
  */
+/** What the aircraft's moments feel like. Cruise and the door are left out: felt for minutes, they would mask the cues that matter. */
+export const HELI_HAPTICS: Partial<Record<HeliCue, HapticPatternId>> = {
+  spool: 'heli-spool',
+  liftoff: 'heli-liftoff',
+  touchdown: 'heli-touchdown',
+  skid: 'heli-skid',
+  shutdown: 'heli-shutdown',
+  hold: 'heli-hold',
+  downwash: 'heli-downwash',
+};
+
 export const TOUR_HAPTICS: Partial<Record<TourCue, HapticPatternId>> = {
   fall: 'guest-fallen',
   found: 'rescue-found',
@@ -319,6 +330,12 @@ export class SimHaptics {
       case 'day-off-rescue':
         this.cue(`day-${event.cue}`, 'event', `day-off-rescue:${event.cue}`);
         break;
+      case 'heli': {
+        // The aircraft the Lead is in, or standing at the door of. Cruise is felt as nothing: hours of it would mask everything else.
+        const pattern = HELI_HAPTICS[event.cue];
+        if (pattern && !dog) this.cue(pattern, 'event', `heli:${event.cue}`, { gain: clamp(event.strength, 0.3, 1) });
+        break;
+      }
       case 'tour': {
         const bonusStage = state.tour?.bonus?.stage;
         if (event.cue === 'gathered' && (bonusStage === 'summit' || bonusStage === 'tow-top')) {
