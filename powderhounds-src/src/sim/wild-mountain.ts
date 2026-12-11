@@ -13,7 +13,8 @@
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, distanceToPolygonEdge, lerp, pointInPolygon, polygonBounds, polylineLength } from './geometry';
 import type { NaturalFeature } from './natural-features';
-import type { RegionProp, RegionSurface, RegionTerrain, RegionWall } from './region';
+import type { RegionDebris, RegionProp, RegionSurface, RegionTerrain, RegionWall } from './region';
+import { WILD_DROPS, cliffRelief, cliffRock, dropRelief, dropRock } from './wild-hazards';
 import { SLOPE, fbm, smoothstep } from './relief';
 import { stream } from './rng';
 
@@ -298,7 +299,8 @@ export function wildElevation(x: number, y: number): number {
     const w = 1 - smoothstep(lz.pad, outer, d);
     h = h * (1 - w) + level * w;
   }
-  return h;
+  // The lethal cliffs: a face cut down from the lip, and the ground below coming back to the slope.
+  return h - cliffRelief(x, y);
 }
 
 // --- rock ----------------------------------------------------------------------
@@ -375,7 +377,8 @@ const WALLS: readonly RegionWall[] = [
 ];
 
 /** Bare rock at a point, 0..1: the band, the couloir walls, the spine's east cliffs and the steep summit faces. */
-function wildRock(x: number, y: number): number {
+/** The mountain's own rock: bands, the Fang, the spine, outcrops and the summit block. */
+function mountainRock(x: number, y: number): number {
   const p = { x, y };
   let rock = 0;
   for (const line of BAND_LINES) {
@@ -398,10 +401,16 @@ function wildRock(x: number, y: number): number {
   return Math.min(1, rock);
 }
 
+/** Rock showing anywhere: the mountain's own, and the faces of the cliffs and drops. */
+function wildRock(x: number, y: number): number {
+  return Math.max(mountainRock(x, y), cliffRock(x, y), dropRock(x, y));
+}
+
 /** Visible height: the relief, raised where the rock stands proud, and crags on the band. */
 export function wildTerrainHeight(x: number, y: number): number {
   let h = wildElevation(x, y);
-  const rock = wildRock(x, y);
+  // Rough rock relief on the mountain's own rock; a cliff's or drop's face keeps the shape its relief gives it.
+  const rock = mountainRock(x, y);
   if (rock > 0) h += rock * (14 + 18 * fbm(x / 60 + 3, y / 70 + 1));
   for (const f of WILD_FEATURES) {
     const reach = f.width + Math.max(f.runup, f.tail);
@@ -415,7 +424,7 @@ export function wildTerrainHeight(x: number, y: number): number {
     if (u >= 1 || Math.abs(v) >= 1) continue;
     h += f.rise * (0.5 + 0.5 * Math.cos(Math.PI * u)) * (1 - v * v) ** 2;
   }
-  return h;
+  return h + dropRelief(x, y);
 }
 
 // --- slope ---------------------------------------------------------------------
@@ -562,19 +571,104 @@ export function wildScenery(): readonly RegionProp[] {
       const density = wildForest(p.x, p.y);
       const roll = rng.next();
       if (density > 0 && roll < density) {
-        if (wildOpenSnow(p, 18) || wildRock(p.x, p.y) > 0.2 || insideRock(p, 24) || inGuideLane(p)) continue;
+        if (wildOpenSnow(p, 18) || wildRock(p.x, p.y) > 0.2 || insideRock(p, 24) || inGuideLane(p) || nearDrop(p, 20)) continue;
         const near = p.y - wildTreeline(p.x);
         const kind: RegionProp['kind'] = near < 160 ? (rng.chance(0.5) ? 'krummholz' : 'spruce') : rng.chance(0.18) ? 'old-spruce' : 'spruce';
         out.push({ kind, variant: rng.int(0, 3), pos: p, scale: kind === 'old-spruce' ? rng.range(1.15, 1.4) : rng.range(0.85, 1.15) });
         continue;
       }
       // Boulders on the open alpine faces, never on a route's line or a landing bench.
-      if (density === 0 && roll > 0.985 && p.y > crestY(p.x) + 200 && !wildOpenSnowStrict(p) && !inCouloir(p) && !insideRock(p, 30)) {
+      if (density === 0 && roll > 0.985 && p.y > crestY(p.x) + 200 && !wildOpenSnowStrict(p) && !inCouloir(p) && !insideRock(p, 30) && !nearDrop(p, 40)) {
         out.push({ kind: 'rock', variant: rng.int(0, 1), pos: p, scale: rng.range(0.7, 1.2) });
       }
     }
   }
   planted = out;
+  return out;
+}
+
+/** On or close round a small drop: its shelf, lip and landing stay open snow. */
+function nearDrop(p: Vec, margin: number): boolean {
+  return WILD_DROPS.some((d) => dist(p, d.lip) < d.width + d.runup + margin);
+}
+
+// --- downed timber ------------------------------------------------------------------
+
+/** The easy way off the lower mountain: kept clear of downed timber, as a guide keeps their exit. */
+const EASY_EXIT = LOWER;
+
+let debris: RegionDebris[] | null = null;
+
+/**
+ * What the old forest has dropped: fallen trunks, trunks buried under the snow, trees leaning on their neighbours,
+ * piles of branches, rocks between the trees and stumps. Placed once from a fixed stream, in the thick timber off the
+ * easy exit, more of it off the lines and some on the expert glades. Never across a route's own line: within a
+ * lane each side of every line nothing lies, so the line itself is always ridable.
+ */
+export function wildDebris(): readonly RegionDebris[] {
+  if (debris) return debris;
+  const rng = stream('wild-mountain', 'debris');
+  const trees = wildScenery().filter((p) => p.kind !== 'rock');
+  const cell = 80;
+  const grid = new Map<number, Vec[]>();
+  const key = (x: number, y: number): number => Math.floor(y / cell) * 4096 + Math.floor(x / cell);
+  for (const t of trees) {
+    const k = key(t.pos.x, t.pos.y);
+    const list = grid.get(k);
+    if (list) list.push(t.pos);
+    else grid.set(k, [t.pos]);
+  }
+  const trunkGap = (a: Vec, b: Vec): number => {
+    let best = Infinity;
+    const minX = Math.min(a.x, b.x) - cell;
+    const maxX = Math.max(a.x, b.x) + cell;
+    const minY = Math.min(a.y, b.y) - cell;
+    const maxY = Math.max(a.y, b.y) + cell;
+    for (let gy = Math.floor(minY / cell); gy <= Math.floor(maxY / cell); gy++) {
+      for (let gx = Math.floor(minX / cell); gx <= Math.floor(maxX / cell); gx++) {
+        for (const t of grid.get(gy * 4096 + gx) ?? []) best = Math.min(best, closestPointOnPolyline(t, [a, b]).distance);
+      }
+    }
+    return best;
+  };
+  const out: RegionDebris[] = [];
+  const placed: Vec[] = [];
+  const LANE = 34;
+  for (let y = 2400; y < VALLEY.from - 40; y += 64) {
+    for (let x = 120; x < WILD.width - 120; x += 64) {
+      const p = { x: x + rng.range(-26, 26), y: y + rng.range(-26, 26) };
+      const forest = wildForest(p.x, p.y);
+      const roll = rng.next();
+      const kindRoll = rng.next();
+      const angle = rng.range(0, Math.PI);
+      const size = rng.next();
+      if (forest < 0.3) continue;
+      // Thicker timber drops more, and the glades' old growth most of all.
+      const glades = pointInPolygon(p, GHOST_GLADES);
+      if (roll > (glades ? 0.2 : 0.11) * forest) continue;
+      let line = Infinity;
+      for (const id of WILD_ROUTE_IDS) line = Math.min(line, closestPointOnPolyline(p, WILD_ROUTES[id].line).distance);
+      if (line < LANE + 30) continue;
+      if (closestPointOnPolyline(p, EASY_EXIT).distance < 190) continue;
+      if (meadowClearance(p) > -30 || insideRock(p, 30) || nearDrop(p, 40) || wildRock(p.x, p.y) > 0.1) continue;
+      if (placed.some((q) => dist(p, q) < 46)) continue;
+      const kind: RegionDebris['kind'] = kindRoll < 0.42 ? 'log' : kindRoll < 0.58 ? 'buried-log' : kindRoll < 0.68 ? 'leaning' : kindRoll < 0.8 ? 'branches' : kindRoll < 0.92 ? 'rock' : 'stump';
+      const round = kind === 'rock' || kind === 'stump' || kind === 'branches';
+      const half = round ? 0 : kind === 'leaning' ? 24 + size * 12 : 20 + size * 22;
+      const a = { x: p.x - Math.cos(angle) * half, y: p.y - Math.sin(angle) * half };
+      const b = { x: p.x + Math.cos(angle) * half, y: p.y + Math.sin(angle) * half };
+      const r = kind === 'rock' ? 5 + size * 4 : kind === 'stump' ? 3.2 : kind === 'branches' ? 6 + size * 3 : kind === 'buried-log' ? 2.4 : 2.8 + size * 1.2;
+      // Fallen between the trunks, not through them.
+      if (trunkGap(a, b) < r + 7) continue;
+      let lineGap = Infinity;
+      for (const id of WILD_ROUTE_IDS) lineGap = Math.min(lineGap, closestPointOnPolyline(a, WILD_ROUTES[id].line).distance, closestPointOnPolyline(b, WILD_ROUTES[id].line).distance);
+      if (lineGap < LANE + r) continue;
+      const height = kind === 'log' ? 2.2 + size * 1.6 : kind === 'buried-log' ? 1.1 : kind === 'leaning' ? 14 : kind === 'branches' ? 2.2 : kind === 'rock' ? 4 + size * 4 : 2.4;
+      placed.push(p);
+      out.push({ id: out.length, kind, a, b, r, height });
+    }
+  }
+  debris = out;
   return out;
 }
 
@@ -639,8 +733,9 @@ export const WILD_TERRAIN: RegionTerrain = {
   openSnow: wildOpenSnow,
   routeClearance: () => -1000,
   baseSurface: wildSurface,
-  features: WILD_FEATURES,
+  features: [...WILD_FEATURES, ...WILD_DROPS],
   steepAt: inCouloir,
+  debris: wildDebris,
 };
 
 // --- measuring -----------------------------------------------------------------

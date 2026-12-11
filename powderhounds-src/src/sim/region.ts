@@ -30,6 +30,20 @@ export interface RegionWall {
   half: (t: number) => number;
 }
 
+/**
+ * Something the forest has dropped that a rider can hit: a fallen trunk from `a` to `b`, or a round thing at `a`
+ * (`b` the same point). `r` is its half thickness on the snow and `height` how far it stands above it: a rider in
+ * the air higher than that passes over. A leaning tree's top is above head height; only its lower length is in the way.
+ */
+export interface RegionDebris {
+  id: number;
+  kind: 'log' | 'buried-log' | 'leaning' | 'branches' | 'rock' | 'stump';
+  a: Vec;
+  b: Vec;
+  r: number;
+  height: number;
+}
+
 export type RegionSurface = 'groomed' | 'powder' | 'deep' | 'wind-packed' | 'tracked';
 
 /**
@@ -68,6 +82,8 @@ export interface RegionTerrain {
   readonly features: readonly NaturalFeature[];
   /** Steep enough that the region calls it technical whatever the pitch says. */
   steepAt(p: Vec): boolean;
+  /** Downed timber and rocks between the trees, with real collision. Left out, there is none. */
+  debris?(): readonly RegionDebris[];
 }
 
 let active: RegionTerrain | null = null;
