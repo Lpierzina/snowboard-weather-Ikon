@@ -15,7 +15,7 @@ import { clamp } from './geometry';
 import type { NaturalFeature } from './natural-features';
 import { featureCoordinates } from './natural-features';
 import { nearestObstacle } from './obstacles';
-import { AIR_GRAVITY, groundAt, groundGrade } from './ride-air';
+import { AIR_GRAVITY, groundAt, groundGrade, launchKick } from './ride-air';
 import type { RiderStyle } from './heli-drop-plan';
 import type { Surface } from './snow';
 import { cliffMargin, lethalCliffAt, type WildDrop } from './wild-hazards';
@@ -39,7 +39,7 @@ export function forecastFlight(feature: NaturalFeature, speed: number): FlightFo
   const f = feature.forward;
   const at = { x: feature.lip.x - f.x * 1.5, y: feature.lip.y - f.y * 1.5 };
   const grade = groundGrade(at, f, 5, 0.5);
-  const kick = clamp(6 + speed * 0.11, 10, 17);
+  const kick = launchKick(speed, feature);
   let z = groundAt(at) + 0.025;
   let vertical = speed * grade + kick;
   let peak = 0;

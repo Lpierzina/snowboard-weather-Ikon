@@ -15,7 +15,7 @@ import { HELI_DROP_SEED, SCENARIOS, canonicalSeed, scenarioKind } from '../src/s
 import { SnowField } from '../src/sim/snow';
 import type { SnowConditions } from '../src/sim/snow';
 import { TRICKS, advanceTrick, pickTrick, scoreTrick, startTrick, trickAtTouchdown } from '../src/sim/tricks';
-import { LETHAL_CLIFFS, WILD_DROPS, cliffMargin, lethalCliffAt, readCliff } from '../src/sim/wild-hazards';
+import { DROP_LANDING, LETHAL_CLIFFS, WILD_DROPS, cliffMargin, lethalCliffAt, readCliff } from '../src/sim/wild-hazards';
 import { WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, wildDebris, wildTerrainHeight } from '../src/sim/wild-mountain';
 import { DT, doChecklist, flyToRouteBoard, stepFor, waitForDescent } from './heli-drive';
 
@@ -126,9 +126,15 @@ describe('small drops', () => {
       const near = WILD_ROUTE_IDS.map((id) => ({ id, gap: closestPointOnPolyline(d.lip, WILD_ROUTES[id].line).distance })).sort((a, b) => a.gap - b.gap)[0];
       expect(near.gap, d.id).toBeLessThan(WILD_ROUTES[near.id].corridor * 0.4);
       expect(d.lip.y).toBeLessThan(6000);
-      const above = wildTerrainHeight(d.lip.x - d.forward.x * 3, d.lip.y - d.forward.y * 3);
-      const below = wildTerrainHeight(d.lip.x + d.forward.x * (d.face + 1), d.lip.y + d.forward.y * (d.face + 1));
-      expect(above - below, d.id).toBeGreaterThan(d.drop * 0.8);
+      // The ground falls the drop's height, lip to the foot of its landing (the Fang apron is nearly flat around it); the face is steeper than the
+      // landing below it, and both steeper than the run-in.
+      const h = (along: number): number => wildTerrainHeight(d.lip.x + d.forward.x * along, d.lip.y + d.forward.y * along);
+      const runIn = (h(-20) - h(-4)) / 16;
+      const face = (h(-1) - h(d.face)) / (d.face + 1);
+      const landing = (h(d.face) - h(d.face + DROP_LANDING)) / DROP_LANDING;
+      expect(h(-3) - h(d.face + DROP_LANDING), d.id).toBeGreaterThan(d.drop * 0.95);
+      expect(face, d.id).toBeGreaterThan(landing);
+      expect(landing, d.id).toBeGreaterThan(runIn);
       wild(() => {
         const around = bypassPoint(d, { x: d.lip.x - d.forward.x * 60 + d.forward.y * 10, y: d.lip.y - d.forward.y * 60 - d.forward.x * 10 });
         expect(clearAt(around, OBSTACLE.rider + 2), `${d.id} way round`).toBe(true);
@@ -154,7 +160,8 @@ describe('small drops', () => {
         if (out.landing) landing = out.landing.quality;
       }
       expect(launched).toBe(true);
-      expect(landing).not.toBeNull();
+      // A drop's landing falls away under the rider: rolled off squarely at speed, it lands clean.
+      expect(landing).toBe('clean');
       expect(featureAhead(start, d.forward, 60)?.id).toBe(d.id);
     });
   });
@@ -227,17 +234,20 @@ describe('tricks', () => {
   });
 
   it('goes entry, execution, recovery, landing prep; a trick finished in time lands clean, one held into the snow does not', () => {
+    const g = TRICKS.grab;
     const grab = startTrick('grab', 1, 2);
-    advanceTrick(grab, 0.05);
+    advanceTrick(grab, g.entry / 2);
     expect(grab.phase).toBe('entry');
     expect(trickAtTouchdown(grab, 'ski').penalty).toBe(2);
-    advanceTrick(grab, 0.2);
+    advanceTrick(grab, g.entry);
     expect(grab.phase).toBe('execution');
-    advanceTrick(grab, 0.25);
+    advanceTrick(grab, g.execution);
     expect(grab.phase).toBe('recovery');
     expect(trickAtTouchdown(grab, 'ski').penalty).toBe(1);
-    advanceTrick(grab, 0.2);
+    advanceTrick(grab, g.recovery);
     expect(grab.phase).toBe('prep');
+    // Done in the half second a small drop gives.
+    expect(g.entry + g.execution + g.recovery).toBeLessThan(0.4);
     expect(trickAtTouchdown(grab, 'ski')).toMatchObject({ penalty: 0, completed: true });
     const spin = startTrick('spin', 1, 3);
     advanceTrick(spin, 0.3);
@@ -387,6 +397,39 @@ describe('a fall from a lethal cliff', () => {
     }
     expect(sim.hd.freeride.fatal).toBeNull();
     expect(sim.hd.freeride.warning ?? sim.hd.freeride.leadership.cliffSeconds).toBeTruthy();
+  });
+
+  it('the foot of a face is ordinary snow: reached from below, nothing falls and nothing warns', () => {
+    const sim = onTheMountain();
+    const c = LETHAL_CLIFFS.find((x) => x.id === 'spine-east-face')!;
+    const foot = overCliff(c.id, 0.5, c.depth + 30);
+    expect(lethalCliffAt(foot)).toBeNull();
+    expect(cliffMargin(foot)).toBeNull();
+    sim.state.player.pos = foot;
+    for (let i = 0; i < 30; i++) sim.step(DT);
+    expect(sim.hd.freeride.fatal).toBeNull();
+  });
+
+  it('airing off a lethal lip is going over it: the fall is the same in the air as on the snow', () => {
+    const sim = onTheMountain();
+    const c = LETHAL_CLIFFS.find((x) => x.id === 'bowl-sidewall')!;
+    const ride = sim.state.player.ride!;
+    sim.state.player.pos = overCliff(c.id, 0.5, -8);
+    ride.pos = { ...sim.state.player.pos };
+    expect(sim.hd.freeride.fatal).toBeNull();
+    ride.speed = 40;
+    expect(sim.requestRidePop()).toBe(true);
+    // Popped at speed facing over the edge: the air carries the Lead out past the lip.
+    ride.heading = Math.atan2(c.toward.y, c.toward.x);
+    let airborne = false;
+    stepFor(sim, 3, () => {
+      sim.setMoveInput(c.toward);
+      airborne ||= !!sim.state.player.ride?.air;
+      return sim.hd.freeride.fatal !== null;
+    });
+    expect(airborne).toBe(true);
+    expect(sim.hd.freeride.fatal?.who).toBe('lead');
+    expect(sim.hd.freeride.fatal?.cliff).toBe(c.name);
   });
 
   it('Moxie is never hurt: she stops at a lethal lip', () => {

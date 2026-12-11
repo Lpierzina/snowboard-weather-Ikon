@@ -54,7 +54,7 @@ import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
-import { cliffMargin, lethalCliffAt, type LethalCliff } from './wild-hazards';
+import { cliffMargin, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
 import { bypassPoint, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
 import { featureAhead, featureCoordinates, type NaturalFeature } from './natural-features';
 import { scoreTrick } from './tricks';
@@ -1205,6 +1205,7 @@ export class HeliDropSim extends MissionSim {
   }
 
   private startDescent(): void {
+    this.leadPrev = null;
     const hd = this.hd;
     const s = this.state;
     const route = this.route as WildRoute;
@@ -1540,6 +1541,8 @@ export class HeliDropSim extends MissionSim {
   /** Edges the Lead has set in the last few seconds: linked turns carried into a jump. */
   private leadCarves = 0;
   private leadEdges: { edge: number; at: number }[] = [];
+  /** Where the Lead was last step, to tell going over a lip from arriving at the foot of a face. */
+  private leadPrev: Vec | null = null;
 
   /**
    * Every step, whoever is playing: the Lead against the lethal cliffs. Close above a lip it is shown and felt;
@@ -1557,7 +1560,10 @@ export class HeliDropSim extends MissionSim {
       this.leadEdges = this.leadEdges.filter((e) => now - e.at < 4);
       this.leadCarves = Math.max(0, this.leadEdges.length - 1);
     }
-    const cliff = p.mode === 'ski' && !ride?.air ? lethalCliffAt(p.pos) : null;
+    // On the face, or over the lip since the last step, on the snow or in the air: a fall from the cliff.
+    const prev = this.leadPrev ?? p.pos;
+    this.leadPrev = { ...p.pos };
+    const cliff = p.mode === 'ski' ? (ride?.air ? wentOver(prev, p.pos) : lethalCliffAt(p.pos) ?? wentOver(prev, p.pos)) : null;
     if (cliff) {
       this.fatality('lead', cliff, p.pos);
       return;
@@ -1809,7 +1815,7 @@ export class HeliDropSim extends MissionSim {
       const heading = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
       const soon = add(ride.pos, scale(heading, Math.max(12, ride.speed * 0.9)));
       const edge = cliffMargin(soon);
-      if (lethalCliffAt(soon) || (edge && edge.gap < 14)) {
+      if (lethalCliffAt(soon) || wentOver(ride.pos, soon) || (edge && edge.gap < 14)) {
         brake = true;
         aim = track;
       }
@@ -1830,7 +1836,7 @@ export class HeliDropSim extends MissionSim {
       if (out.hit && (out.impact ?? 0) > 14 && out.hit.kind !== 'edge') hd.freeride.leadership.collisions++;
       if (out.landing) this.guestLanded(g, r, out);
       // Over the edge of a lethal cliff: only a path that went there gets there.
-      const cliff = lethalCliffAt(g.pos);
+      const cliff = lethalCliffAt(g.pos) ?? wentOver(sub(g.pos, scale(g.facing, Math.max(moved, out.moved ?? 0))), g.pos);
       if (cliff) {
         this.fatality(g.id, cliff, g.pos);
         return;

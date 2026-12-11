@@ -33,13 +33,15 @@ export interface TrickDef {
 
 const SPIN = Math.PI * 2;
 
+// A grab or a tweak is quick: started as the Lead leaves the lip, it is done in the half second a small drop gives.
+// A 360 takes most of a second: it wants the bigger air of a pop off a drop.
 export const TRICKS: Record<TrickId, TrickDef> = {
-  grab: { id: 'grab', name: 'Mute Grab', kind: 'ski', entry: 0.1, execution: 0.32, recovery: 0.14, rotation: 0, points: 100, shows: 'Grab pose (still)' },
-  spread: { id: 'spread', name: 'Spread Eagle', kind: 'ski', entry: 0.1, execution: 0.3, recovery: 0.16, rotation: 0, points: 110, shows: 'Spread pose (still)' },
-  tweak: { id: 'tweak', name: 'Tweak', kind: 'ski', entry: 0.12, execution: 0.34, recovery: 0.16, rotation: 0, points: 140, shows: 'Tweaked pose (still)' },
+  grab: { id: 'grab', name: 'Mute Grab', kind: 'ski', entry: 0.06, execution: 0.2, recovery: 0.1, rotation: 0, points: 100, shows: 'Grab pose (still)' },
+  spread: { id: 'spread', name: 'Spread Eagle', kind: 'ski', entry: 0.06, execution: 0.2, recovery: 0.1, rotation: 0, points: 110, shows: 'Spread pose (still)' },
+  tweak: { id: 'tweak', name: 'Tweak', kind: 'ski', entry: 0.08, execution: 0.24, recovery: 0.1, rotation: 0, points: 140, shows: 'Tweaked pose (still)' },
   spin: { id: 'spin', name: '360', kind: 'ski', entry: 0.08, execution: 0.62, recovery: 0.12, rotation: SPIN, points: 240, shows: 'Full turn of the figure' },
-  indy: { id: 'indy', name: 'Indy Grab', kind: 'board', entry: 0.1, execution: 0.32, recovery: 0.14, rotation: 0, points: 110, shows: 'Grab pose (still)' },
-  method: { id: 'method', name: 'Method', kind: 'board', entry: 0.12, execution: 0.36, recovery: 0.16, rotation: 0, points: 160, shows: 'Method pose (still)' },
+  indy: { id: 'indy', name: 'Indy Grab', kind: 'board', entry: 0.06, execution: 0.2, recovery: 0.1, rotation: 0, points: 110, shows: 'Grab pose (still)' },
+  method: { id: 'method', name: 'Method', kind: 'board', entry: 0.08, execution: 0.24, recovery: 0.1, rotation: 0, points: 160, shows: 'Method pose (still)' },
 };
 
 /** The four a skier picks from and the four a snowboarder picks from, by stick: neutral, up, either side, down. */

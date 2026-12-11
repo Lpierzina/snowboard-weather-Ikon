@@ -136,7 +136,23 @@ export function cliffRock(x: number, y: number): number {
 export function lethalCliffAt(p: Vec): LethalCliff | null {
   for (const c of LETHAL_CLIFFS) {
     const r = readCliff(c, p);
-    if (r && r.full >= 0.5 && r.beyond > 0 && r.beyond < c.depth + c.runout * 0.5) return c;
+    // Only the face itself: anyone there went over the lip. The ground at the foot of the face and on the run-out
+    // below is ordinary snow, reached from below or round the ends without any fall.
+    if (r && r.full >= 0.5 && r.beyond > 0 && r.beyond < c.depth) return c;
+  }
+  return null;
+}
+
+/**
+ * The cliff whose lip a move from `from` to `to` went over, on the snow or in the air: from the top side of the lip
+ * to past it, where the cliff stands full height. Airing off the lip is going over it too. Coming to the foot of a
+ * face from below crosses no lip.
+ */
+export function wentOver(from: Vec, to: Vec): LethalCliff | null {
+  for (const c of LETHAL_CLIFFS) {
+    const a = readCliff(c, from);
+    const b = readCliff(c, to);
+    if (a && b && a.beyond <= 0 && b.beyond > 0 && b.beyond < c.depth && Math.min(a.full, b.full) >= 0.5) return c;
   }
   return null;
 }
@@ -151,7 +167,8 @@ export function cliffMargin(p: Vec): { cliff: LethalCliff; gap: number } | null 
     const r = readCliff(c, p);
     if (!r || r.full < 0.3) continue;
     const gap = -r.beyond;
-    if (gap > 260 || r.beyond > c.depth + c.runout * 0.5) continue;
+    // Below the face there is nothing to fall from: no warning there.
+    if (gap > 260 || r.beyond >= c.depth) continue;
     if (!best || gap < best.gap) best = { cliff: c, gap };
   }
   return best;
@@ -194,18 +211,27 @@ export const WILD_DROPS: readonly WildDrop[] = [
 ];
 
 /** The ground the drops raise and cut, in height units: a shelf above each lip and its face below it. */
+/** How far below the face the landing runs, steeper than the run-in, before the slope takes over again. */
+export const DROP_LANDING = 26;
+/** The share of a drop's height the face itself carries; the landing below it falls the rest. */
+const FACE_SHARE = 0.55;
+
 export function dropRelief(x: number, y: number): number {
   let h = 0;
   for (const d of WILD_DROPS) {
-    const reach = d.width + d.runup + 4;
+    const reach = d.width + d.runup + DROP_LANDING + 4;
     if (Math.abs(x - d.lip.x) > reach || Math.abs(y - d.lip.y) > reach) continue;
     const ax = x - d.lip.x;
     const ay = y - d.lip.y;
     const along = ax * d.forward.x + ay * d.forward.y;
     const side = Math.abs(ax * d.forward.y - ay * d.forward.x) / d.width;
-    if (side >= 1 || along < -d.runup || along > d.face) continue;
+    if (side >= 1 || along < -d.runup || along > d.face + DROP_LANDING) continue;
     const across = 1 - smoothstep(0.62, 1, side);
-    const shelf = along <= -1 ? smoothstep(-d.runup, -1, along) : 1 - smoothstep(-1, d.face, along);
+    // A shelf up to the lip; the face falls most of the drop; the landing below falls the rest, steep, as a cliff
+    // drop's landing is: the rider meets snow falling away under them rather than flat ground.
+    const shelf = along <= -1 ? smoothstep(-d.runup, -1, along)
+      : along <= d.face ? 1 - FACE_SHARE * smoothstep(-1, d.face, along)
+        : (1 - FACE_SHARE) * (1 - smoothstep(d.face, d.face + DROP_LANDING, along));
     h += d.drop * shelf * across;
   }
   return h;

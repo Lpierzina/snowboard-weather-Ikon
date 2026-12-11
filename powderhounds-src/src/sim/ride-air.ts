@@ -34,11 +34,21 @@ export function groundGrade(at: Vec, direction: Vec, back = 2, ahead = 2): numbe
   return (groundAt(offset(at, direction, ahead)) - groundAt(offset(at, direction, -back))) / (back + ahead);
 }
 
+/**
+ * How hard a takeoff throws the rider upward: a kicker's ramp more with speed, a pop off flat snow a set amount, and
+ * a rock step with no ramp to it (a drop) hardly at all: the rider rolls off it and the ground falls away.
+ */
+export function launchKick(speed: number, feature: { rise: number } | null): number {
+  if (!feature) return clamp(13 + speed * 0.06, 14, 21);
+  if (feature.rise <= 0) return 3;
+  return clamp(6 + speed * 0.11, 10, 17);
+}
+
 export function launchRide(at: Vec, direction: Vec, speed: number, feature: NaturalFeature | null): AirborneRide | null {
   const grade = groundGrade(at, direction, 5, 0.5);
   if (!Number.isFinite(grade) || Math.abs(grade) > (feature ? 0.95 : 0.73)) return null;
   // The actual approach supplies tangent velocity. Pop/roll adds only vertical separation, never forward speed.
-  const kick = feature ? clamp(6 + speed * 0.11, 10, 17) : clamp(13 + speed * 0.06, 14, 21);
+  const kick = launchKick(speed, feature);
   const startZ = groundAt(at);
   return { z: startZ + 0.025, startZ, vertical: speed * grade + kick, height: 0.025, peak: 0, pitch: Math.atan(grade),
     duration: 0, feature: feature?.id ?? null };
