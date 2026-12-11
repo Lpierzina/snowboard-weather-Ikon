@@ -5,6 +5,7 @@
 
 import type { Vec } from './geometry';
 import { pointInPolygon } from './geometry';
+import { activeTerrain } from './region';
 import { KESTREL_RIBS, LIFT, TREELINE_BAND, WORLD, ZONES, gullyFloor, treelineY } from './resort';
 
 // --- deterministic value noise ----------------------------------------------
@@ -132,6 +133,8 @@ function ribX(rib: readonly Vec[], y: number): number | null {
  * riding rules use. World coordinates stay the authority: +y is always downhill, and the relief only bends that.
  */
 export function elevation(x: number, y: number): number {
+  const region = activeTerrain();
+  if (region) return region.elevation(x, y);
   let h = (WORLD.height - y) * 0.42;
 
   // The summit ridge: a swell under the skyline and a drop behind it.
@@ -191,6 +194,8 @@ export function elevation(x: number, y: number): number {
  * meadows; broken stands and clearings in Spruce Glades; nothing above the line.
  */
 export function forestDensity(x: number, y: number): number {
+  const region = activeTerrain();
+  if (region) return region.forestDensity(x, y);
   const below = y - treelineY(x);
   if (below < TREELINE_BAND.below) return 0;
   const broad = fbm(x / 420 + 3.1, y / 420 + 7.7);
@@ -258,6 +263,8 @@ function corner(ix: number, iy: number): number {
 
 /** The slope under a point: the same answer every time, for the same point. */
 export function slopeAt(p: Vec): Slope {
+  const region = activeTerrain();
+  if (region) return region.slopeAt(p);
   const u = Math.max(0, Math.min(COLS - 1.001, p.x / SLOPE.cell));
   const v = Math.max(0, Math.min(ROWS - 1.001, p.y / SLOPE.cell));
   const ix = Math.floor(u);
@@ -277,6 +284,8 @@ export function slopeAt(p: Vec): Slope {
 
 /** How exposed a spot is to the ridge wind, 0..1: the crest, the spur the chair climbs, and little else. */
 export function windExposure(p: Vec): number {
+  const region = activeTerrain();
+  if (region) return region.windExposure(p);
   const below = p.y - crestY(p.x);
   if (below < 0 || p.y > treelineY(p.x) - 60) return 0;
   const liftX = LIFT.base.x + ((LIFT.top.x - LIFT.base.x) * (LIFT.base.y - p.y)) / (LIFT.base.y - LIFT.top.y);

@@ -7,6 +7,7 @@
 
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, distanceToPolygonEdge, lerp, pointAlong, pointInPolygon, polylineLength } from './geometry';
+import { activeTerrain } from './region';
 
 export const WORLD = { width: 3200, height: 4800 } as const;
 
@@ -137,6 +138,8 @@ export const SPRUCE_LINE: readonly (readonly Vec[])[] = [
 
 /** Treeline height at a given x: trees grow below (greater y than) this line. */
 export function treelineY(x: number): number {
+  const region = activeTerrain();
+  if (region) return region.treelineY(x);
   const pts = [...SPRUCE_LINE[0], ...SPRUCE_LINE[1]];
   if (x <= pts[0].x) return pts[0].y - (pts[0].x - x) * 0.1;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -845,6 +848,8 @@ export const ITINERARIES: readonly Itinerary[] = [
 // ---------------------------------------------------------------------------
 
 export function zoneAt(p: Vec): Zone | null {
+  // The resort's sectors are the resort's: no other mountain has them.
+  if (activeTerrain()) return null;
   for (const id of Object.keys(ZONES) as ZoneId[]) {
     if (pointInPolygon(p, ZONES[id].polygon)) return ZONES[id];
   }
@@ -852,10 +857,13 @@ export function zoneAt(p: Vec): Zone | null {
 }
 
 export function inRock(p: Vec): boolean {
+  const region = activeTerrain();
+  if (region) return region.inRock(p);
   return ROCKS.some((r) => pointInPolygon(p, r.polygon));
 }
 
 export function inBuilding(p: Vec, margin = 0): boolean {
+  if (activeTerrain()) return false;
   return BUILDINGS.some((b) => {
     const c = LANDMARKS[b.id].pos;
     return Math.abs(p.x - c.x) < b.width / 2 + margin && Math.abs(p.y - c.y) < b.height / 2 + margin;
@@ -864,12 +872,19 @@ export function inBuilding(p: Vec, margin = 0): boolean {
 
 /** Whether someone on foot can stand here. */
 export function walkable(p: Vec): boolean {
+  const region = activeTerrain();
+  if (region) {
+    const b = region.playBounds;
+    return p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY && !region.inRock(p);
+  }
   if (p.x < PLAY_BOUNDS.minX || p.x > PLAY_BOUNDS.maxX || p.y < PLAY_BOUNDS.minY || p.y > PLAY_BOUNDS.maxY) return false;
   return !inRock(p) && !inBuilding(p);
 }
 
 /** How far inside a route corridor a point sits: positive inside, negative outside. */
 export function routeClearance(p: Vec): number {
+  const region = activeTerrain();
+  if (region) return region.routeClearance(p);
   let best = LIFT_HALF_WIDTH - closestPointOnPolyline(p, [LIFT.base, LIFT.top]).distance;
   best = Math.max(best, AID_BAY.clearing - Math.hypot(p.x - AID_BAY_CENTER.x, p.y - AID_BAY_CENTER.y));
   // Hillshade calls this for the whole mountain. If the enclosing box is already
@@ -892,6 +907,8 @@ export function routeClearance(p: Vec): number {
  * stays on open snow never runs through a tree or a rock.
  */
 export function openSnow(p: Vec, margin = 0): boolean {
+  const region = activeTerrain();
+  if (region) return region.openSnow(p, margin);
   if (routeClearance(p) >= margin) return true;
   // The glade lane is narrowest where it passes through the Spruce Line rows at the gate.
   if (Math.hypot(p.x - GLADE_LANE[0].x, p.y - GLADE_LANE[0].y) <= GLADE_GATE_CLEARING - margin) return true;

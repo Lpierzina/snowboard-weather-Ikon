@@ -8,6 +8,8 @@ import { closestPointOnPolyline } from './geometry';
 import { windExposure } from './relief';
 import type { ZoneId } from './resort';
 import { EDGES, LIFT, LIFT_HALF_WIDTH, RUN_HALF_WIDTH, WORLD, treelineY, zoneAt } from './resort';
+import type { RegionId } from './region';
+import { activeTerrain } from './region';
 import type { Scenario } from './scenario';
 
 export type Surface = 'groomed' | 'powder' | 'deep' | 'wind-packed' | 'tracked';
@@ -74,6 +76,8 @@ export function conditionsOf(scenario: Scenario, windKmh: number): SnowCondition
 
 /** The surface with nobody having ridden it yet. */
 export function baseSurface(p: Vec, cond: SnowConditions): Surface {
+  const region = activeTerrain();
+  if (region) return region.baseSurface(p, cond.windKmh);
   let packed: Surface | null = null;
   for (const e of EDGES) {
     // A rated run is nobody's road and sees too few riders to pack: it keeps the snow that fell on it.
@@ -100,6 +104,13 @@ export function baseSurface(p: Vec, cond: SnowConditions): Surface {
   return 'powder';
 }
 
+interface Grid {
+  cols: number;
+  rows: number;
+  base: Uint8Array;
+  passes: Uint8Array;
+}
+
 const SURFACES: readonly Surface[] = ['groomed', 'powder', 'deep', 'wind-packed', 'tracked'];
 
 /**
@@ -107,12 +118,23 @@ const SURFACES: readonly Surface[] = ['groomed', 'powder', 'deep', 'wind-packed'
  * tracked snow. Surfaces are worked out once per patch and kept, so asking is cheap.
  */
 export class SnowField {
-  private readonly cols = Math.ceil(WORLD.width / SNOW_RULES.cell);
-  private readonly rows = Math.ceil(WORLD.height / SNOW_RULES.cell);
-  private readonly base = new Uint8Array(this.cols * this.rows);
-  private readonly passes = new Uint8Array(this.cols * this.rows);
+  /** One grid per mountain, made the first time a rider is on it. Tracks on one never show on the other. */
+  private readonly grids = new Map<RegionId, Grid>();
 
   constructor(private cond: SnowConditions) {}
+
+  private grid(): Grid {
+    const region = activeTerrain();
+    const id = region ? region.id : 'resort';
+    let g = this.grids.get(id);
+    if (!g) {
+      const cols = Math.ceil((region ? region.width : WORLD.width) / SNOW_RULES.cell);
+      const rows = Math.ceil((region ? region.height : WORLD.height) / SNOW_RULES.cell);
+      g = { cols, rows, base: new Uint8Array(cols * rows), passes: new Uint8Array(cols * rows) };
+      this.grids.set(id, g);
+    }
+    return g;
+  }
 
   /** The wind has changed with the weather: surfaces that depend on it are read again. Tracks stay. */
   setWind(windKmh: number): void {
@@ -121,26 +143,27 @@ export class SnowField {
       return;
     }
     this.cond = { ...this.cond, windKmh };
-    this.base.fill(0);
+    for (const g of this.grids.values()) g.base.fill(0);
   }
 
-  private index(p: Vec): number {
-    const cx = Math.max(0, Math.min(this.cols - 1, Math.floor(p.x / SNOW_RULES.cell)));
-    const cy = Math.max(0, Math.min(this.rows - 1, Math.floor(p.y / SNOW_RULES.cell)));
-    return cy * this.cols + cx;
+  private index(g: Grid, p: Vec): number {
+    const cx = Math.max(0, Math.min(g.cols - 1, Math.floor(p.x / SNOW_RULES.cell)));
+    const cy = Math.max(0, Math.min(g.rows - 1, Math.floor(p.y / SNOW_RULES.cell)));
+    return cy * g.cols + cx;
   }
 
   surfaceAt(p: Vec): Surface {
-    const i = this.index(p);
-    let code = this.base[i];
+    const g = this.grid();
+    const i = this.index(g, p);
+    let code = g.base[i];
     if (code === 0) {
       const c = SNOW_RULES.cell;
       const centre = { x: (Math.floor(p.x / c) + 0.5) * c, y: (Math.floor(p.y / c) + 0.5) * c };
       code = SURFACES.indexOf(baseSurface(centre, this.cond)) + 1;
-      this.base[i] = code;
+      g.base[i] = code;
     }
     const surface = SURFACES[code - 1];
-    if ((surface === 'powder' || surface === 'deep') && this.passes[i] >= SNOW_RULES.trackedAfter) return 'tracked';
+    if ((surface === 'powder' || surface === 'deep') && g.passes[i] >= SNOW_RULES.trackedAfter) return 'tracked';
     return surface;
   }
 
@@ -150,13 +173,15 @@ export class SnowField {
 
   /** A rider has moved from `from` to `to`: each new patch they enter counts one pass. */
   ride(from: Vec, to: Vec): void {
-    const i = this.index(to);
-    if (i === this.index(from)) return;
-    if (this.passes[i] < 255) this.passes[i]++;
+    const g = this.grid();
+    const i = this.index(g, to);
+    if (i === this.index(g, from)) return;
+    if (g.passes[i] < 255) g.passes[i]++;
   }
 
   /** How many times a patch has been ridden. */
   passesAt(p: Vec): number {
-    return this.passes[this.index(p)];
+    const g = this.grid();
+    return g.passes[this.index(g, p)];
   }
 }

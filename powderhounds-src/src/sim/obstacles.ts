@@ -8,6 +8,8 @@ import type { Vec } from './geometry';
 import { closestPointOnPolyline, distanceToPolygonEdge, polygonBounds, polylineLength } from './geometry';
 import { slopeAt } from './relief';
 import { HOURGLASS_CLIFFS, KESTREL_RIBS, PLAY_BOUNDS, ROCKS, inBuilding, inRock, walkable, zoneAt } from './resort';
+import type { RegionId } from './region';
+import { activeRegion, activeTerrain } from './region';
 import type { Prop } from './scenery';
 import { buildScenery } from './scenery';
 
@@ -64,17 +66,32 @@ interface Wall {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
-let props: Prop[] | null = null;
-let obstacles: Obstacle[] = [];
-let grid = new Map<number, Obstacle[]>();
-let walls: Wall[] = [];
+interface ObstacleWorld {
+  obstacles: Obstacle[];
+  grid: Map<number, Obstacle[]>;
+  walls: Wall[];
+}
+
+/** One grid per mountain, built the first time that mountain is asked about and kept. */
+const worlds = new Map<RegionId, ObstacleWorld>();
 
 const key = (cx: number, cy: number): number => cy * 4096 + cx;
 
-function build(): void {
-  props = buildScenery();
-  obstacles = [];
-  grid = new Map();
+function world(): ObstacleWorld {
+  const id = activeRegion();
+  let w = worlds.get(id);
+  if (!w) {
+    w = build();
+    worlds.set(id, w);
+  }
+  return w;
+}
+
+function build(): ObstacleWorld {
+  const region = activeTerrain();
+  const props: readonly Prop[] = region ? region.scenery() : buildScenery();
+  const obstacles: Obstacle[] = [];
+  const grid = new Map<number, Obstacle[]>();
   props.forEach((p, i) => {
     let o: Obstacle;
     if (p.kind === 'rock') o = { prop: i, kind: 'boulder', pos: { x: p.pos.x, y: p.pos.y - 5 * p.scale }, r: OBSTACLE.boulder * p.scale };
@@ -97,28 +114,33 @@ function build(): void {
     const pad = 40;
     return { line, length, half: (along) => half(length > 0 ? along / length : 0), kind: 'cliff', bounds: { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad } };
   };
+  if (region) return { obstacles, grid, walls: region.walls().map((w) => wall(w.line, w.half)) };
   // The painter tapers a rib from its top to its foot and pinches both ends; the wall does the same.
   const pinch = (t: number): number => Math.min(1, 0.3 + Math.min(t, 1 - t) * 7);
-  walls = [
+  const walls = [
     ...KESTREL_RIBS.map((rib) => wall(rib, (t) => (OBSTACLE.ribTop + (OBSTACLE.ribFoot - OBSTACLE.ribTop) * t) * pinch(t))),
     ...HOURGLASS_CLIFFS.map((band) => wall(band, (t) => OBSTACLE.cliff * pinch(t))),
   ];
+  return { obstacles, grid, walls };
+}
+
+/** The play rectangle of the mountain being asked about. */
+function playBounds(): { minX: number; maxX: number; minY: number; maxY: number } {
+  return activeTerrain()?.playBounds ?? PLAY_BOUNDS;
 }
 
 /** Every tree, bush and boulder a rider can hit, in scenery order. */
 export function allObstacles(): readonly Obstacle[] {
-  if (!props) build();
-  return obstacles;
+  return world().obstacles;
 }
 
 function cellAt(p: Vec): readonly Obstacle[] {
-  if (!props) build();
-  return grid.get(key(Math.floor(p.x / OBSTACLE.cell), Math.floor(p.y / OBSTACLE.cell))) ?? [];
+  return world().grid.get(key(Math.floor(p.x / OBSTACLE.cell), Math.floor(p.y / OBSTACLE.cell))) ?? [];
 }
 
 /** Every trunk, bush and boulder standing inside a box, each once. For views: what is around a rider. */
 export function obstaclesIn(minX: number, minY: number, maxX: number, maxY: number): Obstacle[] {
-  if (!props) build();
+  const { grid } = world();
   const found: Obstacle[] = [];
   const c = OBSTACLE.cell;
   for (let cy = Math.floor(minY / c); cy <= Math.floor(maxY / c); cy++) {
@@ -135,7 +157,7 @@ export function obstaclesIn(minX: number, minY: number, maxX: number, maxY: numb
 
 /** The nearest trunk, bush or boulder within `reach` of a point, measured to its surface. */
 export function nearestObstacle(p: Vec, reach: number): { obstacle: Obstacle; gap: number } | null {
-  if (!props) build();
+  const { grid } = world();
   let best: { obstacle: Obstacle; gap: number } | null = null;
   const c = OBSTACLE.cell;
   for (let cy = Math.floor((p.y - reach - 20) / c); cy <= Math.floor((p.y + reach + 20) / c); cy++) {
@@ -150,8 +172,7 @@ export function nearestObstacle(p: Vec, reach: number): { obstacle: Obstacle; ga
 }
 
 function wallHit(p: Vec, radius: number): { normal: Vec; depth: number } | null {
-  if (!props) build();
-  for (const w of walls) {
+  for (const w of world().walls) {
     const b = w.bounds;
     if (p.x < b.minX || p.x > b.maxX || p.y < b.minY || p.y > b.maxY) continue;
     const hit = closestPointOnPolyline(p, w.line);
@@ -224,7 +245,8 @@ export function moveThrough(from: Vec, to: Vec, radius: number = OBSTACLE.rider,
     }
   }
   if (!walkable(pos)) {
-    const outside = pos.x < PLAY_BOUNDS.minX || pos.x > PLAY_BOUNDS.maxX || pos.y < PLAY_BOUNDS.minY || pos.y > PLAY_BOUNDS.maxY;
+    const bounds = playBounds();
+    const outside = pos.x < bounds.minX || pos.x > bounds.maxX || pos.y < bounds.minY || pos.y > bounds.maxY;
     const kind: HitKind = outside ? 'edge' : inBuilding(pos) ? 'building' : 'rock';
     const tryX = { x: pos.x, y: from.y };
     const tryY = { x: from.x, y: pos.y };
@@ -251,9 +273,10 @@ export function moveThrough(from: Vec, to: Vec, radius: number = OBSTACLE.rider,
  * the same every time.
  */
 export function nearestClear(p: Vec, radius: number = OBSTACLE.rider, cliffs = true): Vec {
+  const bounds = playBounds();
   const start = {
-    x: Math.max(PLAY_BOUNDS.minX + 1, Math.min(PLAY_BOUNDS.maxX - 1, p.x)),
-    y: Math.max(PLAY_BOUNDS.minY + 1, Math.min(PLAY_BOUNDS.maxY - 1, p.y)),
+    x: Math.max(bounds.minX + 1, Math.min(bounds.maxX - 1, p.x)),
+    y: Math.max(bounds.minY + 1, Math.min(bounds.maxY - 1, p.y)),
   };
   if (clearAt(start, radius, cliffs)) return start;
   for (let ring = 1; ring <= 60; ring++) {
@@ -345,9 +368,8 @@ function roundWall(w: Wall, from: Vec, to: Vec, radius: number): Vec {
  * answer is a point to aim at now, and asking again a moment later gives the next one.
  */
 export function wayAround(from: Vec, to: Vec, radius: number = OBSTACLE.rider): Vec {
-  if (!props) build();
   let aim = to;
-  for (const w of walls) {
+  for (const w of world().walls) {
     if (!wallBlocks(w, from, to, radius)) continue;
     aim = roundWall(w, from, to, radius);
     break;
@@ -385,12 +407,13 @@ export function wayAround(from: Vec, to: Vec, radius: number = OBSTACLE.rider): 
 export function terrainAt(p: Vec): Terrain {
   if (!walkable(p) || inWall(p)) return 'impassable';
   if (inWall(p, OBSTACLE.edge)) return 'cliff-edge';
-  for (const rock of ROCKS) {
+  const region = activeTerrain();
+  for (const rock of region ? region.rocks : ROCKS) {
     const b = polygonBounds(rock.polygon);
     if (p.x < b.minX - OBSTACLE.edge || p.x > b.maxX + OBSTACLE.edge || p.y < b.minY - OBSTACLE.edge || p.y > b.maxY + OBSTACLE.edge) continue;
     if (!inRock(p) && distanceToPolygonEdge(p, rock.polygon) < OBSTACLE.edge) return 'cliff-edge';
   }
-  if (slopeAt(p).pitch >= OBSTACLE.technicalPitch || zoneAt(p)?.slope === 'steep') return 'technical';
+  if (slopeAt(p).pitch >= OBSTACLE.technicalPitch || zoneAt(p)?.slope === 'steep' || region?.steepAt(p)) return 'technical';
   return 'rideable';
 }
 
