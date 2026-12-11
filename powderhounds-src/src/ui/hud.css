@@ -649,6 +649,12 @@ button:focus-visible {
   /* The map and its two lines of text keep their size; the panel above gives way instead. */
   flex: none !important;
 }
+/* Beside it the Heli-Drop panel is the part that gives way, and scrolls, so the map's lines never slide under the dock. */
+.hud-right > .tracker.heli {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
 .hud--focus.hud--wide .minimap.minimap--wild,
 .hud--dock .minimap.minimap--wild {
   height: auto;
