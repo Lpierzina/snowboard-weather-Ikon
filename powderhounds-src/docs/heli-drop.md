@@ -72,6 +72,126 @@ The routes can also be closed by recon findings. **No drop: fly home** is always
 - **Switching to Moxie.** Hold **D-pad Left** to switch between the Lead and Moxie. While you play Moxie, the AI Lead holds at the next stop for the group. It never takes the couloir or crosses a closed line on its own: "Only the Lead commits to the Fang".
 - **Incidents come only from modelled conditions.** The bowl rim's wind slab, for example, can release only if the party crosses the loaded rim together. That is the decision at Bowl Rim, so the call is the player's.
 
+### Expert freeride
+
+The descent is a freeride with a group of experts. Everything below runs on the same riding model, terrain queries and collision as the rest of the game. The physics lives in `src/sim/heli-freeride.ts`, `src/sim/wild-hazards.ts` and `src/sim/tricks.ts`.
+
+#### The Follow camera
+
+Follow is the default camera from the drop to the pickup. It is the resort's chase renderer (`src/game/chase`) built a second time for the Wild Mountain:
+
+- `src/game/chase/wild-site.ts` gives it the Wild Mountain's heightfield, drape, trees, boulders, downed timber and landing-zone pads.
+- `ChaseBuilder` takes a region and reads its bounds and structures from a per-region `SITES` table. The Wild Mountain has no lift, buildings, ropes or trail signs, so none are built.
+- The wild chase is built while the aircraft is between the mountains, so it never stalls the drop. It is released on restart.
+- **R3** cycles Follow → Elevated → Map as at the resort. In Follow, the stick steers relative to the rider; in the overhead views, it steers in map directions.
+- While the Lead or Moxie is aboard the aircraft, there is no chase. The aircraft's views are used.
+
+#### Four expert guests, and their jump calls
+
+The four guests ride as four different riders. Each has their own lane beside the Lead's track, a turn shape, a reaction time, a powder pace and stamina, and five numbers that matter at a lip: the tallest drop they land as a matter of course (`maxDrop`), `confidence`, `airControl`, `consistency` and `precision`.
+
+| Guest | Style |
+|---|---|
+| Priya Raman | Long, surfy arcs; reads the landing early |
+| Jonas Weller | Fast, short swings; first to the lip |
+| Mei Okafor | Tight, exact turns; steady on steeps |
+| Dale Hutchins | Big slashes; slow on flats, strong in deep snow |
+
+**A guest's call at a feature is physics, not a dice roll.** `judgeJump` flies the launch ahead of time with the riding model's own launch kick (`launchKick`), gravity and the real ground under every step (`forecastFlight`). It gets the airtime, peak, landing point and the impact the riding model would measure. The guest takes the feature only if none of these reasons says no:
+
+- the forecast impact is above what this rider lands cleanly, less tiredness, plus a small per-rider, per-feature wobble drawn from the seed (the same day rides the same way every time);
+- the bolder the rider, the less margin under that limit they need;
+- the drop is bigger than their `maxDrop`, which tiredness lowers;
+- they are not carrying the feature's minimum speed;
+- something solid is in the flight path;
+- the Lead has not shown it (jumped it, or stopped above it to look);
+- the pace is held down;
+- someone is in the landing;
+- they are still feeling a hard landing from earlier;
+- there is no room to stop below, clear of a lethal cliff;
+- the light is flat (see *Weather* below).
+
+When they go, they ride off the lip with the riding model. The landing is judged by the riding model, not by the forecast. A guest can still land rough or fall; a fall stops them and the Lead is told who is down and where. When they don't go, they ride round on the near side, by `bypassPoint`. The panel shows the call and its reasons for six seconds of game time.
+
+#### The A button
+
+A is contextual, by what the rider is doing:
+
+- **In the air:** a trick. The left stick picks it: neutral, up, either side or down. A skier has Mute Grab, Spread Eagle, 360 and Tweak. A snowboarder has Indy Grab, Method, Frontside 360 and Tweaked Air.
+- **At a lip, moving:** a pop: a bigger launch than rolling off.
+- **On the flat or stopped:** a pole push or skate.
+
+Each trick has entry, execution and recovery phases, and the landing is judged by where the trick is when the snow comes up (`trickAtTouchdown`): a grab still held is a fall, and one let go late is rough. A 360 more than about 35° short of round is a fall, and 15–35° short is rough.
+
+**What is drawn, honestly.** The 360 turns the figure all the way round, frame by frame. The grabs, Spread Eagle, Tweak and Method are each **a single held pose** for the execution phase. They are not animated body movements; each trick's definition says so in its `shows` field. A grab fits in the air a small drop gives; a 360 needs most of a second, so it wants a pop off one of the bigger drops.
+
+#### Small drops
+
+Five drops sit on or beside the advanced and expert lines: Glacier Step, Apron Ledge, Perch Ledge, Ghost Ledge and Fang Apron Drop, from 4.5 to 6.5 units. Each is narrower than its route's corridor, so the way round is on the route as well. The ground is cut into a shelf above the lip, a face, and a landing steeper than the run-in. That is what makes them land like drops:
+
+- rolled off, about 0.3 s of air, landing clean;
+- popped, about 0.45 s, landing clean.
+
+`tests/heli-freeride.spec.ts` checks the shape of every drop and that a roll-off lands clean.
+
+#### Lethal cliffs
+
+Six cliffs, 42 to 58 units tall (several times anything a rider lands), stand off the lines: the Fang Band either side of the couloir entrance, the Glacier Bowl sidewall, the Eagle Spine east face, the Ghost Drop-off and Confluence Gorge.
+
+- **Lethal but avoidable.** Every guide line, stop and landing zone stands well off every cliff; a test checks it. The safe side of each is open, rideable snow.
+- **Only the face is lethal.** A rider is killed by being on the face itself, or by crossing the lip into it, in the air or on the snow (`wentOver`). The runout at the foot is ordinary snow.
+- **Warnings.** The Lead is warned inside a band above the lip: the cliff's name in red on the panel, three short haptic taps with a cooldown, and red ticks along the lip on the minimap and the Wild Mountain map.
+- **Guests.** They steer away from a lip their line would cross. A guest who goes over anyway, carried by their own speed and line, ends the expedition the same way. Nothing random puts anyone there.
+- **Moxie is never at risk.** She is excluded from every lethal check.
+- **Going over ends the expedition.** The riding stops at once, and nobody rides on. The panel shows **EXPEDITION ENDED** with who, which cliff and where, and one **End the expedition** button. There is no bonus drop, and the run scores zero for safety and style. The debrief records it plainly. The haptic for it is a single short pulse: no long or repeating rumble.
+
+#### Downed timber and boulders
+
+Logs, stumps, broken branches, leaning trunks and boulders are scattered through the timber and the glades. Thicker timber has more. The lower mountain's easy exit is kept clear, as a guide keeps their exit. Each piece is a real obstacle in the region's obstacle grid, with a height. On the snow, a log stops a rider like any obstacle; a rider in the air higher than it passes over it. A landing that meets one is at best rough. The leadership measures count every hard hit by anyone in the group. The same pieces are drawn in Follow and on the maps.
+
+#### Moxie and the AI Lead
+
+While you play Moxie, the Lead rides under the AI Lead, on the riding model, along the route's line. Nothing is moved by teleport: the AI Lead steers and brakes like any rider.
+
+- It holds at the next stop until the group is in, and waits for a decision that is the player's.
+- It stops when someone is down on a landing, or when guests have fallen well behind.
+- It rides round every drop: it shows the group nothing, so nobody jumps.
+- It never steers toward a lethal cliff.
+- It never takes the group into the couloir: "Switch to the Lead to commit."
+- It never crosses the loaded rim unless the group is going one at a time.
+- It slows to 20 in the timber and on technical ground, and holds 30 on open snow.
+
+The panel shows what the AI Lead is doing and why it is waiting.
+
+**Moxie flies with the party.** She is harnessed and clipped to the cabin floor ring at the helipad, and the aircraft does not lift until she is seated with the guests and the Lead. She is aboard for every leg, including the flight to the Wild Mountain. The panel's manifest lists her, and `tests/heli-drop.spec.ts` checks she is seated on every airborne step.
+
+#### The Wild Mountain minimap
+
+The minimap on the Wild Mountain is its own (`src/ui/wild-minimap.ts`). It shows:
+
+- the ground, the line, the stops and the landing zones;
+- the group;
+- lethal cliff lips, drops and downed timber;
+- the next regroup and the distance left to the pickup, in metres.
+
+Press the minimap to step its zoom: 700, 1,300 and 2,600 units across. **View** opens the full Wild Mountain map. **Neither map shows a buried guest or an incident site** until the party has actually located it: the same rule as the resort's search.
+
+#### Leadership
+
+The trip keeps how the Lead led, measured where it happened:
+
+- time spread wider than the spacing called for, and time with a guest out of contact;
+- time outrunning the slowest guest;
+- time off the route;
+- time in a cliff's warning band, and the closest lip;
+- features shown, and every guest's call and how it went;
+- regroups and how long they took;
+- the Lead's own tricks;
+- collisions with timber;
+- clean-line team bonuses, when every guest who jumped a feature landed it clean.
+
+The debrief scores safety (40%), group management (25%), guest jumps (15%), regroups (12%) and the Lead's style (8%). Style counts for nothing on a run with an incident.
+
 ### Rescue
 
 The rescue reuses the patrol's own systems:
@@ -118,6 +238,12 @@ Each mountain has its own seeded weather profile through the morning: visibility
 
 High, exposed landing zones close first in wind. The `HELI-DROP-STORM` seed starts on a hold, and the aircraft waits on the pad until the weather clears.
 
+**On the snow, the Wild Mountain's weather changes the riding:**
+
+- **Flat light changes the jump calls.** Every guest's landing limit drops by up to 10 impact units as visibility falls. Below visibility 0.35, nobody airs anything: "Flat light: cannot read the landing".
+- **The cliff warnings reach further.** The warning band above a lethal lip grows from 70 units in clear weather to 130 in thick cloud. The red lip marks are on the maps whatever the weather, so **no cliff is ever invisible in fog**.
+- **The Follow camera's sky and snowfall** come from the Wild Mountain's weather, not the resort's.
+
 ## Haptics
 
 The aircraft adds these controller patterns:
@@ -129,6 +255,8 @@ The aircraft adds these controller patterns:
 - `heli-hold`
 - `heli-downwash`
 - `heli-shutdown`
+
+On the Wild Mountain, a lethal-cliff warning is three short taps, with a 2.6 s cooldown. The Lead going over a cliff (`expedition-ended`) is a single 120 ms low pulse. Neither is a long or repeating rumble.
 
 Each one sits below every alert in priority, so a guest separation or Moxie's alert always comes through over the rotor. They are played through the existing haptics service and its settings. `scripts/heli-check.mjs` checks that the game asks the Gamepad API's `vibrationActuator` for effects during the flight. **Physical Xbox vibration has not been verified on real hardware.**
 
@@ -159,7 +287,16 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
   - the timber floor and the couloir;
   - the guide lines and landing-zone pads.
   
-  It also plants the Wild Mountain's own trees from its own scenery stream, adds the names, and adds live marks for landing zones the weather has closed and for the next stop. `WorldScene` switches mountains by the party's region. It puts the resort's art away while the Wild Mountain is shown and restores it exactly afterwards. Nothing of one mountain is moved or scaled onto the other. The trip's helicopter is mirrored into the shared aircraft state the views already draw.
+  It also plants the Wild Mountain's own trees from its own scenery stream, adds the names, and adds live marks for landing zones the weather has closed and for the next stop. A hazards layer draws the downed timber, the cliff lips with their ticks and the drop chevrons. `WorldScene` switches mountains by the party's region. It puts the resort's art away while the Wild Mountain is shown and restores it exactly afterwards. Nothing of one mountain is moved or scaled onto the other. The trip's helicopter is mirrored into the shared aircraft state the views already draw.
+
+- **Freeride:**
+  - `src/sim/heli-freeride.ts`: the flight forecast, the guests' jump calls, the bypass and the leadership measures and score.
+  - `src/sim/wild-hazards.ts`: the lethal cliffs (the face, the lip crossing, the warning band) and the small drops' ground.
+  - `src/sim/tricks.ts`: the tricks, their phases, how a landing meets them and their score.
+  - `src/sim/ride-air.ts`: `launchKick`, the one launch rule the riding model and the forecast share.
+  - `src/sim/wild-mountain.ts`: the downed timber (`wildDebris`), raised into the region's obstacle grid.
+- **The Follow camera:** `src/game/chase/wild-site.ts` and the per-region `SITES` in `src/game/chase/index.ts`. `src/game/terrain3d/structures.ts` lets a site have no lift, and `raiseBoulder` is shared.
+- **The minimap:** `src/ui/wild-minimap.ts` makes the model, which decides what may be shown, and draws it. `src/ui/hud.ts` gives it a slot.
 
 ## Tests
 
@@ -177,6 +314,19 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
   - a clean trip with the bonus;
   - the whole rescue;
   - the AI Lead never enters the couloir.
+- **`tests/heli-freeride.spec.ts`** (28):
+  - the seed alias;
+  - the cliffs: off every line, stop and landing zone; the face's height and steepness; the open, rideable safe side; only the face lethal and not its foot; a lip crossed in the air is lethal;
+  - the drops: their shape (total fall, face steeper than the landing, landing steeper than the run-in) and a roll-off landing clean;
+  - the timber: a log stops a rider on the snow and one in the air above it passes over;
+  - the tricks: each rider kind's four; entry, execution, recovery and landing prep, with a trick finished in time landing clean and one held into the snow not; the score; A in the air is a trick;
+  - the jump calls: from the forecast, every reason, the four experts' different calls at the same lip, the weather;
+  - the flight forecast against the riding model;
+  - the Lead going over a cliff ends the expedition at once; a guest's own path over a lip ends the tour, with nothing random putting them there; no false fatality riding along above a lip, or at the foot of a face; airing off a lip is the same as riding over it; Moxie stops at a lip;
+  - the AI Lead: it carries on down the route at a moderate pace with the group, no step longer than a rider's (no teleport), never onto a lethal cliff and with no jumps; switching back leaves the Lead where it rode to; it waits for the Lead's call at a decision point;
+  - one at a time: a guest gathered in behind a stopped Lead counts as at the stop for the rider behind, so the group always closes up;
+  - the leadership measures and score.
+- **`tests/wild-minimap.spec.ts`** (3): the zooms, what is shown, and that a buried guest and an incident site stay hidden until they are located.
 - **`tests/heli-app.spec.ts`** (10): the explanation store, the panels as the HUD renders them, the debrief, haptics mapping and priority, a trip's cues in order, resort tools refused, the shared aircraft, Wild Mountain place names.
 - **`tests/hourglass.spec.ts`**: the scenario list includes the new seeds.
 - **`scripts/heli-check.mjs`**: a browser check played with a simulated Xbox pad through the standard Gamepad API. It drives the real HUD with the stick, the D-pad and A:
@@ -187,12 +337,14 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
   - **Hold** and **Follow me**;
   - riding to Bowl Rim with the stick, pushing with A and braking with LT;
   - the rim decision;
-  - the Wild Mountain map.
+  - the Wild Mountain map;
+  - the cameras: Follow is shown at the summit without being chosen, and R3 cycles to Elevated for the stick ride (which steers in map directions) and back to Follow after the map.
 
   It asserts that:
   - every check ends ready;
   - the controller was asked for rumble during the flight (the calls are recorded; no motor is involved);
   - the HUD names Wild Mountain places;
+  - the Wild Mountain minimap reads the next regroup and the distance to the pickup in metres (`Bowl Rim · N m`, `To pickup`);
   - the ground readout at the pickup is the Wild Mountain's;
   - there are no page errors.
 
@@ -247,18 +399,15 @@ The numbers were measured in this repository's headless Chromium, with SwiftShad
 - **Sim cost.** The Heli-Drop sim, with four guests riding the full riding model, Moxie, the aircraft and the weather, steps in 1–13 ms per frame. The figure is highest on the helipad, where the resort's own simulation also runs.
 - **Ground resolution.** The first painting sampled the terrain every 16 units and smoothed it up, so rock outcrops were soft blurs at the field camera's zoom. Rock is now kept as a separate layer and thresholded per ground pixel with fixed-hash noise. Its edges are crisp and broken at no extra terrain-sampling cost.
 
-## Remaining work
+## Known limitations and remaining work
 
-These parts are not done:
+These parts are not done, or are done only in part:
 
-1. **A Dimensional (3D) Wild Mountain map.** The Dimensional Map's terrain renderer (`src/game/terrain3d`) is built for the resort. Its heightfield, projection and standing structures read the resort's `WORLD` bounds, buildings and lift. On the Wild Mountain the game uses the Classic map only. The map-mode switch there says so, rather than drawing the resort in 3D under the party.
-   - **To do:** build a second `Terrain` inside `withRegion(WILD_TERRAIN)` with the region's bounds passed in, in place of `WORLD`. Skip buildings and the lift. Keep it alongside the resort's, and switch with `shownRegion` as the Classic map does.
-2. **The follow (chase) camera on the Wild Mountain.** `chaseWanted` returns null there, so the Lead and Moxie use the top-down field camera. The chase camera samples the resort's heightfield. It needs the same region-aware terrain as item 1.
-3. **A 3D helicopter and drawn cabin, exterior and tactical views.**
-   - What exists: the aircraft is simulated in full (position, height above ground, rotor, fuel, holds), and the camera choice is a real part of the flight's state.
-   - What is drawn: the existing helicopter sprite at the aircraft's position and height, with its shadow.
-   - Not drawn yet: a modelled aircraft and views from the cabin.
-4. **A minimap on the Wild Mountain.** The resort minimap is hidden there. `wildMinimap()` already makes the image; it needs a HUD slot and a position marker.
-5. **Streaming the Wild Mountain's trees.** All 3,797 props are built at once when the party first arrives, and only those in view are drawn (see the performance findings). On a weak device, building them in chunks around the camera would spread the cost.
-6. **Physical Xbox vibration** has not been verified on real hardware.
-7. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
+1. **Most tricks are still poses.** The 360 turns the figure frame by frame. The grabs, Spread Eagle, Tweak and Method are each one held pose, not an animated movement.
+2. **A Dimensional (3D) Wild Mountain map.** The Follow camera is 3D on the Wild Mountain, but the full map (**View**) there is the Classic, top-down map. The Dimensional Map's own renderer (`src/game/terrain3d/index.ts`) still reads the resort's bounds. The pieces it needs now exist: the region-aware heightfield and structures used by `wild-site.ts`.
+3. **A 3D helicopter and drawn cabin, exterior and tactical views.** The aircraft is simulated in full and the camera choice is real state. It is drawn with the existing helicopter sprite and its shadow.
+4. **Streaming the Wild Mountain's trees.** The Follow camera's 3,560 trees and the map's 3,797 props are each built at once, during the flight in. On a weak device, building them in chunks around the camera would spread the cost.
+5. **Physical Xbox vibration** has not been verified on real hardware. The browser checks record the Gamepad API calls only.
+6. **The freeride captures are set up by placement.** `scripts/heli-freeride-captures.mjs` puts the party at each feature (the Apron Ledge, a cliff lip, the timber) and then plays it with the simulated pad. The cliff, drop and trick physics are the game's own, but the run between them is not ridden. `scripts/heli-check.mjs --rest` rides the whole descent.
+7. **One test is load-sensitive.** In `tests/riding.spec.ts`, "holding the pace down..." once took 5.2 s, over its 5 s limit, while the full suite was running. It passes alone and on reruns. It is unrelated to this change, and its assertion was not weakened.
+8. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
