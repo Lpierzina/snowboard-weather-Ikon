@@ -13,6 +13,7 @@ import { buildScenery } from './scenery';
 import type { TimberlineState, TimberlineStatus } from './timberline';
 import { TIMBERLINE, TIMBERLINE_ID, timberlineNotice, timberlineShut } from './timberline';
 import type { DebrisField, MissionState, ZoneState } from './types';
+import { toMetres } from './units';
 
 // ---------------------------------------------------------------------------
 // Compass
@@ -37,10 +38,11 @@ export function relativeBearing(from: number, to: number): number {
   return ((((to - from) % 360) + 540) % 360) - 180;
 }
 
-/** A distance as a sign or a readout gives it: metres to the nearest ten, then kilometres to one place. */
-export function distanceText(metres: number): string {
-  if (metres < 995) return `${Math.max(10, Math.round(metres / 10) * 10)} m`;
-  return `${(Math.round(metres / 100) / 10).toFixed(1)} km`;
+/** A world-unit distance as a sign or a readout gives it: metres to the nearest ten, then kilometres to one place. */
+export function distanceText(units: number): string {
+  const m = toMetres(units);
+  if (m < 995) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
+  return `${(Math.round(m / 100) / 10).toFixed(1)} km`;
 }
 
 // ---------------------------------------------------------------------------

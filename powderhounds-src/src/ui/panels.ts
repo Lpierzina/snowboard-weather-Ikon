@@ -32,6 +32,7 @@ import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, 
 import { moxieHelp, switchCommand, switchTool } from './moxie-panels';
 import { GAIT_WORD } from '../app/character';
 import { dayClock, DAY_OFF_LIMIT } from '../sim/day-off';
+import { metres, metresText } from '../sim/units';
 
 const PHASE_NAME: Record<Phase, string> = {
   briefing: 'Briefing at the Patrol Hut',
@@ -290,7 +291,7 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
   const moxie = member('moxie', 'moxie', dog ? 'Moxie (you)' : 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
 
   const tomas = member('tomas', 'tomas', 'Tomas', s.tomas.status);
-  const cat = member('ines', 'ines', 'Ines · Snowcat', s.cat.state === 'enroute' && !tour ? `Climbing: ${Math.round(s.cat.remaining)} m to Bowl Bench` : s.cat.status);
+  const cat = member('ines', 'ines', 'Ines · Snowcat', s.cat.state === 'enroute' && !tour ? `Climbing: ${metresText(s.cat.remaining)} to Bowl Bench` : s.cat.status);
   // A tour has no flight crew. Its fifth card is the group itself: one pip per guest.
   const flight = tour || s.phase === 'briefing' ? '' : member('flight', 'flight', 'Flight', s.heli.status, '', s.heli.state === 'grounded' ? 'member--off' : '');
   const g = tourGroupCard(app);
@@ -446,14 +447,14 @@ export function routeButton(app: App, withPlace: boolean): string {
     // Before a bonus descent the only place to walk the group to is the one the lift transfer names.
     if (bonusTransit(app)) {
       const to = app.bonusWaypoint();
-      return button('ride', to?.retreat ? 'Walk Back' : 'Go to the Lift', { icon: 'flag', small: true, hint: to && withPlace ? `${to.name} · ${Math.round(dist(to.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
+      return button('ride', to?.retreat ? 'Walk Back' : 'Go to the Lift', { icon: 'flag', small: true, hint: to && withPlace ? `${to.name} · ${metresText(dist(to.pos, app.sim.state.player.pos))}` : undefined, reason: app.checkRide() });
     }
     const next = app.sim.state.tour?.route.find((p) => !p.reached);
-    return button('ride', 'Ride the Line', { icon: 'flag', small: true, hint: next && withPlace ? `${next.name} · ${Math.round(dist(next.pos, app.sim.state.player.pos))} m` : undefined, reason: app.checkRide() });
+    return button('ride', 'Ride the Line', { icon: 'flag', small: true, hint: next && withPlace ? `${next.name} · ${metresText(dist(next.pos, app.sim.state.player.pos))}` : undefined, reason: app.checkRide() });
   }
   const place = !withPlace ? undefined
     : app.sim.state.player.mode === 'snowcat' && app.sim.state.patient?.carrier === 'snowcat' ? 'Base Aid Station bay'
-    : wp ? `${wp.label} · ${Math.round(dist(wp.pos, app.sim.state.player.pos))} m` : undefined;
+    : wp ? `${wp.label} · ${metresText(dist(wp.pos, app.sim.state.player.pos))}` : undefined;
   return button('ride', 'Follow Route', { icon: 'flag', small: true, hint: place, reason: app.checkRide() });
 }
 
@@ -480,7 +481,7 @@ function touchTracker(app: App, open: boolean): string {
   // During a bonus-run lift transfer the waypoint is the simulation's, and the route button beside the heading names it.
   const transit = bonusTransit(app);
   const waypoint = wp && !transit && !evacuating
-    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))} m</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
+    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${metresText(dist(wp.pos, dog ? s.moxie.pos : s.player.pos))}</span>${dog ? '' : `<button type="button" class="btn btn--small" data-act="clear-waypoint">${ICON.cross}<span class="btn__label">Clear</span></button>`}</div>`
     : '';
   return `<section class="tracker tracker--touch${open ? ' is-open' : ''}" aria-label="Objectives">
     <div class="tracker__row">
@@ -509,17 +510,17 @@ export function tracker(app: App, open: boolean): string {
   const next = app.tour && app.sim.state.phase === 'tour' && !transit ? app.sim.state.tour?.route.find((x) => !x.reached) : null;
   const dogWaypoint = next ? { pos: next.pos, label: next.name } : wp;
   const waypoint = dog
-    ? dogWaypoint ? `<div class="tracker__wp">${ICON.flag}<span>${esc(dogWaypoint.label)} · ${Math.round(dist(dogWaypoint.pos, p))} m</span></div>` : ''
+    ? dogWaypoint ? `<div class="tracker__wp">${ICON.flag}<span>${esc(dogWaypoint.label)} · ${metresText(dist(dogWaypoint.pos, p))}</span></div>` : ''
     : transit
     ? to
-      ? `<div class="tracker__wp" id="bonus-waypoint">${ICON.flag}<span>${esc(to.name)} · ${Math.round(dist(to.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop walking to ${esc(to.name)}">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Walk to ${esc(to.name)} (G)">Go <kbd>G</kbd></button>`}</div>`
+      ? `<div class="tracker__wp" id="bonus-waypoint">${ICON.flag}<span>${esc(to.name)} · ${metresText(dist(to.pos, p))}</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop walking to ${esc(to.name)}">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Walk to ${esc(to.name)} (G)">Go <kbd>G</kbd></button>`}</div>`
       : ''
     : next
-    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(next.name)} · ${Math.round(dist(next.pos, p))} m</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop riding the marked line">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Ride the marked line to the next regroup point (G)">Ride <kbd>G</kbd></button>`}</div>`
+    ? `<div class="tracker__wp">${ICON.flag}<span>${esc(next.name)} · ${metresText(dist(next.pos, p))}</span>${app.riding ? `<button type="button" class="link" data-act="stop-route" aria-label="Stop riding the marked line">Stop</button>` : `<button type="button" class="link" data-act="ride" aria-label="Ride the marked line to the next regroup point (G)">Ride <kbd>G</kbd></button>`}</div>`
     : evacuating
       ? `<div class="tracker__wp">${routeButton(app, true)}</div>`
     : wp
-      ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${Math.round(dist(wp.pos, p))} m</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
+      ? `<div class="tracker__wp">${ICON.flag}<span>${esc(wp.label)} · ${metresText(dist(wp.pos, p))}</span><button type="button" class="link" data-act="ride" aria-label="Follow the route to the waypoint (G)">Go <kbd>G</kbd></button><button type="button" class="link" data-act="clear-waypoint" aria-label="Clear waypoint">${ICON.cross}</button></div>`
       : '';
   return `<section class="tracker${open ? ' is-open' : ''}" aria-label="Objectives">
     <button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}"><b>${esc(o.title)}${count ? `<span class="tracker__count" id="rescue-progress">${esc(count)}</span>` : ''}</b><span class="tracker__now">${current ? esc(current.text) : ''}</span>${drone}</button>
@@ -912,7 +913,7 @@ export function landmarkPanel(app: App, id: LandmarkId, min = false): string {
   if (id === 'bowl-bench' && s.cat.state === 'waiting') here.push('The snowcat is waiting here.');
   if (id === 'bench-lz') here.push(s.heli.status);
   if (id === 'ridge-cannon') here.push(s.cannonCooldown > 0 ? `Crew resetting: ${Math.ceil(s.cannonCooldown)} s` : 'Crew standing by.');
-  const d = Math.round(dist(l.pos, app.playingMoxie ? s.moxie.pos : s.player.pos));
+  const d = metres(dist(l.pos, app.playingMoxie ? s.moxie.pos : s.player.pos));
   const flags = !s.tour || s.phase === 'incident';
   const setWaypoint = !flags ? '' : button('landmark-waypoint', app.touch ? 'Set Waypoint' : 'Set waypoint', { data: { id }, icon: 'flag', small: app.touch, selected: s.waypoint?.landmarkId === id });
   return `<aside class="panel panel--landmark${min ? ' is-min' : ''}" aria-label="${esc(l.name)}">

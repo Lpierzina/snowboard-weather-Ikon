@@ -27,6 +27,7 @@ import { LANDMARKS, ZONES } from '../sim/resort';
 import { bandWords } from '../sim/search';
 import { TOURS } from '../sim/tours';
 import type { AbilityId, AbilityStatus, MissionState } from '../sim/types';
+import { metresText } from '../sim/units';
 
 /** The subjects with photographs. */
 export type PhotoSubject = 'lead' | 'moxie' | 'tomas' | 'ines' | 'helicopter' | 'drone' | 'cannon' | 'probe';
@@ -148,7 +149,7 @@ function moxieLine(s: MissionState): string {
 
 function catLine(s: MissionState): string {
   if (s.tour) return s.cat.status;
-  return s.cat.state === 'enroute' ? `Climbing: ${Math.round(s.cat.remaining)} m to ${LANDMARKS['bowl-bench'].name}` : s.cat.status;
+  return s.cat.state === 'enroute' ? `Climbing: ${metresText(s.cat.remaining)} to ${LANDMARKS['bowl-bench'].name}` : s.cat.status;
 }
 
 function probeLine(s: MissionState): string {

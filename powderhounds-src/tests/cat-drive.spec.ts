@@ -159,8 +159,8 @@ describe("the snowcat's dash", () => {
   });
 
   it('says how fast, which way, and at most one thing more', () => {
-    expect(catDash({ speed: 80, gear: 'F' })).toMatchObject({ speed: 36, gear: 'F', word: 'Forward', status: '', tone: 'plain' });
-    expect(catDash({ speed: -30, gear: 'R', patient: true })).toMatchObject({ speed: 14, gear: 'R', word: 'Reverse', status: 'Patient aboard' });
+    expect(catDash({ speed: 80, gear: 'F' })).toMatchObject({ speed: 58, gear: 'F', word: 'Forward', status: '', tone: 'plain' });
+    expect(catDash({ speed: -30, gear: 'R', patient: true })).toMatchObject({ speed: 22, gear: 'R', word: 'Reverse', status: 'Patient aboard' });
     expect(catDash({ speed: 0, gear: 'N', brake: 1, patient: true })).toMatchObject({ speed: 0, word: 'Stopped', status: 'Brake held' });
     expect(catDash({ speed: 0, gear: 'N', brake: 1, blocked: true, patient: true })).toMatchObject({ status: 'Blocked', tone: 'warn' });
     expect(catDash({ speed: 0, gear: 'N', blocked: true, reason: 'Road closed' })).toMatchObject({ status: 'Blocked: Road closed', tone: 'warn' });

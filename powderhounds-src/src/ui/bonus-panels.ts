@@ -15,6 +15,7 @@ import { esc } from './morph';
 import { padGlyph } from './gamepad-panels';
 import { bar, button, statusChip } from './panels';
 import type { TourObjective } from './tour-panels';
+import { metresText } from '../sim/units';
 
 export const BONUS_TITLE = 'TOUR COMPLETED — BONUS RUN UNLOCKED';
 
@@ -309,7 +310,7 @@ export function bonusObjectives(app: App): { title: string; items: TourObjective
     const far = next ? dist(next.pos, s.player.pos) : 0;
     const near = far < BOARD_RANGE;
     const action = next?.retreat ? 'Walk Back' : 'Go to the Lift';
-    const go = `${key(' (G goes there)', ` (D-pad ↑ → ${action})`, ` (${action} takes you there)`)}: ${Math.round(far / 10) * 10} m`;
+    const go = `${key(' (G goes there)', ` (D-pad ↑ → ${action})`, ` (${action} takes you there)`)}: ${metresText(far, 5)}`;
     if (next?.retreat) {
       if (service) items.push({ done: false, text: `${service}. It may reopen` });
       items.push({ done: near, text: near ? `Back at ${next.name} with the group` : `Or walk the group back to ${next.name}${go}` });

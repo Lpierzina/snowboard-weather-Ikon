@@ -10,6 +10,7 @@ import { MANAGED_ZONE_IDS, NODE_NAMES, ZONES } from './resort';
 import { HAZARD_LABELS, bandLabel } from './snowpack';
 import { SEARCH_RADIUS_BLIND, SEARCH_RADIUS_INTEL } from './dispatch';
 import type { Debrief, Facts, MissionState, ScoreCard, ScoreLine } from './types';
+import { metresText } from './units';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -21,7 +22,7 @@ export function clockText(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-const metres = (value: number): string => `${Math.round(value / 10) * 10} m`;
+const metres = (value: number): string => metresText(value, 10);
 
 function card(key: ScoreCard['key'], label: string, lines: ScoreLine[]): ScoreCard {
   const points = lines.reduce((sum, l) => sum + l.points, 0);
@@ -338,7 +339,7 @@ function pickSuggestion(state: MissionState): { title: string; text: string } {
     options.push({
       impact: 45,
       title: 'Let Moxie narrow the search first',
-      text: `You found the guest with ${f.pings} probe pings and no dog alert. Send Moxie into the search area or play as her to investigate it: her alert area is 170 m across, against a ${f.searchRadius * 2} m search circle.`,
+      text: `You found the guest with ${f.pings} probe pings and no dog alert. Send Moxie into the search area or play as her to investigate it: her alert area is ${metresText(170, 5)} across, against a ${f.searchRadius * 2} m search circle.`,
     });
   }
 
@@ -389,7 +390,7 @@ export function buildDebrief(state: MissionState): Debrief {
   if (f.intel) {
     connections.push({
       cause: 'Briefing: drone flight along the Hourglass rope line (10 min).',
-      effect: `Dispatch opened with a ${f.searchRadius} m search area instead of ${SEARCH_RADIUS_BLIND} m.`,
+      effect: `Dispatch opened with a ${metresText(f.searchRadius)} search area instead of ${metresText(SEARCH_RADIUS_BLIND)}.`,
     });
   }
   if (f.tomasFrom) {

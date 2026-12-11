@@ -116,6 +116,7 @@ import type {
   ZoneState,
 } from './types';
 import { OK, PHASE_TRANSITIONS, no } from './types';
+import { metresText } from './units';
 
 export const TUNING = {
   budgetMinutes: 40,
@@ -1836,7 +1837,7 @@ export class MissionSim {
     if (m.state === 'recovering') return `Moxie is recovering: ${Math.ceil(m.recoverIn)} s`;
     if (m.state === 'ranging' || m.state === 'clue' || m.state === 'interest') return 'Moxie is working. Recall her first';
     if (m.stamina < MOXIE.minToSend) return 'Moxie is too tired to range';
-    if (target && dist(target, s.player.pos) > MOXIE.maxSendDistance) return `Too far: send her within ${MOXIE.maxSendDistance} m of you`;
+    if (target && dist(target, s.player.pos) > MOXIE.maxSendDistance) return `Too far: send her within ${metresText(MOXIE.maxSendDistance)} of you`;
     return null;
   }
 
@@ -2086,7 +2087,7 @@ export class MissionSim {
     if (s.phase !== 'incident' && s.phase !== 'evacuation') return 'Ines holds the cat until there is a patient';
     if (s.facts.strikeAt === null) return 'The snowcat rolls once a location is confirmed';
     if (s.patient?.carrier === 'delivered' || s.patient?.carrier === 'helicopter') return 'Patient already handed off';
-    if (s.cat.state === 'enroute') return `Already climbing: ${Math.round(s.cat.remaining)} m to go`;
+    if (s.cat.state === 'enroute') return `Already climbing: ${metresText(s.cat.remaining)} to go`;
     if (s.cat.state === 'waiting') return 'Already waiting at Bowl Bench';
     if (s.cat.state === 'driven') return 'You are driving it';
     if (s.patient?.carrier === 'snowcat') return 'Patient is already aboard the snowcat';
@@ -2111,8 +2112,8 @@ export class MissionSim {
     s.facts.cat.from = from;
     s.facts.cat.routeLength = routeLength;
     this.emit({ kind: 'vehicle', what: 'cat-called' });
-    this.log('evac', `Snowcat called from ${NODE_NAMES[from]}: ${Math.round(routeLength)} m to Bowl Bench.`);
-    this.say('Ines', `Rolling from ${NODE_NAMES[from]}. ${Math.round(routeLength)} m to Bowl Bench.`, 'info');
+    this.log('evac', `Snowcat called from ${NODE_NAMES[from]}: ${metresText(routeLength)} to Bowl Bench.`);
+    this.say('Ines', `Rolling from ${NODE_NAMES[from]}. ${metresText(routeLength)} to Bowl Bench.`, 'info');
     return OK;
   }
 
@@ -2814,7 +2815,7 @@ export class MissionSim {
     s.facts.northBowlStatusAtDispatch = s.zones['north-bowl'].status;
     s.facts.response.distance = 0;
     this.inDebrisBefore = false;
-    this.log('dispatch', `Dispatch: ${count === 1 ? 'burial' : `${COUNT_WORDS[count].toLowerCase()} people buried`} reported in Hourglass Gully. First search area ${plan.searchRadius} m${s.facts.intel ? ' (tightened by the morning drone photo)' : ''}.`);
+    this.log('dispatch', `Dispatch: ${count === 1 ? 'burial' : `${COUNT_WORDS[count].toLowerCase()} people buried`} reported in Hourglass Gully. First search area ${metresText(plan.searchRadius)}${s.facts.intel ? ' (tightened by the morning drone photo)' : ''}.`);
     this.say('Dispatch', dispatchCall(s.facts.intel, plan.searchRadius, count), 'warn');
     const nb = s.zones['north-bowl'].status;
     if (nb === 'closed' || nb === 'needs-recheck') {
@@ -3274,7 +3275,7 @@ export class MissionSim {
         s.facts.response.entry = classifyEntry(p.pos);
         if (s.incident) s.incident.reachedSearchArea = true;
         const took = s.clock.shift - (s.facts.dispatchAt ?? s.clock.shift);
-        this.log('response', `Reached the debris ${this.clockText(took)} after dispatch, by ${s.facts.response.entry === 'rope-gate' ? 'Rope Gate (Bowl Traverse)' : s.facts.response.entry === 'toe' ? 'Hourglass Toe (Toe Trail)' : 'an off-route line'}: ${Math.round(s.facts.response.distance)} m travelled.`);
+        this.log('response', `Reached the debris ${this.clockText(took)} after dispatch, by ${s.facts.response.entry === 'rope-gate' ? 'Rope Gate (Bowl Traverse)' : s.facts.response.entry === 'toe' ? 'Hourglass Toe (Toe Trail)' : 'an off-route line'}: ${metresText(s.facts.response.distance)} travelled.`);
       }
       this.inDebrisBefore = inDebris;
     }

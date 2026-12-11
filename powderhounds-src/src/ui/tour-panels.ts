@@ -18,6 +18,7 @@ import { esc } from './morph';
 import { padGlyph } from './gamepad-panels';
 import { bar, button, panelToggle, statusChip } from './panels';
 import { gearSwitch } from './playground-panels';
+import { metresText } from '../sim/units';
 
 /**
  * What the HUD says about each tour that the simulation has no reason to know: the pitch on the
@@ -155,7 +156,7 @@ function routeCheck(app: App): string {
   const regroups = t.route.filter((p) => p.regroup && !p.fixed).length;
   const seen = new Set<string>();
   const issues = c.issues.filter((i) => (seen.has(i.what) ? false : (seen.add(i.what), true)));
-  const head = `<div class="rcheck__top"><span>${Math.round(c.length / 10) * 10} m · ${regroups} regroup point${regroups === 1 ? '' : 's'} · ${t.hazards.length} hazard marker${t.hazards.length === 1 ? '' : 's'}</span><b class="${c.ok ? 'ok' : 'no'}">${c.ok ? `${ICON.check}Line is open` : c.connected ? `${ICON.cross}Not open` : `${ICON.cross}Broken`}</b></div>`;
+  const head = `<div class="rcheck__top"><span>${metresText(c.length, 5)} · ${regroups} regroup point${regroups === 1 ? '' : 's'} · ${t.hazards.length} hazard marker${t.hazards.length === 1 ? '' : 's'}</span><b class="${c.ok ? 'ok' : 'no'}">${c.ok ? `${ICON.check}Line is open` : c.connected ? `${ICON.cross}Not open` : `${ICON.cross}Broken`}</b></div>`;
   const lines = issues.length
     ? `<ul class="rcheck__issues">${issues.map((i) => `<li class="rcheck__issue rcheck__issue--${i.kind}">${ICON[i.kind === 'closed' || i.kind === 'boundary' ? 'no-entry' : i.kind === 'rock' ? 'rock' : 'cross']}<span>${esc(i.what)}</span></li>`).join('')}</ul>`
     : `<p class="panel__note">Every leg can be ridden, and nothing on it is closed. Through ${c.zones.map((z) => ZONES[z].name).join(', then ') || 'no managed zones'}.</p>`;
@@ -368,15 +369,15 @@ export function tourNotices(app: App): string {
     if (nav.uphill && nav.distance > 60) {
       const back = s.player.hike ? 'Keep walking up to it' : `<b>${app.touch ? 'Hike' : 'Walk / Hike'}</b>${key} takes you ${nav.behind ? 'back ' : ''}up to it`;
       const on = nav.rejoin
-        ? ` Or ride on: the line can be picked up again at <b>${esc(nav.rejoin.name)}</b>, ${Math.round(nav.rejoin.distance / 10) * 10} m on.`
+        ? ` Or ride on: the line can be picked up again at <b>${esc(nav.rejoin.name)}</b>, ${metresText(nav.rejoin.distance, 5)} on.`
         : nav.regroup
           ? t.hold && t.order === 'hold' && t.hold.name === nav.name
             ? ' The group is waiting there.'
             : ' The group gathers there, so it cannot be ridden round.'
           : '';
-      out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-nav">${ICON.flag}<span><b>${esc(nav.name)}</b> is ${Math.round(nav.distance / 10) * 10} m ${nav.behind ? 'back up the hill' : 'up the hill from here'}. ${back}.${on}</span></div>`);
+      out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-nav">${ICON.flag}<span><b>${esc(nav.name)}</b> is ${metresText(nav.distance, 5)} ${nav.behind ? 'back up the hill' : 'up the hill from here'}. ${back}.${on}</span></div>`);
     } else if (nav.warn && !t.offRoute && !(t.hold && t.order === 'hold')) {
-      out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-leaving">${ICON.flag}<span>You are leaving the marked line: ${Math.round(nav.off / 10) * 10} m off it. <b>${esc(nav.name)}</b> is ${nav.behind ? 'behind you' : 'ahead'}, ${Math.round(nav.distance / 10) * 10} m.</span></div>`);
+      out.push(`<div class="hintline hintline--warn hintline--nav" role="status" data-key="tour-leaving">${ICON.flag}<span>You are leaving the marked line: ${metresText(nav.off, 5)} off it. <b>${esc(nav.name)}</b> is ${nav.behind ? 'behind you' : 'ahead'}, ${metresText(nav.distance, 5)}.</span></div>`);
     }
   }
   if (t.offRoute && !t.alert) out.push(`<div class="hintline hintline--warn" role="status" data-key="tour-off">${ICON.flag}<span>You are off the marked line. The group follows your track, not the markers.</span></div>`);
@@ -435,7 +436,7 @@ export function tourGroupCard(app: App): { line: string; extra: string; cls: str
         : lift
           ? lift.line
           : t.headcount.withGroup > 0
-            ? `${t.pace === 'slow' ? 'Following at a slow pace' : 'Following'} · strung out ${Math.round(t.spread / 10) * 10} m`
+            ? `${t.pace === 'slow' ? 'Following at a slow pace' : 'Following'} · strung out ${metresText(t.spread, 5)}`
             : 'Nobody on the line';
   return {
     name: `Group · ${headcountWords(t)}`,
@@ -469,10 +470,10 @@ export function tourObjectives(app: App): { title: string; items: TourObjective[
     const gathered = !!hold && hold.gathered >= hold.of;
     const far = hold ? dist(hold.pos, s.player.pos) : 0;
     const items: TourObjective[] = [];
-    if (hold && far > 220) items.push({ done: false, text: `Go back to the group ${hold.name.startsWith('where') || hold.name.startsWith('on ') ? hold.name : `at ${hold.name}`}: ${Math.round(far / 10) * 10} m` });
+    if (hold && far > 220) items.push({ done: false, text: `Go back to the group ${hold.name.startsWith('where') || hold.name.startsWith('on ') ? hold.name : `at ${hold.name}`}: ${metresText(far, 5)}` });
     else if (hold) items.push({ done: gathered, text: gathered ? `Everyone is in at ${hold.name}` : `Wait for the group: ${hold.gathered} of ${hold.of} in at ${hold.name}` });
     if (hold) items.push({ done: false, text: how('Call them on: Follow Me (T)', 'Call them on: tap Follow') });
-    if (next) items.push({ done: false, text: `${how('Ride the marked line (G)', 'Ride the Line')} to ${next.name}: ${Math.round(dist(next.pos, s.player.pos) / 10) * 10} m` });
+    if (next) items.push({ done: false, text: `${how('Ride the marked line (G)', 'Ride the Line')} to ${next.name}: ${metresText(dist(next.pos, s.player.pos), 5)}` });
     // Riders who have stopped above the same pitch are one thing to deal with, and one line.
     const stopped = t.warnings.filter((w) => w.kind === 'hesitating');
     if (stopped.length > 1) {

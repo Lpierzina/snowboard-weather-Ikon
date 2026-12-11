@@ -201,7 +201,7 @@ describe('Timberline on the signs and the maps', () => {
     const down = toe.blades.find((b) => b.edgeId === TIMBERLINE_ID)!;
     const up = hut.blades.find((b) => b.edgeId === TIMBERLINE_ID)!;
     expect(down.rating).toBe('double-black');
-    expect(boardText(down)).toEqual({ title: 'PATROL HUT', sub: 'HOURGLASS TIMBERLINE · 2.4 km · DOUBLE BLACK' });
+    expect(boardText(down)).toEqual({ title: 'PATROL HUT', sub: 'HOURGLASS TIMBERLINE · 480 m · DOUBLE BLACK' });
     expect(boardText(up).title).toBe('HOURGLASS TOE');
     expect(boardText(up).sub).toMatch(/ · DOUBLE BLACK$/);
     // It points down the hill from the Toe, between the Toe Trail's board and the Tower Trail's.

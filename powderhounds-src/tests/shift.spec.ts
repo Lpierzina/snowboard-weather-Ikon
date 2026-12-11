@@ -8,6 +8,7 @@ import { ALTERNATE_SEED, DEFAULT_SEED, patternForSeed } from '../src/sim/scenari
 import { PHASE_TRANSITIONS } from '../src/sim/types';
 import type { Phase, ScoreCard } from '../src/sim/types';
 import { briefing, evacuate, opening, playShift, respond, rescue, search } from './shift';
+import { toMetres } from '../src/sim/units';
 
 const BOWL_TRAVERSE = EDGES.find((e) => e.id === 'bowl-traverse')!.points;
 const score = (sim: MissionSim, key: ScoreCard['key']): number => sim.state.debrief!.scores.find((s) => s.key === key)!.score;
@@ -87,8 +88,8 @@ describe('the morning snowcat decision pays off in the rescue', () => {
     expect(lineA.effect).not.toBe(lineB.effect);
     // The climb distance printed is the one the cat drove.
     const printed = (text: string): number => Number(/climbed (\d+) m/.exec(text)![1]);
-    expect(Math.abs(printed(lineA.effect) - a.facts.cat.routeLength)).toBeLessThan(10);
-    expect(Math.abs(printed(lineB.effect) - b.facts.cat.routeLength)).toBeLessThan(10);
+    expect(Math.abs(printed(lineA.effect) - toMetres(a.facts.cat.routeLength))).toBeLessThan(10);
+    expect(Math.abs(printed(lineB.effect) - toMetres(b.facts.cat.routeLength))).toBeLessThan(10);
     // Staging is not a hidden bonus: it only shows up through delivery, and it costs an observation.
     expect(score(staged.sim, 'delivery')).toBeGreaterThan(score(base.sim, 'delivery'));
     expect(score(staged.sim, 'decisions')).toBe(score(base.sim, 'decisions'));
@@ -302,7 +303,7 @@ describe('scoring follows what happened', () => {
     expect(blind.sim.state.facts.searchRadius).toBe(300);
     expect(intel.sim.state.facts.searchRadius).toBe(210);
     expect(intel.sim.debugReveal().buried).toEqual(blind.sim.debugReveal().buried);
-    expect(intel.sim.state.debrief!.connections.some((c) => /search area instead of 300 m/.test(c.effect))).toBe(true);
+    expect(intel.sim.state.debrief!.connections.some((c) => /search area instead of 60 m/.test(c.effect))).toBe(true);
   });
 });
 

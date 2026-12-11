@@ -48,6 +48,7 @@ import type { Condition, MissionState, PatientState, RadioMessage, Result, SimEv
 import { OK, no } from './types';
 import { navigate, nodeTarget, routeClosures } from './wayfinding';
 import type { NavReadout, RouteClosure } from './wayfinding';
+import { metres } from './units';
 
 export const RESCUE = {
   /** Closing speed into something solid at and above which a fall is not one the Lead gets up from. A tumble starts lower. */
@@ -1356,7 +1357,7 @@ export class DayOffRescue {
     if (!r) return;
     const s = this.host.state;
     const t = s.tomas;
-    const m = Math.round(r.remaining);
+    const m = metres(r.remaining);
     const holding = r.travel === 'holding' && r.block;
     let status = '';
     let prompt = '';

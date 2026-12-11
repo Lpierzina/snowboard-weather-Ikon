@@ -359,9 +359,9 @@ describe('the navigation card', () => {
     const nav = view.nav!;
     const html = navCard(view);
     expect(html).toContain('Sharp left onto Homeward');
-    expect(html).toContain('in 60 m');
+    expect(html).toContain('in 10 m');
     expect(html).toContain('Bowl Bench');
-    expect(html).toContain('4.2 km');
+    expect(html).toContain('830 m');
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain('On Base Flats');
     expect(html).toContain('Signposted');
@@ -372,7 +372,7 @@ describe('the navigation card', () => {
     expect(html).not.toContain('navcard__closures');
     expect(count(html, '<section')).toBe(1);
     expect(count(html, '</section>')).toBe(1);
-    expect(navLines(view)).toEqual(['Sharp left onto Homeward · 60 m', 'Bowl Bench · 4.2 km', `Heading N 000° · ${steerText(nav)}`]);
+    expect(navLines(view)).toEqual(['Sharp left onto Homeward · 10 m', 'Bowl Bench · 830 m', `Heading N 000° · ${steerText(nav)}`]);
   });
 
   test('the steering line: on the line, a correction, or turn round', () => {
@@ -455,7 +455,7 @@ describe('the navigation card', () => {
     const html = navCard(navView(host()), { form: 'compact' });
     expect(html).toContain('navcard--compact');
     expect(html).toContain('Sharp left onto Homeward');
-    expect(html).toContain('60 m · Bowl Bench 4.2 km');
+    expect(html).toContain('10 m · Bowl Bench 830 m');
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain('data-act="nav-aid"');
     expect(html).not.toContain('navcard__head');
@@ -468,9 +468,9 @@ describe('the navigation card', () => {
     const view = navView(h);
     const html = navCard(view, { form: 'side' });
     expect(html).toContain('navcard--side');
-    expect(html).toContain('<b class="navcard__far">60 m</b>');
+    expect(html).toContain('<b class="navcard__far">10 m</b>');
     expect(html).toContain('Sharp left onto Homeward');
-    expect(html).toMatch(/<i>To<\/i> <b>Bowl Bench<\/b> <span>4\.2 km<\/span>/);
+    expect(html).toMatch(/<i>To<\/i> <b>Bowl Bench<\/b> <span>830 m<\/span>/);
     expect(html).toContain('<b>N</b> 000°');
     expect(html).toContain(`<p class="navcard__note">${steerText(view.nav!)}</p>`);
     // The map beside it shows which trail: the card only says that one is shut.
@@ -503,7 +503,7 @@ describe('the navigation card', () => {
     const open = navView(h).nav!;
     expect(navNote(open)).toEqual({ text: steerText(open), warn: false });
     expect(navNote({ ...open, detour: true })).toEqual({ text: 'Detour: short way shut', warn: true });
-    expect(navNote({ ...open, detour: true, beyond: 310 })).toEqual({ text: 'Road stops 310 m short', warn: true });
+    expect(navNote({ ...open, detour: true, beyond: 310 })).toEqual({ text: 'Road stops 60 m short', warn: true });
     expect(navNote({ ...open, detour: true, beyond: 310, reversed: true })).toEqual({ text: 'Turn round', warn: true });
     expect(navCard({ ...navView(h), nav: { ...open, detour: true } }, { form: 'compact' })).toContain('Detour: short way shut');
   });

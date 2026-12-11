@@ -60,7 +60,7 @@ const PORTRAITS: Record<string, { sprite: string; focusY: number }> = {
 
 /**
  * The Riding HUD steps back once the rider is under way and comes back when they have all but stopped. Speeds are in
- * world units a second (24 is about 11 km/h on the readout); times are in seconds.
+ * world units a second (24 is about 17 km/h on the readout); times are in seconds.
  */
 const RIDE_HUD = { fast: 24, slow: 9, settle: 0.35, linger: 0.9, tutorial: 12 } as const;
 /** Milliseconds after the folded dock opens during which a press on an ability there is taken to have been meant for the button that was in its place. */

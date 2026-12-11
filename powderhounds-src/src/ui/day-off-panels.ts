@@ -14,9 +14,10 @@ import { TIMBERLINE_ID } from '../sim/timberline';
 import { esc } from './morph';
 import { button } from './panels';
 import { brakeButton, hikeDeckButton, kmh } from './playground-panels';
+import { metres as metresWhole, toMetres } from '../sim/units';
 
 const points = (n: number): string => Math.round(n).toLocaleString();
-const metres = (n: number): string => `${Math.round(n).toLocaleString()} m`;
+const metres = (units: number): string => `${metresWhole(units).toLocaleString()} m`;
 const signed = (n: number): string => (n < 0 ? `−${points(-n)}` : `+${points(n)}`);
 
 const BEST_LABEL: Record<BestKind, string> = {
@@ -40,14 +41,14 @@ function airText(run: DayOffResult): string {
   if (!run.jumps) return '—';
   const landed = run.cleanLandings + run.roughLandings;
   if (!landed) return `${run.jumps} jumped, none landed`;
-  return `${run.cleanLandings} clean${run.roughLandings ? ` · ${run.roughLandings} rough` : ''} · best ${run.bestAir.toFixed(1)} m`;
+  return `${run.cleanLandings} clean${run.roughLandings ? ` · ${run.roughLandings} rough` : ''} · best ${toMetres(run.bestAir).toFixed(1)} m`;
 }
 
 /** The mountain's own features, each counted once: the only air that scores. */
 function featureText(run: DayOffResult): string {
   const landed = run.featureClean + run.featureRough;
   if (!landed) return '—';
-  return `${landed} landed, ${run.featureClean} clean · best ${run.featureAir.toFixed(1)} m`;
+  return `${landed} landed, ${run.featureClean} clean · best ${toMetres(run.featureAir).toFixed(1)} m`;
 }
 
 /** What a finished run earned, with what it beat. Every figure is the simulation's own measurement. */
@@ -69,7 +70,7 @@ function runFacts(run: DayOffResult, full = false): string {
     <div><dt>Moxie’s jumps</dt><dd>${run.moxieJumps}</dd></div>
     <div><dt>Falls</dt><dd>${run.falls || 'Clean run'}</dd></div>
     ${full ? `<div><dt>Vertical</dt><dd>${metres(run.drop)}</dd></div>
-    <div><dt>Best carve radius</dt><dd>${run.bestCarve === null ? '—' : `${Math.round(run.bestCarve)} m`}</dd></div>
+    <div><dt>Best carve radius</dt><dd>${run.bestCarve === null ? '—' : metres(run.bestCarve)}</dd></div>
     <div><dt>Descent time</dt><dd>${descentTime(run.elapsed)}${run.full ? '' : ' <small>not a full descent of the line</small>'}</dd></div>
     <div><dt>Snow</dt><dd>${esc(SNOW[run.snow].label)}</dd></div>
     <div><dt>Time moving</dt><dd>${clockText(run.time)}</dd></div>
@@ -102,7 +103,7 @@ function personalBests(app: App, day: DayOffState): string {
   const rows = DAY_OFF_LINE_IDS.map((id) => {
     const best = records.lines[id];
     if (!best) return '';
-    return `<tr data-line="${id}"><th scope="row">${esc(DAY_OFF_LINES[id].name)}</th><td>${best.runs}</td><td data-best="score">${points(best.score)}</td><td data-best="cleanScore">${best.cleanScore === null ? '—' : points(best.cleanScore)}</td><td data-best="fastest">${best.fastest === null ? '—' : descentTime(best.fastest)}</td><td>${kmh(best.topSpeed)} km/h</td><td>${best.carves}</td><td>${best.tightestCarve === null ? '—' : `${Math.round(best.tightestCarve)} m`}</td><td>${best.air > 0 ? `${best.air.toFixed(1)} m` : '—'}</td></tr>`;
+    return `<tr data-line="${id}"><th scope="row">${esc(DAY_OFF_LINES[id].name)}</th><td>${best.runs}</td><td data-best="score">${points(best.score)}</td><td data-best="cleanScore">${best.cleanScore === null ? '—' : points(best.cleanScore)}</td><td data-best="fastest">${best.fastest === null ? '—' : descentTime(best.fastest)}</td><td>${kmh(best.topSpeed)} km/h</td><td>${best.carves}</td><td>${best.tightestCarve === null ? '—' : metres(best.tightestCarve)}</td><td>${best.air > 0 ? `${toMetres(best.air).toFixed(1)} m` : '—'}</td></tr>`;
   }).join('');
   return `<section class="day-off__bests" data-saved="${app.dayRecords.status}"><h2>Personal bests</h2>
     ${rows ? `<table><thead><tr><th scope="col">Line</th><th scope="col">Runs</th><th scope="col">Best score</th><th scope="col">Best clean run</th><th scope="col">Fastest descent</th><th scope="col">Top speed</th><th scope="col">Carves</th><th scope="col">Tightest</th><th scope="col">Feature air</th></tr></thead><tbody>${rows}</tbody></table>
@@ -177,7 +178,7 @@ export function dayOffPanel(app: App): string {
       break;
     case 'riding':
       headline = current?.name ?? 'Ride the mountain';
-      detail = `${day.lineReached ? (day.line === TIMBERLINE_ID ? 'Head for the Patrol Hut runout' : 'Head for the Base Lodge runout') : 'Head toward your selected line'} · ${Math.round(day.current?.distance ?? 0)} m ridden · ${kmh(player.ride?.speed ?? 0)} km/h`;
+      detail = `${day.lineReached ? (day.line === TIMBERLINE_ID ? 'Head for the Patrol Hut runout' : 'Head for the Base Lodge runout') : 'Head toward your selected line'} · ${metres(day.current?.distance ?? 0)} ridden · ${kmh(player.ride?.speed ?? 0)} km/h`;
       break;
     case 'run-complete':
       if (!last) return '';

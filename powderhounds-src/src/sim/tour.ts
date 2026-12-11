@@ -73,6 +73,7 @@ import type {
   ZoneStatus,
 } from './types';
 import { OK, TOUR_TRANSITIONS, no } from './types';
+import { metresText } from './units';
 
 const LEAD_ACCESS_DECISION = 'At the access gate. Switch to Lead to decide whether to enter.';
 
@@ -1412,7 +1413,7 @@ export class TourSim extends MissionSim {
     const s = this.state;
     const t = this.t;
     if (s.briefing.catDecision === null) this.decideSnowcat(false);
-    this.log('tour', `Planned line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${Math.round(t.check.length)} m, ${t.route.filter((p) => p.regroup && !p.fixed).length} regroup points, ${t.hazards.length} hazard marker${t.hazards.length === 1 ? '' : 's'}.`);
+    this.log('tour', `Planned line: ${t.stats.preset}${t.stats.edited ? ', adjusted' : ''}. ${metresText(t.check.length)}, ${t.route.filter((p) => p.regroup && !p.fixed).length} regroup points, ${t.hazards.length} hazard marker${t.hazards.length === 1 ? '' : 's'}.`);
     this.transition('muster');
     t.stage = 'muster';
     const control = s.zones[this.def.controlZone];
@@ -1715,7 +1716,7 @@ export class TourSim extends MissionSim {
     if (this.slideDone && t.order === 'hold' && !this.offDebris(s.player.pos) && !(t.hold && dist(s.player.pos, t.hold.pos) < TOUR.rejoinRange)) return `Not from the debris: go back up to the group${t.hold ? ` ${this.holdWords()}` : ''} first`;
     let nearest = Infinity;
     for (const i of ids) nearest = Math.min(nearest, dist(s.guests[i].pos, s.player.pos));
-    if (nearest > TOUR.earshot) return `Too far: the group cannot hear you (${Math.round(nearest)} m)`;
+    if (nearest > TOUR.earshot) return `Too far: the group cannot hear you (${metresText(nearest)})`;
     return null;
   }
 
@@ -3857,7 +3858,7 @@ export class TourSim extends MissionSim {
       const arrived = followPath(cat, this.catCarrying ? EVAC.catDriveSpeed : TOUR.catSpeed, dt);
       cat.remaining = remainingPath(cat);
       if (this.catCarrying) {
-        cat.status = `Driving the patient down: ${Math.round(cat.remaining)} m to the Base Aid Station`;
+        cat.status = `Driving the patient down: ${metresText(cat.remaining)} to the Base Aid Station`;
         if (arrived) {
           cat.state = 'parked';
           cat.at = 'aid';
@@ -3866,7 +3867,7 @@ export class TourSim extends MissionSim {
           this.delivered('snowcat');
         }
       } else {
-        cat.status = `Rolling: ${Math.round(cat.remaining)} m to ${NODE_NAMES[cat.at]}`;
+        cat.status = `Rolling: ${metresText(cat.remaining)} to ${NODE_NAMES[cat.at]}`;
         if (arrived) {
           cat.state = 'waiting';
           cat.status = `Waiting at ${NODE_NAMES[cat.at]}`;
@@ -3967,7 +3968,7 @@ export class TourSim extends MissionSim {
     if (s.phase === 'briefing' || s.phase === 'muster') return 'Ines holds the cat until there is a patient';
     const cat = s.cat;
     if (this.catCarrying) return 'Already driving a patient down';
-    if (cat.state === 'enroute') return `Already rolling: ${Math.round(cat.remaining)} m to go`;
+    if (cat.state === 'enroute') return `Already rolling: ${metresText(cat.remaining)} to go`;
     if (cat.state === 'waiting') return `Already waiting at ${NODE_NAMES[cat.at]}`;
     const moving = t.transport && t.transport.carrier === 'sled';
     if (!s.patient && !s.search.strike && this.awaiting().length === 0 && !moving) {
@@ -4003,7 +4004,7 @@ export class TourSim extends MissionSim {
       cat.pathIndex = 0;
       cat.remaining = route.length;
       cat.status = `Rolling to ${NODE_NAMES[pickup]}`;
-      this.say('Ines', `Rolling from ${NODE_NAMES[from]}. ${Math.round(route.length)} m to ${NODE_NAMES[pickup]}.`, 'info');
+      this.say('Ines', `Rolling from ${NODE_NAMES[from]}. ${metresText(route.length)} to ${NODE_NAMES[pickup]}.`, 'info');
     }
     this.log('evac', `Snowcat called to ${NODE_NAMES[pickup]} from ${NODE_NAMES[from]}.`);
     this.planTransport();
