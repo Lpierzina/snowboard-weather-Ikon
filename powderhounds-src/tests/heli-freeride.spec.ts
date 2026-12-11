@@ -372,6 +372,9 @@ describe('a fall from a lethal cliff', () => {
     expect(sim.hd.guests.every((g, i) => dist(g.pos, guestsBefore[i]) < 1)).toBe(true);
     expect(sim.hd.runs.at(-1)?.leadership?.safety).toBe(0);
     expect(sim.hd.runs.at(-1)?.leadership?.style).toBe(0);
+    // Nobody takes over: the AI Lead never moves a Lead who has fallen.
+    expect(sim.switchCharacter().ok).toBe(false);
+    expect(sim.state.control.owner).toBe('lead');
     expect(sim.endExpedition().ok).toBe(true);
     expect(sim.hd.results?.title).toMatch(/EXPEDITION ENDED/);
     expect(sim.hd.results?.outcome).toMatch(/No bonus drop/);

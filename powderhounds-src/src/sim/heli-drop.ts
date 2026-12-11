@@ -2445,6 +2445,7 @@ export class HeliDropSim extends MissionSim {
     if (hd.leadAboard || hd.moxieAboard) return 'Everyone is in the helicopter';
     if (hd.stage === 'helipad' || hd.stage === 'results') return 'Switch once you are on the mountain';
     if (hd.stage !== 'descent') return 'Wait for the group to be on the snow';
+    if (hd.freeride.fatal) return 'The expedition has ended';
     return super.characterSwitchBlock();
   }
 
