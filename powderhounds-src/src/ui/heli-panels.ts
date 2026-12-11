@@ -106,7 +106,10 @@ function flight(sim: HeliDropSim): string {
   const ask = d ? `<div class="heli__dialogue" role="group" aria-label="${esc(d.speaker)}"><p><b>${esc(d.speaker)}:</b> ${esc(d.text)}</p>
     ${d.options.map((o) => heli('dialogue', o.label, { hint: o.detail, data: { a: o.id } })).join('')}</div>` : '';
   const recon = hd.recon.flown ? `<p class="panel__note">Recon: couloir ${hd.recon.fang}, spine ${hd.recon.spine}, bowl rim ${hd.recon.rim}.</p>` : '';
-  return `${ask}${recon}<div class="heli__row">
+  // Who is in the cabin, read from the aircraft's own seats: Moxie flies harnessed in hers, every leg.
+  const names = hd.heli.seats.filter((x) => x !== null).map((x) => x === 'lead' ? 'Lead' : x === 'moxie' ? 'Moxie (harnessed)' : x === 'patient' ? 'Patient' : hd.guests[x as number].name.split(' ')[0]);
+  const manifest = names.length ? `<p class="panel__note heli__manifest" data-moxie-aboard="${hd.moxieAboard}">Aboard: ${names.map(esc).join(' · ')}</p>` : '';
+  return `${ask}${manifest}${recon}<div class="heli__row">
     ${heli('skip', 'Skip to the end of this leg', { reason: sim.checkSkip(), hint: 'The flight still runs: fuel, weather and time pass as flown' })}
     ${heli('camera', `Camera: ${hd.camera}`, { hint: 'Exterior · cabin · tactical' })}
   </div>`;
@@ -140,10 +143,53 @@ function descent(app: App, sim: HeliDropSim): string {
   const orders = (['hold', 'follow', 'slow'] as const).map((o) => heli('order', o === 'hold' ? 'Hold' : o === 'follow' ? 'Follow me' : 'Slow the pace', {
     selected: hd.order === o, reason: sim.checkGroupOrder(o), data: { a: o }, hint: app.controllerActive ? (o === 'hold' ? 'X' : o === 'follow' ? 'Y' : 'D-pad ↓') : '',
   })).join('');
-  return `<p>${esc(route?.name ?? '')} · next: ${esc(stop ? stop.name : 'valley pickup')} · group ${active} of ${hd.guests.filter((g) => g.mode !== 'evacuated').length} · spacing ${esc(hd.spacing)}${left !== null ? ` · ${metresText(left)} to go` : ''}</p>
+  // After a fall from a lethal cliff the panel is what happened and the one thing left to do, nothing else. Otherwise
+  // the freeride's lines (a cliff ahead first) come before the route, so a panel short of room never hides them.
+  if (hd.freeride.fatal) return freeride(app, sim);
+  const aiLead = hd.aiLead && app.sim.state.control.owner === 'moxie' ? hd.aiLead : '';
+  return `${freeride(app, sim)}<p>${esc(route?.name ?? '')} · next: ${esc(stop ? stop.name : 'valley pickup')} · group ${active} of ${hd.guests.filter((g) => g.mode !== 'evacuated').length} · spacing ${esc(hd.spacing)}${left !== null ? ` · ${metresText(left)} to go` : ''}</p>
     ${hd.regroup ? `<p class="panel__note">Regroup at ${esc(hd.regroup.name)}: ${hd.regroup.here} of ${hd.regroup.total} here${hd.regroup.gathered ? ' · everyone in' : ''}</p>` : ''}
-    ${hd.aiLead ? `<p class="panel__note">${esc(hd.aiLead)}</p>` : ''}
+    ${aiLead ? `<p class="panel__note">${esc(aiLead)}</p>` : ''}
     ${incident}${rescue}${call}<div class="heli__row">${orders}</div>`;
+}
+
+/** How long a passing line (a trick, a guest's call, a clean line) stays on the panel, in seconds of the game clock. */
+const PASSING = 6;
+
+/**
+ * The freeride's own lines: a lethal cliff close ahead (always as text as well as felt), guests down on a landing
+ * waiting for help up, the last trick and the last call a guest made at a feature, and a clean line for the group.
+ * After a fall from a lethal cliff, only what happened and the one thing left to do.
+ */
+function freeride(app: App, sim: HeliDropSim): string {
+  const f = sim.hd.freeride;
+  const now = app.sim.state.clock.shift;
+  if (f.fatal) {
+    return `<div class="heli__fatal" role="alert"><p><b>EXPEDITION ENDED.</b> ${esc(f.fatal.name)} fell from ${esc(f.fatal.cliff)}. Riding has stopped; the emergency services are called and the aircraft is coming for the group.</p>
+      <div class="heli__row">${heli('end-expedition', 'End the expedition', { primary: true, reason: sim.checkEndExpedition() })}</div></div>`;
+  }
+  const out: string[] = [];
+  if (f.warning) out.push(`<p class="heli__warn" role="alert">${esc(f.warning)}</p>`);
+  for (const a of f.assist) {
+    const g = sim.hd.guests.find((x) => x.id === a.guestId);
+    if (g) out.push(`<p class="heli__rescue" aria-live="polite"><b>${esc(g.name)}</b> is down below ${esc(a.feature)}: get to them to help them up (${Math.round(a.waited)} s).</p>`);
+  }
+  const passing = (at: number): boolean => now - at < PASSING && now >= at;
+  if (f.lastTrick && passing(f.lastTrick.at)) {
+    const t = f.lastTrick;
+    out.push(`<p class="heli__trick" aria-live="polite"><b>${esc(t.name)}</b> · ${t.landing === 'clean' ? 'clean landing' : t.landing === 'rough' ? 'rough landing' : 'fell'} · ${t.points} pts${t.lines.length ? ` <span class="panel__note">${t.lines.map(esc).join(' · ')}</span>` : ''}</p>`);
+  }
+  if (f.lastCall && passing(f.lastCall.at)) out.push(`<p class="panel__note" aria-live="polite">${esc(f.lastCall.text)}</p>`);
+  if (f.cleanLine && passing(f.cleanLine.at)) out.push(`<p class="heli__clean" role="status"><b>CLEAN LINE — ${f.cleanLine.riders} OF ${f.cleanLine.riders} RIDERS LANDED</b> · ${esc(f.cleanLine.feature)}</p>`);
+  return out.join('');
+}
+
+/** The leadership score of a drop, measure by measure, as the simulation worked it out. */
+function leadershipFacts(run: HeliRunStats): string {
+  const l = run.leadership;
+  if (!l) return '';
+  return `<dl class="stats stats--leadership"><div><dt>Leadership</dt><dd><b>${l.total}</b> / 100</dd></div>
+    ${l.lines.map((line) => `<div><dt>${esc(line.label)}</dt><dd>${esc(line.value)}</dd></div>`).join('')}</dl>`;
 }
 
 export function runFacts(run: HeliRunStats): string {
@@ -222,7 +268,8 @@ export function heliDebrief(app: App): string {
       <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
       <div><dt>One more drop</dt><dd>${esc(hd.bonus === 'unavailable' ? `Not offered: ${hd.bonusReason ?? ''}` : hd.bonus)}</dd></div>
     </dl></section>
-    ${hd.runs.map((run) => `<section><h2>Drop ${run.drop} · ${esc(run.name)}</h2>${runFacts(run)}</section>`).join('')}
+    ${hd.runs.map((run) => `<section><h2>Drop ${run.drop} · ${esc(run.name)}</h2>${runFacts(run)}${leadershipFacts(run)}</section>`).join('')}
+    ${hd.freeride.fatal ? `<section><h2>Expedition ended</h2><p>${esc(hd.freeride.fatal.name)} fell from ${esc(hd.freeride.fatal.cliff)}, ${esc(hd.freeride.fatal.where)}. The expedition ended there: no further riding, no bonus drop and no score for the run.</p></section>` : ''}
     ${hd.incidents.length ? `<section><h2>Incidents</h2><ul>${hd.incidents.map((i) => `<li><b>${esc(i.name)}</b>: ${esc(i.cause)}. ${i.located ? `Located by ${i.located === 'moxie' ? 'Moxie' : 'the probe'}. ` : ''}${esc(i.outcome ?? 'Open')}</li>`).join('')}</ul></section>` : ''}
   </div></div>`;
 }

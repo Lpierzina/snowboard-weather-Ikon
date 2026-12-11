@@ -491,15 +491,22 @@ export type SimEvent =
   | LiftEvent
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */
-  | { kind: 'ride'; cue: 'bump' | 'tumble' | 'hike' | 'clip-in' | 'push' | 'takeoff' | 'land' | 'hard-land'; at: Vec }
+  | { kind: 'ride'; cue: 'bump' | 'tumble' | 'hike' | 'clip-in' | 'push' | 'takeoff' | 'land' | 'hard-land' | 'trick'; at: Vec }
   | { kind: 'day-off-rescue'; cue: 'incident' | 'responding' | 'handoff' }
   | { kind: 'delivered'; mode: EvacMode }
   | { kind: 'restricted'; zoneId: ZoneId }
   | { kind: 'tour'; cue: TourCue; guestId?: number }
   /** The helicopter, for sound and the controller: the rotor spooling, lifting, flying, touching down, shutting down. */
-  | { kind: 'heli'; cue: HeliCue; at?: Vec; strength: number };
+  | { kind: 'heli'; cue: HeliCue; at?: Vec; strength: number }
+  | { kind: 'freeride'; cue: FreerideCue; strength: number };
 
 export type HeliCue = 'spool' | 'liftoff' | 'cruise' | 'touchdown' | 'shutdown' | 'door' | 'hold' | 'skid' | 'downwash';
+/**
+ * The heli descent's own cues: `cliff` is the Lead close above the lip of a lethal cliff, `separated` a guest too far
+ * off the group, `clean-line` every guest landing the same feature clean, `fatal` the one short cue of an expedition
+ * ended by a fall. Never a long vibration.
+ */
+export type FreerideCue = 'cliff' | 'separated' | 'clean-line' | 'fatal';
 
 export type TourCue = 'muster' | 'beacons' | 'lead-out' | 'hold' | 'follow' | 'slow' | 'gathered' | 'warning' | 'called-back' | 'missing' | 'found' | 'rejoined' | 'handover' | 'handoff' | 'lodge' | 'fall' | 'bonus-unlocked';
 

@@ -61,6 +61,8 @@ import { MoxiePlayer } from './moxie-player';
 import type { RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
 import { RIDE_RULES, canPushRide, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
+import { canStartTrick, pickTrick, startTrick, trickName } from './tricks';
+import { featureAhead } from './natural-features';
 import { POP_SPEED } from './ride-air';
 import { constrainToNetwork, findRoute, followPath } from './routes';
 import type { Scenario } from './scenario';
@@ -206,7 +208,7 @@ const START = {
   moxie: { x: 978, y: 4470 },
 };
 
-const HIT_WORDS: Record<HitKind, string> = { tree: 'a tree', bush: 'a stunted spruce', boulder: 'a boulder', rock: 'the rock', cliff: 'the rock', building: 'a wall', edge: 'the boundary' };
+const HIT_WORDS: Record<HitKind, string> = { tree: 'a tree', bush: 'a stunted spruce', boulder: 'a boulder', log: 'a fallen tree', stump: 'a stump', rock: 'the rock', cliff: 'the rock', building: 'a wall', edge: 'the boundary' };
 
 export class MissionSim {
   readonly state: MissionState;
@@ -1180,6 +1182,40 @@ export class MissionSim {
     if (!this.canPopRide()) return false;
     this.ridePop = true;
     this.ridePush = false;
+    return true;
+  }
+
+  /** Whether A, pressed now, starts a trick: the Lead in the air, high enough, and not already in one. */
+  canTrickRide(): boolean {
+    const { player: p, paused, phase, control } = this.state;
+    const ride = p.ride;
+    return !paused && phase !== 'debrief' && control.owner === 'lead' && p.mode === 'ski' && !!ride && !!ride.air
+      && canStartTrick(ride.air.height, ride.air.vertical, ride.trick !== null);
+  }
+
+  /** The trick the stick would pick now, for the prompt. */
+  trickOffered(stick: Vec): string | null {
+    if (!this.canTrickRide()) return null;
+    const pick = pickTrick(this.state.player.gear, stick);
+    return trickName(pick.id, this.state.player.gear);
+  }
+
+  /** The natural takeoff straight ahead of the Lead, within a few seconds' ride, by name: what A jumps. */
+  takeoffAhead(): string | null {
+    const p = this.state.player;
+    const ride = p.ride;
+    if (!ride || ride.air) return null;
+    const f = featureAhead(ride.pos, headingVec(ride), Math.max(40, ride.speed * 1.6));
+    return f ? f.name : null;
+  }
+
+  /** A in the air: a trick, picked by the stick. The flight is the ride's own; the trick only changes how it lands. */
+  requestRideTrick(stick: Vec): boolean {
+    if (!this.canTrickRide()) return false;
+    const ride = this.state.player.ride as RideState;
+    const pick = pickTrick(this.state.player.gear, stick);
+    ride.trick = startTrick(pick.id, pick.dir, ride.air!.height);
+    this.emit({ kind: 'ride', cue: 'trick', at: { ...ride.pos } });
     return true;
   }
 

@@ -80,3 +80,23 @@ export function crossedFeature(from: Vec, to: Vec, facing: Vec, speed: number, d
   }
   return null;
 }
+
+/**
+ * The lip straight ahead of a rider heading `facing`, within `range`: in line with the feature, near enough its middle
+ * to be taken, and squared up to it. What the HUD names as the jump A will take.
+ */
+export function featureAhead(at: Vec, facing: Vec, range: number): NaturalFeature | null {
+  let best: { f: NaturalFeature; along: number } | null = null;
+  for (const f of activeTerrain()?.features ?? NATURAL_FEATURES) {
+    if (Math.abs(at.x - f.lip.x) > range + f.width || Math.abs(at.y - f.lip.y) > range + f.width) continue;
+    if (facing.x * f.forward.x + facing.y * f.forward.y < 0.85) continue;
+    const c = featureCoordinates(f, at);
+    if (c.along > -2 || c.along < -range) continue;
+    // Where the rider will cross the lip on the line they are on.
+    const t = -c.along;
+    const side = c.side + (facing.x * f.forward.y - facing.y * f.forward.x) * t;
+    if (Math.abs(side) > f.width * 0.52) continue;
+    if (!best || c.along > best.along) best = { f, along: c.along };
+  }
+  return best?.f ?? null;
+}

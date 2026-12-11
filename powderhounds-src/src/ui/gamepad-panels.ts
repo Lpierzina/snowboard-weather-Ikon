@@ -42,8 +42,13 @@ export function gamepadPrompts(app: App): string {
   const { phase, paused, player } = app.sim.state;
   const sled = app.sim.state.snowmobile.motion;
   const action = app.sim.currentInteraction();
+  // A, by priority: whatever is offered (a rescue step, a door), a trick in the air, a push at a crawl, a jump at speed.
+  const trick = !action ? app.sim.trickOffered({ x: app.pad.left.x, y: -app.pad.left.y }) : null;
+  const takeoff = !action && !trick && app.sim.canPopRide() ? app.sim.takeoffAhead() : null;
   const riderA = action ? esc(actionLabel(action, app.sim.state).title)
+    : trick ? `Trick: ${esc(trick)}`
     : app.sim.canPropelRide() ? player.gear === 'ski' ? 'Hold: Pole push' : 'Hold: Kick push'
+    : takeoff ? `Jump: ${esc(takeoff)}`
     : app.sim.canPopRide() ? 'Jump' : 'Interact';
   const glyphs = (rows: readonly (readonly [string, string])[]): string =>
     rows.map(([button, action]) => `<span>${padGlyph(button)} ${action}</span>`).join('');

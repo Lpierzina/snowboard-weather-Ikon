@@ -226,7 +226,7 @@ try {
     tourMarkers: () => scene.tourMarkerInfo(),
     characterFrames: () => scene.characterInfo(),
     get fieldPerformance() {
-      return { ...scene.performanceInfo(), simulationMs: app.simulationMs, characterAtlas: scene.characterInfo(), effects: scene.effectInfo(), wild: { buildMs: app.perf.wildBuildMs, props: app.perf.wildProps, drawn: app.perf.wildDrawn } };
+      return { ...scene.performanceInfo(), simulationMs: app.simulationMs, characterAtlas: scene.characterInfo(), effects: scene.effectInfo(), wild: { buildMs: app.perf.wildBuildMs, props: app.perf.wildProps, drawn: app.perf.wildDrawn, chaseMs: app.perf.wildChaseMs } };
     },
     get dogFacing() {
       return app.dogView.facing;

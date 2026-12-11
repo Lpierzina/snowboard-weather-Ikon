@@ -22,7 +22,7 @@ import { DAY_OFF_LINES, DayOffSim } from '../sim/day-off';
 import type { DayOffLine } from '../sim/day-off';
 import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
-import { DEFAULT_SEED, scenarioKind } from '../sim/scenario';
+import { DEFAULT_SEED, canonicalSeed, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
 import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
@@ -306,6 +306,10 @@ export class App {
   fitRequests = 0;
   /** The painted mountain, shared with the minimap. */
   ground: HTMLCanvasElement | null = null;
+  /** The Wild Mountain's small overview, for its minimap, while it is built. */
+  wildGround: HTMLCanvasElement | null = null;
+  /** Which of the Wild Mountain minimap's zooms is in use. */
+  wildMinimapZoom = 1;
   /** True while the on-screen interact button is held down, the pointer's version of holding E. */
   holdInteract = false;
   /**
@@ -407,7 +411,7 @@ export class App {
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
-  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0 };
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0 };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -452,7 +456,7 @@ export class App {
     const params = new URLSearchParams(window.location.search);
     this.profileSimulation = params.get('perf') === '1';
     // ?fixture=one|two|three is shorthand for a seed known to draw that many buried people.
-    this.seed = (params.get('seed') ?? '').trim() || fixtureSeed(params.get('fixture')) || DEFAULT_SEED;
+    this.seed = canonicalSeed(params.get('seed') ?? '') || fixtureSeed(params.get('fixture')) || DEFAULT_SEED;
     this.qa = params.has('fixture');
     const speed = Number(params.get('speed'));
     this.speed = Number.isFinite(speed) && speed >= 0.25 && speed <= 8 ? speed : 1;
@@ -612,11 +616,15 @@ export class App {
     this.sound.play('click');
   }
 
+  /**
+   * The Lead's camera for a day off or a Heli-Drop expedition: Third-Person Follow unless pinned, and whatever the
+   * player picks during it. Patrol shifts keep the camera in the settings.
+   */
   private dayOffCamera: LeadCameraMode | null = null;
 
   /** Recreation scenarios start straight on the snow. */
   private enterRecreation(): void {
-    this.dayOffCamera = this.dayOff ? this.cameraPin ?? 'follow' : null;
+    this.dayOffCamera = this.dayOff || this.heli ? this.cameraPin ?? 'follow' : null;
     this.heliLearned = this.heli?.hd.learned.length ?? 0;
     if (!this.playground && !this.dayOff && !this.heli) return;
     this.title = false;
@@ -675,6 +683,7 @@ export class App {
       case 'continue': result = sim.continueFromCompletion(); break;
       case 'bonus-yes': result = sim.acceptBonus(); closes = true; break;
       case 'bonus-no': result = sim.declineBonus(); closes = true; break;
+      case 'end-expedition': result = sim.endExpedition(); closes = true; break;
       default: return;
     }
     if (this.attempt(result) && closes) this.padHud = false;
@@ -1226,7 +1235,7 @@ export class App {
       return false;
     }
     const changed = mode !== this.leadCamera;
-    if (this.dayOff) this.dayOffCamera = mode;
+    if (this.dayOff || this.heli) this.dayOffCamera = mode;
     this.saveSettings(leadCameraPatch(mode));
     this.padCameraCenter++;
     this.rearUntil = 0;
@@ -1382,6 +1391,12 @@ export class App {
     });
   }
 
+  /** The keys held, as a trick stick: up on the screen is up. */
+  private trickStickFromKeys(): Vec {
+    const v = this.moveVector();
+    return { x: v.x, y: -v.y };
+  }
+
   private moveVector(): Vec {
     if (this.inputSource === 'touch') return this.stick;
     const v = { x: 0, y: 0 };
@@ -1534,6 +1549,8 @@ export class App {
       if (this.padTool && this.sim.state.player.mode !== 'snowmobile') this.usePadTool();
       // In reach of a search, on foot, with no tool picked and nothing else asking for A, A is the Echo Probe.
       else if (probeTakesA(this)) this.useAbility('probe');
+      // In the air, A is a trick, picked by the left stick. A rescue or anything else offered still comes first.
+      else if (!this.sim.currentInteraction() && this.sim.requestRideTrick({ x: this.pad.left.x, y: -this.pad.left.y })) return;
       else if (!this.sim.currentInteraction() && this.sim.canPropelRide()) this.padPushHeld = true;
       else if (!this.sim.currentInteraction() && this.sim.requestRidePop()) return;
       else {
@@ -2745,7 +2762,7 @@ export class App {
       this.keys.add(e.code);
       return;
     }
-    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && this.sim.requestRidePop()) return;
+    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && (this.sim.requestRideTrick(this.trickStickFromKeys()) || this.sim.requestRidePop())) return;
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();

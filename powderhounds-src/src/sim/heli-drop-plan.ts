@@ -35,6 +35,37 @@ export const HELIPAD = {
 
 export type Ability = 'advanced' | 'expert';
 
+/**
+ * How one guest rides, beyond skis or a board: the shape of their turns, where they sit beside the Lead's track,
+ * how quickly they set off, and what they will air and how well. Every number here goes into the same riding model
+ * the Lead rides on and into the jump call in heli-freeride.ts; nothing is an animation.
+ */
+export interface RiderStyle {
+  /** A few words for the roster. */
+  label: string;
+  /** How far either side of their own line they swing, and the length of one pair of turns, in world units. */
+  weave: number;
+  weaveLength: number;
+  /** Their own line: this far beside the Lead's track, right of it positive. */
+  lane: number;
+  /** Seconds after the rider ahead goes before they go. */
+  reaction: number;
+  /** The tallest drop they land as a matter of course, in height units. */
+  maxDrop: number;
+  /** 0..1: their appetite for air. */
+  confidence: number;
+  /** 0..1: how well they bring their skis or board to the landing's slope in the air. */
+  airControl: number;
+  /** 0..1: how alike one landing is to the next. */
+  consistency: number;
+  /** 0..1: how tightly they hold a line through tight ground. */
+  precision: number;
+  /** 0..1: how much of their pace they keep in deep snow. */
+  powder: number;
+  /** Seconds of hard riding before they tire. */
+  stamina: number;
+}
+
 export interface HeliGuestDef {
   id: number;
   name: string;
@@ -45,6 +76,7 @@ export interface HeliGuestDef {
   note: string;
   /** Share of a steady cruise this guest rides at when the pace is open. */
   pace: number;
+  style: RiderStyle;
   /** What each carries this morning, before anybody looks. */
   kit: {
     transceiverBattery: number;
@@ -66,32 +98,42 @@ export const MIN_BATTERY = 40;
 const LODGE_DOOR: Vec = { x: 1530, y: 4470 };
 
 /** Four guests, always four, each different. Skiers and snowboarders, advanced and expert. */
+/** The four riders' own ways down. Distinct on purpose: no two share a turn shape, a lane, a timing or a limit. */
+export const RIDER_STYLES: readonly RiderStyle[] = [
+  { label: 'Long, surfy arcs; reads the landing early', weave: 30, weaveLength: 150, lane: 22, reaction: 0.9, maxDrop: 7, confidence: 0.72, airControl: 0.88, consistency: 0.9, precision: 0.82, powder: 1, stamina: 900 },
+  { label: 'Fast, short swings; first to the lip', weave: 16, weaveLength: 70, lane: -16, reaction: 0.35, maxDrop: 8, confidence: 0.95, airControl: 0.72, consistency: 0.7, precision: 0.6, powder: 0.86, stamina: 620 },
+  { label: 'Tight, exact turns; steady on steeps', weave: 12, weaveLength: 58, lane: 6, reaction: 1.4, maxDrop: 6, confidence: 0.6, airControl: 0.82, consistency: 0.95, precision: 0.95, powder: 0.9, stamina: 820 },
+  { label: 'Big slashes; slow on flats, strong in deep snow', weave: 38, weaveLength: 190, lane: -28, reaction: 2.1, maxDrop: 7.5, confidence: 0.8, airControl: 0.76, consistency: 0.8, precision: 0.7, powder: 0.98, stamina: 980 },
+];
+
 export function heliGuests(seed: string): HeliGuestDef[] {
   const key = seed.trim().toUpperCase();
-  const expert = key === HELI_DROP_EXPERT_SEED;
+  // The canonical heli day and the expert day fly four expert riders. The storm day and drawn seeds keep two strong
+  // advanced riders, so the route board's ability limits still have something to say.
+  const expert = key === HELI_DROP_EXPERT_SEED || key === HELI_DROP_SEED;
   const base: HeliGuestDef[] = [
     {
       id: 0, name: 'Priya Raman', kind: 'board', ability: 'expert', outfit: 2,
-      note: 'Expert snowboarder. Calm, reads terrain well.', pace: 0.86,
+      note: 'Expert snowboarder. Calm, reads terrain well.', pace: 0.86, style: RIDER_STYLES[0],
       kit: { transceiverBattery: 88, transceiverMode: 'search', helmetFastened: true, radioChannel: TRIP_CHANNEL },
       arrives: LODGE_DOOR, arrivesAfter: 2,
     },
     {
       id: 1, name: 'Jonas Weller', kind: 'ski', ability: expert ? 'expert' : 'advanced', outfit: 5,
-      note: expert ? 'Expert skier. Fast and keen to push.' : 'Advanced skier. Fast, keen to push ahead of the group.', pace: 1,
+      note: expert ? 'Expert skier. Fast and keen to push.' : 'Advanced skier. Fast, keen to push ahead of the group.', pace: 1, style: RIDER_STYLES[1],
       kit: { transceiverBattery: 74, transceiverMode: 'send', helmetFastened: true, radioChannel: 4 },
       arrives: { x: 2560, y: 4520 }, arrivesAfter: 5,
     },
     {
       id: 2, name: 'Mei Okafor', kind: 'ski', ability: 'expert', outfit: 7,
-      note: 'Expert skier. Steady in steep terrain.', pace: 0.9,
+      note: 'Expert skier. Steady in steep terrain.', pace: 0.9, style: RIDER_STYLES[2],
       kit: { transceiverBattery: 92, transceiverMode: 'send', helmetFastened: false, radioChannel: TRIP_CHANNEL },
       arrives: LODGE_DOOR, arrivesAfter: 9,
     },
     {
       id: 3, name: 'Dale Hutchins', kind: 'board', ability: expert ? 'expert' : 'advanced', outfit: 1,
-      note: expert ? 'Expert snowboarder. Strong, slower on flats.' : 'Advanced snowboarder. Strong, slower on flats and traverses.', pace: 0.8,
-      kit: { transceiverBattery: expert ? 66 : 18, transceiverMode: 'send', helmetFastened: true, radioChannel: TRIP_CHANNEL },
+      note: expert ? 'Expert snowboarder. Strong, slower on flats.' : 'Advanced snowboarder. Strong, slower on flats and traverses.', pace: 0.8, style: RIDER_STYLES[3],
+      kit: { transceiverBattery: key === HELI_DROP_EXPERT_SEED ? 66 : 18, transceiverMode: 'send', helmetFastened: true, radioChannel: TRIP_CHANNEL },
       arrives: { x: 1700, y: 4600 }, arrivesAfter: 13,
     },
   ];

@@ -53,7 +53,13 @@ import type { AbilityId, AbilityStatus, Interaction, PatientState, Phase, Result
 import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
-import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX } from './wild-mountain';
+import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
+import { cliffMargin, cliffWarnBand, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
+import { bypassPoint, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
+import { featureAhead, featureCoordinates, type NaturalFeature } from './natural-features';
+import { scoreTrick } from './tricks';
+import { stream } from './rng';
+import { terrainAt, wayAround } from './obstacles';
 import { pointInPolygon } from './geometry';
 
 // --- tuning -------------------------------------------------------------------------
@@ -196,6 +202,8 @@ export interface HeliRunStats {
   moxieDistance: number;
   highest: number;
   lowest: number;
+  /** How the Lead led it, scored when the run ends. */
+  leadership?: LeadershipScore;
 }
 
 export interface HeliIncident {
@@ -244,13 +252,33 @@ export interface HeliDropState {
   runs: HeliRunStats[];
   current: HeliRunStats | null;
   completion: { title: string; run: HeliRunStats } | null;
-  results: { title: string; runs: HeliRunStats[]; guestsHome: number; evacuated: string[]; incidents: number; fuelLeft: number; hour: number; outcome: string } | null;
+  results: { title: string; runs: HeliRunStats[]; guestsHome: number; evacuated: string[]; incidents: number; fuelLeft: number; hour: number; outcome: string; ended?: string } | null;
   /** What Tomas is doing on base radio at the helipad. He never leaves the resort. */
   base: string;
   leadAboard: boolean;
   moxieAboard: boolean;
   /** The AI Lead's own word on why it has stopped, when it has. */
   aiLead: string;
+  /** The freeride itself: the measures of the Lead's leading, the last trick, the warning showing, and how it ended. */
+  freeride: HeliFreeride;
+}
+
+export interface HeliFreeride {
+  leadership: Leadership;
+  /** The Lead's last trick, its points and how it was scored, for the HUD. */
+  lastTrick: { name: string; landing: 'clean' | 'rough' | 'fall'; points: number; lines: string[]; at: number } | null;
+  /** A guest's last call at a feature, for the HUD: who, what and why. */
+  lastCall: { guestId: number; text: string; at: number } | null;
+  /** The warning on screen: a lethal cliff close ahead. Always shown as text as well as felt. */
+  warning: string | null;
+  /** Features the Lead has shown the group this drop: jumped, or stopped above to look at. */
+  shown: string[];
+  /** Guests who went down on a landing and are waiting for help up, with the seconds they have waited. */
+  assist: { guestId: number; waited: number; feature: string }[];
+  /** A fall from a lethal cliff ends the expedition. Recorded once, plainly. */
+  fatal: { who: 'lead' | number; name: string; cliff: string; where: string; at: Vec; when: number } | null;
+  /** The last team bonus, for the HUD. */
+  cleanLine: { feature: string; riders: number; at: number } | null;
 }
 
 // --- the flight plan ----------------------------------------------------------------
@@ -308,6 +336,16 @@ interface Rider {
   strain: number;
   walkTo: Vec | null;
   hereAtStop: boolean;
+  /** The call made at the feature ahead: go, or the way round, and the record it is kept in. */
+  call: { feature: NaturalFeature; take: boolean; around: Vec | null; record: JumpRecord } | null;
+  /** Seconds held still before setting off again: each rider's own reaction to the one ahead going. */
+  waiting: number;
+  /** Seconds of riding, hard landings, and a knock that ends their jumping for the day. */
+  riding: number;
+  hard: number;
+  tweaked: boolean;
+  /** Features already called this drop. */
+  called: Set<string>;
 }
 
 export class HeliDropSim extends MissionSim {
@@ -329,13 +367,18 @@ export class HeliDropSim extends MissionSim {
   private extractionGuest: number | null = null;
   private patientAboard = false;
   private reconFlown = false;
+  /** The Lead stopped above a feature, looking at it, and for how long. */
+  private leadScoping: { id: string; seconds: number } | null = null;
+  /** When the Lead stopped at the current regroup, for how long the group took to gather. */
+  private stoppedAt: { stop: string; at: number } | null = null;
+  private warnedAt = -Infinity;
 
   constructor(seed: string, opts: { learned?: readonly ExplanationId[] } = {}) {
     super(seed);
     const s = this.state;
     this.defs = heliGuests(seed);
     this.conditions = wildConditions(seed);
-    this.riders = this.defs.map(() => ({ ride: null, arc: 0, stuck: 0, alone: 0, strain: 0, walkTo: null, hereAtStop: false }));
+    this.riders = this.defs.map(() => ({ ride: null, arc: 0, stuck: 0, alone: 0, strain: 0, walkTo: null, hereAtStop: false, call: null, waiting: 0, riding: 0, hard: 0, tweaked: false, called: new Set<string>() }));
     s.guests = [];
     s.liftRunning = false;
     s.phase = 'heli-drop';
@@ -395,6 +438,7 @@ export class HeliDropSim extends MissionSim {
       leadAboard: false,
       moxieAboard: false,
       aiLead: '',
+      freeride: { leadership: newLeadership(), lastTrick: null, lastCall: null, warning: null, shown: [], assist: [], fatal: null, cleanLine: null },
     };
     // The checklist reads the same objects the guests carry, so a fix shows everywhere at once.
     this.hd.checklist.guests = this.hd.guests.map((g) => g.checks);
@@ -1161,6 +1205,7 @@ export class HeliDropSim extends MissionSim {
   }
 
   private startDescent(): void {
+    this.leadPrev = null;
     const hd = this.hd;
     const s = this.state;
     const route = this.route as WildRoute;
@@ -1181,6 +1226,19 @@ export class HeliDropSim extends MissionSim {
     this.trail = [{ ...s.player.pos }];
     this.trailArc = [0];
     this.leadArc = 0;
+    hd.freeride.leadership = newLeadership();
+    hd.freeride.lastTrick = null;
+    hd.freeride.lastCall = null;
+    hd.freeride.cleanLine = null;
+    hd.freeride.shown = [];
+    hd.freeride.assist = [];
+    hd.freeride.warning = null;
+    this.leadScoping = null;
+    for (const r of this.riders) {
+      r.call = null;
+      r.called.clear();
+      r.waiting = 0;
+    }
     for (const [i, g] of hd.guests.entries()) {
       if (g.mode !== 'ready') continue;
       g.mode = 'held';
@@ -1424,14 +1482,240 @@ export class HeliDropSim extends MissionSim {
         goal = s.player.pos;
       }
     }
+    // Someone down on a landing, or the group strung out behind: the AI Lead stops and waits for them.
+    if (!wait && hd.freeride.assist.length) {
+      wait = `AI Lead stopped: ${hd.guests[hd.freeride.assist[0].guestId].name.split(' ')[0]} is down at ${hd.freeride.assist[0].feature}`;
+      goal = s.player.pos;
+    }
+    const behind = this.activeGuests().filter((g) => this.riders[g.id].arc < this.leadArc - Math.max(420, this.gapFor(this.activeGuests().length) + 200));
+    if (!wait && behind.length && hd.order !== 'hold') {
+      wait = `AI Lead waiting for ${behind.map((g) => g.name.split(' ')[0]).join(' and ')} to close up`;
+      goal = s.player.pos;
+    }
+    if (!wait) {
+      // Round every drop: the AI Lead shows nobody a feature and jumps none.
+      const toward = normalize(sub(goal, s.player.pos));
+      const f = featureAhead(s.player.pos, toward, 80);
+      if (f) goal = bypassPoint(f, s.player.pos);
+      // Never toward a lethal cliff: back to the route's own line, which stands off every one of them.
+      const lip = cliffMargin(goal);
+      if (lip && lip.gap < 90) goal = pointAlong(route.line, at + 40);
+    }
     hd.aiLead = wait ?? '';
     if (wait) this.leadStatus(wait);
     else this.leadStatus(`AI Lead guiding · ${stop ? `next: ${stop.name}` : 'to the valley pickup'}`);
     const stopping = !!wait && dist(goal, s.player.pos) < 30;
-    stepRide(ride, { steer: stopping ? { x: 0, y: 0 } : sub(goal, ride.pos), brake: stopping || ride.speed > 30, target: null, through: true, pace: GROUP.aiPace }, this.snow, dt);
+    // Through the timber and on technical ground it slows right down; on open snow a moderate pace, no more.
+    const tight = terrainAt(s.player.pos) !== 'rideable' || wildForest(s.player.pos.x, s.player.pos.y) > 0.3 || inCouloir(s.player.pos);
+    const limit = tight ? 20 : 30;
+    const aim = stopping ? s.player.pos : wayAround(s.player.pos, goal);
+    stepRide(ride, { steer: stopping ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: stopping || ride.speed > limit, target: null, through: true, pace: GROUP.aiPace }, this.snow, dt);
     s.player.pos = { ...ride.pos };
     s.player.facing = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
     s.player.moving = ride.speed > 1.5;
+  }
+
+  // --- the Lead's riding: tricks, features shown, cliffs ------------------------------
+
+  /** What the Lead's own ride did this step: a takeoff shows the feature, a landing scores the trick. */
+  private leadRode(out: RideResult): void {
+    const hd = this.hd;
+    const ride = this.state.player.ride;
+    if (out.launched && ride?.air?.feature && !hd.freeride.shown.includes(ride.air.feature)) {
+      hd.freeride.shown.push(ride.air.feature);
+      hd.freeride.leadership.shown++;
+    }
+    if (out.trick && out.landing) {
+      const feature = WILD_TERRAIN.features.find((f) => f.id === out.landing!.feature) ?? null;
+      const score = scoreTrick({
+        landing: out.trick, quality: out.landing.quality, peak: out.landing.height, impact: out.landing.impact,
+        feature: feature ? { drop: isDrop(feature) ? feature.drop : feature.rise } : null, carves: this.leadCarves,
+      });
+      hd.freeride.lastTrick = { name: out.trick.name, landing: out.landing.quality, points: score.points, lines: [...score.lines, ...(out.trick.why ? [out.trick.why] : [])], at: this.state.clock.shift };
+      hd.freeride.leadership.tricks.push({ name: out.trick.name, feature: feature?.name ?? null, landing: out.landing.quality, points: score.points, peak: out.landing.height });
+      this.log('tour', `${out.trick.name}${feature ? ` off ${feature.name}` : ''}: ${out.landing.quality} landing, ${score.points} points.`);
+    }
+    if (out.hit && (out.impact ?? 0) > 14 && out.hit.kind !== 'edge') hd.freeride.leadership.collisions++;
+  }
+
+  /** Edges the Lead has set in the last few seconds: linked turns carried into a jump. */
+  private leadCarves = 0;
+  private leadEdges: { edge: number; at: number }[] = [];
+  /** Where the Lead was last step, to tell going over a lip from arriving at the foot of a face. */
+  private leadPrev: Vec | null = null;
+
+  /**
+   * Every step, whoever is playing: the Lead against the lethal cliffs. Close above a lip it is shown and felt;
+   * over one, the expedition ends. Also notes the Lead stopped above a feature to look at it, which shows it.
+   */
+  private watchLead(dt: number): void {
+    const hd = this.hd;
+    const s = this.state;
+    const p = s.player;
+    if (hd.freeride.fatal || hd.stage !== 'descent') return;
+    const ride = p.ride;
+    const now = s.clock.shift;
+    if (ride) {
+      if (!this.leadEdges.length || this.leadEdges[this.leadEdges.length - 1].edge !== ride.edge) this.leadEdges.push({ edge: ride.edge, at: now });
+      this.leadEdges = this.leadEdges.filter((e) => now - e.at < 4);
+      this.leadCarves = Math.max(0, this.leadEdges.length - 1);
+    }
+    // On the face, or over the lip since the last step, on the snow or in the air: a fall from the cliff.
+    const prev = this.leadPrev ?? p.pos;
+    this.leadPrev = { ...p.pos };
+    const cliff = p.mode === 'ski' ? (ride?.air ? wentOver(prev, p.pos) : lethalCliffAt(p.pos) ?? wentOver(prev, p.pos)) : null;
+    if (cliff) {
+      this.fatality('lead', cliff, p.pos);
+      return;
+    }
+    const near = cliffMargin(p.pos);
+    const lead = hd.freeride.leadership;
+    // The warning reaches further out the less there is to see: in cloud a lip shows late, so it is called early.
+    const band = cliffWarnBand(hd.skies.wild.visibility);
+    if (near && near.gap < band) {
+      lead.cliffSeconds += dt;
+      lead.closestLip = Math.min(lead.closestLip, near.gap);
+      hd.freeride.warning = `CLIFF AHEAD — ${near.cliff.name} · ${Math.max(0, Math.round(toMetres(near.gap)))} m to the edge`;
+      if (now - this.warnedAt > 3) {
+        this.warnedAt = now;
+        if (s.control.owner === 'lead') this.emit({ kind: 'freeride', cue: 'cliff', strength: clamp(1 - near.gap / band, 0.4, 1) });
+      }
+    } else hd.freeride.warning = null;
+    // Scoping a feature: the Lead stopped just above its lip for a moment.
+    if (ride && ride.speed < 2 && !ride.air) {
+      const f = WILD_TERRAIN.features.find((x) => {
+        const c = featureCoordinates(x, p.pos);
+        return c.along > -90 && c.along < -3 && Math.abs(c.side) < x.width + 40;
+      });
+      if (f && !hd.freeride.shown.includes(f.id)) {
+        this.leadScoping = this.leadScoping?.id === f.id ? { id: f.id, seconds: this.leadScoping.seconds + dt } : { id: f.id, seconds: 0 };
+        if (this.leadScoping.seconds > 1.5) {
+          hd.freeride.shown.push(f.id);
+          hd.freeride.leadership.shown++;
+          this.say('Lead', `${f.name}: take it if it suits you, the way round is either side.`, 'info');
+        }
+      }
+    } else this.leadScoping = null;
+  }
+
+  /** The group as a group: spacing kept, nobody left out of contact, the Lead not riding away from them. */
+  private measureGroup(dt: number): void {
+    const hd = this.hd;
+    const s = this.state;
+    const lead = hd.freeride.leadership;
+    const active = this.activeGuests();
+    if (!active.length || hd.order === 'hold') return;
+    const want = hd.spacing === 'one-at-a-time' ? GROUP.gap['one-at-a-time'] * (active.length + 1) : hd.spacing === 'spread' ? GROUP.gap.spread * (active.length + 1) : 260;
+    const last = Math.min(...active.map((g) => this.riders[g.id].arc));
+    if (this.leadArc - last > want * 1.4) lead.spreadSeconds += dt;
+    const far = active.some((g) => dist(g.pos, s.player.pos) > 650 && this.riders[g.id].arc < this.leadArc - 400);
+    if (far) {
+      lead.separatedSeconds += dt;
+      if (s.clock.shift - this.separatedAt > 12) {
+        this.separatedAt = s.clock.shift;
+        this.emit({ kind: 'freeride', cue: 'separated', strength: 0.7 });
+        this.toast('A guest is well behind: slow down or stop and regroup', 'warn');
+      }
+    }
+    const slowest = Math.min(...active.map((g) => this.defs[g.id].pace));
+    if ((s.player.ride?.speed ?? 0) > 70 * slowest && this.leadArc - last > 400) lead.outrunSeconds += dt;
+    const route = this.route;
+    if (route && closestPointOnPolyline(s.player.pos, route.line).distance > route.corridor * 1.6) lead.offRouteSeconds += dt;
+  }
+
+  private separatedAt = -Infinity;
+
+  /**
+   * Someone has gone over a lethal cliff. Riding ends at once; the record says who, where and how, plainly; base is
+   * told and the aircraft is recalled for the group. Nothing scores it, no bonus drop follows, and no rescue
+   * sequence is played out as if there were someone to treat.
+   */
+  private fatality(who: 'lead' | number, cliff: LethalCliff, at: Vec): void {
+    const hd = this.hd;
+    const s = this.state;
+    if (hd.freeride.fatal) return;
+    const name = who === 'lead' ? 'The Lead' : hd.guests[who].name;
+    hd.freeride.fatal = { who, name, cliff: cliff.name, where: cliff.where, at: { ...at }, when: s.clock.shift };
+    hd.freeride.warning = null;
+    hd.order = 'hold';
+    hd.decision = null;
+    hd.bonus = 'unavailable';
+    hd.bonusReason = 'The expedition was ended';
+    if (s.player.ride) haltRide(s.player.ride);
+    for (const g of this.activeGuests()) {
+      const r = this.riders[g.id];
+      if (r.ride) haltRide(r.ride);
+      g.speed = 0;
+      g.mode = 'held';
+    }
+    if (who !== 'lead') hd.guests[who].mode = 'evacuated';
+    const run = hd.current;
+    if (run) {
+      run.seconds = s.clock.shift - this.runStart;
+      run.incidents++;
+      run.vertical = run.highest - run.lowest;
+      run.guestsDown = this.activeGuests().length;
+      run.leadership = scoreLeadership(hd.freeride.leadership, { ...run, fatal: true });
+      hd.runs.push(run);
+      hd.current = null;
+    }
+    this.emit({ kind: 'freeride', cue: 'fatal', strength: 0.4 });
+    this.say('Lead', `Base, emergency: ${name === 'The Lead' ? 'the Lead has' : `${name} has`} gone over the ${cliff.name}, ${cliff.where}. Ending the descent.`, 'warn');
+    this.say('Tomas', 'Base copies. Emergency response is under way. Kai is coming for the group; everyone stays where they are.', 'warn');
+    this.log('dispatch', `${name} fell from the ${cliff.name}, ${cliff.where}. The expedition was ended and emergency services called.`);
+  }
+
+  checkEndExpedition(): string | null {
+    return this.hd.freeride.fatal && this.hd.stage === 'descent' ? null : 'Nothing to end';
+  }
+
+  /** After a fatal fall: the group is flown out, and the trip's record is closed. A cut, not a flight to play. */
+  endExpedition(): Result {
+    const reason = this.checkEndExpedition();
+    if (reason) return no(reason);
+    const hd = this.hd;
+    const s = this.state;
+    const fatal = hd.freeride.fatal!;
+    hd.region = 'resort';
+    enterRegion(null);
+    hd.heli.region = 'resort';
+    hd.heli.pos = { ...HELIPAD.pos };
+    hd.heli.at = 'helipad';
+    hd.heli.phase = 'parked';
+    hd.heli.agl = 0;
+    hd.heli.speed = 0;
+    hd.heli.status = 'On the resort pad';
+    hd.heli.seats = SEAT_OFFSETS.map(() => null);
+    hd.leadAboard = false;
+    hd.moxieAboard = false;
+    this.legs = [];
+    s.player.ride = null;
+    s.player.mode = 'foot';
+    s.player.pos = nearestClear(add(HELIPAD.muster, { x: -40, y: 30 }));
+    s.moxie.pos = nearestClear(add(s.player.pos, { x: -16, y: 12 }));
+    for (const g of hd.guests) {
+      g.region = 'resort';
+      if (g.mode === 'evacuated') continue;
+      g.mode = 'waiting';
+      g.pos = nearestClear(add(HELIPAD.muster, { x: (g.id - 1.5) * 16, y: (g.id % 2) * 10 }));
+    }
+    if (s.control.owner === 'moxie') s.control.owner = 'lead';
+    const home = hd.guests.filter((g) => g.mode === 'waiting').length;
+    hd.stage = 'results';
+    hd.results = {
+      title: 'HELI-DROP — EXPEDITION ENDED',
+      runs: hd.runs,
+      guestsHome: home,
+      evacuated: [],
+      incidents: hd.incidents.length + 1,
+      fuelLeft: Math.round(hd.heli.fuel),
+      hour: hd.hour,
+      outcome: `${fatal.name} fell from the ${fatal.cliff}, ${fatal.where}. Emergency services were called and the group was flown out. No bonus drop. No score is given for this trip.`,
+      ended: `${fatal.name} · ${fatal.cliff}`,
+    };
+    this.log('crew', `Expedition ended: ${hd.results.outcome}`);
+    this.transition('debrief');
+    return OK;
   }
 
   // --- the guests --------------------------------------------------------------
@@ -1455,14 +1739,17 @@ export class HeliDropSim extends MissionSim {
   private stepGuests(dt: number): void {
     const hd = this.hd;
     const s = this.state;
+    if (hd.freeride.fatal) return;
     const stop = this.nextStop();
     const leadStill = (s.player.ride?.speed ?? 0) < 2;
     // Gather in at a stop, or at the valley pickup once the last stop is behind.
-    const gathering = leadStill && (stop ? dist(s.player.pos, stop.pos) < 90 : this.atValley(s.player.pos));
+    // At the valley pickup the run is over: the group closes up on the Lead as soon as the Lead is in it.
+    const gathering = stop ? leadStill && dist(s.player.pos, stop.pos) < 90 : this.atValley(s.player.pos);
     const active = this.activeGuests();
     const order = [...active].sort((a, b) => this.riders[b.id].arc - this.riders[a.id].arc);
     for (const [rank, g] of order.entries()) {
       const r = this.riders[g.id];
+      const style = this.defs[g.id].style;
       if (!r.ride) {
         r.ride = newRide(g.kind, g.pos, g.facing);
         r.ride.surface = this.snow.surfaceAt(g.pos);
@@ -1471,20 +1758,29 @@ export class HeliDropSim extends MissionSim {
       ride.pos = { ...g.pos };
       r.arc = this.trailArcOf(g.pos, r.arc);
       const ahead = rank > 0 ? order[rank - 1] : null;
+      // Down on a landing: they stay down until the Lead gets to them, or until they have got themselves up.
+      const down = hd.freeride.assist.find((a) => a.guestId === g.id);
+      if (down) {
+        down.waited += dt;
+        g.mode = 'held';
+        g.speed = 0;
+        if (dist(s.player.pos, g.pos) < 60 || down.waited > 25) {
+          hd.freeride.assist = hd.freeride.assist.filter((a) => a !== down);
+          this.say(g.name.split(' ')[0], dist(s.player.pos, g.pos) < 60 ? 'Thanks. I’m good to go.' : 'Up again. Took a minute.', 'info');
+        }
+        continue;
+      }
       let allowed = gathering ? this.leadArc - GROUP.gather * (rank + 1) : this.leadArc - this.gapFor(rank);
-      // One at a time: nobody goes until the rider ahead is at the stop.
-      if (hd.spacing === 'one-at-a-time' && ahead && stop && dist(ahead.pos, stop.pos) >= GROUP.here) {
+      // One at a time: nobody goes until the rider ahead is at the stop, as the regroup counts them.
+      if (hd.spacing === 'one-at-a-time' && ahead && stop && !this.atStop(ahead.pos, stop)) {
         allowed = Math.min(allowed, this.riders[ahead.id].arc - GROUP.gap['one-at-a-time']);
       }
-      const hold = hd.order === 'hold' || r.arc >= allowed - 4 || (!!ahead && dist(ahead.pos, g.pos) < 14 && this.riders[ahead.id].arc > r.arc);
-      let aim = this.trailPoint(Math.min(allowed, r.arc + GROUP.lookahead));
-      if (hd.spacing === 'spread') {
-        const along = this.trailPoint(Math.min(allowed, r.arc + GROUP.lookahead));
-        const next = this.trailPoint(Math.min(this.leadArc, r.arc + GROUP.lookahead + 10));
-        const side = normalize({ x: -(next.y - along.y), y: next.x - along.x });
-        const offset = scale(side, (g.id % 2 === 0 ? 1 : -1) * 70);
-        const wide = add(along, offset);
-        if (clearAt(wide, OBSTACLE.rider + 2)) aim = wide;
+      let hold = hd.order === 'hold' || r.arc >= allowed - 4 || (!!ahead && dist(ahead.pos, g.pos) < 14 && this.riders[ahead.id].arc > r.arc);
+      // Each rider sets off a beat after the one ahead, in their own time: nobody moves in step.
+      if (hold) r.waiting = 0;
+      else if (ride.speed < 1 && r.waiting < style.reaction) {
+        r.waiting += dt;
+        hold = true;
       }
       if (r.walkTo) {
         // Skis off and walking it: up a short rise, or out of a hole nobody can ride out of.
@@ -1498,21 +1794,177 @@ export class HeliDropSim extends MissionSim {
         }
         continue;
       }
-      const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1);
+      const track = this.trailPoint(Math.min(allowed, r.arc + GROUP.lookahead));
+      let aim = this.ownLine(g.id, track, r.arc, allowed, ride);
+      // The feature ahead: their own call, made once as they come up to it.
+      const call = this.callFeature(g, r, aim, ride, hold);
+      let jump = false;
+      if (call) {
+        if (call.take) {
+          const f = call.feature;
+          aim = { x: f.lip.x + f.forward.x * 40, y: f.lip.y + f.forward.y * 40 };
+          jump = true;
+        } else if (call.around) {
+          // Round the end of it, then on down past the lip on that side.
+          const f = call.feature;
+          aim = dist(ride.pos, call.around) < 18 || featureCoordinates(f, ride.pos).along > -4 ? add(call.around, scale(f.forward, 60)) : call.around;
+        }
+      }
+      // A lethal cliff is never ridden at: their line comes back to the Lead's track, and close to a lip they stop.
+      let brake = hold;
+      const lip = cliffMargin(aim);
+      if (lip && lip.gap < 45) aim = track;
+      const heading = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+      const soon = add(ride.pos, scale(heading, Math.max(12, ride.speed * 0.9)));
+      const edge = cliffMargin(soon);
+      if (lethalCliffAt(soon) || wentOver(ride.pos, soon) || (edge && edge.gap < 14)) {
+        brake = true;
+        aim = track;
+      }
+      const deep = ride.surface === 'deep';
+      const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1) * (deep ? style.powder : 1) * (1 - 0.15 * this.fatigue(g.id));
       const steer = hold ? { x: 0, y: 0 } : sub(aim, ride.pos);
-      const out: RideResult = stepRide(ride, { steer, brake: hold, target: null, through: true, pace, push: !hold && ride.speed < 4 }, this.snow, dt);
+      const out: RideResult = stepRide(ride, {
+        steer, brake, target: null, through: true, pace, push: !hold && ride.speed < 4,
+        naturalJumps: jump, spot: style.airControl,
+      }, this.snow, dt);
       const moved = dist(g.pos, ride.pos);
       g.pos = { ...ride.pos };
       g.facing = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
       g.speed = ride.speed;
       g.mode = hold && ride.speed < 1 ? 'held' : 'riding';
+      if (!hold) r.riding += dt;
       if (out.moved > 0 || moved > 0) this.snow.ride(sub(g.pos, scale(g.facing, moved)), g.pos);
+      if (out.hit && (out.impact ?? 0) > 14 && out.hit.kind !== 'edge') hd.freeride.leadership.collisions++;
+      if (out.landing) this.guestLanded(g, r, out);
+      // Over the edge of a lethal cliff: only a path that went there gets there.
+      const cliff = lethalCliffAt(g.pos) ?? wentOver(sub(g.pos, scale(g.facing, Math.max(moved, out.moved ?? 0))), g.pos);
+      if (cliff) {
+        this.fatality(g.id, cliff, g.pos);
+        return;
+      }
       // Asked to go and going nowhere: walk it.
       if (!hold && ride.speed < 0.6 && dist(aim, g.pos) > 20) r.stuck += dt;
       else r.stuck = 0;
       if (r.stuck > GROUP.stuckWalk) r.walkTo = aim;
       this.watchHazards(g, r, dt);
     }
+  }
+
+  /** 0..1: how tired a guest is, from their time on the snow against their stamina and their hard landings. */
+  private fatigue(id: number): number {
+    const r = this.riders[id];
+    return clamp(r.riding / this.defs[id].style.stamina * 0.5 + r.hard * 0.15, 0, 1);
+  }
+
+  /**
+   * A guest's own line beside the Lead's track: their lane, and their turns swung across it. Pulled back onto the
+   * track wherever the lane would put them into a trunk or near a cliff, and in Spread to their own wide lines.
+   */
+  private ownLine(id: number, track: Vec, arc: number, allowed: number, ride: RideState): Vec {
+    const style = this.defs[id].style;
+    const next = this.trailPoint(Math.min(this.leadArc, arc + GROUP.lookahead + 10));
+    const side = normalize({ x: -(next.y - track.y), y: next.x - track.x });
+    if (!Number.isFinite(side.x) || (side.x === 0 && side.y === 0)) return track;
+    const spread = this.hd.spacing === 'spread' ? (id % 2 === 0 ? 1 : -1) * 70 : 0;
+    const swing = Math.sin((ride.odometer / style.weaveLength) * Math.PI * 2 + id * 1.7) * style.weave * (this.hd.order === 'slow' ? 0.5 : 1);
+    const offset = (spread || style.lane) + swing;
+    if (arc >= allowed - 6) return track;
+    const wide = add(track, scale(side, offset));
+    if (!clearAt(wide, OBSTACLE.rider + 2)) {
+      const half = add(track, scale(side, offset * 0.4));
+      return clearAt(half, OBSTACLE.rider + 2) ? half : track;
+    }
+    const edge = cliffMargin(wide);
+    if (edge && edge.gap < 60) return track;
+    // Precision: how tightly they come back to their line through the timber.
+    if (wildForest(wide.x, wide.y) > 0.3) return add(track, scale(side, offset * style.precision));
+    return wide;
+  }
+
+  /** The feature ahead of a guest, and their call on it: made once a drop, kept until they are past it. */
+  private callFeature(g: HeliGuestView, r: Rider, aim: Vec, ride: RideState, hold: boolean): Rider['call'] {
+    const hd = this.hd;
+    if (r.call) {
+      const c = featureCoordinates(r.call.feature, g.pos);
+      if (c.along > r.call.feature.tail + 10 || Math.abs(c.side) > r.call.feature.width + 120 || c.along < -220) r.call = null;
+      else return r.call;
+    }
+    if (hold) return null;
+    const toward = normalize(sub(aim, ride.pos));
+    const f = featureAhead(ride.pos, toward, Math.max(70, ride.speed * 2.2)) ?? (ride.speed < 1 ? null : featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, 60));
+    if (!f || r.called.has(f.id)) return null;
+    r.called.add(f.id);
+    const style = this.defs[g.id].style;
+    const landingBusy = this.riderPositions().some((x) => x.who !== g.id && (() => {
+      const c = featureCoordinates(f, x.pos);
+      return c.along > -2 && c.along < 70 && Math.abs(c.side) < f.width + 12;
+    })());
+    const wobble = stream(this.scenario.seed, `jump-${g.id}-${f.id}-${hd.drops}`).range(-1, 1);
+    // The speed they would carry to the lip: what they have, up to what their pace on this ground gives.
+    const speed = Math.max(ride.speed, Math.min(ride.speed + 8, f.minSpeed + 6));
+    const verdict = judgeJump({
+      style, feature: f, drop: isDrop(f) ? f.drop : 0, speed,
+      shown: hd.freeride.shown.includes(f.id), slow: hd.order === 'slow', landingBusy,
+      surface: this.snow.surfaceAt(add(f.lip, scale(f.forward, 25))), fatigue: this.fatigue(g.id), tweaked: r.tweaked, wobble,
+      visibility: hd.skies.wild.visibility,
+    });
+    let around: Vec | null = null;
+    if (!verdict.take) {
+      around = bypassPoint(f, ride.pos);
+      if (!clearAt(around, OBSTACLE.rider + 2) || cliffMargin(around)?.gap !== undefined && (cliffMargin(around)?.gap ?? Infinity) < 60) {
+        const other = bypassPoint(f, add(f.lip, scale(sub(f.lip, ride.pos), 1)));
+        around = clearAt(other, OBSTACLE.rider + 2) ? other : null;
+      }
+    }
+    const record: JumpRecord = { run: hd.drops, guestId: g.id, feature: f.name, took: verdict.take, reasons: verdict.reasons, landing: null, impact: null, drop: isDrop(f) ? f.drop : 0 };
+    hd.freeride.leadership.calls.push(record);
+    const first = g.name.split(' ')[0];
+    hd.freeride.lastCall = { guestId: g.id, text: verdict.take ? `${first} is going for ${f.name}` : `${first} rides round ${f.name}: ${verdict.reasons[0]}`, at: this.state.clock.shift };
+    this.log('tour', hd.freeride.lastCall.text + '.');
+    r.call = { feature: f, take: verdict.take, around, record };
+    return r.call;
+  }
+
+  /** A guest back on the snow: how it went goes on their record, on the leadership measures, and on their legs. */
+  private guestLanded(g: HeliGuestView, r: Rider, out: RideResult): void {
+    const hd = this.hd;
+    const landing = out.landing!;
+    const call = r.call;
+    const record = call && call.take && landing.feature === call.feature.id ? call.record : null;
+    if (record) {
+      record.landing = landing.quality;
+      record.impact = Math.round(landing.impact);
+    }
+    if (landing.quality !== 'clean') r.hard++;
+    if (landing.quality === 'fall' || landing.impact > 40) r.tweaked = true;
+    if (landing.quality === 'fall') {
+      hd.freeride.assist.push({ guestId: g.id, waited: 0, feature: call?.feature.name ?? 'a landing' });
+      this.emit({ kind: 'tour', cue: 'fall', guestId: g.id });
+      this.say(g.name.split(' ')[0], `Down on ${call?.feature.name ?? 'the landing'}. I’m OK, give me a hand.`, 'warn');
+      this.toast(`${g.name} fell on ${call?.feature.name ?? 'a landing'}: ride to them`, 'warn');
+    }
+    if (record && call) this.checkCleanLine(call.feature);
+  }
+
+  /** CLEAN LINE: every guest still riding took this feature and landed it clean. Counted only from their records. */
+  private checkCleanLine(f: NaturalFeature): void {
+    const hd = this.hd;
+    const calls = hd.freeride.leadership.calls.filter((c) => c.feature === f.name && this.callThisDrop(c));
+    const riding = this.activeGuests().length;
+    if (calls.length < riding || calls.some((c) => !c.took || c.landing === null)) return;
+    if (!calls.every((c) => c.landing === 'clean')) return;
+    const key = `${f.name} · drop ${hd.drops}`;
+    if (hd.freeride.leadership.cleanLines.includes(key)) return;
+    hd.freeride.leadership.cleanLines.push(key);
+    hd.freeride.cleanLine = { feature: f.name, riders: calls.length, at: this.state.clock.shift };
+    this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.6 });
+    this.toast(`CLEAN LINE — ${calls.length} OF ${riding} RIDERS LANDED · ${f.name}`, 'good');
+    this.log('tour', `Clean line on ${f.name}: ${calls.length} of ${riding} landed clean.`);
+  }
+
+  private callThisDrop(c: JumpRecord): boolean {
+    return c.run === this.hd.drops;
   }
 
   // --- hazards: only what the conditions and the group's own riding set off ----------------
@@ -1575,6 +2027,12 @@ export class HeliDropSim extends MissionSim {
 
   // --- regroup points ------------------------------------------------------------
 
+  /** Here is at the stop, or gathered in behind a Lead who has stopped at it: one test for the count and the order. */
+  private atStop(p: Vec, stop: { pos: Vec }): boolean {
+    const lead = this.state.player.pos;
+    return dist(p, stop.pos) < GROUP.here || (dist(lead, stop.pos) < 90 && dist(p, lead) < GROUP.here);
+  }
+
   private stepStops(): void {
     const hd = this.hd;
     const s = this.state;
@@ -1585,14 +2043,15 @@ export class HeliDropSim extends MissionSim {
     }
     const near = dist(s.player.pos, stop.pos) < 90;
     const active = this.activeGuests();
-    // Here is at the stop, or gathered in behind a Lead who has stopped at it.
-    const here = active.filter((g) => dist(g.pos, stop.pos) < GROUP.here || (near && dist(g.pos, s.player.pos) < GROUP.here)).length;
+    const here = active.filter((g) => this.atStop(g.pos, stop)).length;
     if (near || hd.regroup?.name === stop.name) hd.regroup = { name: stop.name, here, total: active.length, gathered: this.gatheredAt.has(stop.id) };
     if (near && stop.kind === 'decision' && !hd.decisions.some((d) => d.stop === stop.id && d.at >= this.runStart) && !hd.decision) {
       hd.decision = this.decisionFor(stop);
     }
+    if (near && (s.player.ride?.speed ?? 0) < 3 && this.stoppedAt?.stop !== stop.id) this.stoppedAt = { stop: stop.id, at: s.clock.shift };
     if (near && !this.gatheredAt.has(stop.id) && here === active.length && (s.player.ride?.speed ?? 0) < 3) {
       this.gatheredAt.add(stop.id);
+      if (this.stoppedAt?.stop === stop.id) hd.freeride.leadership.regroupWaits.push(s.clock.shift - this.stoppedAt.at);
       if (hd.current) hd.current.regroups++;
       this.emit({ kind: 'tour', cue: 'gathered' });
       this.toast(`${stop.name}: everyone here · ${here} of ${active.length}`, 'good');
@@ -1812,6 +2271,7 @@ export class HeliDropSim extends MissionSim {
     this.doorClock = 0;
     hd.stage = 'complete';
     const run = hd.current as HeliRunStats;
+    run.leadership = scoreLeadership(hd.freeride.leadership, { ...run, fatal: false });
     hd.runs.push(run);
     hd.completion = { title: 'WILD MOUNTAIN — DESCENT COMPLETE!', run };
     hd.current = null;
@@ -1985,6 +2445,7 @@ export class HeliDropSim extends MissionSim {
     if (hd.leadAboard || hd.moxieAboard) return 'Everyone is in the helicopter';
     if (hd.stage === 'helipad' || hd.stage === 'results') return 'Switch once you are on the mountain';
     if (hd.stage !== 'descent') return 'Wait for the group to be on the snow';
+    if (hd.freeride.fatal) return 'The expedition has ended';
     return super.characterSwitchBlock();
   }
 
@@ -2179,16 +2640,23 @@ export class HeliDropSim extends MissionSim {
         this.movePlayer(dt);
         this.keepLeadOnOpenGround(before);
       } else if (s.player.hike) this.hikePlayer(dt);
-      else this.ridePlayer(dt, 1);
+      else if (!hd.freeride.fatal) this.leadRode(this.ridePlayer(dt, 1));
       this.stepChannel(dt);
     } else {
       this.driveInactiveLead(dt);
     }
     if (s.player.mode === 'ski' || s.player.mode === 'towing') this.pushTrail(s.player.pos);
+    this.watchLead(dt);
+    if (hd.freeride.fatal) return;
     this.stepPatient(dt);
     this.stepGuests(dt);
+    if (hd.freeride.fatal) return;
     this.stepStops();
+    const moxieBefore = { ...s.moxie.pos };
     this.stepMoxie(dt);
+    // Moxie is never hurt and never falls: the lip of a lethal cliff is as far as she goes.
+    if (lethalCliffAt(s.moxie.pos)) s.moxie.pos = moxieBefore;
+    this.measureGroup(dt);
     this.stepPickup();
     const run = hd.current;
     if (run) {

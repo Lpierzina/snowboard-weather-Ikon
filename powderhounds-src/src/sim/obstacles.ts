@@ -35,7 +35,7 @@ export const OBSTACLE = {
   cell: 80,
 } as const;
 
-export type ObstacleKind = 'tree' | 'bush' | 'boulder';
+export type ObstacleKind = 'tree' | 'bush' | 'boulder' | 'log' | 'stump';
 
 export interface Obstacle {
   /** Index into the scenery list, so a view can find the sprite that was hit. */
@@ -43,6 +43,13 @@ export interface Obstacle {
   kind: ObstacleKind;
   pos: Vec;
   r: number;
+  /**
+   * How far it stands above the snow, for what lies low: a rider in the air higher than this passes over it.
+   * Left out for trees and boulders, which nobody clears.
+   */
+  height?: number;
+  /** For a fallen trunk, the whole of it: a rider steering round goes past an end, not between two of its circles. */
+  log?: { a: Vec; b: Vec; id: number };
 }
 
 export type HitKind = ObstacleKind | 'rock' | 'cliff' | 'building' | 'edge';
@@ -92,11 +99,7 @@ function build(): ObstacleWorld {
   const props: readonly Prop[] = region ? region.scenery() : buildScenery();
   const obstacles: Obstacle[] = [];
   const grid = new Map<number, Obstacle[]>();
-  props.forEach((p, i) => {
-    let o: Obstacle;
-    if (p.kind === 'rock') o = { prop: i, kind: 'boulder', pos: { x: p.pos.x, y: p.pos.y - 5 * p.scale }, r: OBSTACLE.boulder * p.scale };
-    else if (p.kind === 'krummholz') o = { prop: i, kind: 'bush', pos: { x: p.pos.x, y: p.pos.y - 4 }, r: OBSTACLE.krummholz * p.scale };
-    else o = { prop: i, kind: 'tree', pos: { x: p.pos.x, y: p.pos.y - 2 }, r: p.kind === 'old-spruce' ? OBSTACLE.oldTrunk : OBSTACLE.trunk * Math.min(1.15, p.scale) };
+  const file = (o: Obstacle): void => {
     obstacles.push(o);
     const reach = o.r + OBSTACLE.rider + 2;
     for (let cy = Math.floor((o.pos.y - reach) / OBSTACLE.cell); cy <= Math.floor((o.pos.y + reach) / OBSTACLE.cell); cy++) {
@@ -107,7 +110,33 @@ function build(): ObstacleWorld {
         else grid.set(k, [o]);
       }
     }
+  };
+  props.forEach((p, i) => {
+    if (p.kind === 'rock') file({ prop: i, kind: 'boulder', pos: { x: p.pos.x, y: p.pos.y - 5 * p.scale }, r: OBSTACLE.boulder * p.scale });
+    else if (p.kind === 'krummholz') file({ prop: i, kind: 'bush', pos: { x: p.pos.x, y: p.pos.y - 4 }, r: OBSTACLE.krummholz * p.scale });
+    else file({ prop: i, kind: 'tree', pos: { x: p.pos.x, y: p.pos.y - 2 }, r: p.kind === 'old-spruce' ? OBSTACLE.oldTrunk : OBSTACLE.trunk * Math.min(1.15, p.scale) });
   });
+  // Downed timber: a trunk is a row of circles its own thickness, close enough that nothing slips between two of
+  // them, and no wider than the trunk. Not scenery props, so `prop` is -1: there is no sprite to shake.
+  for (const d of region?.debris?.() ?? []) {
+    if (d.kind === 'rock') {
+      file({ prop: -1, kind: 'boulder', pos: { ...d.a }, r: d.r, height: d.height });
+      continue;
+    }
+    if (d.kind === 'stump' || d.kind === 'branches') {
+      file({ prop: -1, kind: 'stump', pos: { ...d.a }, r: d.r, height: d.height });
+      continue;
+    }
+    // A leaning tree is in the way only where it is low: its root end, up to a rider's head.
+    const b = d.kind === 'leaning' ? { x: d.a.x + (d.b.x - d.a.x) * 0.4, y: d.a.y + (d.b.y - d.a.y) * 0.4 } : d.b;
+    const span = Math.hypot(b.x - d.a.x, b.y - d.a.y);
+    const n = Math.max(1, Math.ceil(span / (d.r * 0.9)));
+    const log = { a: { ...d.a }, b, id: d.id };
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      file({ prop: -1, kind: 'log', pos: { x: d.a.x + (b.x - d.a.x) * t, y: d.a.y + (b.y - d.a.y) * t }, r: d.r, height: d.kind === 'leaning' ? 9 : d.height, log });
+    }
+  }
   const wall = (line: readonly Vec[], half: (t: number) => number): Wall => {
     const length = polylineLength(line);
     const b = polygonBounds(line);
@@ -192,9 +221,9 @@ export function inWall(p: Vec, radius = 0): boolean {
 }
 
 /** Whether a rider of this radius fits here: on the map, off rock and walls, and clear of every trunk and boulder. */
-export function clearAt(p: Vec, radius: number = OBSTACLE.rider, cliffs = true): boolean {
+export function clearAt(p: Vec, radius: number = OBSTACLE.rider, cliffs = true, clearance = 0): boolean {
   if (!walkable(p)) return false;
-  for (const o of cellAt(p)) if (Math.hypot(p.x - o.pos.x, p.y - o.pos.y) < o.r + radius) return false;
+  for (const o of cellAt(p)) if (!(o.height !== undefined && clearance > o.height) && Math.hypot(p.x - o.pos.x, p.y - o.pos.y) < o.r + radius) return false;
   return !(cliffs && wallHit(p, radius));
 }
 
@@ -204,11 +233,13 @@ export function clearAt(p: Vec, radius: number = OBSTACLE.rider, cliffs = true):
  * whether the ribs and cliff bands count: they do for anyone on skis or a board, and not for a patroller on foot,
  * who climbs them.
  */
-export function moveThrough(from: Vec, to: Vec, radius: number = OBSTACLE.rider, cliffs = true): { pos: Vec; hit: Hit | null } {
+export function moveThrough(from: Vec, to: Vec, radius: number = OBSTACLE.rider, cliffs = true, clearance = 0): { pos: Vec; hit: Hit | null } {
   let pos = { x: to.x, y: to.y };
   let hit: Hit | null = null;
   for (let pass = 0; pass < 2; pass++) {
     for (const o of cellAt(pos)) {
+      // In the air above something low, a rider passes over it.
+      if (o.height !== undefined && clearance > o.height) continue;
       const dx = pos.x - o.pos.x;
       const dy = pos.y - o.pos.y;
       const d = Math.hypot(dx, dy);
@@ -263,7 +294,7 @@ export function moveThrough(from: Vec, to: Vec, radius: number = OBSTACLE.rider,
     }
   }
   // The slide can only have pushed into a second obstacle in a thicket; if it did, stay put rather than pass through it.
-  if (hit && !clearAt(pos, radius - 0.01, cliffs) && clearAt(from, radius - 0.01, cliffs)) pos = { x: from.x, y: from.y };
+  if (hit && !clearAt(pos, radius - 0.01, cliffs, clearance) && clearAt(from, radius - 0.01, cliffs, clearance)) pos = { x: from.x, y: from.y };
   return { pos, hit };
 }
 
@@ -397,6 +428,17 @@ export function wayAround(from: Vec, to: Vec, radius: number = OBSTACLE.rider): 
     if (reach >= look) break;
   }
   if (!first) return aim;
+  const log = first.o.log;
+  if (log) {
+    // A fallen trunk across the way: round whichever end is nearer the line, never between two of its circles.
+    const out = first.o.r + radius + AVOID.room;
+    const lx = log.b.x - log.a.x;
+    const ly = log.b.y - log.a.y;
+    const ll = Math.hypot(lx, ly) || 1;
+    const ends = [{ p: log.a, s: -1 }, { p: log.b, s: 1 }].map(({ p, s }) => ({ x: p.x + (lx / ll) * s * out, y: p.y + (ly / ll) * s * out }));
+    const cost = (q: Vec): number => Math.abs((q.x - from.x) * -uy + (q.y - from.y) * ux);
+    return cost(ends[0]) <= cost(ends[1]) ? ends[0] : ends[1];
+  }
   // Pass on the side the trunk is not: if it is dead centre, on the left.
   const side = first.across > 0 ? -1 : 1;
   const out = first.o.r + radius + AVOID.room;

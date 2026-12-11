@@ -82,6 +82,17 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
   },
 ];
 
+/**
+ * A seed given as its digits alone ("1201", "0412") is the named scenario whose seed ends in those digits,
+ * when exactly one does: `?seed=1201` is HELI-DROP-1201, not a random shift. Anything else is left as typed.
+ */
+export function canonicalSeed(seed: string): string {
+  const key = seed.trim();
+  if (!/^\d{3,6}$/.test(key)) return key;
+  const named = SCENARIOS.filter((s) => s.seed.endsWith(`-${key}`));
+  return named.length === 1 ? named[0].seed : key;
+}
+
 /** `tour` is the morning after: the storm has gone through and left its snow behind. */
 export type StormPattern = 'closing' | 'clearing' | 'tour';
 

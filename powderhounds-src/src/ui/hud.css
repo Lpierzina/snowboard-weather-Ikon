@@ -640,6 +640,53 @@ button:focus-visible {
   width: 150px;
   height: 225px;
 }
+/* The Wild Mountain's: the map is a zoom button, with the next regroup and what is left of the line under it. */
+.minimap.minimap--wild {
+  height: auto;
+  cursor: default;
+  display: flex;
+  flex-direction: column;
+  /* The map and its two lines of text keep their size; the panel above gives way instead. */
+  flex: none !important;
+}
+/* Beside it the Heli-Drop panel is the part that gives way, and scrolls, so the map's lines never slide under the dock. */
+.hud-right > .tracker.heli {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.hud--focus.hud--wide .minimap.minimap--wild,
+.hud--dock .minimap.minimap--wild {
+  height: auto;
+}
+.hud--focus.hud--wide .minimap__zoom {
+  width: 100px;
+  height: 150px;
+}
+.minimap__zoom {
+  all: unset;
+  display: block;
+  width: 150px;
+  height: 225px;
+  cursor: zoom-in;
+}
+.minimap__zoom:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+.minimap__note {
+  margin: 0;
+  padding: 4px 6px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--paper, #f3f6fb);
+}
+.minimap__hint {
+  opacity: 0.7;
+}
 
 .panel {
   display: flex;
@@ -1653,6 +1700,30 @@ button:focus-visible {
 .heli__guest.is-here {
   outline-offset: -2px;
 }
+.heli__warn {
+  margin: 4px 0;
+  padding: 4px 6px;
+  border-left: 4px solid #e5484d;
+  background: rgba(229, 72, 77, 0.16);
+  font-weight: 700;
+}
+.heli__fatal {
+  margin: 4px 0;
+  padding: 6px;
+  border: 2px solid #e5484d;
+  border-radius: 8px;
+  background: rgba(20, 12, 16, 0.6);
+}
+.heli__fatal p {
+  margin: 0 0 4px;
+}
+.heli__trick,
+.heli__clean {
+  margin: 4px 0;
+}
+.heli__clean b {
+  color: #49d6c4;
+}
 .heli__row {
   display: flex;
   flex-wrap: wrap;
@@ -1690,6 +1761,18 @@ button:focus-visible {
 .lg--next {
   border-color: #ffb02e;
   background: transparent;
+}
+.lg--cliff {
+  width: 18px;
+  height: 7px;
+  border-top: 3px solid #d8333f;
+  background: repeating-linear-gradient(90deg, #d8333f 0 2px, transparent 2px 5px);
+}
+.lg--drop {
+  border-top: 4px solid #ffb02e;
+}
+.lg--log {
+  border-top: 5px solid #4a3426;
 }
 
 /* --- overlays ------------------------------------------------------------- */

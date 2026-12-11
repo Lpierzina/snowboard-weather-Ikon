@@ -139,13 +139,16 @@ describe('heli-drop plan', () => {
   });
 
   it('expert routes need every guest to be expert, with the reason given', () => {
-    const opts = routeOptions(aboard(HELI_DROP_SEED), UNSEEN, CALM, false);
+    // The storm day flies two strong advanced riders with two experts; the canonical day flies four experts.
+    const opts = routeOptions(aboard(HELI_DROP_STORM_SEED), UNSEEN, CALM, false);
     const by = Object.fromEntries(opts.map((o) => [o.id, o]));
     expect(by['glacier-bowl'].available).toBe(true);
     expect(by['timber-ghost'].available).toBe(true);
     expect(by['eagle-spine'].available).toBe(false);
     expect(by['eagle-spine'].reasons).toEqual(['Jonas and Dale are not an expert rider']);
     expect(routeOptions(aboard(HELI_DROP_EXPERT_SEED), UNSEEN, CALM, false).find((o) => o.id === 'eagle-spine')!.available).toBe(true);
+    expect(heliGuests(HELI_DROP_SEED).every((g) => g.ability === 'expert')).toBe(true);
+    expect(routeOptions(aboard(HELI_DROP_SEED), UNSEEN, CALM, false).find((o) => o.id === 'eagle-spine')!.available).toBe(true);
   });
 
   it('the couloir needs expert guests, a recon look, good weather and authorisation, every one of them', () => {
@@ -159,7 +162,7 @@ describe('heli-drop plan', () => {
     expect(fang(stable, CALM, true).available).toBe(true);
     expect(fang(stable, { ...CALM, visibility: 0.6 }, true).reasons).toContain('Visibility is below the couloir minimum');
     expect(fang(stable, { ...CALM, windKmh: 40 }, true).reasons).toContain('Too windy on top for the couloir');
-    expect(fang(stable, CALM, true, aboard(HELI_DROP_SEED)).available).toBe(false);
+    expect(fang(stable, CALM, true, aboard(HELI_DROP_STORM_SEED)).available).toBe(false);
     const storm = seenFromAir(wildConditions(HELI_DROP_STORM_SEED));
     expect(fang(storm, CALM, true).reasons).toContain('Fresh sluff and slab in the couloir from the air');
     expect(canAuthoriseCouloir(experts, storm, CALM)).toBe(false);

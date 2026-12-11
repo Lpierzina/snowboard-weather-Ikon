@@ -24,7 +24,7 @@ import { heliDebrief, heliPanel } from './heli-panels';
 import type { DayOffLine } from '../sim/day-off';
 import './bonus.css';
 import './moxie.css';
-import { morph } from './morph';
+import { esc, morph } from './morph';
 import { characterNotice, moxieCommandsOverlay, moxieDeck, moxieHud, switchCommand, switchHoldStatus } from './moxie-panels';
 import type { DogAction } from '../app/character';
 import { DOG_ACTIONS } from '../app/character';
@@ -34,6 +34,8 @@ import { playgroundDeck, playgroundPanel, rideLine, ridePanel, rideTutorial, rid
 import { tourMusterPanel, tourPlanPanel, tourRosterPanel } from './tour-panels';
 import { navView, toggleNavAid } from '../app/cat-nav';
 import { drawNavMinimap, minimapWindow } from '../game/nav-overlay';
+import { WILD_MINIMAP_ZOOMS, drawWildMinimap, wildMinimapModel, wildMinimapText, type WildMinimapModel } from './wild-minimap';
+import { toMetres } from '../sim/units';
 import { navCard, navRow } from './nav-panels';
 import { catDashLine } from './cat-panels';
 import './nav.css';
@@ -635,6 +637,11 @@ export class Hud {
       case 'minimap':
         app.setView('ops');
         break;
+      case 'wild-minimap':
+        // Closer and further out on the Wild Mountain's minimap; the whole mountain is the map, on View.
+        app.wildMinimapZoom = (app.wildMinimapZoom + 1) % WILD_MINIMAP_ZOOMS.length;
+        this.minimapAt = -1;
+        break;
       case 'nav-aid':
         toggleNavAid();
         break;
@@ -937,8 +944,10 @@ export class Hud {
     morph(this.slots.left, playground || dayOff ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
 
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
-    // The minimap is the resort's trails and zones: on the Wild Mountain the operations map is the backcountry map.
-    const showMinimap = !ops && !narrow && !briefing && app.heli?.hd.region !== 'wild';
+    // The resort's minimap is its trails and zones; over the Wild Mountain the minimap is the Wild Mountain's own.
+    const wildMap = app.heli?.hd.region === 'wild';
+    // Once an expedition has ended on a cliff, the panel's one remaining action needs the room more than the map.
+    const showMinimap = !ops && !narrow && !briefing && !(wildMap && app.heli?.hd.freeride.fatal);
     const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app))
       : heliOn && s.phase !== 'debrief' ? heliPanel(app)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
@@ -948,14 +957,15 @@ export class Hud {
     const nav = briefing ? '' : navCard(navView(app), { form: narrow ? 'compact' : showMinimap ? 'side' : 'full' });
     morph(
       this.slots.right,
-      `${head}${narrow ? nav : ''}${strip}${navRow(narrow ? '' : nav, showMinimap ? `<button type="button" class="minimap" data-act="minimap" data-static aria-label="Open the operations map${touch ? '' : ' (M)'}"></button>` : '')}${panel}`,
+      `${head}${narrow ? nav : ''}${strip}${navRow(narrow ? '' : nav, showMinimap ? (wildMap ? this.wildMinimapSlot() : `<button type="button" class="minimap" data-act="minimap" data-static aria-label="Open the operations map${touch ? '' : ' (M)'}"></button>`) : '')}${panel}`,
     );
     if (showMinimap) {
-      const holder = this.slots.right.querySelector('.minimap');
+      const holder = this.slots.right.querySelector(wildMap ? '.minimap__zoom' : '.minimap');
       if (holder && this.minimap.parentElement !== holder) holder.appendChild(this.minimap);
       if (app.now - this.minimapAt > 0.2 || app.now < this.minimapAt) {
         this.minimapAt = app.now;
-        this.drawMinimap();
+        if (wildMap) this.drawWildMinimap();
+        else this.drawMinimap();
       }
     }
 
@@ -1371,6 +1381,29 @@ export class Hud {
     if (panel) place(under + 2, 'left');
     else place(Math.max(insets.top, (fresh?.bottom ?? 0) + 4) + 2, 'right');
     markers();
+  }
+
+  /** The Wild Mountain's minimap, with the next regroup and what is left of the line under it. */
+  private wildMinimapSlot(): string {
+    const app = this.app;
+    const lines = this.wildModel ? wildMinimapText(this.wildModel) : [];
+    const zoom = WILD_MINIMAP_ZOOMS[app.wildMinimapZoom];
+    return `<div class="minimap minimap--wild" data-key="wild-minimap">`
+      + `<button type="button" class="minimap__zoom" data-act="wild-minimap" data-static aria-label="Minimap zoom: ${Math.round(toMetres(zoom * 2))} m across. Press for the next zoom; View opens the whole mountain."></button>`
+      + `<p class="minimap__note">${lines.map((l) => `<span>${esc(l)}</span>`).join('')}<span class="minimap__hint">View · whole mountain</span></p></div>`;
+  }
+
+  private wildModel: WildMinimapModel | null = null;
+
+  private drawWildMinimap(): void {
+    const app = this.app;
+    const sim = app.heli;
+    if (!sim) return;
+    const s = sim.state;
+    this.wildModel = wildMinimapModel(sim.hd, {
+      lead: s.player.pos, leadFacing: s.player.facing, moxie: s.moxie.pos, moxieFacing: s.moxie.facing, playing: s.control.owner === 'moxie' ? 'moxie' : 'lead',
+    }, app.wildMinimapZoom, MINIMAP.h / MINIMAP.w);
+    drawWildMinimap(this.minimap.getContext('2d') as CanvasRenderingContext2D, MINIMAP, this.wildModel, app.wildGround);
   }
 
   private drawMinimap(): void {

@@ -14,7 +14,7 @@ import { findLiftRider, LIFTS } from '../sim/lifts';
 import type { RideState } from '../sim/riding';
 import { RIDE, RIDE_RULES } from '../sim/riding';
 import { SNOW } from '../sim/snow';
-import type { HeliCue, MissionState, SimEvent, TourCue } from '../sim/types';
+import type { FreerideCue, HeliCue, MissionState, SimEvent, TourCue } from '../sim/types';
 import type { BoundaryZone } from './haptic-boundary';
 import { GUEST_BOUNDARY, GuestBoundary } from './haptic-boundary';
 import type { HapticPatternId } from './haptic-patterns';
@@ -95,6 +95,14 @@ export const HELI_HAPTICS: Partial<Record<HeliCue, HapticPatternId>> = {
   shutdown: 'heli-shutdown',
   hold: 'heli-hold',
   downwash: 'heli-downwash',
+};
+
+/** The descent's own alerts. A cliff and a separated guest are felt as alerts; the end of an expedition, once and briefly. */
+export const FREERIDE_HAPTICS: Record<FreerideCue, HapticPatternId> = {
+  cliff: 'cliff-warning',
+  separated: 'guest-separated',
+  'clean-line': 'clean-line',
+  fatal: 'expedition-ended',
 };
 
 export const TOUR_HAPTICS: Partial<Record<TourCue, HapticPatternId>> = {
@@ -321,6 +329,7 @@ export class SimHaptics {
         else if (event.cue === 'takeoff' || event.cue === 'land' || event.cue === 'hard-land')
           this.cue(`ride-${event.cue}`, 'event', `ride:${event.cue}`);
         else if (event.cue === 'tumble') this.cue('ride-tumble', 'event', 'ride:tumble');
+        else if (event.cue === 'trick') this.cue('ride-trick', 'event', 'ride:trick');
         else if (event.cue === 'bump') {
           // How hard it was is the speed the rider had before the hit took it.
           const before = this.ride?.speed ?? state.player.ride?.speed ?? 0;
@@ -336,6 +345,11 @@ export class SimHaptics {
         if (pattern && !dog) this.cue(pattern, 'event', `heli:${event.cue}`, { gain: clamp(event.strength, 0.3, 1) });
         break;
       }
+      case 'freeride':
+        // The cliff warning is the Lead's own: not felt in the hands that are on Moxie. The rest are the group's.
+        if (event.cue === 'cliff' && dog) break;
+        this.cue(FREERIDE_HAPTICS[event.cue], 'event', `freeride:${event.cue}`, { gain: clamp(event.strength, 0.3, 1) });
+        break;
       case 'tour': {
         const bonusStage = state.tour?.bonus?.stage;
         if (event.cue === 'gathered' && (bonusStage === 'summit' || bonusStage === 'tow-top')) {
