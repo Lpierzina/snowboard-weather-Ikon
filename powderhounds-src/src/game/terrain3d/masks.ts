@@ -10,6 +10,13 @@ import type { SpriteSheet } from './sprites';
 import { shadowOutline, type StructureLight, type StructureShadow } from './shadows';
 
 /** The world rectangle the draped textures cover. */
+export interface Drape {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export const DRAPE = { x: -1000, y: -300, w: WORLD.width + 2000, h: WORLD.height + 700 } as const;
 
 /** Which way shadows fall on the map, and how far they run for each unit of height. */
@@ -90,11 +97,11 @@ export function paintShade(standing: readonly Standing[], sheet: SpriteSheet, st
  * canopies and towers. The Dimensional Map has a shade texture for its shadows and takes only the light; the
  * follow camera has none, so its shadows go here.
  */
-export function paintStructureGround(canvas: HTMLCanvasElement, structures: readonly StructureShadow[], lights: readonly StructureLight[], sun: Sun, texel: number, cast: boolean): void {
+export function paintStructureGround(canvas: HTMLCanvasElement, structures: readonly StructureShadow[], lights: readonly StructureLight[], sun: Sun, texel: number, cast: boolean, drape: Drape = DRAPE): void {
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
   ctx.save();
   ctx.scale(1 / texel, 1 / texel);
-  ctx.translate(-DRAPE.x, -DRAPE.y);
+  ctx.translate(-drape.x, -drape.y);
   if (cast) {
     const { away, reachPer } = castOf(sun, 1);
     if (tracePlans(ctx, structures, away, reachPer)) {

@@ -70,9 +70,24 @@ export interface Heightfield {
   sample(x: number, y: number): number;
 }
 
-export function buildHeightfield(height: (x: number, y: number) => number = terrainHeight, rock: (x: number, y: number) => number = rockAt): Heightfield {
-  const xs = new Axis(-SKIRT.left, -FINE_PAD.x, WORLD.width + FINE_PAD.x, WORLD.width + SKIRT.right, CELL.fine, CELL.coarse);
-  const ys = new Axis(-SKIRT.top, -FINE_PAD.top, WORLD.height + FINE_PAD.bottom, WORLD.height + SKIRT.bottom, CELL.fine, CELL.coarse);
+/**
+ * The rectangle a grid is laid over: a mountain's own world, the scenery skirt round it, the band of fine cells
+ * and the two cell sizes. The resort's is the default; another region brings its own, in its own coordinates.
+ */
+export interface FieldFrame {
+  width: number;
+  height: number;
+  skirt: { left: number; right: number; top: number; bottom: number };
+  pad: { x: number; top: number; bottom: number };
+  cell: { fine: number; coarse: number };
+}
+
+export const RESORT_FRAME: FieldFrame = { width: WORLD.width, height: WORLD.height, skirt: SKIRT, pad: FINE_PAD, cell: CELL };
+
+export function buildHeightfield(height: (x: number, y: number) => number = terrainHeight, rock: (x: number, y: number) => number = rockAt, frame: FieldFrame = RESORT_FRAME): Heightfield {
+  const { width, skirt, pad, cell } = frame;
+  const xs = new Axis(-skirt.left, -pad.x, width + pad.x, width + skirt.right, cell.fine, cell.coarse);
+  const ys = new Axis(-skirt.top, -pad.top, frame.height + pad.bottom, frame.height + skirt.bottom, cell.fine, cell.coarse);
   const nx = xs.count;
   const ny = ys.count;
   const heights = new Float32Array(nx * ny);
