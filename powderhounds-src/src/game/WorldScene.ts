@@ -418,7 +418,9 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
  * flakes fill the air round a ground-level camera for each one the top-down view lays over the screen, and `sprites`
  * how far from her, in world units, the scene's figures are still stood up.
  */
-const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor: 0.25, clearFor: 0.35, reopen: 8 } as const;
+// A moment with no clean shot (a trunk at the lens) dims the follow picture rather than cutting it: `dim` a second.
+// Only a shot lost for `blockedFor` sends the camera up to come back down, so riding through timber stays in 3D.
+const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor: 1.2, clearFor: 0.35, reopen: 8, dim: 1.6 } as const;
 /**
  * The snowcat as the camera outside it needs it: the sphere that holds all of it, which the camera stays out of, and
  * the smaller one the picture is fitted round. The cab and the deck fill the frame; the blade's ends may run out of it.
@@ -1215,7 +1217,8 @@ export class WorldScene extends Phaser.Scene {
         figure: FIGURE.follow,
       });
       if (!chase.rig.safe) {
-        this.chaseOpen = 0;
+        // The Lead's picture fades a little; anyone else's, and a reduced-motion one, gives way at once as before.
+        this.chaseOpen = follow && !reduced ? Math.max(0, this.chaseOpen - dt * CHASE.dim) : 0;
         // A trunk passing behind a rider is gone in a frame or two. Anything that lasts sends the camera up, to come back down properly.
         this.chaseBlockedFor += dt;
         if (follow && this.chaseBlockedFor >= CHASE.blockedFor) this.chaseSwoop = this.chaseClearFor = 0;

@@ -16,7 +16,7 @@ import { SnowField } from '../src/sim/snow';
 import type { SnowConditions } from '../src/sim/snow';
 import { TRICKS, advanceTrick, pickTrick, scoreTrick, startTrick, trickAtTouchdown } from '../src/sim/tricks';
 import { DROP_LANDING, LETHAL_CLIFFS, cliffWarnBand, WILD_DROPS, cliffMargin, lethalCliffAt, readCliff } from '../src/sim/wild-hazards';
-import { FANG, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, fangCentre, fangHalf, inCouloir, wildDebris, wildTerrainHeight } from '../src/sim/wild-mountain';
+import { FANG, WILD_ROUTES, type WildRouteId, WILD_ROUTE_IDS, WILD_TERRAIN, fangCentre, fangHalf, inCouloir, wildDebris, wildTerrainHeight } from '../src/sim/wild-mountain';
 import { DT, doChecklist, flyToRouteBoard, rideDown, rideHard, stepFor, waitForDescent } from './heli-drive';
 
 const CONDITIONS: SnowConditions = {
@@ -31,7 +31,7 @@ const CONDITIONS: SnowConditions = {
 
 const wild = <T>(fn: () => T): T => withRegion(WILD_TERRAIN, fn);
 
-function onTheMountain(route = 'glacier-bowl' as const): HeliDropSim {
+function onTheMountain(route: WildRouteId = 'glacier-bowl'): HeliDropSim {
   const sim = new HeliDropSim(HELI_DROP_SEED);
   doChecklist(sim);
   flyToRouteBoard(sim, false);
