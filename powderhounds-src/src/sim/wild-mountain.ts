@@ -14,7 +14,7 @@ import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, distanceToPolygonEdge, lerp, pointInPolygon, polygonBounds, polylineLength } from './geometry';
 import type { NaturalFeature } from './natural-features';
 import type { RegionDebris, RegionProp, RegionSurface, RegionTerrain, RegionWall } from './region';
-import { WILD_DROPS, cliffRelief, cliffRock, dropRelief, dropRock } from './wild-hazards';
+import { HUCK_LIPS, WILD_DROPS, cliffRelief, cliffRock, dropRelief, dropRock, huckRelief, huckRock } from './wild-hazards';
 import { SLOPE, fbm, smoothstep } from './relief';
 import { stream } from './rng';
 
@@ -363,8 +363,8 @@ const eastGap = (): number => fangCentre(BAND_Y(2200)) + fangHalf(BAND_Y(2200)) 
 const BAND_LINES: readonly Vec[][] = [bandLine(BAND_WEST.from, westGap()), bandLine(eastGap(), BAND_EAST.to)];
 
 /** Solid rock nobody stands on. */
+// The band west of the couloir is the Rim Cliffs (wild-hazards.ts): rock to look at, a face to huck, never a wall.
 export const WILD_ROCKS: readonly { id: string; name: string; polygon: readonly Vec[] }[] = [
-  { id: 'fang-band-west', name: 'Fang Band', polygon: thick(BAND_LINES[0], 16) },
   { id: 'fang-band-east', name: 'Fang Band', polygon: thick(BAND_LINES[1], 16) },
   {
     id: 'the-fang',
@@ -397,10 +397,11 @@ const WALLS: readonly RegionWall[] = [
 
 /** Bare rock at a point, 0..1: the band, the couloir walls, the spine's east cliffs and the steep summit faces. */
 /** The mountain's own rock: bands, the Fang, the spine, outcrops and the summit block. */
-function mountainRock(x: number, y: number): number {
+function mountainRock(x: number, y: number, crags = false): number {
   const p = { x, y };
   let rock = 0;
-  for (const line of BAND_LINES) {
+  // The Rim Cliffs' rock shows, but stands no crags up: their shelf, face and landing are the huck's own shape.
+  for (const line of crags ? BAND_LINES.slice(1) : BAND_LINES) {
     const b = polygonBounds(line);
     if (x < b.minX - 60 || x > b.maxX + 60 || Math.abs(y - BAND_Y(x)) > 80) continue;
     rock = Math.max(rock, 1 - smoothstep(10, 60, closestPointOnPolyline(p, line).distance));
@@ -422,14 +423,14 @@ function mountainRock(x: number, y: number): number {
 
 /** Rock showing anywhere: the mountain's own, and the faces of the cliffs and drops. */
 function wildRock(x: number, y: number): number {
-  return Math.max(mountainRock(x, y), cliffRock(x, y), dropRock(x, y));
+  return Math.max(mountainRock(x, y), cliffRock(x, y), dropRock(x, y), huckRock(x, y));
 }
 
 /** Visible height: the relief, raised where the rock stands proud, and crags on the band. */
 export function wildTerrainHeight(x: number, y: number): number {
   let h = wildElevation(x, y);
   // Rough rock relief on the mountain's own rock; a cliff's or drop's face keeps the shape its relief gives it.
-  const rock = mountainRock(x, y);
+  const rock = mountainRock(x, y, true);
   if (rock > 0) h += rock * (14 + 18 * fbm(x / 60 + 3, y / 70 + 1));
   for (const f of WILD_FEATURES) {
     const reach = f.width + Math.max(f.runup, f.tail);
@@ -443,7 +444,7 @@ export function wildTerrainHeight(x: number, y: number): number {
     if (u >= 1 || Math.abs(v) >= 1) continue;
     h += f.rise * (0.5 + 0.5 * Math.cos(Math.PI * u)) * (1 - v * v) ** 2;
   }
-  return h + dropRelief(x, y);
+  return h + dropRelief(x, y) + huckRelief(x, y);
 }
 
 // --- slope ---------------------------------------------------------------------
@@ -752,7 +753,7 @@ export const WILD_TERRAIN: RegionTerrain = {
   openSnow: wildOpenSnow,
   routeClearance: () => -1000,
   baseSurface: wildSurface,
-  features: [...WILD_FEATURES, ...WILD_DROPS],
+  features: [...WILD_FEATURES, ...WILD_DROPS, ...HUCK_LIPS],
   steepAt: inCouloir,
   debris: wildDebris,
 };

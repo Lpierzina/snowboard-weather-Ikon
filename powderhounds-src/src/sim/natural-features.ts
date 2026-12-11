@@ -13,6 +13,10 @@ export interface NaturalFeature {
   minSpeed: number;
   dog: boolean;
   rock: boolean;
+  /** How square to the lip a rider must be for it to launch them, as a cosine; 0.89 when left out. */
+  square?: number;
+  /** A landing off it needs a trick done and brought round: without one the rider goes down. */
+  trickToLand?: boolean;
 }
 
 function lip(id: string, name: string, x: number, y: number, heading: number, width: number, runup: number, tail: number,
@@ -71,7 +75,7 @@ export function crossedFeature(from: Vec, to: Vec, facing: Vec, speed: number, d
   for (const f of activeTerrain()?.features ?? NATURAL_FEATURES) {
     if (Math.abs(from.x - f.lip.x) > f.width + 12 || Math.abs(from.y - f.lip.y) > f.width + 12) continue;
     if (dog && !f.dog || speed < (dog ? f.minSpeed * 1.15 : f.minSpeed)) continue;
-    if (facing.x * f.forward.x + facing.y * f.forward.y < 0.89) continue;
+    if (facing.x * f.forward.x + facing.y * f.forward.y < (f.square ?? 0.89)) continue;
     const a = featureCoordinates(f, from);
     const b = featureCoordinates(f, to);
     if (a.along >= -2.5 || b.along < -2.5) continue;
@@ -79,6 +83,12 @@ export function crossedFeature(from: Vec, to: Vec, facing: Vec, speed: number, d
     if (Math.abs(a.side + (b.side - a.side) * t) <= f.width * (dog ? 0.46 : 0.52)) return f;
   }
   return null;
+}
+
+/** A lip on the mountain the rider is on, by its id. */
+export function featureById(id: string | null): NaturalFeature | null {
+  if (!id) return null;
+  return (activeTerrain()?.features ?? NATURAL_FEATURES).find((f) => f.id === id) ?? null;
 }
 
 /**

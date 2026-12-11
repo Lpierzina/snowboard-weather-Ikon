@@ -27,6 +27,8 @@ export interface RideLanding {
   drop: number;
   impact: number;
   feature: string | null;
+  /** Down because the lip needed a trick to land and none was done (see `NaturalFeature.trickToLand`). */
+  noTrick?: boolean;
 }
 
 export const groundAt = (p: Vec): number => terrainHeight(p.x, p.y);

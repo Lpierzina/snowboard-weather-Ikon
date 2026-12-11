@@ -9,7 +9,7 @@
 // Pure numbers: imports only geometry, so the relief can use it without a cycle.
 
 import type { Vec } from './geometry';
-import { closestPointOnPolyline, polylineLength, smoothstep } from './geometry';
+import { closestPointOnPolyline, pointAlong, polylineLength, smoothstep } from './geometry';
 import type { NaturalFeature } from './natural-features';
 
 export interface LethalCliff {
@@ -45,33 +45,29 @@ function bandEdge(x0: number, x1: number): Vec[] {
 }
 
 /**
- * The big cliffs. Heights are the mountain's own units, as the relief is: 40 to 60 is a cliff of the order of the
- * resort's tallest building stood on its end, several times what anyone lands.
+ * The big cliffs. Heights are the mountain's own units, as the relief is: 126 to 174, a wall several times the
+ * resort's tallest building stood on its end and twenty or thirty times anything anyone lands.
  */
 export const LETHAL_CLIFFS: readonly LethalCliff[] = [
   {
-    id: 'fang-band-west', name: 'Fang Band cliffs', where: 'west of the couloir entrance',
-    edge: bandEdge(1800, 2110), toward: { x: 0, y: 1 }, height: 46, depth: 44, runout: 520, taper: 0.12,
-  },
-  {
     id: 'fang-band-east', name: 'Fang Band cliffs', where: 'east of the couloir entrance',
-    edge: bandEdge(2285, 2630), toward: { x: 0, y: 1 }, height: 46, depth: 44, runout: 520, taper: 0.12,
+    edge: bandEdge(2285, 2630), toward: { x: 0, y: 1 }, height: 138, depth: 66, runout: 520, taper: 0.12,
   },
   {
     id: 'bowl-sidewall', name: 'Glacier Bowl sidewall', where: 'the bowl’s west wall',
-    edge: line([430, 1760], [400, 2200], [380, 2620], [400, 2980]), toward: { x: -1, y: 0 }, height: 52, depth: 48, runout: 600, taper: 0.1,
+    edge: line([430, 1760], [400, 2200], [380, 2620], [400, 2980]), toward: { x: -1, y: 0 }, height: 156, depth: 72, runout: 600, taper: 0.1,
   },
   {
     id: 'spine-east-face', name: 'Eagle Spine east face', where: 'the spine’s east flank',
-    edge: line([2980, 1700], [3010, 2300], [3070, 2900], [3080, 3500], [3060, 4100]), toward: { x: 1, y: 0 }, height: 58, depth: 52, runout: 600, taper: 0.08,
+    edge: line([2980, 1700], [3010, 2300], [3070, 2900], [3080, 3500], [3060, 4100]), toward: { x: 1, y: 0 }, height: 174, depth: 78, runout: 600, taper: 0.08,
   },
   {
     id: 'ghost-dropoff', name: 'Ghost Drop-off', where: 'beyond the glades to the east',
-    edge: line([4120, 4200], [4140, 4750], [4110, 5300]), toward: { x: 1, y: 0 }, height: 44, depth: 40, runout: 480, taper: 0.12,
+    edge: line([4120, 4200], [4140, 4750], [4110, 5300]), toward: { x: 1, y: 0 }, height: 132, depth: 60, runout: 480, taper: 0.12,
   },
   {
     id: 'confluence-gorge', name: 'Confluence Gorge', where: 'the creek gorge west of the lower meadows',
-    edge: line([1760, 6500], [1720, 7000], [1700, 7500]), toward: { x: -1, y: 0 }, height: 42, depth: 40, runout: 480, taper: 0.12,
+    edge: line([1760, 6500], [1720, 7000], [1700, 7500]), toward: { x: -1, y: 0 }, height: 126, depth: 60, runout: 480, taper: 0.12,
   },
 ];
 
@@ -254,3 +250,152 @@ export function dropRock(x: number, y: number): number {
   }
   return 0;
 }
+
+// --- cliffs to huck --------------------------------------------------------------
+
+/**
+ * A band of small cliffs an expert can air off and ride away from: a shelf up to the lip, a face, and a steep landing
+ * below it. Not lethal: the landing is the hard part. Flown off with a trick done and brought round, it lands; flown
+ * off with none, the rider has nothing to set them up for it and goes down.
+ */
+export interface HuckBand {
+  id: string;
+  name: string;
+  where: string;
+  edge: readonly Vec[];
+  toward: Vec;
+  /** The whole fall, lip to the foot of the landing; the face carries `FACE_SHARE` of it over `face`. */
+  height: number;
+  face: number;
+  /** How long the steep landing below the face runs, and how far above the lip the shelf builds up. */
+  landing: number;
+  runup: number;
+  taper: number;
+  /** Which end of the lip is the way round: its first point, its last, or whichever is nearer. */
+  round: 'start' | 'end' | 'nearer';
+}
+
+/** The Rim Cliffs: the western Fang Band under the traverse to the bowl rim, the one band on the mountain to huck. */
+export const HUCK_BANDS: readonly HuckBand[] = [
+  {
+    id: 'rim-cliffs', name: 'Rim Cliffs', where: 'under the traverse to the bowl rim, west of the couloir',
+    edge: bandEdge(1800, 2110), toward: { x: 0, y: 1 }, height: 16, face: 8, landing: 44, runup: 90, taper: 0.12,
+    // The east end runs into the Fang and the couloir's walls: the way round is west, toward the bowl.
+    round: 'start',
+  },
+];
+
+/** The share of a huck's fall the face itself carries; the landing falls the rest. */
+const HUCK_FACE_SHARE = 0.6;
+
+const HUCK_LENGTHS = new Map(HUCK_BANDS.map((b) => [b.id, polylineLength(b.edge)]));
+const HUCK_BOUNDS = new Map(HUCK_BANDS.map((b) => {
+  const xs = b.edge.map((q) => q.x);
+  const ys = b.edge.map((q) => q.y);
+  const pad = b.runup + b.face + b.landing + 20;
+  return [b.id, { minX: Math.min(...xs) - pad, maxX: Math.max(...xs) + pad, minY: Math.min(...ys) - pad, maxY: Math.max(...ys) + pad }];
+}));
+
+/** Where a point stands against a huck band: before or beyond its lip, and how much of the band is there. */
+export function readHuck(b: HuckBand, p: Vec): { beyond: number; full: number; t: number } | null {
+  const box = HUCK_BOUNDS.get(b.id)!;
+  if (p.x < box.minX || p.x > box.maxX || p.y < box.minY || p.y > box.maxY) return null;
+  const hit = closestPointOnPolyline(p, b.edge);
+  const length = HUCK_LENGTHS.get(b.id)!;
+  const t = length > 0 ? hit.along / length : 0;
+  const dx = p.x - hit.point.x;
+  const dy = p.y - hit.point.y;
+  const sideways = Math.abs(dx * b.toward.y - dy * b.toward.x);
+  if (sideways > 6 && (t <= 0.001 || t >= 0.999)) return null;
+  return { beyond: dx * b.toward.x + dy * b.toward.y, full: smoothstep(0, b.taper, t) * smoothstep(0, b.taper, 1 - t), t };
+}
+
+/** How far the huck bands raise the ground: the shelf up to the lip, the face, the steep landing, then the slope. */
+export function huckRelief(x: number, y: number): number {
+  let h = 0;
+  for (const b of HUCK_BANDS) {
+    const r = readHuck(b, { x, y });
+    if (!r || r.full <= 0 || r.beyond <= -b.runup || r.beyond >= b.face + b.landing) continue;
+    const shape = r.beyond <= 0 ? smoothstep(-b.runup, 0, r.beyond)
+      : r.beyond <= b.face ? 1 - HUCK_FACE_SHARE * smoothstep(0, b.face, r.beyond)
+        : (1 - HUCK_FACE_SHARE) * (1 - smoothstep(b.face, b.face + b.landing, r.beyond));
+    h += b.height * r.full * shape;
+  }
+  return h;
+}
+
+/** Rock on the huck faces. */
+export function huckRock(x: number, y: number): number {
+  let rock = 0;
+  for (const b of HUCK_BANDS) {
+    const r = readHuck(b, { x, y });
+    if (!r || r.full <= 0.05) continue;
+    if (r.beyond > -3 && r.beyond < b.face + 4) rock = Math.max(rock, 0.9 * r.full);
+  }
+  return rock;
+}
+
+/** The huck band whose lip a move went over, where the band stands full height. */
+export function crossedHuck(from: Vec, to: Vec): HuckBand | null {
+  for (const b of HUCK_BANDS) {
+    const a = readHuck(b, from);
+    const c = readHuck(b, to);
+    if (a && c && a.beyond <= 0 && c.beyond > 0 && c.beyond < b.face + b.landing && Math.min(a.full, c.full) >= 0.5) return b;
+  }
+  return null;
+}
+
+/** How far ahead, on the safe side, a huck lip is from a point; null when none is near. */
+export function huckMargin(p: Vec): { band: HuckBand; gap: number } | null {
+  let best: { band: HuckBand; gap: number } | null = null;
+  for (const b of HUCK_BANDS) {
+    const r = readHuck(b, p);
+    if (!r || r.full < 0.3 || r.beyond > 0 || r.beyond < -120) continue;
+    if (!best || -r.beyond < best.gap) best = { band: b, gap: -r.beyond };
+  }
+  return best;
+}
+
+/** The way round a huck band from `p`: past the nearer end of its lip, out where it has rolled away to snow. */
+export function huckBypass(b: HuckBand, p: Vec): Vec {
+  const hit = closestPointOnPolyline(p, b.edge);
+  const length = HUCK_LENGTHS.get(b.id)!;
+  const west = b.round === 'start' || (b.round === 'nearer' && hit.along < length / 2);
+  const end = west ? b.edge[0] : b.edge[b.edge.length - 1];
+  const next = west ? b.edge[1] : b.edge[b.edge.length - 2];
+  const ex = end.x - next.x;
+  const ey = end.y - next.y;
+  const n = Math.hypot(ex, ey) || 1;
+  return { x: end.x + (ex / n) * 50 + b.toward.x * 30, y: end.y + (ey / n) * 50 + b.toward.y * 30 };
+}
+
+/**
+ * The lips a rider airs the huck bands from: short pieces of each band's lip, side by side, so the riding model's
+ * own feature takeoff launches anyone who rides over it at pace, square or at an angle. A landing off one needs a
+ * trick (see `NaturalFeature.trickToLand`).
+ */
+export const HUCK_LIPS: readonly WildDrop[] = HUCK_BANDS.flatMap((b) => {
+  const length = HUCK_LENGTHS.get(b.id)!;
+  const out: WildDrop[] = [];
+  const step = 20;
+  for (let along = length * b.taper * 0.6; along <= length * (1 - b.taper * 0.6); along += step) {
+    const p = pointAlong(b.edge, along);
+    const q = pointAlong(b.edge, Math.min(length, along + 1));
+    const back = pointAlong(b.edge, Math.max(0, along - 1));
+    const tx = q.x - back.x;
+    const ty = q.y - back.y;
+    const tn = Math.hypot(tx, ty) || 1;
+    // Square to the lip, on the side the band falls away to.
+    let fx = ty / tn;
+    let fy = -tx / tn;
+    if (fx * b.toward.x + fy * b.toward.y < 0) {
+      fx = -fx;
+      fy = -fy;
+    }
+    out.push({
+      id: `${b.id}-${out.length}`, name: b.name, lip: p, forward: { x: fx, y: fy }, width: step * 1.05, runup: 30, tail: 20, rise: 0,
+      minSpeed: 14, dog: false, rock: true, drop: b.height, face: b.face, square: 0.45, trickToLand: true,
+    });
+  }
+  return out;
+});

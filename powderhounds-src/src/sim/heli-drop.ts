@@ -54,9 +54,9 @@ import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
-import { cliffMargin, cliffWarnBand, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
+import { cliffMargin, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
 import { EXPERT, bypassPoint, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
-import { featureAhead, featureCoordinates, type NaturalFeature } from './natural-features';
+import { featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
 import { scoreTrick } from './tricks';
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
@@ -1551,6 +1551,14 @@ export class HeliDropSim extends MissionSim {
       hd.freeride.leadership.tricks.push({ name: out.trick.name, feature: feature?.name ?? null, landing: out.landing.quality, points: score.points, peak: out.landing.height });
       this.log('tour', `${out.trick.name}${feature ? ` off ${feature.name}` : ''}: ${out.landing.quality} landing, ${score.points} points.`);
     }
+    if (out.launched && ride?.air?.feature && featureById(ride.air.feature)?.trickToLand) {
+      this.toast(`Off the ${featureById(ride.air.feature)!.name}: throw a trick (A) to land it`, 'info');
+    }
+    if (out.landing?.noTrick) {
+      const name = featureById(out.landing.feature)?.name ?? 'the cliff';
+      this.say('Lead', `No trick off ${name}, nothing to set me up for that landing. Down, but OK.`, 'warn');
+      this.log('tour', `Off ${name} with no trick: down on the landing.`);
+    }
     if (out.hit && (out.impact ?? 0) > 14 && out.hit.kind !== 'edge') hd.freeride.leadership.collisions++;
   }
 
@@ -1902,6 +1910,12 @@ export class HeliDropSim extends MissionSim {
         brake = true;
         aim = track;
       }
+      // The Rim Cliffs are the Lead's to huck. A guest whose line runs off the lip takes the way round its end.
+      const huck = crossedHuck(ride.pos, soon) ?? crossedHuck(ride.pos, aim);
+      if (huck && !ride.air) {
+        aim = huckBypass(huck, ride.pos);
+        if (ride.speed > GROUP.timberSpeed) brake = true;
+      }
       // Through the trees an expert looks ahead and picks the gap: round the next trunk or log on their line, at a
       // pace their precision holds. Off a feature they are committed to, the line is the feature's.
       const timber = wildForest(ride.pos.x, ride.pos.y) > 0.3 || inCouloir(ride.pos);
@@ -1989,7 +2003,8 @@ export class HeliDropSim extends MissionSim {
     if (hold) return null;
     const toward = normalize(sub(aim, ride.pos));
     const f = featureAhead(ride.pos, toward, Math.max(70, ride.speed * 2.2)) ?? (ride.speed < 1 ? null : featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, 60));
-    if (!f || r.called.has(f.id)) return null;
+    // A huck is the Lead's: the guests ride round the band (see the guests' steering), never off it.
+    if (!f || f.trickToLand || r.called.has(f.id)) return null;
     r.called.add(f.id);
     const style = this.defs[g.id].style;
     const landingBusy = this.riderPositions().some((x) => x.who !== g.id && (() => {

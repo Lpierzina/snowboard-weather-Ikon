@@ -8,7 +8,7 @@ import type { Vec } from '../sim/geometry';
 import { clamp } from '../sim/geometry';
 import { withRegion } from '../sim/region';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_PLAY, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, inCouloir, wildDebris } from '../sim/wild-mountain';
-import { LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
+import { HUCK_BANDS, LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
 import { treeFrame } from './art/species';
 
 /** World units per ground pixel. Coarser than the resort's: the mountain is twice the size and seen from higher. */
@@ -236,6 +236,14 @@ function drawHazards(g: Phaser.GameObjects.Graphics): void {
       }
     }
   }
+  for (const h of HUCK_BANDS) {
+    // A band to huck: the lip in amber over dark rock, with amber ticks down the face: a drop, not a death.
+    g.lineStyle(7, 0x1c1a20, 0.85);
+    g.strokePoints(h.edge as Vec[], false);
+    g.lineStyle(4, 0xffb02e, 0.95);
+    g.strokePoints(h.edge as Vec[], false);
+    for (let i = 0; i < h.edge.length - 1; i += 2) g.lineBetween(h.edge[i].x, h.edge[i].y, h.edge[i].x + h.toward.x * 12, h.edge[i].y + h.toward.y * 12);
+  }
   for (const d of WILD_DROPS) {
     // A small drop: an amber bar across its lip, as wide as the step, with a chevron pointing down it.
     const ax = { x: d.forward.y, y: -d.forward.x };
@@ -316,6 +324,7 @@ export class WildView {
     };
     for (const id of LANDING_ZONE_IDS) name(LANDING_ZONES[id].name, LANDING_ZONES[id].pos, true);
     for (const c of LETHAL_CLIFFS) name(`${c.name} · cliff`, c.edge[Math.floor(c.edge.length / 2)], false);
+    for (const h of HUCK_BANDS) name(`${h.name} · huck: trick to land`, h.edge[Math.floor(h.edge.length / 2)], false);
     const seen = new Set(LANDING_ZONE_IDS.map((id) => LANDING_ZONES[id].name));
     for (const id of WILD_ROUTE_IDS) {
       for (const stop of WILD_ROUTES[id].stops) {

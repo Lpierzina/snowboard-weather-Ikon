@@ -20,7 +20,7 @@
 
 import type { Vec } from './geometry';
 import { clamp, smoothstep } from './geometry';
-import { crossedFeature } from './natural-features';
+import { crossedFeature, featureById } from './natural-features';
 import type { Hit } from './obstacles';
 import { OBSTACLE, clearAt, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import { slopeAt } from './relief';
@@ -700,6 +700,11 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
     else if (trick.penalty === 1 && landing.quality === 'clean') landing.quality = 'rough';
     out.trick = trick;
     r.trick = null;
+  }
+  // Off a lip whose landing needs a trick, a rider with none done and brought round has nothing to land it with.
+  if (featureById(air.feature)?.trickToLand && !out.trick?.completed) {
+    landing.quality = 'fall';
+    landing.noTrick = true;
   }
   out.landing = landing;
   r.air = null;
