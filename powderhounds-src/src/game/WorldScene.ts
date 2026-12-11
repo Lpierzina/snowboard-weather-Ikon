@@ -1362,6 +1362,7 @@ export class WorldScene extends Phaser.Scene {
       chase.overlay.draw(at.x, at.y, layers as unknown as DrawnLayer[]);
     }
     const machines = this.machinePoses(ground);
+    const resort = chase.region === 'resort';
     this.mirrorScene(chase, solid, at, pose ? (mounted ? 'ridden' : 'parked') : null);
 
     const cos = Math.cos(heading);
@@ -1385,8 +1386,9 @@ export class WorldScene extends Phaser.Scene {
       dig: { x: m.pos.x + cos * 13 * FIGURE.follow, y: m.pos.y + sin * 13 * FIGURE.follow, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
       overlay: chase.overlay,
       patch: { x: at.x + chase.rig.forward[0] * (lead ? 86 : 46), y: at.y + chase.rig.forward[1] * (lead ? 86 : 46) },
-      vehicles: machines.tomas ? (pose ? [pose, machines.tomas] : [machines.tomas]) : pose ? [pose] : undefined,
-      snowcats: machines.snowcats,
+      // The snowcat and Tomas's machine stay at the resort: on another mountain their positions are the resort's.
+      vehicles: machines.tomas && resort ? (pose ? [pose, machines.tomas] : [machines.tomas]) : pose ? [pose] : undefined,
+      snowcats: resort ? machines.snowcats : undefined,
       rescueSleds: machines.rescueSleds,
       gloom: this.storm,
     };
