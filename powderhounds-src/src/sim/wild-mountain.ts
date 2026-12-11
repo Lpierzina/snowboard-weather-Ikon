@@ -105,22 +105,40 @@ const LOWER_STOPS: readonly WildStop[] = [
   { id: 'creek-meadow', name: 'Creek Meadow', pos: { x: 2200, y: 8380 }, kind: 'regroup', lz: 'creek-meadow-lz' },
 ];
 
-/** The couloir's centre line and its half width: tight at the Fang, wider where it fans onto the apron. */
+/**
+ * The couloir's centre line and its half width. A wide funnel of an entrance under the summit, straight through the
+ * one gap in the Fang Band, then an S: out to the right, back across to the left through the pinch, and out onto
+ * the apron where it fans wide.
+ */
 export const FANG = {
   top: 1180,
+  /** Just under the Fang Band: where the couloir is through the gap and the S begins. */
+  gate: 1440,
   pinch: 1850,
   bottom: 2950,
   apron: 3900,
 } as const;
 
+/** How far the S swings either side of the fall line. */
+const FANG_S = 90;
+
 export function fangCentre(y: number): number {
-  return 2200 - 26 * smoothstep(FANG.top, FANG.bottom, y) * 3 + 14 * Math.sin(y / 230);
+  const t = Math.min(1, Math.max(0, (y - FANG.gate) / (FANG.bottom - FANG.gate)));
+  return 2200 - 78 * smoothstep(FANG.top, FANG.bottom, y) + FANG_S * Math.sin(Math.PI * 2 * t);
 }
 
 export function fangHalf(y: number): number {
-  const neck = Math.min(1, Math.abs(y - FANG.pinch) / 700);
-  return 30 + 34 * neck;
+  // 80 either side at the entrance, 58 through the band's gap, 32 at the pinch, opening to 64 at the apron.
+  if (y < FANG.gate) return 80 - 22 * smoothstep(FANG.top, FANG.gate, y);
+  if (y < FANG.pinch) return 58 - 26 * smoothstep(FANG.gate, FANG.pinch, y);
+  return 32 + 32 * Math.min(1, (y - FANG.pinch) / 700);
 }
+
+/** The guide's line down the couloir: the centre of the S, every 150 units. */
+const FANG_LINE: Vec[] = Array.from({ length: Math.round((FANG.bottom - 1350) / 150) + 1 }, (_, i) => {
+  const y = 1350 + i * 150;
+  return { x: fangCentre(y), y };
+});
 
 /** The spine's crest line. */
 export function spineX(y: number): number {
@@ -199,10 +217,11 @@ export const WILD_ROUTES: Record<WildRouteId, WildRoute> = {
     rating: 'Extreme',
     summary: 'A rock-walled couloir straight under the summit, through the only gap in the Fang Band.',
     hazards: ['Rock walls both sides', 'Sluff in the narrows', 'No landing zone until the apron'],
-    line: [SUMMIT, { x: 2200, y: 1120 }, { x: fangCentre(1500), y: 1500 }, { x: fangCentre(1850), y: 1850 }, { x: fangCentre(2300), y: 2300 }, { x: fangCentre(2950), y: 2950 }, { x: 2160, y: 3900 }, { x: 2120, y: 5000 }, { x: 2200, y: 5800 }, ...LOWER],
+    line: [SUMMIT, { x: 2200, y: 1120 }, ...FANG_LINE, { x: fangCentre(FANG.bottom), y: 3100 }, { x: 2160, y: 3900 }, { x: 2120, y: 5000 }, { x: 2200, y: 5800 }, ...LOWER],
     stops: [
       { id: 'fang-entrance', name: 'Fang Entrance', pos: { x: 2200, y: 1120 }, kind: 'decision', lz: null },
-      { id: 'fang-apron', name: 'Fang Apron', pos: { x: fangCentre(2950), y: 2950 }, kind: 'regroup', lz: null },
+      // Below the narrows, on the apron: a rider waiting here is out of the line of anything coming down.
+      { id: 'fang-apron', name: 'Fang Apron', pos: { x: fangCentre(FANG.bottom), y: 3100 }, kind: 'regroup', lz: null },
       { id: 'fang-foot', name: 'Fang Foot', pos: { x: 2120, y: 5000 }, kind: 'regroup', lz: null },
       ...LOWER_STOPS,
     ],
@@ -338,8 +357,8 @@ function spineCliff(y0: number, y1: number): Vec[] {
   return out;
 }
 
-const westGap = (): number => fangCentre(BAND_Y(2200)) - fangHalf(1380) - 18;
-const eastGap = (): number => fangCentre(BAND_Y(2200)) + fangHalf(1380) + 18;
+const westGap = (): number => fangCentre(BAND_Y(2200)) - fangHalf(BAND_Y(2200)) - 18;
+const eastGap = (): number => fangCentre(BAND_Y(2200)) + fangHalf(BAND_Y(2200)) + 18;
 
 const BAND_LINES: readonly Vec[][] = [bandLine(BAND_WEST.from, westGap()), bandLine(eastGap(), BAND_EAST.to)];
 
