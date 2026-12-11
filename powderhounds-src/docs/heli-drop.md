@@ -354,7 +354,7 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
   node scripts/heli-check.mjs --url http://127.0.0.1:5173/powderhounds/ --captures docs/heli-drop --rest
   ```
 
-  The last run passed in about 14 minutes.
+  The last run passed in about 4 minutes here (251 s).
 
 ## Gameplay captures
 
