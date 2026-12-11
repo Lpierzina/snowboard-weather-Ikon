@@ -8,6 +8,8 @@ import { newRide, stepRide } from '../src/sim/riding';
 import { SnowField } from '../src/sim/snow';
 import type { SnowConditions } from '../src/sim/snow';
 import { rockAt, terrainHeight } from '../src/sim/terrain-height';
+import { HUCK_LIPS } from '../src/sim/wild-hazards';
+import { crossedFeature } from '../src/sim/natural-features';
 import {
   GHOST_GLADES,
   LANDING_ZONES,
@@ -177,8 +179,8 @@ describe('the wild mountain', () => {
     // The couloir is steep, walled and the only gap in the Fang Band.
     expect(inCouloir({ x: fangCentre(1800), y: 1800 })).toBe(true);
     expect(terrainAt({ x: fangCentre(1800), y: 1800 })).toBe('technical');
-    // Straight down into the band anywhere but the couloir, a few metres a step as a rider moves: it stops them.
-    let at = { x: 1950, y: 1290 };
+    // Straight down into the band east of the couloir, a few metres a step as a rider moves: it stops them.
+    let at = { x: 2450, y: 1330 };
     let hit = null;
     for (let i = 0; i < 40; i++) {
       const step = moveThrough(at, { x: at.x, y: at.y + 4 });
@@ -186,7 +188,12 @@ describe('the wild mountain', () => {
       hit ??= step.hit;
     }
     expect(hit).not.toBeNull();
-    expect(at.y).toBeLessThan(1400);
+    expect(at.y).toBeLessThan(1440);
+    // West of it the band is the Rim Cliffs: no wall, but a lip that airs anyone who rides over it at pace.
+    const rim = { x: 1950, y: 1290 };
+    expect(moveThrough(rim, { x: rim.x, y: rim.y + 160 }).hit).toBeNull();
+    const lip = HUCK_LIPS.find((f) => Math.abs(f.lip.x - 1950) < 12)!;
+    expect(crossedFeature({ x: lip.lip.x, y: lip.lip.y - 10 }, { x: lip.lip.x, y: lip.lip.y + 1 }, { x: 0, y: 1 }, 30)?.trickToLand).toBe(true);
     // Across the couloir toward either wall: the wall holds.
     for (const side of [-1, 1]) {
       let p = { x: fangCentre(1800), y: 1800 };

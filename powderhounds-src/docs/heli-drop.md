@@ -21,17 +21,16 @@ The helipad stands on a flat bench east of Base Aid Station. It is well clear of
    - Dale Hutchins: snowboard, advanced.
 
    The booked seed's faults are fixed: Priya's transceiver is left in search, Jonas is on the wrong radio channel, Mei's chin strap is undone and Dale's transceiver battery is at 18%. Other heli seeds draw their faults from the seed.
-2. **Meet each guest, then do their three checks.** The checks are the transceiver (battery, transmit, group check), the helmet and the trip radio channel.
-   - A fault, such as a low battery, a chin strap or a wrong channel, must be fixed and checked again.
+2. **Check each guest in with one press.** Walk up to a guest and press **Check in** (A on the pad). The Lead meets them and runs all three checks: the transceiver (battery, transmit, group check), the helmet and the trip radio channel. A fault, such as a low battery, a chin strap or a wrong channel, is put right on the spot and checked again, and one message says what was found. The panel's step line counts the guests in ("0 of 4"), and a checked-in guest's line turns green.
    - **GPS tracking is a separate line.** It is the operator's flight-following. It starts when the aircraft lifts and is never shown as the avalanche transceiver.
-3. **Ready Moxie** in her harness, clipped to the cabin floor ring. **Take the pilot's briefing.** Then **board**.
+3. **Board.** Once everyone is checked in, walk to the aircraft and press **Board the helicopter**. The pilot's briefing is given and Moxie's harness is clipped to the cabin floor ring. Then the guests, Moxie and the Lead **walk aboard**: nobody slides across the pad.
 4. **Explanation cards.** Each step has a card the first time you meet it. "Got it" stores it on the device (`powderhounds.heliDrop.learned`), and later trips skip the card. The check itself is never skipped. **Show explanations again** on the results screen brings the cards back.
 
 On a pad, **D-pad Up** opens the panel. The D-pad moves through it, **A** presses and **B** goes back to the field. The panel shows one compact line per guest, with the one thing to do next with them. The checks of the guest the Lead is standing with are read out in full.
 
 ### The flight
 
-The flight is the aircraft flying in real time:
+The flight is the aircraft flying in real time. While the Lead is aboard, the field view follows the aircraft from above. It does not wait at the resort. The leg between the mountains is a short cut (about 1.2 s) rather than a long flight over empty map, and the Wild Mountain's Follow camera is built during it. A step line on the panel says what to do next on each leg: answer the pilot, choose a line, or wait for the drop. Each route card has a one-line summary of what the line asks of the group.
 
 - It spools, lifts and climbs out, then cruises to the Wild Mountain.
 - It burns fuel the whole way.
@@ -119,7 +118,11 @@ A is contextual, by what the rider is doing:
 
 - **In the air:** a trick. The left stick picks it: neutral, up, either side or down. A skier has Mute Grab, Spread Eagle, 360 and Tweak. A snowboarder has Indy Grab, Method, Frontside 360 and Tweaked Air.
 - **At a lip, moving:** a pop: a bigger launch than rolling off.
-- **On the flat or stopped:** a pole push or skate.
+- **A downed log ahead, moving (Heli-Drop):** **Hop the log**. The hop is armed when A is pressed and fires at the right moment for the Lead's speed. The kick comes from the ground under the flight, so the rider clears the trunk (`hopKick`, `hopNow` in `src/sim/heli-freeride.ts`). An airborne rider passes over a log's real footprint; there is no scripted animation. Guests following the Lead's track hop the same log the same way, with the same physics. The panel's A label says **Hop the log** when it applies.
+- **Moving on the flat (Heli-Drop):** **Skate-hop**: a skate with a small pop that adds speed, up to a skier's or a boarder's skating limit, with a short cooldown.
+- **Stopped, or slow on the resort:** a pole push or skate.
+
+**Tucking holds more speed for these experts.** On Heli-Drop, the tuck's gain is 1.6 times the resort's. The resort's riding is unchanged.
 
 Each trick has entry, execution and recovery phases, and the landing is judged by where the trick is when the snow comes up (`trickAtTouchdown`): a grab still held is a fall, and one let go late is rough. A 360 more than about 35° short of round is a fall, and 15–35° short is rough.
 
@@ -134,9 +137,13 @@ Five drops sit on or beside the advanced and expert lines: Glacier Step, Apron L
 
 `tests/heli-freeride.spec.ts` checks the shape of every drop and that a roll-off lands clean.
 
+#### The Rim Cliffs: huck them, with a trick
+
+The rock band west of the Black Fang's entrance, at the top of Glacier Bowl, is now the **Rim Cliffs**: a 16-unit band, smaller than before, that can be jumped and survived. The landing below is steep and hard. **Throw a trick (A) to land it.** A rider who lands it without a completed trick falls. That is a hard fall, not a death. The lip is tiled with launch features (`HUCK_LIPS`, `trickToLand`). The Lead is told "Off the Rim Cliffs: throw a trick (A) to land it" at takeoff. The guests do not huck it. They ride round its west end (`huckBypass`) under control. The map draws the band in amber, labelled "Rim Cliffs · huck: trick to land".
+
 #### Lethal cliffs
 
-Six cliffs, 42 to 58 units tall (several times anything a rider lands), stand off the lines: the Fang Band either side of the couloir entrance, the Glacier Bowl sidewall, the Eagle Spine east face, the Ghost Drop-off and Confluence Gorge.
+Five cliffs, 126 to 174 units tall (three times their earlier heights), stand off the lines: the Fang Band east of the couloir entrance, the Glacier Bowl sidewall, the Eagle Spine east face, the Ghost Drop-off and Confluence Gorge.
 
 - **Lethal but avoidable.** Every guide line, stop and landing zone stands well off every cliff; a test checks it. The safe side of each is open, rideable snow.
 - **Only the face is lethal.** A rider is killed by being on the face itself, or by crossing the lip into it, in the air or on the snow (`wentOver`). The runout at the foot is ordinary snow.
@@ -148,6 +155,23 @@ Six cliffs, 42 to 58 units tall (several times anything a rider lands), stand of
 #### Downed timber and boulders
 
 Logs, stumps, broken branches, leaning trunks and boulders are scattered through the timber and the glades. Thicker timber has more. The lower mountain's easy exit is kept clear, as a guide keeps their exit. Each piece is a real obstacle in the region's obstacle grid, with a height. On the snow, a log stops a rider like any obstacle; a rider in the air higher than it passes over it. A landing that meets one is at best rough. The leadership measures count every hard hit by anyone in the group. The same pieces are drawn in Follow and on the maps.
+
+The Lead can hop a log with A (see *The A button*). A guest who sees the Lead hop a log rides the Lead's track to it and hops it too.
+
+#### The guests ride like the experts they are
+
+The guests used to fall early and often, and that slowed the trip. They no longer do:
+
+- With no call from the Lead, a guest takes the careful option.
+- They keep to the Lead's track in the timber, below 20 units of speed.
+- They get up again in 6 s.
+- They go round a hazard rather than into it.
+
+The **Black Fang** is wider at the top and runs a more pronounced S. A guest follows the Lead's track down it, so if the Lead rides it clean, so do they.
+
+#### The Follow camera in the trees
+
+In the trees, the Follow camera no longer flicks to the overhead view and back. It treats a tree as solid only at its trunk, not its whole crown. When the view really is blocked, it dims and holds for over a second before it changes view, instead of cutting at once.
 
 #### Moxie and the AI Lead
 
@@ -329,9 +353,13 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
 - **`tests/wild-minimap.spec.ts`** (3): the zooms, what is shown, and that a buried guest and an incident site stay hidden until they are located.
 - **`tests/heli-app.spec.ts`** (10): the explanation store, the panels as the HUD renders them, the debrief, haptics mapping and priority, a trip's cues in order, resort tools refused, the shared aircraft, Wild Mountain place names.
 - **`tests/hourglass.spec.ts`**: the scenario list includes the new seeds.
+- **`tests/heli-expert-ride.spec.ts`** (8): hoppable logs exist; the Lead hops a log with A and strikes it without; hop timing and kick limits; guests hop the Lead's log with no strikes or incidents; the skate-hop on the flat beats gliding; no hop below hop speed; the expert tuck is faster; the resort and the helipad are unchanged.
+- **`tests/heli-cliffs.spec.ts`** (6): the lethal cliffs are exactly three times their old heights; the Rim Cliffs are not lethal; their shape and lip tiling; landing them without a trick is a fall, not a death; a trick lands them; the guests go round.
+- **`tests/chase-trunks.spec.ts`**: the Follow camera's tree solids are trunk-sized, and a blocked view dims and holds before it changes.
+- **`tests/aircraft-visual.spec.ts`** (8): the helicopter mesh fits its buffer at both details, stands on its skids or flies at its height, turns with its heading and rotor, and has its own slot in the Follow camera and on the Dimensional Map, posed from Heli-Drop's aircraft.
 - **`scripts/heli-check.mjs`**: a browser check played with a simulated Xbox pad through the standard Gamepad API. It drives the real HUD with the stick, the D-pad and A:
-  - the stick walks the Lead to each guest (round the aid station when it is in the way), and every meet, check and fix is done on the panel;
-  - Moxie's harness, the briefing and boarding;
+  - the stick walks the Lead to each guest (round the aid station when it is in the way), and each guest is checked in with one press on the panel;
+  - boarding with one press: the briefing, Moxie's harness, and the walk aboard;
   - the pilot's question, the camera and the skip;
   - the route board and the drop;
   - **Hold** and **Follow me**;
@@ -445,7 +473,13 @@ These parts are not done, or are done only in part:
 
 1. **Most tricks are still poses.** The 360 turns the figure frame by frame. The grabs, Spread Eagle, Tweak and Method are each one held pose, not an animated movement.
 2. **A Dimensional (3D) Wild Mountain map.** The Follow camera is 3D on the Wild Mountain, but the full map (**View**) there is the Classic, top-down map. The Dimensional Map's own renderer (`src/game/terrain3d/index.ts`) still reads the resort's bounds. The pieces it needs now exist: the region-aware heightfield and structures used by `wild-site.ts`.
-3. **A 3D helicopter and drawn cabin, exterior and tactical views.** The aircraft is simulated in full and the camera choice is real state. It is drawn with the existing helicopter sprite and its shadow.
+3. **The helicopter is solid in the 3D views, but the cabin, exterior and tactical camera views are not drawn.** The Follow camera and the Dimensional Map draw the helicopter as a solid aircraft (`src/game/chase/aircraft.ts`):
+   - a rounded cabin in the operator's blue and white, with its glass nose;
+   - the cowling, a four-blade main rotor and a tail rotor that turn with the rotor speed;
+   - the boom, the fin and the skids;
+   - a shadow on the snow that fades the higher it flies.
+
+   The classic top-down map still uses the side-on sprite, now turned to face the way the aircraft flies. While the Lead is aboard there is no Follow camera, so the cabin, exterior and tactical views are still the camera state only.
 4. **Streaming the Wild Mountain's trees.** The Follow camera's 3,560 trees and the map's 3,797 props are each built at once, during the flight in. On a weak device, building them in chunks around the camera would spread the cost.
 5. **Physical Xbox vibration** has not been verified on real hardware. The browser checks record the Gamepad API calls only.
 6. **The freeride captures are set up by placement.** `scripts/heli-freeride-captures.mjs` puts the party at each feature (the Apron Ledge, a cliff lip, the timber) and then plays it with the simulated pad. The cliff, drop and trick physics are the game's own, but the run between them is not ridden. `scripts/heli-check.mjs --rest` rides the whole descent.

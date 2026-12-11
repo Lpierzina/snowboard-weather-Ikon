@@ -7,7 +7,8 @@
 import type { SolidMachine } from '../chase/machine-mesh';
 import { CAT_MAX_VERTICES, type SnowcatPose } from '../chase/snowcat';
 import { RESCUE_SLED_MAX_VERTICES, type RescueSledPose } from '../chase/rescue-sled';
-import { MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals } from '../chase/machine-visuals';
+import { MAX_AIRCRAFT, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals } from '../chase/machine-visuals';
+import { AIRCRAFT_MAX_VERTICES, type AircraftPose } from '../chase/aircraft';
 import { SLED_MAX_VERTICES, type SnowmobilePose } from '../chase/snowmobile';
 import { MAX_SLEDS, SnowmobileVisuals } from '../chase/snowmobile-visuals';
 
@@ -16,6 +17,9 @@ export interface MapMachines {
   snowmobiles?: readonly SnowmobilePose[];
   snowcats?: readonly SnowcatPose[];
   rescueSleds?: readonly RescueSledPose[];
+  /** The helicopter, and how many times life size it is drawn (left out, as `scale`). */
+  aircraft?: readonly AircraftPose[];
+  aircraftScale?: number;
   /** How many times life size the map draws its figures, and the snowcat (left out, the same). */
   scale: number;
   catScale?: number;
@@ -30,8 +34,9 @@ export const MAP_SHADOW_VERTICES = 6;
 const SLED_FIRST = MAP_SHADOW_VERTICES;
 const CAT_FIRST = SLED_FIRST + MAX_SLEDS * SLED_MAX_VERTICES;
 const RESCUE_FIRST = CAT_FIRST + MAX_SNOWCATS * CAT_MAX_VERTICES;
-export const MAP_MACHINE_VERTICES = RESCUE_FIRST + MAX_RESCUE_SLEDS * RESCUE_SLED_MAX_VERTICES;
-export const MAP_MACHINE_SLOTS = MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS;
+const AIRCRAFT_FIRST = RESCUE_FIRST + MAX_RESCUE_SLEDS * RESCUE_SLED_MAX_VERTICES;
+export const MAP_MACHINE_VERTICES = AIRCRAFT_FIRST + MAX_AIRCRAFT * AIRCRAFT_MAX_VERTICES;
+export const MAP_MACHINE_SLOTS = MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS + MAX_AIRCRAFT;
 
 /** One machine as the map draws it. */
 export interface MapDraw {
@@ -62,6 +67,9 @@ export class MapVehicles {
   private readonly sleds = new SnowmobileVisuals();
   private readonly cats = new MachineVisuals(false);
   private readonly rescue = new MachineVisuals(false);
+  private readonly flown = new MachineVisuals(false);
+  /** The helicopter's shadow: fainter the higher it is. */
+  private readonly heliShadow = { length: 70, width: 30, strength: 0.6 };
   private readonly pool: MapDraw[] = Array.from({ length: MAP_MACHINE_SLOTS }, () => ({
     slot: 0, first: 0, capacity: 0, machine: null as unknown as SolidMachine, x: 0, y: 0, ground: 0, scale: 1, shadow: SHADOW.sled,
   }));
@@ -153,6 +161,23 @@ export class MapVehicles {
       add(MAX_SLEDS + MAX_SNOWCATS + slot, RESCUE_FIRST + slot * RESCUE_SLED_MAX_VERTICES, RESCUE_SLED_MAX_VERTICES, actor, scale, SHADOW.rescue);
     }
 
+    const heliScale = Math.max(0.05, input.aircraftScale ?? scale);
+    const aircraft = (input.aircraft ?? []).map((pose): AircraftPose => ({
+      ...pose,
+      x: pose.x / heliScale, y: pose.y / heliScale,
+      // Its height over the snow drawn as tall as the mountain under it is.
+      agl: (pose.agl * exaggeration) / heliScale,
+      speed: pose.speed === undefined ? undefined : pose.speed / heliScale,
+      reduced: true,
+    }));
+    this.flown.update(undefined, undefined, input.time, pixels * heliScale < 0.7, relief(heliScale), undefined, aircraft);
+    for (const actor of this.flown.shownAircraft) {
+      const slot = this.flown.aircraft.indexOf(actor);
+      const shadow = this.heliShadow;
+      shadow.strength = 0.6 * (1 - Math.min(0.75, (actor.agl * heliScale) / (400 * Math.max(1, exaggeration))));
+      add(MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS + slot, AIRCRAFT_FIRST + slot * AIRCRAFT_MAX_VERTICES, AIRCRAFT_MAX_VERTICES, actor, heliScale, shadow);
+    }
+
     let signature = '';
     for (const d of draws) signature += `${d.slot}:${d.machine.version}:${d.scale.toFixed(3)};`;
     this.signature = signature;
@@ -172,6 +197,7 @@ export class MapVehicles {
     this.sleds.reset();
     this.cats.reset();
     this.rescue.reset();
+    this.flown.reset();
     this.clear();
   }
 }

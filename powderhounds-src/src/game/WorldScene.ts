@@ -418,7 +418,9 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
  * flakes fill the air round a ground-level camera for each one the top-down view lays over the screen, and `sprites`
  * how far from her, in world units, the scene's figures are still stood up.
  */
-const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor: 0.25, clearFor: 0.35, reopen: 8 } as const;
+// A moment with no clean shot (a trunk at the lens) dims the follow picture rather than cutting it: `dim` a second.
+// Only a shot lost for `blockedFor` sends the camera up to come back down, so riding through timber stays in 3D.
+const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor: 1.2, clearFor: 0.35, reopen: 8, dim: 1.6 } as const;
 /**
  * The snowcat as the camera outside it needs it: the sphere that holds all of it, which the camera stays out of, and
  * the smaller one the picture is fitted round. The cab and the deck fill the frame; the blade's ends may run out of it.
@@ -566,6 +568,9 @@ export class WorldScene extends Phaser.Scene {
   private heli!: Img;
   private rotor!: Img;
   private heliShadow!: Img;
+  /** Which way the side-on helicopter sprite faces, and where it was last frame. */
+  private heliWest = false;
+  private heliSeenX = 0;
   private drone!: Img;
   private droneShadow!: Img;
   private sled!: Img;
@@ -891,7 +896,10 @@ export class WorldScene extends Phaser.Scene {
     const field = terrain.field;
     const poses = this.machinePoses((x, y) => field.sample(x, y));
     const k = this.actorScale();
-    return { snowmobiles: poses.snowmobiles, snowcats: poses.snowcats, rescueSleds: poses.rescueSleds, scale: k, catScale: Math.min(k, 2.6), time: this.animT, unmanned: this.mapActors };
+    return {
+      snowmobiles: poses.snowmobiles, snowcats: poses.snowcats, rescueSleds: poses.rescueSleds, aircraft: poses.aircraft,
+      scale: k, catScale: Math.min(k, 2.6), aircraftScale: Math.min(k, 2.4), time: this.animT, unmanned: this.mapActors,
+    };
   }
 
   /** Whether a sprite is one a solid machine stands in for. `figures`: the map is marking people with its own symbols, which stay. */
@@ -899,6 +907,7 @@ export class WorldScene extends Phaser.Scene {
     if (obj === this.sled) return solid.patientSled;
     if (obj === this.tourSled) return solid.tourSled;
     if (obj === this.snowmobile) return solid.lead === 'parked';
+    if (obj === this.heli || obj === this.rotor || obj === this.heliShadow) return solid.heli;
     if (figures) return false;
     if (obj === this.cat) return solid.cat;
     if (obj === this.tomas || obj === this.tomasShadow) return solid.tomas;
@@ -1124,7 +1133,7 @@ export class WorldScene extends Phaser.Scene {
       // put exactly where that pose has the driver's eyes: the same lean, the same lurch, not a frame behind them.
       this.catPose = { ...catPose, view: 'cab' };
       const poses = this.machinePoses(chase.ground);
-      chase.renderer.poseMachines(poses.snowcats, poses.rescueSleds, this.animT, [s.cat.pos.x, s.cat.pos.y, 0]);
+      chase.renderer.poseMachines(poses.snowcats, poses.rescueSleds, this.animT, [s.cat.pos.x, s.cat.pos.y, 0], poses.aircraft);
       const actor = chase.renderer.machines.snowcat('cat');
       if (actor) {
         chase.rig.seat({
@@ -1215,7 +1224,8 @@ export class WorldScene extends Phaser.Scene {
         figure: FIGURE.follow,
       });
       if (!chase.rig.safe) {
-        this.chaseOpen = 0;
+        // The Lead's picture fades a little; anyone else's, and a reduced-motion one, gives way at once as before.
+        this.chaseOpen = follow && !reduced ? Math.max(0, this.chaseOpen - dt * CHASE.dim) : 0;
         // A trunk passing behind a rider is gone in a frame or two. Anything that lasts sends the camera up, to come back down properly.
         this.chaseBlockedFor += dt;
         if (follow && this.chaseBlockedFor >= CHASE.blockedFor) this.chaseSwoop = this.chaseClearFor = 0;
@@ -1390,6 +1400,7 @@ export class WorldScene extends Phaser.Scene {
       vehicles: machines.tomas && resort ? (pose ? [pose, machines.tomas] : [machines.tomas]) : pose ? [pose] : undefined,
       snowcats: resort ? machines.snowcats : undefined,
       rescueSleds: machines.rescueSleds,
+      aircraft: machines.aircraft,
       gloom: this.storm,
     };
   }
@@ -1985,7 +1996,9 @@ export class WorldScene extends Phaser.Scene {
    */
   private prebuildWildChase(detail: 'low' | 'high'): void {
     if (this.chases.wild || this.chaseFailed || !this.terrainProbe.available) return;
-    const transit = this.app.heli?.hd.heli.region === 'transit';
+    // Staged a piece a frame through the whole flight out, not only the moment between the mountains.
+    const hd = this.app.heli?.hd;
+    const transit = !!hd && (hd.heli.region === 'transit' || (hd.leadAboard && hd.stage !== 'return-flight'));
     if (!transit && this.wildPrebuild === null) return;
     this.wildPrebuild ??= new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild');
     const built = this.wildPrebuild.step();
@@ -2880,7 +2893,14 @@ export class WorldScene extends Phaser.Scene {
     this.dogFocus = app.settings.reducedMotion ? dogward : dogward > this.dogFocus ? Math.min(1, this.dogFocus + dt * 1.9) : Math.max(0, this.dogFocus - dt * 1.9);
     const toDog = smoothstep(0, 1, this.dogFocus);
     const lead = s.player.pos;
-    const p = toDog <= 0 ? lead : { x: lead.x + (s.moxie.pos.x - lead.x) * toDog, y: lead.y + (s.moxie.pos.y - lead.y) * toDog };
+    let p = toDog <= 0 ? lead : { x: lead.x + (s.moxie.pos.x - lead.x) * toDog, y: lead.y + (s.moxie.pos.y - lead.y) * toDog };
+    // Aboard the helicopter the view flies with the aircraft as it is drawn: lifted off the snow by its height, so it
+    // stays in the picture as it climbs out rather than leaving the camera behind at the pad.
+    const hdView = app.heli?.hd;
+    if (hdView?.leadAboard && (s.heli.state === 'inbound' || s.heli.state === 'landed' || s.heli.state === 'departing')) {
+      const lift = this.tilt > 0 ? 0 : s.heli.altitude * 460 * 0.85;
+      p = { x: s.heli.pos.x, y: s.heli.pos.y - lift };
+    }
     let fx: number;
     let fy: number;
     const thumbs = app.touch && app.layout !== 'wide';
@@ -3251,11 +3271,17 @@ export class WorldScene extends Phaser.Scene {
     if (flying) {
       const lift = h.altitude * 460;
       const hk = Math.min(k, 2.4);
-      this.place(this.heli, h.pos, hk, false, lift);
+      // Drawn from the side, nose first the way it is going: Heli-Drop's aircraft says its heading, the resort's is seen to move.
+      const craft = this.app.heli?.hd.heli;
+      const east = craft ? Math.cos(craft.heading) : h.pos.x - this.heliSeenX;
+      if (Math.abs(east) > 0.02) this.heliWest = east < 0;
+      this.heliSeenX = h.pos.x;
+      const side = this.heliWest ? -1 : 1;
+      this.place(this.heli, h.pos, hk, this.heliWest, lift);
       this.heli.setDepth(DEPTH.cable + 20);
       this.setFrame(this.rotor, `rotor-${Math.floor(this.animT * 18) % 2}`);
-      this.rotor.setPosition(h.pos.x + 21 * hk, h.pos.y - lift - 84 * hk).setScale(hk / SUPERSAMPLE).setDepth(DEPTH.cable + 21);
-      this.aloft.set(this.rotor, { x: h.pos.x, y: h.pos.y, h: lift + 84 * hk, aside: 21 * hk });
+      this.rotor.setPosition(h.pos.x + side * 21 * hk, h.pos.y - lift - 84 * hk).setScale(hk / SUPERSAMPLE).setDepth(DEPTH.cable + 21);
+      this.aloft.set(this.rotor, { x: h.pos.x, y: h.pos.y, h: lift + 84 * hk, aside: side * 21 * hk });
       this.heliShadow.setPosition(h.pos.x + 30, h.pos.y + 6).setScale(hk * (2.2 - h.altitude * 0.9) * 0.5).setAlpha(1 - h.altitude * 0.6);
     }
 

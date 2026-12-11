@@ -54,12 +54,13 @@ import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
-import { cliffMargin, cliffWarnBand, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
-import { bypassPoint, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
-import { featureAhead, featureCoordinates, type NaturalFeature } from './natural-features';
+import { cliffMargin, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
+import { EXPERT, bypassPoint, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
+import { featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
 import { scoreTrick } from './tricks';
 import { stream } from './rng';
-import { terrainAt, wayAround } from './obstacles';
+import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
+import { HOP_SPEED } from './ride-air';
 import { pointInPolygon } from './geometry';
 
 // --- tuning -------------------------------------------------------------------------
@@ -79,6 +80,11 @@ export const HELI = {
   spindown: 4,
   /** Game seconds the cross-country leg between the two mountains takes. */
   transit: 24,
+  /**
+   * Seconds of it spent between the two pictures: the view cuts to the mountain ahead after this, and the rest of the
+   * crossing is flown in over it, the camera with the aircraft.
+   */
+  cut: 1.2,
   /** People and Moxie move to and from the door at this pace, on foot. */
   walk: 26,
   /** How close the Lead has to be to a guest, Moxie or the aircraft to act there. */
@@ -94,6 +100,10 @@ export const GROUP = {
   gap: { together: 45, pairs: [30, 70, 30], spread: 120, 'one-at-a-time': 340 } as const,
   /** Gathering at a regroup point: close up behind the Lead. */
   gather: 18,
+  /** The pace a guest holds through the timber, plus up to 14 more for the most precise. */
+  timberSpeed: 20,
+  /** Seconds an expert who has fallen on a landing takes to get up and go without help. */
+  selfUp: 6,
   /** Within this of a regroup point is "here". */
   here: 115,
   /** The AI Lead's share of a steady cruise. */
@@ -110,8 +120,11 @@ export const HAZARD = {
   rim: { centre: { x: 1430, y: 1470 } as Vec, radius: 125, riders: 2 },
   /** The crust on the spine's crest catches an edge above this speed, after this much time over it. */
   crust: { speed: 30, half: 80, strain: 4, from: 1300, to: 4300 },
-  /** Tree wells: alone this far from anyone for this long, this close to a trunk. */
-  well: { alone: 110, seconds: 2, trunk: 10 },
+  /**
+   * Tree wells: alone this far from anyone for this long, then slowed right down this close to a trunk. A moment's
+   * gap behind a quick Lead is not it; out of contact for a while and stopping by a tree is.
+   */
+  well: { alone: 110, seconds: 8, trunk: 10, slow: 12 },
   /** Sluff in the narrows: a rider coming down on another this close below them, this fast. */
   sluff: { below: 170, speed: 26 },
 } as const;
@@ -287,7 +300,7 @@ type Leg =
   | { kind: 'spool'; hold: () => string | null }
   | { kind: 'climb'; agl: number }
   | { kind: 'fly'; path: Vec[]; agl: number; speed: number; recon?: boolean }
-  | { kind: 'transit'; to: RegionId; entry: Vec; heading: number }
+  | { kind: 'transit'; to: RegionId; entry: Vec; heading: number; seconds?: number }
   | { kind: 'hover'; why: 'dialogue' | 'route' | 'weather'; until: () => boolean; hold?: () => string | null }
   | { kind: 'land'; at: LandingZoneId | 'helipad'; hold: () => string | null }
   | { kind: 'spindown' };
@@ -305,10 +318,22 @@ const SEAT_OFFSETS: readonly Vec[] = [
 const SEAT = { lead: 4, moxie: 6, patient: 5 } as const;
 
 /** Where the aircraft leaves the resort's frame and comes into the Wild Mountain's. */
-const RESORT_EXIT: readonly Vec[] = [{ x: 2600, y: 4000 }, { x: 3300, y: 3500 }, { x: 3900, y: 3100 }];
-const RESORT_ENTRY: readonly Vec[] = [{ x: 3900, y: 3100 }, { x: 3200, y: 3700 }, { x: 2500, y: 4150 }, { x: HELIPAD.pos.x + 30, y: HELIPAD.pos.y - 160 }];
-const WILD_ENTRY: Vec = { x: 4700, y: 7600 };
-const WILD_EXIT: Vec = { x: 4700, y: 8000 };
+// Out over the resort's east side and away: inside the resort's own ground, so the camera with the aircraft never stops at its edge.
+const RESORT_EXIT: readonly Vec[] = [{ x: 2600, y: 4000 }, { x: 2950, y: 3600 }, { x: 3120, y: 3200 }];
+const RESORT_ENTRY: readonly Vec[] = [{ x: 3900, y: 3100 }, { x: 3060, y: 3700 }, { x: 2500, y: 4150 }, { x: HELIPAD.pos.x + 30, y: HELIPAD.pos.y - 160 }];
+/**
+ * Where the aircraft comes into the picture on each mountain after the cut, well inside it, so the camera that rides
+ * with it is over the mountain from the first frame: up the Wild Mountain's valley, or in over the resort's east side.
+ */
+const WILD_APPROACH: Vec = { x: 2700, y: 9650 };
+const RESORT_APPROACH: Vec = { x: 3120, y: 3050 };
+
+/** The crossing between the mountains: a short cut, then in over the mountain ahead toward `next`. */
+function crossing(to: RegionId, next: Vec): Leg[] {
+  const from = to === 'wild' ? WILD_APPROACH : RESORT_APPROACH;
+  return [{ kind: 'transit', to, entry: { ...from }, heading: Math.atan2(next.y - from.y, next.x - from.x), seconds: HELI.cut }];
+}
+const WILD_EXIT: Vec = { x: 4250, y: 8000 };
 /** The recon pass: down the Fang Band, along the couloir, then up the spine. */
 const RECON_PATH: readonly Vec[] = [{ x: 3200, y: 4200 }, { x: 2160, y: 3400 }, { x: 2190, y: 2100 }, { x: 2210, y: 1500 }, { x: 2860, y: 1800 }, { x: 2900, y: 2800 }, { x: 2600, y: 1300 }];
 const SUMMIT_HOVER: Vec = { x: 2200, y: 1060 };
@@ -498,10 +523,11 @@ export class HeliDropSim extends MissionSim {
   // The helipad: meet, check, Moxie, briefing, board
   // =====================================================================================
 
-  private guestNear(range = HELI.reach): HeliGuestView | null {
+  private guestNear(range = HELI.reach, toCheck = false): HeliGuestView | null {
     let best: HeliGuestView | null = null;
     for (const g of this.hd.guests) {
       if (g.mode !== 'waiting' && g.mode !== 'arriving') continue;
+      if (toCheck && g.met && GEAR_CHECKS.every((c) => g.checks[c] === 'ready')) continue;
       const d = dist(g.pos, this.state.player.pos);
       if (d <= range && (!best || d < dist(best.pos, this.state.player.pos))) best = g;
     }
@@ -538,6 +564,51 @@ export class HeliDropSim extends MissionSim {
       this.say('Lead', 'All four here. Transceivers, helmets, radios.', 'info');
       this.explain('transceiver');
     }
+    return OK;
+  }
+
+  /**
+   * Check a guest in, in one go: meet them, look at each piece of kit, and put right on the spot whatever is wrong,
+   * looking again after each fix. What was found and fixed is read out, and every step is in the log as before.
+   */
+  checkIn(id: number): Result {
+    const g = this.hd.guests[id];
+    if (!g) return no('No such guest');
+    if (!g.met) {
+      const r = this.checkMeet(id);
+      if (r) return no(r);
+    } else if (dist(g.pos, this.state.player.pos) > HELI.reach) return no(`Walk over to ${g.name.split(' ')[0]}`);
+    if (this.atPad()) return no(this.atPad()!);
+    const first = g.name.split(' ')[0];
+    if (!g.met) {
+      g.met = true;
+      g.checks.present = true;
+      if (g.mode === 'arriving') g.mode = 'waiting';
+      this.log('crew', `Met ${g.name} at the helipad (${this.hd.guests.filter((x) => x.met).length} of 4).`);
+    }
+    const fixed: string[] = [];
+    for (const item of GEAR_CHECKS) {
+      if (g.checks[item] === 'ready') continue;
+      if (g.checks[item] === 'unchecked') {
+        const out = inspect(g.checks, item);
+        g.checks[item] = out.status;
+        g.checks.findings[item] = out.finding;
+        this.log('crew', `${item[0].toUpperCase()}${item.slice(1)} check, ${g.name}: ${out.finding}.`);
+      }
+      if (g.checks[item] === 'fault') {
+        const done = fix(g.checks, item);
+        const out = inspect(g.checks, item);
+        g.checks[item] = out.status;
+        g.checks.findings[item] = out.finding;
+        fixed.push(done);
+        this.log('crew', `${g.name}: ${done}. Rechecked: ${out.finding}.`);
+      }
+    }
+    const ready = GEAR_CHECKS.every((item) => g.checks[item] === 'ready');
+    const here = this.hd.guests.filter((x) => x.met && GEAR_CHECKS.every((item) => x.checks[item] === 'ready')).length;
+    this.toast(`${first} checked in${fixed.length ? ` · ${fixed.join(' · ')}` : ' · transceiver, helmet, radio all good'} · ${here} of 4 ready`, ready ? 'good' : 'warn');
+    this.explain('transceiver');
+    if (here === 4) this.say('Lead', 'All four checked in. To the aircraft.', 'info');
     return OK;
   }
 
@@ -640,11 +711,49 @@ export class HeliDropSim extends MissionSim {
     return block;
   }
 
+  /**
+   * What stands between the Lead at the aircraft and boarding, when the briefing and Moxie's harness are done on the
+   * way aboard: only the guests' own check-in.
+   */
+  checkBoardNow(): string | null {
+    const blocked = this.atPad();
+    if (blocked) return blocked;
+    const waiting = this.hd.guests.find((g) => !g.met || GEAR_CHECKS.some((item) => g.checks[item] !== 'ready'));
+    if (waiting) return `Check in ${waiting.name.split(' ')[0]} first`;
+    if (!this.nearAircraft()) return 'Walk to the helicopter';
+    return null;
+  }
+
+  /**
+   * At the aircraft with everyone checked in: Kai's briefing, Moxie's harness, and aboard, in one. Each is still
+   * done and recorded; nothing is skipped.
+   */
+  boardNow(): Result {
+    const reason = this.checkBoardNow();
+    if (reason) return no(reason);
+    if (!this.hd.checklist.briefing) {
+      this.hd.checklist.briefing = true;
+      this.say('Kai', 'Front of the aircraft, where I can see you. Nobody uphill of the disc, nobody past the tail. Boards and skis to me for the basket.', 'info');
+      this.log('crew', 'Pilot safety briefing received by the group.');
+    }
+    if (!this.hd.checklist.moxieReady) {
+      this.hd.checklist.moxieReady = true;
+      this.log('crew', 'Moxie harnessed for the cabin.');
+    }
+    return this.board();
+  }
+
   /** Guests board first, one at a time, then Moxie, then the Lead. The aircraft lifts when the weather lets it. */
   board(): Result {
     const reason = this.checkBoard();
     if (reason) return no(reason);
     this.explain('boarding');
+    // Skis and boards off and carried: everyone walks to the door.
+    const p = this.state.player;
+    p.mode = 'foot';
+    p.ride = null;
+    p.hike = null;
+    p.moveTarget = null;
     for (const g of this.hd.guests) g.mode = 'boarding';
     this.doorClock = 0;
     this.hd.stage = 'flight-out';
@@ -701,16 +810,30 @@ export class HeliDropSim extends MissionSim {
     const guestsIn = h.guests.every((g) => g.mode !== 'boarding');
     const s = this.state;
     if (guestsIn && !h.moxieAboard) {
-      s.moxie.pos = this.walk(s.moxie.pos, door, dt * 1.4);
+      const from = s.moxie.pos;
+      s.moxie.pos = this.walk(from, door, dt, HELI.walk * 1.2);
+      s.moxie.moving = dist(from, s.moxie.pos) > 0.01;
+      if (s.moxie.moving) s.moxie.facing = normalize(sub(door, from));
       if (dist(s.moxie.pos, door) < 5 && this.doorClock <= 0) {
+        s.moxie.moving = false;
         h.moxieAboard = true;
         h.heli.seats[SEAT.moxie] = 'moxie';
         this.doorClock = HELI.doorEvery;
       }
     }
     if (guestsIn && h.moxieAboard && !h.leadAboard) {
-      s.player.pos = this.walk(s.player.pos, door, dt);
+      // Out of the skis or off the board at the skids, and walked aboard.
+      if (s.player.mode === 'ski') {
+        s.player.mode = 'foot';
+        s.player.ride = null;
+        s.player.hike = null;
+      }
+      const from = s.player.pos;
+      s.player.pos = this.walk(from, door, dt);
+      s.player.moving = dist(from, s.player.pos) > 0.01;
+      if (s.player.moving) s.player.facing = normalize(sub(door, from));
       if (dist(s.player.pos, door) < 5 && this.doorClock <= 0) {
+        s.player.moving = false;
         h.leadAboard = true;
         h.heli.seats[SEAT.lead] = 'lead';
         s.player.mode = 'foot';
@@ -849,7 +972,7 @@ export class HeliDropSim extends MissionSim {
           h.region = 'transit';
           h.status = `Crossing to ${leg.to === 'wild' ? 'the Wild Mountain' : 'the resort'}`;
         }
-        h.transit.progress = Math.min(1, h.transit.progress + dt / HELI.transit);
+        h.transit.progress = Math.min(1, h.transit.progress + dt / (leg.seconds ?? HELI.transit));
         if (h.transit.progress >= 1) {
           h.region = leg.to;
           h.transit = null;
@@ -933,7 +1056,7 @@ export class HeliDropSim extends MissionSim {
       { kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) },
       { kind: 'climb', agl: HELI.cruiseAgl },
       { kind: 'fly', path: RESORT_EXIT.map((p) => ({ ...p })), agl: HELI.cruiseAgl, speed: HELI.cruise },
-      { kind: 'transit', to: 'wild', entry: WILD_ENTRY, heading: Math.atan2(-1, -0.6) },
+      ...crossing('wild', { x: 3900, y: 6000 }),
       { kind: 'fly', path: [{ x: 3900, y: 6000 }, { x: 3400, y: 4600 }], agl: HELI.cruiseAgl, speed: HELI.cruise },
       { kind: 'hover', why: 'dialogue', until: () => this.hd.dialogue === null },
     );
@@ -1100,7 +1223,7 @@ export class HeliDropSim extends MissionSim {
         { kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) },
         { kind: 'climb', agl: HELI.cruiseAgl },
         { kind: 'fly', path: RESORT_EXIT.map((p) => ({ ...p })), agl: HELI.cruiseAgl, speed: HELI.cruise },
-        { kind: 'transit', to: 'wild', entry: WILD_ENTRY, heading: Math.PI },
+        ...crossing('wild', { x: 3000, y: 9000 }),
       );
     } else {
       this.plan({ kind: 'climb', agl: HELI.cruiseAgl * 0.6 });
@@ -1118,7 +1241,7 @@ export class HeliDropSim extends MissionSim {
     if (spool) this.plan({ kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) }, { kind: 'climb', agl: HELI.cruiseAgl });
     this.plan(
       { kind: 'fly', path: [{ ...WILD_EXIT }], agl: HELI.cruiseAgl, speed: HELI.cruise },
-      { kind: 'transit', to: 'resort', entry: RESORT_ENTRY[0], heading: Math.PI * 0.75 },
+      ...crossing('resort', RESORT_ENTRY[1]),
       { kind: 'fly', path: RESORT_ENTRY.slice(1).map((p) => ({ ...p })), agl: HELI.cruiseAgl * 0.5, speed: HELI.approach },
       { kind: 'land', at: 'helipad', hold: () => null },
     );
@@ -1187,6 +1310,7 @@ export class HeliDropSim extends MissionSim {
     for (const g of hd.guests) {
       if (g.mode !== 'walking') continue;
       const to = spot(g.id);
+      if (dist(g.pos, to) > 1) g.facing = normalize(sub(to, g.pos));
       g.pos = this.walk(g.pos, to, dt);
       if (dist(g.pos, to) < 1) g.mode = hd.stage === 'return-flight' ? 'waiting' : 'ready';
     }
@@ -1206,6 +1330,8 @@ export class HeliDropSim extends MissionSim {
 
   private startDescent(): void {
     this.leadPrev = null;
+    this.leadHopped.clear();
+    this.hopArmed = null;
     const hd = this.hd;
     const s = this.state;
     const route = this.route as WildRoute;
@@ -1362,6 +1488,15 @@ export class HeliDropSim extends MissionSim {
     const d = hd.decision as HeliDecision;
     hd.decision = null;
     hd.decisions.push({ stop: d.stopId, choice: id, at: this.state.clock.shift });
+    this.applyCall(id);
+    this.say('Lead', d.options.find((o) => o.id === id)?.label ?? id, 'info');
+    this.log('tour', `${d.title}: ${d.options.find((o) => o.id === id)?.label}.`);
+    return OK;
+  }
+
+  /** What a call at a decision point does to the group's spacing and pace. */
+  private applyCall(id: string): void {
+    const hd = this.hd;
     if (id === 'one-at-a-time' || id === 'commit') hd.spacing = 'one-at-a-time';
     else if (id === 'pairs') hd.spacing = 'pairs';
     else if (id === 'spread') hd.spacing = 'spread';
@@ -1369,9 +1504,6 @@ export class HeliDropSim extends MissionSim {
     if (id === 'slow') hd.order = 'slow';
     if (id === 'open' && hd.order === 'slow') hd.order = 'follow';
     if (id === 'reroute') this.rerouteToBowl();
-    this.say('Lead', d.options.find((o) => o.id === id)?.label ?? id, 'info');
-    this.log('tour', `${d.title}: ${d.options.find((o) => o.id === id)?.label}.`);
-    return OK;
   }
 
   /** Off the Fang's entrance and across to the bowl rim: the same group on a new line, from where it stands. */
@@ -1535,6 +1667,14 @@ export class HeliDropSim extends MissionSim {
       hd.freeride.leadership.tricks.push({ name: out.trick.name, feature: feature?.name ?? null, landing: out.landing.quality, points: score.points, peak: out.landing.height });
       this.log('tour', `${out.trick.name}${feature ? ` off ${feature.name}` : ''}: ${out.landing.quality} landing, ${score.points} points.`);
     }
+    if (out.launched && ride?.air?.feature && featureById(ride.air.feature)?.trickToLand) {
+      this.toast(`Off the ${featureById(ride.air.feature)!.name}: throw a trick (A) to land it`, 'info');
+    }
+    if (out.landing?.noTrick) {
+      const name = featureById(out.landing.feature)?.name ?? 'the cliff';
+      this.say('Lead', `No trick off ${name}, nothing to set me up for that landing. Down, but OK.`, 'warn');
+      this.log('tour', `Off ${name} with no trick: down on the landing.`);
+    }
     if (out.hit && (out.impact ?? 0) > 14 && out.hit.kind !== 'edge') hd.freeride.leadership.collisions++;
   }
 
@@ -1543,6 +1683,68 @@ export class HeliDropSim extends MissionSim {
   private leadEdges: { edge: number; at: number }[] = [];
   /** Where the Lead was last step, to tell going over a lip from arriving at the foot of a face. */
   private leadPrev: Vec | null = null;
+  /** The logs the Lead has hopped this drop: a guest following hops the same ones. */
+  private readonly leadHopped = new Set<number>();
+  /** Seconds until the next skate-hop: A held down does not machine-gun them. */
+  private skateCooldown = 0;
+  /** A hop the Lead asked for, waiting for the log it is for, and the seconds it stays armed. */
+  private hopArmed: { id: number; left: number } | null = null;
+
+  /** On the Wild Mountain the Lead rides as the expert they are: a tighter tuck for more speed. */
+  protected override leadRideStyle(): { tuckBoost?: number } {
+    return this.hd.stage === 'descent' && this.hd.region === 'wild' ? { tuckBoost: EXPERT.tuck } : {};
+  }
+
+  /**
+   * A on the snow, on the Wild Mountain. A log across the line just ahead: a hop sized to clear it, which the guests
+   * behind follow. A lip just ahead: the pop. Open snow at any pace: a skate-hop, off the snow and a little faster.
+   * Slower than a hop, or anywhere else, it is the push it always was.
+   */
+  /** What A does for the Lead on the wild descent, if anything: hop the log ahead, pop the lip ahead, or skate on. */
+  private rideAChoice(): { kind: 'log'; id: number; height: number } | { kind: 'lip' } | { kind: 'skate' } | null {
+    const s = this.state;
+    const p = s.player;
+    const ride = p.ride;
+    if (this.hd.stage !== 'descent' || this.hd.region !== 'wild' || s.paused || s.control.owner !== 'lead') return null;
+    if (p.mode !== 'ski' || p.hike || p.channel || !ride || ride.air || ride.down > 0 || ride.speed < HOP_SPEED) return null;
+    const dir = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+    const log = logAcross(ride.pos, dir, Math.max(10, ride.speed * 0.45), EXPERT.logUnder);
+    if (log) return { kind: 'log', id: log.id, height: log.height };
+    if (featureAhead(ride.pos, dir, Math.max(6, ride.speed * 0.25))) return { kind: 'lip' };
+    return { kind: 'skate' };
+  }
+
+  protected override armedHop(): { kick: number; boost: number; to: number } | null {
+    const armed = this.hopArmed;
+    const ride = this.state.player.ride;
+    if (!armed || !ride || ride.air || ride.down > 0) return null;
+    const log = logAcross(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, Math.max(10, ride.speed * 0.45), EXPERT.logUnder);
+    if (!log || log.id !== armed.id || !hopNow(log.gap, log.span, log.height, ride.speed)) return null;
+    this.hopArmed = null;
+    return { kick: hopKick(log.height, log.gap, log.span, ride.speed, ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }), boost: 0, to: 0 };
+  }
+
+  override rideAHint(): string | null {
+    const c = this.rideAChoice();
+    return !c ? null : c.kind === 'log' ? 'Hop the log' : c.kind === 'lip' ? null : 'Skate-hop';
+  }
+
+  override requestRideA(): boolean {
+    const c = this.rideAChoice();
+    const ride = this.state.player.ride;
+    if (!c || !ride) return false;
+    if (c.kind === 'log') {
+      // Armed, and sprung at the trunk by armedHop: the A can come early, the hop never does.
+      this.hopArmed = { id: c.id, left: EXPERT.hopArmed };
+      this.leadHopped.add(c.id);
+      return true;
+    }
+    if (c.kind === 'lip') return this.requestRidePop();
+    if (this.skateCooldown > 0) return true;
+    this.rideHop = { kick: EXPERT.skate.kick, boost: EXPERT.skate.boost, to: EXPERT.skate.to[ride.kind] };
+    this.skateCooldown = EXPERT.skate.cooldown;
+    return true;
+  }
 
   /**
    * Every step, whoever is playing: the Lead against the lethal cliffs. Close above a lip it is shown and felt;
@@ -1552,6 +1754,8 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     const s = this.state;
     const p = s.player;
+    this.skateCooldown = Math.max(0, this.skateCooldown - dt);
+    if (this.hopArmed && (this.hopArmed.left -= dt) <= 0) this.hopArmed = null;
     if (hd.freeride.fatal || hd.stage !== 'descent') return;
     const ride = p.ride;
     const now = s.clock.shift;
@@ -1764,7 +1968,8 @@ export class HeliDropSim extends MissionSim {
         down.waited += dt;
         g.mode = 'held';
         g.speed = 0;
-        if (dist(s.player.pos, g.pos) < 60 || down.waited > 25) {
+        // Experts are up on their own in a few seconds; the Lead riding over is quicker still.
+        if (dist(s.player.pos, g.pos) < 60 || down.waited > GROUP.selfUp) {
           hd.freeride.assist = hd.freeride.assist.filter((a) => a !== down);
           this.say(g.name.split(' ')[0], dist(s.player.pos, g.pos) < 60 ? 'Thanks. I’m good to go.' : 'Up again. Took a minute.', 'info');
         }
@@ -1821,11 +2026,31 @@ export class HeliDropSim extends MissionSim {
         brake = true;
         aim = track;
       }
+      // The Rim Cliffs are the Lead's to huck. A guest whose line runs off the lip takes the way round its end.
+      const huck = crossedHuck(ride.pos, soon) ?? crossedHuck(ride.pos, aim);
+      if (huck && !ride.air) {
+        aim = huckBypass(huck, ride.pos);
+        if (ride.speed > GROUP.timberSpeed) brake = true;
+      }
+      // Through the trees an expert looks ahead and picks the gap: round the next trunk or log on their line, at a
+      // pace their precision holds. Off a feature they are committed to, the line is the feature's.
+      const timber = wildForest(ride.pos.x, ride.pos.y) > 0.3 || inCouloir(ride.pos);
+      // A log across their line that the Lead hopped: they hop it too, timed to be over it at the top of the hop.
+      // Any other log, and every trunk, they ride round.
+      let hop: number | undefined;
+      const along = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+      // Seen as far ahead as they would start to ride round it, so they commit to the Lead's line over it instead.
+      const log = !jump && !hold && !ride.air ? logAcross(ride.pos, along, AVOID.look, EXPERT.logUnder) : null;
+      if (log && this.leadHopped.has(log.id) && ride.speed >= HOP_SPEED && hd.order !== 'slow') {
+        aim = track;
+        if (hopNow(log.gap, log.span, log.height, ride.speed)) hop = hopKick(log.height, log.gap, log.span, ride.speed, ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) });
+      } else if (!jump && !hold) aim = wayAround(ride.pos, aim);
+      if (timber && ride.speed > GROUP.timberSpeed + 14 * style.precision) brake = true;
       const deep = ride.surface === 'deep';
       const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1) * (deep ? style.powder : 1) * (1 - 0.15 * this.fatigue(g.id));
       const steer = hold ? { x: 0, y: 0 } : sub(aim, ride.pos);
       const out: RideResult = stepRide(ride, {
-        steer, brake, target: null, through: true, pace, push: !hold && ride.speed < 4,
+        steer, brake, target: null, through: true, pace, push: !hold && ride.speed < 4, hop,
         naturalJumps: jump, spot: style.airControl,
       }, this.snow, dt);
       const moved = dist(g.pos, ride.pos);
@@ -1869,7 +2094,8 @@ export class HeliDropSim extends MissionSim {
     const spread = this.hd.spacing === 'spread' ? (id % 2 === 0 ? 1 : -1) * 70 : 0;
     const swing = Math.sin((ride.odometer / style.weaveLength) * Math.PI * 2 + id * 1.7) * style.weave * (this.hd.order === 'slow' ? 0.5 : 1);
     const offset = (spread || style.lane) + swing;
-    if (arc >= allowed - 6) return track;
+    // Between rock walls there is one line, and it is the one the Lead rode.
+    if (arc >= allowed - 6 || inCouloir(track) || inCouloir(ride.pos)) return track;
     const wide = add(track, scale(side, offset));
     if (!clearAt(wide, OBSTACLE.rider + 2)) {
       const half = add(track, scale(side, offset * 0.4));
@@ -1893,7 +2119,8 @@ export class HeliDropSim extends MissionSim {
     if (hold) return null;
     const toward = normalize(sub(aim, ride.pos));
     const f = featureAhead(ride.pos, toward, Math.max(70, ride.speed * 2.2)) ?? (ride.speed < 1 ? null : featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, 60));
-    if (!f || r.called.has(f.id)) return null;
+    // A huck is the Lead's: the guests ride round the band (see the guests' steering), never off it.
+    if (!f || f.trickToLand || r.called.has(f.id)) return null;
     r.called.add(f.id);
     const style = this.defs[g.id].style;
     const landingBusy = this.riderPositions().some((x) => x.who !== g.id && (() => {
@@ -2010,7 +2237,7 @@ export class HeliDropSim extends MissionSim {
       if (nearest > HAZARD.well.alone) r.alone += dt;
       else r.alone = 0;
       const trunk = nearestObstacle(g.pos, HAZARD.well.trunk);
-      if (r.alone > HAZARD.well.seconds && trunk && trunk.obstacle.kind === 'tree') {
+      if (r.alone > HAZARD.well.seconds && g.speed < HAZARD.well.slow && trunk && trunk.obstacle.kind === 'tree') {
         this.incident('tree-well', g.id, add(trunk.obstacle.pos, scale(normalize(sub(g.pos, trunk.obstacle.pos)), trunk.obstacle.r + 3)), `fell into a tree well out of sight of anyone, ${Math.round(toMetres(nearest))} m from the nearest rider`);
         return;
       }
@@ -2069,9 +2296,14 @@ export class HeliDropSim extends MissionSim {
         this.log('tour', `Lead rode on from ${stop.name} before the group had gathered.`);
       }
       if (hd.decision?.stopId === stop.id) {
-        // Ridden past without a call: the group goes as it was going.
+        // Ridden past without a call: the guests take the careful way, as a guided group does by standing protocol.
+        // The first choice offered at every decision point is that way (one at a time, the pace held down, buddy
+        // pairs, the couloir one at a time behind the Lead), so a slope only sees the riskier option when it is called.
+        const careful = hd.decision.options[0];
+        this.applyCall(careful.id);
         hd.decisions.push({ stop: stop.id, choice: 'no call', at: s.clock.shift });
         hd.decision = null;
+        this.say(this.activeGuests()[0]?.name.split(' ')[0] ?? 'Lead', `No call at ${stop.name}: the group takes it the careful way, ${careful.label.toLowerCase()}.`, 'info');
       }
       hd.stopIndex++;
       hd.regroup = null;
@@ -2199,7 +2431,7 @@ export class HeliDropSim extends MissionSim {
     this.plan(
       { kind: 'climb', agl: HELI.cruiseAgl },
       { kind: 'fly', path: [{ ...WILD_EXIT }], agl: HELI.cruiseAgl, speed: HELI.cruise },
-      { kind: 'transit', to: 'resort', entry: RESORT_ENTRY[0], heading: Math.PI * 0.75 },
+      ...crossing('resort', RESORT_ENTRY[1]),
       { kind: 'fly', path: RESORT_ENTRY.slice(1).map((p) => ({ ...p })), agl: HELI.cruiseAgl * 0.5, speed: HELI.approach },
       { kind: 'land', at: 'helipad', hold: () => null },
     );
@@ -2367,20 +2599,11 @@ export class HeliDropSim extends MissionSim {
     const good = (id: Interaction['id'], label: string): Interaction => ({ id, label, ok: true, reason: '' });
     const bad = (id: Interaction['id'], label: string, reason: string): Interaction => ({ id, label, ok: false, reason });
     if (hd.stage === 'helipad') {
-      const g = this.guestNear();
-      if (g && !g.met) return good('heli-meet', `Meet ${g.name}`);
-      if (g) {
-        const item = GEAR_CHECKS.find((c) => g.checks[c] !== 'ready');
-        if (item && g.checks[item] === 'fault') return good('heli-fix', `Fix ${g.name.split(' ')[0]}’s ${item}`);
-        if (item) return good('heli-check', `Check ${g.name.split(' ')[0]}’s ${item}`);
-      }
-      if (!hd.checklist.moxieReady && dist(s.moxie.pos, s.player.pos) <= HELI.reach) return good('heli-moxie', 'Ready Moxie for the cabin');
+      // One press a guest checks them in; one press at the aircraft boards everyone.
+      const g = this.guestNear(HELI.reach, true);
+      if (g) return good('heli-meet', `Check in ${g.name.split(' ')[0]}`);
       if (this.nearAircraft()) {
-        if (!hd.checklist.briefing) {
-          const r = this.checkBriefing();
-          return r ? bad('heli-briefing', 'Pilot briefing', r) : good('heli-briefing', 'Pilot briefing');
-        }
-        const r = this.checkBoard();
+        const r = this.checkBoardNow();
         return r ? bad('heli-board', 'Board the helicopter', r) : good('heli-board', 'Board the helicopter');
       }
       return null;
@@ -2405,10 +2628,10 @@ export class HeliDropSim extends MissionSim {
     const action = this.currentInteraction();
     if (!action) return no('Nothing to do here');
     if (!action.ok) return no(action.reason);
-    const g = this.guestNear();
+    const g = this.guestNear(HELI.reach, action.id === 'heli-meet');
     switch (action.id) {
       case 'heli-meet':
-        return g ? this.meetGuest(g.id) : no('Nobody here');
+        return g ? this.checkIn(g.id) : no('Nobody here');
       case 'heli-check': {
         const item = g && GEAR_CHECKS.find((c) => g.checks[c] === 'unchecked');
         return g && item ? this.checkGuest(g.id, item) : no('Nothing to check');
@@ -2422,7 +2645,7 @@ export class HeliDropSim extends MissionSim {
       case 'heli-briefing':
         return this.takeBriefing();
       case 'heli-board':
-        return this.board();
+        return this.boardNow();
       case 'heli-handoff':
         return this.handOff();
       case 'heli-board-pickup':
@@ -2703,7 +2926,11 @@ export class HeliDropSim extends MissionSim {
     s.guests = hd.guests.map((g) => ({
       id: g.id,
       pos: { ...g.pos },
-      state: g.mode === 'seated' || g.mode === 'buried' || g.mode === 'patient' || g.mode === 'evacuated' || g.region !== hd.region ? 'away' : g.mode === 'riding' ? 'skiing' : g.mode === 'held' ? 'held' : 'waiting',
+      // On foot and going somewhere (to the door, off it, up a rise) is drawn as walking, gear carried: 'skiing' with
+      // `hiking` is the walking figure. Standing about is 'waiting'.
+      state: g.mode === 'seated' || g.mode === 'buried' || g.mode === 'patient' || g.mode === 'evacuated' || g.region !== hd.region ? 'away'
+        : g.mode === 'riding' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'walking' || g.mode === 'arriving' ? 'skiing'
+          : g.mode === 'held' ? 'held' : 'waiting',
       variant: g.outfit,
       outfit: g.outfit,
       facing: { ...g.facing },

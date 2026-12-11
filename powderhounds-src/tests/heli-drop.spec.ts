@@ -10,7 +10,8 @@ import type { ExplanationId } from '../src/sim/heli-drop-plan';
 import { activeRegion } from '../src/sim/region';
 import { TUNING } from '../src/sim/mission';
 import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED } from '../src/sim/scenario';
-import { LANDING_ZONES, inCouloir } from '../src/sim/wild-mountain';
+import { LANDING_ZONES, WILD, inCouloir } from '../src/sim/wild-mountain';
+import { WORLD } from '../src/sim/resort';
 import { DT, doChecklist, flyToRouteBoard, rideDown, stepFor, waitForDescent } from './heli-drive';
 
 const COMPLETE = 'WILD MOUNTAIN — DESCENT COMPLETE!';
@@ -27,6 +28,53 @@ function trackCraft(sim: HeliDropSim): { maxJump: number; regions: string[]; rec
   };
   return out;
 }
+
+describe('heli-drop: the camera goes with the aircraft', () => {
+  it('from liftoff to the summit the Lead, framed in the seat, is over the mountain on screen: the view cuts across, never parks', () => {
+    const sim = new HeliDropSim(HELI_DROP_SEED);
+    doChecklist(sim);
+    let between = 0;
+    let off = 0;
+    let wild = false;
+    for (let t = 0; t < 400 && !sim.hd.dialogue; t += DT) {
+      sim.step(DT);
+      const h = sim.hd.heli;
+      if (h.region === 'transit') {
+        between += DT;
+        continue;
+      }
+      const world = sim.hd.region === 'wild' ? WILD : WORLD;
+      wild ||= sim.hd.region === 'wild';
+      const p = sim.state.player.pos;
+      if (h.agl > 1 && (p.x < 0 || p.y < 0 || p.x > world.width || p.y > world.height)) off++;
+    }
+    expect(wild).toBe(true);
+    // The moment between the two pictures is short: the rest of the crossing is flown in over the Wild Mountain.
+    expect(between).toBeGreaterThan(0);
+    expect(between).toBeLessThan(2);
+    expect(off).toBe(0);
+    // And home again: down the valley, across, and in over the resort to the pad.
+    flyToRouteBoard(sim, false);
+    expect(sim.chooseRoute('glacier-bowl').ok).toBe(true);
+    waitForDescent(sim);
+    expect(rideDown(sim)).toBe(true);
+    boardAtValley(sim);
+    stepFor(sim, 30, () => sim.continueFromCompletion().ok);
+    if (sim.hd.stage === 'bonus-offer') sim.declineBonus();
+    let home = false;
+    for (let t = 0; t < 900 && sim.hd.stage !== 'results'; t += DT) {
+      sim.step(DT);
+      const h = sim.hd.heli;
+      home ||= sim.hd.leadAboard && sim.hd.region === 'resort' && h.agl > 1;
+      if (h.region === 'transit' || h.agl <= 1) continue;
+      const world = sim.hd.region === 'wild' ? WILD : WORLD;
+      const p = sim.state.player.pos;
+      if (sim.hd.leadAboard && (p.x < 0 || p.y < 0 || p.x > world.width || p.y > world.height)) off++;
+    }
+    expect(home).toBe(true);
+    expect(off).toBe(0);
+  });
+});
 
 describe('heli-drop: at the helipad', () => {
   it('nothing lifts until every check is done, and reading the explanations is not doing the checks', () => {

@@ -14,7 +14,7 @@ import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, distanceToPolygonEdge, lerp, pointInPolygon, polygonBounds, polylineLength } from './geometry';
 import type { NaturalFeature } from './natural-features';
 import type { RegionDebris, RegionProp, RegionSurface, RegionTerrain, RegionWall } from './region';
-import { WILD_DROPS, cliffRelief, cliffRock, dropRelief, dropRock } from './wild-hazards';
+import { HUCK_LIPS, WILD_DROPS, cliffRelief, cliffRock, dropRelief, dropRock, huckRelief, huckRock } from './wild-hazards';
 import { SLOPE, fbm, smoothstep } from './relief';
 import { stream } from './rng';
 
@@ -105,22 +105,40 @@ const LOWER_STOPS: readonly WildStop[] = [
   { id: 'creek-meadow', name: 'Creek Meadow', pos: { x: 2200, y: 8380 }, kind: 'regroup', lz: 'creek-meadow-lz' },
 ];
 
-/** The couloir's centre line and its half width: tight at the Fang, wider where it fans onto the apron. */
+/**
+ * The couloir's centre line and its half width. A wide funnel of an entrance under the summit, straight through the
+ * one gap in the Fang Band, then an S: out to the right, back across to the left through the pinch, and out onto
+ * the apron where it fans wide.
+ */
 export const FANG = {
   top: 1180,
+  /** Just under the Fang Band: where the couloir is through the gap and the S begins. */
+  gate: 1440,
   pinch: 1850,
   bottom: 2950,
   apron: 3900,
 } as const;
 
+/** How far the S swings either side of the fall line. */
+const FANG_S = 90;
+
 export function fangCentre(y: number): number {
-  return 2200 - 26 * smoothstep(FANG.top, FANG.bottom, y) * 3 + 14 * Math.sin(y / 230);
+  const t = Math.min(1, Math.max(0, (y - FANG.gate) / (FANG.bottom - FANG.gate)));
+  return 2200 - 78 * smoothstep(FANG.top, FANG.bottom, y) + FANG_S * Math.sin(Math.PI * 2 * t);
 }
 
 export function fangHalf(y: number): number {
-  const neck = Math.min(1, Math.abs(y - FANG.pinch) / 700);
-  return 30 + 34 * neck;
+  // 80 either side at the entrance, 58 through the band's gap, 32 at the pinch, opening to 64 at the apron.
+  if (y < FANG.gate) return 80 - 22 * smoothstep(FANG.top, FANG.gate, y);
+  if (y < FANG.pinch) return 58 - 26 * smoothstep(FANG.gate, FANG.pinch, y);
+  return 32 + 32 * Math.min(1, (y - FANG.pinch) / 700);
 }
+
+/** The guide's line down the couloir: the centre of the S, every 150 units. */
+const FANG_LINE: Vec[] = Array.from({ length: Math.round((FANG.bottom - 1350) / 150) + 1 }, (_, i) => {
+  const y = 1350 + i * 150;
+  return { x: fangCentre(y), y };
+});
 
 /** The spine's crest line. */
 export function spineX(y: number): number {
@@ -199,10 +217,11 @@ export const WILD_ROUTES: Record<WildRouteId, WildRoute> = {
     rating: 'Extreme',
     summary: 'A rock-walled couloir straight under the summit, through the only gap in the Fang Band.',
     hazards: ['Rock walls both sides', 'Sluff in the narrows', 'No landing zone until the apron'],
-    line: [SUMMIT, { x: 2200, y: 1120 }, { x: fangCentre(1500), y: 1500 }, { x: fangCentre(1850), y: 1850 }, { x: fangCentre(2300), y: 2300 }, { x: fangCentre(2950), y: 2950 }, { x: 2160, y: 3900 }, { x: 2120, y: 5000 }, { x: 2200, y: 5800 }, ...LOWER],
+    line: [SUMMIT, { x: 2200, y: 1120 }, ...FANG_LINE, { x: fangCentre(FANG.bottom), y: 3100 }, { x: 2160, y: 3900 }, { x: 2120, y: 5000 }, { x: 2200, y: 5800 }, ...LOWER],
     stops: [
       { id: 'fang-entrance', name: 'Fang Entrance', pos: { x: 2200, y: 1120 }, kind: 'decision', lz: null },
-      { id: 'fang-apron', name: 'Fang Apron', pos: { x: fangCentre(2950), y: 2950 }, kind: 'regroup', lz: null },
+      // Below the narrows, on the apron: a rider waiting here is out of the line of anything coming down.
+      { id: 'fang-apron', name: 'Fang Apron', pos: { x: fangCentre(FANG.bottom), y: 3100 }, kind: 'regroup', lz: null },
       { id: 'fang-foot', name: 'Fang Foot', pos: { x: 2120, y: 5000 }, kind: 'regroup', lz: null },
       ...LOWER_STOPS,
     ],
@@ -338,14 +357,14 @@ function spineCliff(y0: number, y1: number): Vec[] {
   return out;
 }
 
-const westGap = (): number => fangCentre(BAND_Y(2200)) - fangHalf(1380) - 18;
-const eastGap = (): number => fangCentre(BAND_Y(2200)) + fangHalf(1380) + 18;
+const westGap = (): number => fangCentre(BAND_Y(2200)) - fangHalf(BAND_Y(2200)) - 18;
+const eastGap = (): number => fangCentre(BAND_Y(2200)) + fangHalf(BAND_Y(2200)) + 18;
 
 const BAND_LINES: readonly Vec[][] = [bandLine(BAND_WEST.from, westGap()), bandLine(eastGap(), BAND_EAST.to)];
 
 /** Solid rock nobody stands on. */
+// The band west of the couloir is the Rim Cliffs (wild-hazards.ts): rock to look at, a face to huck, never a wall.
 export const WILD_ROCKS: readonly { id: string; name: string; polygon: readonly Vec[] }[] = [
-  { id: 'fang-band-west', name: 'Fang Band', polygon: thick(BAND_LINES[0], 16) },
   { id: 'fang-band-east', name: 'Fang Band', polygon: thick(BAND_LINES[1], 16) },
   {
     id: 'the-fang',
@@ -378,10 +397,11 @@ const WALLS: readonly RegionWall[] = [
 
 /** Bare rock at a point, 0..1: the band, the couloir walls, the spine's east cliffs and the steep summit faces. */
 /** The mountain's own rock: bands, the Fang, the spine, outcrops and the summit block. */
-function mountainRock(x: number, y: number): number {
+function mountainRock(x: number, y: number, crags = false): number {
   const p = { x, y };
   let rock = 0;
-  for (const line of BAND_LINES) {
+  // The Rim Cliffs' rock shows, but stands no crags up: their shelf, face and landing are the huck's own shape.
+  for (const line of crags ? BAND_LINES.slice(1) : BAND_LINES) {
     const b = polygonBounds(line);
     if (x < b.minX - 60 || x > b.maxX + 60 || Math.abs(y - BAND_Y(x)) > 80) continue;
     rock = Math.max(rock, 1 - smoothstep(10, 60, closestPointOnPolyline(p, line).distance));
@@ -403,14 +423,14 @@ function mountainRock(x: number, y: number): number {
 
 /** Rock showing anywhere: the mountain's own, and the faces of the cliffs and drops. */
 function wildRock(x: number, y: number): number {
-  return Math.max(mountainRock(x, y), cliffRock(x, y), dropRock(x, y));
+  return Math.max(mountainRock(x, y), cliffRock(x, y), dropRock(x, y), huckRock(x, y));
 }
 
 /** Visible height: the relief, raised where the rock stands proud, and crags on the band. */
 export function wildTerrainHeight(x: number, y: number): number {
   let h = wildElevation(x, y);
   // Rough rock relief on the mountain's own rock; a cliff's or drop's face keeps the shape its relief gives it.
-  const rock = mountainRock(x, y);
+  const rock = mountainRock(x, y, true);
   if (rock > 0) h += rock * (14 + 18 * fbm(x / 60 + 3, y / 70 + 1));
   for (const f of WILD_FEATURES) {
     const reach = f.width + Math.max(f.runup, f.tail);
@@ -424,7 +444,7 @@ export function wildTerrainHeight(x: number, y: number): number {
     if (u >= 1 || Math.abs(v) >= 1) continue;
     h += f.rise * (0.5 + 0.5 * Math.cos(Math.PI * u)) * (1 - v * v) ** 2;
   }
-  return h + dropRelief(x, y);
+  return h + dropRelief(x, y) + huckRelief(x, y);
 }
 
 // --- slope ---------------------------------------------------------------------
@@ -733,7 +753,7 @@ export const WILD_TERRAIN: RegionTerrain = {
   openSnow: wildOpenSnow,
   routeClearance: () => -1000,
   baseSurface: wildSurface,
-  features: [...WILD_FEATURES, ...WILD_DROPS],
+  features: [...WILD_FEATURES, ...WILD_DROPS, ...HUCK_LIPS],
   steepAt: inCouloir,
   debris: wildDebris,
 };

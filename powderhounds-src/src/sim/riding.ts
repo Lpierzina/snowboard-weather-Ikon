@@ -20,11 +20,11 @@
 
 import type { Vec } from './geometry';
 import { clamp, smoothstep } from './geometry';
-import { crossedFeature } from './natural-features';
+import { crossedFeature, featureById } from './natural-features';
 import type { Hit } from './obstacles';
 import { OBSTACLE, clearAt, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import { slopeAt } from './relief';
-import { AIR_GRAVITY, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, type AirborneRide, type RideLanding } from './ride-air';
+import { AIR_GRAVITY, HOP_SPEED, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, type AirborneRide, type RideLanding } from './ride-air';
 import { advanceTrick, trickAtTouchdown, type TrickLanding, type TrickState } from './tricks';
 import type { SnowField, Surface, SurfaceFeel } from './snow';
 import { SNOW } from './snow';
@@ -357,6 +357,19 @@ export interface RideInput {
   /** Hold for rhythmic low-speed pole plants or one-foot kicks. */
   push?: boolean;
   pop?: boolean;
+  /**
+   * A hop this frame: off the snow with this much upward speed, from as slow as `HOP_SPEED`. A hop over a log is
+   * sized to clear it; a skate-hop on open snow is small. Left out, nothing hops.
+   */
+  hop?: number;
+  /** Speed a hop adds as the rider springs off a skate, up to `hopTo`. */
+  hopBoost?: number;
+  hopTo?: number;
+  /**
+   * How much more of the air's drag a tuck sheds than `RIDE[kind].tuck`: an expert's tuck is tighter. 1 or left out
+   * is the tuck every rider has.
+   */
+  tuckBoost?: number;
   naturalJumps?: boolean;
   /**
    * 0..1: how well the rider brings their skis or board to the slope they are about to land on while in the air.
@@ -473,7 +486,7 @@ const AERO_SHARE = 0.82;
 function speedResistance(T: RideTuning, speed: number, reach: number, glide: number, tuck: number): number {
   const reference = dragOf(T, reach) * (speed / glide) ** 2;
   const shear = clamp(speed / reach, 0, 1) ** 3;
-  return reference * (AERO_SHARE * (1 - T.tuck * tuck) + (1 - AERO_SHARE) * shear);
+  return reference * (AERO_SHARE * Math.max(0.1, 1 - T.tuck * tuck) + (1 - AERO_SHARE) * shear);
 }
 
 /** The rider's own push at a speed and an uphill grade: all of it standing still on the flat, none of it at speed or on a climb. */
@@ -546,8 +559,8 @@ export function steadySpeed(kind: RiderKind, grade: number, surface: Surface, to
  * drag balance goes up as the drag comes down, and the speed the rider holds themselves to goes up by the same
  * share. 1 standing up; about 1.23 on skis and 1.15 on a board all the way down.
  */
-export function tuckGain(kind: RiderKind, tuck: number): number {
-  const off = AERO_SHARE * RIDE[kind].tuck * clamp(tuck, 0, 1);
+export function tuckGain(kind: RiderKind, tuck: number, boost = 1): number {
+  const off = AERO_SHARE * Math.min(0.9, RIDE[kind].tuck * boost) * clamp(tuck, 0, 1);
   return off > 0 ? 1 / Math.sqrt(1 - Math.min(off, 0.9)) : 1;
 }
 
@@ -687,6 +700,11 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
     else if (trick.penalty === 1 && landing.quality === 'clean') landing.quality = 'rough';
     out.trick = trick;
     r.trick = null;
+  }
+  // Off a lip whose landing needs a trick, a rider with none done and brought round has nothing to land it with.
+  if (featureById(air.feature)?.trickToLand && !out.trick?.completed) {
+    landing.quality = 'fall';
+    landing.noTrick = true;
   }
   out.landing = landing;
   r.air = null;
@@ -852,7 +870,8 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   if (input.pace < 1 && hold > 0 && grade > 0) hold = Math.min(hold, Math.max(steadySpeed(r.kind, grade, surface), T.pushTo) * input.pace ** 1.1 * firm);
   hold *= 1 - RIDE_RULES.strainScrub * smoothstep(RIDE_RULES.strainFrom, RIDE_RULES.strainTo, r.strain);
   // Down in a tuck the rider lets it run as much faster as the drag they have shed allows, and no faster.
-  if (tucked > 0) hold *= tuckGain(r.kind, tucked);
+  const tuckBoost = Math.max(1, input.tuckBoost ?? 1);
+  if (tucked > 0) hold *= tuckGain(r.kind, tucked, tuckBoost);
   hold = Math.min(hold, limit);
   const before = r.speed;
   const hard = T.brake * Math.sqrt(feel.drag);
@@ -866,7 +885,7 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     r.speed = Math.max(0, r.speed - (shed + climb) * dt);
   } else {
     // Running on with nothing steered, nobody pushes.
-    let v = r.speed + rideAccel(r.kind, r.speed, grade, surface, Math.abs(r.lean), !coasting, undefined, tucked) * dt;
+    let v = r.speed + rideAccel(r.kind, r.speed, grade, surface, Math.abs(r.lean), !coasting, undefined, tucked * tuckBoost) * dt;
     if (r.speed > hold) {
       // Carrying more than the rider wants for this line: they check it, and never gain on it.
       const checking = limit < Infinity || input.pace < 1;
@@ -924,6 +943,21 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
     out.closed = true;
     haltRide(r);
     return;
+  }
+  // A hop: over a log, or a skate-hop on open snow, from much slower than a pop. Its kick is the one asked for, and
+  // a skate-hop springs the rider on as it lifts them.
+  if (pop && input.hop && r.speed >= HOP_SPEED && !out.landing && !input.target && clearAt(to)) {
+    const air = launchRide(from, { x: hx, y: hy }, r.speed, null, input.hop);
+    if (air) {
+      r.air = air;
+      if (input.hopBoost) r.speed = Math.max(r.speed, Math.min(input.hopTo ?? Infinity, r.speed + input.hopBoost));
+      r.tuck = r.lean = r.intensity = r.braking = r.turnRate = 0;
+      r.side = 0;
+      r.phase = 'glide';
+      out.launched = true;
+      fly(r, input, dt, out);
+      return;
+    }
   }
   if (r.speed >= POP_SPEED && !out.landing && !input.target && brake < 0.12 && !skid && Math.abs(r.lean) < 0.58 && r.pushPose <= 0) {
     const facing = { x: hx, y: hy };
@@ -994,7 +1028,7 @@ export function stepRide(r: RideState, input: RideInput, snow: SnowField, dt: nu
   if (dt <= 0) return out;
   const n = Math.max(1, Math.ceil(dt / RIDE_RULES.step - 1e-9));
   const h = dt / n;
-  for (let i = 0; i < n; i++) substep(r, input, snow, h, out, i === 0 && !!input.pop);
+  for (let i = 0; i < n; i++) substep(r, input, snow, h, out, i === 0 && (!!input.pop || !!input.hop));
   return out;
 }
 

@@ -13,7 +13,8 @@ import { DOG_FRAG, DOG_VERT, GRID_VERT, GROUND_FRAG, PATCH_VERT, SKY_FRAG, SKY_V
 import { SLED_MAX_VERTICES, SLED_VERTEX, type SnowmobilePose } from './snowmobile';
 import { FX, FX_SHEET, fxPixels } from './snowmobile-effects';
 import { MAX_SLEDS, SnowmobileVisuals } from './snowmobile-visuals';
-import { MACHINE_SLOTS, MACHINE_VERTICES, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals } from './machine-visuals';
+import { MACHINE_SLOTS, MACHINE_VERTICES, MAX_AIRCRAFT, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals } from './machine-visuals';
+import type { AircraftPose } from './aircraft';
 import type { SolidMachine } from './machine-mesh';
 import type { SnowcatPose } from './snowcat';
 import type { RescueSledPose } from './rescue-sled';
@@ -63,6 +64,8 @@ export interface ChaseFrame {
   snowcats?: readonly SnowcatPose[];
   /** The rescue sleds drawn solid, with whoever is packaged in them and what they are towed by. */
   rescueSleds?: readonly RescueSledPose[];
+  /** The helicopter, in the air or on its skids. */
+  aircraft?: readonly AircraftPose[];
   /** How dark the day is, 0 to 1: how strongly a machine's lamps show on the snow. Left out, as a clear day. */
   gloom?: number;
 }
@@ -342,7 +345,7 @@ export class SpriteList {
 }
 
 /** The shadows the ground shader takes: the snowmobiles', then the snowcat's, then the rescue sleds'. */
-const SHADOW_POOLS = MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS;
+const SHADOW_POOLS = MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS + MAX_AIRCRAFT;
 
 export class ChaseRenderer {
   readonly canvas: HTMLCanvasElement;
@@ -928,7 +931,7 @@ export class ChaseRenderer {
     });
 
     const machines = this.machines;
-    machines.update(frame.snowcats, frame.rescueSleds, frame.time, this.detail === 'low' || this.software, this.assets.ground, rig.eye);
+    machines.update(frame.snowcats, frame.rescueSleds, frame.time, this.detail === 'low' || this.software, this.assets.ground, rig.eye, frame.aircraft);
     machines.draw(this.sprites, rig.eye, rig.forward, frame.gloom ?? 0);
     const pool = (slot: number, machine: SolidMachine, cast: number, length: number, width: number, strength: number): void => {
       const cos = Math.cos(machine.heading);
@@ -944,6 +947,8 @@ export class ChaseRenderer {
     // The cat stands tall, so its shadow is thrown further; a sled lies flat on the snow and barely throws one.
     machines.shownCats.forEach((cat) => pool(MAX_SLEDS + machines.cats.indexOf(cat), cat, 13, 112, 62, 1));
     machines.shownSleds.forEach((sled) => pool(MAX_SLEDS + MAX_SNOWCATS + machines.sleds.indexOf(sled), sled, 2, 46, 17, 0.8));
+    // The helicopter's lies further from it, and fainter, the higher it flies.
+    machines.shownAircraft.forEach((heli) => pool(MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS + machines.aircraft.indexOf(heli), heli, 12 + heli.agl * 0.7, 92 + heli.agl * 0.08, 30 + heli.agl * 0.05, 0.9 * (1 - Math.min(0.75, heli.agl / 400))));
   }
 
   /**
@@ -951,8 +956,8 @@ export class ChaseRenderer {
    * seat is then read from `machines.snowcat(id)` as this frame will draw it, not as the last one did. Drawing the
    * frame afterwards finds them already there and moves nothing twice.
    */
-  poseMachines(snowcats: readonly SnowcatPose[] | undefined, rescueSleds: readonly RescueSledPose[] | undefined, time: number, eye: ArrayLike<number>): void {
-    this.machines.update(snowcats, rescueSleds, time, this.detail === 'low' || this.software, this.assets.ground, eye);
+  poseMachines(snowcats: readonly SnowcatPose[] | undefined, rescueSleds: readonly RescueSledPose[] | undefined, time: number, eye: ArrayLike<number>, aircraft?: readonly AircraftPose[]): void {
+    this.machines.update(snowcats, rescueSleds, time, this.detail === 'low' || this.software, this.assets.ground, eye, aircraft);
   }
 
   /** The snowcat and the rescue sleds, or on the second pass their glass. */

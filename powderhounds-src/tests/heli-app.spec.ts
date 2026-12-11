@@ -15,7 +15,8 @@ import { LANDMARKS } from '../src/sim/resort';
 import { wildWhere } from '../src/sim/wild-mountain';
 import { heliDebrief, heliPanel } from '../src/ui/heli-panels';
 import { whereAmI } from '../src/ui/panels';
-import { DT, doChecklist, flyToRouteBoard, stepFor, waitForDescent } from './heli-drive';
+import { DT, doChecklist, flyToRouteBoard, stepFor, waitForDescent, walkTo } from './heli-drive';
+import { GEAR_CHECKS } from '../src/sim/heli-drop-plan';
 
 class Memory implements KeyValueStorage {
   data = new Map<string, string>();
@@ -84,8 +85,44 @@ describe('heli-drop panels', () => {
     const b = buttons(html);
     expect(b.find((x) => x.cmd === 'explained')?.locked).toBe(false);
     expect(b.find((x) => x.cmd === 'board')?.locked).toBe(true);
-    expect(b.filter((x) => x.cmd === 'meet')).toHaveLength(4);
-    expect(html).toContain('Next: Meet the group');
+    // One button a guest checks them in: meeting, the kit and any fix, in one.
+    expect(b.filter((x) => x.cmd === 'checkin')).toHaveLength(4);
+    expect(html).toContain('data-heli-step');
+    expect(html).toContain('to check them in (0 of 4)');
+  });
+
+  it('one press a guest checks them in, kit fixed on the spot; one press at the aircraft boards everyone', () => {
+    const sim = new HeliDropSim(HELI_DROP_SEED);
+    stepFor(sim, 30, () => sim.hd.guests.every((g) => g.mode !== 'arriving'));
+    stepFor(sim, 30);
+    for (const g of sim.hd.guests) {
+      walkTo(sim, g.pos, 25);
+      sim.dismissExplanation();
+      expect(sim.currentInteraction()?.label).toBe(`Check in ${g.name.split(' ')[0]}`);
+      expect(sim.interact().ok).toBe(true);
+      expect(g.met).toBe(true);
+      for (const item of GEAR_CHECKS) expect(g.checks[item], `${g.name} ${item}`).toBe('ready');
+    }
+    // A guest with a fault in the kit had it put right, and the record says what.
+    expect(sim.state.timeline.some((l) => /Rechecked/.test(l.text))).toBe(true);
+    expect(sim.currentInteraction()?.id).not.toBe('heli-meet');
+    walkTo(sim, sim.hd.heli.pos, 40);
+    sim.dismissExplanation();
+    expect(sim.currentInteraction()).toMatchObject({ id: 'heli-board', ok: true });
+    expect(sim.interact().ok).toBe(true);
+    expect(sim.hd.checklist.briefing).toBe(true);
+    expect(sim.hd.checklist.moxieReady).toBe(true);
+    expect(sim.hd.stage).toBe('flight-out');
+    // Everyone walks to the door, skis carried: the Lead off their skis, drawn walking.
+    expect(sim.state.player.mode).toBe('foot');
+    let walking = false;
+    stepFor(sim, 60, () => {
+      walking ||= sim.state.guests.some((g) => g.state === 'skiing' && g.hiking);
+      return sim.hd.leadAboard;
+    });
+    expect(walking).toBe(true);
+    expect(sim.hd.moxieAboard).toBe(true);
+    expect(sim.hd.leadAboard).toBe(true);
   });
 
   it('every pilot question, route and call is a button, refused routes say why', () => {

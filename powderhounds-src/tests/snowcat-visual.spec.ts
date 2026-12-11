@@ -2,7 +2,7 @@
 // see, and the actor that carries a pose from one frame to the next. Nothing here needs a browser.
 import { describe, expect, it } from 'vitest';
 import { GROUND_FRAG } from '../src/game/chase/shaders';
-import { MACHINE_SLOTS, MACHINE_VERTICES, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals, CAT_RANGE, CAT_SHAPE } from '../src/game/chase/machine-visuals';
+import { MACHINE_SLOTS, MACHINE_VERTICES, MAX_AIRCRAFT, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals, CAT_RANGE, CAT_SHAPE } from '../src/game/chase/machine-visuals';
 import { CAT, CAT_MAX_VERTICES, CAT_VERTEX, SNOWCAT, SnowcatMesh, snowcatDoor, snowcatEye, snowcatHitch, snowcatRearDoor, type SnowcatBuild, type SnowcatPose } from '../src/game/chase/snowcat';
 import { FX_BELT, FX_GROUND, FX_SHEET, type FxList } from '../src/game/chase/snowmobile-effects';
 import { MAX_SLEDS } from '../src/game/chase/snowmobile-visuals';
@@ -301,7 +301,7 @@ describe('snowcat mesh', () => {
 
 describe('snowcat actor', () => {
   it('has a place of its own in the buffer and a shadow of its own on the snow', () => {
-    expect(MACHINE_SLOTS.length).toBe(MAX_SNOWCATS + MAX_RESCUE_SLEDS);
+    expect(MACHINE_SLOTS.length).toBe(MAX_SNOWCATS + MAX_RESCUE_SLEDS + MAX_AIRCRAFT);
     let next = 0;
     for (const slot of MACHINE_SLOTS) {
       expect(slot.first).toBe(next);
@@ -309,7 +309,7 @@ describe('snowcat actor', () => {
     }
     expect(next).toBe(MACHINE_VERTICES);
     expect(MACHINE_SLOTS[0].capacity).toBe(CAT_MAX_VERTICES);
-    const pools = MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS;
+    const pools = MAX_SLEDS + MAX_SNOWCATS + MAX_RESCUE_SLEDS + MAX_AIRCRAFT;
     expect(GROUND_FRAG).toContain(`uniform vec4 uSled[${pools}]`);
     expect(GROUND_FRAG).toContain(`uniform vec4 uSledAxis[${pools}]`);
     expect(GROUND_FRAG).toContain(`i < ${pools}; i++`);

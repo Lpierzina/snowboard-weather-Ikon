@@ -14,7 +14,7 @@ import type { Vec } from './geometry';
 import { clamp } from './geometry';
 import type { NaturalFeature } from './natural-features';
 import { featureCoordinates } from './natural-features';
-import { nearestObstacle } from './obstacles';
+import { OBSTACLE, nearestObstacle } from './obstacles';
 import { AIR_GRAVITY, groundAt, groundGrade, launchKick } from './ride-air';
 import type { RiderStyle } from './heli-drop-plan';
 import type { Surface } from './snow';
@@ -152,6 +152,57 @@ export function bypassPoint(feature: NaturalFeature, from: Vec): Vec {
 
 export function isDrop(f: NaturalFeature): f is WildDrop {
   return typeof (f as WildDrop).drop === 'number';
+}
+
+// --- an expert's riding ------------------------------------------------------------------
+
+/** How the Lead and the guests ride on the Wild Mountain: experts, a little more than the standard rider. */
+export const EXPERT = {
+  /** How much more of the air's drag a tuck sheds (see `RideInput.tuckBoost`). */
+  tuck: 1.6,
+  /** The tallest log anyone hops; anything taller is ridden round. */
+  logUnder: 4.5,
+  /** A skate-hop on open snow: its kick, the speed it springs the rider on by, and the speed it does that up to. */
+  skate: { kick: 10, boost: 5, cooldown: 0.3, to: { ski: 58, board: 46 } },
+  /** Height to spare over a hopped log, the smallest hop, and how far ahead of the log, in seconds of riding, it is sprung. */
+  hopSpare: 0.5,
+  hopMin: 8,
+  hopLead: 0.08,
+  /** Seconds an A pressed for a log ahead stays armed, waiting for the trunk. */
+  hopArmed: 1.2,
+} as const;
+
+/**
+ * The upward speed for a hop over a log `height` high whose near side is `gap` ahead of `from` along `dir` and which
+ * takes `span` to cross, at `speed`: high enough above the snow under the rider from the moment they reach the trunk
+ * to the moment they are past it, under the riding model's own gravity, with a little to spare. The snow is read
+ * where the rider will be, so downhill, where it falls away, a smaller spring does it and the landing is softer.
+ */
+export function hopKick(height: number, gap: number, span: number, speed: number, from: Vec, dir: Vec): number {
+  const v = Math.max(speed, 1);
+  const h = height + EXPERT.hopSpare;
+  // The hop leaves along the snow's own slope (see launchRide), so the kick is measured from that line: only where the
+  // snow curves away below it, or up toward it, does it give or take height.
+  const start = groundAt(from);
+  const grade = groundGrade(from, dir, 5, 0.5);
+  let kick: number = EXPERT.hopMin;
+  for (let d = Math.max(gap, 0.5); d <= gap + span + 1; d += 1) {
+    const t = d / v;
+    const drop = start + grade * d - groundAt({ x: from.x + dir.x * d, y: from.y + dir.y * d });
+    kick = Math.max(kick, (h - drop + (AIR_GRAVITY * t * t) / 2) / t);
+  }
+  return kick;
+}
+
+/**
+ * Whether a rider at `speed` is at the moment to hop a log `height` high, `gap` ahead (to where the skis would meet
+ * it), `span` across: the top of the hop over the middle of the trunk, or, slower, the last moment before the
+ * rider's own footprint on the snow would strike it.
+ */
+export function hopNow(gap: number, span: number, height: number, speed: number): boolean {
+  const toTop = Math.sqrt((2 * (height + EXPERT.hopSpare)) / AIR_GRAVITY);
+  const last = OBSTACLE.rider * (1 - OBSTACLE.overLog) + 0.5 + speed / 60;
+  return gap <= Math.max(last, speed * toTop - span / 2);
 }
 
 // --- leadership -----------------------------------------------------------------------

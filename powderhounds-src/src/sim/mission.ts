@@ -223,6 +223,8 @@ export class MissionSim {
   protected tuck = 0;
   private ridePush = false;
   private ridePop = false;
+  /** A hop asked for this frame: its kick, and for a skate-hop the speed it springs the rider on by. */
+  protected rideHop: { kick: number; boost: number; to: number } | null = null;
   /** Held brake, how hard it is held from 0 to 1, and whether the click-to-move destination is one to ride through or to stop on. */
   protected brake = false;
   protected brakeAmount = 0;
@@ -641,6 +643,7 @@ export class MissionSim {
     this.tuck = 0;
     this.ridePush = false;
     this.ridePop = false;
+    this.rideHop = null;
     this.brake = false;
     this.brakeAmount = 0;
     this.through = false;
@@ -1185,6 +1188,29 @@ export class MissionSim {
     return true;
   }
 
+  /** How the Lead rides beyond the standard rider: none of it at the resort. A scenario of experts adds its own. */
+  protected leadRideStyle(): { tuckBoost?: number } {
+    return {};
+  }
+
+  /** A hop a scenario armed earlier and springs now, timed to what is ahead; none at the resort. */
+  protected armedHop(): { kick: number; boost: number; to: number } | null {
+    return null;
+  }
+
+  /** The label for A when requestRideA would act; null where it would not. */
+  rideAHint(): string | null {
+    return null;
+  }
+
+  /**
+   * A, pressed on the snow where a scenario gives it more than a push or a pop: a hop over a log, a skate-hop. The
+   * resort gives it nothing more, so this is false there and A does what it always has.
+   */
+  requestRideA(): boolean {
+    return false;
+  }
+
   /** Whether A, pressed now, starts a trick: the Lead in the air, high enough, and not already in one. */
   canTrickRide(): boolean {
     const { player: p, paused, phase, control } = this.state;
@@ -1234,6 +1260,8 @@ export class MissionSim {
     const busy = p.channel !== null;
     const pop = this.ridePop;
     this.ridePop = false;
+    const hop = this.rideHop ?? this.armedHop();
+    this.rideHop = null;
     const out = stepRide(
       ride,
       {
@@ -1244,6 +1272,10 @@ export class MissionSim {
         tuck: busy ? 0 : this.tuck,
         push: !busy && pace === 1 && this.ridePush,
         pop: !busy && pop,
+        hop: !busy && hop ? hop.kick : undefined,
+        hopBoost: hop?.boost,
+        hopTo: hop?.to,
+        ...this.leadRideStyle(),
         naturalJumps: !busy && pace === 1 && this.state.control.owner === 'lead' && (this.state.phase === 'day-off' || this.state.phase === 'practice' || this.state.phase === 'heli-drop'),
         allowed: (at) => this.allowsRideFlight(at),
         target: steering ? null : p.moveTarget,

@@ -661,11 +661,12 @@ export class App {
     let closes = false;
     switch (cmd) {
       case 'meet': result = sim.meetGuest(id); break;
+      case 'checkin': result = sim.checkIn(id); break;
       case 'check': result = sim.checkGuest(id, b as GearCheck); break;
       case 'fix': result = sim.fixGuest(id, b as GearCheck); break;
       case 'moxie': result = sim.readyMoxie(); break;
       case 'briefing': result = sim.takeBriefing(); break;
-      case 'board': result = sim.board(); closes = true; break;
+      case 'board': result = sim.boardNow(); closes = true; break;
       case 'explained': sim.dismissExplanation(); this.sound.play('click'); return;
       case 'explain-reset':
         resetLearned(browserStorage());
@@ -1551,6 +1552,8 @@ export class App {
       else if (probeTakesA(this)) this.useAbility('probe');
       // In the air, A is a trick, picked by the left stick. A rescue or anything else offered still comes first.
       else if (!this.sim.currentInteraction() && this.sim.requestRideTrick({ x: this.pad.left.x, y: -this.pad.left.y })) return;
+      // On the Wild Mountain: a hop over a log, the pop at a lip, a skate-hop on open snow.
+      else if (!this.sim.currentInteraction() && this.sim.requestRideA()) return;
       else if (!this.sim.currentInteraction() && this.sim.canPropelRide()) this.padPushHeld = true;
       else if (!this.sim.currentInteraction() && this.sim.requestRidePop()) return;
       else {
@@ -2762,7 +2765,7 @@ export class App {
       this.keys.add(e.code);
       return;
     }
-    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && (this.sim.requestRideTrick(this.trickStickFromKeys()) || this.sim.requestRidePop())) return;
+    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && (this.sim.requestRideTrick(this.trickStickFromKeys()) || this.sim.requestRideA() || this.sim.requestRidePop())) return;
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();

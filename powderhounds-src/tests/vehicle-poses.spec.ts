@@ -6,7 +6,7 @@ import { RESCUE_SLED } from '../src/game/chase/rescue-sled';
 import { SNOWCAT } from '../src/game/chase/snowcat';
 import { SNOWMOBILE, snowmobileHitch } from '../src/game/chase/snowmobile';
 import { MAX_SLEDS } from '../src/game/chase/snowmobile-visuals';
-import { MAX_SNOWCATS } from '../src/game/chase/machine-visuals';
+import { MAX_AIRCRAFT, MAX_SNOWCATS } from '../src/game/chase/machine-visuals';
 import { VEHICLE_FRAG, VEHICLE_VERT } from '../src/game/terrain3d/shaders';
 import { MAP_MACHINE_SLOTS, MAP_MACHINE_VERTICES, MAP_SHADOW_VERTICES, MapVehicles, type MapMachines } from '../src/game/terrain3d/vehicles';
 import { SURFACE_POWDER, TOW, Trailer, VehiclePoser, type VehicleOptions } from '../src/game/vehicle-poses';
@@ -62,7 +62,7 @@ describe('vehicle poses', () => {
     expect(poses.snowcats.length).toBe(1);
     expect(poses.snowcats[0]).toMatchObject({ id: 'cat', x: 1500, y: 3000, operator: 'ines', lights: false, beacon: false, patient: false, rearDoor: 0, speed: 0 });
     expect(poses.rescueSleds).toEqual([]);
-    expect(poses.solid).toEqual({ lead: 'parked', tomas: false, cat: true, patientSled: false, tourSled: false });
+    expect(poses.solid).toEqual({ lead: 'parked', tomas: false, cat: true, patientSled: false, tourSled: false, heli: false });
 
     // Mounted, the Lead is on it; with Moxie aboard her box is on the rack in place of the pack.
     s.player.mode = 'snowmobile';
@@ -331,7 +331,7 @@ describe('machines on the Dimensional Map', () => {
 
   it('has room in one buffer for every machine after the square its shadows are cut from', () => {
     expect(MAP_SHADOW_VERTICES).toBe(6);
-    expect(MAP_MACHINE_SLOTS).toBe(MAX_SLEDS + MAX_SNOWCATS + 2);
+    expect(MAP_MACHINE_SLOTS).toBe(MAX_SLEDS + MAX_SNOWCATS + 2 + MAX_AIRCRAFT);
     const map = new MapVehicles();
     map.stage(machines(), flat, 1.16, 1);
     const draws = [...map.draws].sort((a, b) => a.first - b.first);
