@@ -44,6 +44,8 @@ import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
+import { HeliShot } from './chase/heli-shot';
+import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
@@ -676,7 +678,9 @@ export class WorldScene extends Phaser.Scene {
   private chaseFrame: ChaseFrame | null = null;
   /** `?chase=1` shows the follow camera on Moxie whoever is being played, for the checks. */
   private readonly chaseForced = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).get('chase') === '1';
-  private chaseSubject: 'lead' | 'moxie' | 'cat' = 'moxie';
+  private chaseSubject: 'lead' | 'moxie' | 'cat' | 'heli' = 'moxie';
+  /** Heli-Drop's camera with the aircraft: outside it or in the front seat, and the wide shot on the way in. */
+  private readonly heliShot = new HeliShot();
   /** Which of the snowcat's two cameras the follow camera is being, while the snowcat is its subject. */
   private catSeat: SnowcatCameraMode = 'cab';
   /** The follow camera sat in the driver's seat this frame: the cab is drawn from inside. */
@@ -991,12 +995,16 @@ export class WorldScene extends Phaser.Scene {
   // --- Moxie's follow camera -------------------------------------------------
 
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
-  private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | null {
+  private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | null {
     const m = s.moxie;
     if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return null;
-    // Aboard the helicopter nobody is on the snow: the field view follows the aircraft from above.
+    // Aboard the helicopter nobody is on the snow: the 3D camera rides with the aircraft, outside it or in the front
+    // seat, as the flight camera says. The tactical flight camera is the field view following it from above, and so
+    // is the moment between the two mountains, while the aircraft is on neither.
     const hd = this.app.heli?.hd;
-    if (hd && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie'))) return null;
+    if (hd && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie'))) {
+      return this.app.view === 'field' && hd.camera !== 'tactical' && drawnCraft(hd.heli, hd.region) ? 'heli' : null;
+    }
     if (this.app.view !== 'field' || s.phase === 'briefing' || s.phase === 'debrief') return null;
     if (this.chaseForced || s.control.owner === 'moxie') {
       return !m.aboard && !m.shuttle && (this.chaseForced || s.control.camera === 'follow') ? 'moxie' : null;
@@ -1038,6 +1046,7 @@ export class WorldScene extends Phaser.Scene {
       const cut = want !== 'moxie' && this.chaseSubject !== 'moxie' && this.chaseMix > 0;
       this.chaseSubject = want;
       this.chase?.rig.snap();
+      this.heliShot.snap();
       if (cut) this.chaseSwoop = 1;
       else this.chaseSwoop = this.chaseMix = 0;
       this.chaseClearFor = Infinity;
@@ -1056,6 +1065,7 @@ export class WorldScene extends Phaser.Scene {
     this.catSeat = seat;
     const cat = this.chaseSubject === 'cat';
     const cab = cat && seat === 'cab';
+    const aloft = this.chaseSubject === 'heli';
     const detail = app.settings.terrain === 'low' ? 'low' : 'high';
     this.prebuildWildChase(detail);
     if (want && !this.chase) {
@@ -1094,7 +1104,7 @@ export class WorldScene extends Phaser.Scene {
     const ready = want && chase !== null && !held;
     if (chase?.renderer.lost) this.chaseMix = this.chaseSwoop = 0;
     // The seat is never flown to: a camera coming down into the cab would come through its roof.
-    else if (reduced || cab || (!ready && (app.view !== 'field' || m.aboard || !!m.shuttle))) {
+    else if (reduced || cab || aloft || (!ready && (app.view !== 'field' || m.aboard || !!m.shuttle))) {
       // No flight: one picture gives way to the other.
       this.chaseMix = ready ? Math.min(1, this.chaseMix + dt * 4) : Math.max(0, this.chaseMix - dt * (reduced ? 4 : 6));
       this.chaseSwoop = ready || this.chaseMix > 0 ? 1 : 0;
@@ -1151,6 +1161,33 @@ export class WorldScene extends Phaser.Scene {
         this.chaseBlockedFor = 0;
         this.chaseClearFor = Infinity;
       } else this.chaseMix = 0;
+      this.chaseRigMs = performance.now() - rigStart;
+    } else if (chase && aloft && (ready || this.chaseMix > 0) && app.heli) {
+      const rigStart = performance.now();
+      chase.renderer.setDetail(detail);
+      chase.renderer.adapt(this.frameMs);
+      const hd = app.heli.hd;
+      const craft = drawnCraft(hd.heli, hd.region) ?? { ...hd.heli.pos, heading: hd.heli.heading, agl: hd.heli.agl };
+      // The wide shot is for coming in to the Wild Mountain: from the far end of its valley until the summit is near.
+      const peak = hd.region === 'wild' && hd.stage === 'flight-out' ? LANDING_ZONES['summit-lz'].pos : null;
+      this.heliShot.step({
+        dt: s.paused ? 0 : dt,
+        mode: hd.camera === 'cabin' ? 'cabin' : 'exterior',
+        x: craft.x, y: craft.y, heading: craft.heading, agl: craft.agl,
+        ground: chase.ground,
+        peak,
+        // Hovering at the summit for the route board: look down the mountain at the lines on offer.
+        overlook: hd.region === 'wild' && hd.stage === 'flight-out' && hd.routes.length > 0 && !hd.route && hd.heli.phase === 'hover',
+      });
+      const shot = this.heliShot;
+      chase.rig.seat({
+        width: this.scale.width, height: this.scale.height, clear: app.clear,
+        eye: shot.eye, forward: shot.forward, up: [0, 0, 1], yaw: 0, pitch: 0,
+        rest: 0, fov: shot.fov, far: shot.far,
+      });
+      this.chaseOpen = 1;
+      this.chaseBlockedFor = 0;
+      this.chaseClearFor = Infinity;
       this.chaseRigMs = performance.now() - rigStart;
     } else if (chase && (ready || held || this.chaseMix > 0)) {
       const rigStart = performance.now();
@@ -1261,7 +1298,7 @@ export class WorldScene extends Phaser.Scene {
       : s.player.mode === 'snowcat' ? (want !== 'cat' ? ''
         : !chase && this.chaseBuilder ? "Preparing the snowcat's camera…"
         : held ? 'No room for the camera outside the snowcat here: it is back as soon as there is.' : '')
-      : app.leadCamera !== 'follow' ? ''
+      : app.leadCamera !== 'follow' || want === 'heli' ? ''
       : want !== 'lead' ? (s.dayOff || s.phase === 'briefing' || s.phase === 'debrief' || this.chaseFailed ? '' : 'Riding along: the follow camera is back when you step off.')
       : !chase && this.chaseBuilder ? 'Preparing the follow camera…'
       : held ? 'No room for the follow camera here: it is back as soon as there is.' : '';
@@ -1318,7 +1355,9 @@ export class WorldScene extends Phaser.Scene {
     const ground = chase.ground;
     const cat = this.chaseSubject === 'cat';
     const lead = this.chaseSubject === 'lead' || cat;
-    const at = cat ? s.cat.pos : lead ? s.player.pos : m.pos;
+    const hdNow = this.chaseSubject === 'heli' ? app.heli?.hd ?? null : null;
+    const craft = hdNow ? drawnCraft(hdNow.heli, hdNow.region) : null;
+    const at = craft ? { x: craft.x, y: craft.y } : cat ? s.cat.pos : lead ? s.player.pos : m.pos;
     const mounted = s.player.mode === 'snowmobile';
     const motion = s.snowmobile.motion;
     const parked = s.tour?.parkedSled ?? s.dayOff?.rescue?.parked;
@@ -1344,7 +1383,8 @@ export class WorldScene extends Phaser.Scene {
     const sledDog = !!rack;
     const base = rack?.z ?? ground(m.pos.x, m.pos.y);
     const heading = rack && pose ? pose.heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
-    const solid = (!m.aboard || sledDog) && dist(at, m.pos) < CHASE.sprites;
+    // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
+    const solid = (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
     const jump = played ? d.jumpHeight : 0;
     if (solid) {
       chase.mesh.build({
@@ -1388,9 +1428,10 @@ export class WorldScene extends Phaser.Scene {
       visibility: s.weather.visibility,
       cloud: s.weather.cloudCover ?? 0,
       dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
+      haze: craft ? this.heliShot.haze : 1,
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
-      subject: { x: at.x, y: at.y, h: cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow },
+      subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow },
       dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog ? Math.max(0.25, 1 - jump * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
       dig: { x: m.pos.x + cos * 13 * FIGURE.follow, y: m.pos.y + sin * 13 * FIGURE.follow, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
@@ -1575,7 +1616,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat'; seat?: SnowcatCameraMode; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli'; seat?: SnowcatCameraMode; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
@@ -2022,7 +2063,10 @@ export class WorldScene extends Phaser.Scene {
     if (this.chaseBuilder && this.chaseBuilder.region !== region) this.chaseBuilder = null;
     this.chase = this.chases[region] ?? null;
     this.chaseSheet = -1;
-    this.chaseMix = this.chaseSwoop = 0;
+    // Riding with the helicopter, the change of mountain is a cut from one picture to the other, not a fade through
+    // the view from above.
+    this.chaseMix = this.chaseSwoop = this.chaseSubject === 'heli' && this.chase ? 1 : 0;
+    this.heliShot.snap();
     this.chaseFrame = null;
     this.chase?.rig.snap();
   }
@@ -3124,7 +3168,9 @@ export class WorldScene extends Phaser.Scene {
   private actorInView(pos: Vec): boolean {
     if (this.chasing) {
       const s = this.app.sim.state;
-      return dist(pos, this.chaseSubject === 'cat' ? s.cat.pos : this.chaseSubject === 'lead' ? s.player.pos : s.moxie.pos) < CHASE.sprites;
+      const hd = this.chaseSubject === 'heli' ? this.app.heli?.hd : null;
+      const craft = hd ? drawnCraft(hd.heli, hd.region) : null;
+      return dist(pos, craft ? craft : this.chaseSubject === 'cat' ? s.cat.pos : this.chaseSubject === 'lead' ? s.player.pos : s.moxie.pos) < CHASE.sprites;
     }
     const view = this.cameras.main.worldView;
     const at = this.onMap(pos);

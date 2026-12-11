@@ -44,6 +44,8 @@ export interface ChaseFrame {
   visibility: number;
   cloud: number;
   dawn?: number;
+  /** How much further than usual the eye carries on this frame: 1, or more for a wide shot of a whole mountain. */
+  haze?: number;
   /** Flakes to draw, and how far the air has carried them since the last frame: east, south, up. */
   flakes: number;
   drift: { x: number; y: number; z: number };
@@ -1056,7 +1058,7 @@ export class ChaseRenderer {
     // The air. In a whiteout the far slope is gone a few dozen dog-lengths out; on a clear day the eye carries to the ridge.
     const storm = frame.storm;
     const dawn = (frame.dawn ?? 0) * (1 - storm);
-    const range = 230 + 7200 * Math.pow(Math.max(0, Math.min(1, frame.visibility)), 2.2);
+    const range = (230 + 7200 * Math.pow(Math.max(0, Math.min(1, frame.visibility)), 2.2)) * Math.max(1, frame.haze ?? 1);
     const fog = [0.80 - 0.06 * storm + 0.13 * dawn, 0.87 - 0.09 * storm - 0.055 * dawn, 0.95 - 0.13 * storm - 0.17 * dawn, 1 / range];
 
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);

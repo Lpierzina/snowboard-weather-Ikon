@@ -202,6 +202,18 @@ export interface HeliCraftView {
   seats: (number | 'lead' | 'moxie' | 'patient' | null)[];
 }
 
+/**
+ * Where the aircraft is drawn over `region`: where it is, and through the moment between the two mountains, flying
+ * on from where it left along its heading at its speed, so a camera with it sees it go before the picture cuts to the
+ * other mountain. Null when it is over neither this mountain nor on its way from it.
+ */
+export function drawnCraft(h: HeliCraftView, region: RegionId): { x: number; y: number; heading: number; agl: number } | null {
+  if (h.region === region) return { x: h.pos.x, y: h.pos.y, heading: h.heading, agl: h.agl };
+  if (h.region !== 'transit' || !h.transit || h.transit.from !== region) return null;
+  const on = h.speed * HELI.cut * h.transit.progress;
+  return { x: h.pos.x + Math.cos(h.heading) * on, y: h.pos.y + Math.sin(h.heading) * on, heading: h.heading, agl: h.agl };
+}
+
 export interface HeliChoice {
   id: string;
   label: string;

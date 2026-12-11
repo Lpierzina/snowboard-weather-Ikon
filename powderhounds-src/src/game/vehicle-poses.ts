@@ -8,6 +8,7 @@ import type { Vec } from '../sim/geometry';
 import type { Surface } from '../sim/snow';
 import type { MissionState } from '../sim/types';
 import type { AircraftPose } from './chase/aircraft';
+import { drawnCraft } from '../sim/heli-drop';
 import { RESCUE_SLED, type RescueSledPose } from './chase/rescue-sled';
 import type { SnowcatPose } from './chase/snowcat';
 import { snowmobileHitch, type SnowmobilePose } from './chase/snowmobile';
@@ -319,8 +320,9 @@ export class VehiclePoser {
     const flying = !!h && (h.state === 'inbound' || h.state === 'landed' || h.state === 'departing');
     if (hd) {
       const craft = hd.heli;
-      if (craft.region === hd.region && flying) {
-        out.aircraft.push({ id: 'heli-drop', x: craft.pos.x, y: craft.pos.y, heading: craft.heading, agl: craft.agl, rotor: craft.rotor, speed: craft.speed, door: craft.doorOpen, reduced });
+      const drawn = drawnCraft(craft, hd.region);
+      if (drawn && flying) {
+        out.aircraft.push({ id: 'heli-drop', x: drawn.x, y: drawn.y, heading: drawn.heading, agl: drawn.agl, rotor: craft.rotor, speed: craft.speed, door: craft.doorOpen, reduced });
       }
     } else if (h && flying) {
       const was = this.heliWas;

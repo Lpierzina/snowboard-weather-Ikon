@@ -30,7 +30,22 @@ On a pad, **D-pad Up** opens the panel. The D-pad moves through it, **A** presse
 
 ### The flight
 
-The flight is the aircraft flying in real time. While the Lead is aboard, the field view follows the aircraft from above. It does not wait at the resort. The leg between the mountains is a short cut (about 1.2 s) rather than a long flight over empty map, and the Wild Mountain's Follow camera is built during it. A step line on the panel says what to do next on each leg: answer the pilot, choose a line, or wait for the drop. Each route card has a one-line summary of what the line asks of the group.
+The flight is the aircraft flying in real time. It does not wait at the resort. The leg between the mountains is a short cut (about 1.2 s) rather than a long flight over empty map, and the Wild Mountain's Follow camera is built during it.
+
+#### The camera through the trip
+
+- **On the pad, from above.** A trip starts in the view from above, the riding camera in the settings (Elevated, or Tactical with the classic camera). The guests arriving, the aid station and the aircraft are all in view for check-in.
+- **Board: down into Follow.** Pressing **Board the helicopter** brings the camera down behind the Lead in Third-Person Follow. The guests, Moxie and then the Lead are seen walking to the door and in.
+- **Aboard: the 3D picture rides with the helicopter.** The flight camera (the **Camera** button on the panel, or R3 while aboard) steps through three views:
+  - **exterior** (the default): behind and a little above the aircraft, looking out ahead, with the country and the sky beyond it;
+  - **cabin**: the front seat, out through the windscreen;
+  - **tactical**: the view from above, following the aircraft.
+- **The crossing.** The aircraft is seen flying on from the resort for the 1.2 s between the mountains. The picture then cuts straight to the Wild Mountain, with no fade through the map.
+- **Coming in to the Wild Mountain, from far off.** The aircraft comes in at the far end of the valley, about 8,600 units from the summit. The camera stands well back, about 900 units behind the aircraft and 380 above it. The aircraft sits low in the picture, and the whole mountain rises beyond it to the summit. The eye carries further than usual in this shot, so the summit is not lost in haze. As the aircraft climbs within about 5,600 to 2,600 units of the summit, the camera closes in to the usual exterior shot (`src/game/chase/heli-shot.ts`).
+- **Choosing the line.** Hovering over Summit Landing with the route board up, the camera swings round above the aircraft to look down the mountain, about 40° down. The couloir's mouth, the ridges and the bowl are below, with the helicopter in the foreground.
+- **The drop: Follow again.** When the Lead steps out at the summit, the descent opens in Third-Person Follow.
+
+A camera pinned in the address (`?camera=`) is left as it is, and so is any camera the player picks between these moments. A step line on the panel says what to do next on each leg: answer the pilot, choose a line, or wait for the drop. Each route card has a one-line summary of what the line asks of the group.
 
 - It spools, lifts and climbs out, then cruises to the Wild Mountain.
 - It burns fuel the whole way.
@@ -40,7 +55,7 @@ During the flight you have these controls:
 
 - **The pilot's questions are real choices.** "Recon pass first, or straight to the top?" A recon pass costs fuel and time. It reports what the snow looks like on each line. Without it, the couloir cannot be authorised.
 - **Skip to the end of this leg.** The leg runs at simulation speed rather than jumping, so fuel, weather and the clock come out the same as if you had watched it. `tests/heli-drop.spec.ts` checks the skip against a flown leg. Skip is refused while the pilot is waiting for an answer.
-- **Camera:** cabin, exterior or tactical. The mode is part of the trip's state; see *Remaining work* for how it is drawn.
+- **Camera:** exterior, cabin or tactical; see *The camera through the trip*.
 - **The route board.** It shows each line with its rating, the hazards and what was seen from the air. A line the party, the weather or the authorisation does not allow is refused, with the reasons.
 
 | Line | Rating | Needs |
@@ -83,7 +98,7 @@ Follow is the default camera from the drop to the pickup. It is the resort's cha
 - `ChaseBuilder` takes a region and reads its bounds and structures from a per-region `SITES` table. The Wild Mountain has no lift, buildings, ropes or trail signs, so none are built.
 - The wild chase is built while the aircraft is between the mountains, so it never stalls the drop. It is released on restart.
 - **R3** cycles Follow → Elevated → Map as at the resort. In Follow, the stick steers relative to the rider; in the overhead views, it steers in map directions.
-- While the Lead or Moxie is aboard the aircraft, there is no chase. The aircraft's views are used.
+- While the Lead (or Moxie, when played) is aboard, the same renderer rides with the aircraft instead: see *The camera through the trip*.
 
 #### Four expert guests, and their jump calls
 
@@ -367,6 +382,7 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
 - **`tests/hourglass.spec.ts`**: the scenario list includes the new seeds.
 - **`tests/heli-expert-ride.spec.ts`** (8): hoppable logs exist; the Lead hops a log with A and strikes it without; hop timing and kick limits; guests hop the Lead's log with no strikes or incidents; the skate-hop on the flat beats gliding; no hop below hop speed; the expert tuck is faster; the resort and the helipad are unchanged.
 - **`tests/heli-cliffs.spec.ts`** (6): the lethal cliffs are exactly three times their old heights; the Rim Cliffs are not lethal; their shape and lip tiling; landing them without a trick is a fall, not a death; a trick lands them; the guests go round.
+- **`tests/heli-camera.spec.ts`** (8): the trip's camera stages, in order (pad, boarding, aboard, snow); the exterior shot behind the aircraft, swinging round behind a turn; never in the snow; the cabin seat ahead of the nose; the wide shot up the Wild Mountain's valley, with the aircraft low in the picture and the summit in it; closing in near the summit; the look down the mountain for the route board; and the real flight in, wide at the valley and close at the summit with no cut on the way.
 - **`tests/chase-trunks.spec.ts`**: the Follow camera's tree solids are trunk-sized, and a blocked view dims and holds before it changes.
 - **`tests/heli-group-flow.spec.ts`** (8): the couloir ridden as part of the Glacier Bowl route on its line, tucked and against one wall, each with no incident, fall or collision and never a guest within 170 under another; no guest stalls 3 s in the timber, even with the Lead off the line; a hard-riding guest hits no trees; the AI Lead is down Glacier Bowl and Timber Ghost quickly, faster than 45, airing a drop on the way with no incident; Moxie sweeps behind the last guest.
 - **`tests/aircraft-visual.spec.ts`** (8): the helicopter mesh fits its buffer at both details, stands on its skids or flies at its height, turns with its heading and rotor, and has its own slot in the Follow camera and on the Dimensional Map, posed from Heli-Drop's aircraft.
@@ -486,13 +502,13 @@ These parts are not done, or are done only in part:
 
 1. **Most tricks are still poses.** The 360 turns the figure frame by frame. The grabs, Spread Eagle, Tweak and Method are each one held pose, not an animated movement.
 2. **A Dimensional (3D) Wild Mountain map.** The Follow camera is 3D on the Wild Mountain, but the full map (**View**) there is the Classic, top-down map. The Dimensional Map's own renderer (`src/game/terrain3d/index.ts`) still reads the resort's bounds. The pieces it needs now exist: the region-aware heightfield and structures used by `wild-site.ts`.
-3. **The helicopter is solid in the 3D views, but the cabin, exterior and tactical camera views are not drawn.** The Follow camera and the Dimensional Map draw the helicopter as a solid aircraft (`src/game/chase/aircraft.ts`):
+3. **The helicopter is solid in the 3D views; the cabin has no interior.** The Follow camera, the flight camera and the Dimensional Map draw the helicopter as a solid aircraft (`src/game/chase/aircraft.ts`):
    - a rounded cabin in the operator's blue and white, with its glass nose;
    - the cowling, a four-blade main rotor and a tail rotor that turn with the rotor speed;
    - the boom, the fin and the skids;
    - a shadow on the snow that fades the higher it flies.
 
-   The classic top-down map still uses the side-on sprite, now turned to face the way the aircraft flies. While the Lead is aboard there is no Follow camera, so the cabin, exterior and tactical views are still the camera state only.
+   The classic top-down map still uses the side-on sprite, now turned to face the way the aircraft flies. The cabin view is the front seat's eye line, just ahead of the nose glass. No seats, panel or other passengers are modelled inside the aircraft.
 4. **Streaming the Wild Mountain's trees.** The Follow camera's 3,560 trees and the map's 3,797 props are each built at once, during the flight in. On a weak device, building them in chunks around the camera would spread the cost.
 5. **Physical Xbox vibration** has not been verified on real hardware. The browser checks record the Gamepad API calls only.
 6. **The freeride captures are set up by placement.** `scripts/heli-freeride-captures.mjs` puts the party at each feature (the Apron Ledge, a cliff lip, the timber) and then plays it with the simulated pad. The cliff, drop and trick physics are the game's own, but the run between them is not ridden. `scripts/heli-check.mjs --rest` rides the whole descent.

@@ -1,0 +1,182 @@
+// The camera that rides with Heli-Drop's helicopter in the 3D picture: outside it, a little behind and above, or in
+// the front seat looking out through the windscreen. Coming in to the Wild Mountain from far down its valley it
+// stands well back, with the whole mountain rising beyond the aircraft, and closes in as the summit comes nearer.
+// Pure numbers: no Phaser, no DOM, no WebGL. The scene hands the result to `ChaseRig.seat`.
+
+import type { HeightAt, V2 } from './rig';
+
+export type HeliShotMode = 'exterior' | 'cabin';
+
+export interface HeliShotInput {
+  dt: number;
+  mode: HeliShotMode;
+  /** The point of the map under the aircraft, the way its nose points (map angle) and its skids over the snow. */
+  x: number;
+  y: number;
+  heading: number;
+  agl: number;
+  ground: HeightAt;
+  /**
+   * The top of the mountain being flown in to, for the wide shot on the way in. Null when there is no wide shot to
+   * take: on the resort, on the way home, or once the summit has been reached.
+   */
+  peak: V2 | null;
+  /**
+   * Hovering over the summit while the line is picked: the camera swings round over the aircraft to look down the
+   * mountain (south, down the fall line), higher and further out, so the lines to choose between are in the picture.
+   */
+  overlook?: boolean;
+}
+
+export const HELI_SHOT = {
+  /**
+   * Behind the aircraft and a little above it, looking far out ahead and a little below its height: the aircraft
+   * sits just under the middle of the picture with the country it is flying over, and the sky, beyond it.
+   */
+  back: 300,
+  above: 70,
+  ahead: 700,
+  below: 40,
+  fov: 0.9,
+  /** How quickly the camera swings round behind the nose after a turn, per second. */
+  turn: 1.3,
+  /** The middle of the cabin over the bottom of the skids. */
+  body: 28,
+  /** Never closer to the snow than this. */
+  clearance: 40,
+  far: 15000,
+  /**
+   * The wide shot: full from `far` out from the summit, gone by `near`. The camera stands `back` behind the aircraft
+   * on the line from the summit, `above` it, and tips its view `frame` of the way from the aircraft up to the
+   * summit, so the aircraft sits low in the picture and the mountain fills the rest. `haze` carries the eye further.
+   */
+  grand: { near: 2600, far: 5600, back: 900, above: 380, frame: 0.45, fov: 1.05, haze: 2.4, ease: 0.6, peakAbove: 150 },
+  /** Looking down the mountain from over the summit: behind the aircraft (uphill of it), well above, looking far down. */
+  overlook: { yaw: Math.PI / 2, back: 420, above: 600, ahead: 1500, below: 950, ease: 0.8, haze: 2.4 },
+  /** The front seat: just ahead of the nose glass, at the height of the windscreen, looking a little down. */
+  cabin: { ahead: 56, up: 24, pitch: -0.08, fov: 1.05 },
+} as const;
+
+const smooth = (t: number): number => {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+};
+const wrap = (a: number): number => {
+  let w = a % (Math.PI * 2);
+  if (w > Math.PI) w -= Math.PI * 2;
+  if (w < -Math.PI) w += Math.PI * 2;
+  return w;
+};
+
+export class HeliShot {
+  /** The way the outside camera looks, eased round behind the nose. */
+  yaw = 0;
+  /** How much of the wide shot is in the picture, 0..1, eased. */
+  grand = 0;
+  /** How much of the look down the mountain is in the picture, 0..1, eased. */
+  over = 0;
+  readonly eye = new Float64Array(3);
+  readonly forward = new Float64Array(3);
+  fov: number = HELI_SHOT.fov;
+  far: number = HELI_SHOT.far;
+  /** How much further than usual the eye carries in this shot. */
+  haze = 1;
+  private ready = false;
+
+  /** Forget the last frame: the next step frames the shot at once, with nothing easing in. */
+  snap(): void {
+    this.ready = false;
+  }
+
+  step(input: HeliShotInput): void {
+    const { dt, ground } = input;
+    const fresh = !this.ready;
+    this.ready = true;
+    const ease = (rate: number): number => (fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) * rate));
+    const ax = input.x;
+    const ay = input.y;
+    const az = ground(ax, ay) + Math.max(0, input.agl) + HELI_SHOT.body;
+    const e = this.eye;
+    const f = this.forward;
+    this.far = HELI_SHOT.far;
+
+    if (input.mode === 'cabin') {
+      const c = HELI_SHOT.cabin;
+      const cos = Math.cos(input.heading);
+      const sin = Math.sin(input.heading);
+      e[0] = ax + cos * c.ahead;
+      e[1] = ay + sin * c.ahead;
+      e[2] = ground(ax, ay) + Math.max(0, input.agl) + c.up;
+      f[0] = cos * Math.cos(c.pitch);
+      f[1] = sin * Math.cos(c.pitch);
+      f[2] = Math.sin(c.pitch);
+      this.yaw = input.heading;
+      this.grand = 0;
+      this.over = 0;
+      this.fov = c.fov;
+      this.haze = 1;
+      return;
+    }
+
+    this.over += ((input.overlook ? 1 : 0) - this.over) * ease(HELI_SHOT.overlook.ease);
+    const o = smooth(this.over);
+    const want = o > 0.5 ? HELI_SHOT.overlook.yaw : input.heading;
+    this.yaw = wrap(this.yaw + wrap(want - this.yaw) * ease(HELI_SHOT.turn));
+    const peak = input.peak;
+    const off = peak ? Math.hypot(ax - peak.x, ay - peak.y) : 0;
+    const wide = peak ? smooth((off - HELI_SHOT.grand.near) / (HELI_SHOT.grand.far - HELI_SHOT.grand.near)) : 0;
+    this.grand += (wide - this.grand) * ease(HELI_SHOT.grand.ease);
+    const k = smooth(this.grand);
+
+    // Behind and above the aircraft, looking just ahead of it.
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    const L = HELI_SHOT.overlook;
+    const back = HELI_SHOT.back + (L.back - HELI_SHOT.back) * o;
+    const above = HELI_SHOT.above + (L.above - HELI_SHOT.above) * o;
+    const ahead = HELI_SHOT.ahead + (L.ahead - HELI_SHOT.ahead) * o;
+    const below = HELI_SHOT.below + (L.below - HELI_SHOT.below) * o;
+    const nx = ax - cy * back;
+    const ny = ay - sy * back;
+    const nz = az + above;
+    let fx = ax + cy * ahead - nx;
+    let fy = ay + sy * ahead - ny;
+    let fz = az - below - nz;
+    let n = Math.hypot(fx, fy, fz) || 1;
+    fx /= n; fy /= n; fz /= n;
+
+    let ex = nx;
+    let ey = ny;
+    let ez = nz;
+    if (k > 0 && peak) {
+      // The wide shot: back down the line from the summit, the aircraft below the middle and the mountain above it.
+      const g = HELI_SHOT.grand;
+      const ux = off > 1 ? (ax - peak.x) / off : -cy;
+      const uy = off > 1 ? (ay - peak.y) / off : -sy;
+      const gx = ax + ux * g.back;
+      const gy = ay + uy * g.back;
+      const gz = az + g.above;
+      const peakZ = ground(peak.x, peak.y) + g.peakAbove;
+      const toCraft = Math.atan2(az - gz, g.back);
+      const toPeak = Math.atan2(peakZ - gz, off + g.back);
+      const pitch = toCraft + (toPeak - toCraft) * g.frame;
+      const wx = -ux * Math.cos(pitch);
+      const wy = -uy * Math.cos(pitch);
+      const wz = Math.sin(pitch);
+      ex += (gx - ex) * k;
+      ey += (gy - ey) * k;
+      ez += (gz - ez) * k;
+      fx += (wx - fx) * k;
+      fy += (wy - fy) * k;
+      fz += (wz - fz) * k;
+      n = Math.hypot(fx, fy, fz) || 1;
+      fx /= n; fy /= n; fz /= n;
+    }
+    // Never in the snow: over a ridge behind the aircraft the camera rises with it.
+    ez = Math.max(ez, ground(ex, ey) + HELI_SHOT.clearance, ground((ex + ax) / 2, (ey + ay) / 2) + HELI_SHOT.clearance);
+    e[0] = ex; e[1] = ey; e[2] = ez;
+    f[0] = fx; f[1] = fy; f[2] = fz;
+    this.fov = HELI_SHOT.fov + (HELI_SHOT.grand.fov - HELI_SHOT.fov) * k;
+    this.haze = Math.max(1 + (HELI_SHOT.grand.haze - 1) * k, 1 + (L.haze - 1) * o);
+  }
+}

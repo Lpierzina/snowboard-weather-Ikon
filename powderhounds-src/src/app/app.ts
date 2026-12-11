@@ -34,10 +34,10 @@ import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, 
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
 import { Sound } from './audio';
-import type { CameraSubject, LeadCameraMode, SnowcatCameraMode } from './camera';
+import type { CameraSubject, HeliShotStage, LeadCameraMode, SnowcatCameraMode } from './camera';
 import {
   ABILITY_SUBJECT, CabLook, ControlFrame, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, LeadFollowRig, NORTH_UP, SNOWCAT_CAMERAS,
-  SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, resolveLeadCamera,
+  SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, heliShotOf, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, resolveLeadCamera,
   resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
 import { DayOffStore, browserStorage } from './day-off-store';
@@ -624,7 +624,10 @@ export class App {
 
   /** Recreation scenarios start straight on the snow. */
   private enterRecreation(): void {
-    this.dayOffCamera = this.dayOff || this.heli ? this.cameraPin ?? 'follow' : null;
+    // A Heli-Drop starts from above, so the whole pad, the guests arriving and the aircraft are in view; the camera
+    // comes down behind the Lead once the group is boarding (see `directHeliCamera`).
+    this.dayOffCamera = this.heli ? this.cameraPin ?? this.fromAbove : this.dayOff ? this.cameraPin ?? 'follow' : null;
+    this.heliShot = this.heli ? heliShotOf(this.heli.hd) : '';
     this.heliLearned = this.heli?.hd.learned.length ?? 0;
     if (!this.playground && !this.dayOff && !this.heli) return;
     this.title = false;
@@ -648,6 +651,35 @@ export class App {
 
   /** How many explanations storage holds, so a newly read one is saved once. */
   private heliLearned = 0;
+  /** Where the Heli-Drop trip is, for its camera: on the pad, boarding, aboard, or on the snow. */
+  private heliShot: HeliShotStage | '' = '';
+
+  /** The view from above the player last used: the settings' riding camera. */
+  private get fromAbove(): LeadCameraMode {
+    return this.settings.camera === 'classic' ? 'tactical' : 'elevated';
+  }
+
+  /**
+   * Heli-Drop's camera through the trip. Check-in is seen from above. Pressing Board brings the camera down behind
+   * the Lead in Third-Person Follow, to watch the group walk to the aircraft; aboard, the scene's own flight camera
+   * rides with the helicopter; and on the snow again at the drop the descent starts in Third-Person Follow. A
+   * camera pinned in the address is left as it is, and so is any camera the player picks between these moments.
+   */
+  private directHeliCamera(): void {
+    const hd = this.heli?.hd;
+    if (!hd) return;
+    const shot = heliShotOf(hd);
+    const was = this.heliShot;
+    if (shot === was) return;
+    this.heliShot = shot;
+    if (this.cameraPin || !this.dogFollowAvailable) return;
+    const down = (was === 'pad' && shot === 'boarding') || (was === 'aboard' && shot === 'snow');
+    if (!down || this.dayOffCamera === 'follow') return;
+    this.dayOffCamera = 'follow';
+    this.padCameraCenter++;
+    this.rearUntil = 0;
+    this.cameraToast('follow');
+  }
 
   /**
    * Every Heli-Drop panel button comes here: the same sim command a test or the interact key reaches, with its reason
@@ -899,6 +931,7 @@ export class App {
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();
+      this.directHeliCamera();
     }
     if (this.profileSimulation) this.simulationMs = performance.now() - simStart;
     this.stepLeadCamera(dt);
@@ -1260,6 +1293,13 @@ export class App {
     }
     if (this.drivingCat) {
       this.cycleCatCamera();
+      return;
+    }
+    // Aboard the helicopter the camera is the flight's own: outside, the front seat, or from above.
+    const heli = this.heli;
+    if (heli?.hd.leadAboard) {
+      this.toast(`Flight camera: ${heli.cycleCamera()}`, 'info');
+      this.sound.play('click');
       return;
     }
     this.setLeadCamera(nextLeadCamera(this.leadCamera, this.dogFollowAvailable));
