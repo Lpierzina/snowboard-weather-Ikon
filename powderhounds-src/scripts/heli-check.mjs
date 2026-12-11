@@ -183,18 +183,9 @@ let state = await hd();
 for (const g of state.guests) {
   const live = await page.evaluate((id) => ({ ...window.__powderhoundsFixture.hd.guests.find((x) => x.id === id).pos }), g.id);
   await walkTo(live, 24);
-  await padButton('meet', g.id);
+  // One press checks a guest in: met, every item checked, anything wrong put right on the spot.
+  await padButton('checkin', g.id);
   await dismiss();
-  for (const item of ['transceiver', 'helmet', 'radio']) {
-    await padButton('check', g.id);
-    await dismiss();
-    const now = await hd();
-    const guest = now.guests.find((x) => x.id === g.id);
-    if (guest.checks[item] === 'fault') {
-      await padButton('fix', g.id);
-      await dismiss();
-    }
-  }
   await leaveHud();
   if (g === state.guests[1]) await shot('02-checklist');
 }
@@ -203,21 +194,14 @@ for (const g of state.guests) {
   assert.ok(g.met, `${g.name} was met`);
   for (const item of ['transceiver', 'helmet', 'radio']) assert.equal(g.checks[item], 'ready', `${g.name}'s ${item} checked ok with the pad`);
 }
-// Moxie keeps to heel as the Lead comes, so walk to where she is now until she is in reach.
-for (let i = 0; i < 4; i++) {
-  const gapToMoxie = await page.evaluate(() => { const s = window.__powderhounds.state; return Math.hypot(s.moxie.pos.x - s.player.pos.x, s.moxie.pos.y - s.player.pos.y); });
-  if (gapToMoxie < 40) break;
-  await walkTo(await page.evaluate(() => ({ ...window.__powderhounds.state.moxie.pos })), 18);
-}
-await padButton('moxie');
-await dismiss();
+// Then one press at the aircraft: the briefing, Moxie clipped in, and everyone walks aboard.
 const heliPos = await page.evaluate(() => window.__powderhoundsFixture.hd.heli.pos);
 await walkTo(heliPos, 36);
-await padButton('briefing');
-await dismiss();
 await padButton('board');
 await dismiss();
 await leaveHud();
+await frames(6);
+await shot('02b-walking-aboard');
 await until(() => window.__powderhoundsFixture.hd.leadAboard && window.__powderhoundsFixture.hd.moxieAboard);
 await until(() => window.__powderhoundsFixture.hd.heli.agl > 40);
 await shot('03-liftoff');
