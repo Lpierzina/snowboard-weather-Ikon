@@ -15,7 +15,7 @@ import { HELI_DROP_SEED, SCENARIOS, canonicalSeed, scenarioKind } from '../src/s
 import { SnowField } from '../src/sim/snow';
 import type { SnowConditions } from '../src/sim/snow';
 import { TRICKS, advanceTrick, pickTrick, scoreTrick, startTrick, trickAtTouchdown } from '../src/sim/tricks';
-import { DROP_LANDING, LETHAL_CLIFFS, WILD_DROPS, cliffMargin, lethalCliffAt, readCliff } from '../src/sim/wild-hazards';
+import { DROP_LANDING, LETHAL_CLIFFS, cliffWarnBand, WILD_DROPS, cliffMargin, lethalCliffAt, readCliff } from '../src/sim/wild-hazards';
 import { WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, wildDebris, wildTerrainHeight } from '../src/sim/wild-mountain';
 import { DT, doChecklist, flyToRouteBoard, stepFor, waitForDescent } from './heli-drive';
 
@@ -327,6 +327,16 @@ describe('a guest’s call at a jump', () => {
       const careful = RIDER_STYLES.reduce((a, b) => (a.maxDrop < b.maxDrop ? a : b));
       expect(judgeJump({ ...base(), style: careful, feature: big, drop: big.drop }).reasons).toContain('Bigger than they want today');
     });
+  });
+
+  it('weather counts: flat light lowers every rider’s limit, and in the worst of it nobody airs what they cannot see', () => {
+    wild(() => {
+      expect(judgeJump({ ...base(), visibility: 0.5 }).limit).toBeLessThan(judgeJump(base()).limit);
+      expect(judgeJump({ ...base(), visibility: 0.2 }).reasons).toContain('Flat light: cannot read the landing');
+      expect(judgeJump({ ...base(), visibility: 1 })).toEqual(judgeJump(base()));
+    });
+    // In cloud a lethal lip is called out further away.
+    expect(cliffWarnBand(0.2)).toBeGreaterThan(cliffWarnBand(1));
   });
 
   it('the forecast flight is the riding model’s: a faster approach carries further', () => {

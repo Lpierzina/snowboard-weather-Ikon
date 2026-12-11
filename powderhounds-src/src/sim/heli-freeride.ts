@@ -81,6 +81,8 @@ export interface JumpCallInput {
   fatigue: number;
   /** A knock from an earlier landing: no more air today. */
   tweaked: boolean;
+  /** 0..1, 1 clear: how well the landing can be read. Flat light takes the depth out of the snow. Defaults to clear. */
+  visibility?: number;
   /** -1..1, drawn once from the seed for this rider, this feature and this drop. */
   wobble: number;
 }
@@ -110,6 +112,10 @@ export function judgeJump(input: JumpCallInput): JumpCall {
   let limit = CLEAN_IMPACT * (0.62 + 0.24 * style.consistency + 0.14 * style.airControl) - 8 * input.fatigue + 2 * input.wobble;
   if (input.surface === 'wind-packed' || input.surface === 'groomed') limit -= 5;
   if (input.surface === 'deep') limit += 3;
+  // In flat light the landing cannot be read: every rider leaves more room under their limit, and in the worst of
+  // it nobody airs what they cannot see.
+  const vis = clamp(input.visibility ?? 1, 0, 1);
+  limit -= 10 * (1 - vis);
   // The bolder the rider, the less room they want to leave under their limit.
   const want = (1 - style.confidence) * 9;
   const margin = limit - forecast.impact;
@@ -117,6 +123,7 @@ export function judgeJump(input: JumpCallInput): JumpCall {
   if (!input.shown) reasons.push('Waiting for the Lead to show it');
   if (input.slow) reasons.push('Pace is down: taking the way round');
   if (input.landingBusy) reasons.push('Landing not clear');
+  if (vis < 0.35) reasons.push('Flat light: cannot read the landing');
   if (input.speed < feature.minSpeed) reasons.push('Not enough speed to clear it');
   if (input.drop > style.maxDrop * (1 - 0.3 * input.fatigue)) reasons.push('Bigger than they want today');
   if (forecast.blocked) reasons.push('Something in the flight path');

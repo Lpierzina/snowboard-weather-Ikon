@@ -54,7 +54,7 @@ import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
-import { cliffMargin, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
+import { cliffMargin, cliffWarnBand, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
 import { bypassPoint, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
 import { featureAhead, featureCoordinates, type NaturalFeature } from './natural-features';
 import { scoreTrick } from './tricks';
@@ -1570,13 +1570,15 @@ export class HeliDropSim extends MissionSim {
     }
     const near = cliffMargin(p.pos);
     const lead = hd.freeride.leadership;
-    if (near && near.gap < 70) {
+    // The warning reaches further out the less there is to see: in cloud a lip shows late, so it is called early.
+    const band = cliffWarnBand(hd.skies.wild.visibility);
+    if (near && near.gap < band) {
       lead.cliffSeconds += dt;
       lead.closestLip = Math.min(lead.closestLip, near.gap);
       hd.freeride.warning = `CLIFF AHEAD — ${near.cliff.name} · ${Math.max(0, Math.round(toMetres(near.gap)))} m to the edge`;
       if (now - this.warnedAt > 3) {
         this.warnedAt = now;
-        if (s.control.owner === 'lead') this.emit({ kind: 'freeride', cue: 'cliff', strength: clamp(1 - near.gap / 70, 0.4, 1) });
+        if (s.control.owner === 'lead') this.emit({ kind: 'freeride', cue: 'cliff', strength: clamp(1 - near.gap / band, 0.4, 1) });
       }
     } else hd.freeride.warning = null;
     // Scoping a feature: the Lead stopped just above its lip for a moment.
@@ -1905,6 +1907,7 @@ export class HeliDropSim extends MissionSim {
       style, feature: f, drop: isDrop(f) ? f.drop : 0, speed,
       shown: hd.freeride.shown.includes(f.id), slow: hd.order === 'slow', landingBusy,
       surface: this.snow.surfaceAt(add(f.lip, scale(f.forward, 25))), fatigue: this.fatigue(g.id), tweaked: r.tweaked, wobble,
+      visibility: hd.skies.wild.visibility,
     });
     let around: Vec | null = null;
     if (!verdict.take) {

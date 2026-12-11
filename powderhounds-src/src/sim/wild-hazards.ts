@@ -143,6 +143,11 @@ export function lethalCliffAt(p: Vec): LethalCliff | null {
   return null;
 }
 
+/** How far from a lethal lip the Lead is warned: 70 units in clear air, out to 130 in the thickest cloud. */
+export function cliffWarnBand(visibility: number): number {
+  return 70 + 60 * (1 - Math.max(0, Math.min(1, visibility)));
+}
+
 /**
  * The cliff whose lip a move from `from` to `to` went over, on the snow or in the air: from the top side of the lip
  * to past it, where the cliff stands full height. Airing off the lip is going over it too. Coming to the foot of a
