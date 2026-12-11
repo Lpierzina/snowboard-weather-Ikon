@@ -11,13 +11,13 @@ import { featureAhead } from '../src/sim/natural-features';
 import { OBSTACLE, allObstacles, clearAt, moveThrough, wayAround } from '../src/sim/obstacles';
 import { withRegion } from '../src/sim/region';
 import { newRide, stepRide } from '../src/sim/riding';
-import { HELI_DROP_SEED, SCENARIOS, canonicalSeed, scenarioKind } from '../src/sim/scenario';
+import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, SCENARIOS, canonicalSeed, scenarioKind } from '../src/sim/scenario';
 import { SnowField } from '../src/sim/snow';
 import type { SnowConditions } from '../src/sim/snow';
 import { TRICKS, advanceTrick, pickTrick, scoreTrick, startTrick, trickAtTouchdown } from '../src/sim/tricks';
 import { DROP_LANDING, LETHAL_CLIFFS, cliffWarnBand, WILD_DROPS, cliffMargin, lethalCliffAt, readCliff } from '../src/sim/wild-hazards';
-import { WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, wildDebris, wildTerrainHeight } from '../src/sim/wild-mountain';
-import { DT, doChecklist, flyToRouteBoard, rideDown, stepFor, waitForDescent } from './heli-drive';
+import { FANG, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, fangCentre, fangHalf, inCouloir, wildDebris, wildTerrainHeight } from '../src/sim/wild-mountain';
+import { DT, doChecklist, flyToRouteBoard, rideDown, rideHard, stepFor, waitForDescent } from './heli-drive';
 
 const CONDITIONS: SnowConditions = {
   windKmh: 20,
@@ -498,6 +498,58 @@ describe('the AI Lead while the player is Moxie', () => {
     }
     expect(waited).toMatch(/Bowl Rim/);
     expect(sim.hd.decisions.some((d) => d.stop === 'bowl-rim')).toBe(false);
+  });
+});
+
+describe('expert guests behind a Lead who rides like a player', () => {
+  // Cut the corners at speed, pop every takeoff, never stop, never make a call: the group still gets down whole.
+  it('ridden straight past Bowl Rim with no call, the group goes one at a time: the loaded slab is not released', () => {
+    const sim = onTheMountain('glacier-bowl');
+    const out = rideHard(sim);
+    expect(sim.hd.decisions.find((d) => d.stop === 'bowl-rim')?.choice).toBe('no call');
+    expect(out.incidents).toEqual([]);
+    expect(out.tumbles).toBe(0);
+    expect(out.down).toBe(true);
+  });
+
+  it('through Timber Ghost’s old growth the guests pick their gaps: no trunk hit, no fall and no tree well', () => {
+    const sim = onTheMountain('timber-ghost');
+    const out = rideHard(sim);
+    expect(out.incidents).toEqual([]);
+    expect(out.tumbles).toBe(0);
+    expect(sim.hd.freeride.leadership.collisions).toBe(0);
+    expect(out.down).toBe(true);
+  });
+
+  it('down the Black Fang behind a Lead who commits, the guests ride the Lead’s line clean: no wall, no sluff', () => {
+    const sim = new HeliDropSim(HELI_DROP_EXPERT_SEED);
+    doChecklist(sim);
+    flyToRouteBoard(sim, true);
+    expect(sim.requestAuthorisation().ok).toBe(true);
+    expect(sim.chooseRoute('black-fang').ok).toBe(true);
+    waitForDescent(sim);
+    const out = rideHard(sim);
+    expect(out.incidents).toEqual([]);
+    expect(out.tumbles).toBe(0);
+    expect(sim.hd.freeride.leadership.collisions).toBe(0);
+    expect(out.down).toBe(true);
+  });
+});
+
+describe('the Black Fang', () => {
+  it('opens wide at the top, pinches, and runs an S down to the apron; the guide line keeps to its centre', () => {
+    expect(fangHalf(FANG.top)).toBeGreaterThanOrEqual(78);
+    expect(fangHalf(FANG.pinch)).toBeLessThan(fangHalf(FANG.top) / 2);
+    const xs = Array.from({ length: 40 }, (_, i) => fangCentre(FANG.gate + ((FANG.bottom - FANG.gate) * i) / 39));
+    // Out one way and back the other, by most of the S's swing either side of its run.
+    expect(Math.max(...xs) - fangCentre(FANG.gate)).toBeGreaterThan(60);
+    expect(fangCentre(FANG.gate) - Math.min(...xs)).toBeGreaterThan(100);
+    const line = WILD_ROUTES['black-fang'].line.filter((p) => p.y > FANG.gate && p.y < FANG.bottom);
+    expect(line.length).toBeGreaterThan(8);
+    for (const p of line) expect(inCouloir(p)).toBe(true);
+    // The apron's regroup is out of the narrows: nobody waits under the line of fire.
+    const apron = WILD_ROUTES['black-fang'].stops.find((x) => x.id === 'fang-apron')!;
+    expect(inCouloir(apron.pos)).toBe(false);
   });
 });
 

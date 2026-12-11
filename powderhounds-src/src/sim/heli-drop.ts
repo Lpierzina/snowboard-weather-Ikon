@@ -94,6 +94,10 @@ export const GROUP = {
   gap: { together: 45, pairs: [30, 70, 30], spread: 120, 'one-at-a-time': 340 } as const,
   /** Gathering at a regroup point: close up behind the Lead. */
   gather: 18,
+  /** The pace a guest holds through the timber, plus up to 14 more for the most precise. */
+  timberSpeed: 20,
+  /** Seconds an expert who has fallen on a landing takes to get up and go without help. */
+  selfUp: 6,
   /** Within this of a regroup point is "here". */
   here: 115,
   /** The AI Lead's share of a steady cruise. */
@@ -110,8 +114,11 @@ export const HAZARD = {
   rim: { centre: { x: 1430, y: 1470 } as Vec, radius: 125, riders: 2 },
   /** The crust on the spine's crest catches an edge above this speed, after this much time over it. */
   crust: { speed: 30, half: 80, strain: 4, from: 1300, to: 4300 },
-  /** Tree wells: alone this far from anyone for this long, this close to a trunk. */
-  well: { alone: 110, seconds: 2, trunk: 10 },
+  /**
+   * Tree wells: alone this far from anyone for this long, then slowed right down this close to a trunk. A moment's
+   * gap behind a quick Lead is not it; out of contact for a while and stopping by a tree is.
+   */
+  well: { alone: 110, seconds: 8, trunk: 10, slow: 12 },
   /** Sluff in the narrows: a rider coming down on another this close below them, this fast. */
   sluff: { below: 170, speed: 26 },
 } as const;
@@ -1362,6 +1369,15 @@ export class HeliDropSim extends MissionSim {
     const d = hd.decision as HeliDecision;
     hd.decision = null;
     hd.decisions.push({ stop: d.stopId, choice: id, at: this.state.clock.shift });
+    this.applyCall(id);
+    this.say('Lead', d.options.find((o) => o.id === id)?.label ?? id, 'info');
+    this.log('tour', `${d.title}: ${d.options.find((o) => o.id === id)?.label}.`);
+    return OK;
+  }
+
+  /** What a call at a decision point does to the group's spacing and pace. */
+  private applyCall(id: string): void {
+    const hd = this.hd;
     if (id === 'one-at-a-time' || id === 'commit') hd.spacing = 'one-at-a-time';
     else if (id === 'pairs') hd.spacing = 'pairs';
     else if (id === 'spread') hd.spacing = 'spread';
@@ -1369,9 +1385,6 @@ export class HeliDropSim extends MissionSim {
     if (id === 'slow') hd.order = 'slow';
     if (id === 'open' && hd.order === 'slow') hd.order = 'follow';
     if (id === 'reroute') this.rerouteToBowl();
-    this.say('Lead', d.options.find((o) => o.id === id)?.label ?? id, 'info');
-    this.log('tour', `${d.title}: ${d.options.find((o) => o.id === id)?.label}.`);
-    return OK;
   }
 
   /** Off the Fang's entrance and across to the bowl rim: the same group on a new line, from where it stands. */
@@ -1764,7 +1777,8 @@ export class HeliDropSim extends MissionSim {
         down.waited += dt;
         g.mode = 'held';
         g.speed = 0;
-        if (dist(s.player.pos, g.pos) < 60 || down.waited > 25) {
+        // Experts are up on their own in a few seconds; the Lead riding over is quicker still.
+        if (dist(s.player.pos, g.pos) < 60 || down.waited > GROUP.selfUp) {
           hd.freeride.assist = hd.freeride.assist.filter((a) => a !== down);
           this.say(g.name.split(' ')[0], dist(s.player.pos, g.pos) < 60 ? 'Thanks. I’m good to go.' : 'Up again. Took a minute.', 'info');
         }
@@ -1821,6 +1835,11 @@ export class HeliDropSim extends MissionSim {
         brake = true;
         aim = track;
       }
+      // Through the trees an expert looks ahead and picks the gap: round the next trunk or log on their line, at a
+      // pace their precision holds. Off a feature they are committed to, the line is the feature's.
+      const timber = wildForest(ride.pos.x, ride.pos.y) > 0.3 || inCouloir(ride.pos);
+      if (!jump && !hold) aim = wayAround(ride.pos, aim);
+      if (timber && ride.speed > GROUP.timberSpeed + 14 * style.precision) brake = true;
       const deep = ride.surface === 'deep';
       const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1) * (deep ? style.powder : 1) * (1 - 0.15 * this.fatigue(g.id));
       const steer = hold ? { x: 0, y: 0 } : sub(aim, ride.pos);
@@ -1869,7 +1888,8 @@ export class HeliDropSim extends MissionSim {
     const spread = this.hd.spacing === 'spread' ? (id % 2 === 0 ? 1 : -1) * 70 : 0;
     const swing = Math.sin((ride.odometer / style.weaveLength) * Math.PI * 2 + id * 1.7) * style.weave * (this.hd.order === 'slow' ? 0.5 : 1);
     const offset = (spread || style.lane) + swing;
-    if (arc >= allowed - 6) return track;
+    // Between rock walls there is one line, and it is the one the Lead rode.
+    if (arc >= allowed - 6 || inCouloir(track) || inCouloir(ride.pos)) return track;
     const wide = add(track, scale(side, offset));
     if (!clearAt(wide, OBSTACLE.rider + 2)) {
       const half = add(track, scale(side, offset * 0.4));
@@ -2010,7 +2030,7 @@ export class HeliDropSim extends MissionSim {
       if (nearest > HAZARD.well.alone) r.alone += dt;
       else r.alone = 0;
       const trunk = nearestObstacle(g.pos, HAZARD.well.trunk);
-      if (r.alone > HAZARD.well.seconds && trunk && trunk.obstacle.kind === 'tree') {
+      if (r.alone > HAZARD.well.seconds && g.speed < HAZARD.well.slow && trunk && trunk.obstacle.kind === 'tree') {
         this.incident('tree-well', g.id, add(trunk.obstacle.pos, scale(normalize(sub(g.pos, trunk.obstacle.pos)), trunk.obstacle.r + 3)), `fell into a tree well out of sight of anyone, ${Math.round(toMetres(nearest))} m from the nearest rider`);
         return;
       }
@@ -2069,9 +2089,14 @@ export class HeliDropSim extends MissionSim {
         this.log('tour', `Lead rode on from ${stop.name} before the group had gathered.`);
       }
       if (hd.decision?.stopId === stop.id) {
-        // Ridden past without a call: the group goes as it was going.
+        // Ridden past without a call: the guests take the careful way, as a guided group does by standing protocol.
+        // The first choice offered at every decision point is that way (one at a time, the pace held down, buddy
+        // pairs, the couloir one at a time behind the Lead), so a slope only sees the riskier option when it is called.
+        const careful = hd.decision.options[0];
+        this.applyCall(careful.id);
         hd.decisions.push({ stop: stop.id, choice: 'no call', at: s.clock.shift });
         hd.decision = null;
+        this.say(this.activeGuests()[0]?.name.split(' ')[0] ?? 'Lead', `No call at ${stop.name}: the group takes it the careful way, ${careful.label.toLowerCase()}.`, 'info');
       }
       hd.stopIndex++;
       hd.regroup = null;

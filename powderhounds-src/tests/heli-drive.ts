@@ -104,3 +104,31 @@ export function rideDown(sim: HeliDropSim, opts: { seconds?: number; choose?: (s
   release();
   return false;
 }
+
+/**
+ * Ride the way a player in a hurry does: the stick on a point well down the line, cutting the corners, the brake only
+ * above a high speed, A at every takeoff, and no stop and no call anywhere. Steps at sixty a second, as the game does.
+ * Returns the guests' tumbles and the incidents on the way.
+ */
+export function rideHard(sim: HeliDropSim, opts: { seconds?: number; ahead?: number; cap?: number } = {}): { down: boolean; tumbles: number; incidents: string[] } {
+  const s = sim.state;
+  const hd = sim.hd;
+  const dt = 1 / 60;
+  const riders = (sim as unknown as { riders: { ride: { tumbles: number } | null }[] }).riders;
+  let down = false;
+  for (let t = 0; t < (opts.seconds ?? 900); t += dt) {
+    if (hd.stage !== 'descent' || s.phase !== 'heli-drop') {
+      down = hd.stage === 'pickup';
+      break;
+    }
+    const line = WILD_ROUTES[hd.route!].line;
+    const at = closestPointOnPolyline(s.player.pos, line).along;
+    sim.setMoveInput(normalize(sub(pointAlong(line, at + (opts.ahead ?? 200)), s.player.pos)));
+    sim.setBrake((s.player.ride?.speed ?? 0) > (opts.cap ?? 60));
+    if (sim.takeoffAhead() && (s.player.ride?.speed ?? 0) > 25) sim.requestRidePop();
+    sim.step(dt);
+  }
+  sim.setMoveInput({ x: 0, y: 0 });
+  sim.setBrake(false);
+  return { down, tumbles: riders.reduce((n, r) => n + (r.ride?.tumbles ?? 0), 0), incidents: hd.incidents.map((i) => i.cause) };
+}
