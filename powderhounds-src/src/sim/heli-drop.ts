@@ -53,7 +53,7 @@ import type { AbilityId, AbilityStatus, Interaction, PatientState, Phase, Result
 import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
-import { GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
+import { FANG, GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
 import { cliffMargin, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
 import { EXPERT, bypassPoint, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
 import { featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
@@ -106,12 +106,35 @@ export const GROUP = {
   selfUp: 6,
   /** Within this of a regroup point is "here". */
   here: 115,
-  /** The AI Lead's share of a steady cruise. */
-  aiPace: 0.65,
+  /** The AI Lead's share of a steady cruise: an expert's, all of it. */
+  aiPace: 1,
+  /**
+   * The AI Lead's speeds: open snow, light trees (it rides through them, round the trunks), thick timber and
+   * technical ground. It waits for anyone this far back along the track, or the spacing's own gap if longer.
+   */
+  ai: { open: 52, light: 40, tight: 28, dense: 0.6, behind: 620 },
   slowPace: 0.55,
   lookahead: 70,
-  /** Seconds a guest can sit stuck asking to go before taking the skis off and walking it. */
-  stuckWalk: 5,
+  /**
+   * Seconds a guest can sit stalled asking to go before skating it out: an expert on a flat or rising traverse (a
+   * snowboarder cannot pole) skates along the Lead's track until the snow falls away again, then rides on from there.
+   */
+  stuckWalk: 1.2,
+  /** The pace of that skate, the speed they glide off at when the snow tips down again, and the fall it waits for. */
+  skate: { speed: 30, off: 16, grade: 0.035 },
+  /**
+   * In the couloir, on whatever route: never in the narrows this close behind the rider ahead along the track, so
+   * nobody's sluff runs onto anyone below (HAZARD.sluff reaches 170). Every guide's rule, called or not.
+   */
+  couloirGap: 320,
+  /** "Out of the narrows": the one ahead is this far below the pinch before the next drops in, on a one-at-a-time call. */
+  narrowsOut: 150,
+  /** The pace a guest holds in the couloir and on the way into it, plus up to 10 more for the most precise. */
+  couloirSpeed: 38,
+  /** Seconds of track ahead a guest reads for the couloir's entrance. */
+  couloirLook: 2.5,
+  /** The fastest an expert guest lets it run on open snow. */
+  openSpeed: 72,
 } as const;
 
 /** The modelled hazards: where each lives and what sets it off. Nothing here fires by chance. */
@@ -1619,16 +1642,24 @@ export class HeliDropSim extends MissionSim {
       wait = `AI Lead stopped: ${hd.guests[hd.freeride.assist[0].guestId].name.split(' ')[0]} is down at ${hd.freeride.assist[0].feature}`;
       goal = s.player.pos;
     }
-    const behind = this.activeGuests().filter((g) => this.riders[g.id].arc < this.leadArc - Math.max(420, this.gapFor(this.activeGuests().length) + 200));
+    // Behind along the track and really back up the hill: a guest gathered in beside it is not behind, however much
+    // track the Lead has laid circling at a stop.
+    const behind = this.activeGuests().filter((g) => this.riders[g.id].arc < this.leadArc - Math.max(GROUP.ai.behind, this.gapFor(this.activeGuests().length) + 200) && dist(g.pos, s.player.pos) > GROUP.ai.behind * 0.5);
     if (!wait && behind.length && hd.order !== 'hold') {
       wait = `AI Lead waiting for ${behind.map((g) => g.name.split(' ')[0]).join(' and ')} to close up`;
       goal = s.player.pos;
     }
+    let jumping = false;
     if (!wait) {
-      // Round every drop: the AI Lead shows nobody a feature and jumps none.
+      // The rolls and the small drops it rides straight off, as the expert it is, and shows them to the group. The
+      // Rim Cliffs need a trick to land: that huck is the player's, so it goes round.
       const toward = normalize(sub(goal, s.player.pos));
       const f = featureAhead(s.player.pos, toward, 80);
-      if (f) goal = bypassPoint(f, s.player.pos);
+      if (f && (f.trickToLand || hd.order === 'slow')) goal = bypassPoint(f, s.player.pos);
+      else if (f && ride.speed >= f.minSpeed * 0.8) {
+        goal = add(f.lip, scale(f.forward, 40));
+        jumping = true;
+      } else if (f) goal = bypassPoint(f, s.player.pos);
       // Never toward a lethal cliff: back to the route's own line, which stands off every one of them.
       const lip = cliffMargin(goal);
       if (lip && lip.gap < 90) goal = pointAlong(route.line, at + 40);
@@ -1637,11 +1668,17 @@ export class HeliDropSim extends MissionSim {
     if (wait) this.leadStatus(wait);
     else this.leadStatus(`AI Lead guiding · ${stop ? `next: ${stop.name}` : 'to the valley pickup'}`);
     const stopping = !!wait && dist(goal, s.player.pos) < 30;
-    // Through the timber and on technical ground it slows right down; on open snow a moderate pace, no more.
-    const tight = terrainAt(s.player.pos) !== 'rideable' || wildForest(s.player.pos.x, s.player.pos.y) > 0.3 || inCouloir(s.player.pos);
-    const limit = tight ? 20 : 30;
-    const aim = stopping ? s.player.pos : wayAround(s.player.pos, goal);
-    stepRide(ride, { steer: stopping ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: stopping || ride.speed > limit, target: null, through: true, pace: GROUP.aiPace }, this.snow, dt);
+    // An expert's pace: quick on open snow, through light trees round the trunks, steadier in thick timber and on
+    // technical ground, and in the group's own pace when it has been held down.
+    const forest = wildForest(s.player.pos.x, s.player.pos.y);
+    const tight = terrainAt(s.player.pos) !== 'rideable' || forest > GROUP.ai.dense || inCouloir(s.player.pos);
+    const limit = (tight ? GROUP.ai.tight : forest > 0.3 ? GROUP.ai.light : GROUP.ai.open) * (hd.order === 'slow' ? GROUP.slowPace : 1);
+    const aim = stopping || jumping || ride.air ? (stopping ? s.player.pos : goal) : wayAround(s.player.pos, goal);
+    const out = stepRide(ride, {
+      steer: stopping ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: stopping || ride.speed > (jumping ? Math.max(limit, 40) : limit), target: null, through: true,
+      pace: GROUP.aiPace, naturalJumps: jumping || !!ride.air,
+    }, this.snow, dt);
+    this.leadRode(out);
     s.player.pos = { ...ride.pos };
     s.player.facing = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
     s.player.moving = ride.speed > 1.5;
@@ -1976,9 +2013,19 @@ export class HeliDropSim extends MissionSim {
         continue;
       }
       let allowed = gathering ? this.leadArc - GROUP.gather * (rank + 1) : this.leadArc - this.gapFor(rank);
-      // One at a time: nobody goes until the rider ahead is at the stop, as the regroup counts them.
-      if (hd.spacing === 'one-at-a-time' && ahead && stop && !this.atStop(ahead.pos, stop)) {
-        allowed = Math.min(allowed, this.riders[ahead.id].arc - GROUP.gap['one-at-a-time']);
+      // The couloir: on any route, whatever was called, nobody drops into the narrows or rides them close behind the
+      // rider ahead, so nobody's sluff runs onto anyone. Entering, they wait at the top until the one ahead is far enough down.
+      const nearCouloir = (pos: Vec, arc: number, speed: number): boolean =>
+        inCouloir(pos) || inCouloir(this.trailPoint(Math.min(this.leadArc, arc + Math.max(GROUP.lookahead, speed * GROUP.couloirLook))));
+      const entering = nearCouloir(g.pos, r.arc, ride.speed);
+      const aheadIn = !!ahead && nearCouloir(ahead.pos, this.riders[ahead.id].arc, ahead.speed);
+      if (entering && ahead && aheadIn) allowed = Math.min(allowed, this.riders[ahead.id].arc - GROUP.couloirGap);
+      // One at a time: nobody goes until the rider ahead is at the stop, as the regroup counts them. Into the couloir
+      // it is as the call says: each goes when the one ahead is out of the narrows.
+      if (hd.spacing === 'one-at-a-time' && ahead && stop) {
+        const narrows = entering || aheadIn;
+        const clear = narrows ? !aheadIn || ahead.pos.y > FANG.pinch + GROUP.narrowsOut : this.atStop(ahead.pos, stop);
+        if (!clear) allowed = Math.min(allowed, this.riders[ahead.id].arc - (narrows ? GROUP.couloirGap : GROUP.gap['one-at-a-time']));
       }
       let hold = hd.order === 'hold' || r.arc >= allowed - 4 || (!!ahead && dist(ahead.pos, g.pos) < 14 && this.riders[ahead.id].arc > r.arc);
       // Each rider sets off a beat after the one ahead, in their own time: nobody moves in step.
@@ -1988,14 +2035,22 @@ export class HeliDropSim extends MissionSim {
         hold = true;
       }
       if (r.walkTo) {
-        // Skis off and walking it: up a short rise, or out of a hole nobody can ride out of.
+        // Skating it out along the Lead's track: across a flat or up a short rise. They go on until the snow ahead
+        // tips down again (or the track says wait), then glide off it at a skating speed, not from a standstill.
         const before = g.pos;
-        g.pos = moveThrough(g.pos, this.walk(g.pos, r.walkTo, dt, 22), OBSTACLE.rider, false).pos;
+        const next = this.trailPoint(Math.min(allowed, r.arc + GROUP.lookahead));
+        if (dist(next, g.pos) > 8) r.walkTo = next;
+        g.pos = moveThrough(g.pos, this.walk(g.pos, r.walkTo, dt, GROUP.skate.speed), OBSTACLE.rider, false).pos;
         g.mode = 'walking';
-        if (dist(g.pos, r.walkTo) < 6 || dist(before, g.pos) < 0.05) {
+        const way = normalize(sub(r.walkTo, g.pos));
+        if (Math.hypot(way.x, way.y) > 0.5) g.facing = way;
+        const fall = (terrainHeight(g.pos.x, g.pos.y) - terrainHeight(g.pos.x + g.facing.x * 20, g.pos.y + g.facing.y * 20)) / 20;
+        const done = hold || dist(g.pos, r.walkTo) < 6 || dist(before, g.pos) < 0.05 || fall > GROUP.skate.grade;
+        if (done) {
           r.walkTo = null;
           r.stuck = 0;
           r.ride = newRide(g.kind, g.pos, g.facing);
+          if (!hold && fall > GROUP.skate.grade) r.ride.speed = GROUP.skate.off;
         }
         continue;
       }
@@ -2034,7 +2089,9 @@ export class HeliDropSim extends MissionSim {
       }
       // Through the trees an expert looks ahead and picks the gap: round the next trunk or log on their line, at a
       // pace their precision holds. Off a feature they are committed to, the line is the feature's.
-      const timber = wildForest(ride.pos.x, ride.pos.y) > 0.3 || inCouloir(ride.pos);
+      // The timber read ahead as well as underfoot: an expert is down to their tree pace by the time they are in it.
+      const lookTo = Math.max(20, ride.speed * 1.1);
+      const timber = wildForest(ride.pos.x, ride.pos.y) > 0.3 || wildForest(ride.pos.x + Math.cos(ride.heading) * lookTo, ride.pos.y + Math.sin(ride.heading) * lookTo) > 0.3;
       // A log across their line that the Lead hopped: they hop it too, timed to be over it at the top of the hop.
       // Any other log, and every trunk, they ride round.
       let hop: number | undefined;
@@ -2045,7 +2102,10 @@ export class HeliDropSim extends MissionSim {
         aim = track;
         if (hopNow(log.gap, log.span, log.height, ride.speed)) hop = hopKick(log.height, log.gap, log.span, ride.speed, ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) });
       } else if (!jump && !hold) aim = wayAround(ride.pos, aim);
-      if (timber && ride.speed > GROUP.timberSpeed + 14 * style.precision) brake = true;
+      if (timber && !entering && ride.speed > GROUP.timberSpeed + 14 * style.precision) brake = true;
+      // Into the couloir and down it under control, and never run away with it on the open slope above.
+      if (entering && ride.speed > GROUP.couloirSpeed + 10 * style.precision) brake = true;
+      if (ride.speed > GROUP.openSpeed) brake = true;
       const deep = ride.surface === 'deep';
       const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1) * (deep ? style.powder : 1) * (1 - 0.15 * this.fatigue(g.id));
       const steer = hold ? { x: 0, y: 0 } : sub(aim, ride.pos);
@@ -2068,8 +2128,8 @@ export class HeliDropSim extends MissionSim {
         this.fatality(g.id, cliff, g.pos);
         return;
       }
-      // Asked to go and going nowhere: walk it.
-      if (!hold && ride.speed < 0.6 && dist(aim, g.pos) > 20) r.stuck += dt;
+      // Asked to go and getting nowhere (stalled, or pushing and sliding back): skate it out.
+      if (!hold && !ride.air && ride.speed < 4 && (dist(aim, g.pos) > 20 || allowed - r.arc > 30)) r.stuck += dt;
       else r.stuck = 0;
       if (r.stuck > GROUP.stuckWalk) r.walkTo = aim;
       this.watchHazards(g, r, dt);
@@ -2834,8 +2894,11 @@ export class HeliDropSim extends MissionSim {
   private stepMoxie(dt: number): void {
     const s = this.state;
     const p = s.player;
+    // On the descent, following on her own, Moxie is the sweep: she keeps behind the last guest, not at the Lead's
+    // heel, so nobody at the back is ever out of sight of the team. Sent to search, she goes where she is sent.
+    const sweep = this.sweepAnchor();
     this.stepMoxieControl(dt, {
-      playerPos: p.pos, playerFacing: p.facing, playerMode: p.mode, catPos: s.cat.pos,
+      playerPos: sweep?.pos ?? p.pos, playerFacing: sweep?.facing ?? p.facing, playerMode: p.mode, catPos: s.cat.pos,
       truth: this.moxieTruth(),
       emit: (e) => this.emit(e),
       say: (text) => this.say('Moxie', text, 'dog'),
@@ -2852,6 +2915,17 @@ export class HeliDropSim extends MissionSim {
       },
     });
     this.stepMoxieResume();
+    if (sweep && s.moxie.state === 'heel') s.moxie.cue = `Sweeping behind ${sweep.name}`;
+  }
+
+  /** Where Moxie sweeps from: the last guest on the Lead's track, while the Lead has the controls on the descent. */
+  private sweepAnchor(): { pos: Vec; facing: Vec; name: string } | null {
+    const s = this.state;
+    if (this.hd.stage !== 'descent' || s.control.owner !== 'lead' || s.moxie.state !== 'heel') return null;
+    const active = this.activeGuests();
+    if (!active.length) return null;
+    const last = active.reduce((a, b) => (this.riders[b.id].arc < this.riders[a.id].arc ? b : a));
+    return { pos: last.pos, facing: last.facing, name: last.name.split(' ')[0] };
   }
 
   private stepDescent(dt: number): void {

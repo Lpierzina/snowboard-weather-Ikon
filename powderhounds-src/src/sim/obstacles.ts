@@ -367,23 +367,71 @@ function wallNodes(w: Wall, radius: number): Vec[] {
 }
 
 /** The first point to steer for on the shortest way round one wall. */
+/**
+ * A wall's corner points for one rider size, and which corner can be ridden straight to from which: both are fixed for
+ * a wall, so they are worked out once (each pair the first time it is asked about), not every step a rider rounds it.
+ */
+const WALL_GRAPHS = new WeakMap<Wall, Map<number, { nodes: Vec[]; seen: Int8Array }>>();
+function wallGraph(w: Wall, radius: number): { nodes: Vec[]; seen: Int8Array } {
+  let byRadius = WALL_GRAPHS.get(w);
+  if (!byRadius) WALL_GRAPHS.set(w, (byRadius = new Map()));
+  let graph = byRadius.get(radius);
+  if (!graph) {
+    const nodes = wallNodes(w, radius);
+    graph = { nodes, seen: new Int8Array(nodes.length * nodes.length) };
+    byRadius.set(radius, graph);
+  }
+  return graph;
+}
+
 function roundWall(w: Wall, from: Vec, to: Vec, radius: number): Vec {
-  const nodes = [from, ...wallNodes(w, radius), to];
+  // A target in the rock itself cannot be reached by any way round (every leg ends inside the wall): ride for it as it is.
+  const end = closestPointOnPolyline(to, w.line);
+  if (end.distance < w.half(end.along) + radius) return to;
+  const graph = wallGraph(w, radius);
+  const corners = graph.nodes.length;
+  const nodes = [from, ...graph.nodes, to];
+  // Corner to corner is looked up (0 not yet known, 1 blocked, 2 clear); anything from the rider or to the target is not.
+  const blocked = (a: number, b: number): boolean => {
+    if (a === 0 || b === nodes.length - 1) return wallBlocks(w, nodes[a], nodes[b], radius);
+    const k = (a - 1) * corners + (b - 1);
+    if (graph.seen[k] === 0) graph.seen[k] = wallBlocks(w, nodes[a], nodes[b], radius) ? 1 : 2;
+    return graph.seen[k] === 1;
+  };
   const last = nodes.length - 1;
   const cost = new Array<number>(nodes.length).fill(Infinity);
   const via = new Array<number>(nodes.length).fill(-1);
   const done = new Array<boolean>(nodes.length).fill(false);
+  const bad = new Set<number>();
+  const span = (a: number, b: number): number => Math.hypot(nodes[b].x - nodes[a].x, nodes[b].y - nodes[a].y);
   cost[0] = 0;
+  // Shortest way round, checking a leg against the wall only when it would be settled on: most legs never need it.
   for (;;) {
     let at = -1;
     for (let i = 0; i < nodes.length; i++) if (!done[i] && cost[i] < Infinity && (at < 0 || cost[i] < cost[at])) at = i;
-    if (at < 0 || at === last) break;
+    if (at < 0) break;
+    if (at !== 0 && blocked(via[at], at)) {
+      // That leg runs into the rock: take the best other settled point this one can be reached from, and look again.
+      bad.add(via[at] * nodes.length + at);
+      cost[at] = Infinity;
+      via[at] = -1;
+      for (let d = 0; d < nodes.length; d++) {
+        if (!done[d] || bad.has(d * nodes.length + at)) continue;
+        const c = cost[d] + span(d, at);
+        if (c < cost[at]) {
+          cost[at] = c;
+          via[at] = d;
+        }
+      }
+      continue;
+    }
+    if (at === last) break;
     done[at] = true;
     for (let j = 1; j < nodes.length; j++) {
       if (done[j] || j === at) continue;
-      const step = Math.hypot(nodes[j].x - nodes[at].x, nodes[j].y - nodes[at].y);
-      if (cost[at] + step >= cost[j] || wallBlocks(w, nodes[at], nodes[j], radius)) continue;
-      cost[j] = cost[at] + step;
+      const c = cost[at] + span(at, j);
+      if (c >= cost[j]) continue;
+      cost[j] = c;
       via[j] = at;
     }
   }
