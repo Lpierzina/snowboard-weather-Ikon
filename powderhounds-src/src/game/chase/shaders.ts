@@ -84,8 +84,8 @@ uniform vec4 uHole;       // centre x, y, half side, on: ground a finer level dr
 uniform vec4 uDog;        // x, y, heading, shadow strength
 uniform vec4 uScent;      // x, y, strength, time
 uniform vec4 uDig;        // x, y, progress, heading
-uniform vec4 uSled[6];     // where each machine's shadow falls (three snowmobiles, the snowcat, two rescue sleds): x, y, strength
-uniform vec4 uSledAxis[6]; // its length and its width as map directions, each over its half extent
+uniform vec4 uSled[7];     // where each machine's shadow falls (three snowmobiles, the snowcat, two rescue sleds, the helicopter): x, y, strength
+uniform vec4 uSledAxis[7]; // its length and its width as map directions, each over its half extent
 in vec3 vWorld;
 in vec3 vNormal;
 in float vDist;
@@ -162,7 +162,7 @@ void main() {
   vec2 local = vec2(off.x * c + off.y * s, -off.x * s + off.y * c) / vec2(25.0, 10.5);
   float pool = (1.0 - smoothstep(0.35, 1.0, length(local))) * uDog.w;
   // A snowmobile's: squarer than hers, and nearly as dark as the machine under its tunnel.
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < 7; i++) {
     vec2 from = p - uSled[i].xy;
     vec2 q = vec2(dot(from, uSledAxis[i].xy), dot(from, uSledAxis[i].zw));
     q *= q;

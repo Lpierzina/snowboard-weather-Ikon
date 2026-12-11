@@ -7,6 +7,7 @@
 import type { Vec } from '../sim/geometry';
 import type { Surface } from '../sim/snow';
 import type { MissionState } from '../sim/types';
+import type { AircraftPose } from './chase/aircraft';
 import { RESCUE_SLED, type RescueSledPose } from './chase/rescue-sled';
 import type { SnowcatPose } from './chase/snowcat';
 import { snowmobileHitch, type SnowmobilePose } from './chase/snowmobile';
@@ -25,6 +26,9 @@ export const SURFACE_POWDER: Record<Surface, number> = { groomed: 0.1, 'wind-pac
 
 /** The helmets of the tour's guests, in outfit order (art/atlas.ts): the hat of whoever is in the sled. */
 const GUEST_HATS = [0xf2c14e, 0xe8eef6, 0x5b6f96, 0x3f6ea8, 0x22324e, 0xe58fb1, 0xe5484d, 0xff9ec2, 0x2a3550, 0x49d6c4] as const;
+
+/** How high the field view draws the helicopter at the top of its climb (WorldScene: altitude 1). */
+const AIRCRAFT_DRAWN = 460;
 
 /** How a sled is made fast: how far its middle trails the point it is pulled by, and how high a hand holds a rope. */
 export const TOW = {
@@ -57,8 +61,10 @@ export interface VehiclePoses {
   snowmobiles: SnowmobilePose[];
   snowcats: SnowcatPose[];
   rescueSleds: RescueSledPose[];
+  /** The helicopter, whichever flight it is on, while it is over this mountain. */
+  aircraft: AircraftPose[];
   /** Which of the scene's own sprites these stand in for. */
-  solid: { lead: 'ridden' | 'parked' | null; tomas: boolean; cat: boolean; patientSled: boolean; tourSled: boolean };
+  solid: { lead: 'ridden' | 'parked' | null; tomas: boolean; cat: boolean; patientSled: boolean; tourSled: boolean; heli: boolean };
 }
 
 /** Something that goes where the rules put it: its speed and its turning are what it has just been seen to do. */
@@ -134,13 +140,16 @@ export class Trailer {
 }
 
 export class VehiclePoser {
-  readonly poses: VehiclePoses = { lead: null, tomas: null, snowmobiles: [], snowcats: [], rescueSleds: [], solid: { lead: null, tomas: false, cat: false, patientSled: false, tourSled: false } };
+  readonly poses: VehiclePoses = { lead: null, tomas: null, snowmobiles: [], snowcats: [], rescueSleds: [], aircraft: [], solid: { lead: null, tomas: false, cat: false, patientSled: false, tourSled: false, heli: false } };
   private readonly tomas = new Tracked();
   private readonly cat = new Tracked();
   private readonly patientSled = new Trailer();
   private readonly tourSled = new Trailer();
   private tomasYaw = 0;
   private stamp = NaN;
+  /** The resort's helicopter has no heading of its own: it is drawn facing the way it has been seen to go. */
+  private readonly heli = new Tracked();
+  private readonly heliWas = { x: NaN, y: NaN };
 
   /**
    * The machines as they are at `now`. Asked again for the same moment it answers as it did, so the follow
@@ -298,7 +307,36 @@ export class VehiclePoser {
       this.tourSled.drop();
       out.solid.tourSled = false;
     }
+    this.aircraft(s, dt, out, reduced);
     return out;
+  }
+
+  /** The helicopter: Heli-Drop's own aircraft as it flies, or the resort's medevac, the height of it as the field view draws it. */
+  private aircraft(s: MissionState, dt: number, out: VehiclePoses, reduced: boolean): void {
+    out.aircraft.length = 0;
+    const hd = s.heliDrop ?? null;
+    const h: MissionState['heli'] | undefined = s.heli;
+    const flying = !!h && (h.state === 'inbound' || h.state === 'landed' || h.state === 'departing');
+    if (hd) {
+      const craft = hd.heli;
+      if (craft.region === hd.region && flying) {
+        out.aircraft.push({ id: 'heli-drop', x: craft.pos.x, y: craft.pos.y, heading: craft.heading, agl: craft.agl, rotor: craft.rotor, speed: craft.speed, door: craft.doorOpen, reduced });
+      }
+    } else if (h && flying) {
+      const was = this.heliWas;
+      const dx = h.pos.x - was.x;
+      const dy = h.pos.y - was.y;
+      const moving = Number.isFinite(dx + dy) && Math.hypot(dx, dy) > 0.05;
+      this.heli.follow(h.pos, moving ? { x: dx, y: dy } : { x: Math.cos(this.heli.heading), y: Math.sin(this.heli.heading) }, dt, 1.5);
+      was.x = h.pos.x;
+      was.y = h.pos.y;
+      out.aircraft.push({ id: 'medevac', x: h.pos.x, y: h.pos.y, heading: this.heli.heading, agl: h.altitude * AIRCRAFT_DRAWN, rotor: 1, reduced });
+    }
+    if (!out.aircraft.length) {
+      this.heli.drop();
+      this.heliWas.x = NaN;
+    }
+    out.solid.heli = out.aircraft.length > 0;
   }
 
   /** Forgets what it has seen: a new shift, a restart. */
@@ -312,6 +350,8 @@ export class VehiclePoser {
     this.cat.drop();
     this.patientSled.drop();
     this.tourSled.drop();
+    this.heli.drop();
+    this.heliWas.x = NaN;
     this.tomasYaw = 0;
   }
 }

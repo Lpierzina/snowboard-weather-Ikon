@@ -4,6 +4,7 @@
 // and never answers back: a machine goes where the rules put it.
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
+import { AIRCRAFT, AIRCRAFT_MAX_VERTICES, AircraftMesh, type AircraftBuild, type AircraftPose } from './aircraft';
 import { clamp, type SolidMachine } from './machine-mesh';
 import { RESCUE_SLED, RESCUE_SLED_MAX_VERTICES, RescueSledMesh, rescueSledLook, type RescueSledBuild, type RescueSledPose } from './rescue-sled';
 import { CAT_MAX_VERTICES, SNOWCAT, SnowcatMesh, type SnowcatBuild, type SnowcatPose } from './snowcat';
@@ -12,16 +13,19 @@ import { FX, FX_GROUND, FX_SHEET, FxTrace, SnowmobileEffects, type FxList, type 
 /** The most drawn solid at once. Any more are left to the scene's sprites. */
 export const MAX_SNOWCATS = 1;
 export const MAX_RESCUE_SLEDS = 2;
+export const MAX_AIRCRAFT = 1;
 /** Beyond the first distance from the lens a machine is built at low detail; beyond the second it is not built. */
 export const CAT_RANGE = { detail: 760, far: 3400 } as const;
 export const RESCUE_SLED_RANGE = { detail: 380, far: 2200 } as const;
+export const AIRCRAFT_RANGE = { detail: 900, far: 5200 } as const;
 
 /** Where each machine's vertices start in the one buffer they share, and how many it may hold. */
 export const MACHINE_SLOTS: readonly { first: number; capacity: number }[] = [
   ...Array.from({ length: MAX_SNOWCATS }, (_, i) => ({ first: i * CAT_MAX_VERTICES, capacity: CAT_MAX_VERTICES })),
   ...Array.from({ length: MAX_RESCUE_SLEDS }, (_, i) => ({ first: MAX_SNOWCATS * CAT_MAX_VERTICES + i * RESCUE_SLED_MAX_VERTICES, capacity: RESCUE_SLED_MAX_VERTICES })),
+  ...Array.from({ length: MAX_AIRCRAFT }, (_, i) => ({ first: MAX_SNOWCATS * CAT_MAX_VERTICES + MAX_RESCUE_SLEDS * RESCUE_SLED_MAX_VERTICES + i * AIRCRAFT_MAX_VERTICES, capacity: AIRCRAFT_MAX_VERTICES })),
 ];
-export const MACHINE_VERTICES = MAX_SNOWCATS * CAT_MAX_VERTICES + MAX_RESCUE_SLEDS * RESCUE_SLED_MAX_VERTICES;
+export const MACHINE_VERTICES = MAX_SNOWCATS * CAT_MAX_VERTICES + MAX_RESCUE_SLEDS * RESCUE_SLED_MAX_VERTICES + MAX_AIRCRAFT * AIRCRAFT_MAX_VERTICES;
 
 /** One belt of the snowcat, as the snow it disturbs: thrown off the back of it, pushed aside at the front, pressed under it. */
 export const CAT_SHAPE: FxShape = {
@@ -451,6 +455,99 @@ export class RescueSledActor implements SolidMachine {
   }
 }
 
+/** The helicopter, kept under its id while the scene goes on drawing it. */
+export class AircraftActor implements SolidMachine {
+  id = '';
+  readonly mesh = new AircraftMesh();
+  version = 0;
+  x = 0;
+  y = 0;
+  /** The snow under it: its shadow lies there, and its height is counted from there. */
+  ground = 0;
+  heading = 0;
+  readonly plane = new Float32Array(3);
+  readonly pack = 0;
+  readonly reach = 1;
+  agl = 0;
+  pitch = 0;
+  roll = 0;
+  speed = 0;
+  yawRate = 0;
+  /** How far round the main and the tail rotors have turned, and how fast they turn now (0..1). */
+  blades = 0;
+  tail = 0;
+  rotor = 0;
+  seenAt = -Infinity;
+  frame = -1;
+  private fresh = true;
+  private readonly built = new Float64Array(12).fill(NaN);
+  private readonly now = new Float64Array(12);
+  private readonly input: AircraftBuild = { heading: 0, pitch: 0, roll: 0, agl: 0, blades: 0, tail: 0, rotor: 0, door: false, low: false, ground: () => 0 };
+
+  take(id: string): void {
+    this.id = id;
+    this.fresh = true;
+    this.built.fill(NaN);
+  }
+
+  step(pose: AircraftPose, dt: number, time: number, low: boolean, groundAt: (x: number, y: number) => number): boolean {
+    const jumped = Math.hypot(pose.x - this.x, pose.y - this.y) > 600;
+    const fresh = this.fresh || jumped || time - this.seenAt > 1.5;
+    this.fresh = false;
+    this.seenAt = time;
+    const ease = (rate: number): number => (fresh ? 1 : 1 - Math.exp(-dt * rate));
+    const cos = Math.cos(pose.heading);
+    const sin = Math.sin(pose.heading);
+    const covered = fresh || dt <= 0 ? 0 : ((pose.x - this.x) * cos + (pose.y - this.y) * sin) / dt;
+    this.speed = pose.speed ?? toward(this.speed, clamp(covered, -600, 600), ease(4));
+    const turned = fresh || dt <= 0 ? 0 : wrap(pose.heading - this.heading) / dt;
+    this.yawRate = toward(this.yawRate, clamp(turned, -2, 2), ease(5));
+    const x = (this.x = pose.x);
+    const y = (this.y = pose.y);
+    const heading = (this.heading = pose.heading);
+    const base = (this.ground = groundAt(x, y));
+    this.agl = Math.max(0, pose.agl);
+    const flying = this.agl > 2;
+    // Nose down as it goes forward, banked into a turn; level on its skids.
+    this.pitch = toward(this.pitch, flying ? -clamp(this.speed / 1400, -0.06, 0.2) : 0, ease(3));
+    this.roll = toward(this.roll, flying ? clamp(this.yawRate * 0.35 * clamp(Math.abs(this.speed) / 200, 0, 1), -0.35, 0.35) : 0, ease(3));
+    this.rotor = toward(this.rotor, clamp(pose.rotor, 0, 1), ease(2.5));
+    const turn = Math.PI * 2 * AIRCRAFT.spin * this.rotor * (pose.reduced ? 0.25 : 1) * Math.max(0, dt);
+    this.blades = (this.blades + turn) % (Math.PI * 2);
+    this.tail = (this.tail + turn * 3.2) % (Math.PI * 2);
+    // Its shadow lies on the snow under it.
+    const under = (lx: number, ly: number): number => groundAt(x + lx * cos + ly * sin, y + lx * sin - ly * cos) - base;
+    const climb = (under(40, 0) - under(-40, 0)) / 80;
+    const bank = (under(0, 20) - under(0, -20)) / 40;
+    this.plane[0] = climb * cos + bank * sin;
+    this.plane[1] = climb * sin - bank * cos;
+    this.plane[2] = 0;
+
+    const b = this.input;
+    b.heading = heading;
+    b.pitch = this.pitch;
+    b.roll = this.roll;
+    b.agl = this.agl;
+    b.blades = this.blades;
+    b.tail = this.tail;
+    b.rotor = this.rotor;
+    b.door = !!pose.door;
+    b.low = low;
+    b.ground = (dx, dy) => groundAt(x + dx, y + dy) - base;
+    const now = this.now;
+    now[0] = x; now[1] = y; now[2] = heading; now[3] = b.pitch; now[4] = b.roll; now[5] = b.agl; now[6] = base;
+    now[7] = b.blades; now[8] = b.tail; now[9] = b.rotor; now[10] = b.door ? 1 : 0; now[11] = low ? 1 : 0;
+    let same = true;
+    for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
+    if (!same) {
+      this.built.set(now);
+      this.mesh.build(b);
+      this.version = ++versions;
+    }
+    return !same;
+  }
+}
+
 /** What a view asks of the machines it draws: where each is in its buffer, and the machine. */
 export interface MachineDraw { slot: number; machine: SolidMachine }
 
@@ -462,6 +559,8 @@ export class MachineVisuals {
   readonly shown: MachineDraw[] = [];
   readonly shownCats: SnowcatActor[] = [];
   readonly shownSleds: RescueSledActor[] = [];
+  readonly aircraft: readonly AircraftActor[] = Array.from({ length: MAX_AIRCRAFT }, () => new AircraftActor());
+  readonly shownAircraft: AircraftActor[] = [];
   /** Their own snow, kept apart from the snowmobiles': neither can starve the other. Null draws them without any. */
   readonly effects: SnowmobileEffects | null;
   /** For the performance panel and the checks. */
@@ -479,6 +578,10 @@ export class MachineVisuals {
     return this.shownCats.find((actor) => actor.id === id) ?? null;
   }
 
+  flying(id: string): AircraftActor | null {
+    return this.shownAircraft.find((actor) => actor.id === id) ?? null;
+  }
+
   rescueSled(id: string): RescueSledActor | null {
     return this.shownSleds.find((actor) => actor.id === id) ?? null;
   }
@@ -489,7 +592,7 @@ export class MachineVisuals {
    * Left out, every machine is built as `low` says.
    */
   update(cats: readonly SnowcatPose[] | undefined, sleds: readonly RescueSledPose[] | undefined, time: number, low: boolean,
-    groundAt: (x: number, y: number) => number, eye?: ArrayLike<number>): void {
+    groundAt: (x: number, y: number) => number, eye?: ArrayLike<number>, aircraft?: readonly AircraftPose[]): void {
     const started = performance.now();
     if (this.time >= 0 && time < this.time - 1e-6) this.reset();
     const dt = this.time < 0 ? 0 : clamp(time - this.time, 0, 0.1);
@@ -503,6 +606,7 @@ export class MachineVisuals {
     this.shown.length = 0;
     this.shownCats.length = 0;
     this.shownSleds.length = 0;
+    this.shownAircraft.length = 0;
     this.traces.length = 0;
     let rebuilt = 0;
     let vertices = 0;
@@ -535,6 +639,20 @@ export class MachineVisuals {
       this.shownSleds.push(actor);
       this.shown.push({ slot: MAX_SNOWCATS + this.sleds.indexOf(actor), machine: actor });
       this.traces.push(actor.trace);
+    }
+    const flown = Math.min(MAX_AIRCRAFT, aircraft?.length ?? 0);
+    for (let i = 0; i < flown; i++) {
+      const pose = (aircraft as readonly AircraftPose[])[i];
+      if (!Number.isFinite(pose.x + pose.y + pose.heading + pose.agl)) continue;
+      const away = eye ? Math.hypot(pose.x - eye[0], pose.y - eye[1]) : 0;
+      if (away > AIRCRAFT_RANGE.far) continue;
+      const actor = claim(this.aircraft, pose.id, this.frame);
+      if (!actor) continue;
+      actor.frame = this.frame;
+      if (actor.step(pose, dt, time, low || away > AIRCRAFT_RANGE.detail, groundAt)) rebuilt++;
+      vertices += actor.mesh.count;
+      this.shownAircraft.push(actor);
+      this.shown.push({ slot: MAX_SNOWCATS + MAX_RESCUE_SLEDS + this.aircraft.indexOf(actor), machine: actor });
     }
     effects?.step(dt);
     const stats = this.stats;
@@ -569,10 +687,12 @@ export class MachineVisuals {
   reset(): void {
     for (const actor of this.cats) actor.take('');
     for (const actor of this.sleds) actor.take('');
+    for (const actor of this.aircraft) actor.take('');
     this.effects?.clear();
     this.shown.length = 0;
     this.shownCats.length = 0;
     this.shownSleds.length = 0;
+    this.shownAircraft.length = 0;
     this.traces.length = 0;
     this.time = -1;
   }
@@ -591,4 +711,4 @@ function claim<T extends Claimed>(actors: readonly T[], id: string, frame: numbe
   return spare;
 }
 
-export { RESCUE_SLED };
+export { AIRCRAFT, RESCUE_SLED };
