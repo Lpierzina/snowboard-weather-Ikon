@@ -114,6 +114,14 @@ const hazards = await page.evaluate(async () => {
   await place('above Apron Ledge, 40 units up the run-in', { x: d.lip.x - d.forward.x * 40, y: d.lip.y - d.forward.y * 40 }, d.forward, 1);
   // Ridden with the pad as a player would: RT held to tuck and run straight, A at the lip (A jumps at a takeoff) and
   // A again in the air for the trick.
+  // Software WebGL draws about ten frames a second here, which is most of a small drop's flight in one frame. For
+  // this sequence the sim's step is scaled to a quarter, as `?speed=0.25` does, so the pad is read every few hundredths of a second as it would be at
+  // full frame rate. The physics and the input path are unchanged; the speed goes back after the landing.
+  await page.evaluate(() => {
+    const sim = window.__powderhoundsFixture;
+    const step = Object.getPrototypeOf(sim).step;
+    sim.step = (dt) => step.call(sim, dt * 0.25);
+  });
   await page.evaluate((d) => { window.__powderhoundsFixture.state.player.ride.speed = d.minSpeed + 6; }, d);
   const atLip = await page.evaluate(async (d) => {
     const sim = window.__powderhoundsFixture;
@@ -124,7 +132,9 @@ const hazards = await page.evaluate(async () => {
       const p = sim.state.player;
       if (p.ride?.air) return 'flew';
       const along = (p.pos.x - d.lip.x) * d.forward.x + (p.pos.y - d.lip.y) * d.forward.y;
-      if (along > -6) {
+      // A pop about five units before the lip carries the half second a grab wants; the page reads the pad a frame
+      // or two after the press, so it goes down a little earlier.
+      if (along > -8) {
         pad.buttons[0] = 1;
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
@@ -156,7 +166,8 @@ const hazards = await page.evaluate(async () => {
         return { flew, tricked: true, name: ride.trick.id, height: ride.air?.height ?? 0 };
       }
       if (flew && !ride?.air) break;
-      pad.buttons[0] = sim.canTrickRide() ? 1 - pad.buttons[0] : 0;
+      // A goes down on the first frame a trick can start (the press is the edge) and stays down through it.
+      pad.buttons[0] = sim.canTrickRide() ? 1 : 0;
       await new Promise(requestAnimationFrame);
     }
     pad.buttons[0] = 0;
@@ -170,6 +181,7 @@ const hazards = await page.evaluate(async () => {
   await frames(6);
   await shot('f04-drop-landing');
   console.log('landed', JSON.stringify(await page.evaluate(() => window.__powderhoundsFixture.hd.freeride.lastTrick)));
+  await page.evaluate(() => { delete window.__powderhoundsFixture.step; });
 }
 
 // Downed timber in the glades, across the way.
