@@ -661,11 +661,12 @@ export class App {
     let closes = false;
     switch (cmd) {
       case 'meet': result = sim.meetGuest(id); break;
+      case 'checkin': result = sim.checkIn(id); break;
       case 'check': result = sim.checkGuest(id, b as GearCheck); break;
       case 'fix': result = sim.fixGuest(id, b as GearCheck); break;
       case 'moxie': result = sim.readyMoxie(); break;
       case 'briefing': result = sim.takeBriefing(); break;
-      case 'board': result = sim.board(); closes = true; break;
+      case 'board': result = sim.boardNow(); closes = true; break;
       case 'explained': sim.dismissExplanation(); this.sound.play('click'); return;
       case 'explain-reset':
         resetLearned(browserStorage());

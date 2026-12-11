@@ -1988,7 +1988,9 @@ export class WorldScene extends Phaser.Scene {
    */
   private prebuildWildChase(detail: 'low' | 'high'): void {
     if (this.chases.wild || this.chaseFailed || !this.terrainProbe.available) return;
-    const transit = this.app.heli?.hd.heli.region === 'transit';
+    // Staged a piece a frame through the whole flight out, not only the moment between the mountains.
+    const hd = this.app.heli?.hd;
+    const transit = !!hd && (hd.heli.region === 'transit' || (hd.leadAboard && hd.stage !== 'return-flight'));
     if (!transit && this.wildPrebuild === null) return;
     this.wildPrebuild ??= new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild');
     const built = this.wildPrebuild.step();

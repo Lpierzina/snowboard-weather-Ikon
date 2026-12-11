@@ -1679,6 +1679,23 @@ button:focus-visible {
 .heli__guest.is-here {
   outline: 2px solid rgba(73, 214, 196, 0.7);
 }
+.heli__guest.is-done {
+  opacity: 0.72;
+}
+/* A route card's one-line key. */
+.heli__route-key {
+  margin: 2px 0;
+  font-weight: 700;
+  color: #ffd27a;
+}
+/* The one thing to do next, in a sentence, above everything else in the panel. */
+.heli__step {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border-left: 4px solid #49d6c4;
+  background: rgba(73, 214, 196, 0.14);
+  font-weight: 700;
+}
 .heli__chips {
   display: flex;
   flex-wrap: wrap;

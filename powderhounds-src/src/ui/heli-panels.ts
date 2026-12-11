@@ -6,7 +6,7 @@
 import type { App } from '../app/app';
 import type { HeliDropSim, HeliDropState, HeliRunStats } from '../sim/heli-drop';
 import { routeRemaining } from '../sim/heli-drop';
-import { GEAR_CHECKS, departureBlock } from '../sim/heli-drop-plan';
+import { GEAR_CHECKS } from '../sim/heli-drop-plan';
 import type { GearCheck } from '../sim/heli-drop-plan';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES } from '../sim/wild-mountain';
 import { clockText } from '../sim/scoring';
@@ -62,42 +62,43 @@ function explanationCard(hd: HeliDropState): string {
 
 function checklist(app: App, sim: HeliDropSim): string {
   const hd = sim.hd;
-  // One line a guest: who they are, the state of each check, and the one thing to do next with them. The findings
-  // are read out for the guest the Lead is standing with, so the list stays short enough to work with a pad.
-  const lead = app.sim.state.player.pos;
-  const nearest = hd.guests.reduce<number | null>((best, g) => {
-    const d = Math.hypot(g.pos.x - lead.x, g.pos.y - lead.y);
-    return d < 60 && (best === null || d < Math.hypot(hd.guests[best].pos.x - lead.x, hd.guests[best].pos.y - lead.y)) ? g.id : best;
-  }, null);
+  // Three steps, said plainly: check each guest in (one press does the kit and fixes it), walk to the helicopter,
+  // board. The kit's findings are shown once a guest is checked in, so what was put right is on the record.
+  const ready = (g: (typeof hd.guests)[number]): boolean => g.met && GEAR_CHECKS.every((item) => g.checks[item] === 'ready');
+  const done = hd.guests.filter(ready).length;
+  const press = app.controllerActive ? 'A' : 'E';
   const rows = hd.guests.map((g) => {
-    const here = g.id === nearest;
-    const chips = GEAR_CHECKS.map((item) => {
+    const chips = g.met ? GEAR_CHECKS.map((item) => {
       const st = g.checks[item];
-      const finding = here && g.checks.findings[item] ? ` · ${esc(g.checks.findings[item] as string)}` : '';
-      return `<span class="chip chip--${st === 'ready' ? 'open' : st === 'fault' ? 'closed' : 'unknown'}">${ITEM[item]}: ${st === 'ready' ? 'ready' : st === 'fault' ? 'fault' : 'not checked'}${finding}</span>`;
-    }).join('');
-    const fault = GEAR_CHECKS.find((item) => g.checks[item] === 'fault');
-    const todo = GEAR_CHECKS.find((item) => g.checks[item] === 'unchecked');
-    const next = !g.met
-      ? heli('meet', `Meet ${g.name.split(' ')[0]}`, { reason: sim.checkMeet(g.id), data: { a: String(g.id) } })
-      : fault
-        ? heli('fix', `Fix ${ITEM[fault].toLowerCase()}`, { reason: sim.checkFix(g.id, fault), data: { a: String(g.id), b: fault } })
-        : todo
-          ? heli('check', `Check ${ITEM[todo].toLowerCase()}`, { reason: sim.checkGearItem(g.id, todo), data: { a: String(g.id), b: todo } })
-          : '';
-    return `<li class="heli__guest${here ? ' is-here' : ''}" data-guest="${g.id}"><b>${esc(g.name)}</b> <span>${g.kind === 'board' ? 'Snowboard' : 'Skis'} · ${esc(g.ability)}</span>
-      <div class="heli__chips">${g.met ? '<span class="chip chip--open">Met</span>' : '<span class="chip chip--unknown">Not met</span>'}${chips}
+      const finding = g.checks.findings[item] ? ` · ${esc(g.checks.findings[item] as string)}` : '';
+      return `<span class="chip chip--${st === 'ready' ? 'open' : st === 'fault' ? 'closed' : 'unknown'}">${ITEM[item]}${st === 'ready' ? '' : st === 'fault' ? ': fault' : ': not checked'}${finding}</span>`;
+    }).join('') : '';
+    const next = ready(g) ? '<span class="chip chip--open">Checked in</span>'
+      : heli('checkin', `Check in ${g.name.split(' ')[0]}`, { reason: g.met ? null : sim.checkMeet(g.id), data: { a: String(g.id) } });
+    return `<li class="heli__guest${ready(g) ? ' is-done' : ''}" data-guest="${g.id}"><b>${esc(g.name)}</b> <span>${g.kind === 'board' ? 'Snowboard' : 'Skis'} · ${esc(g.ability)}</span>
+      <div class="heli__chips">${chips}
       <span class="chip chip--${g.checks.gps === 'tracking' ? 'open' : 'unknown'}" title="The operator's flight-following, not the avalanche transceiver">GPS tracking: ${g.checks.gps === 'tracking' ? 'on' : 'starts with the flight'}</span></div>
       ${next}</li>`;
   }).join('');
-  const block = departureBlock(hd.checklist, hd.guests.map((g) => g.name));
-  return `<ol class="heli__checklist">${rows}</ol>
-    <div class="heli__row">
-      ${hd.checklist.moxieReady ? '<span class="chip chip--open">Moxie: harnessed</span>' : heli('moxie', 'Ready Moxie for the cabin', { reason: sim.checkMoxieReady() })}
-      ${hd.checklist.briefing ? '<span class="chip chip--open">Pilot briefing: done</span>' : heli('briefing', 'Pilot briefing', { reason: sim.checkBriefing() })}
-      ${heli('board', 'Board the helicopter', { primary: !block, reason: sim.checkBoard() })}
-    </div>
-    <p class="panel__note">${block ? `Next: ${esc(block)}` : 'Everyone is ready to board.'}${app.controllerActive ? ' · A at a guest does the next check.' : ' · E at a guest does the next check.'}</p>`;
+  const boardReason = sim.checkBoardNow();
+  const step = done < 4 ? `1 · Walk to each guest and press ${press} to check them in (${done} of 4).`
+    : boardReason ? `2 · Walk to the helicopter. Moxie comes with you.`
+      : `3 · Press ${press} to board: Kai’s briefing, Moxie’s harness, and everyone aboard.`;
+  return `<p class="heli__step" data-heli-step>${esc(step)}</p>
+    <ol class="heli__checklist">${rows}</ol>
+    <div class="heli__row">${heli('board', 'Board the helicopter', { primary: !boardReason, reason: boardReason })}</div>`;
+}
+
+/** The one thing to do now in the aircraft, in a sentence: usually nothing but sit tight, then answer Kai, then pick a line. */
+function flightStep(app: App, sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const panel = app.controllerActive ? 'D-pad ↑, then A on your choice' : 'click your choice';
+  const text = hd.dialogue ? `Kai is asking: ${panel}.`
+    : hd.routes.length && !hd.route && hd.heli.phase === 'hover' ? `Pick your line: read each route card below, then ${app.controllerActive ? 'D-pad ↑ and A on' : 'press'} “Drop for …”. Greyed lines say why they are shut.`
+      : hd.stage === 'return-flight' ? 'Flying home. Sit tight: nothing to do until the pad.'
+        : hd.stage === 'drop' ? 'Landing on the summit. You step out with the group when the skids are down.'
+          : 'Sit tight: Kai flies you over. Watch the Wild Mountain come up; he will ask you about a recon pass.';
+  return `<p class="heli__step" data-heli-step>${esc(text)}</p>`;
 }
 
 function flight(sim: HeliDropSim): string {
@@ -115,11 +116,20 @@ function flight(sim: HeliDropSim): string {
   </div>`;
 }
 
+/** Each line in a few words: what it is like and what to watch for, so the choice reads at a glance. */
+const ROUTE_KEY: Record<string, string> = {
+  'glacier-bowl': 'Open and fast. Watch the rim slab; the Rim Cliffs under the traverse are a huck: trick to land.',
+  'eagle-spine': 'A narrow crest. Lethal cliffs all down the east flank: stay on the crest.',
+  'timber-ghost': 'Tree skiing. Dart the gaps, hop the downed logs with A, mind the tree wells.',
+  'black-fang': 'The couloir: wide at the top, an S through the pinch. Needs base authorisation and an expert group.',
+};
+
 function routeBoard(sim: HeliDropSim): string {
   const hd = sim.hd;
   const cards = hd.routes.map((r) => `<li class="heli__route" data-route="${r.id}" data-available="${r.available}">
     <b>${esc(r.name)}</b> <span class="chip">${esc(r.rating)}</span>
     <p>${esc(r.summary)}</p>
+    <p class="heli__route-key">${esc(ROUTE_KEY[r.id] ?? '')}</p>
     ${r.seen ? `<p class="panel__note">From the air: ${esc(r.seen)}</p>` : ''}
     <p class="panel__note">Hazards: ${r.hazards.map(esc).join(', ')}</p>
     ${heli('route', `Drop for ${r.name}`, { primary: r.available, reason: r.available ? null : r.reasons.join(' · '), data: { a: r.id } })}
@@ -218,11 +228,11 @@ export function heliPanel(app: App): string {
     case 'flight-out':
     case 'return-flight':
     case 'drop':
-      body = flight(sim);
+      body = flightStep(app, sim) + flight(sim);
       if (hd.routes.length && !hd.route && hd.heli.phase === 'hover') body += routeBoard(sim);
       break;
     case 'route-plan':
-      body = routeBoard(sim);
+      body = flightStep(app, sim) + routeBoard(sim);
       break;
     case 'descent':
       body = descent(app, sim);

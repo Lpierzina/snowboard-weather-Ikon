@@ -64,7 +64,7 @@ const ACTION: Record<ActionId, ActionLabel> = {
   'deliver-sled': { title: 'Deliver', note: 'Aid Station' },
   rejoin: { title: 'Bring Back', note: 'To the group' },
   handover: { title: 'Hand Over', note: 'To Tomas' },
-  'heli-meet': { title: 'Meet', note: 'Guest' },
+  'heli-meet': { title: 'Check in', note: 'Guest' },
   'heli-check': { title: 'Check', note: 'Guest kit' },
   'heli-fix': { title: 'Fix', note: 'Guest kit' },
   'heli-moxie': { title: 'Ready Moxie', note: 'Harness' },

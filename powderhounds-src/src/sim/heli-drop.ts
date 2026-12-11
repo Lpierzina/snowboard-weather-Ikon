@@ -80,6 +80,11 @@ export const HELI = {
   spindown: 4,
   /** Game seconds the cross-country leg between the two mountains takes. */
   transit: 24,
+  /**
+   * Seconds of it spent between the two pictures: the view cuts to the mountain ahead after this, and the rest of the
+   * crossing is flown in over it, the camera with the aircraft.
+   */
+  cut: 1.2,
   /** People and Moxie move to and from the door at this pace, on foot. */
   walk: 26,
   /** How close the Lead has to be to a guest, Moxie or the aircraft to act there. */
@@ -295,7 +300,7 @@ type Leg =
   | { kind: 'spool'; hold: () => string | null }
   | { kind: 'climb'; agl: number }
   | { kind: 'fly'; path: Vec[]; agl: number; speed: number; recon?: boolean }
-  | { kind: 'transit'; to: RegionId; entry: Vec; heading: number }
+  | { kind: 'transit'; to: RegionId; entry: Vec; heading: number; seconds?: number }
   | { kind: 'hover'; why: 'dialogue' | 'route' | 'weather'; until: () => boolean; hold?: () => string | null }
   | { kind: 'land'; at: LandingZoneId | 'helipad'; hold: () => string | null }
   | { kind: 'spindown' };
@@ -313,10 +318,22 @@ const SEAT_OFFSETS: readonly Vec[] = [
 const SEAT = { lead: 4, moxie: 6, patient: 5 } as const;
 
 /** Where the aircraft leaves the resort's frame and comes into the Wild Mountain's. */
-const RESORT_EXIT: readonly Vec[] = [{ x: 2600, y: 4000 }, { x: 3300, y: 3500 }, { x: 3900, y: 3100 }];
-const RESORT_ENTRY: readonly Vec[] = [{ x: 3900, y: 3100 }, { x: 3200, y: 3700 }, { x: 2500, y: 4150 }, { x: HELIPAD.pos.x + 30, y: HELIPAD.pos.y - 160 }];
-const WILD_ENTRY: Vec = { x: 4700, y: 7600 };
-const WILD_EXIT: Vec = { x: 4700, y: 8000 };
+// Out over the resort's east side and away: inside the resort's own ground, so the camera with the aircraft never stops at its edge.
+const RESORT_EXIT: readonly Vec[] = [{ x: 2600, y: 4000 }, { x: 2950, y: 3600 }, { x: 3120, y: 3200 }];
+const RESORT_ENTRY: readonly Vec[] = [{ x: 3900, y: 3100 }, { x: 3060, y: 3700 }, { x: 2500, y: 4150 }, { x: HELIPAD.pos.x + 30, y: HELIPAD.pos.y - 160 }];
+/**
+ * Where the aircraft comes into the picture on each mountain after the cut, well inside it, so the camera that rides
+ * with it is over the mountain from the first frame: up the Wild Mountain's valley, or in over the resort's east side.
+ */
+const WILD_APPROACH: Vec = { x: 2700, y: 9650 };
+const RESORT_APPROACH: Vec = { x: 3120, y: 3050 };
+
+/** The crossing between the mountains: a short cut, then in over the mountain ahead toward `next`. */
+function crossing(to: RegionId, next: Vec): Leg[] {
+  const from = to === 'wild' ? WILD_APPROACH : RESORT_APPROACH;
+  return [{ kind: 'transit', to, entry: { ...from }, heading: Math.atan2(next.y - from.y, next.x - from.x), seconds: HELI.cut }];
+}
+const WILD_EXIT: Vec = { x: 4250, y: 8000 };
 /** The recon pass: down the Fang Band, along the couloir, then up the spine. */
 const RECON_PATH: readonly Vec[] = [{ x: 3200, y: 4200 }, { x: 2160, y: 3400 }, { x: 2190, y: 2100 }, { x: 2210, y: 1500 }, { x: 2860, y: 1800 }, { x: 2900, y: 2800 }, { x: 2600, y: 1300 }];
 const SUMMIT_HOVER: Vec = { x: 2200, y: 1060 };
@@ -506,10 +523,11 @@ export class HeliDropSim extends MissionSim {
   // The helipad: meet, check, Moxie, briefing, board
   // =====================================================================================
 
-  private guestNear(range = HELI.reach): HeliGuestView | null {
+  private guestNear(range = HELI.reach, toCheck = false): HeliGuestView | null {
     let best: HeliGuestView | null = null;
     for (const g of this.hd.guests) {
       if (g.mode !== 'waiting' && g.mode !== 'arriving') continue;
+      if (toCheck && g.met && GEAR_CHECKS.every((c) => g.checks[c] === 'ready')) continue;
       const d = dist(g.pos, this.state.player.pos);
       if (d <= range && (!best || d < dist(best.pos, this.state.player.pos))) best = g;
     }
@@ -546,6 +564,51 @@ export class HeliDropSim extends MissionSim {
       this.say('Lead', 'All four here. Transceivers, helmets, radios.', 'info');
       this.explain('transceiver');
     }
+    return OK;
+  }
+
+  /**
+   * Check a guest in, in one go: meet them, look at each piece of kit, and put right on the spot whatever is wrong,
+   * looking again after each fix. What was found and fixed is read out, and every step is in the log as before.
+   */
+  checkIn(id: number): Result {
+    const g = this.hd.guests[id];
+    if (!g) return no('No such guest');
+    if (!g.met) {
+      const r = this.checkMeet(id);
+      if (r) return no(r);
+    } else if (dist(g.pos, this.state.player.pos) > HELI.reach) return no(`Walk over to ${g.name.split(' ')[0]}`);
+    if (this.atPad()) return no(this.atPad()!);
+    const first = g.name.split(' ')[0];
+    if (!g.met) {
+      g.met = true;
+      g.checks.present = true;
+      if (g.mode === 'arriving') g.mode = 'waiting';
+      this.log('crew', `Met ${g.name} at the helipad (${this.hd.guests.filter((x) => x.met).length} of 4).`);
+    }
+    const fixed: string[] = [];
+    for (const item of GEAR_CHECKS) {
+      if (g.checks[item] === 'ready') continue;
+      if (g.checks[item] === 'unchecked') {
+        const out = inspect(g.checks, item);
+        g.checks[item] = out.status;
+        g.checks.findings[item] = out.finding;
+        this.log('crew', `${item[0].toUpperCase()}${item.slice(1)} check, ${g.name}: ${out.finding}.`);
+      }
+      if (g.checks[item] === 'fault') {
+        const done = fix(g.checks, item);
+        const out = inspect(g.checks, item);
+        g.checks[item] = out.status;
+        g.checks.findings[item] = out.finding;
+        fixed.push(done);
+        this.log('crew', `${g.name}: ${done}. Rechecked: ${out.finding}.`);
+      }
+    }
+    const ready = GEAR_CHECKS.every((item) => g.checks[item] === 'ready');
+    const here = this.hd.guests.filter((x) => x.met && GEAR_CHECKS.every((item) => x.checks[item] === 'ready')).length;
+    this.toast(`${first} checked in${fixed.length ? ` · ${fixed.join(' · ')}` : ' · transceiver, helmet, radio all good'} · ${here} of 4 ready`, ready ? 'good' : 'warn');
+    this.explain('transceiver');
+    if (here === 4) this.say('Lead', 'All four checked in. To the aircraft.', 'info');
     return OK;
   }
 
@@ -648,11 +711,49 @@ export class HeliDropSim extends MissionSim {
     return block;
   }
 
+  /**
+   * What stands between the Lead at the aircraft and boarding, when the briefing and Moxie's harness are done on the
+   * way aboard: only the guests' own check-in.
+   */
+  checkBoardNow(): string | null {
+    const blocked = this.atPad();
+    if (blocked) return blocked;
+    const waiting = this.hd.guests.find((g) => !g.met || GEAR_CHECKS.some((item) => g.checks[item] !== 'ready'));
+    if (waiting) return `Check in ${waiting.name.split(' ')[0]} first`;
+    if (!this.nearAircraft()) return 'Walk to the helicopter';
+    return null;
+  }
+
+  /**
+   * At the aircraft with everyone checked in: Kai's briefing, Moxie's harness, and aboard, in one. Each is still
+   * done and recorded; nothing is skipped.
+   */
+  boardNow(): Result {
+    const reason = this.checkBoardNow();
+    if (reason) return no(reason);
+    if (!this.hd.checklist.briefing) {
+      this.hd.checklist.briefing = true;
+      this.say('Kai', 'Front of the aircraft, where I can see you. Nobody uphill of the disc, nobody past the tail. Boards and skis to me for the basket.', 'info');
+      this.log('crew', 'Pilot safety briefing received by the group.');
+    }
+    if (!this.hd.checklist.moxieReady) {
+      this.hd.checklist.moxieReady = true;
+      this.log('crew', 'Moxie harnessed for the cabin.');
+    }
+    return this.board();
+  }
+
   /** Guests board first, one at a time, then Moxie, then the Lead. The aircraft lifts when the weather lets it. */
   board(): Result {
     const reason = this.checkBoard();
     if (reason) return no(reason);
     this.explain('boarding');
+    // Skis and boards off and carried: everyone walks to the door.
+    const p = this.state.player;
+    p.mode = 'foot';
+    p.ride = null;
+    p.hike = null;
+    p.moveTarget = null;
     for (const g of this.hd.guests) g.mode = 'boarding';
     this.doorClock = 0;
     this.hd.stage = 'flight-out';
@@ -709,16 +810,30 @@ export class HeliDropSim extends MissionSim {
     const guestsIn = h.guests.every((g) => g.mode !== 'boarding');
     const s = this.state;
     if (guestsIn && !h.moxieAboard) {
-      s.moxie.pos = this.walk(s.moxie.pos, door, dt * 1.4);
+      const from = s.moxie.pos;
+      s.moxie.pos = this.walk(from, door, dt, HELI.walk * 1.2);
+      s.moxie.moving = dist(from, s.moxie.pos) > 0.01;
+      if (s.moxie.moving) s.moxie.facing = normalize(sub(door, from));
       if (dist(s.moxie.pos, door) < 5 && this.doorClock <= 0) {
+        s.moxie.moving = false;
         h.moxieAboard = true;
         h.heli.seats[SEAT.moxie] = 'moxie';
         this.doorClock = HELI.doorEvery;
       }
     }
     if (guestsIn && h.moxieAboard && !h.leadAboard) {
-      s.player.pos = this.walk(s.player.pos, door, dt);
+      // Out of the skis or off the board at the skids, and walked aboard.
+      if (s.player.mode === 'ski') {
+        s.player.mode = 'foot';
+        s.player.ride = null;
+        s.player.hike = null;
+      }
+      const from = s.player.pos;
+      s.player.pos = this.walk(from, door, dt);
+      s.player.moving = dist(from, s.player.pos) > 0.01;
+      if (s.player.moving) s.player.facing = normalize(sub(door, from));
       if (dist(s.player.pos, door) < 5 && this.doorClock <= 0) {
+        s.player.moving = false;
         h.leadAboard = true;
         h.heli.seats[SEAT.lead] = 'lead';
         s.player.mode = 'foot';
@@ -857,7 +972,7 @@ export class HeliDropSim extends MissionSim {
           h.region = 'transit';
           h.status = `Crossing to ${leg.to === 'wild' ? 'the Wild Mountain' : 'the resort'}`;
         }
-        h.transit.progress = Math.min(1, h.transit.progress + dt / HELI.transit);
+        h.transit.progress = Math.min(1, h.transit.progress + dt / (leg.seconds ?? HELI.transit));
         if (h.transit.progress >= 1) {
           h.region = leg.to;
           h.transit = null;
@@ -941,7 +1056,7 @@ export class HeliDropSim extends MissionSim {
       { kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) },
       { kind: 'climb', agl: HELI.cruiseAgl },
       { kind: 'fly', path: RESORT_EXIT.map((p) => ({ ...p })), agl: HELI.cruiseAgl, speed: HELI.cruise },
-      { kind: 'transit', to: 'wild', entry: WILD_ENTRY, heading: Math.atan2(-1, -0.6) },
+      ...crossing('wild', { x: 3900, y: 6000 }),
       { kind: 'fly', path: [{ x: 3900, y: 6000 }, { x: 3400, y: 4600 }], agl: HELI.cruiseAgl, speed: HELI.cruise },
       { kind: 'hover', why: 'dialogue', until: () => this.hd.dialogue === null },
     );
@@ -1108,7 +1223,7 @@ export class HeliDropSim extends MissionSim {
         { kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) },
         { kind: 'climb', agl: HELI.cruiseAgl },
         { kind: 'fly', path: RESORT_EXIT.map((p) => ({ ...p })), agl: HELI.cruiseAgl, speed: HELI.cruise },
-        { kind: 'transit', to: 'wild', entry: WILD_ENTRY, heading: Math.PI },
+        ...crossing('wild', { x: 3000, y: 9000 }),
       );
     } else {
       this.plan({ kind: 'climb', agl: HELI.cruiseAgl * 0.6 });
@@ -1126,7 +1241,7 @@ export class HeliDropSim extends MissionSim {
     if (spool) this.plan({ kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) }, { kind: 'climb', agl: HELI.cruiseAgl });
     this.plan(
       { kind: 'fly', path: [{ ...WILD_EXIT }], agl: HELI.cruiseAgl, speed: HELI.cruise },
-      { kind: 'transit', to: 'resort', entry: RESORT_ENTRY[0], heading: Math.PI * 0.75 },
+      ...crossing('resort', RESORT_ENTRY[1]),
       { kind: 'fly', path: RESORT_ENTRY.slice(1).map((p) => ({ ...p })), agl: HELI.cruiseAgl * 0.5, speed: HELI.approach },
       { kind: 'land', at: 'helipad', hold: () => null },
     );
@@ -1195,6 +1310,7 @@ export class HeliDropSim extends MissionSim {
     for (const g of hd.guests) {
       if (g.mode !== 'walking') continue;
       const to = spot(g.id);
+      if (dist(g.pos, to) > 1) g.facing = normalize(sub(to, g.pos));
       g.pos = this.walk(g.pos, to, dt);
       if (dist(g.pos, to) < 1) g.mode = hd.stage === 'return-flight' ? 'waiting' : 'ready';
     }
@@ -2315,7 +2431,7 @@ export class HeliDropSim extends MissionSim {
     this.plan(
       { kind: 'climb', agl: HELI.cruiseAgl },
       { kind: 'fly', path: [{ ...WILD_EXIT }], agl: HELI.cruiseAgl, speed: HELI.cruise },
-      { kind: 'transit', to: 'resort', entry: RESORT_ENTRY[0], heading: Math.PI * 0.75 },
+      ...crossing('resort', RESORT_ENTRY[1]),
       { kind: 'fly', path: RESORT_ENTRY.slice(1).map((p) => ({ ...p })), agl: HELI.cruiseAgl * 0.5, speed: HELI.approach },
       { kind: 'land', at: 'helipad', hold: () => null },
     );
@@ -2483,20 +2599,11 @@ export class HeliDropSim extends MissionSim {
     const good = (id: Interaction['id'], label: string): Interaction => ({ id, label, ok: true, reason: '' });
     const bad = (id: Interaction['id'], label: string, reason: string): Interaction => ({ id, label, ok: false, reason });
     if (hd.stage === 'helipad') {
-      const g = this.guestNear();
-      if (g && !g.met) return good('heli-meet', `Meet ${g.name}`);
-      if (g) {
-        const item = GEAR_CHECKS.find((c) => g.checks[c] !== 'ready');
-        if (item && g.checks[item] === 'fault') return good('heli-fix', `Fix ${g.name.split(' ')[0]}’s ${item}`);
-        if (item) return good('heli-check', `Check ${g.name.split(' ')[0]}’s ${item}`);
-      }
-      if (!hd.checklist.moxieReady && dist(s.moxie.pos, s.player.pos) <= HELI.reach) return good('heli-moxie', 'Ready Moxie for the cabin');
+      // One press a guest checks them in; one press at the aircraft boards everyone.
+      const g = this.guestNear(HELI.reach, true);
+      if (g) return good('heli-meet', `Check in ${g.name.split(' ')[0]}`);
       if (this.nearAircraft()) {
-        if (!hd.checklist.briefing) {
-          const r = this.checkBriefing();
-          return r ? bad('heli-briefing', 'Pilot briefing', r) : good('heli-briefing', 'Pilot briefing');
-        }
-        const r = this.checkBoard();
+        const r = this.checkBoardNow();
         return r ? bad('heli-board', 'Board the helicopter', r) : good('heli-board', 'Board the helicopter');
       }
       return null;
@@ -2521,10 +2628,10 @@ export class HeliDropSim extends MissionSim {
     const action = this.currentInteraction();
     if (!action) return no('Nothing to do here');
     if (!action.ok) return no(action.reason);
-    const g = this.guestNear();
+    const g = this.guestNear(HELI.reach, action.id === 'heli-meet');
     switch (action.id) {
       case 'heli-meet':
-        return g ? this.meetGuest(g.id) : no('Nobody here');
+        return g ? this.checkIn(g.id) : no('Nobody here');
       case 'heli-check': {
         const item = g && GEAR_CHECKS.find((c) => g.checks[c] === 'unchecked');
         return g && item ? this.checkGuest(g.id, item) : no('Nothing to check');
@@ -2538,7 +2645,7 @@ export class HeliDropSim extends MissionSim {
       case 'heli-briefing':
         return this.takeBriefing();
       case 'heli-board':
-        return this.board();
+        return this.boardNow();
       case 'heli-handoff':
         return this.handOff();
       case 'heli-board-pickup':
@@ -2819,7 +2926,11 @@ export class HeliDropSim extends MissionSim {
     s.guests = hd.guests.map((g) => ({
       id: g.id,
       pos: { ...g.pos },
-      state: g.mode === 'seated' || g.mode === 'buried' || g.mode === 'patient' || g.mode === 'evacuated' || g.region !== hd.region ? 'away' : g.mode === 'riding' ? 'skiing' : g.mode === 'held' ? 'held' : 'waiting',
+      // On foot and going somewhere (to the door, off it, up a rise) is drawn as walking, gear carried: 'skiing' with
+      // `hiking` is the walking figure. Standing about is 'waiting'.
+      state: g.mode === 'seated' || g.mode === 'buried' || g.mode === 'patient' || g.mode === 'evacuated' || g.region !== hd.region ? 'away'
+        : g.mode === 'riding' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'walking' || g.mode === 'arriving' ? 'skiing'
+          : g.mode === 'held' ? 'held' : 'waiting',
       variant: g.outfit,
       outfit: g.outfit,
       facing: { ...g.facing },
