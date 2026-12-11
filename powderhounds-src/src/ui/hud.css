@@ -1616,6 +1616,58 @@ button:focus-visible {
   background: repeating-linear-gradient(45deg, rgba(255, 107, 107, 0.5) 0 2px, transparent 2px 5px), repeating-linear-gradient(-45deg, rgba(255, 107, 107, 0.5) 0 2px, transparent 2px 5px);
 }
 
+/* Heli-Drop's panel: one compact line a guest, the guest the Lead is with picked out. */
+.heli__checklist {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.heli__guest {
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.heli__guest.is-here {
+  outline: 2px solid rgba(73, 214, 196, 0.7);
+}
+.heli__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 2px 0;
+}
+.heli__chips .chip {
+  font-size: 11px;
+  max-width: 100%;
+  white-space: normal;
+}
+.heli,
+.heli__body,
+.heli__guest {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.heli__guest.is-here {
+  outline-offset: -2px;
+}
+.heli__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.heli__routes {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.heli__route p {
+  margin: 2px 0;
+}
+
 /* The Wild Mountain's legend: the guide's lines and the landing zones (wild-view.ts draws the same marks). */
 .lg--line {
   border-top: 4px dashed rgba(40, 90, 160, 0.9);

@@ -1937,15 +1937,14 @@ export class WorldScene extends Phaser.Scene {
    * onto the other.
    */
   private switchRegion(): void {
+    // The Wild Mountain is built while the aircraft is between the mountains, so its one-off cost (painting the
+    // ground, planting its trees) falls in the flight rather than on arrival.
+    if (this.app.heli?.hd.heli.region === 'transit' && !this.wild?.built) this.buildWild().setVisible(false);
     const want = this.app.heli?.hd.region ?? 'resort';
     if (want === this.shownRegion) return;
     this.shownRegion = want;
     if (want === 'wild') {
-      this.wild ??= new WildView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, markDepth: DEPTH.ops, labelDepth: DEPTH.label });
-      this.wild.build();
-      this.wild.setVisible(true);
-      this.app.perf.wildBuildMs = this.wild.buildMs;
-      this.app.perf.wildProps = this.wild.count;
+      this.buildWild().setVisible(true);
       const resort: Phaser.GameObjects.Components.Visible[] = [
         ...this.painted, this.overview, ...this.terrainArt, ...this.fine, ...this.props, ...this.chunks.map((c) => c.img),
         ...this.labels.map((l) => l.text), ...this.zoneChips.values(), ...this.towLabels.map((t) => t.label.text), ...this.poles, ...this.tourMarkers,
@@ -1960,6 +1959,16 @@ export class WorldScene extends Phaser.Scene {
     } else this.showResort();
     this.opsAdjusted = false;
     this.cameras.main.setAlpha(1);
+  }
+
+  private buildWild(): WildView {
+    this.wild ??= new WildView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, markDepth: DEPTH.ops, labelDepth: DEPTH.label });
+    if (!this.wild.built) {
+      this.wild.build();
+      this.app.perf.wildBuildMs = this.wild.buildMs;
+      this.app.perf.wildProps = this.wild.count;
+    }
+    return this.wild;
   }
 
   private showResort(): void {
@@ -2441,6 +2450,8 @@ export class WorldScene extends Phaser.Scene {
     const dt = Math.min(delta, 100) / 1000;
     const app = this.app;
     app.frame(dt);
+    // The step may have carried the party to the other mountain: draw the one they are on now.
+    app.enterPartyRegion();
     if (app.generation !== this.generation) this.onRestart();
     const s = app.sim.state;
 
@@ -3073,7 +3084,7 @@ export class WorldScene extends Phaser.Scene {
       this.place(this.player, p.pos, fk);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
-    this.player.setVisible(!rescue && p.mode !== 'snowcat');
+    this.player.setVisible(!rescue && p.mode !== 'snowcat' && !this.app.heli?.hd.leadAboard);
     this.contactShadow(this.playerShadow, p.pos, p.mode === 'snowmobile' ? k : fk, p.mode === 'snowmobile' ? 1.5 : 0.8, 0.95, this.player.visible);
 
     const sledSide = this.seenFacing(s.snowmobile.facing).x;
@@ -3094,20 +3105,22 @@ export class WorldScene extends Phaser.Scene {
       : m.state === 'clue' ? 'bubble-clue'
         : m.state === 'interest' ? 'bubble-nose'
           : m.state === 'recovering' ? 'bubble-rest' : null;
-    const surface = m.moving && !m.aboard ? this.app.sim.snow.surfaceAt(m.pos) : 'groomed';
+    // Moxie in the snowcat, or clipped in on the helicopter's cabin floor, is not drawn on the snow.
+    const seated = m.aboard || !!this.app.heli?.hd.moxieAboard;
+    const surface = m.moving && !seated ? this.app.sim.snow.surfaceAt(m.pos) : 'groomed';
     if (m.moving) this.dogLastMoveAt = this.animT;
     const settled = s.phase === 'muster' || s.tour?.order === 'hold' || this.animT - this.dogLastMoveAt > 1.65;
     const dog = dogPose(m.state, m.moving, this.moxieSpeed, surface, barking, tourAlert, settled);
-    if (!m.aboard && this.actorInView(m.pos)) {
+    if (!seated && this.actorInView(m.pos)) {
       const stepping = m.moving && dog !== 'alert' && dog !== 'investigate' && dog !== 'dig';
       this.characters.dog(this.moxie, this.actorHeading(m.pos, m.facing), dog, stepping ? this.moxieStride % 1 : undefined);
     }
     this.place(this.moxie, m.pos, fk);
-    this.moxie.setVisible(!m.aboard);
+    this.moxie.setVisible(!seated);
     this.dogShuttle.setVisible(!!m.shuttle);
     if (m.shuttle) this.place(this.dogShuttle, m.pos, Math.min(k, 2.6) * 0.72, f.moxie < 0);
-    this.contactShadow(this.dogShadow, m.pos, m.shuttle ? k : fk, m.shuttle ? 1.5 : 0.86, dog === 'bound' ? 0.58 : 0.82, !m.aboard || !!m.shuttle);
-    this.moxieBubble.setVisible(!!bubble && !m.aboard);
+    this.contactShadow(this.dogShadow, m.pos, m.shuttle ? k : fk, m.shuttle ? 1.5 : 0.86, dog === 'bound' ? 0.58 : 0.82, !seated || !!m.shuttle);
+    this.moxieBubble.setVisible(!!bubble && !seated);
     if (bubble) {
       this.setFrame(this.moxieBubble, bubble);
       const bob = this.app.settings.reducedMotion ? 0 : Math.sin(this.animT * 5) * 2;

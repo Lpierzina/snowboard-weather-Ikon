@@ -27,7 +27,9 @@ import { TourSim, isTour } from '../sim/tour';
 import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
 import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
+import { WILD_TERRAIN } from '../sim/wild-mountain';
 import type { WildRouteId } from '../sim/wild-mountain';
+import { enterRegion } from '../sim/region';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
@@ -835,7 +837,16 @@ export class App {
 
   // --- frame -----------------------------------------------------------------
 
+  /**
+   * Point every terrain query at the mountain the party is on, for the whole frame: the HUD's readouts, the scene's
+   * drawing and the input all ask the same mountain the simulation is on. The resort when there is no heli trip.
+   */
+  enterPartyRegion(): void {
+    enterRegion(this.heli?.hd.region === 'wild' ? WILD_TERRAIN : null);
+  }
+
   frame(dt: number): void {
+    this.enterPartyRegion();
     this.now += dt;
     // Whatever changed the view, opened an overlay or paused the shift, nothing stays held across it.
     const heldKey = this.controlContext();

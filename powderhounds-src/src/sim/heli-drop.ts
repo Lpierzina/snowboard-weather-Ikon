@@ -40,7 +40,7 @@ import {
 import { MissionSim } from './mission';
 import { OBSTACLE, clearAt, moveThrough, nearestClear, nearestObstacle } from './obstacles';
 import type { RegionId, RegionTerrain } from './region';
-import { enterRegion, withRegion } from './region';
+import { activeTerrain, enterRegion, withRegion } from './region';
 import { elevation } from './relief';
 import type { RideResult, RideState } from './riding';
 import { haltRide, newRide, stepRide } from './riding';
@@ -1835,6 +1835,7 @@ export class HeliDropSim extends MissionSim {
     hd.bonusReason = block;
     if (block) {
       hd.bonus = 'unavailable';
+      this.say('Kai', `No second drop today: ${block}. Taking you home.`, 'info');
       this.planHome();
       return OK;
     }
@@ -2048,11 +2049,13 @@ export class HeliDropSim extends MissionSim {
   }
 
   override step(dt: number): void {
+    // The step runs on the party's mountain; whatever the caller had entered is put back after.
+    const before = activeTerrain();
     enterRegion(regionTerrain(this.hd.region));
     try {
       super.step(dt);
     } finally {
-      enterRegion(null);
+      enterRegion(before);
     }
   }
 

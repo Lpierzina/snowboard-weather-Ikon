@@ -226,7 +226,7 @@ try {
     tourMarkers: () => scene.tourMarkerInfo(),
     characterFrames: () => scene.characterInfo(),
     get fieldPerformance() {
-      return { ...scene.performanceInfo(), simulationMs: app.simulationMs, characterAtlas: scene.characterInfo(), effects: scene.effectInfo() };
+      return { ...scene.performanceInfo(), simulationMs: app.simulationMs, characterAtlas: scene.characterInfo(), effects: scene.effectInfo(), wild: { buildMs: app.perf.wildBuildMs, props: app.perf.wildProps, drawn: app.perf.wildDrawn } };
     },
     get dogFacing() {
       return app.dogView.facing;
@@ -252,7 +252,6 @@ try {
   // Local browser scenario fixtures use the live simulation. This is absent from the shipped game.
   if (import.meta.env.DEV && new URLSearchParams(location.search).get('fixture') === 'moxie') {
     Object.defineProperty(window, '__powderhoundsFixture', { get: () => app.sim });
-    Object.defineProperty(window, '__powderhoundsScene', { get: () => scene });
   }
 } catch (error) {
   fail(`PowderHounds could not start: ${error instanceof Error ? error.message : String(error)}`);

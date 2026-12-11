@@ -62,20 +62,33 @@ function explanationCard(hd: HeliDropState): string {
 
 function checklist(app: App, sim: HeliDropSim): string {
   const hd = sim.hd;
+  // One line a guest: who they are, the state of each check, and the one thing to do next with them. The findings
+  // are read out for the guest the Lead is standing with, so the list stays short enough to work with a pad.
+  const lead = app.sim.state.player.pos;
+  const nearest = hd.guests.reduce<number | null>((best, g) => {
+    const d = Math.hypot(g.pos.x - lead.x, g.pos.y - lead.y);
+    return d < 60 && (best === null || d < Math.hypot(hd.guests[best].pos.x - lead.x, hd.guests[best].pos.y - lead.y)) ? g.id : best;
+  }, null);
   const rows = hd.guests.map((g) => {
-    const items = GEAR_CHECKS.map((item) => {
+    const here = g.id === nearest;
+    const chips = GEAR_CHECKS.map((item) => {
       const st = g.checks[item];
-      const chip = `<span class="chip chip--${st === 'ready' ? 'open' : st === 'fault' ? 'closed' : 'unknown'}">${ITEM[item]}: ${st === 'ready' ? 'ready' : st === 'fault' ? 'fault' : 'not checked'}</span>`;
-      const finding = g.checks.findings[item] ? `<small>${esc(g.checks.findings[item] as string)}</small>` : '';
-      const act = st === 'unchecked' ? heli('check', `Check ${ITEM[item].toLowerCase()}`, { reason: sim.checkGearItem(g.id, item), data: { a: String(g.id), b: item } })
-        : st === 'fault' ? heli('fix', `Fix ${ITEM[item].toLowerCase()}`, { reason: sim.checkFix(g.id, item), data: { a: String(g.id), b: item } }) : '';
-      return `<li>${chip}${finding}${act}</li>`;
+      const finding = here && g.checks.findings[item] ? ` · ${esc(g.checks.findings[item] as string)}` : '';
+      return `<span class="chip chip--${st === 'ready' ? 'open' : st === 'fault' ? 'closed' : 'unknown'}">${ITEM[item]}: ${st === 'ready' ? 'ready' : st === 'fault' ? 'fault' : 'not checked'}${finding}</span>`;
     }).join('');
-    const meet = g.met ? '' : heli('meet', `Meet ${g.name.split(' ')[0]}`, { reason: sim.checkMeet(g.id), data: { a: String(g.id) } });
-    return `<li class="heli__guest" data-guest="${g.id}"><b>${esc(g.name)}</b> <span>${g.kind === 'board' ? 'Snowboard' : 'Skis'} · ${esc(g.ability)}</span>
-      ${g.met ? '<span class="chip chip--open">Met</span>' : '<span class="chip chip--unknown">Not met</span>'}
-      <span class="chip chip--${g.checks.gps === 'tracking' ? 'open' : 'unknown'}" title="The operator's flight-following, not the avalanche transceiver">GPS tracking: ${g.checks.gps === 'tracking' ? 'on' : 'starts with the flight'}</span>
-      ${meet}<ul>${items}</ul></li>`;
+    const fault = GEAR_CHECKS.find((item) => g.checks[item] === 'fault');
+    const todo = GEAR_CHECKS.find((item) => g.checks[item] === 'unchecked');
+    const next = !g.met
+      ? heli('meet', `Meet ${g.name.split(' ')[0]}`, { reason: sim.checkMeet(g.id), data: { a: String(g.id) } })
+      : fault
+        ? heli('fix', `Fix ${ITEM[fault].toLowerCase()}`, { reason: sim.checkFix(g.id, fault), data: { a: String(g.id), b: fault } })
+        : todo
+          ? heli('check', `Check ${ITEM[todo].toLowerCase()}`, { reason: sim.checkGearItem(g.id, todo), data: { a: String(g.id), b: todo } })
+          : '';
+    return `<li class="heli__guest${here ? ' is-here' : ''}" data-guest="${g.id}"><b>${esc(g.name)}</b> <span>${g.kind === 'board' ? 'Snowboard' : 'Skis'} · ${esc(g.ability)}</span>
+      <div class="heli__chips">${g.met ? '<span class="chip chip--open">Met</span>' : '<span class="chip chip--unknown">Not met</span>'}${chips}
+      <span class="chip chip--${g.checks.gps === 'tracking' ? 'open' : 'unknown'}" title="The operator's flight-following, not the avalanche transceiver">GPS tracking: ${g.checks.gps === 'tracking' ? 'on' : 'starts with the flight'}</span></div>
+      ${next}</li>`;
   }).join('');
   const block = departureBlock(hd.checklist, hd.guests.map((g) => g.name));
   return `<ol class="heli__checklist">${rows}</ol>
