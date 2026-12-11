@@ -27,6 +27,7 @@ import { LANDMARKS, ZONES } from '../sim/resort';
 import { bandWords } from '../sim/search';
 import { TOURS } from '../sim/tours';
 import type { AbilityId, AbilityStatus, MissionState } from '../sim/types';
+import type { HeliDropState } from '../sim/heli-drop';
 import { metresText } from '../sim/units';
 
 /** The subjects with photographs. */
@@ -1319,4 +1320,14 @@ export class CabLook {
     }
     this.active = asked || this.yaw !== 0 || this.pitch !== 0;
   }
+}
+
+/** Where a Heli-Drop trip is, as its camera sees it. */
+export type HeliShotStage = 'pad' | 'boarding' | 'aboard' | 'snow';
+
+export function heliShotOf(hd: Pick<HeliDropState, 'leadAboard' | 'stage' | 'region'>): HeliShotStage {
+  if (hd.leadAboard) return 'aboard';
+  if (hd.stage === 'helipad') return 'pad';
+  if (hd.stage === 'flight-out' && hd.region === 'resort') return 'boarding';
+  return 'snow';
 }

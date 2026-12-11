@@ -67,6 +67,14 @@ export interface SeatInput {
   /** What the head adds to them, in radians: turned to the right, and tipped up. */
   yaw: number;
   pitch: number;
+  /**
+   * Left out, a seat in a cab: a wide lens tipped a little below level, out to the usual far plane. A camera that is
+   * not a driver's eyes (the one riding with the helicopter) gives its own: the angle from top to bottom, nothing
+   * added to the pitch, and how far it sees.
+   */
+  fov?: number;
+  rest?: number;
+  far?: number;
 }
 
 export interface RigInput {
@@ -448,7 +456,7 @@ export class ChaseRig {
 
     // The head: turned about the cab's own up, then tipped about the shoulders.
     const yaw = Number.isFinite(input.yaw) ? input.yaw : 0;
-    const pitch = (Number.isFinite(input.pitch) ? input.pitch : 0) + SEAT.rest;
+    const pitch = (Number.isFinite(input.pitch) ? input.pitch : 0) + (input.rest ?? SEAT.rest);
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const cp = Math.cos(pitch);
@@ -468,7 +476,7 @@ export class ChaseRig {
     // Straight ahead is the middle of what the HUD leaves clear, so the road is never under a panel.
     this.anchor.x = (usable.l + usable.r) / 2;
     this.anchor.y = (usable.t + usable.b) / 2;
-    this.fov = clamp(2 * Math.atan(Math.tan(SEAT.across) / aspect), SEAT.fov[0], SEAT.fov[1]);
+    this.fov = input.fov ?? clamp(2 * Math.atan(Math.tan(SEAT.across) / aspect), SEAT.fov[0], SEAT.fov[1]);
     this.viewYaw = this.yaw = Math.atan2(f[1], f[0]);
     this.pitch = Math.asin(clamp(-f[2], -1, 1));
     this.boom = 0;
@@ -476,7 +484,7 @@ export class ChaseRig {
     this.safe = true;
     this.ready = false;
     this.near = NEAR;
-    this.far = FAR;
+    this.far = input.far ?? FAR;
     this.frame(this.fov, aspect, e[0], e[1], e[2]);
   }
 
