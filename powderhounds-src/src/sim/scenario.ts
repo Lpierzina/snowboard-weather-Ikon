@@ -36,11 +36,19 @@ export const HOURGLASS_EXPERT_SEED = 'HOURGLASS-TOUR-EXPERT';
 export const PLAYGROUND_SEED = 'RIDING-PLAYGROUND';
 export const FIRST_TRACKS_SEED = 'FIRST-TRACKS-1001';
 
+/** HELI-DROP: four guests, Moxie and the Lead flown from the resort to the Wild Mountain and guided down it. */
+export const HELI_DROP_SEED = 'HELI-DROP-1201';
+/** Four expert riders on a calm day: the couloir can be authorised after a recon pass. */
+export const HELI_DROP_EXPERT_SEED = 'HELI-DROP-EXPERT';
+/** A front on the peak at first: every flight is held until the weather window opens. */
+export const HELI_DROP_STORM_SEED = 'HELI-DROP-STORM';
+const HELI_DROP_PREFIX = 'HELI-DROP';
+
 const TOUR_PREFIX = 'KESTREL-TOUR';
 const HOURGLASS_PREFIX = 'HOURGLASS-TOUR';
 const PLAYGROUND_PREFIX = 'RIDING-PLAYGROUND';
 
-export type ScenarioKind = 'shift' | 'tour' | 'playground' | 'day-off';
+export type ScenarioKind = 'shift' | 'tour' | 'playground' | 'day-off' | 'heli-drop';
 /** Which guided tour a tour seed plays. Both run on the same rules; the definition in sim/tours.ts is what differs. */
 export type TourId = 'kestrel' | 'hourglass';
 
@@ -53,6 +61,7 @@ export function scenarioKind(seed: string): ScenarioKind {
   const key = seed.trim().toUpperCase();
   if (key.startsWith(PLAYGROUND_PREFIX)) return 'playground';
   if (key === FIRST_TRACKS_SEED) return 'day-off';
+  if (key.startsWith(HELI_DROP_PREFIX)) return 'heli-drop';
   return tourIdOf(seed) ? 'tour' : 'shift';
 }
 
@@ -64,6 +73,13 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
   { seed: HOURGLASS_SEED, kind: 'tour', title: 'The Hourglass Traverse', label: 'Advanced tour', blurb: 'The Hourglass Traverse' },
   { seed: FIRST_TRACKS_SEED, kind: 'day-off', title: 'Day Off & First Tracks', label: 'Day Off & First Tracks', blurb: 'No guests. First chair with Moxie, fresh snow, and ten runs.' },
   { seed: HOURGLASS_EXPERT_SEED, kind: 'tour', title: 'The Hourglass Traverse — Expert Group', label: 'Expert tour', blurb: 'Strong riders, with an optional double-black finish if Timberline is open.' },
+  {
+    seed: HELI_DROP_SEED,
+    kind: 'heli-drop',
+    title: 'HELI-DROP — THE WILD MOUNTAIN',
+    label: 'Heli-Drop',
+    blurb: 'Fly four guests and Moxie from the resort helipad to a remote peak twice the resort’s vertical. Check every guest, choose the line, guide the group down, and get everyone to the valley pickup.',
+  },
 ];
 
 /** `tour` is the morning after: the storm has gone through and left its snow behind. */
@@ -153,6 +169,7 @@ const archive = (text: string, ageMinutesAtBriefing: number, stale: boolean): Ob
 export function createScenario(seed: string): Scenario {
   const pattern = patternForSeed(seed);
   if (scenarioKind(seed) === 'day-off') return createFirstTracksScenario();
+  if (scenarioKind(seed) === 'heli-drop') return createHeliDropScenario(seed);
   if (scenarioKind(seed) === 'playground') return createPlaygroundScenario(seed);
   if (pattern === 'tour') return tourIdOf(seed) === 'hourglass' ? createHourglassScenario(seed) : createTourScenario(seed);
   const rng = stream(seed, 'snowpack');
@@ -258,6 +275,18 @@ function createFirstTracksScenario(): Scenario {
         archive: [archive('North Bowl was quiet at opening. Watch the upper slopes if the wind starts loading them.', 60, false)],
       },
     },
+  };
+}
+
+/** The resort is quiet behind the group: the day's snow is on the Wild Mountain, which has no managed sectors. */
+function createHeliDropScenario(seed: string): Scenario {
+  const sc = createPlaygroundScenario(seed);
+  return {
+    ...sc,
+    kind: 'heli-drop',
+    name: 'HELI-DROP — The Wild Mountain',
+    stormBoard: ['Heli day. Four guests booked for the Wild Mountain. Meet them at the resort helipad.'],
+    weatherOpening: { label: 'Clear and cold', windKmh: 10, ceiling: 'flyable', snowRate: 0, visibility: 1, cloudCover: 0.15 },
   };
 }
 

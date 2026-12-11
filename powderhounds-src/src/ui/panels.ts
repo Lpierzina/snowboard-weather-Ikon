@@ -45,6 +45,7 @@ const PHASE_NAME: Record<Phase, string> = {
   tour: 'Leading the tour',
   practice: 'Riding Playground',
   'day-off': 'Day Off & First Tracks',
+  'heli-drop': 'HELI-DROP',
 };
 
 const ABILITY_INFO: Record<AbilityId, { name: string; text: string }> = {

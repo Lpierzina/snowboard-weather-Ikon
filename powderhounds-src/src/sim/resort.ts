@@ -737,6 +737,8 @@ export function edgeAllows(e: RouteEdge, mode: TravelMode): boolean {
 
 /** Nearest point on the part of the network a vehicle may use. */
 export function nearestOnNetwork(p: Vec, mode: TravelMode, blockedEdges?: ReadonlySet<string>): { point: Vec; distance: number; edge: RouteEdge } | null {
+  // The resort's roads are the resort's: another mountain has none.
+  if (activeTerrain()) return null;
   let best: { point: Vec; distance: number; edge: RouteEdge } | null = null;
   for (const e of EDGES) {
     if (!edgeAllows(e, mode) || blockedEdges?.has(e.id)) continue;

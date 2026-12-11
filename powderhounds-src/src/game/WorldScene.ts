@@ -392,6 +392,7 @@ const OBJECTIVE_PLACES: Record<Phase, readonly LandmarkId[]> = {
   tour: ['base-lodge', 'aid-station'],
   practice: [],
   'day-off': ['summit-station', 'base-lodge'],
+  'heli-drop': [],
 };
 
 /** Trail names worth printing on the overview; the rest appear on zoom. */
