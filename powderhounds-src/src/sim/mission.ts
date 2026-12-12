@@ -1193,6 +1193,11 @@ export class MissionSim {
     return {};
   }
 
+  /** A pop a scenario armed earlier and springs now, at the lip it was armed for; none at the resort. */
+  protected armedPop(): boolean {
+    return false;
+  }
+
   /** A hop a scenario armed earlier and springs now, timed to what is ahead; none at the resort. */
   protected armedHop(): { kick: number; boost: number; to: number } | null {
     return null;
@@ -1258,7 +1263,7 @@ export class MissionSim {
     const steering = this.rideSteered();
     // Hands on a patient or a control point: only a deliberate turn of the stick moves the rider, as with the keys.
     const busy = p.channel !== null;
-    const pop = this.ridePop;
+    const pop = this.ridePop || this.armedPop();
     this.ridePop = false;
     const hop = this.rideHop ?? this.armedHop();
     this.rideHop = null;

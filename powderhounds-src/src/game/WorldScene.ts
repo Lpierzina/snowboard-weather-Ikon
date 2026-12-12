@@ -3527,11 +3527,20 @@ export class WorldScene extends Phaser.Scene {
         // A careful skier holds a snowplough, opening it wider the slower and the less sure they are.
         wedge: !board && g.state === 'skiing' ? clamp((0.42 - ability) / 0.3, 0, 1) * (1 - 0.5 * lean) : 0,
       };
+      // Off a lip or a mogul: drawn in the air their own ride has them in, as the Lead is (see syncLead).
+      const air = g.state === 'skiing' && g.air && !this.mapActors ? g.air : null;
       this.poseRider(rider, pose, variant, gk, gk, g.id % 3 === 0 ? -1 : 1,
-        guestRidingPose(g.state === 'skiing', g.state === 'held' || (rider.speed < 4 && s.tour?.order === 'hold'), rider.speed, g.lean, ability),
-        guestLean(g.lean, ability, guest?.confidence ?? 0.6), undefined, onScreen);
+        air ? 'air' : guestRidingPose(g.state === 'skiing', g.state === 'held' || (rider.speed < 4 && s.tour?.order === 'hold'), rider.speed, g.lean, ability),
+        guestLean(g.lean, ability, guest?.confidence ?? 0.6), undefined, onScreen,
+        air ? { tuck: 0, side: 1, pitch: airPitch(air), gather: airGather(air), press: 0 } : undefined, air ? air.height : 0);
+      if (air && rider.shadow.visible) {
+        const near = 1 - 0.6 * clamp(air.height / KICKED.shadow, 0, 1);
+        rider.shadow.setScale(rider.shadow.scaleX * near, rider.shadow.scaleY * near).setAlpha(rider.shadow.alpha * near);
+      }
 
-      if (g.state !== 'skiing') {
+      // Nothing on the snow under someone in the air: no track, no thrown snow, until they are down again.
+      if (g.state !== 'skiing' || air) {
+        if (air) this.breakTrack(rider);
         rider.edge = g.edge;
         rider.owed = 0;
         return;

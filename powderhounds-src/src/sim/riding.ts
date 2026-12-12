@@ -20,11 +20,11 @@
 
 import type { Vec } from './geometry';
 import { clamp, smoothstep } from './geometry';
-import { crossedFeature, featureById } from './natural-features';
+import { crossedFeature, featureAhead, featureById } from './natural-features';
 import type { Hit } from './obstacles';
 import { OBSTACLE, clearAt, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import { slopeAt } from './relief';
-import { AIR_GRAVITY, HOP_SPEED, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, type AirborneRide, type RideLanding } from './ride-air';
+import { AIR_GRAVITY, HOP_SPEED, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, mogulPopKick, MOGUL_POP, type AirborneRide, type RideLanding } from './ride-air';
 import { advanceTrick, trickAtTouchdown, type TrickLanding, type TrickState } from './tricks';
 import type { SnowField, Surface, SurfaceFeel } from './snow';
 import { SNOW } from './snow';
@@ -962,8 +962,12 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   if (r.speed >= POP_SPEED && !out.landing && !input.target && brake < 0.12 && !skid && Math.abs(r.lean) < 0.58 && r.pushPose <= 0) {
     const facing = { x: hx, y: hy };
     const feature = input.naturalJumps ? crossedFeature(from, to, facing, r.speed) : null;
+    // Popped at a powder mogul's lip: a pop off the mogul, the spring of the pop and of the hump together. Only a
+    // mogul's: popping at any other lip is as it always was.
+    const near = pop && input.naturalJumps && !feature ? featureAhead(from, facing, MOGUL_POP.reach) : null;
+    const mogul = pop && (feature?.mogul ? feature : near?.mogul ? near : null);
     if ((pop || feature) && clearAt(to)) {
-      r.air = launchRide(from, facing, r.speed, feature);
+      r.air = launchRide(from, facing, r.speed, mogul || feature, mogul ? mogulPopKick(r.speed, mogul) : undefined);
       if (r.air) {
         r.tuck = r.lean = r.intensity = r.braking = r.turnRate = 0;
         r.side = 0;

@@ -17,6 +17,11 @@ export interface NaturalFeature {
   square?: number;
   /** A landing off it needs a trick done and brought round: without one the rider goes down. */
   trickToLand?: boolean;
+  /**
+   * One of a field of small natural powder moguls: anyone may pop off it whether or not the Lead has shown it, and
+   * nobody's record makes a call of it.
+   */
+  mogul?: boolean;
 }
 
 function lip(id: string, name: string, x: number, y: number, heading: number, width: number, runup: number, tail: number,

@@ -15,7 +15,7 @@ import { clamp } from './geometry';
 import type { NaturalFeature } from './natural-features';
 import { featureCoordinates } from './natural-features';
 import { OBSTACLE, nearestObstacle } from './obstacles';
-import { AIR_GRAVITY, groundAt, groundGrade, launchKick } from './ride-air';
+import { AIR_GRAVITY, groundAt, groundGrade, launchKick, mogulPopKick } from './ride-air';
 import type { RiderStyle } from './heli-drop-plan';
 import type { Surface } from './snow';
 import { cliffMargin, lethalCliffAt, type WildDrop } from './wild-hazards';
@@ -39,7 +39,8 @@ export function forecastFlight(feature: NaturalFeature, speed: number): FlightFo
   const f = feature.forward;
   const at = { x: feature.lip.x - f.x * 1.5, y: feature.lip.y - f.y * 1.5 };
   const grade = groundGrade(at, f, 5, 0.5);
-  const kick = launchKick(speed, feature);
+  // A guest going for a powder mogul pops it at the lip (see stepGuests): the forecast is of the pop.
+  const kick = feature.mogul ? mogulPopKick(speed, feature) : launchKick(speed, feature);
   let z = groundAt(at) + 0.025;
   let vertical = speed * grade + kick;
   let peak = 0;
@@ -98,7 +99,7 @@ export interface JumpCall {
 }
 
 /** The impact above which the riding model calls a landing rough. A rider aims to be well under it. */
-const CLEAN_IMPACT = 35;
+export const CLEAN_IMPACT = 35;
 
 /**
  * Whether a guest airs a feature or rides round it. Every reason that says no is given; the rider takes the feature

@@ -48,6 +48,16 @@ export function launchKick(speed: number, feature: { rise: number } | null): num
   return clamp(6 + speed * 0.11, 10, 17);
 }
 
+/**
+ * A pop at a powder mogul's lip (see MOGUL in wild-mountain.ts): how far ahead of the lip it still counts as off the
+ * mogul, and how much of the mogul's rise it adds to the pop's own spring.
+ */
+export const MOGUL_POP = { reach: 8, rise: 2 } as const;
+
+export function mogulPopKick(speed: number, mogul: { rise: number }): number {
+  return launchKick(speed, null) + MOGUL_POP.rise * mogul.rise;
+}
+
 export function launchRide(at: Vec, direction: Vec, speed: number, feature: NaturalFeature | null, kickOverride?: number): AirborneRide | null {
   const grade = groundGrade(at, direction, 5, 0.5);
   if (!Number.isFinite(grade) || Math.abs(grade) > (feature ? 0.95 : 0.73)) return null;

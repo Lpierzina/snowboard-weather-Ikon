@@ -384,6 +384,8 @@ export interface GuestState {
   edge: number;
   /** On foot with their skis or board carried: the track ahead climbs, and nobody slides uphill. */
   hiking?: boolean;
+  /** In the air off a lip, a mogul or a hop, as their own ride has them: how high, rising or falling, and tipped how far. */
+  air?: { height: number; vertical: number; pitch: number };
 }
 
 export interface SlideState {
