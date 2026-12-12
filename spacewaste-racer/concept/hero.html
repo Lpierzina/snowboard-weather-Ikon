@@ -1,0 +1,225 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>SpaceWaste Racer – Track 01 concept</title>
+<style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
+<body><canvas id="c"></canvas><script src="common.js"></script><script>
+const W = 1600, H = 900, ctx = SW.setup(document.getElementById('c'), W, H);
+const VX = 930, VY = 350, F = 650;
+const px = z => 1.9 * Math.sin((z - 2) * 0.13);
+const py = z => -1.05 + 0.45 * Math.sin(z * 0.09);
+const proj = (x, y, z) => [VX + F * x / z, VY - F * y / z];
+
+// --- sky
+ctx.fillStyle = '#04010a'; ctx.fillRect(0, 0, W, H);
+SW.nebula(ctx, W, H, { seed: 7, freq: 2.4, scale: 3, band: (u, v) => {
+  const cy = 0.12 + 0.45 * u + 0.07 * Math.sin(u * 7); const dd = v - cy;
+  return Math.min(1.15, 0.28 + 1.0 * Math.exp(-dd * dd / 0.05) + 0.7 * Math.exp(-((u - 0.58) ** 2 + (v - 0.39) ** 2) / 0.03));
+}});
+SW.stars(ctx, W, H, 1500, 3);
+SW.glow(ctx, VX, VY, 420, 'rgba(255,150,220,0.28)');
+SW.glow(ctx, VX + 40, VY - 30, 160, 'rgba(255,225,245,0.35)');
+
+// --- wrecked capital ship
+function hull(o) {
+  const r = SW.rng(o.seed), L = o.len, T = o.th;
+  ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(o.rot); if (o.flip) ctx.scale(-1, 1);
+  const jag = []; const n = 10;
+  for (let i = 0; i <= n; i++) jag.push([L * 0.88 + (r() - 0.5) * T * 0.5 + (i % 2 ? T * 0.18 : 0), -T * 0.5 + T * i / n]);
+  const body = [[-L * 0.1, T * 0.02], [0, -T * 0.3], [L * 0.12, -T * 0.5], [L * 0.86, -T * 0.5], ...jag, [L * 0.83, T * 0.5], [L * 0.1, T * 0.5], [0, T * 0.28]];
+  const sup = [[L * 0.34, -T * 0.49], [L * 0.37, -T * 0.82], [L * 0.53, -T * 0.82], [L * 0.57, -T * 0.49]];
+  const twr = [[L * 0.42, -T * 0.81], [L * 0.43, -T * 1.06], [L * 0.475, -T * 1.06], [L * 0.485, -T * 0.81]];
+  const g = ctx.createLinearGradient(0, -T * 1.06, 0, T * 0.5);
+  g.addColorStop(0, '#5f3a78'); g.addColorStop(0.3, '#2b1838'); g.addColorStop(0.7, '#120a1c'); g.addColorStop(1, '#06030b');
+  ctx.fillStyle = g;
+  // girders sticking out of break
+  ctx.lineCap = 'round';
+  jag.forEach((p, i) => { if (i % 2) return; const l = T * (0.2 + r() * 0.5); const a = (r() - 0.5) * 0.8;
+    ctx.strokeStyle = '#1a0f22'; ctx.lineWidth = Math.max(1.5, T * 0.025); ctx.beginPath(); ctx.moveTo(p[0] - 4, p[1]); ctx.lineTo(p[0] + Math.cos(a) * l, p[1] + Math.sin(a) * l); ctx.stroke();
+    SW.glow(ctx, p[0] + Math.cos(a) * l, p[1] + Math.sin(a) * l, T * 0.06, 'rgba(255,150,60,0.9)'); });
+  [twr, sup, body].forEach(pp => { SW.poly(ctx, pp); ctx.fill(); });
+  // details clipped to hull
+  ctx.save(); SW.poly(ctx, body); ctx.clip();
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1;
+  for (let x = 0; x < L; x += L / 26) { ctx.beginPath(); ctx.moveTo(x, -T); ctx.lineTo(x, T); ctx.stroke(); }
+  for (let y = -T * 0.4; y < T * 0.5; y += T * 0.14) { ctx.beginPath(); ctx.moveTo(-L, y); ctx.lineTo(L, y); ctx.stroke(); }
+  for (let y = -T * 0.36; y < T * 0.3; y += T * 0.11) for (let x = L * 0.02; x < L * 0.86; x += 6) {
+    const p = x > L * 0.65 ? 0.05 : 0.17; if (r() < p) { ctx.fillStyle = r() < 0.8 ? 'rgba(255,205,140,0.85)' : 'rgba(140,230,255,0.8)'; ctx.fillRect(x, y, 2.2, 1.4); } }
+  for (let i = 0; i < 14; i++) { const bx = L * (0.55 + r() * 0.35), by = (r() - 0.5) * T; const gr = ctx.createRadialGradient(bx, by, 0, bx, by, T * 0.3);
+    gr.addColorStop(0, 'rgba(0,0,0,0.7)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(bx - T, by - T, T * 2, T * 2); }
+  // hull marking
+  ctx.font = `900 ${T * 0.17}px "DejaVu Sans", sans-serif`; ctx.fillStyle = 'rgba(220,200,255,0.18)';
+  ctx.fillText(o.label || '', L * 0.08, T * 0.12);
+  // exposed internal holes near break
+  for (let i = 0; i < 5; i++) { const hx = L * (0.68 + r() * 0.15), hy = (r() - 0.5) * T * 0.7, hr = T * (0.05 + r() * 0.08);
+    ctx.fillStyle = '#020104'; ctx.beginPath(); ctx.arc(hx, hy, hr, 0, 7); ctx.fill(); SW.glow(ctx, hx, hy, hr * 1.4, 'rgba(255,110,40,0.5)'); }
+  ctx.restore();
+  // rim light on top edges
+  ctx.strokeStyle = 'rgba(255,160,225,0.75)'; ctx.lineWidth = Math.max(1, T * 0.012);
+  [[body[0], body[1], body[2], [L * 0.34, -T * 0.5]], [sup[0], sup[1], [L * 0.42, -T * 0.82]], twr.slice(0, 3), [[L * 0.57, -T * 0.5], body[3]]]
+    .forEach(seg => { ctx.beginPath(); seg.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); });
+  // turrets
+  [[0.2, 1], [0.66, -1], [0.75, 1]].forEach(([t, dir]) => { const tx = L * t, ty = -T * 0.5;
+    ctx.fillStyle = '#2a1838'; ctx.beginPath(); ctx.arc(tx, ty, T * 0.07, Math.PI, 0); ctx.fill();
+    ctx.strokeStyle = '#2a1838'; ctx.lineWidth = T * 0.022; ctx.beginPath(); ctx.moveTo(tx, ty - T * 0.04); ctx.lineTo(tx + dir * T * 0.2, ty - T * 0.14); ctx.stroke(); });
+  // fire at the break
+  SW.glow(ctx, L * 0.9, 0, T * 0.9, 'rgba(255,100,40,0.55)');
+  jag.forEach(p => SW.glow(ctx, p[0], p[1], T * 0.1, 'rgba(255,200,120,0.7)'));
+  for (let i = 0; i < 40; i++) { const sx = L * 0.9 + r() * T * 1.2, sy = (r() - 0.5) * T * 1.4; ctx.fillStyle = `rgba(255,${150 + r() * 100 | 0},80,${0.4 + r() * 0.6})`; ctx.beginPath(); ctx.arc(sx, sy, 0.6 + r() * 1.4, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+hull({ x: 1150, y: 150, rot: -0.38, len: 330, th: 70, seed: 21, flip: true });
+hull({ x: -70, y: 300, rot: 0.12, len: 780, th: 175, seed: 11, label: 'CSV DAUNTLESS · 7TH FLEET' });
+
+// --- debris field in perspective
+const r = SW.rng(99), deb = [];
+for (let i = 0; i < 320; i++) {
+  const z = 2.5 + Math.pow(r(), 0.7) * 34;
+  let wx = (r() - 0.5) * 26, wy = (r() - 0.5) * 14;
+  const dx = wx - px(z), dy = wy - py(z);
+  if (Math.abs(dx) < 3.4 && Math.abs(dy) < 3.0) { wx = px(z) + Math.sign(dx || 1) * (3.4 + r() * 2); }
+  deb.push({ z, wx, wy, s: 0.08 + Math.pow(r(), 2) * 1.2, t: r(), rot: r() * 7, seed: i * 31 + 5 });
+}
+// track centerline as near-camera objects must not cover gates; draw debris & gates interleaved by depth
+const gates = []; for (let z = 4; z < 48; z += 4.4) gates.push(z);
+const opp = [
+  { z: 5.4, dx: -1.35, dy: -0.25, type: 'heavy', body: '#55613a', acc: '#d9a12a', eng: [255, 150, 60] },
+  { z: 7.5, dx: 0.85, dy: 0.25, type: 'scrap', body: '#b45a26', acc: '#7b8790', eng: [255, 170, 70] },
+  { z: 11.5, dx: -0.7, dy: 0.1, type: 'needle', body: '#ff4fb0', acc: '#ffffff', eng: [255, 120, 220] },
+  { z: 17, dx: 0.4, dy: 0.15, type: 'delta', body: '#1b1d29', acc: '#3ff0ff', eng: [80, 240, 255] },
+];
+const items = [...deb.map(d => ({ k: 'd', z: d.z, d })), ...gates.map(z => ({ k: 'g', z })), ...opp.map(o => ({ k: 'o', z: o.z, o }))];
+items.sort((a, b) => b.z - a.z);
+
+function gate(z, idx) {
+  const [cx, cy] = proj(px(z), py(z), z); const R = F * 2.6 / z; const a = Math.max(0.15, Math.min(1, 1.25 - z / 45));
+  const slope = (px(z + 0.5) - px(z - 0.5)) * 0.6;
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(cx, cy); ctx.scale(1 - Math.abs(slope) * 0.25, 0.9);
+  ctx.shadowColor = '#40f0ff'; ctx.shadowBlur = 6 + R * 0.12; ctx.lineWidth = Math.max(1, R * 0.05); ctx.lineCap = 'round';
+  const segs = 18;
+  for (let i = 0; i < segs; i++) { const a0 = i / segs * Math.PI * 2 + 0.06, a1 = (i + 1) / segs * Math.PI * 2 - 0.06;
+    ctx.strokeStyle = i % 3 === 0 ? '#ffffff' : '#56f2ff'; ctx.beginPath(); ctx.arc(0, 0, R, a0, a1); ctx.stroke(); }
+  ctx.shadowBlur = 0; ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 4; i++) { const an = i * Math.PI / 2 + Math.PI / 4; SW.glow(ctx, Math.cos(an) * R, Math.sin(an) * R, R * 0.12 + 3, 'rgba(255,120,220,0.9)'); }
+  if (R > 140) { ctx.globalCompositeOperation = 'source-over'; ctx.font = `700 ${R * 0.09}px "DejaVu Sans Mono", monospace`; ctx.fillStyle = 'rgba(120,245,255,0.9)'; ctx.textAlign = 'center';
+    ctx.fillText(`GATE ${String(idx).padStart(2, '0')}`, 0, -R * 1.08); }
+  ctx.restore();
+}
+function rails(zFrom, zTo) {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let z = zFrom; z < zTo; z += 0.45) for (const s of [-1, 1]) {
+    const [x, y] = proj(px(z) + s * 2.0, py(z) - 1.6, z); const sz = F * 0.045 / z; const a = Math.max(0, 1 - z / 50);
+    ctx.fillStyle = `rgba(${s < 0 ? '90,240,255' : '255,120,220'},${a})`; ctx.beginPath(); ctx.arc(x, y, sz, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+function rearShip(x, y, s, o) {
+  // engine trails toward camera
+  const dx = x - VX, dy = y - VY, dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+  const engines = { needle: [[-0.07, 0.05, 0.05], [0.07, 0.05, 0.05]], heavy: [[-0.45, 0.1, 0.09], [-0.17, 0.1, 0.09], [0.17, 0.1, 0.09], [0.45, 0.1, 0.09]],
+    scrap: [[0, 0.04, 0.12], [0.5, 0.12, 0.05]], delta: [[-0.25, 0.08, 0.05], [0, 0.08, 0.05], [0.25, 0.08, 0.05]] }[o.type];
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  engines.forEach(([ex, ey, er]) => { const sx = x + ex * s, sy = y + ey * s; const len = s * 2.6;
+    const g = ctx.createLinearGradient(sx, sy, sx + ux * len, sy + uy * len); const [R, G, B] = o.eng;
+    g.addColorStop(0, `rgba(${R},${G},${B},0.75)`); g.addColorStop(1, `rgba(${R},${G},${B},0)`);
+    ctx.strokeStyle = g; ctx.lineWidth = er * s * 1.6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + ux * len, sy + uy * len); ctx.stroke(); });
+  ctx.restore();
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  const g = ctx.createLinearGradient(0, -0.3, 0, 0.3); g.addColorStop(0, o.body); g.addColorStop(1, '#08050d'); ctx.fillStyle = g; ctx.strokeStyle = 'rgba(255,170,230,0.6)'; ctx.lineWidth = 0.02;
+  if (o.type === 'needle') { SW.poly(ctx, [[-1, 0.12], [-0.12, -0.06], [0, -0.2], [0.12, -0.06], [1, 0.12], [0.12, 0.12], [-0.12, 0.12]]); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = o.acc; ctx.fillRect(-0.9, 0.09, 0.7, 0.02); ctx.fillRect(0.2, 0.09, 0.7, 0.02); }
+  if (o.type === 'heavy') { ctx.beginPath(); ctx.roundRect(-0.62, -0.32, 1.24, 0.5, 0.06); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = o.acc; for (let i = -0.6; i < 0.6; i += 0.16) ctx.fillRect(i, -0.32, 0.07, 0.06); }
+  if (o.type === 'scrap') { SW.poly(ctx, [[-0.25, 0.15], [-0.22, -0.18], [0, -0.26], [0.22, -0.18], [0.25, 0.15]]); ctx.fill(); ctx.stroke();
+    SW.poly(ctx, [[-0.24, 0], [-0.95, 0.2], [-0.92, 0.3], [-0.24, 0.15]]); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = o.acc; SW.poly(ctx, [[0.24, -0.04], [0.62, 0.02], [0.62, 0.18], [0.24, 0.14]]); ctx.fill(); }
+  if (o.type === 'delta') { SW.poly(ctx, [[-1, 0.14], [0, -0.16], [1, 0.14], [0, 0.07]]); ctx.fill(); ctx.strokeStyle = o.acc; ctx.lineWidth = 0.025; ctx.stroke(); }
+  ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  engines.forEach(([ex, ey, er]) => { const [R, G, B] = o.eng; SW.glow(ctx, x + ex * s, y + ey * s, er * s * 3, `rgba(${R},${G},${B},0.9)`); SW.glow(ctx, x + ex * s, y + ey * s, er * s, 'rgba(255,255,255,0.95)'); });
+  ctx.restore();
+}
+
+let gi = gates.length;
+for (const it of items) {
+  if (it.k === 'g') { rails(it.z, it.z + 4.4); gate(it.z, gi--); continue; }
+  if (it.k === 'o') { const o = it.o; const [x, y] = proj(px(o.z) + o.dx, py(o.z) + o.dy, o.z); rearShip(x, y, F * 1.1 / o.z, o); continue; }
+  const d = it.d; const [x, y] = proj(d.wx, d.wy, d.z); const sz = F * d.s / d.z;
+  if (x < -200 || x > W + 200 || y < -200 || y > H + 200) continue;
+  ctx.save(); ctx.globalAlpha = Math.min(1, 0.35 + 0.65 * (1 - d.z / 36));
+  if (sz > 90) ctx.filter = `blur(${Math.min(6, sz / 40)}px)`;
+  if (d.t < 0.6) SW.chunk(ctx, x, y, sz, d.rot, d.seed, { panel: d.t < 0.3, ember: d.z < 12 });
+  else if (d.t < 0.85) SW.plate(ctx, x, y, sz * 2, sz * 0.6, d.rot, { stripe: d.t < 0.72 });
+  else SW.girder(ctx, x, y, sz * 3, sz * 0.35, d.rot);
+  ctx.restore();
+}
+rails(2.2, 4);
+
+// --- speed lines
+{ const r2 = SW.rng(5); ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 160; i++) { const a = r2() * Math.PI * 2, d0 = 320 + r2() * 700, l = 40 + r2() * 220;
+    ctx.strokeStyle = r2() < 0.5 ? `rgba(255,190,240,${0.06 + r2() * 0.22})` : `rgba(170,240,255,${0.06 + r2() * 0.2})`; ctx.lineWidth = 0.6 + r2() * 1.4;
+    ctx.beginPath(); ctx.moveTo(VX + Math.cos(a) * d0, VY + Math.sin(a) * d0); ctx.lineTo(VX + Math.cos(a) * (d0 + l), VY + Math.sin(a) * (d0 + l)); ctx.stroke(); }
+  ctx.restore(); }
+
+// --- player ship (rear view)
+function player(x, y, s) {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  [[-0.2, 0.2], [0.2, 0.2]].forEach(([ex, ey]) => { const sx = x + ex * s, sy = y + ey * s;
+    const g = ctx.createRadialGradient(sx, sy + s * 0.1, 0, sx, sy + s * 0.1, s * 0.7); g.addColorStop(0, 'rgba(120,240,255,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(sx, sy + s * 0.25, s * 0.25, s * 0.7, 0, 0, 7); ctx.fill(); });
+  ctx.restore();
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  const metal = ctx.createLinearGradient(0, -0.35, 0, 0.35); metal.addColorStop(0, '#8a6e86'); metal.addColorStop(0.35, '#4a3a52'); metal.addColorStop(1, '#120c18');
+  const wingL = [[-0.28, 0.02], [-1.12, 0.26], [-1.16, 0.38], [-0.3, 0.3]];
+  const wingR = wingL.map(([a, b]) => [-a, b]);
+  ctx.lineWidth = 0.012; ctx.strokeStyle = 'rgba(255,175,230,0.8)';
+  [wingL, wingR].forEach(w => { const g = ctx.createLinearGradient(0, 0, 0, 0.38); g.addColorStop(0, '#6e5470'); g.addColorStop(1, '#100a14'); ctx.fillStyle = g; SW.poly(ctx, w); ctx.fill(); ctx.stroke(); });
+  // wing fins
+  [[-1.1, 0.27], [1.1, 0.27]].forEach(([fx, fy]) => { ctx.fillStyle = '#3a2c40'; SW.poly(ctx, [[fx - 0.03, fy], [fx - 0.01, fy - 0.22], [fx + 0.03, fy - 0.2], [fx + 0.04, fy]]); ctx.fill(); ctx.stroke();
+    SW.glow(ctx, fx, fy - 0.21, 0.05, 'rgba(255,80,80,0.9)'); });
+  // orange racing stripes
+  ctx.fillStyle = '#ff8a2a'; [wingL, wingR].forEach((w, k) => { const sgn = k ? 1 : -1; SW.poly(ctx, [[sgn * 0.45, 0.14], [sgn * 0.95, 0.27], [sgn * 0.96, 0.3], [sgn * 0.45, 0.18]]); ctx.fill(); });
+  // body
+  ctx.fillStyle = metal; SW.poly(ctx, [[-0.4, 0.3], [-0.26, -0.16], [-0.1, -0.3], [0.1, -0.3], [0.26, -0.16], [0.4, 0.3]]); ctx.fill(); ctx.stroke();
+  // canopy
+  const cg = ctx.createLinearGradient(0, -0.33, 0, -0.08); cg.addColorStop(0, '#d6fbff'); cg.addColorStop(0.4, '#3fb8d8'); cg.addColorStop(1, '#0b2a3a');
+  ctx.fillStyle = cg; ctx.beginPath(); ctx.ellipse(0, -0.14, 0.12, 0.13, 0, Math.PI, 0); ctx.fill();
+  // scratches & patches
+  const rr = SW.rng(4); ctx.strokeStyle = 'rgba(20,10,20,0.6)'; ctx.lineWidth = 0.006;
+  for (let i = 0; i < 26; i++) { const sx = (rr() - 0.5) * 0.7, sy = -0.05 + rr() * 0.3; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (rr() - 0.5) * 0.12, sy + (rr() - 0.5) * 0.04); ctx.stroke(); }
+  ctx.fillStyle = '#7d8690'; ctx.fillRect(-0.36, 0.04, 0.1, 0.08); ctx.fillStyle = '#222'; [[-0.35, 0.05], [-0.28, 0.05], [-0.35, 0.11], [-0.28, 0.11]].forEach(([a, b]) => ctx.fillRect(a, b, 0.008, 0.008));
+  ctx.font = '700 0.06px "DejaVu Sans Mono", monospace'; ctx.fillStyle = 'rgba(255,220,180,0.8)'; ctx.textAlign = 'center'; ctx.fillText('SR-01', 0.0, 0.05);
+  // engine nozzles
+  [-0.2, 0.2].forEach(ex => { ctx.fillStyle = '#1c1620'; ctx.beginPath(); ctx.arc(ex, 0.2, 0.13, 0, 7); ctx.fill(); ctx.strokeStyle = '#6a5a70'; ctx.lineWidth = 0.02; ctx.stroke(); });
+  ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  [-0.2, 0.2].forEach(ex => { SW.glow(ctx, x + ex * s, y + 0.2 * s, s * 0.36, 'rgba(60,220,255,0.85)'); SW.glow(ctx, x + ex * s, y + 0.2 * s, s * 0.11, 'rgba(255,255,255,1)'); });
+  ctx.restore();
+}
+player(850, 735, 215);
+
+// foreground blurred debris
+ctx.save(); ctx.filter = 'blur(7px)';
+SW.chunk(ctx, 1520, 120, 150, 0.4, 77, { panel: true }); SW.plate(ctx, 90, 830, 300, 90, -0.4, { stripe: true }); SW.chunk(ctx, 1470, 860, 110, 1.2, 12, {});
+ctx.restore();
+
+// vignette
+{ const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.4, W / 2, H / 2, H * 1.0); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.65)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+
+// --- HUD
+ctx.save(); ctx.font = '700 15px "DejaVu Sans Mono", monospace'; ctx.fillStyle = 'rgba(130,245,255,0.95)'; ctx.shadowColor = '#3ff0ff'; ctx.shadowBlur = 8;
+ctx.fillText('POS  3 / 8', 40, 52); ctx.fillText('LAP  2 / 3', 40, 76); ctx.fillText('TIME 01:42.318', 40, 100);
+ctx.textAlign = 'right'; ctx.font = '700 44px "DejaVu Sans Mono", monospace'; ctx.fillText('1,284', W - 40, 66);
+ctx.font = '700 14px "DejaVu Sans Mono", monospace'; ctx.fillText('m/s', W - 40, 86); ctx.fillStyle = 'rgba(255,200,90,0.95)'; ctx.shadowColor = '#ffb040'; ctx.fillText('₡ 12,450', W - 40, 112);
+// boost / hull bars
+ctx.textAlign = 'left'; ctx.shadowBlur = 0;
+[['BOOST', 0.72, '#40f0ff', 1180], ['HULL', 0.58, '#ff5fb8', 1180]].forEach(([lbl, v, col], i) => { const y = 806 + i * 28;
+  ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = '700 12px "DejaVu Sans Mono", monospace'; ctx.fillText(lbl, 1290, y + 10);
+  ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(1350, y, 210, 12); ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 10; ctx.fillRect(1352, y + 2, 206 * v, 8); ctx.shadowBlur = 0; });
+ctx.restore();
+// title block
+ctx.save(); ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.font = '900 34px "DejaVu Sans", sans-serif'; ctx.shadowColor = '#ff4fb0'; ctx.shadowBlur = 18;
+ctx.fillText('SPACEWASTE RACER', 40, 810); ctx.shadowBlur = 0;
+ctx.font = '700 15px "DejaVu Sans Mono", monospace'; ctx.fillStyle = '#ff9ad6'; ctx.fillText('TRACK 01 · THE VEIL GRAVEYARD — LYRA NEBULA', 42, 838);
+ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '12px "DejaVu Sans Mono", monospace'; ctx.fillText('concept art · in-race view', 42, 860);
+ctx.restore();
+document.body.dataset.done = '1';
+</script></body></html>

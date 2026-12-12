@@ -1,0 +1,122 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>SpaceWaste Racer – Track 01 map</title>
+<style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
+<body><canvas id="c"></canvas><script src="common.js"></script><script>
+const W = 1600, H = 900, ctx = SW.setup(document.getElementById('c'), W, H);
+ctx.fillStyle = '#04010a'; ctx.fillRect(0, 0, W, H);
+SW.nebula(ctx, W, H, { seed: 12, freq: 2.0, scale: 4, intensity: 0.85, band: (u, v) => 0.25 + 0.9 * Math.exp(-((u - 0.62) ** 2 + (v - 0.28) ** 2) / 0.05) + 0.4 * Math.exp(-((u - 0.15) ** 2 + (v - 0.8) ** 2) / 0.04) });
+SW.stars(ctx, W, H, 900, 21);
+// grid
+ctx.strokeStyle = 'rgba(120,240,255,0.06)'; ctx.lineWidth = 1;
+for (let x = 0; x < 1180; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1180, y); ctx.stroke(); }
+
+// track spline
+const P = [[420,770],[220,700],[170,520],[230,330],[380,210],[560,190],[700,270],[800,400],[930,380],[1020,250],[1120,190],[1150,330],[1110,500],[1000,610],[840,700],[640,790]];
+const pts = [];
+for (let i = 0; i < P.length; i++) { const p0 = P[(i - 1 + P.length) % P.length], p1 = P[i], p2 = P[(i + 1) % P.length], p3 = P[(i + 2) % P.length];
+  for (let t = 0; t < 1; t += 0.02) { const t2 = t * t, t3 = t2 * t; pts.push([0, 1].map(k => 0.5 * ((2 * p1[k]) + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3))); } }
+const N = pts.length;
+const path = () => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); };
+const at = f => pts[Math.floor(((f % 1) + 1) % 1 * N)];
+const dirAt = f => { const a = at(f), b = at(f + 0.004); return Math.atan2(b[1] - a[1], b[0] - a[0]); };
+
+// debris: dense in Shard Rapids (left), scattered elsewhere
+const r = SW.rng(5);
+for (let i = 0; i < 700; i++) {
+  let x, y, s;
+  if (i < 300) { x = 120 + r() * 230; y = 280 + r() * 330; s = 2 + r() * 7; } else { x = r() * 1180; y = r() * H; s = 1 + r() * 4; }
+  // keep track clear
+  let near = 1e9; for (let k = 0; k < N; k += 3) near = Math.min(near, Math.hypot(pts[k][0] - x, pts[k][1] - y));
+  if (near < 26) continue;
+  SW.chunk(ctx, x, y, s, r() * 7, i, { la: -0.8 });
+}
+// Live reactor core hazard (infield)
+SW.glow(ctx, 600, 520, 170, 'rgba(255,90,40,0.35)'); SW.glow(ctx, 600, 520, 60, 'rgba(255,200,120,0.8)');
+ctx.save(); ctx.strokeStyle = 'rgba(255,140,60,0.7)'; ctx.setLineDash([6, 6]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(600, 520, 110, 0, 7); ctx.stroke(); ctx.restore();
+SW.chunk(ctx, 600, 520, 22, 0.3, 4, { lit: '#a8603a', ember: true });
+
+// Pink Veil gas
+SW.glow(ctx, 1080, 260, 160, 'rgba(255,120,210,0.45)'); SW.glow(ctx, 1120, 230, 90, 'rgba(255,200,240,0.35)');
+
+// track ribbon
+ctx.save(); ctx.lineJoin = 'round';
+ctx.shadowColor = '#3ff0ff'; ctx.shadowBlur = 18; ctx.strokeStyle = '#3ff0ff'; ctx.lineWidth = 36; path(); ctx.stroke(); ctx.shadowBlur = 0;
+ctx.strokeStyle = '#120820'; ctx.lineWidth = 30; path(); ctx.stroke();
+ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1.5; ctx.setLineDash([10, 12]); path(); ctx.stroke(); ctx.setLineDash([]);
+ctx.restore();
+// direction chevrons
+for (let f = 0.03; f < 1; f += 0.05) { const [x, y] = at(f), a = dirAt(f); ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  ctx.strokeStyle = 'rgba(120,245,255,0.75)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-4, -6); ctx.lineTo(3, 0); ctx.lineTo(-4, 6); ctx.stroke(); ctx.restore(); }
+
+// Dauntless hull lying across the track (tunnel)
+function hullTop(x, y, rot, L, T) { ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+  const g = ctx.createLinearGradient(0, -T / 2, 0, T / 2); g.addColorStop(0, '#5f3a78'); g.addColorStop(1, '#0d0716');
+  ctx.globalAlpha = 0.82; ctx.fillStyle = g;
+  SW.poly(ctx, [[-L / 2, 0], [-L * 0.4, -T / 2], [L * 0.38, -T / 2], [L * 0.45, -T * 0.25], [L * 0.41, 0], [L * 0.5, T * 0.2], [L * 0.4, T / 2], [-L * 0.4, T / 2]]); ctx.fill();
+  ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(255,160,225,0.8)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)'; for (let i = -L * 0.38; i < L * 0.38; i += L / 16) { ctx.beginPath(); ctx.moveTo(i, -T / 2); ctx.lineTo(i, T / 2); ctx.stroke(); }
+  ctx.fillStyle = '#2b1838'; ctx.fillRect(-L * 0.1, -T * 0.25, L * 0.2, T * 0.5);
+  SW.glow(ctx, L * 0.45, 0, T * 0.7, 'rgba(255,110,40,0.6)');
+  ctx.font = `900 ${T * 0.2}px "DejaVu Sans"`; ctx.fillStyle = 'rgba(230,210,255,0.35)'; ctx.textAlign = 'center'; ctx.fillText('CSV DAUNTLESS', -L * 0.2, T * 0.07);
+  ctx.restore(); }
+hullTop(735, 315, 0.95, 330, 92);
+// track shown through hull as dashed
+ctx.save(); ctx.strokeStyle = 'rgba(120,245,255,0.95)'; ctx.setLineDash([8, 6]); ctx.lineWidth = 3; ctx.beginPath();
+pts.forEach((p, i) => { if (Math.hypot(p[0] - 735, p[1] - 315) < 120) ctx.lineTo(...p); else ctx.moveTo(...p); }); ctx.stroke(); ctx.restore();
+
+// boost pads (Ion Rail)
+for (let f = 0.80; f < 0.86; f += 0.012) { const [x, y] = at(f), a = dirAt(f); ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  ctx.shadowColor = '#3ff0ff'; ctx.shadowBlur = 10; ctx.strokeStyle = '#bffcff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-6, -11); ctx.lineTo(4, 0); ctx.lineTo(-6, 11); ctx.stroke(); ctx.restore(); }
+
+// salvage pods
+const pods = [0.09, 0.16, 0.22, 0.30, 0.37, 0.47, 0.55, 0.63, 0.71, 0.92];
+pods.forEach((f, i) => { const [x, y] = at(f), a = dirAt(f) + Math.PI / 2, off = (i % 2 ? 1 : -1) * 9; const px = x + Math.cos(a) * off, py = y + Math.sin(a) * off;
+  SW.glow(ctx, px, py, 12, 'rgba(255,200,60,0.8)'); ctx.save(); ctx.translate(px, py); ctx.rotate(Math.PI / 4); ctx.fillStyle = '#ffd04a'; ctx.fillRect(-3.5, -3.5, 7, 7); ctx.restore(); });
+// black boxes (mission)
+[[790, 300], [700, 345], [760, 260]].forEach(([x, y]) => { SW.glow(ctx, x, y, 14, 'rgba(255,60,60,0.8)'); ctx.fillStyle = '#ff3a3a'; ctx.fillRect(x - 4, y - 3, 8, 6); });
+
+// start/finish
+{ const f = 0.0, [x, y] = at(f), a = dirAt(f); ctx.save(); ctx.translate(x, y); ctx.rotate(a + Math.PI / 2);
+  for (let i = -3; i < 3; i++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (i + j) % 2 ? '#fff' : '#111'; ctx.fillRect(i * 5, j * 5 - 5, 5, 5); } ctx.restore(); }
+
+// labels
+function label(x, y, tx, ty, n, title, desc, col) {
+  const w = 210, h = 46; ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(Math.max(tx, Math.min(tx + w, x)), ty); ctx.stroke();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(8,3,16,0.8)'; ctx.strokeStyle = col; ctx.beginPath(); ctx.roundRect(tx, ty - h / 2, w, h, 6); ctx.fill(); ctx.stroke();
+  const lx = tx + 10; ctx.fillStyle = col; ctx.font = '900 13px "DejaVu Sans"'; ctx.fillText(`${n}  ${title}`, lx, ty - 4);
+  ctx.fillStyle = 'rgba(240,230,255,0.85)'; ctx.font = '11px "DejaVu Sans Mono"'; ctx.fillText(desc, lx, ty + 13); ctx.restore(); }
+label(420, 770, 470, 845, '①', 'START / FINISH', 'Salvage-yard grid, 8 racers', '#ffffff');
+label(200, 450, 30, 140, '②', 'SHARD RAPIDS', 'Dense debris — weave or ram', '#ffb05a');
+label(735, 315, 560, 80, '③', 'DAUNTLESS TUNNEL', 'Fly through the broken hull', '#ff8ad0');
+label(1100, 240, 880, 100, '④', 'PINK VEIL', 'Gas cloud — sensors go fuzzy', '#ff6fc4');
+label(1050, 580, 960, 720, '⑤', 'ION RAIL', 'Boost pads chain — full speed', '#3ff0ff');
+label(600, 520, 210, 610, '⑥', 'LIVE REACTOR', 'Shortcut past a leaking core…', '#ff7040');
+
+// side panel
+ctx.save(); ctx.fillStyle = 'rgba(10,4,20,0.85)'; ctx.fillRect(1200, 0, 400, H); ctx.strokeStyle = 'rgba(255,140,220,0.4)'; ctx.beginPath(); ctx.moveTo(1200, 0); ctx.lineTo(1200, H); ctx.stroke();
+let y = 60; const X = 1230;
+const T = (s, f, c, dy) => { ctx.font = f; ctx.fillStyle = c; ctx.fillText(s, X, y); y += dy; };
+ctx.shadowColor = '#ff4fb0'; ctx.shadowBlur = 14; T('TRACK 01', '900 16px "DejaVu Sans Mono"', '#ff9ad6', 34); ctx.shadowBlur = 16;
+T('THE VEIL', '900 36px "DejaVu Sans"', '#fff', 40); T('GRAVEYARD', '900 36px "DejaVu Sans"', '#fff', 30); ctx.shadowBlur = 0;
+T('Lyra Nebula · site of the Battle of Lyra\'s Veil', '12px "DejaVu Sans Mono"', '#cdb8e6', 36);
+[['LENGTH', '14.2 km'], ['LAPS', '3'], ['RACERS', '8'], ['HAZARD', '★★★☆☆'], ['RECORD', '04:51.207 · K-7']].forEach(([k, v]) => {
+  ctx.font = '12px "DejaVu Sans Mono"'; ctx.fillStyle = '#9f8ab8'; ctx.fillText(k, X, y); ctx.fillStyle = '#fff'; ctx.font = '700 13px "DejaVu Sans Mono"'; ctx.fillText(v, X + 100, y); y += 22; });
+y += 18; T('PRIZE PURSE', '900 14px "DejaVu Sans"', '#ffd04a', 24);
+[['1st', '₡ 5,000'], ['2nd', '₡ 3,000'], ['3rd', '₡ 1,500'], ['4th–8th', '₡ 250']].forEach(([k, v]) => { ctx.font = '12px "DejaVu Sans Mono"'; ctx.fillStyle = '#e8dcf5'; ctx.fillText(k, X, y); ctx.fillStyle = '#ffd04a'; ctx.fillText(v, X + 100, y); y += 20; });
+y += 18; T('MISSIONS', '900 14px "DejaVu Sans"', '#3ff0ff', 26);
+[['■', '#ff3a3a', 'Black Box Hunt', 'Recover 3 flight recorders from', 'the Dauntless · ₡ 2,000 + Shield Mk II'],
+ ['◆', '#ffd04a', 'Scavenger', 'Grab 10 salvage pods in one race', '₡ 1,200'],
+ ['▲', '#ff8ad0', 'Clean Run', 'Top 3 with hull above 50%', 'Unlock: Pink Veil night race'],
+ ['●', '#ff7040', 'Hot Lap', 'Take the Reactor shortcut 3 times', '₡ 800 + Rad Plating']].forEach(([ic, c, t, d1, d2]) => {
+  ctx.fillStyle = c; ctx.font = '14px "DejaVu Sans"'; ctx.fillText(ic, X, y); ctx.fillStyle = '#fff'; ctx.font = '700 13px "DejaVu Sans"'; ctx.fillText(t, X + 22, y);
+  ctx.fillStyle = '#cdb8e6'; ctx.font = '11px "DejaVu Sans Mono"'; ctx.fillText(d1, X + 22, y + 16); ctx.fillText(d2, X + 22, y + 30); y += 50; });
+y += 6; T('LEGEND', '900 13px "DejaVu Sans"', '#9f8ab8', 22);
+ctx.font = '11px "DejaVu Sans Mono"'; ctx.fillStyle = '#e8dcf5';
+ctx.fillStyle = '#ffd04a'; ctx.fillText('◆ salvage pod (credits)', X, y); ctx.fillStyle = '#ff3a3a'; ctx.fillText('■ black box', X + 190, y); y += 18;
+ctx.fillStyle = '#bffcff'; ctx.fillText('» boost pad', X, y); ctx.fillStyle = '#e8dcf5'; ctx.fillText('· debris', X + 190, y);
+ctx.restore();
+ctx.save(); ctx.font = '900 20px "DejaVu Sans"'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#ff4fb0'; ctx.shadowBlur = 14; ctx.fillText('SPACEWASTE RACER', 30, 40);
+ctx.shadowBlur = 0; ctx.font = '11px "DejaVu Sans Mono"'; ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText('track layout concept', 30, 58); ctx.restore();
+document.body.dataset.done = '1';
+</script></body></html>

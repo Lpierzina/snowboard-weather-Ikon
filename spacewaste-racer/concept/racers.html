@@ -1,0 +1,230 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>SpaceWaste Racer – Racers</title>
+<style>
+html,body{margin:0;background:#05010c;font-family:"DejaVu Sans",sans-serif;color:#f4e9ff}
+#bg{position:absolute;left:0;top:0}
+.wrap{position:relative;width:1600px;height:1000px;box-sizing:border-box;padding:38px 40px}
+h1{margin:0;font-size:40px;font-weight:900;letter-spacing:3px;text-shadow:0 0 18px #ff4fb0}
+.sub{font-family:"DejaVu Sans Mono",monospace;color:#ff9ad6;font-size:15px;margin:6px 0 26px;letter-spacing:1px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:22px}
+.card{background:linear-gradient(180deg,rgba(30,12,48,.82),rgba(10,4,18,.9));border:1px solid rgba(255,140,220,.35);border-radius:14px;padding:16px;box-shadow:0 0 30px rgba(180,60,200,.25) inset}
+.head{display:flex;gap:12px;align-items:center}
+.head canvas{border-radius:50%;border:2px solid var(--c);box-shadow:0 0 14px var(--c)}
+.name{font-weight:900;font-size:19px;line-height:1.15}
+.nick{color:var(--c);font-family:"DejaVu Sans Mono",monospace;font-size:12px;margin-top:3px}
+.ship{margin:12px 0 6px;border-radius:10px;background:radial-gradient(circle at 50% 45%,rgba(255,255,255,.06),rgba(0,0,0,0) 60%),repeating-linear-gradient(0deg,rgba(120,240,255,.05) 0 1px,transparent 1px 28px),repeating-linear-gradient(90deg,rgba(120,240,255,.05) 0 1px,transparent 1px 28px);display:block}
+.sname{font-weight:900;font-size:17px;color:var(--c);letter-spacing:1px}
+.cls{font-family:"DejaVu Sans Mono",monospace;font-size:11.5px;color:#cdb8e6;margin:2px 0 10px}
+.stat{display:grid;grid-template-columns:70px 1fr;align-items:center;font-family:"DejaVu Sans Mono",monospace;font-size:11px;margin:5px 0;color:#e8dcf5}
+.bar{height:8px;background:rgba(255,255,255,.08);border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--c);box-shadow:0 0 8px var(--c)}
+.q{font-style:italic;font-size:12.5px;color:#d9c6ee;margin-top:12px;line-height:1.4;min-height:52px}
+.perk{font-family:"DejaVu Sans Mono",monospace;font-size:11px;margin-top:8px;color:#fff;background:rgba(255,255,255,.06);border-left:3px solid var(--c);padding:6px 8px;border-radius:4px}
+</style></head><body>
+<canvas id="bg"></canvas>
+<div class="wrap">
+<h1>SPACEWASTE RACER</h1>
+<div class="sub">THE RACERS · concept sheet · Lyra Nebula Circuit</div>
+<div class="grid" id="grid"></div>
+</div>
+<script src="common.js"></script><script>
+const bgc = SW.setup(document.getElementById('bg'), 1600, 1000);
+bgc.fillStyle = '#04010a'; bgc.fillRect(0, 0, 1600, 1000);
+SW.nebula(bgc, 1600, 1000, { seed: 3, freq: 2.2, scale: 4, intensity: 0.75, band: (u, v) => 0.4 + 0.8 * Math.exp(-((v - 0.2 - 0.5 * u) ** 2) / 0.08) });
+SW.stars(bgc, 1600, 1000, 900, 8);
+bgc.fillStyle = 'rgba(4,1,10,0.35)'; bgc.fillRect(0, 0, 1600, 1000);
+
+const racers = [
+  { name: 'Vex Corrado', nick: '"SCRAPPER" · Belt-born salvager', c: '#ff8a3a', ship: 'SCRAP COMET', cls: 'Junker · balanced all-rounder',
+    st: { SPEED: 6, ARMOR: 6, HANDLING: 6, BOOST: 7 }, q: '"Every wreck out there is free parts if you\'re brave enough to grab them mid-race."',
+    perk: 'PERK · Salvage Magnet: +25% credits from debris pickups', draw: scrapComet, face: faceVex },
+  { name: 'Nyla Vos', nick: '"STARBREAK" · Ex-fleet interceptor ace', c: '#ff4fb0', ship: 'PINK PHANTOM', cls: 'Needle · top speed, paper armor',
+    st: { SPEED: 10, ARMOR: 3, HANDLING: 7, BOOST: 8 }, q: '"I flew these skies when the Dauntless was still in one piece. I know every gap."',
+    perk: 'PERK · Slipstream: boost recharges while drafting', draw: pinkPhantom, face: faceNyla },
+  { name: 'Grokk Marr', nick: '"BULKHEAD" · Tusked hauler from Thrask', c: '#b5d45a', ship: 'IRON HAULER', cls: 'Bruiser · ram plow, heavy armor',
+    st: { SPEED: 5, ARMOR: 10, HANDLING: 3, BOOST: 5 }, q: '"Debris goes around Grokk? No. Grokk goes THROUGH debris."',
+    perk: 'PERK · Ram Plow: smashes small debris, no hull damage', draw: ironHauler, face: faceGrokk },
+  { name: 'K-7', nick: '"WHISPER" · Rogue racing AI', c: '#3ff0ff', ship: 'ECHO DRONE', cls: 'Delta · precision handling',
+    st: { SPEED: 7, ARMOR: 4, HANDLING: 10, BOOST: 6 }, q: '"Optimal line calculated. Probability you keep up: 3.2%."',
+    perk: 'PERK · Ghost Line: shows the perfect racing line for 5s', draw: echoDrone, face: faceK7 },
+];
+
+const grid = document.getElementById('grid');
+racers.forEach(r => {
+  const el = document.createElement('div'); el.className = 'card'; el.style.setProperty('--c', r.c);
+  el.innerHTML = `<div class="head"><canvas class="face"></canvas><div><div class="name">${r.name}</div><div class="nick">${r.nick}</div></div></div>
+  <canvas class="ship"></canvas><div class="sname">${r.ship}</div><div class="cls">${r.cls}</div>
+  ${Object.entries(r.st).map(([k, v]) => `<div class="stat"><span>${k}</span><div class="bar"><i style="width:${v * 10}%"></i></div></div>`).join('')}
+  <div class="perk">${r.perk}</div><div class="q">${r.q}</div>`;
+  grid.appendChild(el);
+  const fc = SW.setup(el.querySelector('.face'), 78, 78); fc.translate(39, 39); r.face(fc);
+  const sc = SW.setup(el.querySelector('.ship'), 334, 330); sc.translate(167, 160); r.draw(sc);
+});
+
+// ---------- helpers
+function grad(c, y0, y1, stops) { const g = c.createLinearGradient(0, y0, 0, y1); stops.forEach((s, i) => g.addColorStop(i / (stops.length - 1), s)); return g; }
+function hgrad(c, x0, x1, stops) { const g = c.createLinearGradient(x0, 0, x1, 0); stops.forEach((s, i) => g.addColorStop(i / (stops.length - 1), s)); return g; }
+function flame(c, x, y, w, len, col) {
+  c.save(); c.globalCompositeOperation = 'lighter';
+  const g = c.createLinearGradient(0, y, 0, y + len); g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.2, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = g; c.beginPath(); c.moveTo(x - w / 2, y); c.quadraticCurveTo(x - w * 0.4, y + len * 0.5, x, y + len); c.quadraticCurveTo(x + w * 0.4, y + len * 0.5, x + w / 2, y); c.fill();
+  SW.glow(c, x, y + 3, w * 1.3, col); c.restore();
+}
+function rivets(c, pts, col = 'rgba(0,0,0,0.5)') { c.fillStyle = col; pts.forEach(([x, y]) => { c.beginPath(); c.arc(x, y, 1.3, 0, 7); c.fill(); }); }
+function hazard(c, pts, step = 10) { c.save(); SW.poly(c, pts); c.clip(); c.fillStyle = '#e8b42a'; c.fill();
+  c.fillStyle = '#16120a'; for (let i = -300; i < 300; i += step * 2) { c.beginPath(); c.moveTo(i, -300); c.lineTo(i + step, -300); c.lineTo(i + step + 600, 300); c.lineTo(i + 600, 300); c.fill(); } c.restore(); }
+function shadow(c, w, h) { c.save(); c.fillStyle = 'rgba(0,0,0,0.45)'; c.filter = 'blur(10px)'; c.beginPath(); c.ellipse(10, 16, w, h, 0, 0, 7); c.fill(); c.restore(); }
+
+// ---------- ships (top-down, nose up)
+function scrapComet(c) {
+  shadow(c, 120, 110);
+  flame(c, 0, 108, 34, 70, 'rgba(255,140,40,0.9)'); flame(c, 86, 68, 14, 34, 'rgba(255,170,60,0.9)');
+  c.lineWidth = 1.5; c.strokeStyle = '#2a140a';
+  // long left wing
+  c.fillStyle = hgrad(c, -150, -20, ['#5e2a12', '#a24e22']); SW.poly(c, [[-24, -12], [-140, 38], [-152, 70], [-120, 72], [-26, 58]]); c.fill(); c.stroke();
+  c.fillStyle = '#e0c040'; SW.poly(c, [[-60, 22], [-128, 52], [-126, 58], [-60, 30]]); c.fill();
+  // stubby salvaged right wing (grey panel w/ hazard)
+  c.fillStyle = hgrad(c, 20, 100, ['#8a959c', '#55606a']); SW.poly(c, [[24, -2], [96, 20], [102, 58], [26, 56]]); c.fill(); c.stroke();
+  hazard(c, [[70, 42], [100, 46], [102, 58], [70, 57]], 6);
+  rivets(c, [[34, 4], [50, 9], [66, 14], [82, 19], [34, 50], [50, 51], [66, 52], [82, 53]]);
+  // side engine pod on right wing
+  c.fillStyle = '#3c3f44'; c.beginPath(); c.roundRect(76, 24, 20, 46, 6); c.fill(); c.stroke();
+  // fuselage
+  c.fillStyle = hgrad(c, -30, 30, ['#6b2e14', '#d0702e', '#8c3e18']);
+  SW.poly(c, [[0, -122], [20, -84], [28, 38], [22, 100], [-22, 100], [-28, 38], [-20, -84]]); c.fill(); c.stroke();
+  // patches
+  c.fillStyle = '#7d8a90'; c.save(); c.translate(-10, 10); c.rotate(0.15); c.fillRect(-12, -14, 24, 30); rivets(c, [[-9, -11], [9, -11], [-9, 13], [9, 13]]); c.restore();
+  c.fillStyle = '#c9a23a'; c.save(); c.translate(12, -40); c.rotate(-0.2); c.fillRect(-7, -10, 14, 22); c.restore();
+  // pipes
+  c.strokeStyle = '#3a281c'; c.lineWidth = 4; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(-18, -30); c.bezierCurveTo(-34, 0, -30, 40, -18, 80); c.stroke();
+  c.strokeStyle = '#8c6a4c'; c.lineWidth = 1.5; c.stroke();
+  // cockpit
+  c.fillStyle = grad(c, -90, -40, ['#e9fff6', '#46c2b0', '#0e3a36']); c.beginPath(); c.ellipse(0, -64, 11, 24, 0, 0, 7); c.fill(); c.strokeStyle = '#2a140a'; c.lineWidth = 2; c.stroke();
+  // main engine block
+  c.fillStyle = '#2e2622'; c.beginPath(); c.roundRect(-20, 92, 40, 18, 4); c.fill();
+  // scratches
+  const r = SW.rng(9); c.strokeStyle = 'rgba(30,10,0,0.55)'; c.lineWidth = 1;
+  for (let i = 0; i < 30; i++) { const x = (r() - 0.5) * 40, y = -80 + r() * 170; c.beginPath(); c.moveTo(x, y); c.lineTo(x + (r() - 0.5) * 10, y + (r() - 0.5) * 6); c.stroke(); }
+  c.font = '700 10px "DejaVu Sans Mono"'; c.fillStyle = 'rgba(255,230,200,0.85)'; c.save(); c.rotate(-Math.PI / 2); c.fillText('VX-77', -30, 4); c.restore();
+}
+function pinkPhantom(c) {
+  shadow(c, 110, 120);
+  flame(c, -9, 112, 12, 80, 'rgba(255,90,210,0.95)'); flame(c, 9, 112, 12, 80, 'rgba(255,90,210,0.95)');
+  c.lineWidth = 1.2; c.strokeStyle = '#3a0a2a';
+  // swept wings
+  [1, -1].forEach(s => {
+    c.fillStyle = hgrad(c, 0, s * 120, ['#ff6fc4', '#8a1a6a']);
+    SW.poly(c, [[s * 12, -4], [s * 112, 88], [s * 118, 104], [s * 14, 70]]); c.fill(); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = 2; c.beginPath(); c.moveTo(s * 14, 0); c.lineTo(s * 112, 89); c.stroke();
+    c.strokeStyle = '#3a0a2a'; c.lineWidth = 1.2;
+    // canards
+    c.fillStyle = '#d43a95'; SW.poly(c, [[s * 8, -56], [s * 34, -34], [s * 34, -28], [s * 9, -38]]); c.fill(); c.stroke();
+    // wingtip lights
+    SW.glow(c, s * 116, 100, 10, s > 0 ? 'rgba(80,255,140,0.9)' : 'rgba(255,60,60,0.9)');
+  });
+  // needle fuselage
+  c.fillStyle = hgrad(c, -16, 16, ['#8a1a6a', '#ff5fbf', '#ffd0ec', '#ff5fbf', '#8a1a6a']);
+  SW.poly(c, [[0, -150], [9, -70], [16, 50], [12, 112], [-12, 112], [-16, 50], [-9, -70]]); c.fill(); c.stroke();
+  c.fillStyle = 'rgba(255,255,255,0.85)'; c.fillRect(-1.5, -140, 3, 60); c.fillRect(-1.5, 20, 3, 80);
+  // canopy
+  c.fillStyle = grad(c, -86, -26, ['#f5e0ff', '#9a4ad8', '#2a0a40']); c.beginPath(); c.ellipse(0, -52, 7, 28, 0, 0, 7); c.fill(); c.strokeStyle = '#3a0a2a'; c.stroke();
+  c.fillStyle = '#20060f'; c.fillRect(-14, 104, 10, 10); c.fillRect(4, 104, 10, 10);
+  c.font = '700 9px "DejaVu Sans Mono"'; c.fillStyle = '#ffffff'; c.save(); c.translate(60, 60); c.rotate(0.73); c.fillText('NV-01', -14, 3); c.restore();
+}
+function ironHauler(c) {
+  shadow(c, 120, 140);
+  [-54, -19, 19, 54].forEach(x => flame(c, x, 116, 20, 46, 'rgba(255,150,50,0.95)'));
+  c.lineWidth = 2; c.strokeStyle = '#141a0c';
+  // side pods
+  [1, -1].forEach(s => { c.fillStyle = hgrad(c, s * 70, s * 104, ['#4a5530', '#262d18']); c.beginPath(); c.roundRect(s > 0 ? 68 : -104, -46, 36, 140, 8); c.fill(); c.stroke();
+    for (let y = -36; y < 90; y += 22) { c.strokeStyle = 'rgba(0,0,0,0.4)'; c.beginPath(); c.moveTo(s * 70, y); c.lineTo(s * 102, y); c.stroke(); }
+    c.strokeStyle = '#141a0c'; SW.glow(c, s * 86, -40, 8, 'rgba(255,200,80,0.9)'); });
+  // main body
+  c.fillStyle = grad(c, -100, 110, ['#7d8a4e', '#5d6b3a', '#2f3820']); c.beginPath(); c.roundRect(-70, -96, 140, 210, 12); c.fill(); c.stroke();
+  // armor plates
+  for (let y = -80; y < 100; y += 44) for (let x = -60; x < 60; x += 60) {
+    c.fillStyle = 'rgba(255,255,255,0.06)'; c.fillRect(x + 3, y, 54, 38); c.strokeStyle = 'rgba(0,0,0,0.45)'; c.lineWidth = 1.5; c.strokeRect(x + 3, y, 54, 38);
+    rivets(c, [[x + 7, y + 4], [x + 53, y + 4], [x + 7, y + 34], [x + 53, y + 34]]); }
+  // ram plow
+  hazard(c, [[-90, -92], [90, -92], [64, -136], [-64, -136]], 12);
+  c.strokeStyle = '#141a0c'; c.lineWidth = 2; SW.poly(c, [[-90, -92], [90, -92], [64, -136], [-64, -136]]); c.stroke();
+  // cockpit slit
+  c.fillStyle = '#0a1a1c'; c.beginPath(); c.roundRect(-30, -78, 60, 14, 4); c.fill(); c.fillStyle = 'rgba(120,240,255,0.85)'; c.fillRect(-26, -74, 52, 5);
+  // turret
+  c.fillStyle = '#3c4626'; c.beginPath(); c.arc(0, 20, 22, 0, 7); c.fill(); c.stroke();
+  c.fillStyle = '#20260f'; c.fillRect(-4, -26, 8, 40); c.beginPath(); c.arc(0, 20, 10, 0, 7); c.fillStyle = '#556236'; c.fill();
+  // tally marks (wrecks smashed)
+  c.strokeStyle = 'rgba(240,240,220,0.7)'; c.lineWidth = 1.5; for (let i = 0; i < 7; i++) { c.beginPath(); c.moveTo(-58 + i * 5, 74); c.lineTo(-58 + i * 5, 90); c.stroke(); }
+  c.beginPath(); c.moveTo(-60, 88); c.lineTo(-30, 76); c.stroke();
+  c.fillStyle = '#20240f'; [-54, -19, 19, 54].forEach(x => c.fillRect(x - 11, 110, 22, 8));
+}
+function echoDrone(c) {
+  shadow(c, 130, 90);
+  flame(c, 0, 56, 120, 40, 'rgba(60,230,255,0.85)');
+  // delta wing
+  c.fillStyle = grad(c, -110, 90, ['#2c3044', '#15161f', '#0a0b12']); c.lineWidth = 1.5; c.strokeStyle = '#3ff0ff';
+  SW.poly(c, [[0, -116], [152, 72], [112, 86], [0, 52], [-112, 86], [-152, 72]]); c.fill();
+  c.save(); c.shadowColor = '#3ff0ff'; c.shadowBlur = 10; c.stroke(); c.restore();
+  // circuit lines
+  c.save(); SW.poly(c, [[0, -116], [152, 72], [112, 86], [0, 52], [-112, 86], [-152, 72]]); c.clip();
+  c.strokeStyle = 'rgba(63,240,255,0.75)'; c.lineWidth = 1.3; c.shadowColor = '#3ff0ff'; c.shadowBlur = 6;
+  const r = SW.rng(4);
+  [1, -1].forEach(s => { for (let i = 0; i < 8; i++) { let x = s * (6 + r() * 10), y = -60 + i * 16; c.beginPath(); c.moveTo(x, y);
+    for (let k = 0; k < 3; k++) { x += s * (14 + r() * 24); c.lineTo(x, y); y += 8 + r() * 10; c.lineTo(x, y); }
+    c.stroke(); c.fillStyle = '#bffcff'; c.beginPath(); c.arc(x, y, 2, 0, 7); c.fill(); } });
+  c.restore();
+  // spine
+  c.fillStyle = '#20232f'; SW.poly(c, [[0, -100], [14, -20], [10, 50], [-10, 50], [-14, -20]]); c.fill();
+  // sensor eye
+  SW.glow(c, 0, -36, 30, 'rgba(63,240,255,0.7)');
+  c.fillStyle = '#04121a'; c.beginPath(); c.arc(0, -36, 11, 0, 7); c.fill(); c.strokeStyle = '#3ff0ff'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = '#e6ffff'; c.beginPath(); c.arc(0, -36, 4, 0, 7); c.fill();
+  // engine slit
+  c.fillStyle = '#bffcff'; c.fillRect(-60, 50, 120, 4); SW.glow(c, 0, 52, 70, 'rgba(63,240,255,0.5)');
+  // wingtips
+  SW.glow(c, 150, 72, 10, 'rgba(255,255,255,0.9)'); SW.glow(c, -150, 72, 10, 'rgba(255,255,255,0.9)');
+  c.font = '700 9px "DejaVu Sans Mono"'; c.fillStyle = 'rgba(63,240,255,0.9)'; c.textAlign = 'center'; c.fillText('K-7', 0, 30);
+}
+
+// ---------- portraits (centered at 0,0; r=39)
+function bgFace(c, col) { const g = c.createRadialGradient(0, -10, 4, 0, 0, 40); g.addColorStop(0, col); g.addColorStop(1, '#0b0414'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, 39, 0, 7); c.fill(); c.save(); c.beginPath(); c.arc(0, 0, 38, 0, 7); c.clip(); }
+function faceVex(c) { bgFace(c, '#5a2a14');
+  c.fillStyle = '#3a2a24'; c.beginPath(); c.ellipse(0, 40, 30, 18, 0, 0, 7); c.fill(); // shoulders
+  c.fillStyle = '#c98d63'; c.beginPath(); c.ellipse(0, 6, 15, 19, 0, 0, 7); c.fill(); // face
+  c.fillStyle = '#5a3a20'; c.beginPath(); c.ellipse(0, 18, 13, 8, 0, 0, Math.PI); c.fill(); // stubble beard
+  c.fillStyle = '#d0702e'; c.beginPath(); c.arc(0, -6, 18, Math.PI, 0); c.fill(); // cap/helmet
+  c.fillStyle = '#7d8a90'; c.fillRect(-18, -8, 36, 4);
+  c.fillStyle = '#46c2b0'; c.strokeStyle = '#2a140a'; c.lineWidth = 1.5; [-7, 7].forEach(x => { c.beginPath(); c.arc(x, -13, 5, 0, 7); c.fill(); c.stroke(); }); // goggles up
+  c.fillStyle = '#1a0d06'; [-6, 6].forEach(x => { c.beginPath(); c.arc(x, 4, 1.8, 0, 7); c.fill(); });
+  c.strokeStyle = '#6b2e14'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(-5, 13); c.quadraticCurveTo(2, 16, 6, 11); c.stroke(); // smirk
+  c.strokeStyle = '#3a1a0a'; c.beginPath(); c.moveTo(8, -1); c.lineTo(12, 8); c.stroke(); // scar
+  c.restore(); }
+function faceNyla(c) { bgFace(c, '#6a1450');
+  c.fillStyle = '#ff7fd0'; c.beginPath(); c.moveTo(14, -6); c.quadraticCurveTo(34, 10, 26, 36); c.quadraticCurveTo(22, 14, 10, 6); c.fill(); // ponytail
+  c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(0, 40, 30, 18, 0, 0, 7); c.fill();
+  c.fillStyle = '#f2f2f8'; c.beginPath(); c.ellipse(0, 2, 19, 22, 0, 0, 7); c.fill(); // helmet
+  c.fillStyle = '#ff4fb0'; c.fillRect(-2, -20, 4, 16);
+  const g = c.createLinearGradient(-16, -4, 16, 12); g.addColorStop(0, '#2a0a40'); g.addColorStop(0.5, '#ff5fbf'); g.addColorStop(1, '#3a0a50');
+  c.fillStyle = g; c.beginPath(); c.ellipse(0, 4, 15, 9, 0, 0, 7); c.fill(); // visor
+  c.fillStyle = 'rgba(255,255,255,0.7)'; c.beginPath(); c.ellipse(-6, 1, 5, 2, -0.3, 0, 7); c.fill();
+  c.restore(); }
+function faceGrokk(c) { bgFace(c, '#3a4a1a');
+  c.fillStyle = '#3c4626'; c.beginPath(); c.ellipse(0, 42, 36, 20, 0, 0, 7); c.fill();
+  c.fillStyle = '#7da04a'; c.beginPath(); c.moveTo(-22, -10); c.quadraticCurveTo(0, -30, 22, -10); c.lineTo(26, 18); c.quadraticCurveTo(0, 34, -26, 18); c.closePath(); c.fill(); // big head
+  c.fillStyle = '#5d7a32'; c.fillRect(-20, -12, 40, 6); // brow
+  c.fillStyle = '#ffd23a'; [-9, 9].forEach(x => { c.beginPath(); c.arc(x, -2, 3, 0, 7); c.fill(); });
+  c.fillStyle = '#1a1a0a'; [-9, 9].forEach(x => c.fillRect(x - 0.8, -4, 1.6, 4));
+  c.fillStyle = '#f4ecd0'; [-11, 11].forEach(x => { c.beginPath(); c.moveTo(x - 3, 16); c.lineTo(x + (x > 0 ? 2 : -2), 4); c.lineTo(x + 3, 16); c.fill(); }); // tusks
+  c.strokeStyle = '#2a3a10'; c.lineWidth = 2; c.beginPath(); c.moveTo(-12, 17); c.lineTo(12, 17); c.stroke();
+  c.strokeStyle = '#c0504a'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(-16, -14); c.lineTo(-6, 8); c.stroke(); // scar
+  c.restore(); }
+function faceK7(c) { bgFace(c, '#0a3a44');
+  c.strokeStyle = '#8aa'; c.lineWidth = 2; c.beginPath(); c.moveTo(10, -18); c.lineTo(16, -32); c.stroke(); SW.glow(c, 16, -32, 6, 'rgba(63,240,255,0.9)');
+  c.fillStyle = '#20232f'; c.beginPath(); c.ellipse(0, 40, 26, 16, 0, 0, 7); c.fill();
+  c.fillStyle = grad(c, -20, 24, ['#5a6070', '#20232f']); c.beginPath(); c.roundRect(-18, -20, 36, 42, 10); c.fill();
+  c.strokeStyle = '#3ff0ff'; c.lineWidth = 1; c.stroke();
+  c.fillStyle = '#04121a'; c.fillRect(-14, -6, 28, 9); c.fillStyle = '#3ff0ff'; c.shadowColor = '#3ff0ff'; c.shadowBlur = 8; c.fillRect(-11, -3, 22, 3); c.shadowBlur = 0;
+  c.fillStyle = 'rgba(63,240,255,0.6)'; for (let i = 0; i < 4; i++) c.fillRect(-9 + i * 6, 12, 3, 3);
+  c.restore(); }
+document.body.dataset.done = '1';
+</script></body></html>
