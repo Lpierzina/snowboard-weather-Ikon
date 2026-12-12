@@ -17,6 +17,8 @@ import { smoothstep } from '../sim/geometry';
 export const FIGURE = {
   /** A person, the dog and a chair in the follow camera, as a share of the size they are drawn at on the field view. */
   follow: 0.6,
+  /** Moxie in the follow camera, against a person: she is drawn a touch smaller than her old size beside them. */
+  dog: 0.9,
   /** A person on the field view with the camera in close. */
   field: 0.86,
   /**

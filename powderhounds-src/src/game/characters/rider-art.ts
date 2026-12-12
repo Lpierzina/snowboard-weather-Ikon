@@ -1,4 +1,4 @@
-import { pushStroke } from './ride-motion';
+import { TWEAK_TURN, pushStroke } from './ride-motion';
 
 export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive';
 export type RiderLook = 'lead' | 'tomas' | 'ines' | number;
@@ -15,6 +15,10 @@ export interface RiderMotionFit {
   gather: number;
   /** 0..1, how far a landing has folded the legs, in any riding pose. */
   press: number;
+  /** A trick held in the `air` pose (see trickPose): a grab 0..1, a spread 0..1, a tweak -1..1. Left out, none. */
+  grab?: number;
+  spread?: number;
+  tweak?: number;
 }
 
 /** Scene-owned fit for the boots, relative to the common equipment origin. */
@@ -175,6 +179,85 @@ function tone(color: string, exposure: number): string {
   return value;
 }
 
+/** A point of a rider, in art units: x east and y south of the ground anchor, z above the snow. */
+export type RiderPoint = Readonly<V>;
+
+/**
+ * Where a solid rider's faces go (see `solidRider`): the same garments the painter draws, as triangles with a normal
+ * at each corner and one colour, for a camera that can stand anywhere round them.
+ */
+export interface SolidSink {
+  tri(a: RiderPoint, b: RiderPoint, c: RiderPoint, na: RiderPoint, nb: RiderPoint, nc: RiderPoint, color: string): void;
+}
+
+/** Set while a rider is being built solid: every garment goes to it instead of to the canvas. */
+let sink: SolidSink | null = null;
+/** Whether the solid being built carries its stitching, patches and straps: left off a figure too far away to show them. */
+let sinkTrim = true;
+/** How far stitching, patches and lenses stand off the cloth they are on, so they are never fought over by the depth test. */
+const PATCH = 0.1;
+const STITCH = 0.16;
+
+/** A garment as a solid: its rings joined into a skin with rounded shading, capped at both ends, its trim laid on it. */
+function solidMesh(out: SolidSink, axes: Frame, rings: readonly Ring[], material: Material, trim?: Trim): void {
+  const R = rings.length;
+  const world = rings.flatMap(({ at, half, front, back = front }) => RING.map(({ s, f }) =>
+    put(at, axes.front, f * (f > 0 ? front : back), axes.side, s * half, 0)));
+  const normals = world.map((p, at) => {
+    const i = Math.floor(at / N);
+    const j = at % N;
+    const along = sub(world[Math.min(R - 1, i + 1) * N + j], world[Math.max(0, i - 1) * N + j]);
+    const around = sub(world[i * N + ((j + 1) % N)], world[i * N + ((j + N - 1) % N)]);
+    const out3 = sub(p, rings[i].at);
+    const n = cross(around, along);
+    if (Math.hypot(n.x, n.y, n.z) < 1e-6) return unit(out3);
+    return dot(n, out3) < 0 ? unit(mul(n, -1)) : unit(n);
+  });
+  for (let i = 0; i + 1 < R; i++) {
+    for (let j = 0; j < N; j++) {
+      const k = (j + 1) % N;
+      const ids = [i * N + j, i * N + k, (i + 1) * N + k, (i + 1) * N + j];
+      const [a, b, c2, d] = ids.map((id) => world[id]);
+      const [na, nb, nc, nd] = ids.map((id) => normals[id]);
+      const color = material(i, j);
+      out.tri(a, b, c2, na, nb, nc, color);
+      out.tri(a, c2, d, na, nc, nd, color);
+      if (!trim || !sinkTrim) continue;
+      const fn = unit(add(add(na, nb), add(nc, nd)));
+      const on = (u: number, w: number, off: number): V => add(mix(mix(a, b, u), mix(d, c2, u), w), mul(fn, off));
+      trim({
+        tone: (shade, exposure = 1) => tone(shade, exposure),
+        panel: (list, shade) => {
+          const pts = list.map(([u, w]) => on(u, w, PATCH));
+          const mid = mul(pts.reduce(add, EMPTY), 1 / pts.length);
+          for (let q = 0; q < pts.length; q++) out.tri(mid, pts[q], pts[(q + 1) % pts.length], fn, fn, fn, shade);
+        },
+        line: (list, shade, width) => {
+          for (let q = 0; q + 1 < list.length; q++) {
+            const from = on(list[q][0], list[q][1], STITCH);
+            const to = on(list[q + 1][0], list[q + 1][1], STITCH);
+            const wide = mul(unit(cross(fn, sub(to, from))), width / 2);
+            out.tri(sub(from, wide), sub(to, wide), add(to, wide), fn, fn, fn, shade);
+            out.tri(sub(from, wide), add(to, wide), add(from, wide), fn, fn, fn, shade);
+          }
+        },
+      }, i, j);
+    }
+  }
+  const cap = (ring: number, toward: number, color: string): void => {
+    const n = unit(sub(rings[ring].at, rings[toward].at));
+    const mid = mul(world.slice(ring * N, ring * N + N).reduce(add, EMPTY), 1 / N);
+    for (let j = 0; j < N; j++) out.tri(mid, world[ring * N + j], world[ring * N + ((j + 1) % N)], n, n, n, color);
+  };
+  cap(0, 1, material(0, -1));
+  cap(R - 1, R - 2, material(R - 2, N));
+}
+
+/** A straight round bar between two points: a pole, a shaft, an aerial. */
+function rod(c: CanvasRenderingContext2D, jobs: Job[], a: V, b: V, radius: number, color: string): void {
+  mesh(c, jobs, limbFrame(a, b, v(1, 0, 0)), [{ at: a, half: radius, front: radius }, { at: b, half: radius, front: radius }], () => color);
+}
+
 /**
  * Draw an extruded, beveled garment, not a screen-facing symbol. Panels and
  * their stitching share coordinates on the same faces and naturally foreshorten
@@ -182,6 +265,10 @@ function tone(color: string, exposure: number): string {
  */
 function mesh(c: CanvasRenderingContext2D, jobs: Job[], axes: Frame, rings: readonly Ring[],
   material: Material, trim?: Trim, edging = 0.76, order?: number): void {
+  if (sink) {
+    solidMesh(sink, axes, rings, material, trim);
+    return;
+  }
   const world = rings.flatMap(({ at, half, front, back = front }) => RING.map(({ s, f }) =>
     put(at, axes.front, f * (f > 0 ? front : back), axes.side, s * half, 0)));
   const points = world.map(project);
@@ -344,7 +431,12 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const roll = stroke ? 0 : Math.cos(TAU * phase);
   const carving = pose === 'ride' || pose === 'turn' || pose === 'carve' || pose === 'brake' || pose === 'tuck' || pose === 'push' || pose === 'kick' || airborne;
   const press = carving ? clamp(motion?.press ?? 0, 0, 1) : 0;
-  const gather = airborne ? clamp(motion?.gather ?? 0.6, 0, 1) : 0;
+  // A trick held in the air: a grab folds the rider over the gear and reaches a hand to it, a spread throws legs
+  // and arms wide, and a tweak kicks the gear round across the flight with the body turned against it.
+  const grab = airborne ? clamp(motion?.grab ?? 0, 0, 1) : 0;
+  const wide = airborne && ski ? clamp(motion?.spread ?? 0, 0, 1) : 0;
+  const tweak = airborne ? clamp(motion?.tweak ?? 0, -1, 1) : 0;
+  const gather = airborne ? clamp(Math.max(motion?.gather ?? 0.6, grab, 0.6 * Math.abs(tweak)) - 0.5 * wide, 0, 1) : 0;
   const fly = airborne ? clamp(motion?.pitch ?? 0, -0.7, 0.7) : 0;
   const walking = pose === 'walk';
   const recovering = pose === 'recover';
@@ -355,16 +447,19 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const shoveling = pose === 'shovel';
   const stance = fit?.stance ?? (o.goofy ? -1 : 1);
   const fallingSide = lean < 0 ? -1 : 1;
-  const travel = ground(angle);
-  const across = ground(angle + Math.PI / 2);
+  // The legs and the gear go where a tweak kicks them; the body turns a little the other way against it.
+  const legAngle = angle + TWEAK_TURN * tweak;
+  const travel = ground(legAngle);
+  const across = ground(legAngle + Math.PI / 2);
   // Kicking along, a snowboarder opens the chest toward where the board is going.
-  const bodyAngle = angle + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04) - (kicking ? 0.6 * engaged : 0)) : (carving ? -lean * 0.16 : 0));
+  const bodyAngle = angle - 0.35 * TWEAK_TURN * tweak
+    + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04) - (kicking ? 0.6 * engaged : 0)) : (carving ? -lean * 0.16 : 0));
   const front = ground(bodyAngle);
   const side = ground(bodyAngle + Math.PI / 2);
   const sway = carving ? stride * 0.45 : walking ? roll * 0.85 : stride * 0.25;
   const pace = fit?.pace ?? 0.5;
   // Legs fold under a landing, draw up in the air and load through a push; never further than the fall's own heap.
-  const sink = Math.min(20.5, (carving ? flex * crouch + 0.8 * Math.abs(lean) + 0.48 * roll + 1.65 * pace + 7.4 * press + 7.2 * gather + 1.5 * drive
+  const sink = Math.min(20.5, (carving ? flex * crouch + 0.8 * Math.abs(lean) + 0.48 * roll + 1.65 * pace + 7.4 * press + 7.2 * gather + 1.5 * drive + 4 * grab
     : crouch * (recovering ? 1 - 0.65 * phase : 1)) + (recovering ? 1.25 * (1 - phase) : 0));
   const hipForward = fall ? -3.2 : seated ? -4 : kneeling ? -2.6 : carving ? -(board ? 0.1 : pitch * 4.8) : 0;
   // The weight goes over the planted pole, and over the front foot while the back one kicks.
@@ -373,7 +468,9 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const recovery = recovering ? 1 - phase : 1;
   const lay = put(EMPTY, front, (pitch + 0.2 * drive + 0.1 * press - (shoveling ? 0.16 * stride : 0)) * recovery * (board && carving ? 0.54 + 0.3 * stowed : 1), across, lean * bank * flex, 1);
   // In the air the body stays square to the skis or board: tips up, it lies back along the line of flight.
-  const tilt = fall ? put(EMPTY, travel, 0.46, across, fallingSide * 0.83, 0.29) : fly ? put(lay, travel, -Math.sin(fly) * 0.72, across, 0, 0) : lay;
+  const flown = fly ? put(lay, travel, -Math.sin(fly) * 0.72, across, 0, 0) : lay;
+  // Reaching for a grab, the rider folds forward over the gear.
+  const tilt = fall ? put(EMPTY, travel, 0.46, across, fallingSide * 0.83, 0.29) : grab ? put(flown, front, 1.05 * grab, side, 0.35 * grab, 0) : flown;
   const body = frame(unit(tilt), front);
   const chest = add(hips, mul(body.up, 16.4 * h));
   const head = put(add(chest, mul(body.up, 6.05 * h)), body.front, 1, body.side, 0, 0);
@@ -403,7 +500,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     const boardSide = -s * stance;
     let foot = board
       ? put(EMPTY, travel, boardSide * stanceHalf * Math.cos(fly), across, fall ? bootOffset : 0, 0)
-      : put(EMPTY, travel, bootOffset, across, s * stanceHalf, 0);
+      : put(EMPTY, travel, bootOffset, across, s * (stanceHalf + 7.5 * wide), 0);
     // A board pitched in the air carries its boots with it: the nose foot up, the tail foot down.
     foot.z = (walking ? Math.max(0, step) * 2.6 : fall && s > 0 ? 2.3 : board ? boardSide * stanceHalf * Math.sin(fly) : 0);
     if (fall && !board) {
@@ -415,8 +512,8 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     if (kick && stroke) foot = mix(foot, put(EMPTY, travel, stroke.along, across, stance * stroke.out, stroke.lift), kick);
     const ankle = add(foot, v(0, 0, 3.65 * h));
     const pelvis = put(hips, body.front, -0.45, body.side, s * 3.65 * w, -0.55);
-    const footForward = ground(board ? angle + stance * Math.PI / 2 * (1 - 0.72 * kick) + s * 0.23 :
-      angle + s * (fit?.skiFan ?? (pose === 'brake' ? 0.22 : 0.065)));
+    const footForward = ground(board ? legAngle + stance * Math.PI / 2 * (1 - 0.72 * kick) + s * 0.23 :
+      legAngle + s * (fit?.skiFan ?? (pose === 'brake' ? 0.22 : 0.065)) + s * 0.35 * wide);
     const kneeBend = board ? add(footForward, mul(travel, boardSide * 0.42)) :
       put(EMPTY, footForward, kneeling && s < 0 ? 0.9 : 1, across, s * (carving ? 0.22 : 0.1), seated ? 0.8 : -0.16);
     const knee = hinge(pelvis, ankle, 12.05 * h, 12.15 * h, kneeBend);
@@ -437,6 +534,16 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     if (kneeling && s < 0) hand = put(shoulder, front, 5.9, side, -3, -13.1);
     if (recovering && s > 0) hand = put(hips, front, 8.4, side, 8.2, -11.8);
     if (fall) hand = put(shoulder, travel, s * 5.3, across, s * 5.8, -3.25 + s);
+    // The grabbing hand goes down the outside to the gear, where the follow camera behind sees it: a skier's to the
+    // outside edge of their own ski beside the boot, a snowboarder's to the toe edge between the feet. The other arm
+    // goes up and out for balance. A spread throws both arms wide.
+    const grabbing = grab > 0 && s === 1;
+    if (grab > 0) {
+      const at = grabbing ? (board ? put(EMPTY, front, 3.6, travel, 0, 2.2) : put(foot, travel, 1.2, across, s * 3.1, 2.6))
+        : put(shoulder, side, s * 9.8 * w, front, -0.5, 9.5);
+      hand = mix(hand, within(shoulder, at, 16 * h), grabbing ? grab : 0.85 * grab);
+    }
+    if (wide) hand = mix(hand, put(shoulder, side, s * 13.5 * w, front, 0.5, 2.5), wide);
     // The pole goes in beside the boot nearly upright and is driven back past the hip, tip fixed where it went in.
     const plant = poling && stroke && s === pushSide
       ? put(EMPTY, travel, stroke.along + skiLead, across, s * (stanceHalf + stroke.out), stroke.lift) : null;
@@ -458,6 +565,9 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
         // Tucked, the poles lie back under the arms; in the air they are carried clear of the snow.
         if (stowed) tip = mix(tip, put(hand, travel, -19.2, across, s * 2.6, 1.8), stowed);
         if (airborne) tip = put(hand, travel, -10.5 - 3 * Math.sin(fly), across, s * 5.5, -15);
+        // A hand at the gear carries its pole trailing back level; arms thrown wide carry theirs out with them.
+        if (grabbing) tip = mix(tip, put(hand, travel, -16, across, s * 3, 1.5), grab);
+        if (wide) tip = mix(tip, put(hand, side, s * 7, travel, -12, -6), wide);
         if (plant) tip = mix(tip, plant, engaged);
       } else {
         tip = put(hand, front, pose === 'radio' && s > 0 ? -10 : -1.2, side, s * 1.1, -hand.z);
@@ -619,7 +729,10 @@ function drawPack(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit)
   if (heavy) {
     const root = put(mix(hips, chest, 0.24), body.front, -5.9, body.side, 4.3, 0);
     const tip = put(add(chest, mul(body.up, 2.8)), body.front, -4.7, body.side, 4.8, 0);
-    jobs.push({ depth: depth(mix(root, tip, 0.51)) - 0.8, draw: () => {
+    if (sink) {
+      rod(c, jobs, root, tip, 0.42, '#7b8d9a');
+      rod(c, jobs, put(tip, body.front, 0, body.side, -1.4, 0), put(tip, body.front, 0, body.side, 1.3, 0), 0.5, '#e5aa5e');
+    } else jobs.push({ depth: depth(mix(root, tip, 0.51)) - 0.8, draw: () => {
       line(c, [project(root), project(tip)], INK, 1.18);
       line(c, [project(root), project(tip)], '#7b8d9a', 0.56);
       line(c, [project(put(tip, body.front, 0, body.side, -1.4, 0)), project(put(tip, body.front, 0, body.side, 1.3, 0))], '#e5aa5e', 1.06);
@@ -676,7 +789,11 @@ function drawArm(c: CanvasRenderingContext2D, jobs: Job[], arm: Arm, rig: Rig, o
     if (t === 1 && (s === 0 || s === 7 || s === 6)) p.line([[0.14, 0.53], [0.82, 0.48]], p.tone(HARDWARE), 0.35);
   }, 0.62, depth(hand) + 0.52);
 
-  if (side > 0 && (pose === 'radio' || pose === 'inspect')) {
+  if (sink && side > 0 && (pose === 'radio' || pose === 'inspect')) {
+    const top = add(hand, mul(UP, pose === 'radio' ? 3.8 : 2.4));
+    rod(c, jobs, add(hand, mul(UP, 0.12)), top, 0.62, '#597587');
+    rod(c, jobs, top, add(top, v(-0.13, 0, 1.4)), 0.2, '#e7aa55');
+  } else if (side > 0 && (pose === 'radio' || pose === 'inspect')) {
     const a = project(add(hand, mul(UP, 0.12)));
     const b = project(add(hand, mul(UP, pose === 'radio' ? 3.8 : 2.4)));
     jobs.push({ depth: depth(hand) + 1.35, draw: () => {
@@ -758,6 +875,15 @@ function drawHead(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit,
 function drawShaft(c: CanvasRenderingContext2D, jobs: Job[], hand: V, tip: V, color: string, isProbe: boolean): void {
   const direction = unit(sub(hand, tip));
   const grip = add(hand, mul(direction, isProbe ? 3.15 : 1.65));
+  if (sink) {
+    rod(c, jobs, tip, grip, isProbe ? 0.36 : 0.26, isProbe ? '#e2a74e' : '#a2b3c0');
+    rod(c, jobs, mix(hand, tip, isProbe ? 0.18 : 0.12), grip, 0.5, INK);
+    rod(c, jobs, add(grip, mul(direction, -0.78)), grip, 0.56, color);
+    // The basket: a flat disc a little way up from the tip.
+    const at = mix(tip, hand, 0.07);
+    if (!isProbe) mesh(c, jobs, limbFrame(tip, grip, v(1, 0, 0)), [{ at, half: 1.25, front: 1.25 }, { at: add(at, mul(direction, 0.22)), half: 1.25, front: 1.25 }], () => INK);
+    return;
+  }
   const end = project(tip);
   const top = project(grip);
   const basket = project(mix(tip, hand, isProbe ? 0.025 : 0.07));
@@ -809,18 +935,42 @@ export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipmen
     const [grip, blade] = rig.shovel;
     const cut = add(blade, mul(unit(sub(blade, grip)), 6.5));
     const side = mul(rig.body.side, 4.5);
-    jobs.push({ depth: depth(blade), draw: () => {
+    if (sink) {
+      rod(c, jobs, grip, blade, 0.5, '#adbdca');
+      const n = unit(cross(sub(cut, blade), side));
+      for (const [a, b, d] of [[add(cut, side), blade, cut], [cut, blade, sub(cut, side)]] as const) sink.tri(a, b, d, n, n, n, '#eaa43c');
+    } else jobs.push({ depth: depth(blade), draw: () => {
       line(c, [project(grip), project(blade)], '#adbdca', 1.65);
       panel(c, [project(blade), project(add(cut, side)), project(cut), project(sub(cut, side))], '#eaa43c');
     } });
   }
   drawHead(c, jobs, rig, o, look);
+  // Built solid, every garment has already gone to the sink: there is nothing to paint.
+  if (sink) return;
   jobs.sort((a, b) => a.depth - b.depth);
   c.save();
   c.lineJoin = 'round';
   c.lineCap = 'round';
   for (const job of jobs) job.draw();
   c.restore();
+}
+
+/**
+ * The same rider, built solid: every garment, the pack, the helmet and goggles, the poles and whatever is in the hands
+ * goes to `out` as lit triangles in place of paint. The follow camera draws its people from this, the way it draws
+ * Moxie, so they turn in the light and are seen from wherever it stands. The skis or the board stay the scene's.
+ * `trim` off leaves out the stitching, patches and lenses: the plain garments, for a figure too far off to show them.
+ */
+export function solidRider(out: SolidSink, look: RiderLook, equipment: Equipment,
+  angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit, trim = true): void {
+  const none = null as unknown as CanvasRenderingContext2D;
+  sink = out;
+  sinkTrim = trim;
+  try {
+    drawRider(none, look, equipment, angle, pose, phase, lean, fit);
+  } finally {
+    sink = null;
+  }
 }
 
 type Joint = Readonly<{ x: number; y: number; z: number }>;

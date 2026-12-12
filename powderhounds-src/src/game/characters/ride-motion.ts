@@ -6,6 +6,8 @@
  * Nothing in this file touches Phaser, the DOM or a clock.
  */
 
+import { TRICKS, type TrickState } from '../../sim/tricks';
+
 /** How long one pole plant or one kick lasts: `pushPose` counts down from this to 0. */
 export const PUSH_SECONDS = 0.44;
 
@@ -84,6 +86,51 @@ export function rideMotion(ride: RideMotionSource | null | undefined): RideMotio
     air,
     compression: unit(ride.compression),
   };
+}
+
+/** What a trick in the air shows on the figure (see `trickPose`). Every field is 0 for none. */
+export interface TrickFit {
+  /** 0..1: a hand to the skis or board, knees up and the body folded over them. */
+  grab: number;
+  /** 0..1: legs and arms thrown wide (a skier's spread eagle). */
+  spread: number;
+  /** -1..1: the skis or board kicked round across the flight, the body turned against them; the sign is the side. */
+  tweak: number;
+  /** Radians the whole figure is turned on the spot, for a spin. */
+  spin: number;
+}
+
+/** How far a tweak turns the gear from the line of flight, radians, at its fullest. */
+export const TWEAK_TURN = 0.75;
+
+/**
+ * A trick under way, as the figure shows it: eased into the pose through the entry, held through the trick itself,
+ * eased out of it through the recovery, and gone while the landing is spotted. A spin turns the figure by as far as
+ * the trick has turned the rider; a grab or a tweak is a held pose, as tricks.ts says of them. None reads as null.
+ */
+export function trickPose(trick: TrickState | null | undefined): TrickFit | null {
+  const p = trick ? TRICKS[trick.id] : undefined;
+  if (!trick || !p) return null;
+  const held = trick.phase === 'entry' ? ease(num(trick.t) / p.entry)
+    : trick.phase === 'execution' ? 1
+    : trick.phase === 'recovery' ? 1 - ease(num(trick.t) / p.recovery)
+    : 0;
+  const side = trick.dir < 0 ? -1 : 1;
+  const fit: TrickFit = { grab: 0, spread: 0, tweak: 0, spin: 0 };
+  if (trick.id === 'grab' || trick.id === 'indy') fit.grab = held;
+  else if (trick.id === 'spread') fit.spread = held;
+  else if (trick.id === 'tweak') fit.tweak = held * side;
+  // A shifty is a tweak swung less far, across and straight back.
+  else if (trick.id === 'shifty') fit.tweak = 0.8 * held * side;
+  else if (trick.id === 'method') {
+    fit.grab = held;
+    fit.tweak = held * side;
+  } else if (trick.id === 'spin') {
+    fit.spin = num(trick.yaw) * side;
+    // Wound up and carried round compact: the knees come up a little through the turn.
+    fit.grab = 0.25 * held;
+  }
+  return fit.grab || fit.spread || fit.tweak || fit.spin ? fit : null;
 }
 
 /** The pitch the body and gear are drawn at: the flight's, eased level as the snow comes up. */

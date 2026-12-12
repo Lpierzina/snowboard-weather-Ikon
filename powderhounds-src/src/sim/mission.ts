@@ -58,7 +58,7 @@ import { stream } from './rng';
 import type { HitKind } from './obstacles';
 import { OBSTACLE, moveThrough, wayAround } from './obstacles';
 import { MoxiePlayer } from './moxie-player';
-import type { RideResult, RideState } from './riding';
+import type { RideInput, RideResult, RideState } from './riding';
 import { slopeAt } from './relief';
 import { RIDE_RULES, canPushRide, headingVec, hikeEffort, hikeSpeed, newRide, steadySpeed, stepRide, walkShare } from './riding';
 import { canStartTrick, pickTrick, startTrick, trickName } from './tricks';
@@ -182,6 +182,9 @@ interface Hidden {
 }
 
 /** For tests and the debrief only. Never read from a view. */
+/** What a scenario changes about how the Lead rides, over the player's own input: see `leadRideStyle`. */
+export type LeadRideStyle = Partial<Pick<RideInput, 'tuckBoost' | 'tuck' | 'brake' | 'brakeAmount' | 'steer' | 'carve'>>;
+
 export interface Reveal {
   buried: Vec | null;
   scent: Vec | null;
@@ -1189,12 +1192,12 @@ export class MissionSim {
   }
 
   /** How the Lead rides beyond the standard rider: none of it at the resort. A scenario of experts adds its own. */
-  protected leadRideStyle(): { tuckBoost?: number } {
+  protected leadRideStyle(): LeadRideStyle {
     return {};
   }
 
-  /** A pop a scenario armed earlier and springs now, at the lip it was armed for; none at the resort. */
-  protected armedPop(): boolean {
+  /** A pop a scenario armed earlier and springs now, at the lip it was armed for, in a step `dt` long; none at the resort. */
+  protected armedPop(_dt: number): boolean {
     return false;
   }
 
@@ -1212,7 +1215,7 @@ export class MissionSim {
    * A, pressed on the snow where a scenario gives it more than a push or a pop: a hop over a log, a skate-hop. The
    * resort gives it nothing more, so this is false there and A does what it always has.
    */
-  requestRideA(): boolean {
+  requestRideA(_stick?: Vec): boolean {
     return false;
   }
 
@@ -1263,7 +1266,7 @@ export class MissionSim {
     const steering = this.rideSteered();
     // Hands on a patient or a control point: only a deliberate turn of the stick moves the rider, as with the keys.
     const busy = p.channel !== null;
-    const pop = this.ridePop || this.armedPop();
+    const pop = this.ridePop || this.armedPop(dt);
     this.ridePop = false;
     const hop = this.rideHop ?? this.armedHop();
     this.rideHop = null;

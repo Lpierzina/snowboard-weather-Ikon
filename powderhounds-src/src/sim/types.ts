@@ -2,6 +2,7 @@
 // the HTML HUD read. Nothing in here may hold the buried guest's position.
 
 import type { RideState } from './riding';
+import type { TrickState } from './tricks';
 import type { Vec } from './geometry';
 import type { LiftEvent, LiftId, LiftOperations } from './lifts';
 import type { LandmarkId, ManagedZoneId, NodeId, ZoneId } from './resort';
@@ -384,8 +385,11 @@ export interface GuestState {
   edge: number;
   /** On foot with their skis or board carried: the track ahead climbs, and nobody slides uphill. */
   hiking?: boolean;
-  /** In the air off a lip, a mogul or a hop, as their own ride has them: how high, rising or falling, and tipped how far. */
-  air?: { height: number; vertical: number; pitch: number };
+  /**
+   * In the air off a lip, a mogul or a hop, as their own ride has them: how high, rising or falling, tipped how far,
+   * and the trick under way, if they threw one.
+   */
+  air?: { height: number; vertical: number; pitch: number; trick?: TrickState };
   /** Drawn as one of the crew rather than in a guest's outfit: Tomas, riding on his day off. */
   look?: 'tomas';
 }

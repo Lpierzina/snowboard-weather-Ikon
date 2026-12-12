@@ -45,6 +45,9 @@ import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
+import { tomasDaylight, type Daylight } from './chase/daylight';
+import { FlightEase } from './chase/flight-ease';
+import { FigureBatch } from './chase/rider-mesh';
 import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
@@ -57,7 +60,7 @@ import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
-import { airGather, airPitch, pushContact, pushLands, rideMotion } from './characters/ride-motion';
+import { TWEAK_TURN, airGather, airPitch, pushContact, pushLands, rideMotion, trickPose } from './characters/ride-motion';
 import type { RiderLook, RiderMotionFit, RiderPose } from './characters/rider-art';
 import { riderJoints } from './characters/rider-art';
 import { directionAngle, directionIndex } from './characters/pose';
@@ -76,6 +79,11 @@ import { navView } from '../app/cat-nav';
 import { drawNavOverlay } from './nav-overlay';
 import { TrailSigns } from './trail-signs';
 
+/**
+ * The flurry the helicopter flies through between the mountains: it starts `from` units short of the crossing and is
+ * a whiteout by `white`, then clears over `clear` seconds on the far side.
+ */
+const FLURRY = { from: 620, white: 60, clear: 2.2, flakes: 90, rush: 1.9, veil: '#f3f7fd' } as const;
 const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, tracks: -480, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
 const CABLE_HEIGHT = 166;
 /**
@@ -187,6 +195,13 @@ const KICKED = {
 const MOXIE_PRINTS = { stride: 13, life: 7 } as const;
 /** Half the gap between a skier's two skis, in metres. */
 const SKI_STANCE = 4.6;
+
+/** `v` turned by `a` radians: a figure spun on the spot. */
+function spun(v: Vec, a: number): Vec {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
+}
 /** A tree a rider brushes past shivers for this long, in seconds. */
 const SHIVER = 0.7;
 
@@ -422,6 +437,11 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
  */
 // A moment with no clean shot (a trunk at the lens) dims the follow picture rather than cutting it: `dim` a second.
 // Only a shot lost for `blockedFor` sends the camera up to come back down, so riding through timber stays in 3D.
+/**
+ * The people built solid in the follow camera: the `max` nearest the camera within `range` of whoever it is following
+ * (`maxLow` and `rangeLow` on low detail), with their stitching and patches when nearer the camera than `trim`.
+ */
+const FIGURES = { range: 700, rangeLow: 320, max: 10, maxLow: 5, trim: 300 } as const;
 const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor: 1.2, clearFor: 0.35, reopen: 8, dim: 1.6 } as const;
 /**
  * The snowcat as the camera outside it needs it: the sphere that holds all of it, which the camera stays out of, and
@@ -430,7 +450,7 @@ const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor
 const CAT_SHOT = { ...SNOWCAT.bound, frame: 104 } as const;
 
 const EMPTY_CHASE = {
-  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
+  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
   active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
 };
 /** Height of a closure rope above the snow. */
@@ -530,6 +550,10 @@ export class WorldScene extends Phaser.Scene {
   private ops!: Phaser.GameObjects.Graphics;
   private leaders!: Phaser.GameObjects.Graphics;
   private fog!: Phaser.GameObjects.Rectangle;
+  /** The snow flurry the helicopter flies through between the mountains: how thick it is now (0..1), its veil and its flakes. */
+  private flurry = 0;
+  private flurryCanvas: HTMLCanvasElement | null = null;
+  private flurryFlakes: { x: number; y: number; speed: number; rise: number; size: number }[] = [];
   private cloudShade: Img[] = [];
   private ropeSignature = '';
 
@@ -681,6 +705,13 @@ export class WorldScene extends Phaser.Scene {
   private chaseSubject: 'lead' | 'moxie' | 'cat' | 'heli' = 'moxie';
   /** Heli-Drop's camera with the aircraft: outside it or in the front seat, and the wide shot on the way in. */
   private readonly heliShot = new HeliShot();
+  /** The people near the follow camera, built solid each frame from the poses the scene put them in. */
+  private readonly figureBatch = new FigureBatch();
+  /** Heli-Drop's aircraft as the follow camera draws it: the flight the rules fly, eased through its turns and over the bumps. */
+  private readonly flightEase = new FlightEase();
+  private flightEased = false;
+  /** The time of day the follow camera is lit for, eased: a Keep Up with Tomas day turns from morning to midday. */
+  private daylight: Daylight | null = null;
   /** Which of the snowcat's two cameras the follow camera is being, while the snowcat is its subject. */
   private catSeat: SnowcatCameraMode = 'cab';
   /** The follow camera sat in the driver's seat this frame: the cab is drawn from inside. */
@@ -1039,6 +1070,7 @@ export class WorldScene extends Phaser.Scene {
       app.toast('The follow camera is not available here. Using the elevated view.', 'info');
     }
     const want = this.chaseWanted(s);
+    this.flightEased = false;
     const seat = want === 'cat' && app.catCamera !== 'above' ? app.catCamera : this.catSeat;
     if (want && want !== this.chaseSubject) {
       // Stepping up to the snowcat's sticks from the Lead's own follow camera, or down to it again, is a cut inside
@@ -1047,6 +1079,7 @@ export class WorldScene extends Phaser.Scene {
       this.chaseSubject = want;
       this.chase?.rig.snap();
       this.heliShot.snap();
+      this.flightEase.snap();
       if (cut) this.chaseSwoop = 1;
       else this.chaseSwoop = this.chaseMix = 0;
       this.chaseClearFor = Infinity;
@@ -1167,7 +1200,10 @@ export class WorldScene extends Phaser.Scene {
       chase.renderer.setDetail(detail);
       chase.renderer.adapt(this.frameMs);
       const hd = app.heli.hd;
-      const craft = drawnCraft(hd.heli, hd.region) ?? { ...hd.heli.pos, heading: hd.heli.heading, agl: hd.heli.agl };
+      const flown = drawnCraft(hd.heli, hd.region) ?? { ...hd.heli.pos, heading: hd.heli.heading, agl: hd.heli.agl };
+      // Drawn, and followed, eased: the corners rounded and the bumps of the country under it taken out.
+      const craft = this.flightEase.step(s.paused ? 0 : dt, flown, chase.ground);
+      this.flightEased = true;
       // The wide shot is for coming in to the Wild Mountain: from the far end of its valley until the summit is near.
       const peak = hd.region === 'wild' && hd.stage === 'flight-out' ? LANDING_ZONES['summit-lz'].pos : null;
       this.heliShot.step({
@@ -1359,7 +1395,8 @@ export class WorldScene extends Phaser.Scene {
     const cat = this.chaseSubject === 'cat';
     const lead = this.chaseSubject === 'lead' || cat;
     const hdNow = this.chaseSubject === 'heli' ? app.heli?.hd ?? null : null;
-    const craft = hdNow ? drawnCraft(hdNow.heli, hdNow.region) : null;
+    const flownCraft = hdNow ? drawnCraft(hdNow.heli, hdNow.region) : null;
+    const craft = flownCraft && this.flightEased ? this.flightEase : flownCraft;
     const at = craft ? { x: craft.x, y: craft.y } : cat ? s.cat.pos : lead ? s.player.pos : m.pos;
     const mounted = s.player.mode === 'snowmobile';
     const motion = s.snowmobile.motion;
@@ -1402,7 +1439,7 @@ export class WorldScene extends Phaser.Scene {
         reduced,
         ground: (dx, dy) => sledDog ? 0 : ground(m.pos.x + dx, m.pos.y + dy) - base,
         // The dog is drawn at the size people are against the mountain; on the sled's rack she sits as she always has.
-        scale: sledDog ? 1 : FIGURE.follow,
+        scale: sledDog ? 1 : FIGURE.follow * FIGURE.dog,
       });
     }
     // The riders' picture is repainted as they change pose: it goes across again whenever it has been.
@@ -1416,6 +1453,12 @@ export class WorldScene extends Phaser.Scene {
       chase.overlay.draw(at.x, at.y, layers as unknown as DrawnLayer[]);
     }
     const machines = this.machinePoses(ground);
+    // The aircraft is drawn where the camera riding with it has it.
+    const flownPose = flownCraft && this.flightEased ? machines.aircraft.find((a) => a.id === 'heli-drop') : undefined;
+    if (flownPose) {
+      const e = this.flightEase;
+      flownPose.x = e.x; flownPose.y = e.y; flownPose.heading = e.heading; flownPose.agl = e.agl;
+    }
     const resort = chase.region === 'resort';
     this.mirrorScene(chase, solid, at, pose ? (mounted ? 'ridden' : 'parked') : null);
 
@@ -1432,13 +1475,14 @@ export class WorldScene extends Phaser.Scene {
       visibility: s.weather.visibility,
       cloud: s.weather.cloudCover ?? 0,
       dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
+      light: this.daylightNow(dt),
       haze: craft ? this.heliShot.haze : 1,
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
       subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow },
       dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
-      dig: { x: m.pos.x + cos * 13 * FIGURE.follow, y: m.pos.y + sin * 13 * FIGURE.follow, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
+      dig: { x: m.pos.x + cos * 13 * FIGURE.follow * FIGURE.dog, y: m.pos.y + sin * 13 * FIGURE.follow * FIGURE.dog, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
       overlay: chase.overlay,
       patch: { x: at.x + chase.rig.forward[0] * (lead ? 86 : 46), y: at.y + chase.rig.forward[1] * (lead ? 86 : 46) },
       // The snowcat and Tomas's machine stay at the resort: on another mountain their positions are the resort's.
@@ -1446,8 +1490,27 @@ export class WorldScene extends Phaser.Scene {
       snowcats: resort ? machines.snowcats : undefined,
       rescueSleds: machines.rescueSleds,
       aircraft: machines.aircraft,
+      figures: this.figureBatch,
       gloom: this.storm,
     };
+  }
+
+  /**
+   * The light this frame: morning for the first run of a Keep Up with Tomas day and a bright clear midday for the
+   * runs after it, turning over some seconds on the flight back up. Any other day is lit as it always was.
+   */
+  private daylightNow(dt: number): Daylight | undefined {
+    const hd = this.app.heli?.hd;
+    if (!hd?.tomasDay) {
+      this.daylight = null;
+      return undefined;
+    }
+    const want = tomasDaylight(hd.drops, hd.runs.length > 0 || !!hd.tomas?.result);
+    if (!this.daylight) this.daylight = { ...want };
+    const k = 1 - Math.exp(-dt / 5);
+    this.daylight.morning += (want.morning - this.daylight.morning) * k;
+    this.daylight.noon += (want.noon - this.daylight.noon) * k;
+    return this.daylight;
   }
 
   /**
@@ -1461,6 +1524,22 @@ export class WorldScene extends Phaser.Scene {
     const ground = chase.ground;
     list.begin(rig);
     const turn = rig.viewYaw + Math.PI / 2;
+    const figures = this.figureBatch;
+    figures.begin(at.x, at.y, ground(at.x, at.y));
+    // The nearest few people are built solid; a crowd further off stays painted.
+    const low = this.app.settings.terrain === 'low';
+    const figureRange = low ? FIGURES.rangeLow : FIGURES.range;
+    const nearest: { img: Img; far: number }[] = [];
+    for (const img of this.characters.posed()) {
+      if (!img.visible || img.alpha <= 0.98 || this.aloft.has(img)) continue;
+      const lift = this.lifted.get(img) ?? 0;
+      if (lift > 0 && this.cabled.has(img)) continue;
+      const far = Math.hypot(img.x - rig.eye[0], img.y + lift - rig.eye[1]);
+      if (Math.hypot(img.x - at.x, img.y + lift - at.y) < figureRange) nearest.push({ img, far });
+    }
+    nearest.sort((a, b) => a.far - b.far);
+    nearest.length = Math.min(nearest.length, low ? FIGURES.maxLow : FIGURES.max);
+    const solidFigures = new Map(nearest.map((n) => [n.img, n.far]));
     for (const child of this.children.list) {
       const obj = child as Img;
       if (obj.type !== 'Image' || !obj.visible || obj.alpha <= 0.004 || obj.scrollFactorX === 0 || obj.cameraFilter !== 0) continue;
@@ -1477,6 +1556,13 @@ export class WorldScene extends Phaser.Scene {
       const gx = up ? up.x : obj.x;
       const gy = up ? up.y : obj.y + lift;
       if (Math.abs(gx - at.x) > CHASE.sprites || Math.abs(gy - at.y) > CHASE.sprites) continue;
+      // Someone near the camera is built solid, like Moxie, from the pose the scene just gave them. Riding a chair,
+      // fading in or out, or too far off to tell, they stay the painted figure.
+      const figureFar = sheet === SHEET.characters ? solidFigures.get(obj) : undefined;
+      if (figureFar !== undefined) {
+        const shape = this.characters.shape(obj);
+        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift, Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) continue;
+      }
       const frame = obj.frame;
       const tw = frame.source.width;
       const th = frame.source.height;
@@ -1997,6 +2083,17 @@ export class WorldScene extends Phaser.Scene {
       const img = this.add.image(0, 0, 'atlas', 'flake').setScrollFactor(0).setDepth(DEPTH.weather);
       this.flakes.push({ img, x: rng.next(), y: rng.next(), speed: rng.range(0.6, 1.4), drift: rng.range(0.6, 1.5), size: rng.range(0.5, 1.5) });
     }
+    // The flurry between the mountains is laid over everything the game draws, the follow camera's picture included,
+    // so it is a canvas of its own on top of the game's rather than something in the scene.
+    for (let i = 0; i < FLURRY.flakes; i++) {
+      this.flurryFlakes.push({ x: rng.next(), y: rng.next(), speed: rng.range(0.7, 1.6), rise: rng.range(-0.35, 0.5), size: rng.range(0.8, 2.6) });
+    }
+    const veil = document.createElement('canvas');
+    veil.className = 'terrain3d flurry';
+    Object.assign(veil.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', display: 'none' });
+    this.game.canvas.parentElement?.appendChild(veil);
+    this.flurryCanvas = veil;
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { veil.remove(); this.flurryCanvas = null; });
   }
 
   private layoutFog(): void {
@@ -2071,6 +2168,7 @@ export class WorldScene extends Phaser.Scene {
     // the view from above.
     this.chaseMix = this.chaseSwoop = this.chaseSubject === 'heli' && this.chase ? 1 : 0;
     this.heliShot.snap();
+    this.flightEase.snap();
     this.chaseFrame = null;
     this.chase?.rig.snap();
   }
@@ -3516,10 +3614,13 @@ export class WorldScene extends Phaser.Scene {
       const guest = s.tour?.guests[i];
       const ability = guest?.ability ?? 0.6;
       const lean = Math.abs(g.lean);
+      // Off a lip or a mogul: drawn in the air their own ride has them in, and in any trick they throw, as the Lead is.
+      const air = g.state === 'skiing' && g.air && !this.mapActors ? g.air : null;
+      const trick = air ? trickPose(air.trick) : null;
       const pose: Pose = {
         id: g.id,
         pos: g.pos,
-        facing: g.facing,
+        facing: trick?.spin ? spun(g.facing, trick.spin) : g.facing,
         kind: g.kind,
         lean: g.lean,
         intensity: clamp(lean * (0.4 + 0.6 * clamp(rider.speed / RIDE[g.kind].down, 0, 1.2)), 0, 1),
@@ -3530,12 +3631,11 @@ export class WorldScene extends Phaser.Scene {
         // A careful skier holds a snowplough, opening it wider the slower and the less sure they are.
         wedge: !board && g.state === 'skiing' ? clamp((0.42 - ability) / 0.3, 0, 1) * (1 - 0.5 * lean) : 0,
       };
-      // Off a lip or a mogul: drawn in the air their own ride has them in, as the Lead is (see syncLead).
-      const air = g.state === 'skiing' && g.air && !this.mapActors ? g.air : null;
       this.poseRider(rider, pose, variant, gk, gk, g.id % 3 === 0 ? -1 : 1,
         air ? 'air' : guestRidingPose(g.state === 'skiing', g.state === 'held' || (rider.speed < 4 && s.tour?.order === 'hold'), rider.speed, g.lean, ability),
         guestLean(g.lean, ability, guest?.confidence ?? 0.6), undefined, onScreen,
-        air ? { tuck: 0, side: 1, pitch: airPitch(air), gather: airGather(air), press: 0 } : undefined, air ? air.height : 0);
+        air ? { tuck: 0, side: 1, pitch: airPitch(air), gather: airGather(air), press: 0, ...(trick ? { grab: trick.grab, spread: trick.spread, tweak: trick.tweak } : {}) } : undefined,
+        air ? air.height : 0);
       if (air && rider.shadow.visible) {
         const near = 1 - 0.6 * clamp(air.height / KICKED.shadow, 0, 1);
         rider.shadow.setScale(rider.shadow.scaleX * near, rider.shadow.scaleY * near).setAlpha(rider.shadow.alpha * near);
@@ -3597,7 +3697,11 @@ export class WorldScene extends Phaser.Scene {
     const swing = rider.skid * pose.braking * (board ? 1.25 : 1.05);
     const steer = { x: Math.cos(heading + swing), y: Math.sin(heading + swing) };
     const angle = this.actorHeading(pose.pos, steer);
-    const stance = SKI_STANCE * gearScale * (1 + 0.5 * pose.wedge);
+    // In the air a trick moves the gear with the legs (see trickPose): a spread opens the skis wide, a tweak kicks them
+    // or the board round across the flight.
+    const wide = height > 0 && !board ? clamp(motion?.spread ?? 0, 0, 1) : 0;
+    const kicked = height > 0 ? TWEAK_TURN * clamp(motion?.tweak ?? 0, -1, 1) : 0;
+    const stance = SKI_STANCE * gearScale * (1 + 0.5 * pose.wedge + 1.6 * wide);
     const lead = 3.4 * lean * gearScale;
     const fan = action === 'fall' ? 0.8 : -0.34 * pose.wedge;
     // Both boots and equipment rotate into the skid; the position and track still follow real travel.
@@ -3641,23 +3745,25 @@ export class WorldScene extends Phaser.Scene {
     rider.gear.setVisible(true);
     if (board) {
       this.setFrame(rider.gear, `deck-${variant}`);
-      rider.gear.setPosition(feet.x, feet.y - height).setScale(long, gs * edged).setRotation(angle).setDepth(depth);
+      rider.gear.setPosition(feet.x, feet.y - height).setScale(long, gs * edged).setRotation(angle + kicked).setDepth(depth);
       rider.gear2.setVisible(false);
       return;
     }
     this.setFrame(rider.gear, 'ski');
     this.setFrame(rider.gear2, 'ski');
     rider.gear2.setVisible(true);
-    // The inside ski leads through the turn; in a snowplough the tips come together.
+    // The inside ski leads through the turn; in a snowplough the tips come together. A spread splays the tips out.
+    const set = kicked ? { x: Math.cos(heading + swing + kicked), y: Math.sin(heading + swing + kicked) } : steer;
+    const splay = 0.35 * wide;
     rider.gear
-      .setPosition(feet.x - steer.y * stance + steer.x * lead, feet.y + steer.x * stance + steer.y * lead - height)
+      .setPosition(feet.x - set.y * stance + set.x * lead, feet.y + set.x * stance + set.y * lead - height)
       .setScale(long, gs * edged)
-      .setRotation(angle + fan)
+      .setRotation(angle + kicked + fan - splay)
       .setDepth(depth);
     rider.gear2
-      .setPosition(feet.x + steer.y * stance - steer.x * lead, feet.y - steer.x * stance - steer.y * lead - height)
+      .setPosition(feet.x + set.y * stance - set.x * lead, feet.y - set.x * stance - set.y * lead - height)
       .setScale(long, gs * edged)
-      .setRotation(angle - fan)
+      .setRotation(angle + kicked - fan + splay)
       .setDepth(depth);
   }
 
@@ -3890,10 +3996,12 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     const k = this.actorScale() * this.figureSize();
+    // A trick under way shows on the figure: a spin turns all of it on the spot, a grab or a tweak is a held pose.
+    const trick = ride.air ? trickPose(ride.trick) : null;
     const pose: Pose = {
       id: 99,
       pos: p.pos,
-      facing: p.facing,
+      facing: trick?.spin ? spun(p.facing, trick.spin) : p.facing,
       kind: ride.kind,
       lean: ride.lean,
       intensity: ride.intensity,
@@ -3917,6 +4025,7 @@ export class WorldScene extends Phaser.Scene {
       pitch: air ? airPitch(air) : 0,
       gather: air ? airGather(air) : 0,
       press: air || ride.down > 0 ? 0 : motion.compression,
+      ...(air && trick ? { grab: trick.grab, spread: trick.spread, tweak: trick.tweak } : {}),
     };
     this.poseRider(rider, pose, 'lead', k, Math.max(k, gk), 1, action, ride.lean,
       ride.down > 0 ? clamp(1 - ride.down / 0.3, 0, 1) : pushing ? motion.push : undefined, true, shape, air && !onMap ? air.height : 0);
@@ -5596,6 +5705,67 @@ export class WorldScene extends Phaser.Scene {
         .setScale(flake.size * inv * (0.7 + s.weather.snowRate * 0.5) * (1 - map * 0.45))
         .setAlpha((0.55 + flake.size * 0.25) * (1 - map * 0.82));
     });
+
+    // Between the mountains the helicopter flies into a flurry: the snow thickens to a whiteout, the mountain under
+    // it changes inside that, and it clears over the other one.
+    this.drawFlurry(this.stepFlurry(dt), dt, reduced);
+  }
+
+  /** The flurry over the picture: a veil of white that thickens to a whiteout, and the snow streaming past in it. */
+  private drawFlurry(thick: number, dt: number, reduced: boolean): void {
+    const canvas = this.flurryCanvas;
+    if (!canvas) return;
+    const veil = thick * thick * (3 - 2 * thick);
+    const on = veil > 0.003;
+    if ((canvas.style.display !== 'none') !== on) canvas.style.display = on ? 'block' : 'none';
+    if (!on) return;
+    // Soft white needs no detail: a small canvas, stretched.
+    const w = Math.max(160, Math.round(this.scale.width / 3));
+    const h = Math.max(100, Math.round(this.scale.height / 3));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const c = canvas.getContext('2d');
+    if (!c) return;
+    c.clearRect(0, 0, w, h);
+    c.globalAlpha = Math.min(1, veil * 1.04);
+    c.fillStyle = FLURRY.veil;
+    c.fillRect(0, 0, w, h);
+    // The flakes show most while it is building and clearing; in the thick of it there is only white. With reduced
+    // motion there are none: the picture fades to white and back.
+    const shown = reduced ? 0 : Math.sin(Math.min(1, thick * 1.15) * Math.PI) * 0.9 + thick * 0.1;
+    if (shown <= 0.02) return;
+    c.fillStyle = '#ffffff';
+    for (const flake of this.flurryFlakes) {
+      // Streaming past the aircraft: fast across the picture, a little up or down.
+      flake.x -= flake.speed * FLURRY.rush * dt;
+      flake.y += flake.rise * FLURRY.rush * 0.4 * dt;
+      if (flake.x < -0.08) flake.x += 1.16;
+      if (flake.y > 1.08) flake.y -= 1.16;
+      if (flake.y < -0.08) flake.y += 1.16;
+      c.globalAlpha = Math.min(1, shown * (0.5 + flake.size * 0.19));
+      c.beginPath();
+      c.ellipse(flake.x * w, flake.y * h, flake.size * (1.2 + thick * 2.6), flake.size * (0.7 + thick * 0.5), Math.atan2(flake.rise * 0.4, -flake.speed), 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
+  /**
+   * How thick the flurry between the mountains is this frame. It builds over the last stretch before the crossing,
+   * is a whiteout through it (which is when the picture changes mountain), and clears over the first seconds beyond.
+   * Only for whoever is riding in the aircraft: from the ground the helicopter just flies away.
+   */
+  private stepFlurry(dt: number): number {
+    const heli = this.app.heli;
+    const hd = heli?.hd;
+    const aboard = !!hd && (hd.leadAboard || (hd.moxieAboard && this.app.sim.state.control.owner === 'moxie'));
+    const ahead = aboard && heli ? heli.crossingAhead() : null;
+    const want = ahead === null ? 0 : ahead <= 0 ? 1 : smoothstep(FLURRY.from, FLURRY.white, ahead);
+    if (want >= this.flurry) this.flurry = want;
+    else this.flurry = Math.max(want, this.flurry - dt / FLURRY.clear);
+    if (!aboard) this.flurry = 0;
+    return this.flurry;
   }
 
   // --- effects ---------------------------------------------------------------

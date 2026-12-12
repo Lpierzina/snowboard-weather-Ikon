@@ -18,6 +18,8 @@ import type { AircraftPose } from './aircraft';
 import type { SolidMachine } from './machine-mesh';
 import type { SnowcatPose } from './snowcat';
 import type { RescueSledPose } from './rescue-sled';
+import { FIGURE_MAX_VERTICES, FIGURE_VERTEX, type FigureBatch } from './rider-mesh';
+import { lightTerms, type Daylight, type LightTerms } from './daylight';
 
 export type ChaseDetail = 'high' | 'low';
 
@@ -44,6 +46,8 @@ export interface ChaseFrame {
   visibility: number;
   cloud: number;
   dawn?: number;
+  /** The time of day: morning light or a clear midday (see daylight.ts). Left out, the plain day. */
+  light?: Daylight;
   /** How much further than usual the eye carries on this frame: 1, or more for a wide shot of a whole mountain. */
   haze?: number;
   /** Flakes to draw, and how far the air has carried them since the last frame: east, south, up. */
@@ -51,6 +55,8 @@ export interface ChaseFrame {
   drift: { x: number; y: number; z: number };
   subject: { x: number; y: number; h: number };
   dog: { x: number; y: number; ground: number; heading: number; shadow: number; mesh: DogMesh | null };
+  /** The people near the camera, built solid (see rider-mesh.ts). Left out or empty, everyone is a painted figure. */
+  figures?: FigureBatch | null;
   scent: { x: number; y: number; strength: number };
   dig: { x: number; y: number; progress: number };
   overlay: GroundOverlay | null;
@@ -82,6 +88,10 @@ export interface ChaseStats {
   trees: number;
   sprites: number;
   flakes: number;
+  /** People built solid this frame, and the time of day the frame was lit for (morning and midday, each 0..1). */
+  figures: number;
+  morning: number;
+  noon: number;
   /** Height samples taken from the rules this frame for the ground round her, and the time they took. */
   samples: number;
   sampleMs: number;
@@ -356,7 +366,7 @@ export class ChaseRenderer {
   readonly vehicles = new SnowmobileVisuals();
   /** The snowcat and the rescue sleds in the picture. `machines.snowcat(id)` is the cat as drawn: its eye, hitch and axes. */
   readonly machines = new MachineVisuals();
-  readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
+  readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
   lost = false;
   /** Share of full resolution the surface is drawn at; lowered while frames run long. */
   scale = 1;
@@ -386,6 +396,8 @@ export class ChaseRenderer {
   private solidCount = 0;
   private dogVao!: WebGLVertexArrayObject;
   private dogBuffer!: WebGLBuffer;
+  private figureVao!: WebGLVertexArrayObject;
+  private figureBuffer!: WebGLBuffer;
   private sledVao!: WebGLVertexArrayObject;
   private sledBuffer!: WebGLBuffer;
   /** The build of each machine's mesh that the GPU holds, and where their shadows fall this frame. */
@@ -669,6 +681,16 @@ export class ChaseRenderer {
       gl.vertexAttribPointer(k, 3, gl.FLOAT, false, DOG_VERTEX * 4, k * 12);
     }
 
+    this.figureVao = gl.createVertexArray() as WebGLVertexArrayObject;
+    gl.bindVertexArray(this.figureVao);
+    this.figureBuffer = gl.createBuffer() as WebGLBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.figureBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, FIGURE_MAX_VERTICES * FIGURE_VERTEX * 4, gl.DYNAMIC_DRAW);
+    for (let k = 0; k < 3; k++) {
+      gl.enableVertexAttribArray(k);
+      gl.vertexAttribPointer(k, 3, gl.FLOAT, false, FIGURE_VERTEX * 4, k * 12);
+    }
+
     this.sledVao = gl.createVertexArray() as WebGLVertexArrayObject;
     gl.bindVertexArray(this.sledVao);
     this.sledBuffer = gl.createBuffer() as WebGLBuffer;
@@ -875,6 +897,8 @@ export class ChaseRenderer {
     else if (quick) this.scale = Math.min(1, this.scale + 0.05);
   }
 
+  private light: LightTerms = lightTerms(undefined, 0);
+
   private common(program: Program, frame: ChaseFrame, fog: readonly number[]): void {
     const gl = this.gl;
     const rig = frame.rig;
@@ -884,6 +908,10 @@ export class ChaseRenderer {
     gl.uniform3f(program.u('uEye'), rig.eye[0] - rig.origin[0], rig.eye[1] - rig.origin[1], rig.eye[2] - rig.origin[2]);
     gl.uniform4f(program.u('uFog'), fog[0], fog[1], fog[2], fog[3]);
     gl.uniform1f(program.u('uStorm'), frame.storm);
+    const light = this.light;
+    gl.uniform3f(program.u('uGrade'), light.grade[0], light.grade[1], light.grade[2]);
+    gl.uniform3f(program.u('uSunTint'), light.sun[0], light.sun[1], light.sun[2]);
+    gl.uniform3f(program.u('uFillTint'), light.fill[0], light.fill[1], light.fill[2]);
     const sun = this.assets.sun;
     gl.uniform3f(program.u('uSun'), sun.x, sun.y, sun.up);
   }
@@ -1057,9 +1085,10 @@ export class ChaseRenderer {
 
     // The air. In a whiteout the far slope is gone a few dozen dog-lengths out; on a clear day the eye carries to the ridge.
     const storm = frame.storm;
-    const dawn = (frame.dawn ?? 0) * (1 - storm);
-    const range = (230 + 7200 * Math.pow(Math.max(0, Math.min(1, frame.visibility)), 2.2)) * Math.max(1, frame.haze ?? 1);
-    const fog = [0.80 - 0.06 * storm + 0.13 * dawn, 0.87 - 0.09 * storm - 0.055 * dawn, 0.95 - 0.13 * storm - 0.17 * dawn, 1 / range];
+    const light = this.light = lightTerms(frame.light, storm);
+    const dawn = Math.max((frame.dawn ?? 0) * (1 - storm), light.dawn);
+    const range = (230 + 7200 * Math.pow(Math.max(0, Math.min(1, frame.visibility)), 2.2)) * Math.max(1, frame.haze ?? 1) * light.clarity;
+    const fog = [0.80 - 0.06 * storm + 0.13 * dawn + light.fog[0], 0.87 - 0.09 * storm - 0.055 * dawn + light.fog[1], Math.min(1, 0.95 - 0.13 * storm - 0.17 * dawn + light.fog[2]), 1 / range];
 
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.BLEND);
@@ -1074,6 +1103,7 @@ export class ChaseRenderer {
     gl.uniform4f(sky.u('uFog'), fog[0], fog[1], fog[2], fog[3]);
     gl.uniform1f(sky.u('uStorm'), storm);
     gl.uniform1f(sky.u('uDawn'), dawn);
+    gl.uniform1f(sky.u('uNoon'), light.noon);
     gl.uniform3f(sky.u('uRight'), rig.right[0], rig.right[1], rig.right[2]);
     gl.uniform3f(sky.u('uUp'), rig.up[0], rig.up[1], rig.up[2]);
     gl.uniform3f(sky.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
@@ -1145,11 +1175,27 @@ export class ChaseRenderer {
       this.common(this.dog, frame, fog);
       gl.uniform3f(this.dog.u('uBase'), frame.dog.x, frame.dog.y, frame.dog.ground);
       gl.uniform1f(this.dog.u('uSnowline'), mesh.snowline);
+      gl.uniform1f(this.dog.u('uGrain'), 1);
       gl.bindVertexArray(this.dogVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.dogBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.data, 0, mesh.count * DOG_VERTEX);
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
       triangles += mesh.count / 3;
+      calls++;
+    }
+
+    // The people: the same lit solid she is, in cloth.
+    const figures = frame.figures;
+    if (figures && figures.count > 0) {
+      this.common(this.dog, frame, fog);
+      gl.uniform3f(this.dog.u('uBase'), figures.base.x, figures.base.y, figures.base.z);
+      gl.uniform1f(this.dog.u('uSnowline'), -1e4);
+      gl.uniform1f(this.dog.u('uGrain'), 0);
+      gl.bindVertexArray(this.figureVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.figureBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, figures.data, 0, figures.count * FIGURE_VERTEX);
+      gl.drawArrays(gl.TRIANGLES, 0, figures.count);
+      triangles += figures.count / 3;
       calls++;
     }
 
@@ -1256,6 +1302,9 @@ export class ChaseRenderer {
     stats.chunks = drawn;
     stats.trees = this.treeCount;
     stats.sprites = list.count;
+    stats.figures = frame.figures?.figures ?? 0;
+    stats.morning = frame.light?.morning ?? 0;
+    stats.noon = frame.light?.noon ?? 0;
     list.count = own;
     stats.flakes = flakes;
     stats.width = this.canvas.width;

@@ -20,11 +20,11 @@ export const TOMAS = {
    * His pace: open snow, light trees, thick timber or technical ground, and the couloir. Twice the AI Lead's
    * (52, 40, 28) in the open: the Lead tucks to stay with him.
    */
-  pace: { open: 105, light: 70, tight: 48, couloir: 58 },
+  pace: { open: 115, light: 77, tight: 53, couloir: 64 },
   /** The AI Lead (while the player is Moxie) chases at this share of his pace, off his jumps. */
   aiShare: 0.85,
   /** How much more speed than a standard rider he holds on any pitch: he lets it run. */
-  hold: 1.15,
+  hold: 1.25,
   /** On the ice at the couloir's foot he lets it run this much more, as everyone does. */
   iceRun: 24,
   /** Seconds he gives the Lead at the top before he drops in. */
@@ -36,6 +36,8 @@ export const TOMAS = {
   jumpLook: 90,
   /** He takes a jump only at a speed it forecasts landing at this share of a clean landing's impact, or softer. */
   landMargin: 0.7,
+  /** The most speed he counts on picking up between seeing a jump and its lip: he aims no faster than this over. */
+  jumpGain: 10,
   /** A pop this far short of one of his lips counts as hitting that jump. */
   popReach: 30,
   /**
@@ -52,14 +54,17 @@ export const TOMAS = {
 } as const;
 
 /**
- * The fastest he takes a jump at, up to his pace, and still lands it clean; null for one he never lands clean, which
+ * The fastest he takes a jump at, up to `pace`, and still lands it clean; null for one he never lands clean, which
  * he rides around. He checks his speed into a big one rather than skip it.
  */
 export function jumpSpeed(f: NaturalFeature, pace: number): number | null {
   const least = f.minSpeed + 4;
   // With room to spare: the flight he forecasts is straight off the lip at that speed, and his own is near it.
   const clean = CLEAN_IMPACT * TOMAS.landMargin;
-  for (let v = Math.max(pace, least); v >= least; v -= 2) if (forecastFlight(f, v).impact <= clean) return v;
+  // Clean a little either side of it as well: he comes in at it or a touch under, and some lips land soft only in a
+  // narrow band of speed with a hard landing either side of it. Too slow to leave the lip at all is no landing.
+  const lands = (v: number): boolean => [v - 6, v - 3, v, v + 2].every((u) => u < f.minSpeed || forecastFlight(f, u).impact <= clean);
+  for (let v = Math.max(pace, least); v >= least; v -= 2) if (lands(v)) return v;
   return null;
 }
 

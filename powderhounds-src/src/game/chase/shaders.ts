@@ -11,9 +11,12 @@ uniform vec3 uEye;
 const AIR = /* glsl */ `
 uniform vec4 uFog;
 uniform float uStorm;
+uniform vec3 uGrade;     // the time of day over every lit colour
+uniform vec3 uSunTint;   // and over the sun's light and the sky's fill on the snow
+uniform vec3 uFillTint;
 vec3 air(vec3 color, float dist) {
   float f = 1.0 - exp(-pow(dist * uFog.a, 1.35));
-  return mix(color, uFog.rgb, clamp(f, 0.0, 1.0));
+  return mix(color * uGrade, uFog.rgb, clamp(f, 0.0, 1.0));
 }
 float grain(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -169,8 +172,8 @@ void main() {
     pool = max(pool, (1.0 - smoothstep(0.16, 1.0, dot(q, q))) * uSled[i].z);
   }
   float open = shade.g * (1.0 - pool * mix(0.72, 0.3, uStorm));
-  vec3 sunlight = mix(vec3(0.85, 0.75, 0.62), vec3(0.19, 0.22, 0.27), uStorm);
-  vec3 skyFill = mix(vec3(0.395, 0.49, 0.64), vec3(0.46, 0.51, 0.59), uStorm);
+  vec3 sunlight = mix(vec3(0.85, 0.75, 0.62), vec3(0.19, 0.22, 0.27), uStorm) * uSunTint;
+  vec3 skyFill = mix(vec3(0.395, 0.49, 0.64), vec3(0.46, 0.51, 0.59), uStorm) * uFillTint;
   vec3 bounce = vec3(0.075, 0.080, 0.081) * clamp(0.7 - facing, 0.0, 1.0);
   vec3 light = (skyFill * (0.72 + 0.28 * nd.z) + bounce) * mix(0.62, 1.0, shade.r) * (1.0 - pool * 0.22) + sunlight * direct * open;
   vec3 color = albedo * light;
@@ -248,6 +251,7 @@ precision highp float;
 ${AIR}
 uniform vec3 uSun;
 uniform float uSnowline;
+uniform float uGrain;   // 1 her coat, 0 the smooth cloth of a rider
 in float vDist;
 in vec3 vNormal;
 in vec3 vColor;
@@ -263,7 +267,7 @@ void main() {
   // A coat, not a shell: the light wraps a little and the edge catches the sky.
   float wrapLight = clamp(face * 0.75 + 0.25, 0.0, 1.0);
   float rim = pow(1.0 - max(0.0, dot(n, v)), 2.5);
-  float fur = 0.94 + 0.12 * grain(floor(vLocal.xy * 3.1) + floor(vLocal.z * 3.1) * 7.0);
+  float fur = mix(1.0, 0.94 + 0.12 * grain(floor(vLocal.xy * 3.1) + floor(vLocal.z * 3.1) * 7.0), uGrain);
   vec3 sky = mix(vec3(0.47, 0.55, 0.68), vec3(0.50, 0.54, 0.60), uStorm) * (0.74 + 0.26 * n.z);
   vec3 sun = mix(vec3(0.84, 0.74, 0.60), vec3(0.20, 0.23, 0.28), uStorm);
   // Snow-light from below keeps her belly out of black.
@@ -486,6 +490,7 @@ precision highp float;
 uniform vec4 uFog;
 uniform float uStorm;
 uniform float uDawn;
+uniform float uNoon;
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
@@ -500,6 +505,7 @@ void main() {
   float up = dir.z;
   vec3 zenith = mix(vec3(0.27, 0.47, 0.78), vec3(0.50, 0.54, 0.60), uStorm);
   zenith = mix(zenith, vec3(0.31, 0.37, 0.59), uDawn);
+  zenith = mix(zenith, vec3(0.13, 0.38, 0.84), uNoon);
   vec3 color = mix(uFog.rgb, zenith, pow(clamp(up, 0.0, 1.0), 0.55));
   vec2 plane = dir.xy / max(up, 0.04);
   float bank = texture(uNoise, plane * 0.035 + uCloud.yz).r * 0.62 + texture(uNoise, plane * 0.11 - uCloud.yz * 1.7).r * 0.38;
@@ -508,7 +514,7 @@ void main() {
   cloudColor = mix(cloudColor, vec3(1.0, 0.79, 0.71), uDawn);
   color = mix(color, cloudColor, cloud * 0.85);
   float glow = pow(max(0.0, dot(dir, uSun)), 90.0) + 0.25 * pow(max(0.0, dot(dir, uSun)), 9.0);
-  color += vec3(1.0, 0.93, 0.80) * glow * (1.0 - uStorm) * (1.0 - cloud * 0.8) * 0.55;
+  color += vec3(1.0, 0.93, 0.80) * glow * (1.0 - uStorm) * (1.0 - cloud * 0.8) * (0.55 + 0.25 * uNoon);
   frag = vec4(color, 1.0);
 }
 `;

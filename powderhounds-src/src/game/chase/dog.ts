@@ -37,6 +37,9 @@ const INK = rgb('#17131a');
 const ORANGE = rgb('#f87424');
 const ORANGE_DEEP = rgb('#c34a1b');
 const WEBBING = rgb('#2c3440');
+const AMBER = rgb('#c8862a');
+const PINK = rgb('#e58a8f');
+const EAR_INNER = rgb('#a9705a');
 
 /** Position, normal and colour: nine floats a vertex, relative to the snow under her. */
 export const DOG_VERTEX = 9;
@@ -200,7 +203,7 @@ export class DogMesh {
       this.leg(jointX, jointZ, footX, footZ, side, fore);
     }
 
-    this.headAndNeck(chestZ, t, calm, gait === 'bark');
+    this.headAndNeck(chestZ, t, calm, gait === 'bark', gait === 'run' || gait === 'sprint' || gait === 'bound' || gait === 'climb');
     this.brush(spine(-13.6) + 1.6, t, wag * calm, gait === 'sit' ? mid + 1.4 : -Infinity);
 
     this.extent.front = this.nose.x;
@@ -281,16 +284,33 @@ export class DogMesh {
     this.tube(pts, radii, 6, coat);
   }
 
-  private headAndNeck(chestZ: number, t: number, calm: number, barking: boolean): void {
+  /**
+   * Her neck and head: a sable crown over a tan face with a cream throat and cheek ruff, a dark muzzle ending in a
+   * round nose pad, amber eyes under pale brow spots, pricked ears with their lighter insides, and a lower jaw that
+   * drops to show her tongue when she pants at a run or barks.
+   */
+  private headAndNeck(chestZ: number, t: number, calm: number, barking: boolean, panting: boolean): void {
     const baseX = 11.6;
     const baseZ = chestZ + 2.2;
     const neck = this.neck;
     const length = 7.6 + (neck < 0 ? -neck * 3.2 : 0);
     const hx = baseX + Math.cos(neck) * length;
     const hz = baseZ + Math.sin(neck) * length;
-    this.tube([baseX - 3.2, 0, baseZ - 2.4, baseX, 0, baseZ, hx - Math.cos(neck) * 2.6, 0, hz - Math.sin(neck) * 2.6], [4.9, 4.3, 3.5], 8, [TAN_DEEP, TAN, TAN]);
+    // The neck: the ruff is cream under her throat.
+    const throat = (coat: RGB) => (_k: number, up: number): RGB => (up < -0.5 ? CREAM : up > 0.6 ? SABLE_SOFT : coat);
+    const neckPts = [baseX - 3.2, 0, baseZ - 2.4, baseX, 0, baseZ, hx - Math.cos(neck) * 2.6, 0, hz - Math.sin(neck) * 2.6];
+    const neckRadii = [4.9, 4.3, 3.5];
+    const neckCoat: RGB[] = [TAN_DEEP, TAN, TAN];
+    for (let i = 0; i < 3; i++) {
+      const dx = Math.cos(neck);
+      const dz = Math.sin(neck);
+      const r = neckRadii[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, neckPts[i * 3], 0, neckPts[i * 3 + 2], 0, r, 0, -dz * r, 0, dx * r);
+      if (i > 0) this.loft(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, throat(neckCoat[i - 1]), throat(neckCoat[i]));
+    }
 
     const nod = this.nod + (barking ? Math.abs(Math.sin(t * 15)) * 0.3 * calm : 0);
+    const open = barking ? 0.25 + Math.abs(Math.sin(t * 15)) * 0.75 : panting ? 0.5 + Math.sin(t * 9) * 0.14 * calm : 0;
     const ax = Math.cos(nod);
     const az = Math.sin(nod);
     // Up, as her head has it.
@@ -299,25 +319,58 @@ export class DogMesh {
     const at = (along: number, up: number): [number, number] => [hx + ax * along + ux * up, hz + az * along + uz * up];
     const skull: readonly (readonly [number, number, number, number, RGB])[] = [
       [-3.6, 0.2, 1.4, 1.5, TAN_DEEP], [-2.2, 0.3, 3.9, 3.8, TAN], [0.6, 0.2, 4.4, 4.1, TAN], [3.1, -0.2, 3.7, 3.3, TAN_DEEP],
-      [4.7, -1.2, 2.5, 2.3, MASK], [8.9, -1.7, 1.9, 1.7, MASK], [10.2, -1.6, 1.2, 1.1, INK], [10.7, -1.5, 0.2, 0.2, INK],
+      [4.7, -1.2, 2.5, 2.3, MASK], [8.9, -1.7, 1.9, 1.7, MASK], [9.7, -1.6, 1.6, 1.45, MASK], [10.4, -1.45, 1.4, 1.3, INK],
+      [11.0, -1.4, 1.0, 0.95, INK], [11.3, -1.4, 0.15, 0.15, INK],
     ];
-    let previous: RGB = TAN;
+    // Crown sable, face tan, cream under the jaw; the muzzle keeps its dark mask.
+    const face = (along: number, coat: RGB) => (_k: number, up: number): RGB => {
+      if (along > 4) return coat;
+      if (up > 0.5 && coat === TAN) return SABLE_SOFT;
+      if (up < -0.55) return CREAM;
+      return coat;
+    };
     for (let i = 0; i < skull.length; i++) {
       const [along, up, hw, hh, coat] = skull[i];
       const [x, z] = at(along, up);
       this.ring(i % 2 ? this.ringB : this.ringA, x, 0, z, 0, hw, 0, ux * hh, 0, uz * hh);
-      const from = previous;
-      if (i > 0) this.loft(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, (_k, up2) => (up2 > 0.5 && from === TAN ? SABLE_SOFT : from), (_k, up2) => (up2 > 0.5 && coat === TAN ? SABLE_SOFT : coat));
-      previous = coat;
+      if (i > 0) this.loft(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, face(skull[i - 1][0], skull[i - 1][4]), face(along, coat));
     }
-    const [nx, nz] = at(10.7, -1.5);
+    const [nx, nz] = at(11.3, -1.4);
     this.nose.x = nx; this.nose.y = 0; this.nose.z = nz;
+
+    // The lower jaw, hinged under her eyes, and her tongue over it when her mouth is open.
+    const drop = open * 2.3;
+    const [j0x, j0z] = at(4.2, -2.5);
+    const [j1x, j1z] = at(7.4, -2.95 - drop * 0.55);
+    const [j2x, j2z] = at(9.9, -3.0 - drop);
+    this.tube([j0x, 0, j0z, j1x, 0, j1z, j2x, 0, j2z], [1.7, 1.35, 0.5], 6, [MASK, MASK, INK]);
+    if (open > 0.05) {
+      const [t0x, t0z] = at(6.0, -2.5 - drop * 0.3);
+      const [t1x, t1z] = at(9.2, -2.55 - drop * 0.85);
+      const [t2x, t2z] = at(11.0, -3.3 - drop * 1.25);
+      this.tube([t0x, 0, t0z, t1x, 0, t1z, t2x, 0, t2z], [0.95, 0.95, 0.35], 5, [PINK, PINK, PINK]);
+    }
+
     for (const side of [1, -1]) {
+      // Ear, and the lighter inside of it facing forward.
       const [bx, bz] = at(-1.6, 3.3);
       const [tx, tz] = at(-2.3, 9.6);
       this.tube([bx, side * 2.5, bz, mix(bx, tx, 0.55), side * 3.0, mix(bz, tz, 0.55), tx, side * 3.3, tz], [2.1, 1.5, 0.2], 5, [SABLE, SABLE, MASK]);
-      const [ex, ez] = at(2.9, 1.5);
-      this.tube([ex - 0.3, side * 2.75, ez, ex + 0.5, side * 2.95, ez], [0.7, 0.2], 5, [INK, INK]);
+      const [ibx, ibz] = at(-0.55, 4.0);
+      const [itx, itz] = at(-1.45, 8.3);
+      this.tube([ibx, side * 2.6, ibz, mix(ibx, itx, 0.5), side * 3.0, mix(ibz, itz, 0.5), itx, side * 3.2, itz], [1.25, 0.95, 0.1], 5, [EAR_INNER, EAR_INNER, EAR_INNER]);
+      // Eye: amber, with a dark rim and pupil, set a little forward-facing.
+      const [ex, ez] = at(2.9, 1.45);
+      const [fx, fz] = at(3.35, 1.45);
+      this.tube([ex, side * 2.45, ez, mix(ex, fx, 0.5), side * 3.0, ez, fx, side * 3.4, fz, fx + ax * 0.12, side * 3.55, fz + az * 0.12], [1.0, 0.95, 0.5, 0.1], 6, [INK, AMBER, INK, INK]);
+      // The pale spot over each eye.
+      const [qx, qz] = at(2.7, 2.75);
+      this.tube([qx, side * 1.9, qz - 0.2, qx, side * 2.55, qz, qx, side * 2.95, qz - 0.35], [0.4, 0.7, 0.15], 5, [TAN, CREAM, CREAM]);
+      // Cheek ruff: the tuft of longer coat behind her jaw.
+      const [c0x, c0z] = at(-0.4, -1.2);
+      const [c1x, c1z] = at(-2.2, -2.4);
+      const [c2x, c2z] = at(-4.0, -3.9);
+      this.tube([c0x, side * 3.1, c0z, c1x, side * 4.2, c1z, c2x, side * 4.5, c2z], [1.9, 1.9, 0.3], 5, [TAN, CREAM, CREAM]);
     }
   }
 

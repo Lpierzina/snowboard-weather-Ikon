@@ -61,7 +61,7 @@ describe('Moxie’s low camera and her jump, as they were', () => {
     expect(offered.rise).toBe(0);
   });
 
-  it('builds her in the air, rising and coming down, vertex for vertex as before', () => {
+  it('builds her in the air, rising and coming down, vertex for vertex', () => {
     const mesh = new DogMesh();
     const rows: number[][] = [];
     for (const [jump, rise] of [[0.6, 1], [2.4, 1], [3.8, -1], [0.3, -1]]) {
@@ -77,10 +77,12 @@ describe('Moxie’s low camera and her jump, as they were', () => {
       rows.push([mesh.count, sum, weighted, mesh.nose.x, mesh.nose.z, mesh.extent.front, mesh.extent.back, mesh.extent.top].map(round));
     }
     expect(rows).toEqual([
-      [2418, 62860.004, 3078129.847, 27.858, 22.053, 27.858, -30.978, 41.075],
-      [2418, 68554.407, 3358382.475, 27.858, 23.114, 27.858, -30.978, 43.937],
-      [2418, 71302.204, 3491079.315, 27.858, 19.144, 27.858, -30.978, 43.148],
-      [2418, 61055.694, 2989739.262, 27.858, 20.276, 27.858, -30.978, 39.082],
+      // Her body, tail and legs are as they were (the same back, the same height); her head carries more now: eyes,
+      // brow spots, the insides of her ears, a nose pad, her ruff and her lower jaw.
+      [3150, 103853.833, 5087719.621, 28.461, 21.971, 28.461, -30.978, 41.075],
+      [3150, 111642.562, 5470649.717, 28.461, 23.032, 28.461, -30.978, 43.937],
+      [3150, 112509.376, 5511206.704, 28.461, 19.063, 28.461, -30.978, 43.148],
+      [3150, 100528.987, 4924808.597, 28.461, 20.194, 28.461, -30.978, 39.082],
     ]);
   });
 });

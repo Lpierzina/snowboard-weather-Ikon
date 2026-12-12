@@ -71,6 +71,20 @@ const boarded = await fixture(() => {
 assert.deepEqual(boarded, [true, true, true]);
 await page.waitForTimeout(2000);
 assert.match(await text('[data-heli-step]'), /Tomas picks the line today/);
+// The flight out is flown, not skipped, as far as the other mountain: the helicopter flies into a snow flurry, the
+// picture changes mountain inside the whiteout, and it clears over the Wild Mountain. The first run is lit as morning.
+const veil = () => page.evaluate(() => { const c = document.querySelector('canvas.flurry'); return !!c && c.style.display !== 'none'; });
+assert.equal(await veil(), false, 'no flurry on the pad');
+await until(() => { const a = window.__powderhoundsFixture.crossingAhead(); window.__powderhoundsFixture.dismissExplanation(); return a !== null && a < 330; });
+assert.equal(await veil(), true, 'the flurry builds before the crossing');
+await shot('t01b-flurry');
+await until(() => window.__powderhoundsFixture.hd.heli.region === 'wild');
+assert.equal(await veil(), true, 'and is still over the picture as the Wild Mountain comes in');
+await shot('t01c-flurry-clearing');
+await until(() => { const c = document.querySelector('canvas.flurry'); return !!c && c.style.display === 'none'; });
+const morning = await page.evaluate(() => window.__powderhounds.fieldPerformance?.chase ?? null);
+assert.ok(morning && morning.morning > 0.9 && morning.noon < 0.1, `the first run is lit as morning: ${JSON.stringify(morning && [morning.morning, morning.noon])}`);
+await shot('t01d-over-the-wild');
 await skipLegs('descent');
 await page.waitForTimeout(500);
 assert.ok(await page.locator('.heli__keepup').isVisible(), 'the keep-up block is on the panel');
@@ -83,7 +97,10 @@ await fixture(() => {
   const step = sim.step.bind(sim);
   const along = (line, p) => { let best = { d: Infinity, a: 0 }; let acc = 0; for (let i = 0; i < line.length - 1; i++) { const a = line[i], b = line[i + 1]; const dx = b.x - a.x, dy = b.y - a.y; const L = Math.hypot(dx, dy); const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (L * L))); const d = Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y); if (d < best.d) best = { d, a: acc + L * t }; acc += L; } return best.a; };
   const at = (line, s) => { let acc = 0; for (let i = 0; i < line.length - 1; i++) { const a = line[i], b = line[i + 1]; const L = Math.hypot(b.x - a.x, b.y - a.y); if (acc + L >= s) { const t = (s - acc) / L; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; } acc += L; } return line[line.length - 1]; };
+  window.__trickHeld = null;
   sim.step = (dt) => {
+    // Held still on the Lead's first trick, mid-trick, for its picture; let go again once it is taken.
+    if (window.__trickHeld === 'hold') return;
     const hd = sim.hd; const s = sim.state;
     if (hd.stage === 'descent' && s.control.owner === 'lead') {
       const line = sim.tomasLine.line;
@@ -94,20 +111,39 @@ await fixture(() => {
       const limit = hd.tomas?.tomasAt === null && me > him - 40 ? Math.max(20, hd.guests[0].speed - 5) : 90;
       sim.setMoveInput({ x: dx / L, y: dy / L });
       sim.setBrake((s.player.ride?.speed ?? 0) > limit || Math.hypot(hd.heli.pos.x - s.player.pos.x, hd.heli.pos.y - s.player.pos.y) < 70);
-      if (sim.takeoffAhead() && sim.rideAHint() === null && (s.player.ride?.speed ?? 0) > 25) sim.requestRideA();
+      // A as the HUD offers a trick off the jump ahead, as a player presses it coming into one.
+      if (/^Jump \+ trick/.test(sim.rideAHint() ?? '') && (s.player.ride?.speed ?? 0) > 25) sim.requestRideA();
     }
     const n = Math.max(1, Math.ceil(dt / (1 / 60)));
     for (let i = 0; i < n; i++) step(dt / n);
+    const tr = s.player.ride?.air ? s.player.ride.trick : null;
+    if (window.__trickHeld === null && tr && tr.phase === 'execution' && tr.t > 0.05) window.__trickHeld = 'hold';
   };
 });
-await page.waitForTimeout(4000);
+// A at a jump is a trick off it: the Lead's first, drawn on the figure in the air, then landed and scored.
+await until(() => window.__trickHeld === 'hold');
+await page.waitForTimeout(600);
+const held = await fixture(() => { const r = window.__powderhoundsFixture.state.player.ride; return { air: !!r?.air, trick: r?.trick?.id ?? null, view: window.__powderhounds.view }; });
+assert.ok(held.air && held.trick, JSON.stringify(held));
+await shot('t03a-trick');
+await fixture(() => { window.__trickHeld = 'done'; });
+await until(() => window.__powderhoundsFixture.hd.freeride.leadership.tricks.length >= 1);
+const firstTrick = await fixture(() => window.__powderhoundsFixture.hd.freeride.leadership.tricks[0]);
+assert.notEqual(firstTrick.landing, 'fall', JSON.stringify(firstTrick));
+await page.waitForTimeout(1500);
 assert.match(await text('.heli__keepup'), /(behind|ahead of|level with) Tomas/);
 assert.match(await page.locator('.party').first().textContent(), /chasing Tomas/);
 assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), /Tomas · \d+ m away/);
+// The Lead and Tomas are solid figures in the Follow camera, as Moxie is.
+const solid = await page.evaluate(() => window.__powderhounds.fieldPerformance?.chase?.figures ?? 0);
+assert.ok(solid >= 1, `people are built solid in the Follow camera: ${solid}`);
 await shot('t03-chasing');
 await until(() => (window.__powderhoundsFixture.hd.tomas?.matched.length ?? 0) >= 1);
 await page.waitForTimeout(300);
-assert.match(await text('.heli__keepup'), /his jumps matched: 1 of \d+/);
+// The panel's count is the sim's: at least the one, and no more than he has had matched by now.
+const shown = Number((await text('.heli__keepup')).match(/his jumps matched: (\d+) of \d+/)?.[1]);
+const matchedNow = await fixture(() => window.__powderhoundsFixture.hd.tomas.matched.length);
+assert.ok(shown >= 1 && shown <= matchedNow, `panel ${shown}, sim ${matchedNow}`);
 await shot('t04-matched');
 
 // A turn as Moxie: the AI Lead chases him meanwhile, and the panel says so.
@@ -133,6 +169,11 @@ await until(() => window.__powderhoundsFixture.continueFromCompletion().ok);
 await page.waitForTimeout(500);
 assert.match(await text('.heli__bonus'), /ONE MORE LAP WITH TOMAS\?/);
 await shot('t08-one-more-lap');
+// With the first run done the day has turned to a bright clear midday.
+await until(() => (window.__powderhounds.fieldPerformance?.chase?.noon ?? 0) > 0.9, 60_000);
+const noon = await page.evaluate(() => window.__powderhounds.fieldPerformance.chase);
+assert.ok(noon.morning < 0.1, `midday after the first run: ${JSON.stringify([noon.morning, noon.noon])}`);
+await shot('t08b-midday');
 
 // Home from here, for the debrief.
 await fixture(() => window.__powderhoundsFixture.declineBonus());
