@@ -11,14 +11,14 @@
 
 import type { RiderKind } from './types';
 
-export type TrickId = 'grab' | 'spread' | 'spin' | 'tweak' | 'indy' | 'method';
+export type TrickId = 'grab' | 'spread' | 'spin' | 'tweak' | 'indy' | 'method' | 'shifty';
 export type TrickPhase = 'entry' | 'execution' | 'recovery' | 'prep';
 
 export interface TrickDef {
   id: TrickId;
   name: string;
-  /** Who can do it. */
-  kind: RiderKind;
+  /** Who can do it: a skier, a snowboarder, or either. */
+  kind: RiderKind | 'both';
   /** Seconds in each of the first three phases. The rest of the flight is spotting the landing. */
   entry: number;
   execution: number;
@@ -42,6 +42,10 @@ export const TRICKS: Record<TrickId, TrickDef> = {
   spin: { id: 'spin', name: '360', kind: 'ski', entry: 0.08, execution: 0.62, recovery: 0.12, rotation: SPIN, points: 240, shows: 'Full turn of the figure' },
   indy: { id: 'indy', name: 'Indy Grab', kind: 'board', entry: 0.06, execution: 0.2, recovery: 0.1, rotation: 0, points: 110, shows: 'Grab pose (still)' },
   method: { id: 'method', name: 'Method', kind: 'board', entry: 0.08, execution: 0.24, recovery: 0.1, rotation: 0, points: 160, shows: 'Method pose (still)' },
+  // The quickest there is, for the short air off a powder mogul or a roll: the skis or the board swung across the
+  // flight and back. Not on the stick: it is what a trick asked for coming into a jump becomes when the air is too
+  // short for the one picked (see trickThatFits in heli-drop.ts).
+  shifty: { id: 'shifty', name: 'Shifty', kind: 'both', entry: 0.03, execution: 0.12, recovery: 0.07, rotation: 0, points: 70, shows: 'Shifty pose (still)' },
 };
 
 /** The four a skier picks from and the four a snowboarder picks from, by stick: neutral, up, either side, down. */

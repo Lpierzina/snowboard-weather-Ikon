@@ -1593,7 +1593,7 @@ export class App {
       // In the air, A is a trick, picked by the left stick. A rescue or anything else offered still comes first.
       else if (!this.sim.currentInteraction() && this.sim.requestRideTrick({ x: this.pad.left.x, y: -this.pad.left.y })) return;
       // On the Wild Mountain: a hop over a log, the pop at a lip, a skate-hop on open snow.
-      else if (!this.sim.currentInteraction() && this.sim.requestRideA()) return;
+      else if (!this.sim.currentInteraction() && this.sim.requestRideA({ x: this.pad.left.x, y: -this.pad.left.y })) return;
       else if (!this.sim.currentInteraction() && this.sim.canPropelRide()) this.padPushHeld = true;
       else if (!this.sim.currentInteraction() && this.sim.requestRidePop()) return;
       else {
@@ -2805,7 +2805,7 @@ export class App {
       this.keys.add(e.code);
       return;
     }
-    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && (this.sim.requestRideTrick(this.trickStickFromKeys()) || this.sim.requestRideA() || this.sim.requestRidePop())) return;
+    if (e.code === 'KeyX' && this.view === 'field' && !this.modal && (this.sim.requestRideTrick(this.trickStickFromKeys()) || this.sim.requestRideA(this.trickStickFromKeys()) || this.sim.requestRidePop())) return;
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();

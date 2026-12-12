@@ -1,4 +1,4 @@
-import { pushStroke } from './ride-motion';
+import { TWEAK_TURN, pushStroke } from './ride-motion';
 
 export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive';
 export type RiderLook = 'lead' | 'tomas' | 'ines' | number;
@@ -15,6 +15,10 @@ export interface RiderMotionFit {
   gather: number;
   /** 0..1, how far a landing has folded the legs, in any riding pose. */
   press: number;
+  /** A trick held in the `air` pose (see trickPose): a grab 0..1, a spread 0..1, a tweak -1..1. Left out, none. */
+  grab?: number;
+  spread?: number;
+  tweak?: number;
 }
 
 /** Scene-owned fit for the boots, relative to the common equipment origin. */
@@ -344,7 +348,12 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const roll = stroke ? 0 : Math.cos(TAU * phase);
   const carving = pose === 'ride' || pose === 'turn' || pose === 'carve' || pose === 'brake' || pose === 'tuck' || pose === 'push' || pose === 'kick' || airborne;
   const press = carving ? clamp(motion?.press ?? 0, 0, 1) : 0;
-  const gather = airborne ? clamp(motion?.gather ?? 0.6, 0, 1) : 0;
+  // A trick held in the air: a grab folds the rider over the gear and reaches a hand to it, a spread throws legs
+  // and arms wide, and a tweak kicks the gear round across the flight with the body turned against it.
+  const grab = airborne ? clamp(motion?.grab ?? 0, 0, 1) : 0;
+  const wide = airborne && ski ? clamp(motion?.spread ?? 0, 0, 1) : 0;
+  const tweak = airborne ? clamp(motion?.tweak ?? 0, -1, 1) : 0;
+  const gather = airborne ? clamp(Math.max(motion?.gather ?? 0.6, grab, 0.6 * Math.abs(tweak)) - 0.5 * wide, 0, 1) : 0;
   const fly = airborne ? clamp(motion?.pitch ?? 0, -0.7, 0.7) : 0;
   const walking = pose === 'walk';
   const recovering = pose === 'recover';
@@ -355,16 +364,19 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const shoveling = pose === 'shovel';
   const stance = fit?.stance ?? (o.goofy ? -1 : 1);
   const fallingSide = lean < 0 ? -1 : 1;
-  const travel = ground(angle);
-  const across = ground(angle + Math.PI / 2);
+  // The legs and the gear go where a tweak kicks them; the body turns a little the other way against it.
+  const legAngle = angle + TWEAK_TURN * tweak;
+  const travel = ground(legAngle);
+  const across = ground(legAngle + Math.PI / 2);
   // Kicking along, a snowboarder opens the chest toward where the board is going.
-  const bodyAngle = angle + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04) - (kicking ? 0.6 * engaged : 0)) : (carving ? -lean * 0.16 : 0));
+  const bodyAngle = angle - 0.35 * TWEAK_TURN * tweak
+    + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04) - (kicking ? 0.6 * engaged : 0)) : (carving ? -lean * 0.16 : 0));
   const front = ground(bodyAngle);
   const side = ground(bodyAngle + Math.PI / 2);
   const sway = carving ? stride * 0.45 : walking ? roll * 0.85 : stride * 0.25;
   const pace = fit?.pace ?? 0.5;
   // Legs fold under a landing, draw up in the air and load through a push; never further than the fall's own heap.
-  const sink = Math.min(20.5, (carving ? flex * crouch + 0.8 * Math.abs(lean) + 0.48 * roll + 1.65 * pace + 7.4 * press + 7.2 * gather + 1.5 * drive
+  const sink = Math.min(20.5, (carving ? flex * crouch + 0.8 * Math.abs(lean) + 0.48 * roll + 1.65 * pace + 7.4 * press + 7.2 * gather + 1.5 * drive + 4 * grab
     : crouch * (recovering ? 1 - 0.65 * phase : 1)) + (recovering ? 1.25 * (1 - phase) : 0));
   const hipForward = fall ? -3.2 : seated ? -4 : kneeling ? -2.6 : carving ? -(board ? 0.1 : pitch * 4.8) : 0;
   // The weight goes over the planted pole, and over the front foot while the back one kicks.
@@ -373,7 +385,9 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const recovery = recovering ? 1 - phase : 1;
   const lay = put(EMPTY, front, (pitch + 0.2 * drive + 0.1 * press - (shoveling ? 0.16 * stride : 0)) * recovery * (board && carving ? 0.54 + 0.3 * stowed : 1), across, lean * bank * flex, 1);
   // In the air the body stays square to the skis or board: tips up, it lies back along the line of flight.
-  const tilt = fall ? put(EMPTY, travel, 0.46, across, fallingSide * 0.83, 0.29) : fly ? put(lay, travel, -Math.sin(fly) * 0.72, across, 0, 0) : lay;
+  const flown = fly ? put(lay, travel, -Math.sin(fly) * 0.72, across, 0, 0) : lay;
+  // Reaching for a grab, the rider folds forward over the gear.
+  const tilt = fall ? put(EMPTY, travel, 0.46, across, fallingSide * 0.83, 0.29) : grab ? put(flown, front, 1.05 * grab, side, 0.35 * grab, 0) : flown;
   const body = frame(unit(tilt), front);
   const chest = add(hips, mul(body.up, 16.4 * h));
   const head = put(add(chest, mul(body.up, 6.05 * h)), body.front, 1, body.side, 0, 0);
@@ -403,7 +417,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     const boardSide = -s * stance;
     let foot = board
       ? put(EMPTY, travel, boardSide * stanceHalf * Math.cos(fly), across, fall ? bootOffset : 0, 0)
-      : put(EMPTY, travel, bootOffset, across, s * stanceHalf, 0);
+      : put(EMPTY, travel, bootOffset, across, s * (stanceHalf + 7.5 * wide), 0);
     // A board pitched in the air carries its boots with it: the nose foot up, the tail foot down.
     foot.z = (walking ? Math.max(0, step) * 2.6 : fall && s > 0 ? 2.3 : board ? boardSide * stanceHalf * Math.sin(fly) : 0);
     if (fall && !board) {
@@ -415,8 +429,8 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     if (kick && stroke) foot = mix(foot, put(EMPTY, travel, stroke.along, across, stance * stroke.out, stroke.lift), kick);
     const ankle = add(foot, v(0, 0, 3.65 * h));
     const pelvis = put(hips, body.front, -0.45, body.side, s * 3.65 * w, -0.55);
-    const footForward = ground(board ? angle + stance * Math.PI / 2 * (1 - 0.72 * kick) + s * 0.23 :
-      angle + s * (fit?.skiFan ?? (pose === 'brake' ? 0.22 : 0.065)));
+    const footForward = ground(board ? legAngle + stance * Math.PI / 2 * (1 - 0.72 * kick) + s * 0.23 :
+      legAngle + s * (fit?.skiFan ?? (pose === 'brake' ? 0.22 : 0.065)) + s * 0.35 * wide);
     const kneeBend = board ? add(footForward, mul(travel, boardSide * 0.42)) :
       put(EMPTY, footForward, kneeling && s < 0 ? 0.9 : 1, across, s * (carving ? 0.22 : 0.1), seated ? 0.8 : -0.16);
     const knee = hinge(pelvis, ankle, 12.05 * h, 12.15 * h, kneeBend);
@@ -437,6 +451,16 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     if (kneeling && s < 0) hand = put(shoulder, front, 5.9, side, -3, -13.1);
     if (recovering && s > 0) hand = put(hips, front, 8.4, side, 8.2, -11.8);
     if (fall) hand = put(shoulder, travel, s * 5.3, across, s * 5.8, -3.25 + s);
+    // The grabbing hand goes down the outside to the gear, where the follow camera behind sees it: a skier's to the
+    // outside edge of their own ski beside the boot, a snowboarder's to the toe edge between the feet. The other arm
+    // goes up and out for balance. A spread throws both arms wide.
+    const grabbing = grab > 0 && s === 1;
+    if (grab > 0) {
+      const at = grabbing ? (board ? put(EMPTY, front, 3.6, travel, 0, 2.2) : put(foot, travel, 1.2, across, s * 3.1, 2.6))
+        : put(shoulder, side, s * 9.8 * w, front, -0.5, 9.5);
+      hand = mix(hand, within(shoulder, at, 16 * h), grabbing ? grab : 0.85 * grab);
+    }
+    if (wide) hand = mix(hand, put(shoulder, side, s * 13.5 * w, front, 0.5, 2.5), wide);
     // The pole goes in beside the boot nearly upright and is driven back past the hip, tip fixed where it went in.
     const plant = poling && stroke && s === pushSide
       ? put(EMPTY, travel, stroke.along + skiLead, across, s * (stanceHalf + stroke.out), stroke.lift) : null;
@@ -458,6 +482,9 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
         // Tucked, the poles lie back under the arms; in the air they are carried clear of the snow.
         if (stowed) tip = mix(tip, put(hand, travel, -19.2, across, s * 2.6, 1.8), stowed);
         if (airborne) tip = put(hand, travel, -10.5 - 3 * Math.sin(fly), across, s * 5.5, -15);
+        // A hand at the gear carries its pole trailing back level; arms thrown wide carry theirs out with them.
+        if (grabbing) tip = mix(tip, put(hand, travel, -16, across, s * 3, 1.5), grab);
+        if (wide) tip = mix(tip, put(hand, side, s * 7, travel, -12, -6), wide);
         if (plant) tip = mix(tip, plant, engaged);
       } else {
         tip = put(hand, front, pose === 'radio' && s > 0 ? -10 : -1.2, side, s * 1.1, -hand.z);

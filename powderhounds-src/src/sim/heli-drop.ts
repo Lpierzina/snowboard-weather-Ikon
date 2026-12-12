@@ -37,13 +37,13 @@ import {
   tripHour,
   wildConditions,
 } from './heli-drop-plan';
-import { MissionSim } from './mission';
+import { MissionSim, TUNING, type LeadRideStyle } from './mission';
 import { OBSTACLE, clearAt, moveThrough, nearestClear, nearestObstacle } from './obstacles';
 import type { RegionId, RegionTerrain } from './region';
 import { activeTerrain, enterRegion, withRegion } from './region';
 import { elevation } from './relief';
 import type { RideResult, RideState } from './riding';
-import { haltRide, newRide, stepRide } from './riding';
+import { RIDE, RIDE_RULES, carveLine, haltRide, headingVec, newRide, stepRide } from './riding';
 import { terrainHeight } from './terrain-height';
 import { walkable } from './resort';
 import { MOXIE } from './search';
@@ -58,10 +58,10 @@ import { cliffMargin, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wen
 import { CLEAN_IMPACT, EXPERT, bypassPoint, forecastFlight, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
 import { crossedFeature, featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
 import { type DogMove, diveClear, leapClear, moveHeight, moveSpeedCap, startDive, startLeap, stepMove } from './dog-moves';
-import { TRICKS, canStartTrick, pickTrick, scoreTrick, startTrick } from './tricks';
+import { TRICKS, TRICK_SET, canStartTrick, pickTrick, scoreTrick, startTrick, type TrickId, type TrickState } from './tricks';
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
-import { HOP_SPEED } from './ride-air';
+import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
 import { isTomasDay } from './scenario';
 import {
   TOMAS, TOMAS_CHEERS, alongLine, atCopter, gapText, jumpSpeed, lineLength, newTomasRun, recordProgress, secondsBehind, tomasLineFor, tomasRoute, tomasVerdict,
@@ -448,6 +448,127 @@ function tomasPace(ride: RideState): { limit: number; tight: boolean } {
   const tight = terrainAt(ride.pos) !== 'rideable' || forest > GROUP.ai.dense;
   const limit = couloir ? TOMAS.pace.couloir + (ride.surface === 'icy' ? TOMAS.iceRun : 0) : tight ? TOMAS.pace.tight : forest > 0.3 ? TOMAS.pace.light : TOMAS.pace.open;
   return { limit, tight: tight || couloir };
+}
+
+/** A guest's flight as the view draws it: how high, rising or falling, tipped how far, and any trick under way. */
+function guestAir(ride: RideState): { height: number; vertical: number; pitch: number; trick?: TrickState } {
+  const air = ride.air as NonNullable<RideState['air']>;
+  return { height: air.height, vertical: air.vertical, pitch: air.pitch, ...(ride.trick ? { trick: { ...ride.trick } } : {}) };
+}
+
+/**
+ * Seconds of flight a ride has left: the flight it is on, carried on over the snow under it as the ride's own air
+ * step carries it (fly, in riding.ts), to where the two meet, or to whatever it would hit first (a rock band, the
+ * wall of a cliff), which ends a flight as surely.
+ */
+function airLeft(ride: RideState): number {
+  const air = ride.air;
+  if (!air) return 0;
+  const d = headingVec(ride);
+  // In the ride's own steps: a flight that skims a lip touches down between two longer ones.
+  const dt = RIDE_RULES.step;
+  let pos = { ...ride.pos };
+  let z = air.z;
+  let vertical = air.vertical;
+  let speed = ride.speed;
+  let t = 0;
+  for (let i = 0; i < 1200; i++) {
+    speed = Math.max(0, speed - Math.min(7, speed * 0.07) * dt);
+    const to = { x: pos.x + d.x * speed * dt, y: pos.y + d.y * speed * dt };
+    const res = moveThrough(pos, to, OBSTACLE.rider, true, z - groundAt(pos));
+    pos = res.pos;
+    z += (vertical - (AIR_GRAVITY * dt) / 2) * dt;
+    vertical -= AIR_GRAVITY * dt;
+    t += dt;
+    if (res.hit || z <= groundAt(pos)) break;
+  }
+  return t;
+}
+
+/** A trick's time from entry to letting go, and a beat to spot the landing after. */
+const trickTime = (id: TrickId): number => TRICKS[id].entry + TRICKS[id].execution + TRICKS[id].recovery + 0.04;
+
+/**
+ * The trick a rider throws with `left` seconds of air: the stick's pick if it has room, otherwise their grab, then a
+ * shifty, and none if there is not air for even that (a trick then would only put them down).
+ */
+export function trickThatFits(kind: RiderKind, stick: Vec, left: number): { id: TrickId; dir: -1 | 1 } | null {
+  const want = pickTrick(kind, stick);
+  if (trickTime(want.id) <= left) return want;
+  const grab = TRICK_SET[kind].neutral;
+  if (trickTime(grab) <= left) return { id: grab, dir: 1 };
+  return trickTime('shifty') <= left ? { id: 'shifty', dir: want.dir } : null;
+}
+
+/**
+ * A ledge (a drop) has no ramp to it: rolled off, it throws hardly any air, and on a straight run-in none at all
+ * (see launchKick). With a trick asked for, the Lead pops it instead: the spring of a pop on the flat, sprung at
+ * most this far short of its lip at `speed`, before the lip's own takeoff (2.5 short, see crossedFeature) comes in
+ * the step's first slice of riding.
+ */
+const ledgePopLast = (speed: number): number => 2.5 + speed * RIDE_RULES.step + 0.1;
+
+/** How far short of `f`'s lip, at `speed`, the Lead can leave the snow: the earliest an armed pop springs. */
+function takeoffBefore(f: NaturalFeature, speed: number): number {
+  const pop = 1.5 * speed * TUNING.maxStep;
+  if (f.mogul) return 2 + pop;
+  if (isDrop(f)) return ledgePopLast(speed) + pop;
+  return 2.5;
+}
+
+/** The flights off `f` at `speed` the Lead's speed check plans on: a ledge's pop sprung anywhere in its window. */
+function trickFlights(f: NaturalFeature, speed: number): ReturnType<typeof forecastFlight>[] {
+  if (!isDrop(f)) return [forecastFlight(f, speed)];
+  const kick = launchKick(speed, null);
+  return [0, 0.75, 1.5].map((k) => forecastFlight(f, speed, { back: ledgePopLast(speed) + k * speed * TUNING.maxStep, kick }));
+}
+
+/**
+ * The speed the Lead checks to coming into `f` for a trick off it: the fastest, from `speed` down, whose flight
+ * forecasts a clean landing with time in the air for at least a shifty, with a little to spare. Where no speed leaves
+ * that much air, the fastest that still lands clean: the trick then goes if the flight has room after all. Null where
+ * nothing lands clean: the Lead rides it as they are.
+ */
+export function trickSpeed(f: NaturalFeature, speed: number): number | null {
+  // Asked every frame the HUD names a jump ahead: the lips never move, so each answer is kept, to the whole speed.
+  const key = `${f.id}@${Math.round(speed)}`;
+  const known = TRICK_SPEEDS.get(key);
+  if (known !== undefined) return known;
+  const v = scanTrickSpeed(f, Math.round(speed));
+  TRICK_SPEEDS.set(key, v);
+  return v;
+}
+
+const TRICK_SPEEDS = new Map<string, number | null>();
+
+function scanTrickSpeed(f: NaturalFeature, speed: number): number | null {
+  // Nobody leaves the snow below a pop's speed (see stepRide), off any lip, so no slower than that.
+  const least = Math.max(f.minSpeed + 4, POP_SPEED + 1);
+  const air = trickTime('shifty') + 0.04;
+  // Clean a little either side as well: the Lead comes in at it or a touch under, and a real flight is not quite the
+  // forecast, so a speed with a hard landing next to it is no speed to aim for.
+  const lands = (v: number): boolean => [v - 6, v - 3, v, v + 2].every((u) => trickFlights(f, u).every((x) => x.impact <= CLEAN_IMPACT * EXPERT.trickLanding));
+  let clean: number | null = null;
+  for (let v = Math.max(speed, least); v >= least; v -= 2) {
+    if (!lands(v)) continue;
+    if (trickFlights(f, v - 4).every((x) => x.airtime >= air)) return v;
+    clean ??= v;
+  }
+  return clean;
+}
+
+/** How far short of `f`'s lip, at `speed`, the Lead lets their speed check off: a step at the longest the sim takes before the takeoff, and a little more. */
+const checkOff = (f: NaturalFeature, speed: number): number => takeoffBefore(f, speed) + speed * TUNING.maxStep + EXPERT.trickCheckOff;
+
+/**
+ * The speed the Lead checks to before letting off for `f`, so as to reach its lip at `limit`: the slope into it runs
+ * them on over the last of the approach (friction and drag left out, so they come in at it or a touch under).
+ */
+export function checkTo(f: NaturalFeature, limit: number, kind: RiderKind): number {
+  const at = { x: f.lip.x - f.forward.x * 1.5, y: f.lip.y - f.forward.y * 1.5 };
+  // A grade read this way is negative downhill (see forecastFlight).
+  const pull = RIDE[kind].gravity * Math.max(0, -groundGrade(at, f.forward, 5, 0.5));
+  return Math.max(POP_SPEED + 1, Math.sqrt(Math.max(0, limit * limit - 2 * pull * checkOff(f, limit))));
 }
 
 export class HeliDropSim extends MissionSim {
@@ -1821,6 +1942,12 @@ export class HeliDropSim extends MissionSim {
   private leadRode(out: RideResult): void {
     const hd = this.hd;
     const ride = this.state.player.ride;
+    // A pop sprung at a ledge's lip goes off it: the flight is the ledge's, as the jump the Lead hit and landed.
+    const ledge = this.ledgePopped;
+    this.ledgePopped = null;
+    if (ledge && out.launched && ride?.air && !ride.air.feature) ride.air.feature = ledge;
+    this.throwQueuedTrick(out);
+    this.aiLeadTrick(out);
     if (out.launched && ride) this.matchJump(this.tomasJumpAt(ride), 'lead');
     if (out.launched && ride?.air?.feature && !featureById(ride.air.feature)?.mogul && !hd.freeride.shown.includes(ride.air.feature)) {
       hd.freeride.shown.push(ride.air.feature);
@@ -1856,6 +1983,13 @@ export class HeliDropSim extends MissionSim {
   private readonly leadHopped = new Set<number>();
   /** A pop armed for a powder mogul's lip, by its id. */
   private popArmed: { id: string; left: number } | null = null;
+  /** The ledge the Lead's armed pop was just sprung at, for the takeoff it makes (see leadRode). */
+  private ledgePopped: string | null = null;
+  /**
+   * A trick asked for with the A that took the Lead into a jump: the stick's pick, held until the takeoff and thrown
+   * as soon as the flight off it has room. Let go if no takeoff comes in time.
+   */
+  private trickQueued: { stick: Vec; left: number; launched: boolean; feature: string; limit: number | null; check: number } | null = null;
   /** Flights a guest has already weighed a trick for. */
   private readonly trickWeighed = new WeakSet<object>();
   /** Seconds until the next skate-hop: A held down does not machine-gun them. */
@@ -1864,8 +1998,60 @@ export class HeliDropSim extends MissionSim {
   private hopArmed: { id: number; left: number } | null = null;
 
   /** On the Wild Mountain the Lead rides as the expert they are: a tighter tuck for more speed. */
-  protected override leadRideStyle(): { tuckBoost?: number } {
-    return this.hd.stage === 'descent' && this.hd.region === 'wild' ? { tuckBoost: EXPERT.tuck } : {};
+  protected override leadRideStyle(): LeadRideStyle {
+    if (this.hd.stage !== 'descent' || this.hd.region !== 'wild') return {};
+    const style: LeadRideStyle = { tuckBoost: EXPERT.tuck };
+    const q = this.trickQueued;
+    const ride = this.state.player.ride;
+    const f = q && !q.launched && ride && !ride.air && ride.down <= 0 ? featureById(q.feature) : null;
+    if (!q || !ride || !f) return style;
+    const c = featureCoordinates(f, ride.pos);
+    // Into a jump with a trick asked for, the Lead's line is held on its lip: a mogul is popped only from on it.
+    // Turned off it, the trick is let go, and with it the speed check.
+    const aim = this.lipAim(ride, f, c);
+    if (aim === 'away') {
+      this.trickQueued = null;
+      if (this.popArmed?.id === f.id) this.popArmed = null;
+      return style;
+    }
+    if (aim) {
+      style.steer = aim;
+      style.carve = null;
+    }
+    // And their speed is checked to the one that lands it (see trickSpeed), as late as the brake allows: down to
+    // the speed that runs on to it by the lip, over by then so that nobody takes off with the brake on (see stepRide).
+    if (q.limit === null || ride.speed <= q.check) return style;
+    const room = -c.along - checkOff(f, ride.speed);
+    if (room <= 0) return style;
+    const allowed = Math.sqrt(q.check * q.check + 2 * RIDE[this.state.player.gear].brake * EXPERT.trickBrake * room);
+    if (ride.speed <= allowed) return style;
+    return { ...style, tuck: 0, brake: true, brakeAmount: Math.min(1, (ride.speed - allowed) / 2 + 0.3) };
+  }
+
+  /**
+   * Where the Lead's line crosses `f`'s lip, on the line held (the stick, the carve axis, or the heading): null on
+   * it, a direction onto it a little wide of it, and 'away' when it is turned off it or well wide of it.
+   */
+  private lipAim(ride: RideState, f: NaturalFeature, c: { along: number; side: number }): Vec | null | 'away' {
+    if (c.along > -2) return null;
+    const want = this.heldLine(ride);
+    const toward = want.x * f.forward.x + want.y * f.forward.y;
+    if (toward < 0.7) return 'away';
+    const side = c.side + ((want.x * f.forward.y - want.y * f.forward.x) / toward) * -c.along;
+    if (Math.abs(side) > f.width * 0.52 + EXPERT.lipLetGo) return 'away';
+    const band = f.width * EXPERT.lipAim;
+    if (Math.abs(side) <= band) return null;
+    const s = Math.max(-band, Math.min(band, side));
+    return normalize(sub({ x: f.lip.x + f.forward.y * s, y: f.lip.y - f.forward.x * s }, ride.pos));
+  }
+
+  /** The line the player holds the Lead on: the stick, the carve axis (centred, straight down), or the heading. */
+  private heldLine(ride: RideState): Vec {
+    if (Math.hypot(this.input.x, this.input.y) >= 0.01) return normalize(this.input);
+    if (this.carve !== null) return Math.abs(this.carve) >= RIDE_RULES.carveDead ? carveLine(this.carve) : { x: 0, y: 1 };
+    const to = this.state.player.moveTarget;
+    if (to && dist(to, ride.pos) > 1) return normalize(sub(to, ride.pos));
+    return headingVec(ride);
   }
 
   /**
@@ -1874,7 +2060,12 @@ export class HeliDropSim extends MissionSim {
    * Slower than a hop, or anywhere else, it is the push it always was.
    */
   /** What A does for the Lead on the wild descent, if anything: hop the log ahead, pop the lip ahead, or skate on. */
-  private rideAChoice(): { kind: 'log'; id: number; height: number } | { kind: 'lip'; mogul: string | null } | { kind: 'skate' } | null {
+  private rideAChoice():
+    | { kind: 'log'; id: number; height: number }
+    | { kind: 'lip'; armed: string | null; feature: NaturalFeature }
+    | { kind: 'jump'; feature: NaturalFeature }
+    | { kind: 'skate' }
+    | null {
     const s = this.state;
     const p = s.player;
     const ride = p.ride;
@@ -1883,30 +2074,51 @@ export class HeliDropSim extends MissionSim {
     const dir = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
     const log = logAcross(ride.pos, dir, Math.max(10, ride.speed * 0.45), EXPERT.logUnder);
     if (log) return { kind: 'log', id: log.id, height: log.height };
-    // A powder mogul is armed from as far off as the HUD names it (see takeoffAhead): A then pops at its lip.
-    const mogul = featureAhead(ride.pos, dir, Math.max(40, ride.speed * 1.6));
-    if (mogul?.mogul) return { kind: 'lip', mogul: mogul.id };
+    // A powder mogul or a ledge is armed from as far off as the HUD names it (see takeoffAhead): A then pops at its
+    // lip. A ledge is popped only at a speed that lands the pop clean; otherwise it is rolled off as it always was.
+    // Only one the line held goes to: a lip the Lead is only glancing toward is not offered (see lipAim).
+    const seen = featureAhead(ride.pos, dir, Math.max(40, ride.speed * 1.6));
+    const ahead = seen && this.lipAim(ride, seen, featureCoordinates(seen, ride.pos)) !== 'away' ? seen : null;
+    if (ahead && (ahead.mogul || (isDrop(ahead) && trickSpeed(ahead, ride.speed) !== null))) return { kind: 'lip', armed: ahead.id, feature: ahead };
     const lip = featureAhead(ride.pos, dir, Math.max(6, ride.speed * 0.25));
-    if (lip) return { kind: 'lip', mogul: null };
+    if (lip) return { kind: 'lip', armed: null, feature: lip };
+    // Any other jump the HUD names ahead: its own lip throws the Lead, so A asks for the trick off it, not a skate-hop.
+    if (ahead) return { kind: 'jump', feature: ahead };
     return { kind: 'skate' };
   }
 
-  /** A pressed coming up to a powder mogul: popped when the lip is under the next step, or let go when it is passed. */
-  protected override armedPop(): boolean {
+  /**
+   * A pressed coming up to a powder mogul or a ledge: popped when the lip is under the next step, or let go when it
+   * is passed.
+   */
+  protected override armedPop(dt: number): boolean {
     const armed = this.popArmed;
     const ride = this.state.player.ride;
     if (!armed || !ride || ride.air || ride.down > 0) {
       this.popArmed = null;
       return false;
     }
-    const ahead = featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, Math.max(40, ride.speed * 1.6));
-    if (ahead?.id !== armed.id) {
+    // Held for that lip until it comes, by its id: not by the range the HUD names one from, which shrinks as a speed
+    // check slows the Lead on the way in. Past where it can be popped, it is let go: a mogul's lip (see MOGUL_POP),
+    // or a ledge's own takeoff, which would come first and roll the Lead off it.
+    const f = featureById(armed.id);
+    const c = f ? featureCoordinates(f, ride.pos) : null;
+    const last = f && !f.mogul ? -ledgePopLast(ride.speed) : -2;
+    if (!f || !c || c.along > last) {
       this.popArmed = null;
       return false;
     }
-    if (featureCoordinates(ahead, ride.pos).along < -(ride.speed / 60 + 2)) return false;
+    // Sprung within a step and a half of that, however long the step: one step, or a little speed gained in it,
+    // must not carry the Lead through the window.
+    if (c.along < last - ride.speed * Math.max(dt, 1 / 60) * 1.5) return false;
     this.popArmed = null;
-    return true;
+    const heading = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+    // There, a mogul pops only from on it, facing over it, as the ride's own pop off one does (see stepRide).
+    if (f.mogul) return featureAhead(ride.pos, heading, MOGUL_POP.reach)?.id === f.id;
+    // A ledge the same: on its lip and squared up to it. The flight is then the ledge's (see leadRode).
+    const on = Math.abs(c.side) <= f.width * 0.52 && heading.x * f.forward.x + heading.y * f.forward.y >= (f.square ?? 0.89);
+    this.ledgePopped = on ? f.id : null;
+    return on;
   }
 
   protected override armedHop(): { kick: number; boost: number; to: number } | null {
@@ -1919,15 +2131,93 @@ export class HeliDropSim extends MissionSim {
     return { kick: hopKick(log.height, log.gap, log.span, ride.speed, ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }), boost: 0, to: 0 };
   }
 
-  override rideAHint(): string | null {
-    const c = this.rideAChoice();
-    return !c ? null : c.kind === 'log' ? 'Hop the log' : c.kind === 'lip' ? null : 'Skate-hop';
+  /**
+   * Holds the trick asked for into `f`, and the speed the Lead checks to for it. It waits as long as getting to the
+   * lip takes at that speed, and a little more; a mogul's armed pop waits as long.
+   */
+  private queueTrick(stick: Vec | undefined, f: NaturalFeature): void {
+    const ride = this.state.player.ride;
+    const held = this.trickQueued;
+    // A again into the same jump changes the trick, not the speed already being checked to.
+    if (held && !held.launched && held.feature === f.id) {
+      held.stick = { x: stick?.x ?? 0, y: stick?.y ?? 0 };
+      return;
+    }
+    const speed = ride?.speed ?? 0;
+    const gear = this.state.player.gear;
+    const limit = trickSpeed(f, speed);
+    const check = limit === null ? Infinity : checkTo(f, limit, gear);
+    const to = ride ? Math.max(0, -featureCoordinates(f, ride.pos).along) : 0;
+    const left = Math.max(EXPERT.mogulArmed, to / Math.max(10, Math.min(speed, check)) + 1);
+    this.trickQueued = { stick: { x: stick?.x ?? 0, y: stick?.y ?? 0 }, left, launched: false, feature: f.id, limit, check };
+    if (this.popArmed?.id === f.id) this.popArmed.left = Math.max(this.popArmed.left, left);
   }
 
-  override requestRideA(): boolean {
+  /**
+   * The trick the Lead asked for on the way into the jump, thrown once the flight off it is high enough to start
+   * one: the stick's pick when the air left has room for it, otherwise the quickest, and none in air too short for
+   * even that. A takeoff counts once; landing, or nothing taking off in time, lets it go.
+   */
+  private throwQueuedTrick(out: RideResult): void {
+    const q = this.trickQueued;
+    if (!q) return;
+    const ride = this.state.player.ride;
+    if (!ride || this.state.control.owner !== 'lead' || this.state.player.mode !== 'ski') {
+      this.trickQueued = null;
+      return;
+    }
+    if (out.launched) q.launched = true;
+    if (!ride.air) {
+      if (q.launched) this.trickQueued = null;
+      return;
+    }
+    if (!q.launched) return;
+    if (ride.trick) {
+      this.trickQueued = null;
+      return;
+    }
+    // Asked for on the way in, it goes with the takeoff: no waiting to get high enough, as an A in the air must
+    // (canStartTrick), since it was never A pressed just before the snow came up.
+    this.trickQueued = null;
+    const pick = trickThatFits(this.state.player.gear, q.stick, airLeft(ride));
+    if (!pick) return;
+    ride.trick = startTrick(pick.id, pick.dir, ride.air.height);
+    this.emit({ kind: 'ride', cue: 'trick', at: { ...ride.pos } });
+  }
+
+  /**
+   * The AI Lead on a Tomas day, chasing him while the player is Moxie, throws a trick off every jump as the played
+   * Lead does with A: one picked by a seeded stick if the air has room for it, otherwise the grab, then a shifty.
+   */
+  private aiLeadTrick(out: RideResult): void {
+    const ride = this.state.player.ride;
+    if (!out.launched || !this.tomasDay || this.state.control.owner === 'lead' || !ride?.air || ride.trick) return;
+    const r = stream(this.scenario.seed, `ai-lead-trick-${this.hd.freeride.leadership.tricks.length}-${ride.air.feature ?? 'pop'}`);
+    const stick = [{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }, { x: r.range(0, 1) < 0.5 ? -1 : 1, y: 0 }][Math.floor(r.range(0, 4)) % 4];
+    const pick = trickThatFits(this.state.player.gear, stick, airLeft(ride));
+    if (!pick) return;
+    ride.trick = startTrick(pick.id, pick.dir, ride.air.height);
+    this.emit({ kind: 'ride', cue: 'trick', at: { ...ride.pos } });
+  }
+
+  override rideAHint(): string | null {
+    const c = this.rideAChoice();
+    if (this.trickQueued && !this.trickQueued.launched && c && c.kind !== 'log') return 'Trick ready';
+    return !c ? null : c.kind === 'log' ? 'Hop the log' : c.kind === 'lip' || c.kind === 'jump' ? `Jump + trick: ${c.feature.name}` : 'Skate-hop';
+  }
+
+  /**
+   * A on the snow. At a jump, with the speed for it, one A does it all: the pop (at a mogul's lip), and a trick off it,
+   * picked by `stick` as a trick in the air is. The trick goes as soon as the flight has room for it.
+   */
+  override requestRideA(stick?: Vec): boolean {
     const c = this.rideAChoice();
     const ride = this.state.player.ride;
     if (!c || !ride) return false;
+    if (c.kind === 'jump') {
+      this.queueTrick(stick, c.feature);
+      return true;
+    }
     if (c.kind === 'log') {
       // Armed, and sprung at the trunk by armedHop: the A can come early, the hop never does.
       this.hopArmed = { id: c.id, left: EXPERT.hopArmed };
@@ -1935,12 +2225,15 @@ export class HeliDropSim extends MissionSim {
       return true;
     }
     if (c.kind === 'lip') {
-      // At a powder mogul A is armed, and pops at its lip: off the mogul, not off the flat snow before it.
-      if (c.mogul && this.canPopRide()) {
-        this.popArmed = { id: c.mogul, left: EXPERT.mogulArmed };
+      // At a powder mogul or a ledge A is armed, and pops at its lip: off it, not off the flat snow before it.
+      if (c.armed && this.canPopRide()) {
+        this.popArmed = { id: c.armed, left: EXPERT.mogulArmed };
+        this.queueTrick(stick, c.feature);
         return true;
       }
-      return this.requestRidePop();
+      if (!this.requestRidePop()) return false;
+      this.queueTrick(stick, c.feature);
+      return true;
     }
     if (this.skateCooldown > 0) return true;
     this.rideHop = { kick: EXPERT.skate.kick, boost: EXPERT.skate.boost, to: EXPERT.skate.to[ride.kind] };
@@ -1959,6 +2252,7 @@ export class HeliDropSim extends MissionSim {
     this.skateCooldown = Math.max(0, this.skateCooldown - dt);
     if (this.hopArmed && (this.hopArmed.left -= dt) <= 0) this.hopArmed = null;
     if (this.popArmed && (this.popArmed.left -= dt) <= 0) this.popArmed = null;
+    if (this.trickQueued && !this.trickQueued.launched && (this.trickQueued.left -= dt) <= 0) this.trickQueued = null;
     if (hd.freeride.fatal || hd.stage !== 'descent') return;
     const ride = p.ride;
     const now = s.clock.shift;
@@ -2372,12 +2666,17 @@ export class HeliDropSim extends MissionSim {
       const f = featureAhead(ride.pos, toward, TOMAS.jumpLook);
       if (f && !f.trickToLand && closestPointOnPolyline(f.lip, line.line).distance <= TOMAS.jumpReach + f.width * 0.5) {
         // He goes for it at the fastest speed he lands it clean from, checking into it; one he never would, he skirts.
-        const v = jumpSpeed(f, limit);
+        // No faster than he can be going by the lip: a speed he cannot reach is no speed to aim for.
+        const v = jumpSpeed(f, Math.min(limit, ride.speed + TOMAS.jumpGain));
         if (v !== null) {
           aim = add(f.lip, scale(f.forward, 40));
           jump = true;
           feature = f;
-          limit = v;
+          // Checked as late as his brake allows (as the Lead's is, see leadRideStyle): down to the speed the slope
+          // runs on to that one by the lip, and off the brake for the takeoff.
+          const room = -featureCoordinates(f, ride.pos).along - checkOff(f, ride.speed);
+          const to = checkTo(f, v, g.kind);
+          limit = room > 0 ? Math.min(limit, Math.sqrt(to * to + 2 * RIDE[g.kind].brake * EXPERT.trickBrake * room)) : Infinity;
         } else aim = bypassPoint(f, ride.pos);
       }
     }
@@ -2491,11 +2790,14 @@ export class HeliDropSim extends MissionSim {
     if (!waiting && !there) {
       const toward = normalize(sub(goal, s.player.pos));
       const f = featureAhead(s.player.pos, toward, 80);
-      const v = f && !f.trickToLand && ride.speed >= f.minSpeed * 0.8 ? jumpSpeed(f, limit) : null;
+      const v = f && !f.trickToLand && ride.speed >= f.minSpeed * 0.8 ? jumpSpeed(f, Math.min(limit, ride.speed + TOMAS.jumpGain)) : null;
       if (f && v !== null) {
         goal = add(f.lip, scale(f.forward, 40));
         jumping = true;
-        limit = v;
+        // Checked into it as late as he checks into his (see rideTomas).
+        const room = -featureCoordinates(f, ride.pos).along - checkOff(f, ride.speed);
+        const to = checkTo(f, v, this.state.player.gear);
+        limit = room > 0 ? Math.min(limit, Math.sqrt(to * to + 2 * RIDE[this.state.player.gear].brake * EXPERT.trickBrake * room)) : Infinity;
       } else if (f) goal = bypassPoint(f, s.player.pos);
       const lip = cliffMargin(goal);
       if (lip && lip.gap < 90) goal = pointAlong(line.line, at + 40);
@@ -3574,7 +3876,7 @@ export class HeliDropSim extends MissionSim {
       carve: 0,
       edge: this.riders[g.id].ride?.edge ?? 0,
       air: g.mode === 'riding' && this.riders[g.id].ride?.air
-        ? { height: this.riders[g.id].ride!.air!.height, vertical: this.riders[g.id].ride!.air!.vertical, pitch: this.riders[g.id].ride!.air!.pitch }
+        ? guestAir(this.riders[g.id].ride as RideState)
         : undefined,
       hiking: g.mode === 'walking' || g.mode === 'waiting' || g.mode === 'arriving' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'ready',
     }));

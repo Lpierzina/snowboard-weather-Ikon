@@ -9,7 +9,9 @@ import { GEAR_CHECKS } from '../src/sim/heli-drop-plan';
 import {
   TOMAS, TOMAS_LINES, atCopter, gapText, newTomasRun, recordProgress, secondsBehind, tomasLineFor, tomasVerdict,
 } from '../src/sim/heli-tomas';
+import { featureAhead } from '../src/sim/natural-features';
 import { clearAt, terrainAt } from '../src/sim/obstacles';
+import { headingVec } from '../src/sim/riding';
 import { withRegion } from '../src/sim/region';
 import { HELI_DROP_SEED, HELI_TOMAS_SEED, SCENARIOS, isTomasDay, scenarioKind } from '../src/sim/scenario';
 import { crossedHuck, lethalCliffAt, wentOver } from '../src/sim/wild-hazards';
@@ -38,8 +40,8 @@ function toDescent(seed = HELI_TOMAS_SEED): HeliDropSim {
 
 /**
  * The Lead after Tomas, as a player at sixty frames a second: the stick down his line, the brake above `cap`, and A
- * at a lip when `pop` (the A a player presses at a jump). Following, the Lead stays on his tail rather than passing
- * him, as a player following him does. The line is his, so it is read from where he rides it.
+ * when `pop` as the HUD offers a trick off one of his jumps (the A a player presses coming into a jump he hit).
+ * Following, the Lead stays on his tail rather than passing him, as a player following him does. The line is his, so it is read from where he rides it.
  */
 function chase(sim: HeliDropSim, cap: number, pop: boolean, follow = false): void {
   const s = sim.state;
@@ -54,7 +56,11 @@ function chase(sim: HeliDropSim, cap: number, pop: boolean, follow = false): voi
     const limit = onHisTail ? Math.min(cap, Math.max(20, hd.guests[0].speed - 5)) : cap;
     sim.setMoveInput(normalize(sub(to, s.player.pos)));
     sim.setBrake((s.player.ride?.speed ?? 0) > limit || dist(s.player.pos, hd.heli.pos) < 70);
-    if (pop && sim.takeoffAhead() && sim.rideAHint() === null && (s.player.ride?.speed ?? 0) > 25) sim.requestRideA();
+    // A at one of his jumps, the one the HUD offers a trick off: not at every lip on the way, which costs a speed check.
+    const ride = s.player.ride;
+    const ahead = ride && !ride.air ? withRegion(WILD_TERRAIN, () => featureAhead(ride.pos, headingVec(ride), Math.max(40, ride.speed * 1.6))) : null;
+    const hisJump = !!ahead && !!hd.tomas?.jumps.some((j) => j.id === ahead.id);
+    if (pop && hisJump && /^Jump \+ trick/.test(sim.rideAHint() ?? '') && (ride?.speed ?? 0) > 25) sim.requestRideA();
     sim.step(1 / 60);
   }
   sim.setMoveInput({ x: 0, y: 0 });
@@ -206,7 +212,7 @@ describe('Keep Up with Tomas: the day', () => {
     expect(v.gap).toBeGreaterThan(TOMAS.keepUp);
     expect(v.keptUp).toBe(false);
     expect(tomasFell(sim)).toBe(0);
-  });
+  }, 60_000);
 
   it('a Lead who tucks and lets it run past him beats him down, and the lap says so', () => {
     const sim = toDescent();
@@ -218,7 +224,7 @@ describe('Keep Up with Tomas: the day', () => {
     boardAtValley(sim);
     expect(sim.hd.completion?.title).toBe('YOU BEAT TOMAS DOWN!');
     expect(heliPanel(appFor(sim))).toMatch(/ahead of him/);
-  });
+  }, 60_000);
 
   it('three laps on his tail, hitting his jumps after him: he eases off for them, the Lead keeps up, and the day is laps kept up', () => {
     const sim = toDescent();

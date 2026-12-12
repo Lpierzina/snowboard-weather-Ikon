@@ -62,7 +62,8 @@ export class CharacterAtlas {
     const m = fit?.motion;
     // Each motion value is stepped only as finely as it can be seen, so a held tuck or a long flight repaints rarely.
     const fitKey = fit ? [fit.scale, fit.skiHalf, fit.skiLead, fit.skiFan * 10, fit.stance, fit.pace * 3,
-      ...(m ? [m.tuck * 2, m.side, m.pitch * 3, m.gather * 1.5, m.press * 2] : [])].map((n) => Math.round(n * 4)).join('/') : '';
+      ...(m ? [m.tuck * 2, m.side, m.pitch * 3, m.gather * 1.5, m.press * 2, (m.grab ?? 0) * 2, (m.spread ?? 0) * 2, (m.tweak ?? 0) * 2] : [])]
+      .map((n) => Math.round(n * 4)).join('/') : '';
     this.draw(img, look, angle, pose, first, last, fps, fraction, lean, `${gear}/${fitKey}`,
       (c, a, p, l) => drawRider(c, look, gear, a, pose, p, l, fit));
   }

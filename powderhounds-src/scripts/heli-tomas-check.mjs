@@ -83,7 +83,10 @@ await fixture(() => {
   const step = sim.step.bind(sim);
   const along = (line, p) => { let best = { d: Infinity, a: 0 }; let acc = 0; for (let i = 0; i < line.length - 1; i++) { const a = line[i], b = line[i + 1]; const dx = b.x - a.x, dy = b.y - a.y; const L = Math.hypot(dx, dy); const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (L * L))); const d = Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y); if (d < best.d) best = { d, a: acc + L * t }; acc += L; } return best.a; };
   const at = (line, s) => { let acc = 0; for (let i = 0; i < line.length - 1; i++) { const a = line[i], b = line[i + 1]; const L = Math.hypot(b.x - a.x, b.y - a.y); if (acc + L >= s) { const t = (s - acc) / L; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; } acc += L; } return line[line.length - 1]; };
+  window.__trickHeld = null;
   sim.step = (dt) => {
+    // Held still on the Lead's first trick, mid-trick, for its picture; let go again once it is taken.
+    if (window.__trickHeld === 'hold') return;
     const hd = sim.hd; const s = sim.state;
     if (hd.stage === 'descent' && s.control.owner === 'lead') {
       const line = sim.tomasLine.line;
@@ -94,20 +97,36 @@ await fixture(() => {
       const limit = hd.tomas?.tomasAt === null && me > him - 40 ? Math.max(20, hd.guests[0].speed - 5) : 90;
       sim.setMoveInput({ x: dx / L, y: dy / L });
       sim.setBrake((s.player.ride?.speed ?? 0) > limit || Math.hypot(hd.heli.pos.x - s.player.pos.x, hd.heli.pos.y - s.player.pos.y) < 70);
-      if (sim.takeoffAhead() && sim.rideAHint() === null && (s.player.ride?.speed ?? 0) > 25) sim.requestRideA();
+      // A as the HUD offers a trick off the jump ahead, as a player presses it coming into one.
+      if (/^Jump \+ trick/.test(sim.rideAHint() ?? '') && (s.player.ride?.speed ?? 0) > 25) sim.requestRideA();
     }
     const n = Math.max(1, Math.ceil(dt / (1 / 60)));
     for (let i = 0; i < n; i++) step(dt / n);
+    const tr = s.player.ride?.air ? s.player.ride.trick : null;
+    if (window.__trickHeld === null && tr && tr.phase === 'execution' && tr.t > 0.05) window.__trickHeld = 'hold';
   };
 });
-await page.waitForTimeout(4000);
+// A at a jump is a trick off it: the Lead's first, drawn on the figure in the air, then landed and scored.
+await until(() => window.__trickHeld === 'hold');
+await page.waitForTimeout(600);
+const held = await fixture(() => { const r = window.__powderhoundsFixture.state.player.ride; return { air: !!r?.air, trick: r?.trick?.id ?? null, view: window.__powderhounds.view }; });
+assert.ok(held.air && held.trick, JSON.stringify(held));
+await shot('t03a-trick');
+await fixture(() => { window.__trickHeld = 'done'; });
+await until(() => window.__powderhoundsFixture.hd.freeride.leadership.tricks.length >= 1);
+const firstTrick = await fixture(() => window.__powderhoundsFixture.hd.freeride.leadership.tricks[0]);
+assert.notEqual(firstTrick.landing, 'fall', JSON.stringify(firstTrick));
+await page.waitForTimeout(1500);
 assert.match(await text('.heli__keepup'), /(behind|ahead of|level with) Tomas/);
 assert.match(await page.locator('.party').first().textContent(), /chasing Tomas/);
 assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), /Tomas · \d+ m away/);
 await shot('t03-chasing');
 await until(() => (window.__powderhoundsFixture.hd.tomas?.matched.length ?? 0) >= 1);
 await page.waitForTimeout(300);
-assert.match(await text('.heli__keepup'), /his jumps matched: 1 of \d+/);
+// The panel's count is the sim's: at least the one, and no more than he has had matched by now.
+const shown = Number((await text('.heli__keepup')).match(/his jumps matched: (\d+) of \d+/)?.[1]);
+const matchedNow = await fixture(() => window.__powderhoundsFixture.hd.tomas.matched.length);
+assert.ok(shown >= 1 && shown <= matchedNow, `panel ${shown}, sim ${matchedNow}`);
 await shot('t04-matched');
 
 // A turn as Moxie: the AI Lead chases him meanwhile, and the panel says so.

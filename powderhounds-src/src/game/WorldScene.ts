@@ -57,7 +57,7 @@ import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
-import { airGather, airPitch, pushContact, pushLands, rideMotion } from './characters/ride-motion';
+import { TWEAK_TURN, airGather, airPitch, pushContact, pushLands, rideMotion, trickPose } from './characters/ride-motion';
 import type { RiderLook, RiderMotionFit, RiderPose } from './characters/rider-art';
 import { riderJoints } from './characters/rider-art';
 import { directionAngle, directionIndex } from './characters/pose';
@@ -187,6 +187,13 @@ const KICKED = {
 const MOXIE_PRINTS = { stride: 13, life: 7 } as const;
 /** Half the gap between a skier's two skis, in metres. */
 const SKI_STANCE = 4.6;
+
+/** `v` turned by `a` radians: a figure spun on the spot. */
+function spun(v: Vec, a: number): Vec {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
+}
 /** A tree a rider brushes past shivers for this long, in seconds. */
 const SHIVER = 0.7;
 
@@ -3516,10 +3523,13 @@ export class WorldScene extends Phaser.Scene {
       const guest = s.tour?.guests[i];
       const ability = guest?.ability ?? 0.6;
       const lean = Math.abs(g.lean);
+      // Off a lip or a mogul: drawn in the air their own ride has them in, and in any trick they throw, as the Lead is.
+      const air = g.state === 'skiing' && g.air && !this.mapActors ? g.air : null;
+      const trick = air ? trickPose(air.trick) : null;
       const pose: Pose = {
         id: g.id,
         pos: g.pos,
-        facing: g.facing,
+        facing: trick?.spin ? spun(g.facing, trick.spin) : g.facing,
         kind: g.kind,
         lean: g.lean,
         intensity: clamp(lean * (0.4 + 0.6 * clamp(rider.speed / RIDE[g.kind].down, 0, 1.2)), 0, 1),
@@ -3530,12 +3540,11 @@ export class WorldScene extends Phaser.Scene {
         // A careful skier holds a snowplough, opening it wider the slower and the less sure they are.
         wedge: !board && g.state === 'skiing' ? clamp((0.42 - ability) / 0.3, 0, 1) * (1 - 0.5 * lean) : 0,
       };
-      // Off a lip or a mogul: drawn in the air their own ride has them in, as the Lead is (see syncLead).
-      const air = g.state === 'skiing' && g.air && !this.mapActors ? g.air : null;
       this.poseRider(rider, pose, variant, gk, gk, g.id % 3 === 0 ? -1 : 1,
         air ? 'air' : guestRidingPose(g.state === 'skiing', g.state === 'held' || (rider.speed < 4 && s.tour?.order === 'hold'), rider.speed, g.lean, ability),
         guestLean(g.lean, ability, guest?.confidence ?? 0.6), undefined, onScreen,
-        air ? { tuck: 0, side: 1, pitch: airPitch(air), gather: airGather(air), press: 0 } : undefined, air ? air.height : 0);
+        air ? { tuck: 0, side: 1, pitch: airPitch(air), gather: airGather(air), press: 0, ...(trick ? { grab: trick.grab, spread: trick.spread, tweak: trick.tweak } : {}) } : undefined,
+        air ? air.height : 0);
       if (air && rider.shadow.visible) {
         const near = 1 - 0.6 * clamp(air.height / KICKED.shadow, 0, 1);
         rider.shadow.setScale(rider.shadow.scaleX * near, rider.shadow.scaleY * near).setAlpha(rider.shadow.alpha * near);
@@ -3597,7 +3606,11 @@ export class WorldScene extends Phaser.Scene {
     const swing = rider.skid * pose.braking * (board ? 1.25 : 1.05);
     const steer = { x: Math.cos(heading + swing), y: Math.sin(heading + swing) };
     const angle = this.actorHeading(pose.pos, steer);
-    const stance = SKI_STANCE * gearScale * (1 + 0.5 * pose.wedge);
+    // In the air a trick moves the gear with the legs (see trickPose): a spread opens the skis wide, a tweak kicks them
+    // or the board round across the flight.
+    const wide = height > 0 && !board ? clamp(motion?.spread ?? 0, 0, 1) : 0;
+    const kicked = height > 0 ? TWEAK_TURN * clamp(motion?.tweak ?? 0, -1, 1) : 0;
+    const stance = SKI_STANCE * gearScale * (1 + 0.5 * pose.wedge + 1.6 * wide);
     const lead = 3.4 * lean * gearScale;
     const fan = action === 'fall' ? 0.8 : -0.34 * pose.wedge;
     // Both boots and equipment rotate into the skid; the position and track still follow real travel.
@@ -3641,23 +3654,25 @@ export class WorldScene extends Phaser.Scene {
     rider.gear.setVisible(true);
     if (board) {
       this.setFrame(rider.gear, `deck-${variant}`);
-      rider.gear.setPosition(feet.x, feet.y - height).setScale(long, gs * edged).setRotation(angle).setDepth(depth);
+      rider.gear.setPosition(feet.x, feet.y - height).setScale(long, gs * edged).setRotation(angle + kicked).setDepth(depth);
       rider.gear2.setVisible(false);
       return;
     }
     this.setFrame(rider.gear, 'ski');
     this.setFrame(rider.gear2, 'ski');
     rider.gear2.setVisible(true);
-    // The inside ski leads through the turn; in a snowplough the tips come together.
+    // The inside ski leads through the turn; in a snowplough the tips come together. A spread splays the tips out.
+    const set = kicked ? { x: Math.cos(heading + swing + kicked), y: Math.sin(heading + swing + kicked) } : steer;
+    const splay = 0.35 * wide;
     rider.gear
-      .setPosition(feet.x - steer.y * stance + steer.x * lead, feet.y + steer.x * stance + steer.y * lead - height)
+      .setPosition(feet.x - set.y * stance + set.x * lead, feet.y + set.x * stance + set.y * lead - height)
       .setScale(long, gs * edged)
-      .setRotation(angle + fan)
+      .setRotation(angle + kicked + fan - splay)
       .setDepth(depth);
     rider.gear2
-      .setPosition(feet.x + steer.y * stance - steer.x * lead, feet.y - steer.x * stance - steer.y * lead - height)
+      .setPosition(feet.x + set.y * stance - set.x * lead, feet.y - set.x * stance - set.y * lead - height)
       .setScale(long, gs * edged)
-      .setRotation(angle - fan)
+      .setRotation(angle + kicked - fan + splay)
       .setDepth(depth);
   }
 
@@ -3890,10 +3905,12 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     const k = this.actorScale() * this.figureSize();
+    // A trick under way shows on the figure: a spin turns all of it on the spot, a grab or a tweak is a held pose.
+    const trick = ride.air ? trickPose(ride.trick) : null;
     const pose: Pose = {
       id: 99,
       pos: p.pos,
-      facing: p.facing,
+      facing: trick?.spin ? spun(p.facing, trick.spin) : p.facing,
       kind: ride.kind,
       lean: ride.lean,
       intensity: ride.intensity,
@@ -3917,6 +3934,7 @@ export class WorldScene extends Phaser.Scene {
       pitch: air ? airPitch(air) : 0,
       gather: air ? airGather(air) : 0,
       press: air || ride.down > 0 ? 0 : motion.compression,
+      ...(air && trick ? { grab: trick.grab, spread: trick.spread, tweak: trick.tweak } : {}),
     };
     this.poseRider(rider, pose, 'lead', k, Math.max(k, gk), 1, action, ride.lean,
       ride.down > 0 ? clamp(1 - ride.down / 0.3, 0, 1) : pushing ? motion.push : undefined, true, shape, air && !onMap ? air.height : 0);

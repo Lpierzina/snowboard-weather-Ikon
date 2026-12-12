@@ -33,14 +33,16 @@ export interface FlightForecast {
 
 /**
  * Fly a launch off a lip ahead of time, with the riding model's own numbers: the kick a feature gives at this speed,
- * gravity, and the ground under every step. Nothing here moves anyone.
+ * gravity, and the ground under every step. Nothing here moves anyone. `takeoff` is a takeoff of another kind: this
+ * far short of the lip, with this kick (the Lead popping a ledge, see HeliDropSim.armedPop).
  */
-export function forecastFlight(feature: NaturalFeature, speed: number): FlightForecast {
+export function forecastFlight(feature: NaturalFeature, speed: number, takeoff?: { back: number; kick: number }): FlightForecast {
   const f = feature.forward;
-  const at = { x: feature.lip.x - f.x * 1.5, y: feature.lip.y - f.y * 1.5 };
+  const back = takeoff?.back ?? 1.5;
+  const at = { x: feature.lip.x - f.x * back, y: feature.lip.y - f.y * back };
   const grade = groundGrade(at, f, 5, 0.5);
   // A guest going for a powder mogul pops it at the lip (see stepGuests): the forecast is of the pop.
-  const kick = feature.mogul ? mogulPopKick(speed, feature) : launchKick(speed, feature);
+  const kick = takeoff?.kick ?? (feature.mogul ? mogulPopKick(speed, feature) : launchKick(speed, feature));
   let z = groundAt(at) + 0.025;
   let vertical = speed * grade + kick;
   let peak = 0;
@@ -174,6 +176,28 @@ export const EXPERT = {
   hopArmed: 1.2,
   /** How long A, pressed coming up to a powder mogul, stays armed for its lip: as far off as the HUD names it. */
   mogulArmed: 2.5,
+  /**
+   * A, pressed for a trick off a jump, has the Lead check their speed into it: down to what forecasts a landing this
+   * share of a clean one's limit, with room for the step-to-step spread of a real flight.
+   */
+  trickLanding: 0.9,
+  /**
+   * How far short of the lip the check is let off, so the takeoff is not braked: a step at the longest the sim takes
+   * (MissionSim.step), and this much more.
+   */
+  trickCheckOff: 2.5,
+  /**
+   * The share of a full brake the check plans on: it is left as late as stopping at that share allows, and the
+   * brake goes on as hard as it must to hold that, so the Lead carries their speed until the jump is close.
+   */
+  trickBrake: 0.4,
+  /**
+   * Into a jump with a trick asked for, a line crossing the lip wider than this share of its width is steered back
+   * in to it, so that an A at a mogul pops it rather than the snow beside it.
+   */
+  lipAim: 0.25,
+  /** A line this much wider of the lip than it can be popped from, or turned away from it, lets the trick go. */
+  lipLetGo: 10,
 } as const;
 
 /**
