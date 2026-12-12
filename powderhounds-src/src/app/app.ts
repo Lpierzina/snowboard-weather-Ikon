@@ -411,7 +411,7 @@ export class App {
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
-  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0 };
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, hunt: { squirrels: 0, flags: 0 } };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -713,6 +713,9 @@ export class App {
       case 'decide': result = sim.decide(a); closes = true; break;
       case 'order': result = sim.orderGroup(a as GroupOrder); break;
       case 'board-pickup': result = sim.boardPickup(); break;
+      case 'load-up': result = sim.loadUp(); closes = true; break;
+      case 'send-moxie': result = sim.sendMoxie(); break;
+      case 'flag': result = sim.flagRock(); break;
       case 'continue': result = sim.continueFromCompletion(); break;
       case 'bonus-yes': result = sim.acceptBonus(); closes = true; break;
       case 'bonus-no': result = sim.declineBonus(); closes = true; break;
@@ -2261,7 +2264,8 @@ export class App {
 
   holdGroup(): void {
     if (this.heli) {
-      if (!this.modal && !this.leadOnly()) this.heliCommand('order', 'hold');
+      // On Moxie's day off there is no group to hold: the same button plants a flag at the rock in reach.
+      if (!this.modal && !this.leadOnly()) this.heliCommand(this.heli.hd.moxieDay ? 'flag' : 'order', 'hold');
       return;
     }
     const tour = this.tour;
@@ -2272,7 +2276,8 @@ export class App {
 
   followMe(): void {
     if (this.heli) {
-      if (!this.modal && !this.leadOnly()) this.heliCommand('order', 'follow');
+      // On Moxie's day off: send her after the squirrel the Lead can see.
+      if (!this.modal && !this.leadOnly()) this.heliCommand(this.heli.hd.moxieDay ? 'send-moxie' : 'order', 'follow');
       return;
     }
     const tour = this.tour;
@@ -2282,7 +2287,7 @@ export class App {
 
   slowPace(): void {
     if (this.heli) {
-      if (!this.modal && !this.leadOnly()) this.heliCommand('order', 'slow');
+      if (!this.modal && !this.leadOnly() && !this.heli.hd.moxieDay) this.heliCommand('order', 'slow');
       return;
     }
     const tour = this.tour;

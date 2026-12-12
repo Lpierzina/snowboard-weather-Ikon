@@ -8,7 +8,7 @@
 import type { Vec } from './geometry';
 import type { RegionId } from './region';
 import { stream } from './rng';
-import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isTomasDay } from './scenario';
+import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isMoxieDay, isTomasDay } from './scenario';
 import type { RiderKind } from './types';
 import type { LandingZone, LandingZoneId, WildRouteId } from './wild-mountain';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_ROUTE_IDS, wildElevation } from './wild-mountain';
@@ -127,6 +127,8 @@ function tomasRider(): HeliGuestDef {
 export function heliGuests(seed: string): HeliGuestDef[] {
   const key = seed.trim().toUpperCase();
   if (isTomasDay(key)) return [tomasRider()];
+  // Moxie's day off: the Lead and Moxie, and nobody to look after.
+  if (isMoxieDay(key)) return [];
   // The canonical heli day and the expert day fly four expert riders. The storm day and drawn seeds keep two strong
   // advanced riders, so the route board's ability limits still have something to say.
   const expert = key === HELI_DROP_EXPERT_SEED || key === HELI_DROP_SEED;
@@ -323,7 +325,7 @@ function profile(seed: string, region: RegionId): SkyKey[] {
         ];
   }
   const rng = stream(key, `heli-sky-${region}`);
-  const calm = key === HELI_DROP_EXPERT_SEED || isTomasDay(key) ? 0.7 : 1;
+  const calm = key === HELI_DROP_EXPERT_SEED || isTomasDay(key) || isMoxieDay(key) ? 0.7 : 1;
   const w0 = (resort ? 10 : 18) * calm + rng.range(-2, 2);
   return [
     { at: 0, label: 'Clear and cold', windKmh: w0, visibility: 0.96, ceiling: 6400, snowRate: 0, cloudCover: 0.15 },
@@ -399,7 +401,7 @@ export function wildConditions(seed: string): WildConditions {
   if (key === HELI_DROP_EXPERT_SEED) return { rimLoaded: false, spineCrust: true, deepWells: true, fangStable: true };
   if (key === HELI_DROP_STORM_SEED) return { rimLoaded: true, spineCrust: true, deepWells: true, fangStable: false };
   // Tomas's day off: settled snow everywhere he goes, the couloir included.
-  if (isTomasDay(key)) return { rimLoaded: false, spineCrust: false, deepWells: false, fangStable: true };
+  if (isTomasDay(key) || isMoxieDay(key)) return { rimLoaded: false, spineCrust: false, deepWells: false, fangStable: true };
   const rng = stream(key, 'wild-conditions');
   return { rimLoaded: rng.chance(0.5), spineCrust: rng.chance(0.6), deepWells: rng.chance(0.8), fangStable: rng.chance(0.55) };
 }

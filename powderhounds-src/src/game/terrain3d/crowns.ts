@@ -2,8 +2,9 @@
 // painted in broad shaded branch volumes so they keep a recognizable crown at overview scale.
 import { hash2 } from '../../sim/relief';
 
-type Crown = { width: number; height: number; tiers: number; spread: number; snow: number; green: number };
-const forms: Readonly<Record<string, Crown>> = {
+export type Crown = { width: number; height: number; tiers: number; spread: number; snow: number; green: number };
+/** Each kind of tree at scale 1, in world units: the cutouts here and the solid trees near the camera (chase/tree-mesh.ts) are both built from these. */
+export const CROWN_FORMS: Readonly<Record<string, Crown>> = {
   spruce: { width: 43, height: 82, tiers: 9, spread: 0.84, snow: 0.46, green: 0 },
   fir: { width: 53, height: 72, tiers: 7, spread: 1, snow: 0.64, green: 1 },
   pine: { width: 49, height: 65, tiers: 7, spread: 0.88, snow: 0.29, green: 2 },
@@ -12,7 +13,7 @@ const forms: Readonly<Record<string, Crown>> = {
   alpine: { width: 48, height: 43, tiers: 6, spread: 0.91, snow: 0.47, green: 2 },
 };
 
-const greens = [
+export const CROWN_GREENS: readonly (readonly string[])[] = [
   ['#172a2b', '#27423c', '#426052', '#63806b'],
   ['#192e29', '#324b39', '#4b634c', '#74866c'],
   ['#1d302d', '#374c42', '#577063', '#829483'],
@@ -20,7 +21,7 @@ const greens = [
 
 export function crown(name: string): { canvas: HTMLCanvasElement; w: number; h: number; ox: number; oy: number } | null {
   const [family, variant] = name === 'old-spruce' ? ['old', '0'] : name.split('-');
-  const form = forms[family];
+  const form = CROWN_FORMS[family];
   if (!form) return null;
   const w = form.width;
   const h = form.height;
@@ -34,7 +35,7 @@ export function crown(name: string): { canvas: HTMLCanvasElement; w: number; h: 
   const cx = w / 2;
   const foot = h - 1;
   const lean = (rand(4, 17) - 0.5) * w * (family === 'alpine' ? 0.45 : 0.14);
-  const color = greens[form.green];
+  const color = CROWN_GREENS[form.green];
   const top = 2;
   ctx.fillStyle = '#463b34';
   ctx.beginPath();

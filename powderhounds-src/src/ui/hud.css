@@ -1765,6 +1765,24 @@ button:focus-visible {
 .heli__gap b {
   font-size: 1.15em;
 }
+.heli__sq {
+  margin-left: 3px;
+}
+.heli__sq--white {
+  background: #f4f7fb;
+  color: #0f1a2c;
+}
+.heli__sq--gray {
+  background: #8f98a3;
+  color: #0f1a2c;
+}
+.heli__sq--brown {
+  background: #8a5a2b;
+  color: #fff;
+}
+.heli__scent {
+  margin: 2px 0;
+}
 .heli__row {
   display: flex;
   flex-wrap: wrap;
