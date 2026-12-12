@@ -172,6 +172,8 @@ export const EXPERT = {
   hopLead: 0.08,
   /** Seconds an A pressed for a log ahead stays armed, waiting for the trunk. */
   hopArmed: 1.2,
+  /** How long A, pressed coming up to a powder mogul, stays armed for its lip: as far off as the HUD names it. */
+  mogulArmed: 2.5,
 } as const;
 
 /**

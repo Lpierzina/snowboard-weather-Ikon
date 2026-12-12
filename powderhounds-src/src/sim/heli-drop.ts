@@ -1774,8 +1774,11 @@ export class HeliDropSim extends MissionSim {
     const dir = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
     const log = logAcross(ride.pos, dir, Math.max(10, ride.speed * 0.45), EXPERT.logUnder);
     if (log) return { kind: 'log', id: log.id, height: log.height };
+    // A powder mogul is armed from as far off as the HUD names it (see takeoffAhead): A then pops at its lip.
+    const mogul = featureAhead(ride.pos, dir, Math.max(40, ride.speed * 1.6));
+    if (mogul?.mogul) return { kind: 'lip', mogul: mogul.id };
     const lip = featureAhead(ride.pos, dir, Math.max(6, ride.speed * 0.25));
-    if (lip) return { kind: 'lip', mogul: lip.mogul ? lip.id : null };
+    if (lip) return { kind: 'lip', mogul: null };
     return { kind: 'skate' };
   }
 
@@ -1787,7 +1790,7 @@ export class HeliDropSim extends MissionSim {
       this.popArmed = null;
       return false;
     }
-    const ahead = featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, Math.max(6, ride.speed * 0.25));
+    const ahead = featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, Math.max(40, ride.speed * 1.6));
     if (ahead?.id !== armed.id) {
       this.popArmed = null;
       return false;
@@ -1825,7 +1828,7 @@ export class HeliDropSim extends MissionSim {
     if (c.kind === 'lip') {
       // At a powder mogul A is armed, and pops at its lip: off the mogul, not off the flat snow before it.
       if (c.mogul && this.canPopRide()) {
-        this.popArmed = { id: c.mogul, left: EXPERT.hopArmed };
+        this.popArmed = { id: c.mogul, left: EXPERT.mogulArmed };
         return true;
       }
       return this.requestRidePop();
@@ -3026,7 +3029,8 @@ export class HeliDropSim extends MissionSim {
       && !m.aboard && !this.hd.moxieAboard;
     if (!following) {
       this.dogMove = null;
-      m.height = 0;
+      // Played, her height is her own driver's to publish (see moxie-player.ts).
+      if (s.control.owner !== 'moxie') m.height = 0;
       return;
     }
     let moved = dist(from, m.pos);
