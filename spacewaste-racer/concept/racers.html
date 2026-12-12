@@ -26,26 +26,29 @@ h1{margin:0;font-size:40px;font-weight:900;letter-spacing:3px;text-shadow:0 0 18
 <div class="sub">THE RACERS · concept sheet · Lyra Nebula Circuit</div>
 <div class="grid" id="grid"></div>
 </div>
-<script src="common.js"></script><script>
+<script src="common.js"></script><script src="ships.js"></script><script src="people.js"></script><script>
 const bgc = SW.setup(document.getElementById('bg'), 1600, 1000);
 bgc.fillStyle = '#04010a'; bgc.fillRect(0, 0, 1600, 1000);
 SW.nebula(bgc, 1600, 1000, { seed: 3, freq: 2.2, scale: 4, intensity: 0.75, band: (u, v) => 0.4 + 0.8 * Math.exp(-((v - 0.2 - 0.5 * u) ** 2) / 0.08) });
 SW.stars(bgc, 1600, 1000, 900, 8);
 bgc.fillStyle = 'rgba(4,1,10,0.35)'; bgc.fillRect(0, 0, 1600, 1000);
 
+function avatar(id, bgc, rim) { return c => { c.save(); c.beginPath(); c.arc(0, 0, 38, 0, 7); c.clip();
+  const g = c.createRadialGradient(0, -10, 4, 0, 0, 40); g.addColorStop(0, bgc); g.addColorStop(1, '#0b0414'); c.fillStyle = g; c.fillRect(-40, -40, 80, 80);
+  c.scale(0.3, 0.3); c.translate(-260, -290); PP.render(c, CHARS[id], rim, '#7fe8ff'); c.restore(); }; }
 const racers = [
   { name: 'Vex Corrado', nick: '"SCRAPPER" · Belt-born salvager', c: '#ff8a3a', ship: 'SCRAP COMET', cls: 'Junker · balanced all-rounder',
     st: { SPEED: 6, ARMOR: 6, HANDLING: 6, BOOST: 7 }, q: '"Every wreck out there is free parts if you\'re brave enough to grab them mid-race."',
-    perk: 'PERK · Salvage Magnet: +25% credits from debris pickups', draw: scrapComet, face: faceVex },
+    perk: 'PERK · Salvage Magnet: +25% credits from debris pickups', draw: SHIPS.scrap.draw, face: avatar('vex', '#5a2a14', '#ff9a50') },
   { name: 'Nyla Vos', nick: '"STARBREAK" · Ex-fleet interceptor ace', c: '#ff4fb0', ship: 'PINK PHANTOM', cls: 'Needle · top speed, paper armor',
     st: { SPEED: 10, ARMOR: 3, HANDLING: 7, BOOST: 8 }, q: '"I flew these skies when the Dauntless was still in one piece. I know every gap."',
-    perk: 'PERK · Slipstream: boost recharges while drafting', draw: pinkPhantom, face: faceNyla },
+    perk: 'PERK · Slipstream: boost recharges while drafting', draw: SHIPS.phantom.draw, face: avatar('nyla', '#6a1450', '#ff7fd6') },
   { name: 'Grokk Marr', nick: '"BULKHEAD" · Tusked hauler from Thrask', c: '#b5d45a', ship: 'IRON HAULER', cls: 'Bruiser · ram plow, heavy armor',
     st: { SPEED: 5, ARMOR: 10, HANDLING: 3, BOOST: 5 }, q: '"Debris goes around Grokk? No. Grokk goes THROUGH debris."',
-    perk: 'PERK · Ram Plow: smashes small debris, no hull damage', draw: ironHauler, face: faceGrokk },
+    perk: 'PERK · Ram Plow: smashes small debris, no hull damage', draw: SHIPS.hauler.draw, face: avatar('grokk', '#3a4a1a', '#c8f070') },
   { name: 'K-7', nick: '"WHISPER" · Rogue racing AI', c: '#3ff0ff', ship: 'ECHO DRONE', cls: 'Delta · precision handling',
     st: { SPEED: 7, ARMOR: 4, HANDLING: 10, BOOST: 6 }, q: '"Optimal line calculated. Probability you keep up: 3.2%."',
-    perk: 'PERK · Ghost Line: shows the perfect racing line for 5s', draw: echoDrone, face: faceK7 },
+    perk: 'PERK · Ghost Line: shows the perfect racing line for 5s', draw: SHIPS.drone.draw, face: avatar('k7', '#0a3a44', '#7ff8ff') },
 ];
 
 const grid = document.getElementById('grid');
