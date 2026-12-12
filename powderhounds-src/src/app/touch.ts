@@ -72,6 +72,7 @@ const ACTION: Record<ActionId, ActionLabel> = {
   'heli-board': { title: 'Board', note: 'Helicopter' },
   'heli-handoff': { title: 'Hand Off', note: 'Flight crew' },
   'heli-board-pickup': { title: 'Board', note: 'Helicopter' },
+  'heli-flag': { title: 'Flag', note: 'Rock' },
 };
 
 /** The action button says what it will do. With nothing in reach it says so instead of "Interact". */

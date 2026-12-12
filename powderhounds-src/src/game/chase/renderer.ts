@@ -9,7 +9,8 @@ import type { Structures } from '../terrain3d/structures';
 import { DOG_VERTEX, type DogMesh } from './dog';
 import type { GroundOverlay } from './overlay';
 import type { ChaseRig, HeightAt } from './rig';
-import { DOG_FRAG, DOG_VERT, GRID_VERT, GROUND_FRAG, PATCH_VERT, SKY_FRAG, SKY_VERT, SLED_FRAG, SLED_VERT, SNOW_FRAG, SNOW_VERT, SOLID_FRAG, SOLID_VERT, SPRITE_FRAG, SPRITE_VERT, TREE_FRAG, TREE_VERT } from './shaders';
+import { DOG_FRAG, DOG_VERT, GRID_VERT, GROUND_FRAG, PATCH_VERT, SKY_FRAG, SKY_VERT, SLED_FRAG, SLED_VERT, SNOW_FRAG, SNOW_VERT, SOLID_FRAG, SOLID_VERT, SPRITE_FRAG, SPRITE_VERT, TREE3D_FRAG, TREE3D_VERT, TREE_FRAG, TREE_VERT } from './shaders';
+import { TREE_VERTEX, buildTreeMesh, treeTurn } from './tree-mesh';
 import { SLED_MAX_VERTICES, SLED_VERTEX, type SnowmobilePose } from './snowmobile';
 import { FX, FX_SHEET, fxPixels } from './snowmobile-effects';
 import { MAX_SLEDS, SnowmobileVisuals } from './snowmobile-visuals';
@@ -22,6 +23,17 @@ import { FIGURE_MAX_VERTICES, FIGURE_VERTEX, type FigureBatch } from './rider-me
 import { lightTerms, type Daylight, type LightTerms } from './daylight';
 
 export type ChaseDetail = 'high' | 'low';
+
+/**
+ * Trees are solid within `reach` of the camera's subject (less on the low setting and on a software renderer) and
+ * cutouts beyond; the list of solid ones is found afresh each time the subject has moved most of `slack`, and no
+ * kind of tree is drawn more than `most` times.
+ */
+export const SOLID_TREES = { reach: 620, low: 380, software: 300, slack: 110, most: 900 } as const;
+/** Floats a solid tree is placed by: east, south, ground, scale, turn, shade. */
+const TREE_PLACE = 6;
+const TREE_CELL = 256;
+const treeCell = (x: number, y: number): number => Math.floor(x / TREE_CELL) * 8192 + Math.floor(y / TREE_CELL);
 
 export interface ChaseAssets {
   field: Heightfield;
@@ -86,6 +98,8 @@ export interface ChaseStats {
   drawCalls: number;
   chunks: number;
   trees: number;
+  /** Trees stood up solid this frame, of `trees`. */
+  solidTrees: number;
   sprites: number;
   flakes: number;
   /** People built solid this frame, and the time of day the frame was lit for (morning and midday, each 0..1). */
@@ -366,7 +380,7 @@ export class ChaseRenderer {
   readonly vehicles = new SnowmobileVisuals();
   /** The snowcat and the rescue sleds in the picture. `machines.snowcat(id)` is the cat as drawn: its eye, hitch and axes. */
   readonly machines = new MachineVisuals();
-  readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
+  readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
   lost = false;
   /** Share of full resolution the surface is drawn at; lowered while frames run long. */
   scale = 1;
@@ -409,6 +423,15 @@ export class ChaseRenderer {
   private readonly machineSent = new Int32Array(MACHINE_SLOTS.length).fill(-1);
   private treeVao!: WebGLVertexArrayObject;
   private treeCount = 0;
+  /**
+   * The trees stood up solid near the camera's subject: one mesh per kind of tree, drawn once per tree of that kind
+   * in reach. Every tree is filed by where it stands, so the ones in reach are found without going through them all.
+   */
+  private readonly tree3d: Program;
+  private solidTrees: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; vertices: number; places: Float32Array; count: number }[] = [];
+  private treeCells = new Map<number, { x: number; y: number; ground: number; scale: number; kind: number; turn: number; shade: number }[]>();
+  private treesAt: { x: number; y: number; reach: number } | null = null;
+  private solidTreeCount = 0;
   private spriteVao!: WebGLVertexArrayObject;
   private spriteBuffer!: WebGLBuffer;
   private readonly spriteData = new Float32Array(MAX_QUADS * 6 * SPRITE_VERTEX);
@@ -463,6 +486,7 @@ export class ChaseRenderer {
     this.dog = new Program(gl, DOG_VERT, DOG_FRAG);
     this.sled = new Program(gl, SLED_VERT, SLED_FRAG);
     this.tree = new Program(gl, TREE_VERT, TREE_FRAG);
+    this.tree3d = new Program(gl, TREE3D_VERT, TREE3D_FRAG);
     this.sprite = new Program(gl, SPRITE_VERT, SPRITE_FRAG);
     this.snow = new Program(gl, SNOW_VERT, SNOW_FRAG);
     this.sky = new Program(gl, SKY_VERT, SKY_FRAG);
@@ -645,12 +669,52 @@ export class ChaseRenderer {
     const gl = this.gl;
     const { standing, sheet, world, ground } = this.assets;
     const data: number[] = [];
+    const kinds = new Map<string, number>();
     for (const tree of standing) {
       const frame = sheet.frames.get(tree.name);
       if (!frame) continue;
       const inside = tree.x > 0 && tree.x < world.width && tree.y > 0 && tree.y < world.height;
       if (tree.fill !== 0 && inside) continue;
-      data.push(tree.x, tree.y, ground(tree.x, tree.y), tree.scale, frame.w, frame.h, frame.oy, 0, frame.u0, frame.v0, frame.u1, frame.v1);
+      const height = ground(tree.x, tree.y);
+      data.push(tree.x, tree.y, height, tree.scale, frame.w, frame.h, frame.oy, 0, frame.u0, frame.v0, frame.u1, frame.v1);
+      // The same tree as a solid one, for when the camera's subject is near it.
+      let kind = kinds.get(tree.name);
+      if (kind === undefined) {
+        const mesh = buildTreeMesh(tree.name);
+        if (!mesh) {
+          kinds.set(tree.name, -1);
+          continue;
+        }
+        const vao = gl.createVertexArray() as WebGLVertexArrayObject;
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
+        for (let k = 0; k < 3; k++) {
+          gl.enableVertexAttribArray(k);
+          gl.vertexAttribPointer(k, 3, gl.FLOAT, false, TREE_VERTEX * 4, k * 12);
+        }
+        const buffer = gl.createBuffer() as WebGLBuffer;
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, SOLID_TREES.most * TREE_PLACE * 4, gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(3);
+        gl.vertexAttribPointer(3, 4, gl.FLOAT, false, TREE_PLACE * 4, 0);
+        gl.vertexAttribDivisor(3, 1);
+        gl.enableVertexAttribArray(4);
+        gl.vertexAttribPointer(4, 2, gl.FLOAT, false, TREE_PLACE * 4, 16);
+        gl.vertexAttribDivisor(4, 1);
+        gl.bindVertexArray(null);
+        kind = this.solidTrees.length;
+        kinds.set(tree.name, kind);
+        this.solidTrees.push({ vao, buffer, vertices: mesh.count, places: new Float32Array(SOLID_TREES.most * TREE_PLACE), count: 0 });
+      }
+      if (kind < 0) continue;
+      // Each its own way round and its own shade of green, the same every time the mountain is built.
+      const turn = treeTurn(tree.x, tree.y);
+      const key = treeCell(tree.x, tree.y);
+      const cell = this.treeCells.get(key);
+      const entry = { x: tree.x, y: tree.y, ground: height, scale: tree.scale, kind, turn, shade: 0.9 + 0.2 * ((turn * 7.13) % 1) };
+      if (cell) cell.push(entry);
+      else this.treeCells.set(key, [entry]);
     }
     this.treeCount = data.length / 12;
     this.treeVao = gl.createVertexArray() as WebGLVertexArrayObject;
@@ -667,6 +731,46 @@ export class ChaseRenderer {
       gl.vertexAttribDivisor(1 + k, 1);
     }
     gl.bindVertexArray(null);
+  }
+
+  /**
+   * Which trees are stood up solid: every one within reach of the camera's subject, found again whenever the
+   * subject has moved a little. The list runs wider than the reach the shader fades them at, so a tree is always
+   * in it before it starts to show.
+   */
+  private placeSolidTrees(x: number, y: number): number {
+    const reach = this.software ? SOLID_TREES.software : this.detail === 'low' ? SOLID_TREES.low : SOLID_TREES.reach;
+    const at = this.treesAt;
+    if (at && at.reach === reach && Math.hypot(at.x - x, at.y - y) < SOLID_TREES.slack * 0.6) return reach;
+    this.treesAt = { x, y, reach };
+    const gl = this.gl;
+    const out = reach + SOLID_TREES.slack;
+    for (const kind of this.solidTrees) kind.count = 0;
+    let total = 0;
+    for (let cy = Math.floor((y - out) / TREE_CELL); cy <= Math.floor((y + out) / TREE_CELL); cy++) {
+      for (let cx = Math.floor((x - out) / TREE_CELL); cx <= Math.floor((x + out) / TREE_CELL); cx++) {
+        for (const tree of this.treeCells.get(cx * 8192 + cy) ?? []) {
+          if (Math.hypot(tree.x - x, tree.y - y) > out) continue;
+          const kind = this.solidTrees[tree.kind];
+          if (kind.count >= SOLID_TREES.most) continue;
+          const o = kind.count++ * TREE_PLACE;
+          kind.places[o] = tree.x;
+          kind.places[o + 1] = tree.y;
+          kind.places[o + 2] = tree.ground;
+          kind.places[o + 3] = tree.scale;
+          kind.places[o + 4] = tree.turn;
+          kind.places[o + 5] = tree.shade;
+          total++;
+        }
+      }
+    }
+    for (const kind of this.solidTrees) {
+      if (!kind.count) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, kind.buffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, kind.places, 0, kind.count * TREE_PLACE);
+    }
+    this.solidTreeCount = total;
+    return reach;
   }
 
   private buildDynamic(): void {
@@ -1211,15 +1315,32 @@ export class ChaseRenderer {
     }
 
     const list = this.sprites;
+    const dpr = this.canvas.height / rig.height;
+    // The trees near the subject, solid: trunks and boughs with the light on them. Further out they are the cutouts below.
+    const solidReach = this.placeSolidTrees(frame.subject.x, frame.subject.y);
+    if (this.solidTreeCount) {
+      this.common(this.tree3d, frame, fog);
+      gl.uniform3f(this.tree3d.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
+      gl.uniform4f(this.tree3d.u('uDogView'), subjectAt.x * dpr, this.canvas.height - subjectAt.y * dpr, subjectAt.depth, subjectAt.visible ? 1 : 0);
+      gl.uniform1f(this.tree3d.u('uPixels'), this.canvas.height);
+      gl.uniform3f(this.tree3d.u('uNear'), frame.subject.x, frame.subject.y, solidReach);
+      for (const kind of this.solidTrees) {
+        if (!kind.count) continue;
+        gl.bindVertexArray(kind.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.vertices, kind.count);
+        triangles += (kind.vertices / 3) * kind.count;
+        calls++;
+      }
+    }
     this.common(this.tree, frame, fog);
     const r = list.billboardRight;
     const u = list.billboardUp;
     gl.uniform3f(this.tree.u('uRight'), r[0], r[1], r[2]);
     gl.uniform3f(this.tree.u('uUp'), u[0], u[1], u[2]);
     gl.uniform3f(this.tree.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
-    const dpr = this.canvas.height / rig.height;
     gl.uniform4f(this.tree.u('uDogView'), subjectAt.x * dpr, this.canvas.height - subjectAt.y * dpr, subjectAt.depth, subjectAt.visible ? 1 : 0);
     gl.uniform1f(this.tree.u('uPixels'), this.canvas.height);
+    gl.uniform3f(this.tree.u('uNear'), frame.subject.x, frame.subject.y, this.solidTreeCount ? solidReach : -1e6);
     gl.uniform1i(this.tree.u('uSheet'), 5);
     gl.bindVertexArray(this.treeVao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.treeCount);
@@ -1301,6 +1422,7 @@ export class ChaseRenderer {
     stats.drawCalls = calls;
     stats.chunks = drawn;
     stats.trees = this.treeCount;
+    stats.solidTrees = this.solidTreeCount;
     stats.sprites = list.count;
     stats.figures = frame.figures?.figures ?? 0;
     stats.morning = frame.light?.morning ?? 0;

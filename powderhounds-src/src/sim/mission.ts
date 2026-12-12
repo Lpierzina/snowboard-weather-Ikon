@@ -12,7 +12,7 @@
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, normalize, pointInPolygon, scale, sub } from './geometry';
 import { LEAD_RESPONSE, characterSwitchBlock, idleLeadResponse, newControlOwnership } from './control';
-import type { DogInput, LeadResponse, LeadResponseBlock, LeadResponsePhase } from './control';
+import type { Character, DogInput, LeadResponse, LeadResponseBlock, LeadResponsePhase } from './control';
 import type { BuriedTruth, IncidentTruth } from './dispatch';
 import { classifyEntry, dispatchCall, planIncident } from './dispatch';
 import { droneAirborne, newDrone, planFlight, stepDroneFlight } from './drone';
@@ -635,6 +635,19 @@ export class MissionSim {
 
   protected leadAcceptsInput(): boolean {
     return this.state.control.owner === 'lead' || this.leadAutonomy;
+  }
+
+  /** A scenario that opens with one of the two under the player's hands: no notice, nothing to stand down. */
+  protected startAs(owner: Character): void {
+    const s = this.state;
+    s.control.owner = owner;
+    this.clearLeadInput();
+    this.dogDriver.transfer(s);
+  }
+
+  /** The mission is moving Moxie itself for a while (to a door, into a seat): her own driver starts clean after. */
+  protected settleDog(): void {
+    this.dogDriver.settleForTransition(this.state);
   }
 
   private clearLeadInput(): void {

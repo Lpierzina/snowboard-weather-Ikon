@@ -3,7 +3,9 @@
 // shows is worked out in `wildMinimapModel`, plain numbers a test can read; `drawWildMinimap` only paints it.
 //
 // It never shows what the party does not know: a guest buried in a slide is not drawn until the incident is located,
-// and an incident's place appears only once someone has found it.
+// and an incident's place appears only once someone has found it. On Moxie's day off the same goes for squirrels:
+// one up a tree is on the map for good, one on the snow only while Moxie or the Lead has it in sight (and for a few
+// seconds after, fading, where it was last seen), and one under the snow not at all.
 
 import type { Vec } from '../sim/geometry';
 import { closestPointOnPolyline, dist, polylineLength } from '../sim/geometry';
@@ -12,6 +14,7 @@ import { toMetres } from '../sim/units';
 import { LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, type LandingZoneId, type WildRouteId } from '../sim/wild-mountain';
 import { TOMAS_LINES } from '../sim/heli-tomas';
+import { HUNT, huntClock, known, type SquirrelKind } from '../sim/squirrels';
 
 /** How far the minimap reaches either side of its centre at each zoom, in world units. */
 export const WILD_MINIMAP_ZOOMS = [700, 1300, 2600] as const;
@@ -39,6 +42,26 @@ export interface WildMinimapModel {
   remaining: { distance: number; vertical: number } | null;
   /** A Tomas day: how far he is from the Lead. His line is his to show, by riding it, so it is not drawn. */
   tomas: { distance: number } | null;
+  /** Moxie's day off: the run's clock and counts, the squirrels that are known, the rocks and the flags. */
+  hunt: WildMinimapHunt | null;
+}
+
+export interface WildMinimapHunt {
+  clock: string;
+  over: boolean;
+  treed: number;
+  goal: number;
+  flags: number;
+  flagGoal: number;
+  /** `fresh` is 1 for one in sight now, falling to 0 as a sighting ages; a treed one is always 1. */
+  squirrels: { id: number; kind: SquirrelKind; pos: Vec; treed: boolean; fresh: number }[];
+  /** Every flag; and, on the Lead's own map, the rocks by the line still wanting one. */
+  rocks: { id: number; pos: Vec; flagged: boolean }[];
+  /** Playing Moxie: which way her nose points her, and how strongly. */
+  scent: { toward: Vec; strength: number; under: boolean } | null;
+  /** How far the other one is, and the copter, from whoever is being played. */
+  partner: number;
+  copter: number;
 }
 
 /**
@@ -88,6 +111,23 @@ export function wildMinimapModel(
     };
   }
   const landings = LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
+  const run = hd.hunt;
+  const hunt: WildMinimapHunt | null = run && hd.region === 'wild' ? {
+    clock: huntClock(run.left),
+    over: run.over,
+    treed: run.treed,
+    goal: HUNT.goal,
+    flags: run.flags,
+    flagGoal: HUNT.flags,
+    squirrels: run.squirrels.filter((q) => known(q)).map((q) => ({
+      id: q.id, kind: q.kind, pos: { ...(q.mode === 'treed' ? q.tree?.pos ?? q.pos : q.lastSeen ?? q.pos) }, treed: q.mode === 'treed',
+      fresh: q.mode === 'treed' ? 1 : Math.max(0, 1 - Math.min(q.seenByMoxie, q.seenByLead) / HUNT.remember),
+    })),
+    rocks: run.rocks.filter((r) => r.flagged || at.playing === 'lead').map((r) => ({ id: r.id, pos: { ...r.pos }, flagged: r.flagged })),
+    scent: at.playing === 'moxie' && !run.over && run.scent.strength > 0 && run.scent.toward ? { toward: { ...run.scent.toward }, strength: run.scent.strength, under: run.scent.under } : null,
+    partner: dist(at.lead, at.moxie),
+    copter: dist(centre, LANDING_ZONES['valley-lz'].pos),
+  } : null;
   return {
     window,
     centre: { ...centre },
@@ -105,6 +145,7 @@ export function wildMinimapModel(
     drops: WILD_DROPS.map((d) => ({ id: d.id, lip: d.lip })),
     remaining,
     tomas,
+    hunt,
   };
 }
 
@@ -115,6 +156,9 @@ const AMBER = '#ffb02e';
 const LEAD_RED = '#d93b30';
 const MOXIE = '#c8742c';
 const GUEST = '#f3f6fb';
+const SQUIRREL: Record<SquirrelKind, string> = { white: '#ffffff', gray: '#8f98a3', brown: '#8a5a2b' };
+const TIMBER = '#1f4a36';
+const FLAG = '#e5484d';
 
 /** Paints the minimap. `ground` is the Wild Mountain's small overview, covering the whole mountain. */
 export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number; h: number }, m: WildMinimapModel, ground: HTMLCanvasElement | null): void {
@@ -218,6 +262,59 @@ export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number
     ctx.stroke();
   };
   for (const g of m.guests) dot(g.pos, 3, g.down ? RED : GUEST);
+  if (m.hunt) {
+    // Rocks by the line: a grey diamond that wants a flag, a red pennant once it has one.
+    for (const r of m.hunt.rocks) {
+      if (r.flagged) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.4 * px;
+        ctx.beginPath();
+        ctx.moveTo(r.pos.x, r.pos.y + 3 * px);
+        ctx.lineTo(r.pos.x, r.pos.y - 8 * px);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(r.pos.x, r.pos.y - 8 * px);
+        ctx.lineTo(r.pos.x + 7 * px, r.pos.y - 5.5 * px);
+        ctx.lineTo(r.pos.x, r.pos.y - 3 * px);
+        ctx.closePath();
+        ctx.fillStyle = FLAG;
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(r.pos.x, r.pos.y - 4.5 * px);
+        ctx.lineTo(r.pos.x + 4.5 * px, r.pos.y);
+        ctx.lineTo(r.pos.x, r.pos.y + 4.5 * px);
+        ctx.lineTo(r.pos.x - 4.5 * px, r.pos.y);
+        ctx.closePath();
+        ctx.fillStyle = '#6f7885';
+        ctx.fill();
+        ctx.lineWidth = 1.2 * px;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+    }
+    for (const q of m.hunt.squirrels) {
+      if (q.treed) {
+        // Up a tree: the tree, with the squirrel in it.
+        ctx.beginPath();
+        ctx.moveTo(q.pos.x, q.pos.y - 7 * px);
+        ctx.lineTo(q.pos.x + 5 * px, q.pos.y + 3 * px);
+        ctx.lineTo(q.pos.x - 5 * px, q.pos.y + 3 * px);
+        ctx.closePath();
+        ctx.fillStyle = TIMBER;
+        ctx.fill();
+        ctx.lineWidth = 1 * px;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        dot(add2(q.pos, 0, -2 * px), 2, SQUIRREL[q.kind]);
+      } else {
+        ctx.globalAlpha = 0.35 + 0.65 * q.fresh;
+        dot(q.pos, 2.6, SQUIRREL[q.kind]);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
   if (m.moxie) dot(m.moxie, 3.2, MOXIE);
   dot(m.lead, 3.6, LEAD_RED);
   ctx.restore();
@@ -239,13 +336,39 @@ export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number
   ctx.strokeStyle = '#ffffff';
   ctx.stroke();
   ctx.restore();
+  // Her nose: a fan from her toward what she smells, wider and paler the fainter it is.
+  const scent = m.hunt?.scent;
+  if (scent) {
+    const a = Math.atan2(scent.toward.y, scent.toward.x);
+    const spread = 0.2 + 0.5 * (1 - scent.strength);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.beginPath();
+    ctx.arc(0, 0, 30, a - spread, a + spread);
+    ctx.arc(0, 0, 14, a + spread, a - spread, true);
+    ctx.closePath();
+    ctx.fillStyle = scent.under ? `rgba(73,214,196,${0.35 + 0.5 * scent.strength})` : `rgba(255,176,46,${0.3 + 0.55 * scent.strength})`;
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(15,26,44,0.6)';
+    ctx.stroke();
+    ctx.restore();
+  }
 }
+
+const add2 = (p: Vec, dx: number, dy: number): Vec => ({ x: p.x + dx, y: p.y + dy });
 
 /** The minimap's lines of text: the next regroup, and what is left of the line. */
 export function wildMinimapText(m: WildMinimapModel): string[] {
   const metres = toMetres;
   const out: string[] = [];
   if (m.tomas) out.push(`Tomas · ${Math.round(metres(m.tomas.distance))} m away`);
+  if (m.hunt) {
+    const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
+    out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
+    out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · Copter · ${far(m.hunt.copter)}`);
+    return out;
+  }
   if (m.nextStop) out.push(`${m.nextStop.name} · ${Math.round(metres(m.nextStop.distance))} m`);
   if (m.remaining) out.push(`To pickup · ${(metres(m.remaining.distance) / 1000).toFixed(1)} km · ${Math.round(metres(m.remaining.vertical))} m vert`);
   return out;

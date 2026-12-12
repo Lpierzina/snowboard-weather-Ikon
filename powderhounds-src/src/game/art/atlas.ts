@@ -1288,6 +1288,99 @@ def('flag-waypoint', 46, 72, 0.14, 68 / 72, (c) => {
   poly(c, [8, 6, 42, 16, 8, 30], null, 2.5);
 });
 
+// A rock the Lead has flagged on Moxie's day off: a red pennant on a short wand, to be seen from up the hill.
+def('flag-rock', 40, 62, 0.14, 58 / 62, (c) => {
+  ell(c, 6, 58, 6, 2.2, 'rgba(46,74,128,0.4)', 0);
+  seg(c, [6, 58, 6, 5], INK, 4.6);
+  seg(c, [6, 58, 6, 5], '#f2f4f8', 2);
+  poly(c, [7, 5, 37, 13, 7, 24], '#e5484d', 2.3);
+  poly(c, [7, 15, 37, 13, 7, 24], '#b8323a', 0);
+  poly(c, [7, 5, 37, 13, 7, 24], null, 2.3);
+});
+
+// The Wild Mountain's squirrels, nose to the east. White ones are the colour of the snow and drawn with a thin line,
+// so they are found late; gray ones are the big ones; brown ones are the ones that hop.
+const SQUIRREL_COATS = {
+  white: { coat: '#f7f9fc', belly: '#ffffff', tail: '#ffffff', line: '#8fa2be', lw: 1.3 },
+  gray: { coat: '#8b929d', belly: '#dfe3e9', tail: '#a9b0bb', line: INK, lw: 1.5 },
+  brown: { coat: '#9a5a2a', belly: '#ecca9c', tail: '#bd7436', line: INK, lw: 1.5 },
+} as const;
+
+function squirrel(c: Ctx, kind: keyof typeof SQUIRREL_COATS, pose: 'sit' | 'run-0' | 'run-1'): void {
+  const k = SQUIRREL_COATS[kind];
+  // The tail is most of a squirrel: a thick brush, outlined, with a lighter line up its middle.
+  const tail = (pts: number[]): void => {
+    const path = (): void => {
+      c.beginPath();
+      c.moveTo(pts[0], pts[1]);
+      c.quadraticCurveTo(pts[2], pts[3], pts[4], pts[5]);
+      if (pts.length > 6) c.quadraticCurveTo(pts[6], pts[7], pts[8], pts[9]);
+    };
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    path();
+    c.lineWidth = 6.4 + k.lw * 2;
+    c.strokeStyle = k.line;
+    c.stroke();
+    path();
+    c.lineWidth = 6.4;
+    c.strokeStyle = k.tail;
+    c.stroke();
+    path();
+    c.lineWidth = 2;
+    c.strokeStyle = 'rgba(255,255,255,0.45)';
+    c.stroke();
+  };
+  const head = (x: number, y: number): void => {
+    poly(c, [x - 2.6, y - 2.2, x - 1.6, y - 5.6, x + 0.4, y - 2.8], k.coat, k.lw, k.line);
+    ell(c, x, y, 4.1, 3.4, k.coat, k.lw, 0, k.line);
+    ell(c, x + 3.6, y + 0.9, 0.9, 0.8, '#2a2530', 0);
+    ell(c, x + 1.3, y - 0.7, 0.95, 0.95, '#14121a', 0);
+  };
+  if (pose === 'sit') {
+    tail([9, 20, 1.5, 15, 5.5, 8, 9, 2, 12.5, 5]);
+    ell(c, 14.5, 15.2, 5.2, 6.4, k.coat, k.lw, 0.12, k.line);
+    ell(c, 16.6, 16, 2.6, 4.4, k.belly, 0);
+    ell(c, 13.6, 20.6, 4.4, 1.7, k.coat, k.lw, 0, k.line);
+    head(18.6, 7.6);
+    seg(c, [17.4, 12.6, 20.6, 13.4], k.line, 2.6);
+    seg(c, [17.4, 12.6, 20.6, 13.4], k.coat, 1.4);
+    return;
+  }
+  if (pose === 'run-0') {
+    // Stretched out in the middle of a bound, the tail streaming behind.
+    tail([9, 13, 4, 8.5, 1.8, 11.5]);
+    seg(c, [20, 14.5, 25.5, 18.6], k.line, 2.8);
+    seg(c, [10, 14.5, 4.6, 18.4], k.line, 2.8);
+    ell(c, 15, 13, 7.8, 3.9, k.coat, k.lw, 0, k.line);
+    ell(c, 16, 14.8, 5, 1.7, k.belly, 0);
+    seg(c, [20, 14.5, 25.5, 18.6], k.coat, 1.5);
+    seg(c, [10, 14.5, 4.6, 18.4], k.coat, 1.5);
+    head(24, 10.8);
+    return;
+  }
+  // Gathered to land: back arched, feet under it, the tail thrown up.
+  tail([9, 13, 3, 9, 5, 4.5, 6.5, 1.5, 10, 2.2]);
+  seg(c, [17.4, 15.6, 15.6, 20], k.line, 2.8);
+  seg(c, [11.4, 15.6, 13.6, 20], k.line, 2.8);
+  ell(c, 14.2, 13, 6.4, 4.9, k.coat, k.lw, 0, k.line);
+  ell(c, 15, 15.4, 4, 1.9, k.belly, 0);
+  seg(c, [17.4, 15.6, 15.6, 20], k.coat, 1.5);
+  seg(c, [11.4, 15.6, 13.6, 20], k.coat, 1.5);
+  head(21.6, 11.8);
+}
+
+for (const kind of ['white', 'gray', 'brown'] as const) {
+  for (const pose of ['sit', 'run-0', 'run-1'] as const) def(`squirrel-${kind}-${pose}`, 30, 24, 0.5, 21 / 24, (c) => squirrel(c, kind, pose));
+}
+
+// Where a squirrel went under the snow, or came up out of it.
+def('squirrel-hole', 18, 12, 0.5, 0.5, (c) => {
+  ell(c, 9, 6, 8, 5, 'rgba(236,243,252,0.9)', 0);
+  ell(c, 9, 6.4, 5.6, 3.3, 'rgba(58,84,140,0.7)', 0);
+  ell(c, 9, 7.2, 3.6, 1.9, 'rgba(30,48,92,0.75)', 0);
+});
+
 def('pin-mark', 48, 68, 0.5, 64 / 68, (c) => {
   ell(c, 24, 64, 9, 3, 'rgba(46,74,128,0.4)', 0);
   c.beginPath();

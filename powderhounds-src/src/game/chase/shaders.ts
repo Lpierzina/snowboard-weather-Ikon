@@ -359,10 +359,12 @@ uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
 uniform vec4 uDogView;  // screen x, y in pixels, depth, on
+uniform vec3 uNear;     // where the camera's subject stands (east, south), and how far out trees are stood up solid
 out vec2 vUv;
 out float vDist;
 out float vDepth;
 out float vAhead;
+out float vFar;
 void main() {
   float down = 1.0 - aCorner.y;
   vec2 size = iSize.xy * iPlace.w;
@@ -372,7 +374,10 @@ void main() {
   vDist = distance(rel, uEye);
   vDepth = dot(rel - uEye, uForward);
   vAhead = uDogView.w * step(vDepth, uDogView.z - 9.0);
-  gl_Position = uMatrix * vec4(at, 1.0);
+  // Near the subject the tree is a solid one (TREE3D below): the cutout hands over to it across a band.
+  float out_ = distance(iPlace.xy, uNear.xy);
+  vFar = smoothstep(uNear.z - 70.0, uNear.z, out_);
+  gl_Position = out_ < uNear.z - 70.0 ? vec4(2.0, 2.0, 2.0, 1.0) : uMatrix * vec4(at, 1.0);
 }
 `;
 
@@ -386,6 +391,7 @@ in vec2 vUv;
 in float vDist;
 in float vDepth;
 in float vAhead;
+in float vFar;
 out vec4 frag;
 void main() {
   vec4 tex = texture(uSheet, vUv);
@@ -393,10 +399,92 @@ void main() {
   // Between the lens and Moxie a crown thins to a lattice, so she is never lost behind the timber she runs through.
   float away = distance(gl_FragCoord.xy, uDogView.xy) / uPixels;
   float keep = mix(1.0, 0.16 + 0.84 * smoothstep(0.09, 0.27, away), vAhead);
-  keep *= smoothstep(14.0, 46.0, vDepth);
+  keep *= smoothstep(14.0, 46.0, vDepth) * vFar;
   if (keep < 0.999 && grain(gl_FragCoord.xy) > keep) discard;
   vec3 light = mix(vec3(1.04, 1.0, 0.95), vec3(0.72, 0.75, 0.80), uStorm);
   frag = vec4(air(tex.rgb / max(tex.a, 0.001) * light, vDist), 1.0);
+}
+`;
+
+/**
+ * A tree near the camera's subject, stood up solid: a trunk and tiers of boughs (tree-mesh.ts), one mesh per kind,
+ * placed once per tree with its own turn and shade. Lit as the dog and the riders are, from the same sun.
+ */
+export const TREE3D_VERT = /* glsl */ `#version 300 es
+precision highp float;
+${CAMERA}
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
+layout(location = 3) in vec4 iPlace;  // x, y, ground height, scale
+layout(location = 4) in vec2 iTurn;   // turn about the trunk, shade
+uniform vec3 uForward;
+uniform vec4 uDogView;
+uniform vec3 uNear;
+out float vDist;
+out vec3 vNormal;
+out vec3 vColor;
+out vec3 vView;
+out float vDepth;
+out float vAhead;
+out float vNearness;
+out float vUpTree;
+void main() {
+  float c = cos(iTurn.x);
+  float s = sin(iTurn.x);
+  vec3 p = vec3(aPos.x * c - aPos.y * s, aPos.x * s + aPos.y * c, aPos.z) * iPlace.w;
+  vec3 root = iPlace.xyz - uOrigin;
+  vec3 rel = root + p;
+  vDist = distance(rel, uEye);
+  vNormal = vec3(aNormal.x * c - aNormal.y * s, aNormal.x * s + aNormal.y * c, aNormal.z);
+  vColor = aColor * iTurn.y;
+  vView = uEye - rel;
+  // The whole tree thins together, by where its trunk stands.
+  vDepth = dot(root - uEye, uForward);
+  vAhead = uDogView.w * step(vDepth, uDogView.z - 9.0);
+  vNearness = 1.0 - smoothstep(uNear.z - 70.0, uNear.z, distance(iPlace.xy, uNear.xy));
+  vUpTree = aPos.z;
+  gl_Position = uMatrix * vec4(rel, 1.0);
+}
+`;
+export const TREE3D_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+${AIR}
+uniform vec3 uSun;
+uniform vec4 uDogView;
+uniform float uPixels;
+in float vDist;
+in vec3 vNormal;
+in vec3 vColor;
+in vec3 vView;
+in float vDepth;
+in float vAhead;
+in float vNearness;
+in float vUpTree;
+out vec4 frag;
+void main() {
+  // Between the lens and Moxie a crown thins to a lattice, as the cutouts do, and right at the lens it is gone.
+  float away = distance(gl_FragCoord.xy, uDogView.xy) / uPixels;
+  float keep = mix(1.0, 0.16 + 0.84 * smoothstep(0.09, 0.27, away), vAhead);
+  keep *= smoothstep(10.0, 40.0, vDepth) * vNearness;
+  if (keep < 0.999 && grain(gl_FragCoord.xy) > keep) discard;
+  vec3 n = normalize(vNormal);
+  vec3 v = normalize(vView);
+  vec3 color = vColor;
+  // Seen from underneath, a bough is its own dark side: no snow, and lit by the snow below.
+  if (dot(n, v) < 0.0) {
+    n = -n;
+    color = mix(color, vec3(0.07, 0.12, 0.10), 0.82);
+  }
+  float face = dot(n, uSun);
+  float wrapLight = clamp(face * 0.6 + 0.4, 0.0, 1.0);
+  // Deep in among the boughs less of the sky gets in: darker low in the crown.
+  float open = 0.84 + 0.16 * smoothstep(0.0, 26.0, vUpTree);
+  // The far trees are painted cutouts in their own even light, and a tree keeps its look as it comes near: the sun
+  // shapes it, from a shaded side that is still green to a lit side a little brighter than the paint.
+  float shade = mix(0.66, 1.1, wrapLight) * (0.9 + 0.1 * n.z) * open;
+  vec3 light = mix(vec3(1.04, 1.0, 0.95), vec3(0.72, 0.75, 0.80), uStorm);
+  frag = vec4(air(color * shade * light, vDist), 1.0);
 }
 `;
 

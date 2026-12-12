@@ -6,6 +6,7 @@ Choose **HELI-DROP — The Wild Mountain** on the scenario board, or use one of 
 - `HELI-DROP-EXPERT` — a party strong enough for Eagle Spine and, with authorisation, Black Fang.
 - `HELI-DROP-STORM` — a morning that starts on a weather hold.
 - `HELI-DROP-TOMAS` — **Keep Up with Tomas**: a day off with Tomas, no guests (see [Keep Up with Tomas](#keep-up-with-tomas)).
+- `HELI-DROP-MOXIE` — **Moxie's Day Off**: just the Lead and Moxie, and you start as Moxie, with squirrels to tree (see [Moxie's Day Off](#moxies-day-off)).
 
 The Lead, Moxie and four guests fly from a helipad at the resort to the Wild Mountain. The Wild Mountain is a second mountain in its own coordinate frame. The party drops at the summit, skis and rides one continuous descent, and is picked up in the valley. After a rescue, the patient is flown out instead. Everything is played. No stage is a cutscene and none is skipped by a script.
 
@@ -368,6 +369,43 @@ Measured in the sim with a scripted rider at 60 and 30 frames a second, on three
 | Tucks and lets it run past him | 10–18 s ahead: beats him |
 | The AI Lead, while the player is Moxie | from level with him to 5 s behind, depending on the line |
 
+## Moxie's Day Off
+
+Choose **Moxie's Day Off** on the scenario board (seed `HELI-DROP-MOXIE`). It is the same Wild Mountain and the same heli entrance, with nobody on it but the Lead and Moxie, and **you start as Moxie**. Moxie has decided that her job today is to tree at least **20 squirrels in 5:00** as she follows the Lead down through the timber. The Lead's job is to **mark at least 5 rocks with a flag** on the way down, then wait for her at the copter. The Lead is fine with all of it.
+
+- **The helipad.** There is nobody to check in and no briefing. The AI Lead walks to the door; run Moxie to the helicopter (or press **Load up** on the panel) and you are both aboard.
+- **The flight.** Straight to the summit: no recon question and no route board. The run is always the timber line (**Timber Ghost**), because that is where the squirrels live. The day is calm and the snow stable.
+- **The clock.** Five minutes from stepping out at the summit. It is in the top bar with the count ("Treed 7 of 20 · 3:12"), on the panel, and on Moxie's minimap.
+- **Three kinds of squirrel** (`SQUIRRELS` in `src/sim/squirrels.ts`). About 56 live in the trees either side of the line each run, mixed:
+
+  | Kind | Size | Dash speed | Seen from | Gives in after | Dives at the end of a dash |
+  |---|---|---|---|---|---|
+  | **White**: fast, small, the colour of the snow | 0.8 | 185 | 200 | 4 dashes | 45% |
+  | **Gray**: the big ones | 1.25 | 122 | 340 | 2 dashes | 16% |
+  | **Brown**: the jumpy ones, high hops and a change of direction every few strides | 1.0 | 150 | 290 | 3 dashes | 28% |
+
+  Moxie runs at 135 and sprints at 208 (less in deep snow), so every one can be caught up with, the white ones only just.
+- **How they live.** Each has a home tree and looks for food on the snow round it: hopping about, stopping, nose in the snow, sitting up to look, and now and then going under the snow after something and coming up a little way off. They stay in the timber: none runs or tunnels to where there is no tree within 150 units.
+- **All of them run from Moxie**, and none of them wants to be treed. One sits up when she comes within its notice distance and dashes away when she comes on, then stops to look back. If it has shaken her (270 units clear) it goes back to feeding. At the end of a dash it may **dive into the snow and tunnel** 85–170 units to come up somewhere else.
+- **Treeing one.** It makes for the nearest trunk and climbs when she is right on its heels, or when it has run its dashes without shaking her, or when she **dives into the snow** beside it. Once up it stays up for the rest of the run and scolds from a bough: it is scared to come down. A treed squirrel counts once.
+- **Her nose.** She smells a squirrel on the snow from 520 units, long before she can see it (200–340). The HUD's scent bars and the panel say how strong and which way ("Strong scent, ahead, left"). One **under the snow** she smells only with her **nose down (RT on a pad, the nose key on a keyboard)** and only within 150 units ("Under the snow, ahead"). A dive into the snow within 58 units of a tunnelling squirrel flushes it out and up a tree; stood right over it with her nose down does the same. A dive within 74 units of one on the snow scares it straight to a tree.
+- **Seeing them.** Squirrels are drawn running and darting across the snow, for the Lead and for Moxie. A squirrel either of them has seen is on the minimap, by kind, and stays there for five seconds after it is lost to sight. The Lead's eyes are higher: the Lead sees 1.35 times as far as Moxie.
+- **The Lead's rocks.** Rocks within 480 units of the line are the ones to flag. Ride up to one and press the interact button (**Flag the rock**), or use the button on the panel: a red pennant goes in on its uphill side. Playing Moxie, the **AI Lead** flags five by itself on the way down, then rides to the copter and waits. On the Lead's minimap the unflagged rocks are grey diamonds; flagged ones are red pennants on both maps.
+- **Playing the Lead.** Switch at any time on the mountain. Moxie then hunts for herself: any squirrel she sees within 460 units of the Lead, she chases until it is treed or lost, and comes back to heel. When the Lead can see a squirrel, **Send Moxie** (the panel, or Y on a pad) sends her after it, up to 820 units from the Lead. Ride easy and stop while she works.
+- **Moxie's own minimap.** Playing Moxie it is centred on her and shows where the Lead is, where the copter is (both with distances), every squirrel she has treed (a small tree with a dot, at its tree), the ones in sight, the Lead's flags, a fan for the scent she has, and the time left.
+- **The copter.** When the Lead reaches the valley pickup the radio says how long is left; the Lead waits. With both jobs done you can run Moxie to the aircraft to board early. **At 5:00 the Lead calls her in** and she is loaded with the Lead wherever she had got to: she knows where the copter is. One already going up a trunk when time is called counts; one still running is let go.
+- **The run's screen.** **MOXIE TREED *n* SQUIRRELS!** when both jobs were done in the time, ***n* TREED — *f* OF 5 ROCKS FLAGGED** when only hers was, or ***n* OF 20 SQUIRRELS TREED**; with the count by kind, the flags and the time.
+- **Do it again.** If the run was completed in the time, **ONE MORE RUN, MOXIE?** is offered: fly up and do it once more, with new squirrels in the trees and new rocks to flag. After the second run, or a run that was not completed, Kai flies you both back to the resort, and the debrief gives the day's count.
+- **Nothing else changes.** Moxie cannot be hurt, the lethal cliffs are where they were and squirrels keep off their edges and run-outs, and the guided trip, Keep Up with Tomas and the resort are untouched.
+
+Measured in the sim (`tests/heli-moxie.spec.ts`), with scripted players at sixty frames a second:
+
+| Player | Result |
+|---|---|
+| Moxie: at the nearest squirrel she knows of, round the trees, sprinting close in, nose down over a tunnel | 20 treed in about 2:30 and 30–38 by 5:00; the AI Lead has its five flags in about 1:30 and is at the copter in about 3:05 |
+| Moxie sits at the summit for five minutes | 0 treed; the Lead flags five, waits, calls her at 5:00; no second run |
+| The Lead rides the line slowly and sends Moxie; AI Moxie hunts | 20 treed in about 3:20 and about 30 by 5:00 |
+
 ## Weather and flight limits
 
 Each mountain has its own seeded weather profile through the morning: visibility, wind and cloud base. It is the same for the same seed. The trip runs on the game's accelerated clock, as the resort shift does: one simulated second is 20 seconds of trip time. The day starts at 09:00 and the last drop leaves at 15:00. The flight limits are **fictional game numbers**, not an operator's real minimums (`HELI_LIMITS`):
@@ -418,6 +456,15 @@ These apply wherever the Follow camera is used, on the resort and on the Wild Mo
 
 One solid figure is about 5,200 vertices with its trim and takes about 1 ms to build here in the test runner while the suite was running, so ten is the cap.
 
+**Trees near the camera are solid.** Every tree was a flat cutout turned to face the camera. Now the trees near whoever the camera is on are 3-D objects: a tapered trunk and tiers of eight drooping boughs, each bough a bowed ridge with a valley either side and, where the tree carries snow, a white pad lying along the top of it out to the tip (`src/game/chase/tree-mesh.ts`). One mesh is built per kind of tree (spruce, fir, pine, old spruce, young and alpine, two of each) from the same forms and greens the cutouts are painted from (`CROWN_FORMS` in `src/game/terrain3d/crowns.ts`), so a tree is the same size and colour whichever way it is drawn. Each tree stands its own way round and in its own shade of green, from where it stands.
+
+- This is on **both mountains**: the resort's trees and the Wild Mountain's, in the Follow camera behind the Lead, Moxie, a machine or the helicopter.
+- A tree is solid within 620 units of the camera's subject (380 on low detail, 300 on a software renderer) and a cutout beyond. Across the last 70 units the cutout thins out as the solid one fills in, so there is no pop.
+- A solid tree is 300–530 triangles. The densest timber on the Wild Mountain puts about 430 trees and 190,000 triangles in reach at full detail; they are drawn instanced, one call per kind of tree.
+- They are lit by the same sun as everything else, with dark undersides, and they thin to a lattice between the lens and Moxie exactly as the cutouts do, so she is not lost behind a trunk.
+- The Classic map and the Dimensional Map are unchanged: seen from above a tree is still its painted picture.
+- A squirrel up a tree sits on a real bough of that tree's mesh, on the side Moxie is on (`treePerch`, `squirrelInTree` in `src/game/hunt-view.ts`).
+
 **Moxie is nine tenths of her old size** beside a person in the Follow camera (`FIGURE.dog` in `src/game/figure-scale.ts`). Her paws still meet the snow under them and her jump is the same height. **Her head has more to it** (`headAndNeck` in `src/game/chase/dog.ts`): amber eyes with a dark rim, the pale spots over them, the lighter insides of her ears, a round nose pad, a cream throat and cheek ruff, and a lower jaw that drops to show her tongue when she pants at a run or a climb, or barks. Her body, legs and tail are unchanged.
 
 **The time of day on a Keep Up with Tomas day** (`src/game/chase/daylight.ts`). The first run is lit as morning: a warm low sun, blue in the shade, a little colour in the sky. Once the first run is finished the light turns, easing over ten to fifteen seconds, to a bright clear midday for every run after it: a whiter and stronger sun, a deeper blue overhead, and the eye carries about 30% further. A storm takes both away. The sun stays where the mountain's baked shadows have it, so only the colour and strength of the light change, not the direction of the shadows. The guided Heli-Drop trip and every other scenario are lit exactly as before.
@@ -461,10 +508,15 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - `src/sim/wild-mountain.ts`: the downed timber (`wildDebris`), raised into the region's obstacle grid.
 - **The Follow camera:** `src/game/chase/wild-site.ts` and the per-region `SITES` in `src/game/chase/index.ts`. `src/game/terrain3d/structures.ts` lets a site have no lift, and `raiseBoulder` is shared.
 - **The minimap:** `src/ui/wild-minimap.ts` makes the model, which decides what may be shown, and draws it. `src/ui/hud.ts` gives it a slot.
+- **Moxie's Day Off:** `src/sim/squirrels.ts` holds the pure rules: the three kinds, where they are planted, how they forage, flee, tunnel, climb and stay treed, what Moxie's nose and anybody's eyes have, who she chases for herself, and the run's verdict. It asks the mountain only through `HuntWorld` (trees near a point, open ground, soft snow). In `heli-drop.ts`, `startHunt` plants a run, `stepHunt` runs the clock, the squirrels, the scent and the copter, `huntLead` rides the AI Lead to its rocks and on to the pickup, `quarryAnchor` points AI Moxie's heel at the squirrel she is after, and `flagRock`, `sendMoxie` and `loadUp` are the player's commands. `isMoxieDay` in `src/sim/scenario.ts` turns the day on from the seed. The panel's block is `hunt` in `src/ui/heli-panels.ts`; the minimap's part is `WildMinimapHunt` in `src/ui/wild-minimap.ts`; the squirrels, holes and flags are drawn by `src/game/hunt-view.ts` from sprites in the atlas.
+- **Solid trees:** `src/game/chase/tree-mesh.ts` builds a tree's mesh and finds a perch in it; `TREE3D_VERT`/`TREE3D_FRAG` in `shaders.ts` draw it; `placeSolidTrees` in `renderer.ts` keeps the list of trees in reach, from a grid, and re-gathers it when the subject has moved about 65 units.
 - **Keep Up with Tomas:** `src/sim/heli-tomas.ts` holds the pure rules: his lines, his pace, the jump speed he takes a lip at, how far behind the Lead is, and the verdict. In `heli-drop.ts`, `rideTomas` rides him, `chaseTomas` rides the AI Lead after him, `matchJump` counts a jump hit after him, and `stepKeepUp` keeps the gap and ends the lap at the copter. `isTomasDay` in `src/sim/scenario.ts` turns the day on from the seed; `heli-drop-plan.ts` gives it its one rider and its calm, stable snow. The panel's keep-up block, the lap screens and the day's debrief are in `src/ui/heli-panels.ts`; the minimap shows how far he is and no line for him.
 
 ## Tests
 
+- **`tests/squirrels.spec.ts`** (21): the squirrels' rules on a made-up stand of timber. The three kinds differ as described; they are planted by trees either side of the line, the same for the same seed and run; left alone they forage round home and sometimes go under the snow; each kind sits up, runs, and never runs toward her; each kind, stayed on, is treed and does not come down however long she waits; one she does not stay on is not treed; gray ones give in before white ones; a dive tunnels it out somewhere else, in the timber; under the snow it is out of sight and in reach of her nose only close to and nose down; a dive beside a tunnel flushes it, and beside one on the snow scares it to a tree; she smells one long before she sees it, with the direction in words; seen, remembered for five seconds, and treed ones known for good; who she chooses and how far when sent; calling off; the verdict.
+- **`tests/heli-moxie.spec.ts`** (9): Moxie's Day Off through the sim. The scenario is listed, with nobody on the manifest; it starts as Moxie on the pad, and her run to the door (or Load up) loads them both; the flight goes straight to the summit and the timber line, with the squirrels at home by trees off the cliffs and the rocks near the line; played as Moxie, she trees twenty and more of all three kinds while the AI Lead flags five and waits at the copter, time is called at 5:00, the run is done, a second run is flown with new squirrels, and the day ends at the resort with its debrief; a run not done in the time is not flown again; her nose has them before her eyes do; played as the Lead, a rock is flagged by riding up to it, Moxie chases what she sees and what she is sent after, and they board at the copter; and who can send whom.
+- **`tests/tree-mesh.spec.ts`** (6): the solid trees. A mesh for every kind of tree on either mountain, the size of its cutout, green with snow on it, unit normals, built the same every time; every tree the resort and the Wild Mountain stand up has one; each tree's turn and its crown's outline; the hand-over band in both tree shaders; a perch is on a bough on the side and at the height asked for; and a squirrel goes up the trunk on Moxie's side and out along a bough.
 - **`tests/heli-tomas.spec.ts`** (9): Keep Up with Tomas. The scenario is listed and is Tomas alone, his kit already checked; every line is off the lethal cliffs, huck bands and rock and ends at the copter, and the three laps are three different lines; the five-second rule and the gap text; at the summit he picks the line and drops in first, and the panel shows the gap and no group orders; his jumps count once each, only after he has hit them, and ease him off; a cautious Lead who skips his jumps does not keep up; a Lead who lets it run past him beats him; three laps on his tail, A at his jumps after him, keep up, and he never falls, with the lap screens, the one-more-lap offer and the day's debrief; and played as Moxie, the AI Lead chases him down to the copter.
 
 - **`tests/dog-tricks.spec.ts`** (10): Moxie's tricks and the Lead's style button. The stick against her facing picks her trick, whichever way she runs; only a trick there is air for is thrown, and a hop is kicked just high enough and never past the cap; played through the sim, each of her four is thrown, landed on her feet, counted and toasted, with her stamina and her landing spot as a hop leaves them, and B on the snow still sits her down; one trick a jump, none from a held button; the solid dog turns, flips and rolls about her own middle with unit normals and is exactly herself again at the end. The style button picks the twisted pose or a grabbed 360 by the same stick and leaves A's picks alone, and both show on the figure.
@@ -604,6 +656,23 @@ Taken from the live game by `scripts/heli-tomas-check.mjs --captures DIR`, which
 | `t08b-midday.jpg` | The same place a few seconds later: the first run done, the light has turned to midday. |
 | `t09-debrief.jpg` | The day's debrief: laps kept up and his jumps matched, lap by lap. |
 
+### Moxie's Day Off captures
+
+Taken from the live game by `scripts/heli-moxie-check.mjs --captures DIR`, which also asserts each step. Moxie is driven by the same bot as the sim tests, through her stick, sprint and nose. It asserts that the trees near her are solid and the rest cutouts, that squirrels and every flag are drawn, the panel's and the top bar's counts, both minimaps, the Lead waiting at the copter with its five flags, the run's screen, the second run's offer and the debrief.
+
+| Capture | What it shows |
+|---|---|
+| `m01-helipad.jpg` | The helipad: you are Moxie, nobody to check in, and **Load up**. |
+| `m02-drop.jpg` | The summit: the clock in the top bar, the run's block on the panel, and her own minimap with the Lead and the copter. |
+| `m03-running.jpg` | In the timber: solid trees round her, a squirrel running from her, and the scent ahead. |
+| `m04-treed.jpg` | Treed: the squirrel on a bough of the solid tree, on her side of it, and the count gone up. |
+| `m05-as-lead.jpg` | A turn as the Lead: **Send Moxie** and **Flag the rock** on the panel, rocks and flags on the Lead's minimap. |
+| `m06-map.jpg` | The whole Wild Mountain on the map during the run. |
+| `m07-lead-waiting.jpg` | The AI Lead at the copter with its five flags, waiting, with time on the clock. |
+| `m08-run-complete.jpg` | Time: the run's screen with the count by kind, the flags and the time. |
+| `m09-one-more-run.jpg` | ONE MORE RUN, MOXIE? after a run done in the time. |
+| `m10-debrief.jpg` | The day's debrief. |
+
 ## Performance findings
 
 The numbers were measured in this repository's headless Chromium, with SwiftShader software WebGL, at 1280 × 800 and `?perf=1`. Software rendering makes every frame slow, so compare the rows with each other rather than reading them as real-hardware frame rates. `window.__powderhounds.fieldPerformance.wild` reports the Wild Mountain's numbers.
@@ -675,3 +744,10 @@ These parts are not done, or are done only in part:
 15. **Keep Up with Tomas: the same seed is the same day.** His three lines come from the seed, so `HELI-DROP-TOMAS` always rides the same three in the same order (Glacier Bowl, then Glacier Bowl to the Fang's foot, then Eagle Spine). Seeds such as `HELI-DROP-TOMAS-3` give other days.
 16. **Keep Up with Tomas: only the Lead's arrival counts.** Playing Moxie, she can reach the copter first, but the lap ends when the Lead does. Moxie's part is matching his jumps, which gives the AI Lead time.
 17. **Keep Up with Tomas: the balance was measured with scripted riders.** The table above comes from riders that read his line from the sim and steer by it, and press A at each of his jumps as the panel offers it. A player sees only him and the snow ahead, so the same speeds will feel harder. It has not been tuned against human play.
+18. **Moxie's Day Off: balanced against scripted players, not people.** The twenty in five minutes was set with a bot that goes straight at the nearest squirrel and never hesitates. It trees twenty in about half the time, which leaves room for a person; it has not been tuned against human play.
+19. **Moxie's Day Off: she is loaded at 5:00 wherever she is.** When the Lead calls her at time, she is aboard with the Lead at once rather than run down the mountain to the door. With time still on the clock she boards by running to the aircraft.
+20. **Moxie's Day Off: always the timber line.** Every run is Timber Ghost, where the trees are; the squirrels and the rocks asked about change from run to run and with the seed (`HELI-DROP-MOXIE-2` and so on are other days).
+21. **Moxie's Day Off: squirrels are painted figures.** They are small sprites turned to the camera, in three poses a kind, not solid models; on a bough they sit a little proud of it. There is no sound of their own yet beyond Moxie's bark when one is treed.
+22. **Solid trees: seen only on software rendering here.** The hand-over range is the shortest one (300 units) on the software renderer the checks run on, so the 620-unit range, its 190,000 triangles in the densest timber and how it looks from further back have not been watched on a real GPU. `Terrain: Low` in the settings shortens it to 380.
+23. **Solid trees: the Follow camera only.** The views from above still draw painted trees, which is what they are for; and a tree's solid shape is a stylised one with flat facets, not the painted cutout turned into a model, so up close the two differ in manner though not in size or colour.
+24. **Solid trees on the resort: looked at, not covered by a standing check.** `scripts/chase-check.mjs --full`, the resort's own Follow-camera check, stops at its "Moxie is on screen" assertion with the same figures on this change and on the code before it, so it says nothing either way about the trees. They were confirmed there by a one-off look instead: Moxie stood in the timber below Spruce Line with the Follow camera up, 105 solid trees drawn around her, no page errors. That check wants putting right on its own account.

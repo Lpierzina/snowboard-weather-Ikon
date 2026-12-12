@@ -37,6 +37,7 @@ import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
 import { treeFrame } from './art/species';
 import { WildView } from './wild-view';
+import { HuntView, SQUIRREL_FOLLOW } from './hunt-view';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
@@ -456,7 +457,7 @@ const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor
 const CAT_SHOT = { ...SNOWCAT.bound, frame: 104 } as const;
 
 const EMPTY_CHASE = {
-  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
+  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
   active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
 };
 /** Height of a closure rope above the snow. */
@@ -499,6 +500,8 @@ export class WorldScene extends Phaser.Scene {
   private terrainArt: Img[] = [];
   /** The Wild Mountain's own ground and trees: built the first time the party is over it, released on restart. */
   private wild: WildView | null = null;
+  /** Moxie's day off: the squirrels and the Lead's flags, while there is a hunt on. */
+  private huntView: HuntView | null = null;
   /** Which mountain the map is drawing. */
   private shownRegion: 'resort' | 'wild' = 'resort';
   /** The resort's own art, with whether each was showing, while the Wild Mountain is drawn instead. */
@@ -2210,6 +2213,7 @@ export class WorldScene extends Phaser.Scene {
     if (this.shownRegion === 'wild') this.showResort();
     this.wild?.destroy();
     this.wild = null;
+    this.huntView?.clear();
     this.app.wildGround = null;
     // The Wild Mountain's follow camera goes with it.
     if (this.chases.wild) {
@@ -2742,6 +2746,24 @@ export class WorldScene extends Phaser.Scene {
         map: app.view === 'ops',
       });
       app.perf.wildDrawn = this.wild?.drawn ?? 0;
+      if (hd.hunt) {
+        this.huntView ??= new HuntView({
+          sprite: (name, x, y, depth) => this.sprite(name, x, y, depth),
+          setFrame: (img, name) => this.setFrame(img, name),
+          raise: (img, height) => void (height > 0 ? this.lifted.set(img, height) : this.lifted.delete(img)),
+          place: (img, at) => void (at ? this.aloft.set(img, at) : this.aloft.delete(img)),
+          lay: (img) => void this.groundArt.add(img),
+          seen: (facing) => this.seenFacing(facing),
+        });
+        this.huntView.sync({ hunt: hd.hunt, dt: frozen ? 0 : dt, time: this.animT, centre: s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos, still: app.settings.reducedMotion, size: this.actorScale() * this.figureSize() * (this.chasing ? SQUIRREL_FOLLOW : 1) });
+        app.perf.hunt = { squirrels: this.huntView.drawn, flags: this.huntView.flagged };
+      } else if (this.huntView) {
+        this.huntView.clear();
+        app.perf.hunt = { squirrels: 0, flags: 0 };
+      }
+    } else if (this.huntView) {
+      this.huntView.clear();
+      app.perf.hunt = { squirrels: 0, flags: 0 };
     }
     if (!wild) this.syncScenery(s);
     if (!wild) this.tows.sync({

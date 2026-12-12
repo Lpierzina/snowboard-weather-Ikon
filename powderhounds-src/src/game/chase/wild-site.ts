@@ -30,14 +30,19 @@ export function buildWildField(): Heightfield {
   return buildHeightfield(WILD_TERRAIN.terrainHeight, WILD_TERRAIN.rockAt, WILD_FRAME);
 }
 
+/** A tree of the Wild Mountain's scenery as the follow camera stands it: which kind it is drawn as, and how big. */
+export function wildStandingOf(p: { kind: string; variant: number; pos: { x: number; y: number }; scale: number }): { name: string; scale: number } {
+  const seed = hash2(Math.round(p.pos.x * 17), Math.round(p.pos.y * 13));
+  const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'krummholz' ? `alpine-${p.variant}` : seed < 0.14 ? `young-${p.variant}` : treeFrame(p.pos, p.variant);
+  return { name, scale: p.scale * (0.87 + 0.46 * seed) };
+}
+
 /** The Wild Mountain's own trees, tree for tree, as the rules stand them. */
 export function buildWildStanding(): Standing[] {
   const out: Standing[] = [];
   for (const p of WILD_TERRAIN.scenery()) {
     if (p.kind === 'rock') continue;
-    const seed = hash2(Math.round(p.pos.x * 17), Math.round(p.pos.y * 13));
-    const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'krummholz' ? `alpine-${p.variant}` : seed < 0.14 ? `young-${p.variant}` : treeFrame(p.pos, p.variant);
-    out.push({ name, x: p.pos.x, y: p.pos.y, scale: p.scale * (0.87 + 0.46 * seed), fill: 0 });
+    out.push({ ...wildStandingOf(p), x: p.pos.x, y: p.pos.y, fill: 0 });
   }
   out.sort((a, b) => a.y - b.y);
   return out;

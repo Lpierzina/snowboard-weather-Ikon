@@ -476,7 +476,8 @@ export interface Interaction {
     | 'heli-briefing'
     | 'heli-board'
     | 'heli-handoff'
-    | 'heli-board-pickup';
+    | 'heli-board-pickup'
+    | 'heli-flag';
   label: string;
   ok: boolean;
   reason: string;
@@ -511,7 +512,9 @@ export type SimEvent =
   | { kind: 'tour'; cue: TourCue; guestId?: number }
   /** The helicopter, for sound and the controller: the rotor spooling, lifting, flying, touching down, shutting down. */
   | { kind: 'heli'; cue: HeliCue; at?: Vec; strength: number }
-  | { kind: 'freeride'; cue: FreerideCue; strength: number };
+  | { kind: 'freeride'; cue: FreerideCue; strength: number }
+  /** Moxie's day off: a squirrel went under the snow, came up, was flushed out, bolted for a tree or was treed; a rock was flagged. */
+  | { kind: 'hunt'; cue: 'dive' | 'surface' | 'flushed' | 'bolt' | 'treed' | 'flag' | 'time'; at: Vec };
 
 export type HeliCue = 'spool' | 'liftoff' | 'cruise' | 'touchdown' | 'shutdown' | 'door' | 'hold' | 'skid' | 'downwash';
 /**
