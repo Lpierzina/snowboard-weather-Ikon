@@ -3051,7 +3051,7 @@ export class HeliDropSim extends MissionSim {
       // The whole mountain is hers to cross (see dogGroundOpen), but never a leap or a dive toward a cliff's edge.
       const allowed = (p: Vec) => !lethalCliffAt(p) && (cliffMargin(p)?.gap ?? Infinity) > 60;
       const lip = crossedFeature(from, m.pos, dir, speed, true);
-      const leap = lip ? leapClear(from, dir, speed, allowed, MOXIE.girth) : null;
+      const leap = lip ? leapClear(from, dir, speed, allowed, MOXIE.girth, lip) : null;
       if (lip && leap) this.dogMove = startLeap(from, leap.vertical, lip.id);
       else if (s.clock.shift >= this.dogDiveAt && diveClear(m.pos, dir, speed, (p) => this.snow.surfaceAt(p), allowed, MOXIE.girth)) {
         this.dogMove = startDive();

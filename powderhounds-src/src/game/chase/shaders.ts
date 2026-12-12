@@ -247,6 +247,7 @@ export const DOG_FRAG = /* glsl */ `#version 300 es
 precision highp float;
 ${AIR}
 uniform vec3 uSun;
+uniform float uSnowline;
 in float vDist;
 in vec3 vNormal;
 in vec3 vColor;
@@ -254,6 +255,8 @@ in vec3 vLocal;
 in vec3 vView;
 out vec4 frag;
 void main() {
+  // Diving, she is under the powder: whatever of her is below the snow is not seen.
+  if (vLocal.z < uSnowline) discard;
   vec3 n = normalize(vNormal);
   vec3 v = normalize(vView);
   float face = dot(n, uSun);

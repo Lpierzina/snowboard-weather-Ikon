@@ -5,7 +5,7 @@
 
 import { hash2 } from '../../sim/relief';
 import type { RegionDebris } from '../../sim/region';
-import { couloirIceOutline, LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_SKIRT, WILD_TERRAIN, wildDebris } from '../../sim/wild-mountain';
+import { couloirIceOutline, LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_MOGULS, WILD_SKIRT, WILD_TERRAIN, wildDebris } from '../../sim/wild-mountain';
 import { treeFrame } from '../art/species';
 import { buildHeightfield, type FieldFrame, type Heightfield, type Sun } from '../terrain3d/heightfield';
 import { paintStructureGround, type Drape } from '../terrain3d/masks';
@@ -168,6 +168,30 @@ export function paintWildSurface(texel: number, structures: Structures, sun: Sun
   ice.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
   ctx.closePath();
   ctx.fill();
+  // The powder moguls: a wind-polished face up to each lip and a soft blue lee below it, so a field reads from the
+  // saddle before its humps do.
+  for (const m of WILD_MOGULS) {
+    ctx.save();
+    ctx.translate(m.lip.x, m.lip.y);
+    ctx.rotate(Math.atan2(m.forward.y, m.forward.x));
+    ctx.scale(1, m.width / m.runup);
+    const face = ctx.createRadialGradient(-m.runup * 0.35, 0, 0, -m.runup * 0.35, 0, m.runup * 0.75);
+    face.addColorStop(0, 'rgba(250,252,255,0.55)');
+    face.addColorStop(1, 'rgba(250,252,255,0)');
+    ctx.fillStyle = face;
+    ctx.fillRect(-m.runup * 1.2, -m.runup, m.runup * 1.2, m.runup * 2);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(m.lip.x, m.lip.y);
+    ctx.rotate(Math.atan2(m.forward.y, m.forward.x));
+    ctx.scale(1, m.width / m.tail);
+    const lee = ctx.createRadialGradient(m.tail * 0.3, 0, 0, m.tail * 0.3, 0, m.tail * 0.7);
+    lee.addColorStop(0, 'rgba(120,146,184,0.34)');
+    lee.addColorStop(1, 'rgba(120,146,184,0)');
+    ctx.fillStyle = lee;
+    ctx.fillRect(0, -m.tail, m.tail * 1.1, m.tail * 2);
+    ctx.restore();
+  }
   ctx.restore();
   paintStructureGround(canvas, structures.shadows, structures.lights, sun, texel, true, WILD_DRAPE);
   return canvas;

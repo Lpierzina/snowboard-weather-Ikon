@@ -3,7 +3,7 @@
 // pop with A and throw a trick off, the guests on their own; Moxie off them too, followed or played, and diving into
 // the powder to come up a metre or so on, in stride with the group. All of it through the riding rules, nothing scripted.
 import { describe, expect, it } from 'vitest';
-import { DOG_MOVES, diveClear, startDive, stepMove } from '../src/sim/dog-moves';
+import { DOG_MOVES, diveClear, leapClear, startDive, stepMove } from '../src/sim/dog-moves';
 import { add, closestPointOnPolyline, dist, normalize, pointAlong, scale, sub, type Vec } from '../src/sim/geometry';
 import { GROUP, HeliDropSim } from '../src/sim/heli-drop';
 import { withRegion } from '../src/sim/region';
@@ -295,4 +295,16 @@ describe('Moxie off her feet', () => {
     expect(s.control.moxie.featureJumps).toBeGreaterThan(before);
     expect(highest).toBeGreaterThan(1);
   });
+
+  it('a mogul’s own lee is no edge to her: she can leap most of them at a lope, and none toward a lethal cliff', () => withRegion(WILD_TERRAIN, () => {
+    let clear = 0;
+    for (const m of WILD_MOGULS) {
+      const from = add(m.lip, scale(m.forward, -3));
+      const leap = leapClear(from, m.forward, 120, () => true, 6, m);
+      if (!leap) continue;
+      clear++;
+      for (let d = 0; d <= 120 * DOG_MOVES.leap.mogulLook; d += 6) expect(lethalCliffAt(add(from, scale(m.forward, d)))).toBeNull();
+    }
+    expect(clear / WILD_MOGULS.length).toBeGreaterThan(0.7);
+  }));
 });

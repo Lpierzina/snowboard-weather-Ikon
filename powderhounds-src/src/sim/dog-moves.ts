@@ -5,6 +5,7 @@
 
 import type { Vec } from './geometry';
 import { add, scale } from './geometry';
+import { featureCoordinates, type NaturalFeature } from './natural-features';
 import { clearAt, terrainAt } from './obstacles';
 import { groundAt, groundGrade } from './ride-air';
 import type { Surface } from './snow';
@@ -18,6 +19,8 @@ export const DOG_MOVES = {
     spring: 22,
     /** The arc is checked this far ahead, in seconds, before she commits to it. */
     look: 0.84,
+    /** Off a powder mogul, where the slope falls away under a long arc, it is checked this far. */
+    mogulLook: 1.5,
   },
   dive: {
     /** The spring into the dive: a bound up and over, nose first into the snow. */
@@ -83,14 +86,23 @@ export function moveHeight(move: DogMove | null, at: Vec): number {
  * Whether the whole likely arc off a lip is clear for her: the ground's real slope, anything solid, and ground she may
  * not go on. A line that is not clear all the way to a landing is not leapt; she runs over the lip instead.
  */
-export function leapClear(from: Vec, direction: Vec, speed: number, allowed: (p: Vec) => boolean, girth: number): { vertical: number } | null {
+export function leapClear(from: Vec, direction: Vec, speed: number, allowed: (p: Vec) => boolean, girth: number,
+  feature: NaturalFeature | null = null): { vertical: number } | null {
   const grade = groundGrade(from, direction, 5, 0.5);
   if (!Number.isFinite(grade) || Math.abs(grade) > 0.72) return null;
   const z = groundAt(from) + 0.04;
   const vertical = speed * grade + DOG_MOVES.leap.spring;
-  for (let t = 0.035; t <= DOG_MOVES.leap.look; t += 0.035) {
+  // A mogul's own lee face is what she leaps; it is no edge, and the arc off it is looked at to where it lands.
+  const mogul = feature?.mogul ? feature : null;
+  const own = (at: Vec): boolean => {
+    if (!mogul) return false;
+    const c = featureCoordinates(mogul, at);
+    return c.along > -mogul.runup && c.along < mogul.tail + 4 && Math.abs(c.side) <= mogul.width;
+  };
+  const look = mogul ? DOG_MOVES.leap.mogulLook : DOG_MOVES.leap.look;
+  for (let t = 0.035; t <= look; t += 0.035) {
     const at = add(from, scale(direction, speed * t));
-    if (!allowed(at) || !clearAt(at, girth + 1) || Math.abs(groundGrade(at, direction)) >= 0.84) return null;
+    if (!allowed(at) || !clearAt(at, girth + 1) || (!own(at) && Math.abs(groundGrade(at, direction)) >= 0.84)) return null;
     if (z + vertical * t - (DOG_MOVES.gravity * t * t) / 2 <= groundAt(at)) return t >= 0.105 ? { vertical } : null;
   }
   return null;

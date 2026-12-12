@@ -268,7 +268,7 @@ export class MoxiePlayer {
       const feature = crossedFeature(m.pos, add(m.pos, scale(direction, speed * dt)), direction, speed, true);
       // The whole likely arc is checked first, against the actual ground slope and the existing solid geometry.
       // The player can still steer, but a newly closed or obstructed line below ends the jump safely.
-      const leap = feature ? leapClear(m.pos, direction, speed, allowed, MOXIE.girth) : null;
+      const leap = feature ? leapClear(m.pos, direction, speed, allowed, MOXIE.girth, feature) : null;
       if (leap) {
         this.featureFlight = { z: groundAt(m.pos) + 0.04, vertical: leap.vertical, distance: 0 };
         c.jumpHeight = 0.04;
