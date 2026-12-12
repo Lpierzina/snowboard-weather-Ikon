@@ -79,6 +79,8 @@ export const DOG_MOTION_HAPTICS: Record<DogMotion, HapticPatternId> = {
   land: 'dog-land',
   scent: 'moxie-scent',
   guest: 'moxie-find',
+  dive: 'dog-land',
+  surface: 'dog-bound',
 };
 
 /**

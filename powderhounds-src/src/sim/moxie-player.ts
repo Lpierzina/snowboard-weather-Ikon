@@ -3,10 +3,11 @@ import { LEAD_RESPONSE } from './control';
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, scale, sub } from './geometry';
 import { crossedFeature } from './natural-features';
+import { type DogDive, diveClear, leapClear, moveSpeedCap, startDive, stepMove } from './dog-moves';
 import { clearAt, moveThrough, terrainAt } from './obstacles';
 import { slopeAt } from './relief';
 import { zoneAt } from './resort';
-import { groundAt, groundGrade } from './ride-air';
+import { groundAt } from './ride-air';
 import type { MoxieBrain, MoxieContext, ScentTarget } from './search';
 import { MOXIE, holdMoxieAlert } from './search';
 import type { SnowField } from './snow';
@@ -29,6 +30,8 @@ export class MoxiePlayer {
   private pressed: Partial<Record<Action, boolean>> = {};
   private jumpSpeed = 0;
   private featureFlight: { z: number; vertical: number; distance: number } | null = null;
+  /** A dive into the powder under way (see dog-moves.ts): A pressed while she sprints through soft snow. */
+  private dive: DogDive | null = null;
   private handoff = 0;
   private orbitGrace = 0;
   private nextPulse = 0;
@@ -54,6 +57,8 @@ export class MoxiePlayer {
     this.release();
     this.handoff = this.jumpSpeed = 0;
     this.featureFlight = null;
+    this.dive = null;
+    s.moxie.height = 0;
     this.sitting = false;
     const c = s.control.moxie;
     this.clearDig(c);
@@ -66,6 +71,11 @@ export class MoxiePlayer {
   transfer(s: MissionState): void {
     this.release();
     this.sitting = false;
+    // A dive is finished where it is: she comes up on her feet, whoever has her next.
+    if (this.dive) {
+      this.dive = null;
+      s.moxie.height = 0;
+    }
     const c = s.control.moxie;
     if (s.control.owner === 'moxie') {
       c.heading = Math.atan2(s.moxie.facing.y, s.moxie.facing.x);
@@ -222,10 +232,11 @@ export class MoxiePlayer {
     return Math.round(clamp(best + texture * Math.min(1, best * 4), 0, 1) * 12) / 12;
   }
 
-  private motion(s: MissionState, snow: SnowField, input: DogInput, focus: boolean, jump: boolean, dt: number,
+  private motion(s: MissionState, snow: SnowField, input: DogInput, focus: boolean, jumpPressed: boolean, dt: number,
     allowed: (pos: Vec) => boolean, emit: (e: SimEvent) => void): void {
     const c = s.control.moxie;
     const m = s.moxie;
+    let jump = jumpPressed;
     const strength = Math.min(1, length(input));
     const steering = strength > 0.08;
     const forward = steering ? scale(input, 1 / length(input)) : m.facing;
@@ -246,36 +257,31 @@ export class MoxiePlayer {
     const v = scale(m.facing, steering ? strength * top : 0);
     const blend = 1 - Math.exp(-dt * (steering ? 5.2 : 8.5));
     c.velocity = add(c.velocity, scale(sub(v, c.velocity), blend));
+    // Under the snow in a dive the powder holds her back.
+    const cap = moveSpeedCap(this.dive);
+    if (length(c.velocity) > cap) c.velocity = scale(c.velocity, cap / length(c.velocity));
 
     const speed = length(c.velocity);
-    if (!focus && steering && !this.featureFlight && c.jumpHeight <= 0 && speed >= 34
-      && (s.phase === 'day-off' || s.phase === 'practice')) {
+    if (!focus && steering && !this.featureFlight && !this.dive && c.jumpHeight <= 0 && speed >= 34
+      && (s.phase === 'day-off' || s.phase === 'practice' || s.phase === 'heli-drop')) {
       const direction = scale(c.velocity, 1 / speed);
       const feature = crossedFeature(m.pos, add(m.pos, scale(direction, speed * dt)), direction, speed, true);
-      if (feature) {
-        const grade = groundGrade(m.pos, direction, 5, 0.5);
-        const z = groundAt(m.pos) + 0.04;
-        const vertical = speed * grade + 22;
-        // Check the whole likely arc, including the actual ground slope and the existing solid geometry.
-        // The player can still steer, but a newly closed or obstructed line below ends the jump safely.
-        let safe = Number.isFinite(grade) && Math.abs(grade) <= 0.72;
-        let lands = false;
-        for (let t = 0.035; safe && t <= 0.84; t += 0.035) {
-          const at = add(m.pos, scale(direction, speed * t));
-          safe = allowed(at) && clearAt(at, MOXIE.girth + 1) && Math.abs(groundGrade(at, direction)) < 0.84;
-          if (safe && z + vertical * t - JUMP_GRAVITY * t * t / 2 <= groundAt(at)) {
-            lands = t >= 0.105;
-            break;
-          }
-        }
-        if (safe && lands) {
-          this.featureFlight = { z, vertical, distance: 0 };
-          c.jumpHeight = 0.04;
-        }
+      // The whole likely arc is checked first, against the actual ground slope and the existing solid geometry.
+      // The player can still steer, but a newly closed or obstructed line below ends the jump safely.
+      const leap = feature ? leapClear(m.pos, direction, speed, allowed, MOXIE.girth) : null;
+      if (leap) {
+        this.featureFlight = { z: groundAt(m.pos) + 0.04, vertical: leap.vertical, distance: 0 };
+        c.jumpHeight = 0.04;
       }
     }
-    if (jump && c.jumpHeight <= 0 && !this.featureFlight && !this.digTarget && !focus) this.jumpSpeed = 25;
-    if (!this.featureFlight && (c.jumpHeight > 0 || this.jumpSpeed > 0)) {
+    // A pressed at a sprint through soft snow is a dive: up, nose first into the powder, and out again a metre on.
+    if (jump && sprint && speed > 0 && !this.dive && c.jumpHeight <= 0 && !this.featureFlight && !this.digTarget && !focus
+      && diveClear(m.pos, scale(c.velocity, 1 / speed), speed, (p) => snow.surfaceAt(p), allowed, MOXIE.girth)) {
+      this.dive = startDive();
+      jump = false;
+    }
+    if (jump && c.jumpHeight <= 0 && !this.featureFlight && !this.dive && !this.digTarget && !focus) this.jumpSpeed = 25;
+    if (!this.featureFlight && !this.dive && (c.jumpHeight > 0 || this.jumpSpeed > 0)) {
       c.jumpHeight = Math.max(0, c.jumpHeight + this.jumpSpeed * dt);
       this.jumpSpeed -= JUMP_GRAVITY * dt;
       if (c.jumpHeight === 0) {
@@ -324,8 +330,21 @@ export class MoxiePlayer {
         emit({ kind: 'moxie-motion', cue: 'land' });
       }
     }
+    if (this.dive) {
+      const step = stepMove(this.dive, m.pos, dist(from, m.pos), dt);
+      if (step.entered) emit({ kind: 'moxie-motion', cue: 'dive' });
+      if (step.surfaced) emit({ kind: 'moxie-motion', cue: 'surface' });
+      c.jumpHeight = Math.max(0, this.dive.height);
+      m.height = this.dive.height;
+      if (step.done) {
+        this.dive = null;
+        c.jumpHeight = 0;
+        emit({ kind: 'moxie-motion', cue: 'land' });
+      }
+    }
+    if (!this.dive) m.height = c.jumpHeight;
     m.moving = c.speed > 1;
-    c.gait = c.jumpHeight > 0 ? 'jump' : focus && c.speed <= FOCUS_SPEED * 1.14 ? 'sniff' : c.speed < 1 ? 'idle'
+    c.gait = this.dive && this.dive.height <= 0 ? 'bound' : c.jumpHeight > 0 ? 'jump' : focus && c.speed <= FOCUS_SPEED * 1.14 ? 'sniff' : c.speed < 1 ? 'idle'
       : bank ? 'climb' : c.speed < 39 ? 'walk' : c.speed < 79 ? 'trot'
       : powder ? 'bound' : sprint ? 'sprint' : 'run';
     if (c.gait === 'bound' && s.clock.shift >= this.nextPulse) {

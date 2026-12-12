@@ -207,6 +207,11 @@ export interface MoxieView {
   sends: number;
   /** Metres covered while actively searching; deterministic test and debrief instrumentation. */
   searchDistance: number;
+  /**
+   * Off her feet (see dog-moves.ts): how high over the snow she is in a leap or a dive's arcs, and how deep in it,
+   * negative, while she is under it. Absent or 0: on her feet.
+   */
+  height?: number;
 }
 
 export type SearchMarkerKind = 'alert' | 'interest' | 'cleared' | 'clue-found' | 'strike';
@@ -478,7 +483,7 @@ export type SimEvent =
   | { kind: 'slide'; zoneId: ZoneId; slideKind: SlideState['kind'] }
   | { kind: 'blast'; zoneId: ZoneId; tool: MitigationRecord['tool'] }
   | { kind: 'moxie'; cue: 'send' | 'resume' | 'clue' | 'alert' | 'interest' | 'no-scent' | 'recall' | 'tired' | 'ready' | 'bark' | 'dig' }
-  | { kind: 'moxie-motion'; cue: 'bound' | 'land' | 'scent' | 'guest' }
+  | { kind: 'moxie-motion'; cue: 'bound' | 'land' | 'scent' | 'guest' | 'dive' | 'surface' }
   | { kind: 'probe'; reading: ProbeReading }
   | { kind: 'dig' }
   | { kind: 'found' }

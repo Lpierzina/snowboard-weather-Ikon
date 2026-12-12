@@ -1192,8 +1192,8 @@ export class WorldScene extends Phaser.Scene {
     } else if (chase && (ready || held || this.chaseMix > 0)) {
       const rigStart = performance.now();
       const d = c.moxie;
-      const jump = played && !lead ? d.jumpHeight : 0;
-      const dogJump = played ? d.jumpHeight : 0;
+      const dogJump = s.moxie.height ?? (played ? d.jumpHeight : 0);
+      const jump = played && !lead ? Math.max(0, dogJump) : 0;
       if (dogJump !== this.chaseJump) this.chaseRise = dogJump - this.chaseJump;
       this.chaseJump = dogJump;
       chase.renderer.setDetail(detail);
@@ -1318,6 +1318,9 @@ export class WorldScene extends Phaser.Scene {
   private chaseGait(s: MissionState): DogGait {
     const m = s.moxie;
     if (s.control.owner === 'moxie') return s.control.moxie.gait;
+    // Following on her own: in the air off a lip or a mogul, or bounding through the snow in a dive.
+    if ((m.height ?? 0) > 0) return 'jump';
+    if ((m.height ?? 0) < 0) return 'bound';
     const barking = m.barkAge < 0.55;
     if (m.state === 'alert') return barking ? 'bark' : 'dig';
     if (m.state === 'interest' || m.state === 'clue') return barking ? 'bark' : 'sniff';
@@ -1385,7 +1388,8 @@ export class WorldScene extends Phaser.Scene {
     const heading = rack && pose ? pose.heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
     // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
     const solid = (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
-    const jump = played ? d.jumpHeight : 0;
+    // Over the snow in a leap, or under it (negative) in a dive: the solid dog is drawn there, and the snow hides her.
+    const jump = m.height ?? (played ? d.jumpHeight : 0);
     if (solid) {
       chase.mesh.build({
         gait: sledDog ? 'sit' : this.chaseGait(s),
@@ -1432,7 +1436,7 @@ export class WorldScene extends Phaser.Scene {
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
       subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow },
-      dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog ? Math.max(0.25, 1 - jump * 0.12) : 0, mesh: solid ? chase.mesh : null },
+      dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
       dig: { x: m.pos.x + cos * 13 * FIGURE.follow, y: m.pos.y + sin * 13 * FIGURE.follow, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
       overlay: chase.overlay,
@@ -3244,11 +3248,14 @@ export class WorldScene extends Phaser.Scene {
       const stepping = m.moving && dog !== 'alert' && dog !== 'investigate' && dog !== 'dig';
       this.characters.dog(this.moxie, this.actorHeading(m.pos, m.facing), dog, stepping ? this.moxieStride % 1 : undefined);
     }
-    this.place(this.moxie, m.pos, fk);
-    this.moxie.setVisible(!seated);
+    // Off her feet: over the snow in a leap, and under it, out of sight, in a dive.
+    const dogHeight = m.height ?? 0;
+    const under = dogHeight < -4;
+    this.place(this.moxie, m.pos, fk, false, Math.max(0, dogHeight));
+    this.moxie.setVisible(!seated && !under);
     this.dogShuttle.setVisible(!!m.shuttle);
     if (m.shuttle) this.place(this.dogShuttle, m.pos, Math.min(k, 2.6) * 0.72, f.moxie < 0);
-    this.contactShadow(this.dogShadow, m.pos, m.shuttle ? k : fk, m.shuttle ? 1.5 : 0.86, dog === 'bound' ? 0.58 : 0.82, !seated || !!m.shuttle);
+    this.contactShadow(this.dogShadow, m.pos, m.shuttle ? k : fk, m.shuttle ? 1.5 : 0.86, dog === 'bound' ? 0.58 : 0.82, (!seated && !under) || !!m.shuttle);
     this.moxieBubble.setVisible(!!bubble && !seated);
     if (bubble) {
       this.setFrame(this.moxieBubble, bubble);
@@ -4056,7 +4063,7 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     // Off the snow in a jump she leaves no prints and wades through nothing; both pick up again where she lands.
-    if (s.control.moxie.jumpHeight > 0) return;
+    if (s.control.moxie.jumpHeight > 0 || (s.moxie.height ?? 0) !== 0) return;
     const surface = this.app.sim.snow.surfaceAt(m.pos);
     const soft = surface === 'powder' || surface === 'deep' || surface === 'tracked';
     const facing = Math.hypot(m.facing.x, m.facing.y) > 0.1 ? m.facing : { x: 0, y: 1 };
@@ -5656,6 +5663,12 @@ export class WorldScene extends Phaser.Scene {
         if (event.cue === 'land') {
           const m = this.app.sim.state.moxie;
           this.kickSnow(m.pos, m.facing, 6 + this.moxieSpeed * 0.2, KICKED.moxie, 0.8);
+        }
+        // Nose first into the powder, and up out of it again: a burst of it each time.
+        if (event.cue === 'dive' || event.cue === 'surface') {
+          const m = this.app.sim.state.moxie;
+          this.burst(m.pos, this.app.settings.reducedMotion ? 1 : 3, event.cue === 'dive' ? 46 : 36, 1.1);
+          this.kickSnow(m.pos, m.facing, 10 + this.moxieSpeed * 0.25, KICKED.moxie, 1.2);
         }
         break;
       case 'snowmobile':

@@ -56,7 +56,8 @@ import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mou
 import { FANG, GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
 import { cliffMargin, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
 import { EXPERT, bypassPoint, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
-import { featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
+import { crossedFeature, featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
+import { type DogMove, diveClear, leapClear, moveHeight, moveSpeedCap, startDive, startLeap, stepMove } from './dog-moves';
 import { scoreTrick } from './tricks';
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
@@ -414,6 +415,10 @@ export class HeliDropSim extends MissionSim {
   private readonly defs: HeliGuestDef[];
   private readonly conditions: WildConditions;
   private readonly riders: Rider[];
+  /** Moxie's leap or dive under way while she follows on her own (see dog-moves.ts), and when she may dive again. */
+  private dogMove: DogMove | null = null;
+  private dogDiveAt = 0;
+  private dogDives = 0;
   private legs: Leg[] = [];
   private trail: Vec[] = [];
   private trailArc: number[] = [];
@@ -2913,6 +2918,7 @@ export class HeliDropSim extends MissionSim {
     // On the descent, following on her own, Moxie is the sweep: she keeps behind the last guest, not at the Lead's
     // heel, so nobody at the back is ever out of sight of the team. Sent to search, she goes where she is sent.
     const sweep = this.sweepAnchor();
+    const from = { ...s.moxie.pos };
     this.stepMoxieControl(dt, {
       playerPos: sweep?.pos ?? p.pos, playerFacing: sweep?.facing ?? p.facing, playerMode: p.mode, catPos: s.cat.pos,
       truth: this.moxieTruth(),
@@ -2931,7 +2937,56 @@ export class HeliDropSim extends MissionSim {
       },
     });
     this.stepMoxieResume();
+    this.stepMoxieMoves(from, dt);
     if (sweep && s.moxie.state === 'heel') s.moxie.cue = `Sweeping behind ${sweep.name}`;
+  }
+
+  /**
+   * Following the group down on her own, Moxie takes the moguls and lips in her way as a leap, and every so often
+   * dives into the powder and comes up a metre or so on, in stride with the group. Played, she does both herself
+   * (see moxie-player.ts): this is only while the Lead has the controls.
+   */
+  private stepMoxieMoves(from: Vec, dt: number): void {
+    const s = this.state;
+    const m = s.moxie;
+    const following = this.hd.stage === 'descent' && s.control.owner === 'lead' && (m.state === 'heel' || m.state === 'returning')
+      && !m.aboard && !this.hd.moxieAboard;
+    if (!following) {
+      this.dogMove = null;
+      m.height = 0;
+      return;
+    }
+    let moved = dist(from, m.pos);
+    const dir = moved > 0.01 ? scale(sub(m.pos, from), 1 / moved) : m.facing;
+    if (!this.dogMove && moved > 0.01 && dt > 0) {
+      const speed = moved / dt;
+      // The whole mountain is hers to cross (see dogGroundOpen), but never a leap or a dive toward a cliff's edge.
+      const allowed = (p: Vec) => !lethalCliffAt(p) && (cliffMargin(p)?.gap ?? Infinity) > 60;
+      const lip = crossedFeature(from, m.pos, dir, speed, true);
+      const leap = lip ? leapClear(from, dir, speed, allowed, MOXIE.girth) : null;
+      if (lip && leap) this.dogMove = startLeap(from, leap.vertical, lip.id);
+      else if (s.clock.shift >= this.dogDiveAt && diveClear(m.pos, dir, speed, (p) => this.snow.surfaceAt(p), allowed, MOXIE.girth)) {
+        this.dogMove = startDive();
+        this.dogDiveAt = s.clock.shift + stream(this.scenario.seed, `moxie-dive-${this.dogDives++}`).range(5, 10);
+      }
+    }
+    if (this.dogMove) {
+      // Under the snow the powder holds her back: she covers less of the way this step, and catches up after.
+      const cap = moveSpeedCap(this.dogMove) * dt;
+      if (moved > cap) {
+        m.pos = add(from, scale(dir, cap));
+        moved = cap;
+      }
+      const step = stepMove(this.dogMove, m.pos, moved, dt);
+      if (step.entered) this.emit({ kind: 'moxie-motion', cue: 'dive' });
+      if (step.surfaced) this.emit({ kind: 'moxie-motion', cue: 'surface' });
+      if (step.done) {
+        if (this.dogMove.kind === 'leap' && this.dogMove.distance > 5) s.control.moxie.featureJumps++;
+        this.dogMove = null;
+        this.emit({ kind: 'moxie-motion', cue: 'land' });
+      }
+    }
+    m.height = this.dogMove ? moveHeight(this.dogMove, m.pos) : 0;
   }
 
   /** Where Moxie sweeps from: the last guest on the Lead's track, while the Lead has the controls on the descent. */
