@@ -134,6 +134,7 @@ A is contextual, by what the rider is doing:
 - **In the air:** a trick. The left stick picks it: neutral, up, either side or down. A skier has Mute Grab, Spread Eagle, 360 and Tweak. A snowboarder has Indy Grab, Method, Frontside 360 and Tweaked Air.
 - **At a lip, moving:** a pop: a bigger launch than rolling off.
 - **A downed log ahead, moving (Heli-Drop):** **Hop the log**. The hop is armed when A is pressed and fires at the right moment for the Lead's speed. The kick comes from the ground under the flight, so the rider clears the trunk (`hopKick`, `hopNow` in `src/sim/heli-freeride.ts`). An airborne rider passes over a log's real footprint; there is no scripted animation. Guests following the Lead's track hop the same log the same way, with the same physics. The panel's A label says **Hop the log** when it applies.
+- **A powder mogul ahead, moving (Heli-Drop):** **Pop the mogul**. The panel names a mogul ahead from up to `max(40, speed × 1.6)` units out. A press there arms the pop for 2.5 s, and the pop fires as the rider reaches the lip (`armedPop` in `src/sim/heli-drop.ts`). Unpopped, a mogul is ridden over; popped, it throws the rider into the air like a small kicker (`mogulPopKick` in `src/sim/ride-air.ts`), and A in the air is a trick as usual.
 - **Moving on the flat (Heli-Drop):** **Skate-hop**: a skate with a small pop that adds speed, up to a skier's or a boarder's skating limit, with a short cooldown.
 - **Stopped, or slow on the resort:** a pole push or skate.
 
@@ -151,6 +152,37 @@ Five drops sit on or beside the advanced and expert lines: Glacier Step, Apron L
 - popped, about 0.45 s, landing clean.
 
 `tests/heli-freeride.spec.ts` checks the shape of every drop and that a roll-off lands clean.
+
+#### The icy apron at the foot of the Black Fang
+
+The bottom of the Black Fang couloir is **ice**, from y 2,380 to 150 units past the couloir's mouth (`FANG_ICE`, `onCouloirIce` in `src/sim/wild-mountain.ts`). It is a new snow surface, `icy` (`SNOW.icy` in `src/sim/snow.ts`):
+
+- it glides faster than any other surface (glide 1.24) and drags least;
+- it grips worst (0.55), so turning there is hard;
+- it is never tracked out, and it is no landing: a jump that lands on it is judged harder (`judgeJump`).
+
+Every rider picks up speed on it. The guests let themselves run about 26 faster than their couloir pace while on the ice (`GROUP.iceRun`), and the powder below slows them again. `tests/heli-moguls.spec.ts` checks the guests run faster on the ice than in the narrows, and slower again on the apron below. The ice is tinted blue-grey on the map and in the Follow camera, and the ride panel reads **Icy**.
+
+#### Natural powder moguls
+
+**126 powder moguls** sit in small fields of three beside the routes' lines (`WILD_MOGULS`, `placeMoguls` in `src/sim/wild-mountain.ts`). Each is a hump about 0.8 m high with a run-up and a lee. They are placed by a seeded stream, and only:
+
+- on open snow;
+- out of the couloir and off its ice;
+- clear of rock, drops, lethal cliffs (at least 220 units), the big jumps, the stops and the landing zones.
+
+The Follow camera paints each with a bright windward face and a blue lee, so a field reads from a distance.
+
+- **The Lead pops them with A**, with or without the group nearby, and can throw a trick off one.
+- **The guests take them on their own,** with no call from the Lead. A guest who wants a mogul checks their speed down to a pace the landing suits and re-checks the landing at the lip; at the wrong speed they ride over it. A guest with the airtime for it, by the forecast flight, sometimes throws a grab. Their air is drawn: the figure leaves the snow with its shadow shrinking under it. A mogul is not a "call": nothing goes in the leadership record and the Lead does not have to show it.
+- **The AI Lead pops the moguls on its line** while the player is Moxie.
+
+#### Moxie's leaps and powder dives
+
+- **Leaps.** Moxie leaps the moguls and the dog-sized lips, both following the group and when you play her. She leaps only when the whole arc is clear: no tree or rock, no steep ground beyond the mogul itself, nothing near a cliff's edge (`leapClear` in `src/sim/dog-moves.ts`). At a lope she can leap about four moguls in five; the rest have trees or steep ground beyond them.
+- **Powder dives.** Following the group in powder, every 5–10 s she dives: nose first into the snow, under it for about 1.4 m, and out again in a bound, in stride with the group. Played, **Sprint + Jump in soft snow is a dive**; anywhere else Jump is her usual hop. A dive is refused toward a cliff, into trees or rock, or onto snow that isn't soft.
+
+Under the snow the map hides her and her shadow, and the Follow camera clips her at the snow line: only her ear tips and the tip of her tail show above the powder. Moxie is never hurt by a leap or a dive.
 
 #### The Rim Cliffs: huck them, with a trick
 
@@ -218,7 +250,7 @@ The panel shows what the AI Lead is doing and why it is waiting.
 
 #### The Wild Mountain minimap
 
-The minimap on the Wild Mountain is its own (`src/ui/wild-minimap.ts`). It shows:
+The minimap on the Wild Mountain is its own (`src/ui/wild-minimap.ts`). It sits **beside the right-hand column, to its left**, not under the route panel. The panel's decisions, Hold, Follow me and the pace, are never pushed below the screen, and the player does not have to scroll to see them (`.minimap--wild` in `src/ui/hud.css`). It shows:
 
 - the ground, the line, the stops and the landing zones;
 - the group;
@@ -307,6 +339,8 @@ The aircraft adds these controller patterns:
 - `heli-downwash`
 - `heli-shutdown`
 
+Moxie's powder dive uses her existing patterns: going in is `dog-land`, and coming out is `dog-bound`.
+
 On the Wild Mountain, a lethal-cliff warning is three short taps, with a 2.6 s cooldown. The Lead going over a cliff (`expedition-ended`) is a single 120 ms low pulse. Neither is a long or repeating rumble.
 
 Each one sits below every alert in priority, so a guest separation or Moxie's alert always comes through over the rotor. They are played through the existing haptics service and its settings. `scripts/heli-check.mjs` checks that the game asks the Gamepad API's `vibrationActuator` for effects during the flight. **Physical Xbox vibration has not been verified on real hardware.**
@@ -351,6 +385,7 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
 
 ## Tests
 
+- **`tests/heli-moguls.spec.ts`** (12): the ice's place and its snow; guests faster on the ice and slower below it; where moguls are placed and their humps; A pops the Lead higher than rolling over a mogul; guests launch, grab and land cleanly off moguls with no calls; the dive's phases and where a dive is allowed; following Moxie dives, surfaces and leaps in stride with the group; played Moxie dives on Sprint + Jump and leaps a mogul; she can leap most moguls, none toward a lethal cliff.
 - **`tests/wild-mountain.spec.ts`** (11): region isolation, the resort unchanged, the Wild Mountain's vertical, collision, snow, scenery and routes.
 - **`tests/heli-drop-plan.spec.ts`** (12): guests, checks, GPS ≠ transceiver, helipad site, weather determinism, holds, landing-zone wind closures, route and couloir eligibility, the bonus rules.
 - **`tests/heli-drop.spec.ts`** (17): one test per behaviour:
@@ -514,4 +549,6 @@ These parts are not done, or are done only in part:
 6. **The freeride captures are set up by placement.** `scripts/heli-freeride-captures.mjs` puts the party at each feature (the Apron Ledge, a cliff lip, the timber) and then plays it with the simulated pad. The cliff, drop and trick physics are the game's own, but the run between them is not ridden. `scripts/heli-check.mjs --rest` rides the whole descent.
 7. **One test is load-sensitive.** In `tests/riding.spec.ts`, "holding the pace down..." once took 5.2 s, over its 5 s limit, while the full suite was running. It passes alone and on reruns. It is unrelated to this change, and its assertion was not weakened.
 8. **Follow-camera performance on real GPUs** has not been measured; the figures above are SwiftShader's.
-9. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
+9. **Mogul tricks are the same held poses.** A guest's grab off a mogul is drawn as the air pose, not a distinct grab animation (see item 1).
+10. **The `?speed=` debug multiplier can skip a mogul.** At three times speed one frame's step can carry Moxie past a lip's catch box, so she runs over it. At normal speed the steps are a few units and she leaps it.
+11. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
