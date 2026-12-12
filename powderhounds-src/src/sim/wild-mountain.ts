@@ -251,6 +251,22 @@ export function onCouloirIce(p: Vec): boolean {
   return Math.abs(p.x - fangCentre(p.y)) <= half * (0.5 + 0.5 * tongue);
 }
 
+/** The ice's outline, for a view to paint: down the couloir's left side to the tongue's tip, and back up its right. */
+export function couloirIceOutline(step = 20): Vec[] {
+  const left: Vec[] = [];
+  const right: Vec[] = [];
+  const end = FANG.bottom + FANG_ICE.runout;
+  for (let y: number = FANG_ICE.from; y <= end; y = Math.min(end, y + step)) {
+    const half = fangHalf(Math.min(y, FANG.bottom)) + 14;
+    const tongue = y > FANG.bottom ? 1 - (y - FANG.bottom) / FANG_ICE.runout : 1;
+    const w = half * (0.5 + 0.5 * tongue);
+    left.push({ x: fangCentre(y) - w, y });
+    right.push({ x: fangCentre(y) + w, y });
+    if (y === end) break;
+  }
+  return [...left, ...right.reverse()];
+}
+
 // --- relief ------------------------------------------------------------------
 
 function crestY(x: number): number {
@@ -759,9 +775,9 @@ export const MOGUL = {
   perField: 3,
   /** The size of one: half width, run-up, tail, rise. And the least speed it launches from. */
   width: 13,
-  runup: 18,
-  tail: 22,
-  rise: 2.3,
+  runup: 22,
+  tail: 26,
+  rise: 4,
   minSpeed: 24,
   /** Clearances. */
   apart: 46,

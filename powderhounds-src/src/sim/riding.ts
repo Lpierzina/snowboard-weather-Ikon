@@ -961,7 +961,9 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   }
   if (r.speed >= POP_SPEED && !out.landing && !input.target && brake < 0.12 && !skid && Math.abs(r.lean) < 0.58 && r.pushPose <= 0) {
     const facing = { x: hx, y: hy };
-    const feature = input.naturalJumps ? crossedFeature(from, to, facing, r.speed) : null;
+    const crossed = input.naturalJumps ? crossedFeature(from, to, facing, r.speed) : null;
+    // A powder mogul is ridden over, the legs taking the hump, unless it is popped: only a pop takes off from one.
+    const feature = crossed?.mogul && !pop ? null : crossed;
     // Popped at a powder mogul's lip: a pop off the mogul, the spring of the pop and of the hump together. Only a
     // mogul's: popping at any other lip is as it always was.
     const near = pop && input.naturalJumps && !feature ? featureAhead(from, facing, MOGUL_POP.reach) : null;

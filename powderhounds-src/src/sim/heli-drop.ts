@@ -134,8 +134,13 @@ export const GROUP = {
   couloirSpeed: 38,
   /** On the ice at the couloir's foot an edge will not hold that pace: it runs this much faster before the brake bites. */
   iceRun: 26,
-  /** How far before a powder mogul's lip a guest reads it again, and the share of a clean landing's impact they will take there. */
-  mogulRecheck: 30,
+  /**
+   * A powder mogul: the speed a guest sets themselves up to hit it at, checking down to it on the way in; how far
+   * before its lip they read it again, at the speed they really have; and the share of a clean landing's impact they
+   * will take there.
+   */
+  mogulSpeed: 48,
+  mogulRecheck: 12,
   mogulImpact: 0.95,
   /** Seconds of track ahead a guest reads for the couloir's entrance. */
   couloirLook: 2.5,
@@ -1697,9 +1702,11 @@ export class HeliDropSim extends MissionSim {
     const tight = terrainAt(s.player.pos) !== 'rideable' || forest > GROUP.ai.dense || inCouloir(s.player.pos);
     const limit = (tight ? GROUP.ai.tight : forest > 0.3 ? GROUP.ai.light : GROUP.ai.open) * (hd.order === 'slow' ? GROUP.slowPace : 1);
     const aim = stopping || jumping || ride.air ? (stopping ? s.player.pos : goal) : wayAround(s.player.pos, goal);
+    // A powder mogul it is going for, it pops at the lip, as a player does with A.
+    const mogulLip = jumping && !ride.air ? featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, ride.speed / 60 + 2) : null;
     const out = stepRide(ride, {
       steer: stopping ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: stopping || ride.speed > (jumping ? Math.max(limit, 40) : limit), target: null, through: true,
-      pace: GROUP.aiPace, naturalJumps: jumping || !!ride.air,
+      pace: GROUP.aiPace, naturalJumps: jumping || !!ride.air, pop: !!mogulLip?.mogul,
     }, this.snow, dt);
     this.leadRode(out);
     s.player.pos = { ...ride.pos };
@@ -2176,6 +2183,8 @@ export class HeliDropSim extends MissionSim {
         if (forecastFlight(call.feature, ride.speed).impact > CLEAN_IMPACT * GROUP.mogulImpact) call.take = false;
       }
       if (jump && call && !call.take) jump = false;
+      // Setting up for it: down to the speed they meant to hit it at, and off the brake before the lip.
+      if (jump && call?.feature.mogul && !ride.air && ride.speed > GROUP.mogulSpeed + 2 && featureCoordinates(call.feature, ride.pos).along < -GROUP.mogulRecheck) brake = true;
       // Going for a powder mogul, they pop it at its lip, as the Lead does with A.
       const at = jump && call?.feature.mogul && !ride.air ? featureCoordinates(call.feature, ride.pos).along : null;
       const pop = at !== null && at > -(ride.speed / 60 + 2) && at < 0;
@@ -2259,8 +2268,10 @@ export class HeliDropSim extends MissionSim {
       return c.along > -2 && c.along < 70 && Math.abs(c.side) < f.width + 12;
     })());
     const wobble = stream(this.scenario.seed, `jump-${g.id}-${f.id}-${hd.drops}`).range(-1, 1);
-    // The speed they would carry to the lip: what they have, up to what their pace on this ground gives.
-    const speed = Math.max(ride.speed, Math.min(ride.speed + 8, f.minSpeed + 6));
+    // The speed they would carry to the lip: what they have, up to what their pace on this ground gives. A powder
+    // mogul they set themselves up for: they will check down to a speed for it on the way in (see stepGuests).
+    const speed = f.mogul ? Math.max(f.minSpeed + 6, Math.min(ride.speed + 8, GROUP.mogulSpeed))
+      : Math.max(ride.speed, Math.min(ride.speed + 8, f.minSpeed + 6));
     const verdict = judgeJump({
       style, feature: f, drop: isDrop(f) ? f.drop : 0, speed,
       // A powder mogul is anyone's: nobody waits for the Lead to show one.

@@ -5,7 +5,7 @@
 
 import { hash2 } from '../../sim/relief';
 import type { RegionDebris } from '../../sim/region';
-import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_SKIRT, WILD_TERRAIN, wildDebris } from '../../sim/wild-mountain';
+import { couloirIceOutline, LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_SKIRT, WILD_TERRAIN, wildDebris } from '../../sim/wild-mountain';
 import { treeFrame } from '../art/species';
 import { buildHeightfield, type FieldFrame, type Heightfield, type Sun } from '../terrain3d/heightfield';
 import { paintStructureGround, type Drape } from '../terrain3d/masks';
@@ -161,6 +161,13 @@ export function paintWildSurface(texel: number, structures: Structures, sun: Sun
     ctx.fillStyle = 'rgba(240,112,40,0.95)';
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) ctx.fillRect(z.pos.x + sx * z.pad * 0.7 - 3, z.pos.y + sy * z.pad * 0.56 - 3, 6, 6);
   }
+  // The ice at the foot of the couloir, polished blue-grey.
+  const ice = couloirIceOutline();
+  ctx.fillStyle = 'rgba(150,184,218,0.42)';
+  ctx.beginPath();
+  ice.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
   paintStructureGround(canvas, structures.shadows, structures.lights, sun, texel, true, WILD_DRAPE);
   return canvas;

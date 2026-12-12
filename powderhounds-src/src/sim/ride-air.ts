@@ -52,7 +52,7 @@ export function launchKick(speed: number, feature: { rise: number } | null): num
  * A pop at a powder mogul's lip (see MOGUL in wild-mountain.ts): how far ahead of the lip it still counts as off the
  * mogul, and how much of the mogul's rise it adds to the pop's own spring.
  */
-export const MOGUL_POP = { reach: 8, rise: 2 } as const;
+export const MOGUL_POP = { reach: 8, rise: 1 } as const;
 
 export function mogulPopKick(speed: number, mogul: { rise: number }): number {
   return launchKick(speed, null) + MOGUL_POP.rise * mogul.rise;

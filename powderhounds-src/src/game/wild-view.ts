@@ -7,7 +7,7 @@ import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { clamp } from '../sim/geometry';
 import { withRegion } from '../sim/region';
-import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_PLAY, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, inCouloir, wildDebris } from '../sim/wild-mountain';
+import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_PLAY, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, inCouloir, onCouloirIce, wildDebris } from '../sim/wild-mountain';
 import { HUCK_BANDS, LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
 import { treeFrame } from './art/species';
 
@@ -55,6 +55,8 @@ function groundSample(x: number, y: number): { snow: number[]; lit: number; rock
   // A faint cool cast with height: the high snow is wind-polished, the valley softer.
   c = mix(c, [226, 236, 248], clamp((h - 2000) / 3000, 0, 1) * 0.25);
   if (inCouloir({ x, y })) c = mix(c, [120, 132, 156], 0.2);
+  // The ice at the couloir's foot: a hard blue-grey sheen where everything that slid down it has polished it.
+  if (onCouloirIce({ x, y })) c = mix(c, [158, 186, 214], 0.45);
   return { snow: c, lit, rock: t.inRock({ x, y }) };
 }
 
