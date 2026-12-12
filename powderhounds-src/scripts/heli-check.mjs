@@ -282,13 +282,16 @@ const rode = await page.evaluate(async (rim) => {
       // At the stop the rim's call comes up; stop there and answer it.
       const offered = !!window.__powderhoundsFixture?.hd.decision;
       if ((offered || r < 70) && speed < 2) return { r, top, offered };
-      const aim = r < 150 ? rim : pointAlong(line, closestPointOnPolyline(p.pos, line).along + 90);
+      // The rim stands on a steep slope falling south, and the line runs straight through it. Keep to the line at a
+      // steady pace: steering for the rim itself from off the line side-slips the Lead past and under it, out of the
+      // stop's reach, where nobody can push back up. The call comes up as the Lead passes, and LT stops them there.
+      const aim = pointAlong(line, closestPointOnPolyline(p.pos, line).along + 90);
       const dx = aim.x - p.pos.x;
       const dy = aim.y - p.pos.y;
       const len = Math.hypot(dx, dy) || 1;
       const there = offered || r < 70;
       pad.axes = there ? [0, 0, 0, 0] : [(dx / len) * 0.8, (dy / len) * 0.8, 0, 0];
-      pad.buttons[6] = there || speed > (r < 150 ? 12 : 26) ? 1 : 0;
+      pad.buttons[6] = there || speed > (r < 360 ? 16 : 26) ? 1 : 0;
       pad.buttons[0] = !there && speed < 6 ? 1 : 0;
       await new Promise(requestAnimationFrame);
     }
