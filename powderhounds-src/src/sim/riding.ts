@@ -601,7 +601,7 @@ export const HIKE = {
   climb: 3.2,
   descend: 0.9,
   /** Soft snow is slower going on foot. */
-  surface: { groomed: 1, tracked: 0.96, 'wind-packed': 0.94, powder: 0.84, deep: 0.7 } as Record<Surface, number>,
+  surface: { groomed: 1, tracked: 0.96, 'wind-packed': 0.94, powder: 0.84, deep: 0.7, icy: 0.9 } as Record<Surface, number>,
   /** Effort, 0..1: full at this uphill grade. */
   hardAt: 0.6,
   /** The slowest a stick pushed a little way walks anyone, as a share of the pace the ground allows. */

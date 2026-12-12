@@ -23,7 +23,7 @@ const wrap = (a: number): number => {
 };
 
 /** How deep a machine sits and how much snow it throws on each kind of surface: 0 packed to 1 deep. */
-export const SURFACE_POWDER: Record<Surface, number> = { groomed: 0.1, 'wind-packed': 0.2, tracked: 0.3, powder: 0.62, deep: 1 };
+export const SURFACE_POWDER: Record<Surface, number> = { groomed: 0.1, 'wind-packed': 0.2, tracked: 0.3, powder: 0.62, deep: 1, icy: 0.02 };
 
 /** The helmets of the tour's guests, in outfit order (art/atlas.ts): the hat of whoever is in the sled. */
 const GUEST_HATS = [0xf2c14e, 0xe8eef6, 0x5b6f96, 0x3f6ea8, 0x22324e, 0xe58fb1, 0xe5484d, 0xff9ec2, 0x2a3550, 0x49d6c4] as const;

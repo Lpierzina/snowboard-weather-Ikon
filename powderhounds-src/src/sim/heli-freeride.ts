@@ -111,6 +111,7 @@ export function judgeJump(input: JumpCallInput): JumpCall {
   // What this rider lands without thinking about it: their consistency and their air control, less tiredness.
   let limit = CLEAN_IMPACT * (0.62 + 0.24 * style.consistency + 0.14 * style.airControl) - 8 * input.fatigue + 2 * input.wobble;
   if (input.surface === 'wind-packed' || input.surface === 'groomed') limit -= 5;
+  if (input.surface === 'icy') limit -= 9;
   if (input.surface === 'deep') limit += 3;
   // In flat light the landing cannot be read: every rider leaves more room under their limit, and in the worst of
   // it nobody airs what they cannot see.

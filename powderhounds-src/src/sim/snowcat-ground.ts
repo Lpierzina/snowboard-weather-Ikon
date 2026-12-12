@@ -105,7 +105,7 @@ export const CAT_LOW_ROPE = 'the low haul rope of the Stormline Chair';
 export const CAT_BAY_END = 'the end of the unloading bay';
 
 /** How soft each surface is under the belts: 0 packed hard to 1 deep and loose. */
-export const CAT_SURFACE_DEPTH: Record<Surface, number> = { groomed: 0.08, 'wind-packed': 0.18, tracked: 0.28, powder: 0.62, deep: 1 };
+export const CAT_SURFACE_DEPTH: Record<Surface, number> = { groomed: 0.08, 'wind-packed': 0.18, tracked: 0.28, powder: 0.62, deep: 1, icy: 0.04 };
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 

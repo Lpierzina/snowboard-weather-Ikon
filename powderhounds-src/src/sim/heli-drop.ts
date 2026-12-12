@@ -131,6 +131,8 @@ export const GROUP = {
   narrowsOut: 150,
   /** The pace a guest holds in the couloir and on the way into it, plus up to 10 more for the most precise. */
   couloirSpeed: 38,
+  /** On the ice at the couloir's foot an edge will not hold that pace: it runs this much faster before the brake bites. */
+  iceRun: 26,
   /** Seconds of track ahead a guest reads for the couloir's entrance. */
   couloirLook: 2.5,
   /** The fastest an expert guest lets it run on open snow. */
@@ -2116,7 +2118,9 @@ export class HeliDropSim extends MissionSim {
       } else if (!jump && !hold) aim = wayAround(ride.pos, aim);
       if (timber && !entering && ride.speed > GROUP.timberSpeed + 14 * style.precision) brake = true;
       // Into the couloir and down it under control, and never run away with it on the open slope above.
-      if (entering && ride.speed > GROUP.couloirSpeed + 10 * style.precision) brake = true;
+      // On the ice at the bottom the edges cannot hold that: it runs away with them until the apron's powder slows them.
+      const icy = ride.surface === 'icy';
+      if (entering && ride.speed > GROUP.couloirSpeed + 10 * style.precision + (icy ? GROUP.iceRun : 0)) brake = true;
       if (ride.speed > GROUP.openSpeed) brake = true;
       const deep = ride.surface === 'deep';
       const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1) * (deep ? style.powder : 1) * (1 - 0.15 * this.fatigue(g.id));

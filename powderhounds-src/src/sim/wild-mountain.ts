@@ -236,6 +236,21 @@ export function inCouloir(p: Vec): boolean {
   return Math.abs(p.x - fangCentre(p.y)) <= fangHalf(p.y) + 14;
 }
 
+/**
+ * The bottom of the couloir is ice: everything that slides down the Fang ends up scouring it. Where it begins, and
+ * how far past the couloir's foot it runs out onto the apron before the powder takes over again.
+ */
+export const FANG_ICE = { from: 2380, runout: 150 } as const;
+
+/** Whether a point is on the ice at the bottom of the couloir, or its tongue running out onto the apron. */
+export function onCouloirIce(p: Vec): boolean {
+  if (p.y < FANG_ICE.from || p.y > FANG.bottom + FANG_ICE.runout) return false;
+  const half = fangHalf(Math.min(p.y, FANG.bottom)) + 14;
+  // The tongue narrows to nothing as the powder of the apron closes over it.
+  const tongue = p.y > FANG.bottom ? 1 - (p.y - FANG.bottom) / FANG_ICE.runout : 1;
+  return Math.abs(p.x - fangCentre(p.y)) <= half * (0.5 + 0.5 * tongue);
+}
+
 // --- relief ------------------------------------------------------------------
 
 function crestY(x: number): number {
@@ -724,6 +739,7 @@ export function wildWindExposure(p: Vec): number {
 function wildSurface(p: Vec, windKmh: number): RegionSurface {
   if (p.y > VALLEY.from + 80) return 'powder';
   for (const id of LANDING_ZONE_IDS) if (dist(p, LANDING_ZONES[id].pos) < LANDING_ZONES[id].pad) return 'wind-packed';
+  if (onCouloirIce(p)) return 'icy';
   if (p.y > wildTreeline(p.x) || pointInPolygon(p, GHOST_GLADES)) return 'deep';
   if (windKmh >= 30 && wildWindExposure(p) >= 0.55) return 'wind-packed';
   const bowl = Math.hypot((p.x - 1150) / 760, (p.y - 2350) / 1150) < 0.9;

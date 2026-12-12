@@ -44,7 +44,7 @@ export interface RegionDebris {
   height: number;
 }
 
-export type RegionSurface = 'groomed' | 'powder' | 'deep' | 'wind-packed' | 'tracked';
+export type RegionSurface = 'groomed' | 'powder' | 'deep' | 'wind-packed' | 'tracked' | 'icy';
 
 /**
  * Everything a terrain query needs from a mountain that is not the resort. Each member answers in the
