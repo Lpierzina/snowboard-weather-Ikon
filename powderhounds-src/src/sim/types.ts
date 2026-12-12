@@ -386,6 +386,8 @@ export interface GuestState {
   hiking?: boolean;
   /** In the air off a lip, a mogul or a hop, as their own ride has them: how high, rising or falling, and tipped how far. */
   air?: { height: number; vertical: number; pitch: number };
+  /** Drawn as one of the crew rather than in a guest's outfit: Tomas, riding on his day off. */
+  look?: 'tomas';
 }
 
 export interface SlideState {

@@ -1747,6 +1747,24 @@ button:focus-visible {
 .heli__clean b {
   color: #49d6c4;
 }
+/* A Tomas day: the gap to him. Teal while it is inside the five seconds, red once it is not. */
+.heli__keepup {
+  margin: 4px 0;
+  padding: 6px;
+  border-left: 4px solid #49d6c4;
+  border-radius: 4px;
+  background: rgba(73, 214, 196, 0.12);
+}
+.heli__keepup[data-keep-up="false"] {
+  border-left-color: #e5484d;
+  background: rgba(229, 72, 77, 0.14);
+}
+.heli__keepup p {
+  margin: 0 0 3px;
+}
+.heli__gap b {
+  font-size: 1.15em;
+}
 .heli__row {
   display: flex;
   flex-wrap: wrap;

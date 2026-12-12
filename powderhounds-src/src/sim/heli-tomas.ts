@@ -1,0 +1,234 @@
+// KEEP UP WITH TOMAS: a day off on the Wild Mountain. The Lead, Moxie and Tomas fly out from the resort helipad,
+// and Tomas leads: fast, sure of himself, a different way down each lap, airing whatever he finds on it. The Lead's
+// job is to keep up. Hit a jump he hit and he eases off a moment to cheer it, which gives a little time back. At the
+// valley pickup the Lead has to be at the aircraft no more than five seconds after him.
+//
+// Pure rules: his lines, his pace, how far behind the Lead is, and the verdict. The riding itself is the game's own
+// (`stepRide`), in heli-drop.ts, as every other rider's is.
+
+import type { Vec } from './geometry';
+import { closestPointOnPolyline, polylineLength } from './geometry';
+import { CLEAN_IMPACT, forecastFlight } from './heli-freeride';
+import type { NaturalFeature } from './natural-features';
+import { stream } from './rng';
+import type { WildRoute, WildRouteId } from './wild-mountain';
+import { LANDING_ZONES, WILD_ROUTES } from './wild-mountain';
+
+/** Tunable. Speeds are the game's world units a second (× 0.72 is km/h on the speedometer). */
+export const TOMAS = {
+  /**
+   * His pace: open snow, light trees, thick timber or technical ground, and the couloir. Twice the AI Lead's
+   * (52, 40, 28) in the open: the Lead tucks to stay with him.
+   */
+  pace: { open: 105, light: 70, tight: 48, couloir: 58 },
+  /** The AI Lead (while the player is Moxie) chases at this share of his pace, off his jumps. */
+  aiShare: 0.85,
+  /** How much more speed than a standard rider he holds on any pitch: he lets it run. */
+  hold: 1.15,
+  /** On the ice at the couloir's foot he lets it run this much more, as everyone does. */
+  iceRun: 24,
+  /** Seconds he gives the Lead at the top before he drops in. */
+  dropIn: 3,
+  /** How far ahead along his line he looks for where to go. */
+  lookahead: 70,
+  /** How far off his line a jump can be and still be one he goes for, and how far ahead he sees one. */
+  jumpReach: 30,
+  jumpLook: 90,
+  /** He takes a jump only at a speed it forecasts landing at this share of a clean landing's impact, or softer. */
+  landMargin: 0.7,
+  /** A pop this far short of one of his lips counts as hitting that jump. */
+  popReach: 30,
+  /**
+   * A jump he hit, hit by the Lead or Moxie after him: he eases to this share of his pace for this long, and says
+   * so. A powder mogul is a smaller thing: a shorter ease, and a nod rather than a call on the radio.
+   */
+  ease: { share: 0.55, seconds: 7, mogul: 3 },
+  /** Within this of the valley pickup's pad is "at the copter": beside the aircraft, off its rotor disc. */
+  copter: 110,
+  /** The Lead has to be at the copter no more than this many seconds after Tomas. */
+  keepUp: 5,
+  /** Laps in the day: each a different way down. */
+  laps: 3,
+} as const;
+
+/**
+ * The fastest he takes a jump at, up to his pace, and still lands it clean; null for one he never lands clean, which
+ * he rides around. He checks his speed into a big one rather than skip it.
+ */
+export function jumpSpeed(f: NaturalFeature, pace: number): number | null {
+  const least = f.minSpeed + 4;
+  // With room to spare: the flight he forecasts is straight off the lip at that speed, and his own is near it.
+  const clean = CLEAN_IMPACT * TOMAS.landMargin;
+  for (let v = Math.max(pace, least); v >= least; v -= 2) if (forecastFlight(f, v).impact <= clean) return v;
+  return null;
+}
+
+/** One of Tomas's ways down. Every one is checked off the lethal cliffs, the rock and any climb (heli-tomas.spec.ts). */
+export interface TomasLine {
+  id: string;
+  name: string;
+  /** The route the line starts on, for the trip's record. */
+  via: WildRouteId;
+  line: readonly Vec[];
+  /** What he says at the top, before he drops in. It never gives the line away. */
+  says: string;
+}
+
+const R = WILD_ROUTES;
+/** The first `n` points of a route's line. */
+const head = (id: WildRouteId, n: number): Vec[] => R[id].line.slice(0, n).map((p) => ({ ...p }));
+/** The lower mountain every route comes down: from Confluence Bench to the valley pickup. */
+const LOWER: Vec[] = (() => {
+  const line = R['glacier-bowl'].line;
+  const at = line.findIndex((p) => p.x === 2260 && p.y === 6300);
+  return line.slice(at).map((p) => ({ ...p }));
+})();
+const fangApron = R['black-fang'].line.findIndex((p) => p.y === 3900);
+
+export const TOMAS_LINES: readonly TomasLine[] = [
+  { id: 'bowl', name: 'Glacier Bowl', via: 'glacier-bowl', line: R['glacier-bowl'].line.map((p) => ({ ...p })), says: 'Wide open and fast today. Don’t lose me in the bowl.' },
+  { id: 'spine', name: 'Eagle Spine', via: 'eagle-spine', line: R['eagle-spine'].line.map((p) => ({ ...p })), says: 'Stay on the crest behind me. Nothing off the east side.' },
+  { id: 'ghost', name: 'Timber Ghost Glades', via: 'timber-ghost', line: R['timber-ghost'].line.map((p) => ({ ...p })), says: 'Trees! Follow my track and look for the gaps, not the trunks.' },
+  { id: 'fang', name: 'Black Fang Couloir', via: 'black-fang', line: R['black-fang'].line.map((p) => ({ ...p })), says: 'Straight down the middle. Mind the ice at the bottom!' },
+  {
+    id: 'bowl-fang', name: 'Glacier Bowl, over to the Fang Foot', via: 'glacier-bowl',
+    line: [...head('glacier-bowl', 6), { x: 1700, y: 3900 }, { x: 2120, y: 4500 }, { x: 2120, y: 5000 }, { x: 2200, y: 5800 }, ...LOWER],
+    says: 'Bowl first. After that, you’ll see. Keep me in sight.',
+  },
+  {
+    id: 'fang-toe', name: 'The Fang, out to Glacier Toe', via: 'black-fang',
+    line: [...head('black-fang', fangApron + 1), { x: 1800, y: 4300 }, { x: 1620, y: 4650 }, { x: 2000, y: 5500 }, ...LOWER],
+    says: 'The Fang, and then somewhere you won’t expect. Ready?',
+  },
+  {
+    id: 'spine-fang', name: 'The Spine, down to the Fang Foot', via: 'eagle-spine',
+    line: [...head('eagle-spine', 6), { x: 2600, y: 4700 }, { x: 2120, y: 5000 }, { x: 2200, y: 5800 }, ...LOWER],
+    says: 'Crest first, then I’m cutting across. Watch where I go.',
+  },
+];
+
+/**
+ * The line Tomas takes on lap `lap` (from 1): a seeded order through all of them, so no two laps of a day share one,
+ * and a different seed is a different day.
+ */
+export function tomasLineFor(seed: string, lap: number): TomasLine {
+  const order = TOMAS_LINES.map((l) => l.id);
+  const rng = stream(seed, 'tomas-lines');
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = rng.int(0, i);
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  const id = order[(lap - 1) % order.length];
+  return TOMAS_LINES.find((l) => l.id === id) as TomasLine;
+}
+
+/** His line as the route the trip runs on: no stops, no regroups. Nobody waits for anybody today. */
+export function tomasRoute(line: TomasLine): WildRoute {
+  const base = WILD_ROUTES[line.via];
+  return { ...base, name: line.name, line: line.line, stops: [], summary: line.says, corridor: 140 };
+}
+
+/** Where a rider is along Tomas's line. */
+export function alongLine(line: readonly Vec[], p: Vec): number {
+  return closestPointOnPolyline(p, line).along;
+}
+
+export function lineLength(line: readonly Vec[]): number {
+  return polylineLength(line);
+}
+
+/** One lap's chase: where Tomas has been and when, the jumps he hit, the ones matched, and the arrivals. */
+export interface TomasRun {
+  lap: number;
+  line: string;
+  name: string;
+  /** Seconds on the shift clock he dropped in, and how far he has got along his line. */
+  startedAt: number | null;
+  along: number;
+  /** When he first reached each stretch of his line: the clock, every few units of progress. */
+  history: { t: number; along: number }[];
+  /** The jumps he aired this lap, in order. */
+  jumps: { id: string; name: string; at: number }[];
+  /** His jumps the Lead or Moxie hit after him: each one once. */
+  matched: { id: string; name: string; by: 'lead' | 'moxie'; at: number }[];
+  /** Seconds left of easing off after a matched jump. */
+  easeLeft: number;
+  /** How far behind him the Lead is: seconds (negative ahead of him) and metres along his line. */
+  gap: number | null;
+  gapUnits: number;
+  /** The clock when each reached the copter. */
+  tomasAt: number | null;
+  leadAt: number | null;
+  /** The verdict, once both are there. */
+  result: TomasResult | null;
+}
+
+export interface TomasResult {
+  /** Seconds the Lead was behind Tomas at the copter; negative is ahead of him. */
+  gap: number;
+  keptUp: boolean;
+  matched: number;
+  jumps: number;
+  line: string;
+}
+
+export function newTomasRun(lap: number, line: TomasLine): TomasRun {
+  return { lap, line: line.id, name: line.name, startedAt: null, along: 0, history: [], jumps: [], matched: [], easeLeft: 0, gap: null, gapUnits: 0, tomasAt: null, leadAt: null, result: null };
+}
+
+/** Note how far he has got, when. Only progress is kept: the time he first got to each stretch. */
+export function recordProgress(run: TomasRun, t: number, along: number): void {
+  if (along <= run.along) return;
+  run.along = along;
+  const last = run.history[run.history.length - 1];
+  if (!last || along - last.along >= 4) run.history.push({ t, along });
+}
+
+/**
+ * Seconds behind Tomas a rider `along` his line is, now: how long ago he was there. A rider ahead of him is ahead by
+ * the time he will take to get there at his pace, as a negative number.
+ */
+export function secondsBehind(run: TomasRun, along: number, now: number): number {
+  const h = run.history;
+  if (!h.length || run.startedAt === null) return 0;
+  if (along >= run.along) return -(along - run.along) / TOMAS.pace.open;
+  if (along <= h[0].along) return now - h[0].t + (h[0].along - along) / TOMAS.pace.open;
+  let lo = 0;
+  let hi = h.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (h[mid].along <= along) lo = mid;
+    else hi = mid;
+  }
+  const a = h[lo];
+  const b = h[hi];
+  const k = b.along > a.along ? (along - a.along) / (b.along - a.along) : 0;
+  return now - (a.t + (b.t - a.t) * k);
+}
+
+/** At the valley pickup's aircraft. */
+export function atCopter(p: Vec): boolean {
+  const lz = LANDING_ZONES['valley-lz'].pos;
+  return Math.hypot(p.x - lz.x, p.y - lz.y) < TOMAS.copter;
+}
+
+/** The verdict at the copter: kept up when the Lead got there no more than `TOMAS.keepUp` seconds after him. */
+export function tomasVerdict(run: TomasRun): TomasResult | null {
+  if (run.tomasAt === null || run.leadAt === null) return null;
+  const gap = run.leadAt - run.tomasAt;
+  return { gap, keptUp: gap <= TOMAS.keepUp, matched: run.matched.length, jumps: run.jumps.length, line: run.name };
+}
+
+/** The gap as the HUD says it. */
+export function gapText(gap: number): string {
+  if (Math.abs(gap) < 0.05) return 'level with Tomas';
+  return gap > 0 ? `${gap.toFixed(1)} s behind Tomas` : `${(-gap).toFixed(1)} s ahead of Tomas`;
+}
+
+/** What Tomas says when the Lead or Moxie hits a jump he hit: a few lines, in turn. */
+export const TOMAS_CHEERS: readonly ((name: string, by: 'lead' | 'moxie') => string)[] = [
+  (name, by) => by === 'moxie' ? `Ha! Moxie took ${name} too! Easing off a sec.` : `Yes! You hit ${name}! I’ll ease off a sec.`,
+  (name, by) => by === 'moxie' ? `Go, Moxie! ${name}! Okay, okay, I’ll wait up.` : `Nice air off ${name}! Catch your breath, I’ll slow up.`,
+  (name, by) => by === 'moxie' ? `Moxie off ${name}! That dog sends it.` : `That’s how you ride ${name}! Easing up for you.`,
+  (name, by) => by === 'moxie' ? `Look at Moxie fly off ${name}!` : `${name}, right in my track! Love it.`,
+];

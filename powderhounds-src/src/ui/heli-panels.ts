@@ -7,6 +7,7 @@ import type { App } from '../app/app';
 import type { HeliDropSim, HeliDropState, HeliRunStats } from '../sim/heli-drop';
 import { routeRemaining } from '../sim/heli-drop';
 import { GEAR_CHECKS } from '../sim/heli-drop-plan';
+import { TOMAS, gapText } from '../sim/heli-tomas';
 import type { GearCheck } from '../sim/heli-drop-plan';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES } from '../sim/wild-mountain';
 import { clockText } from '../sim/scoring';
@@ -81,9 +82,10 @@ function checklist(app: App, sim: HeliDropSim): string {
       ${next}</li>`;
   }).join('');
   const boardReason = sim.checkBoardNow();
-  const step = done < 4 ? `1 · Walk to each guest and press ${press} to check them in (${done} of 4).`
+  const total = hd.guests.length;
+  const step = done < total ? `1 · Walk to each guest and press ${press} to check them in (${done} of ${total}).`
     : boardReason ? `2 · Walk to the helicopter. Moxie comes with you.`
-      : `3 · Press ${press} to board: Kai’s briefing, Moxie’s harness, and everyone aboard.`;
+      : `3 · Press ${press} to board: Kai’s briefing, Moxie’s harness, and ${hd.tomasDay ? 'Tomas' : 'everyone'} aboard.`;
   return `<p class="heli__step" data-heli-step>${esc(step)}</p>
     <ol class="heli__checklist">${rows}</ol>
     <div class="heli__row">${heli('board', 'Board the helicopter', { primary: !boardReason, reason: boardReason })}</div>`;
@@ -97,7 +99,8 @@ function flightStep(app: App, sim: HeliDropSim): string {
     : hd.routes.length && !hd.route && hd.heli.phase === 'hover' ? `Pick your line: read each route card below, then ${app.controllerActive ? 'D-pad ↑ and A on' : 'press'} “Drop for …”. Greyed lines say why they are shut.`
       : hd.stage === 'return-flight' ? 'Flying home. Sit tight: nothing to do until the pad.'
         : hd.stage === 'drop' ? 'Landing on the summit. You step out with the group when the skids are down.'
-          : 'Sit tight: Kai flies you over. Watch the Wild Mountain come up; he will ask you about a recon pass.';
+          : hd.tomasDay ? 'Sit tight: Kai flies you to the summit. Tomas picks the line today; you follow it.'
+            : 'Sit tight: Kai flies you over. Watch the Wild Mountain come up; he will ask you about a recon pass.';
   return `<p class="heli__step" data-heli-step>${esc(text)}</p>`;
 }
 
@@ -139,8 +142,39 @@ function routeBoard(sim: HeliDropSim): string {
   return `<ul class="heli__routes">${cards}</ul><div class="heli__row">${auth}${heli('abort', 'No drop: fly home', { reason: sim.checkAbort() })}</div>`;
 }
 
+/**
+ * A Tomas day on the way down: how far behind him the Lead is, in seconds and metres, his jumps matched, and the rule:
+ * at the copter within five seconds of him. No group, so no group commands.
+ */
+function keepUp(app: App, sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const run = hd.tomas;
+  if (!run) return '';
+  const s = app.sim.state;
+  const tomas = hd.guests[0];
+  const gap = run.gap ?? 0;
+  const there = run.tomasAt !== null;
+  const late = there ? s.clock.shift - (run.tomasAt as number) : null;
+  const head = run.startedAt === null ? 'Tomas drops in first. Go with him!'
+    : run.leadAt !== null ? 'At the copter'
+      : late !== null ? `Tomas is at the copter · ${late.toFixed(1)} s ago`
+        : gapText(gap);
+  const ok = run.startedAt === null || (late !== null ? late <= TOMAS.keepUp : gap <= TOMAS.keepUp);
+  const away = tomas && run.startedAt !== null && !there ? ` · ${metresText(Math.hypot(tomas.pos.x - s.player.pos.x, tomas.pos.y - s.player.pos.y))} away` : '';
+  const ease = run.easeLeft > 0 && !there ? '<span class="chip chip--open">Tomas easing off for you</span>' : '';
+  return `<div class="heli__keepup" role="status" data-keep-up="${ok}">
+    <p class="heli__gap"><b>${esc(head)}</b>${esc(away)}</p>
+    <p>Lap ${run.lap} of ${TOMAS.laps} · his jumps matched: <b>${run.matched.length}</b> of ${run.jumps.length} ${ease}</p>
+    <p class="panel__note">Be at the copter within ${TOMAS.keepUp} s of Tomas. Hit the jumps he hits, after him, and he eases off for you.</p>
+  </div>`;
+}
+
 function descent(app: App, sim: HeliDropSim): string {
   const hd = sim.hd;
+  if (hd.tomasDay && !hd.freeride.fatal) {
+    const ai = hd.aiLead && app.sim.state.control.owner === 'moxie' ? `<p class="panel__note">${esc(hd.aiLead)}</p>` : '';
+    return `${freeride(app, sim)}${keepUp(app, sim)}${ai}`;
+  }
   const route = hd.route ? WILD_ROUTES[hd.route] : null;
   const stop = route?.stops[hd.stopIndex] ?? null;
   const active = hd.guests.filter((g) => g.mode === 'riding' || g.mode === 'held' || g.mode === 'walking').length;
@@ -203,6 +237,20 @@ function leadershipFacts(run: HeliRunStats): string {
 }
 
 export function runFacts(run: HeliRunStats): string {
+  const t = run.tomas;
+  if (t) {
+    return `<dl class="stats">
+    <div><dt>Tomas’s line</dt><dd>${esc(t.line)}</dd></div>
+    <div><dt>At the copter</dt><dd>${esc(t.gap < 0 ? `${(-t.gap).toFixed(1)} s ahead of him` : `${t.gap.toFixed(1)} s after him`)}</dd></div>
+    <div><dt>Kept up</dt><dd>${t.keptUp ? 'Yes' : `No: within ${TOMAS.keepUp} s keeps up`}</dd></div>
+    <div><dt>His jumps matched</dt><dd>${t.matched} of ${t.jumps}</dd></div>
+    <div><dt>Vertical</dt><dd>${metresText(run.vertical)}</dd></div>
+    <div><dt>Distance</dt><dd>${metresText(run.distance)}</dd></div>
+    <div><dt>Time</dt><dd>${clockText(run.seconds)}</dd></div>
+    <div><dt>Top speed</dt><dd>${kmh(run.topSpeed)} km/h</dd></div>
+    <div><dt>Moxie ran</dt><dd>${metresText(run.moxieDistance)}</dd></div>
+  </dl>`;
+  }
   return `<dl class="stats">
     <div><dt>Route</dt><dd>${esc(run.name)}</dd></div>
     <div><dt>Vertical</dt><dd>${metresText(run.vertical)}</dd></div>
@@ -238,7 +286,7 @@ export function heliPanel(app: App): string {
       body = descent(app, sim);
       break;
     case 'pickup':
-      body = `<p>Everyone is at the valley pickup.</p><div class="heli__row">${heli('board-pickup', 'Board for the flight', { primary: true, reason: sim.checkBoardPickup() })}</div>`;
+      body = `<p>${hd.tomasDay ? 'You and Tomas are at the copter.' : 'Everyone is at the valley pickup.'}</p><div class="heli__row">${heli('board-pickup', 'Board for the flight', { primary: true, reason: sim.checkBoardPickup() })}</div>`;
       break;
     case 'complete': {
       const c = hd.completion;
@@ -247,8 +295,11 @@ export function heliPanel(app: App): string {
       break;
     }
     case 'bonus-offer':
-      body = `<div class="heli__bonus" role="group" aria-label="One more heli drop"><h2>ONE MORE HELI DROP?</h2>
-        <p>Fuel ${Math.round(hd.heli.fuel)} min · ${hourText(hd.hour)} · ${esc(hd.skies.wild.label)}. One more is the most the day allows.</p>
+      body = hd.tomasDay ? `<div class="heli__bonus" role="group" aria-label="One more lap with Tomas"><h2>ONE MORE LAP WITH TOMAS?</h2>
+        <p>Fuel ${Math.round(hd.heli.fuel)} min · ${hourText(hd.hour)} · ${esc(hd.skies.wild.label)}. Lap ${hd.drops + 1} of ${TOMAS.laps}: he picks a different way down.</p>`
+        : `<div class="heli__bonus" role="group" aria-label="One more heli drop"><h2>ONE MORE HELI DROP?</h2>
+        <p>Fuel ${Math.round(hd.heli.fuel)} min · ${hourText(hd.hour)} · ${esc(hd.skies.wild.label)}. One more is the most the day allows.</p>`;
+      body += `
         ${heli('bonus-yes', 'Yes: back to the summit', { primary: true, reason: sim.checkBonus() })}${heli('bonus-no', 'No: fly home')}</div>`;
       break;
     case 'results':
@@ -266,19 +317,29 @@ export function heliPanel(app: App): string {
 export function heliDebrief(app: App): string {
   const hd = app.heli!.hd;
   const r = hd.results;
+  const tomas = hd.tomasDay;
+  const kept = hd.runs.filter((run) => run.tomas?.keptUp).length;
+  // A Tomas day is two friends' laps, not a guided trip: the day is laps kept up, with no guests and no leadership score.
+  const trip = tomas ? `<section><h2>The day</h2><dl class="stats">
+      <div><dt>Laps kept up</dt><dd>${kept} of ${hd.runs.length}</dd></div>
+      <div><dt>His jumps matched</dt><dd>${hd.runs.reduce((n, run) => n + (run.tomas?.matched ?? 0), 0)} of ${hd.runs.reduce((n, run) => n + (run.tomas?.jumps ?? 0), 0)}</dd></div>
+      <div><dt>Fuel left</dt><dd>${r?.fuelLeft ?? 0} min</dd></div>
+      <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
+      <div><dt>Laps</dt><dd>${hd.runs.length} of ${TOMAS.laps}${hd.bonus === 'unavailable' && hd.runs.length < TOMAS.laps ? ` · ${esc(hd.bonusReason ?? '')}` : ''}</dd></div>
+    </dl></section>` : '';
   return `<div class="overlay overlay--debrief" role="dialog" aria-modal="true" aria-labelledby="debrief-title"><div class="debrief debrief--heli">
-    <header class="debrief__head"><div><p class="board__kicker">HELI-DROP — The Wild Mountain · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
-      <div class="debrief__total"><b>${hd.runs.length}</b><span>${hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
+    <header class="debrief__head"><div><p class="board__kicker">${tomas ? 'KEEP UP WITH TOMAS' : 'HELI-DROP'} — The Wild Mountain · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
+      <div class="debrief__total"><b>${tomas ? `${kept}/${hd.runs.length}` : hd.runs.length}</b><span>${tomas ? 'Laps kept up' : hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
     <div class="debrief__again">${button('restart', 'Fly again', { primary: true, data: { seed: app.seed }, hint: 'Same seed, same day' })}${button('heli', 'Show explanations again', { data: { cmd: 'explain-reset' } })}</div>
-    <section><h2>The trip</h2><dl class="stats">
+    ${trip}${tomas ? '' : `<section><h2>The trip</h2><dl class="stats">
       <div><dt>Guests flown home</dt><dd>${r?.guestsHome ?? 0}</dd></div>
       <div><dt>Flown out to the aid team</dt><dd>${r?.evacuated.length ? r.evacuated.map(esc).join(', ') : 'Nobody'}</dd></div>
       <div><dt>Incidents</dt><dd>${r?.incidents ?? 0}</dd></div>
       <div><dt>Fuel left</dt><dd>${r?.fuelLeft ?? 0} min</dd></div>
       <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
       <div><dt>One more drop</dt><dd>${esc(hd.bonus === 'unavailable' ? `Not offered: ${hd.bonusReason ?? ''}` : hd.bonus)}</dd></div>
-    </dl></section>
-    ${hd.runs.map((run) => `<section><h2>Drop ${run.drop} · ${esc(run.name)}</h2>${runFacts(run)}${leadershipFacts(run)}</section>`).join('')}
+    </dl></section>`}
+    ${hd.runs.map((run) => `<section><h2>${tomas ? 'Lap' : 'Drop'} ${run.drop} · ${esc(run.name)}</h2>${runFacts(run)}${tomas ? '' : leadershipFacts(run)}</section>`).join('')}
     ${hd.freeride.fatal ? `<section><h2>Expedition ended</h2><p>${esc(hd.freeride.fatal.name)} fell from ${esc(hd.freeride.fatal.cliff)}, ${esc(hd.freeride.fatal.where)}. The expedition ended there: no further riding, no bonus drop and no score for the run.</p></section>` : ''}
     ${hd.incidents.length ? `<section><h2>Incidents</h2><ul>${hd.incidents.map((i) => `<li><b>${esc(i.name)}</b>: ${esc(i.cause)}. ${i.located ? `Located by ${i.located === 'moxie' ? 'Moxie' : 'the probe'}. ` : ''}${esc(i.outcome ?? 'Open')}</li>`).join('')}</ul></section>` : ''}
   </div></div>`;

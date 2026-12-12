@@ -5,6 +5,7 @@ Choose **HELI-DROP — The Wild Mountain** on the scenario board, or use one of 
 - `HELI-DROP-1201` — the trip as booked.
 - `HELI-DROP-EXPERT` — a party strong enough for Eagle Spine and, with authorisation, Black Fang.
 - `HELI-DROP-STORM` — a morning that starts on a weather hold.
+- `HELI-DROP-TOMAS` — **Keep Up with Tomas**: a day off with Tomas, no guests (see [Keep Up with Tomas](#keep-up-with-tomas)).
 
 The Lead, Moxie and four guests fly from a helipad at the resort to the Wild Mountain. The Wild Mountain is a second mountain in its own coordinate frame. The party drops at the summit, skis and rides one continuous descent, and is picked up in the valley. After a rescue, the patient is flown out instead. Everything is played. No stage is a cutscene and none is skipped by a script.
 
@@ -310,6 +311,30 @@ At the valley pickup, the party boards the aircraft. The completion screen reads
 
 **ONE MORE HELI DROP?** is offered at most once, when fuel, weather and the day allow. Otherwise it says why not. Then the aircraft flies home and lands, and the results and debrief follow.
 
+## Keep Up with Tomas
+
+Choose **Keep Up with Tomas** on the scenario board (seed `HELI-DROP-TOMAS`). It is the same Wild Mountain and the same heli entrance, but no guided trip: the Lead, Moxie and Tomas, the patrol partner, on a day off. Tomas skis fast and sure, a different way down each lap, and airs whatever he finds on it. The Lead's job is to keep up.
+
+- **The helipad.** Tomas is already there and has checked his own kit, so there is nobody to check in. Ready Moxie, take Kai's briefing and board. Ines is on base radio. The day is calm and the snow stable.
+- **The summit.** There is no route board choice and no recon pass: Tomas picks the line. He drops in three seconds after the descent starts.
+- **His lines.** Seven ways down (`TOMAS_LINES` in `src/sim/heli-tomas.ts`): the four routes, and three crossovers (Glacier Bowl to the Fang's foot, the Fang out to Glacier Toe, and the Spine down to the Fang's foot). Each lap is a different one, picked from the seed. Every line is checked off the lethal cliffs, the huck bands and the rock, and never climbs more than a roll.
+- **How he rides.** The game's own riding model (`stepRide`), as every rider's is. He holds more speed than most, tucks on open snow, slows for trees, technical ground and the couloir, and lets it run on the ice at the Fang's foot. He takes a jump on or near his line only at a speed its forecast flight lands well inside a clean landing, checking his speed into it if he has to; one he would not land clean, he skirts. He pops powder moguls at the lip. He never goes near a lethal lip or a huck band.
+- **Hit his jumps.** When the Lead or Moxie takes off from a jump Tomas has already hit, he eases off to just over half his pace and cheers it on the radio: seven seconds for a named jump, three for a powder mogul (a toast, without the radio call). Each jump counts once, and only after he has hit it. A pop just short of one of his lips counts as hitting it.
+- **The copter.** The Lead must be at the valley pickup's aircraft no more than **five seconds** after him. The panel shows the gap as it stands, in seconds and metres, his jumps matched, and whether he is easing off. Once he is at the copter, it counts the seconds since.
+- **Play the Lead or Moxie at any time.** As Moxie, the AI Lead chases him down his line at 85% of his pace and takes his jumps. Moxie can match his jumps too, which gives the Lead time. The Lead's arrival is the one that counts.
+- **Three laps.** After each lap the completion screen says **YOU KEPT UP WITH TOMAS!**, **YOU BEAT TOMAS DOWN!** or **TOMAS BY *n* SECONDS**, with his line, the gap, and his jumps matched. **ONE MORE LAP WITH TOMAS?** is offered while fuel, weather and the day allow, up to three laps. The debrief is the day: laps kept up and jumps matched, lap by lap. There is no leadership score and no guests.
+
+Measured in the sim with a scripted rider at 60 frames a second (`tests/heli-tomas.spec.ts`, and probes on four of his lines):
+
+| Rider | At the copter |
+|---|---|
+| Rides his line no faster than 66 (about 48 km/h on the speedometer) and skips his jumps | 14–23 s behind: does not keep up |
+| On his tail, popping his jumps after him | 0.4–3 s behind: keeps up, 8–12 of his jumps matched |
+| Tucks and lets it run past him | 25–31 s ahead: beats him |
+| The AI Lead, while the player is Moxie | 1–7 s behind, depending on the line |
+
+On his own Tomas takes about 115–143 s from drop-in to the copter, depending on the line, and lands every jump at 30 and at 60 frames a second.
+
 ## Weather and flight limits
 
 Each mountain has its own seeded weather profile through the morning: visibility, wind and cloud base. It is the same for the same seed. The trip runs on the game's accelerated clock, as the resort shift does: one simulated second is 20 seconds of trip time. The day starts at 09:00 and the last drop leaves at 15:00. The flight limits are **fictional game numbers**, not an operator's real minimums (`HELI_LIMITS`):
@@ -382,8 +407,11 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
   - `src/sim/wild-mountain.ts`: the downed timber (`wildDebris`), raised into the region's obstacle grid.
 - **The Follow camera:** `src/game/chase/wild-site.ts` and the per-region `SITES` in `src/game/chase/index.ts`. `src/game/terrain3d/structures.ts` lets a site have no lift, and `raiseBoulder` is shared.
 - **The minimap:** `src/ui/wild-minimap.ts` makes the model, which decides what may be shown, and draws it. `src/ui/hud.ts` gives it a slot.
+- **Keep Up with Tomas:** `src/sim/heli-tomas.ts` holds the pure rules: his lines, his pace, the jump speed he takes a lip at, how far behind the Lead is, and the verdict. In `heli-drop.ts`, `rideTomas` rides him, `chaseTomas` rides the AI Lead after him, `matchJump` counts a jump hit after him, and `stepKeepUp` keeps the gap and ends the lap at the copter. `isTomasDay` in `src/sim/scenario.ts` turns the day on from the seed; `heli-drop-plan.ts` gives it its one rider and its calm, stable snow. The panel's keep-up block, the lap screens and the day's debrief are in `src/ui/heli-panels.ts`; the minimap shows how far he is and no line for him.
 
 ## Tests
+
+- **`tests/heli-tomas.spec.ts`** (9): Keep Up with Tomas. The scenario is listed and is Tomas alone, his kit already checked; every line is off the lethal cliffs, huck bands and rock and ends at the copter, and the three laps are three different lines; the five-second rule and the gap text; at the summit he picks the line and drops in first, and the panel shows the gap and no group orders; his jumps count once each, only after he has hit them, and ease him off; a cautious Lead who skips his jumps does not keep up; a Lead who lets it run past him beats him; three laps on his tail, hitting his jumps, keep up, with the lap screens, the one-more-lap offer and the day's debrief; and played as Moxie, the AI Lead chases him down to the copter.
 
 - **`tests/heli-moguls.spec.ts`** (12): the ice's place and its snow; guests faster on the ice and slower below it; where moguls are placed and their humps; A pops the Lead higher than rolling over a mogul; guests launch, grab and land cleanly off moguls with no calls; the dive's phases and where a dive is allowed; following Moxie dives, surfaces and leaps in stride with the group; played Moxie dives on Sprint + Jump and leaps a mogul; she can leap most moguls, none toward a lethal cliff.
 - **`tests/wild-mountain.spec.ts`** (11): region isolation, the resort unchanged, the Wild Mountain's vertical, collision, snow, scenery and routes.
@@ -493,6 +521,22 @@ For the Apron Ledge sequence only, the sim's step is scaled to a quarter, as `?s
 node scripts/heli-freeride-captures.mjs --url http://127.0.0.1:5173/powderhounds/ --captures docs/heli-drop
 ```
 
+### Keep Up with Tomas captures
+
+Taken from the live game by `scripts/heli-tomas-check.mjs --captures DIR`, which also asserts each step. The descent is ridden by the same stick-and-brake driver as the sim tests, kept on Tomas's tail, with A at his lips.
+
+| Capture | What it shows |
+|---|---|
+| `t01-helipad.jpg` | The helipad: Tomas already checked in by himself, and the next step is the helicopter. |
+| `t02-drop-in.jpg` | The summit: Tomas on his line, about to drop in, and the keep-up block in place of the group orders. |
+| `t03-chasing.jpg` | After him down Glacier Bowl: the gap in seconds and metres, "chasing Tomas" on the Lead's card, and the minimap's distance to him. |
+| `t04-matched.jpg` | The Lead hit one of his jumps after him: he cheers it and eases off. |
+| `t05-as-moxie.jpg` | A turn as Moxie: the AI Lead chases him meanwhile. |
+| `t06-copter.jpg` | Both at the copter: the lap's verdict on the radio. |
+| `t07-lap-complete.jpg` | The lap screen: his line, the gap, kept up or not, and his jumps matched. |
+| `t08-one-more-lap.jpg` | ONE MORE LAP WITH TOMAS? with the fuel, the hour and the weather. |
+| `t09-debrief.jpg` | The day's debrief: laps kept up and his jumps matched, lap by lap. |
+
 ## Performance findings
 
 The numbers were measured in this repository's headless Chromium, with SwiftShader software WebGL, at 1280 × 800 and `?perf=1`. Software rendering makes every frame slow, so compare the rows with each other rather than reading them as real-hardware frame rates. `window.__powderhounds.fieldPerformance.wild` reports the Wild Mountain's numbers.
@@ -552,3 +596,6 @@ These parts are not done, or are done only in part:
 9. **Mogul tricks are the same held poses.** A guest's grab off a mogul is drawn as the air pose, not a distinct grab animation (see item 1).
 10. **The `?speed=` debug multiplier can skip a mogul.** At three times speed one frame's step can carry Moxie past a lip's catch box, so she runs over it. At normal speed the steps are a few units and she leaps it.
 11. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
+12. **Keep Up with Tomas: the same seed is the same day.** His three lines come from the seed, so `HELI-DROP-TOMAS` always rides the same three in the same order (Glacier Bowl, then Glacier Bowl to the Fang's foot, then Eagle Spine). Seeds such as `HELI-DROP-TOMAS-3` give other days.
+13. **Keep Up with Tomas: only the Lead's arrival counts.** Playing Moxie, she can reach the copter first, but the lap ends when the Lead does. Moxie's part is matching his jumps, which gives the AI Lead time.
+14. **Keep Up with Tomas: the balance was measured with scripted riders.** The table above comes from riders that read his line from the sim and steer by it. A player sees only him and the snow ahead, so the same speeds will feel harder. It has not been tuned against human play.

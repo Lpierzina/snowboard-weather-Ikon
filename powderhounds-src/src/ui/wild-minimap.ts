@@ -11,6 +11,7 @@ import type { HeliDropState } from '../sim/heli-drop';
 import { toMetres } from '../sim/units';
 import { LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, type LandingZoneId, type WildRouteId } from '../sim/wild-mountain';
+import { TOMAS_LINES } from '../sim/heli-tomas';
 
 /** How far the minimap reaches either side of its centre at each zoom, in world units. */
 export const WILD_MINIMAP_ZOOMS = [700, 1300, 2600] as const;
@@ -36,6 +37,8 @@ export interface WildMinimapModel {
   drops: { id: string; lip: Vec }[];
   /** On the line: the distance and vertical left to the pickup, in world and height units. */
   remaining: { distance: number; vertical: number } | null;
+  /** A Tomas day: how far he is from the Lead. His line is his to show, by riding it, so it is not drawn. */
+  tomas: { distance: number } | null;
 }
 
 /**
@@ -64,18 +67,23 @@ export function wildMinimapModel(
     .filter((g) => g.mode !== 'buried' || (open?.guestId === g.id && !!open.located))
     .map((g) => ({ id: g.id, pos: { ...g.pos }, down: g.mode === 'buried' || g.mode === 'patient' }));
 
-  const routeId = hd.route;
+  // A Tomas day has no planned line on the map: he picks it, and the Lead follows him down it.
+  const routeId = hd.tomasDay ? null : hd.route;
   const route = routeId ? { id: routeId, line: WILD_ROUTES[routeId].line } : null;
+  const his = hd.tomasDay && hd.tomas ? TOMAS_LINES.find((l) => l.id === hd.tomas?.line)?.line ?? null : null;
+  const rider = hd.tomasDay ? hd.guests.find((g) => g.region === 'wild' && (g.mode === 'riding' || g.mode === 'held' || g.mode === 'walking')) : undefined;
+  const tomas = rider ? { distance: dist(at.lead, rider.pos) } : null;
   const offered = new Map(hd.routes.map((r) => [r.id, r.available]));
   const others = WILD_ROUTE_IDS.filter((id) => id !== routeId).map((id) => ({ id, line: WILD_ROUTES[id].line, closed: offered.get(id) === false }));
   const stop = routeId ? WILD_ROUTES[routeId].stops[hd.stopIndex] ?? null : null;
   const nextStop = stop ? { name: stop.name, pos: stop.pos, distance: dist(at.lead, stop.pos) } : null;
   let remaining: WildMinimapModel['remaining'] = null;
-  if (route) {
-    const along = closestPointOnPolyline(at.lead, route.line);
-    const end = route.line[route.line.length - 1];
+  const way = route?.line ?? his;
+  if (way) {
+    const along = closestPointOnPolyline(at.lead, way);
+    const end = way[way.length - 1];
     remaining = {
-      distance: Math.max(0, polylineLength(route.line) - along.along),
+      distance: Math.max(0, polylineLength(way) - along.along),
       vertical: Math.max(0, WILD_TERRAIN.elevation(at.lead.x, at.lead.y) - WILD_TERRAIN.elevation(end.x, end.y)),
     };
   }
@@ -96,6 +104,7 @@ export function wildMinimapModel(
     cliffs: LETHAL_CLIFFS.map((c) => ({ id: c.id, edge: c.edge, toward: c.toward })),
     drops: WILD_DROPS.map((d) => ({ id: d.id, lip: d.lip })),
     remaining,
+    tomas,
   };
 }
 
@@ -236,6 +245,7 @@ export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number
 export function wildMinimapText(m: WildMinimapModel): string[] {
   const metres = toMetres;
   const out: string[] = [];
+  if (m.tomas) out.push(`Tomas · ${Math.round(metres(m.tomas.distance))} m away`);
   if (m.nextStop) out.push(`${m.nextStop.name} · ${Math.round(metres(m.nextStop.distance))} m`);
   if (m.remaining) out.push(`To pickup · ${(metres(m.remaining.distance) / 1000).toFixed(1)} km · ${Math.round(metres(m.remaining.vertical))} m vert`);
   return out;
