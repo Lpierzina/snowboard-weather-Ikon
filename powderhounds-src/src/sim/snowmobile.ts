@@ -283,6 +283,7 @@ const SNOW_FOR: Record<Surface, SnowmobileSnow> = {
   tracked: 'soft',
   powder: 'soft',
   deep: 'deep',
+  icy: 'packed',
 };
 
 /** The sled's snow for one of the riding surfaces in snow.ts. A caller is free to decide it some other way. */

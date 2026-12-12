@@ -15,7 +15,7 @@ import { clamp } from './geometry';
 import type { NaturalFeature } from './natural-features';
 import { featureCoordinates } from './natural-features';
 import { OBSTACLE, nearestObstacle } from './obstacles';
-import { AIR_GRAVITY, groundAt, groundGrade, launchKick } from './ride-air';
+import { AIR_GRAVITY, groundAt, groundGrade, launchKick, mogulPopKick } from './ride-air';
 import type { RiderStyle } from './heli-drop-plan';
 import type { Surface } from './snow';
 import { cliffMargin, lethalCliffAt, type WildDrop } from './wild-hazards';
@@ -39,7 +39,8 @@ export function forecastFlight(feature: NaturalFeature, speed: number): FlightFo
   const f = feature.forward;
   const at = { x: feature.lip.x - f.x * 1.5, y: feature.lip.y - f.y * 1.5 };
   const grade = groundGrade(at, f, 5, 0.5);
-  const kick = launchKick(speed, feature);
+  // A guest going for a powder mogul pops it at the lip (see stepGuests): the forecast is of the pop.
+  const kick = feature.mogul ? mogulPopKick(speed, feature) : launchKick(speed, feature);
   let z = groundAt(at) + 0.025;
   let vertical = speed * grade + kick;
   let peak = 0;
@@ -98,7 +99,7 @@ export interface JumpCall {
 }
 
 /** The impact above which the riding model calls a landing rough. A rider aims to be well under it. */
-const CLEAN_IMPACT = 35;
+export const CLEAN_IMPACT = 35;
 
 /**
  * Whether a guest airs a feature or rides round it. Every reason that says no is given; the rider takes the feature
@@ -111,6 +112,7 @@ export function judgeJump(input: JumpCallInput): JumpCall {
   // What this rider lands without thinking about it: their consistency and their air control, less tiredness.
   let limit = CLEAN_IMPACT * (0.62 + 0.24 * style.consistency + 0.14 * style.airControl) - 8 * input.fatigue + 2 * input.wobble;
   if (input.surface === 'wind-packed' || input.surface === 'groomed') limit -= 5;
+  if (input.surface === 'icy') limit -= 9;
   if (input.surface === 'deep') limit += 3;
   // In flat light the landing cannot be read: every rider leaves more room under their limit, and in the worst of
   // it nobody airs what they cannot see.
@@ -170,6 +172,8 @@ export const EXPERT = {
   hopLead: 0.08,
   /** Seconds an A pressed for a log ahead stays armed, waiting for the trunk. */
   hopArmed: 1.2,
+  /** How long A, pressed coming up to a powder mogul, stays armed for its lip: as far off as the HUD names it. */
+  mogulArmed: 2.5,
 } as const;
 
 /**

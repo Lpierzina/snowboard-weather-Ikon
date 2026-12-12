@@ -486,6 +486,9 @@ describe('the AI Lead while the player is Moxie', () => {
     // It throws no tricks, and never takes the Rim Cliffs, whose landing needs one: that huck is the player's.
     expect(sim.hd.freeride.leadership.tricks).toHaveLength(0);
     expect(sim.hd.freeride.shown.some((id) => id.startsWith('rim-cliffs'))).toBe(false);
+    // It pops the powder moguls on its line, and a character is switched on the ground: let any air finish.
+    for (let t = 0; t < 2 && sim.state.player.ride?.air; t += DT) sim.step(DT);
+    expect(sim.state.player.ride?.air).toBeFalsy();
     const here = { ...sim.state.player.pos };
     expect(sim.switchCharacter().ok).toBe(true);
     expect(sim.state.control.owner).toBe('lead');

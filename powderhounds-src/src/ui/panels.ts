@@ -717,7 +717,7 @@ export function prompt(app: App, o: { lines?: boolean; commands?: boolean } = {}
   const nearby = s.player.mode === 'foot' && dist(s.player.pos, s.snowmobile.pos) < TUNING.mountRange;
   if (!app.playingMoxie && app.view === 'field' && (mounted || nearby) && !channel && !s.snowmobile.recovery?.rope.hitched) {
     const surface = app.sim.snow.surfaceAt(s.player.pos);
-    const label = surface === 'deep' ? 'Deep powder' : surface === 'powder' ? 'Soft powder' : surface === 'wind-packed' ? 'Wind-packed' : 'Packed trail';
+    const label = surface === 'deep' ? 'Deep powder' : surface === 'powder' ? 'Soft powder' : surface === 'wind-packed' ? 'Wind-packed' : surface === 'icy' ? 'Icy' : 'Packed trail';
     if (motion && isSnowmobileDeepStuck(motion)) {
       parts.push(`<div class="hintline hintline--warn" role="status">${ICON.snowmobile}<span><b>${s.snowmobile.recovery ? 'Snowmobile Stuck — Tomas En Route' : 'Snowmobile Stuck — Shovel or Call Tomas'}</b></span></div>`);
     } else if (mounted && motion && (canRockSnowmobile(motion) || motion.status === 'bogged')) {

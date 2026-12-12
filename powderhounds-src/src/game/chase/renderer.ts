@@ -1144,6 +1144,7 @@ export class ChaseRenderer {
     if (mesh && mesh.count > 0) {
       this.common(this.dog, frame, fog);
       gl.uniform3f(this.dog.u('uBase'), frame.dog.x, frame.dog.y, frame.dog.ground);
+      gl.uniform1f(this.dog.u('uSnowline'), mesh.snowline);
       gl.bindVertexArray(this.dogVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.dogBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.data, 0, mesh.count * DOG_VERTEX);

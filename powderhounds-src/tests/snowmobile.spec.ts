@@ -372,12 +372,14 @@ describe('packed, soft and deep snow', () => {
 
   test('every riding surface has a snow for the sled', () => {
     const surfaces = Object.keys(SNOW) as Surface[];
-    expect(surfaces).toHaveLength(5);
+    expect(surfaces).toHaveLength(6);
     for (const surface of surfaces) expect(SNOWS).toContain(snowmobileSnow(surface));
     expect(snowmobileSnow('groomed')).toBe('packed');
     expect(snowmobileSnow('wind-packed')).toBe('packed');
     expect(snowmobileSnow('powder')).toBe('soft');
     expect(snowmobileSnow('deep')).toBe('deep');
+    // Ice at the foot of the Wild Mountain's couloir is as firm as it gets.
+    expect(snowmobileSnow('icy')).toBe('packed');
   });
 
   test.each(MODES)('%s: top speed on the flat is the snow share of it, and softer snow is slower off the mark', (mode) => {

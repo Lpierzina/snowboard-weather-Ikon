@@ -1,4 +1,4 @@
-// What the snow is like underfoot. Five surfaces, read off what the resort and
+// What the snow is like underfoot. Six surfaces, read off what the resort and
 // the scenario already say: which runs the cat has groomed, how much fell in
 // each sector overnight, what the ridge wind did to it, and where people have
 // since ridden. A fictional game model with tunable numbers, not a forecast.
@@ -12,7 +12,7 @@ import type { RegionId } from './region';
 import { activeTerrain } from './region';
 import type { Scenario } from './scenario';
 
-export type Surface = 'groomed' | 'powder' | 'deep' | 'wind-packed' | 'tracked';
+export type Surface = 'groomed' | 'powder' | 'deep' | 'wind-packed' | 'tracked' | 'icy';
 
 export interface SurfaceFeel {
   label: string;
@@ -40,6 +40,8 @@ export const SNOW: Record<Surface, SurfaceFeel> = {
   deep: { label: 'Deep powder', glide: 0.88, drag: 1.5, grip: 0.82, spray: 1.5, billow: 1.5, chop: 0, trench: 1, linger: 1.6 },
   'wind-packed': { label: 'Wind-packed', glide: 1.01, drag: 0.95, grip: 0.84, spray: 0.55, billow: 0.7, chop: 1, trench: 0.2, linger: 0.7 },
   tracked: { label: 'Tracked snow', glide: 1, drag: 0.95, grip: 0.98, spray: 0.65, billow: 0.8, chop: 0.25, trench: 0.5, linger: 1 },
+  // Scoured hard and polished by everything that has slid down it: it runs away with a rider and an edge barely bites.
+  icy: { label: 'Icy', glide: 1.24, drag: 0.42, grip: 0.55, spray: 0.15, billow: 0.3, chop: 0.4, trench: 0.06, linger: 0.5 },
 };
 
 /** Tunable thresholds for reading a surface off the scenario. */
@@ -111,7 +113,7 @@ interface Grid {
   passes: Uint8Array;
 }
 
-const SURFACES: readonly Surface[] = ['groomed', 'powder', 'deep', 'wind-packed', 'tracked'];
+const SURFACES: readonly Surface[] = ['groomed', 'powder', 'deep', 'wind-packed', 'tracked', 'icy'];
 
 /**
  * The mountain's snow for one shift: the surface under any point, and the passes that turn powder into

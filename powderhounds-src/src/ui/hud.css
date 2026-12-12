@@ -646,10 +646,16 @@ button:focus-visible {
   cursor: default;
   display: flex;
   flex-direction: column;
-  /* The map and its two lines of text keep their size; the panel above gives way instead. */
   flex: none !important;
 }
-/* Beside it the Heli-Drop panel is the part that gives way, and scrolls, so the map's lines never slide under the dock. */
+/* Over the Wild Mountain the map hangs beside the column, not under the Heli-Drop panel: the panel has the whole column,
+   so what the Lead has to do next is never scrolled out of sight under a map. */
+.hud-right > .minimap.minimap--wild {
+  position: absolute;
+  top: 8px;
+  right: calc(100% + 8px);
+}
+/* Only on a screen too short for the whole panel does it scroll, and then it is the panel alone. */
 .hud-right > .tracker.heli {
   flex: 0 1 auto;
   min-height: 0;

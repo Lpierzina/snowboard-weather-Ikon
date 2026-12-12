@@ -20,11 +20,11 @@
 
 import type { Vec } from './geometry';
 import { clamp, smoothstep } from './geometry';
-import { crossedFeature, featureById } from './natural-features';
+import { crossedFeature, featureAhead, featureById } from './natural-features';
 import type { Hit } from './obstacles';
 import { OBSTACLE, clearAt, moveThrough, nearestObstacle, wayAround } from './obstacles';
 import { slopeAt } from './relief';
-import { AIR_GRAVITY, HOP_SPEED, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, type AirborneRide, type RideLanding } from './ride-air';
+import { AIR_GRAVITY, HOP_SPEED, POP_SPEED, groundAt, groundGrade, judgeLanding, launchRide, mogulPopKick, MOGUL_POP, type AirborneRide, type RideLanding } from './ride-air';
 import { advanceTrick, trickAtTouchdown, type TrickLanding, type TrickState } from './tricks';
 import type { SnowField, Surface, SurfaceFeel } from './snow';
 import { SNOW } from './snow';
@@ -601,7 +601,7 @@ export const HIKE = {
   climb: 3.2,
   descend: 0.9,
   /** Soft snow is slower going on foot. */
-  surface: { groomed: 1, tracked: 0.96, 'wind-packed': 0.94, powder: 0.84, deep: 0.7 } as Record<Surface, number>,
+  surface: { groomed: 1, tracked: 0.96, 'wind-packed': 0.94, powder: 0.84, deep: 0.7, icy: 0.9 } as Record<Surface, number>,
   /** Effort, 0..1: full at this uphill grade. */
   hardAt: 0.6,
   /** The slowest a stick pushed a little way walks anyone, as a share of the pace the ground allows. */
@@ -961,9 +961,15 @@ function substep(r: RideState, input: RideInput, snow: SnowField, dt: number, ou
   }
   if (r.speed >= POP_SPEED && !out.landing && !input.target && brake < 0.12 && !skid && Math.abs(r.lean) < 0.58 && r.pushPose <= 0) {
     const facing = { x: hx, y: hy };
-    const feature = input.naturalJumps ? crossedFeature(from, to, facing, r.speed) : null;
+    const crossed = input.naturalJumps ? crossedFeature(from, to, facing, r.speed) : null;
+    // A powder mogul is ridden over, the legs taking the hump, unless it is popped: only a pop takes off from one.
+    const feature = crossed?.mogul && !pop ? null : crossed;
+    // Popped at a powder mogul's lip: a pop off the mogul, the spring of the pop and of the hump together. Only a
+    // mogul's: popping at any other lip is as it always was.
+    const near = pop && input.naturalJumps && !feature ? featureAhead(from, facing, MOGUL_POP.reach) : null;
+    const mogul = pop && (feature?.mogul ? feature : near?.mogul ? near : null);
     if ((pop || feature) && clearAt(to)) {
-      r.air = launchRide(from, facing, r.speed, feature);
+      r.air = launchRide(from, facing, r.speed, mogul || feature, mogul ? mogulPopKick(r.speed, mogul) : undefined);
       if (r.air) {
         r.tuck = r.lean = r.intensity = r.braking = r.turnRate = 0;
         r.side = 0;

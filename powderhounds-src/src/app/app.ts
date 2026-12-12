@@ -1791,7 +1791,7 @@ export class App {
       case 'moxie-motion':
         // Only while she is played: by herself she makes her own sounds through her own cues.
         // The guest she signals is heard in her bark, which the rules send as her own cue.
-        if (this.playingMoxie && event.cue !== 'guest') this.sound.play(({ bound: 'paw', land: 'paw', scent: 'sniff' } as const)[event.cue]);
+        if (this.playingMoxie && event.cue !== 'guest') this.sound.play(({ bound: 'paw', land: 'paw', scent: 'sniff', dive: 'paw', surface: 'paw' } as const)[event.cue]);
         break;
       case 'moxie':
         this.sound.play(({ send: 'whistle', resume: 'bark', recall: 'whistle', clue: 'whine', interest: 'whine', alert: 'bark', bark: 'bark', dig: 'dig', 'no-scent': 'whine', tired: 'whine', ready: 'click' } as const)[event.cue]);

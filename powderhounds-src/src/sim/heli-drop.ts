@@ -55,9 +55,10 @@ import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { FANG, GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
 import { cliffMargin, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
-import { EXPERT, bypassPoint, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
-import { featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
-import { scoreTrick } from './tricks';
+import { CLEAN_IMPACT, EXPERT, bypassPoint, forecastFlight, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
+import { crossedFeature, featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
+import { type DogMove, diveClear, leapClear, moveHeight, moveSpeedCap, startDive, startLeap, stepMove } from './dog-moves';
+import { TRICKS, canStartTrick, pickTrick, scoreTrick, startTrick } from './tricks';
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { HOP_SPEED } from './ride-air';
@@ -131,6 +132,16 @@ export const GROUP = {
   narrowsOut: 150,
   /** The pace a guest holds in the couloir and on the way into it, plus up to 10 more for the most precise. */
   couloirSpeed: 38,
+  /** On the ice at the couloir's foot an edge will not hold that pace: it runs this much faster before the brake bites. */
+  iceRun: 26,
+  /**
+   * A powder mogul: the speed a guest sets themselves up to hit it at, checking down to it on the way in; how far
+   * before its lip they read it again, at the speed they really have; and the share of a clean landing's impact they
+   * will take there.
+   */
+  mogulSpeed: 48,
+  mogulRecheck: 12,
+  mogulImpact: 0.95,
   /** Seconds of track ahead a guest reads for the couloir's entrance. */
   couloirLook: 2.5,
   /** The fastest an expert guest lets it run on open snow. */
@@ -397,7 +408,7 @@ interface Rider {
   walkTo: Vec | null;
   hereAtStop: boolean;
   /** The call made at the feature ahead: go, or the way round, and the record it is kept in. */
-  call: { feature: NaturalFeature; take: boolean; around: Vec | null; record: JumpRecord } | null;
+  call: { feature: NaturalFeature; take: boolean; around: Vec | null; record: JumpRecord; checked?: boolean } | null;
   /** Seconds held still before setting off again: each rider's own reaction to the one ahead going. */
   waiting: number;
   /** Seconds of riding, hard landings, and a knock that ends their jumping for the day. */
@@ -412,6 +423,10 @@ export class HeliDropSim extends MissionSim {
   private readonly defs: HeliGuestDef[];
   private readonly conditions: WildConditions;
   private readonly riders: Rider[];
+  /** Moxie's leap or dive under way while she follows on her own (see dog-moves.ts), and when she may dive again. */
+  private dogMove: DogMove | null = null;
+  private dogDiveAt = 0;
+  private dogDives = 0;
   private legs: Leg[] = [];
   private trail: Vec[] = [];
   private trailArc: number[] = [];
@@ -1367,6 +1382,7 @@ export class HeliDropSim extends MissionSim {
     this.leadPrev = null;
     this.leadHopped.clear();
     this.hopArmed = null;
+    this.popArmed = null;
     const hd = this.hd;
     const s = this.state;
     const route = this.route as WildRoute;
@@ -1686,9 +1702,11 @@ export class HeliDropSim extends MissionSim {
     const tight = terrainAt(s.player.pos) !== 'rideable' || forest > GROUP.ai.dense || inCouloir(s.player.pos);
     const limit = (tight ? GROUP.ai.tight : forest > 0.3 ? GROUP.ai.light : GROUP.ai.open) * (hd.order === 'slow' ? GROUP.slowPace : 1);
     const aim = stopping || jumping || ride.air ? (stopping ? s.player.pos : goal) : wayAround(s.player.pos, goal);
+    // A powder mogul it is going for, it pops at the lip, as a player does with A.
+    const mogulLip = jumping && !ride.air ? featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, ride.speed / 60 + 2) : null;
     const out = stepRide(ride, {
       steer: stopping ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: stopping || ride.speed > (jumping ? Math.max(limit, 40) : limit), target: null, through: true,
-      pace: GROUP.aiPace, naturalJumps: jumping || !!ride.air,
+      pace: GROUP.aiPace, naturalJumps: jumping || !!ride.air, pop: !!mogulLip?.mogul,
     }, this.snow, dt);
     this.leadRode(out);
     s.player.pos = { ...ride.pos };
@@ -1702,7 +1720,7 @@ export class HeliDropSim extends MissionSim {
   private leadRode(out: RideResult): void {
     const hd = this.hd;
     const ride = this.state.player.ride;
-    if (out.launched && ride?.air?.feature && !hd.freeride.shown.includes(ride.air.feature)) {
+    if (out.launched && ride?.air?.feature && !featureById(ride.air.feature)?.mogul && !hd.freeride.shown.includes(ride.air.feature)) {
       hd.freeride.shown.push(ride.air.feature);
       hd.freeride.leadership.shown++;
     }
@@ -1734,6 +1752,10 @@ export class HeliDropSim extends MissionSim {
   private leadPrev: Vec | null = null;
   /** The logs the Lead has hopped this drop: a guest following hops the same ones. */
   private readonly leadHopped = new Set<number>();
+  /** A pop armed for a powder mogul's lip, by its id. */
+  private popArmed: { id: string; left: number } | null = null;
+  /** Flights a guest has already weighed a trick for. */
+  private readonly trickWeighed = new WeakSet<object>();
   /** Seconds until the next skate-hop: A held down does not machine-gun them. */
   private skateCooldown = 0;
   /** A hop the Lead asked for, waiting for the log it is for, and the seconds it stays armed. */
@@ -1750,7 +1772,7 @@ export class HeliDropSim extends MissionSim {
    * Slower than a hop, or anywhere else, it is the push it always was.
    */
   /** What A does for the Lead on the wild descent, if anything: hop the log ahead, pop the lip ahead, or skate on. */
-  private rideAChoice(): { kind: 'log'; id: number; height: number } | { kind: 'lip' } | { kind: 'skate' } | null {
+  private rideAChoice(): { kind: 'log'; id: number; height: number } | { kind: 'lip'; mogul: string | null } | { kind: 'skate' } | null {
     const s = this.state;
     const p = s.player;
     const ride = p.ride;
@@ -1759,8 +1781,30 @@ export class HeliDropSim extends MissionSim {
     const dir = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
     const log = logAcross(ride.pos, dir, Math.max(10, ride.speed * 0.45), EXPERT.logUnder);
     if (log) return { kind: 'log', id: log.id, height: log.height };
-    if (featureAhead(ride.pos, dir, Math.max(6, ride.speed * 0.25))) return { kind: 'lip' };
+    // A powder mogul is armed from as far off as the HUD names it (see takeoffAhead): A then pops at its lip.
+    const mogul = featureAhead(ride.pos, dir, Math.max(40, ride.speed * 1.6));
+    if (mogul?.mogul) return { kind: 'lip', mogul: mogul.id };
+    const lip = featureAhead(ride.pos, dir, Math.max(6, ride.speed * 0.25));
+    if (lip) return { kind: 'lip', mogul: null };
     return { kind: 'skate' };
+  }
+
+  /** A pressed coming up to a powder mogul: popped when the lip is under the next step, or let go when it is passed. */
+  protected override armedPop(): boolean {
+    const armed = this.popArmed;
+    const ride = this.state.player.ride;
+    if (!armed || !ride || ride.air || ride.down > 0) {
+      this.popArmed = null;
+      return false;
+    }
+    const ahead = featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, Math.max(40, ride.speed * 1.6));
+    if (ahead?.id !== armed.id) {
+      this.popArmed = null;
+      return false;
+    }
+    if (featureCoordinates(ahead, ride.pos).along < -(ride.speed / 60 + 2)) return false;
+    this.popArmed = null;
+    return true;
   }
 
   protected override armedHop(): { kick: number; boost: number; to: number } | null {
@@ -1788,7 +1832,14 @@ export class HeliDropSim extends MissionSim {
       this.leadHopped.add(c.id);
       return true;
     }
-    if (c.kind === 'lip') return this.requestRidePop();
+    if (c.kind === 'lip') {
+      // At a powder mogul A is armed, and pops at its lip: off the mogul, not off the flat snow before it.
+      if (c.mogul && this.canPopRide()) {
+        this.popArmed = { id: c.mogul, left: EXPERT.mogulArmed };
+        return true;
+      }
+      return this.requestRidePop();
+    }
     if (this.skateCooldown > 0) return true;
     this.rideHop = { kick: EXPERT.skate.kick, boost: EXPERT.skate.boost, to: EXPERT.skate.to[ride.kind] };
     this.skateCooldown = EXPERT.skate.cooldown;
@@ -1805,6 +1856,7 @@ export class HeliDropSim extends MissionSim {
     const p = s.player;
     this.skateCooldown = Math.max(0, this.skateCooldown - dt);
     if (this.hopArmed && (this.hopArmed.left -= dt) <= 0) this.hopArmed = null;
+    if (this.popArmed && (this.popArmed.left -= dt) <= 0) this.popArmed = null;
     if (hd.freeride.fatal || hd.stage !== 'descent') return;
     const ride = p.ride;
     const now = s.clock.shift;
@@ -1837,6 +1889,7 @@ export class HeliDropSim extends MissionSim {
     // Scoping a feature: the Lead stopped just above its lip for a moment.
     if (ride && ride.speed < 2 && !ride.air) {
       const f = WILD_TERRAIN.features.find((x) => {
+        if (x.mogul) return false;
         const c = featureCoordinates(x, p.pos);
         return c.along > -90 && c.along < -3 && Math.abs(c.side) < x.width + 40;
       });
@@ -2116,15 +2169,30 @@ export class HeliDropSim extends MissionSim {
       } else if (!jump && !hold) aim = wayAround(ride.pos, aim);
       if (timber && !entering && ride.speed > GROUP.timberSpeed + 14 * style.precision) brake = true;
       // Into the couloir and down it under control, and never run away with it on the open slope above.
-      if (entering && ride.speed > GROUP.couloirSpeed + 10 * style.precision) brake = true;
+      // On the ice at the bottom the edges cannot hold that: it runs away with them until the apron's powder slows them.
+      const icy = ride.surface === 'icy';
+      if (entering && ride.speed > GROUP.couloirSpeed + 10 * style.precision + (icy ? GROUP.iceRun : 0)) brake = true;
       if (ride.speed > GROUP.openSpeed) brake = true;
       const deep = ride.surface === 'deep';
       const pace = this.defs[g.id].pace * (hd.order === 'slow' ? GROUP.slowPace : 1) * (deep ? style.powder : 1) * (1 - 0.15 * this.fatigue(g.id));
       const steer = hold ? { x: 0, y: 0 } : sub(aim, ride.pos);
+      // Going for a powder mogul, they read it again coming up to the lip at the speed they really have: carrying
+      // more than the landing below wants, they let it go and ride over the hump instead.
+      if (jump && call?.feature.mogul && !ride.air && !call.checked && featureCoordinates(call.feature, ride.pos).along > -GROUP.mogulRecheck) {
+        call.checked = true;
+        if (forecastFlight(call.feature, ride.speed).impact > CLEAN_IMPACT * GROUP.mogulImpact) call.take = false;
+      }
+      if (jump && call && !call.take) jump = false;
+      // Setting up for it: down to the speed they meant to hit it at, and off the brake before the lip.
+      if (jump && call?.feature.mogul && !ride.air && ride.speed > GROUP.mogulSpeed + 2 && featureCoordinates(call.feature, ride.pos).along < -GROUP.mogulRecheck) brake = true;
+      // Going for a powder mogul, they pop it at its lip, as the Lead does with A.
+      const at = jump && call?.feature.mogul && !ride.air ? featureCoordinates(call.feature, ride.pos).along : null;
+      const pop = at !== null && at > -(ride.speed / 60 + 2) && at < 0;
       const out: RideResult = stepRide(ride, {
-        steer, brake, target: null, through: true, pace, push: !hold && ride.speed < 4, hop,
+        steer, brake, target: null, through: true, pace, push: !hold && ride.speed < 4, hop, pop,
         naturalJumps: jump, spot: style.airControl,
       }, this.snow, dt);
+      this.guestTrick(g, r, ride);
       const moved = dist(g.pos, ride.pos);
       g.pos = { ...ride.pos };
       g.facing = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
@@ -2200,11 +2268,14 @@ export class HeliDropSim extends MissionSim {
       return c.along > -2 && c.along < 70 && Math.abs(c.side) < f.width + 12;
     })());
     const wobble = stream(this.scenario.seed, `jump-${g.id}-${f.id}-${hd.drops}`).range(-1, 1);
-    // The speed they would carry to the lip: what they have, up to what their pace on this ground gives.
-    const speed = Math.max(ride.speed, Math.min(ride.speed + 8, f.minSpeed + 6));
+    // The speed they would carry to the lip: what they have, up to what their pace on this ground gives. A powder
+    // mogul they set themselves up for: they will check down to a speed for it on the way in (see stepGuests).
+    const speed = f.mogul ? Math.max(f.minSpeed + 6, Math.min(ride.speed + 8, GROUP.mogulSpeed))
+      : Math.max(ride.speed, Math.min(ride.speed + 8, f.minSpeed + 6));
     const verdict = judgeJump({
       style, feature: f, drop: isDrop(f) ? f.drop : 0, speed,
-      shown: hd.freeride.shown.includes(f.id), slow: hd.order === 'slow', landingBusy,
+      // A powder mogul is anyone's: nobody waits for the Lead to show one.
+      shown: !!f.mogul || hd.freeride.shown.includes(f.id), slow: hd.order === 'slow', landingBusy,
       surface: this.snow.surfaceAt(add(f.lip, scale(f.forward, 25))), fatigue: this.fatigue(g.id), tweaked: r.tweaked, wobble,
       visibility: hd.skies.wild.visibility,
     });
@@ -2217,12 +2288,37 @@ export class HeliDropSim extends MissionSim {
       }
     }
     const record: JumpRecord = { run: hd.drops, guestId: g.id, feature: f.name, took: verdict.take, reasons: verdict.reasons, landing: null, impact: null, drop: isDrop(f) ? f.drop : 0 };
+    // The moguls are popped or ridden round without a word: only the bigger lips are calls on anyone's record.
+    if (f.mogul) {
+      r.call = { feature: f, take: verdict.take, around, record };
+      return r.call;
+    }
     hd.freeride.leadership.calls.push(record);
     const first = g.name.split(' ')[0];
     hd.freeride.lastCall = { guestId: g.id, text: verdict.take ? `${first} is going for ${f.name}` : `${first} rides round ${f.name}: ${verdict.reasons[0]}`, at: this.state.clock.shift };
     this.log('tour', hd.freeride.lastCall.text + '.');
     r.call = { feature: f, take: verdict.take, around, record };
     return r.call;
+  }
+
+  /**
+   * Off a powder mogul a guest who has the air for it throws a grab of their own: a bolder rider more often. Only
+   * with time to bring it round before the snow comes up: a trick that would not be finished is not started.
+   */
+  private guestTrick(g: HeliGuestView, r: Rider, ride: RideState): void {
+    const air = ride.air;
+    if (!air || ride.trick || !air.feature || r.call?.feature.id !== air.feature || !r.call.feature.mogul || !r.call.take) return;
+    if (!canStartTrick(air.height, air.vertical, false) || this.trickWeighed.has(air)) return;
+    this.trickWeighed.add(air);
+    const pick = pickTrick(g.kind, { x: 0, y: 0 });
+    const def = TRICKS[pick.id];
+    // What is left of the flight, as they read it off the mogul at this speed, against the trick and a beat to spot the landing.
+    const left = forecastFlight(r.call.feature, ride.speed).airtime - air.duration;
+    if (left < def.entry + def.execution + def.recovery + 0.2) return;
+    const style = this.defs[g.id].style;
+    const roll = stream(this.scenario.seed, `mogul-trick-${g.id}-${air.feature}-${this.hd.drops}`).range(0, 1);
+    if (roll > 0.25 + 0.55 * style.confidence) return;
+    ride.trick = startTrick(pick.id, pick.dir, air.height);
   }
 
   /** A guest back on the snow: how it went goes on their record, on the leadership measures, and on their legs. */
@@ -2243,7 +2339,7 @@ export class HeliDropSim extends MissionSim {
       this.say(g.name.split(' ')[0], `Down on ${call?.feature.name ?? 'the landing'}. I’m OK, give me a hand.`, 'warn');
       this.toast(`${g.name} fell on ${call?.feature.name ?? 'a landing'}: ride to them`, 'warn');
     }
-    if (record && call) this.checkCleanLine(call.feature);
+    if (record && call && !call.feature.mogul) this.checkCleanLine(call.feature);
   }
 
   /** CLEAN LINE: every guest still riding took this feature and landed it clean. Counted only from their records. */
@@ -2909,6 +3005,7 @@ export class HeliDropSim extends MissionSim {
     // On the descent, following on her own, Moxie is the sweep: she keeps behind the last guest, not at the Lead's
     // heel, so nobody at the back is ever out of sight of the team. Sent to search, she goes where she is sent.
     const sweep = this.sweepAnchor();
+    const from = { ...s.moxie.pos };
     this.stepMoxieControl(dt, {
       playerPos: sweep?.pos ?? p.pos, playerFacing: sweep?.facing ?? p.facing, playerMode: p.mode, catPos: s.cat.pos,
       truth: this.moxieTruth(),
@@ -2927,7 +3024,57 @@ export class HeliDropSim extends MissionSim {
       },
     });
     this.stepMoxieResume();
+    this.stepMoxieMoves(from, dt);
     if (sweep && s.moxie.state === 'heel') s.moxie.cue = `Sweeping behind ${sweep.name}`;
+  }
+
+  /**
+   * Following the group down on her own, Moxie takes the moguls and lips in her way as a leap, and every so often
+   * dives into the powder and comes up a metre or so on, in stride with the group. Played, she does both herself
+   * (see moxie-player.ts): this is only while the Lead has the controls.
+   */
+  private stepMoxieMoves(from: Vec, dt: number): void {
+    const s = this.state;
+    const m = s.moxie;
+    const following = this.hd.stage === 'descent' && s.control.owner === 'lead' && (m.state === 'heel' || m.state === 'returning')
+      && !m.aboard && !this.hd.moxieAboard;
+    if (!following) {
+      this.dogMove = null;
+      // Played, her height is her own driver's to publish (see moxie-player.ts).
+      if (s.control.owner !== 'moxie') m.height = 0;
+      return;
+    }
+    let moved = dist(from, m.pos);
+    const dir = moved > 0.01 ? scale(sub(m.pos, from), 1 / moved) : m.facing;
+    if (!this.dogMove && moved > 0.01 && dt > 0) {
+      const speed = moved / dt;
+      // The whole mountain is hers to cross (see dogGroundOpen), but never a leap or a dive toward a cliff's edge.
+      const allowed = (p: Vec) => !lethalCliffAt(p) && (cliffMargin(p)?.gap ?? Infinity) > 60;
+      const lip = crossedFeature(from, m.pos, dir, speed, true);
+      const leap = lip ? leapClear(from, dir, speed, allowed, MOXIE.girth, lip) : null;
+      if (lip && leap) this.dogMove = startLeap(from, leap.vertical, lip.id);
+      else if (s.clock.shift >= this.dogDiveAt && diveClear(m.pos, dir, speed, (p) => this.snow.surfaceAt(p), allowed, MOXIE.girth)) {
+        this.dogMove = startDive();
+        this.dogDiveAt = s.clock.shift + stream(this.scenario.seed, `moxie-dive-${this.dogDives++}`).range(5, 10);
+      }
+    }
+    if (this.dogMove) {
+      // Under the snow the powder holds her back: she covers less of the way this step, and catches up after.
+      const cap = moveSpeedCap(this.dogMove) * dt;
+      if (moved > cap) {
+        m.pos = add(from, scale(dir, cap));
+        moved = cap;
+      }
+      const step = stepMove(this.dogMove, m.pos, moved, dt);
+      if (step.entered) this.emit({ kind: 'moxie-motion', cue: 'dive' });
+      if (step.surfaced) this.emit({ kind: 'moxie-motion', cue: 'surface' });
+      if (step.done) {
+        if (this.dogMove.kind === 'leap' && this.dogMove.distance > 5) s.control.moxie.featureJumps++;
+        this.dogMove = null;
+        this.emit({ kind: 'moxie-motion', cue: 'land' });
+      }
+    }
+    m.height = this.dogMove ? moveHeight(this.dogMove, m.pos) : 0;
   }
 
   /** Where Moxie sweeps from: the last guest on the Lead's track, while the Lead has the controls on the descent. */
@@ -3024,6 +3171,9 @@ export class HeliDropSim extends MissionSim {
       lean: this.riders[g.id].ride?.lean ?? 0,
       carve: 0,
       edge: this.riders[g.id].ride?.edge ?? 0,
+      air: g.mode === 'riding' && this.riders[g.id].ride?.air
+        ? { height: this.riders[g.id].ride!.air!.height, vertical: this.riders[g.id].ride!.air!.vertical, pitch: this.riders[g.id].ride!.air!.pitch }
+        : undefined,
       hiking: g.mode === 'walking' || g.mode === 'waiting' || g.mode === 'arriving' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'ready',
     }));
   }

@@ -11,10 +11,10 @@
 // query at this file while a party is on it.
 
 import type { Vec } from './geometry';
-import { closestPointOnPolyline, dist, distanceToPolygonEdge, lerp, pointInPolygon, polygonBounds, polylineLength } from './geometry';
+import { closestPointOnPolyline, dist, distanceToPolygonEdge, lerp, pointAlong, pointInPolygon, polygonBounds, polylineLength } from './geometry';
 import type { NaturalFeature } from './natural-features';
 import type { RegionDebris, RegionProp, RegionSurface, RegionTerrain, RegionWall } from './region';
-import { HUCK_LIPS, WILD_DROPS, cliffRelief, cliffRock, dropRelief, dropRock, huckRelief, huckRock } from './wild-hazards';
+import { HUCK_LIPS, WILD_DROPS, cliffMargin, cliffRelief, cliffRock, dropRelief, dropRock, huckRelief, huckRock, lethalCliffAt } from './wild-hazards';
 import { SLOPE, fbm, smoothstep } from './relief';
 import { stream } from './rng';
 
@@ -236,6 +236,37 @@ export function inCouloir(p: Vec): boolean {
   return Math.abs(p.x - fangCentre(p.y)) <= fangHalf(p.y) + 14;
 }
 
+/**
+ * The bottom of the couloir is ice: everything that slides down the Fang ends up scouring it. Where it begins, and
+ * how far past the couloir's foot it runs out onto the apron before the powder takes over again.
+ */
+export const FANG_ICE = { from: 2380, runout: 150 } as const;
+
+/** Whether a point is on the ice at the bottom of the couloir, or its tongue running out onto the apron. */
+export function onCouloirIce(p: Vec): boolean {
+  if (p.y < FANG_ICE.from || p.y > FANG.bottom + FANG_ICE.runout) return false;
+  const half = fangHalf(Math.min(p.y, FANG.bottom)) + 14;
+  // The tongue narrows to nothing as the powder of the apron closes over it.
+  const tongue = p.y > FANG.bottom ? 1 - (p.y - FANG.bottom) / FANG_ICE.runout : 1;
+  return Math.abs(p.x - fangCentre(p.y)) <= half * (0.5 + 0.5 * tongue);
+}
+
+/** The ice's outline, for a view to paint: down the couloir's left side to the tongue's tip, and back up its right. */
+export function couloirIceOutline(step = 20): Vec[] {
+  const left: Vec[] = [];
+  const right: Vec[] = [];
+  const end = FANG.bottom + FANG_ICE.runout;
+  for (let y: number = FANG_ICE.from; y <= end; y = Math.min(end, y + step)) {
+    const half = fangHalf(Math.min(y, FANG.bottom)) + 14;
+    const tongue = y > FANG.bottom ? 1 - (y - FANG.bottom) / FANG_ICE.runout : 1;
+    const w = half * (0.5 + 0.5 * tongue);
+    left.push({ x: fangCentre(y) - w, y });
+    right.push({ x: fangCentre(y) + w, y });
+    if (y === end) break;
+  }
+  return [...left, ...right.reverse()];
+}
+
 // --- relief ------------------------------------------------------------------
 
 function crestY(x: number): number {
@@ -432,7 +463,7 @@ export function wildTerrainHeight(x: number, y: number): number {
   // Rough rock relief on the mountain's own rock; a cliff's or drop's face keeps the shape its relief gives it.
   const rock = mountainRock(x, y, true);
   if (rock > 0) h += rock * (14 + 18 * fbm(x / 60 + 3, y / 70 + 1));
-  for (const f of WILD_FEATURES) {
+  for (const f of featuresNear(x, y)) {
     const reach = f.width + Math.max(f.runup, f.tail);
     if (Math.abs(x - f.lip.x) > reach || Math.abs(y - f.lip.y) > reach) continue;
     const ax = x - f.lip.x;
@@ -724,10 +755,96 @@ export function wildWindExposure(p: Vec): number {
 function wildSurface(p: Vec, windKmh: number): RegionSurface {
   if (p.y > VALLEY.from + 80) return 'powder';
   for (const id of LANDING_ZONE_IDS) if (dist(p, LANDING_ZONES[id].pos) < LANDING_ZONES[id].pad) return 'wind-packed';
+  if (onCouloirIce(p)) return 'icy';
   if (p.y > wildTreeline(p.x) || pointInPolygon(p, GHOST_GLADES)) return 'deep';
   if (windKmh >= 30 && wildWindExposure(p) >= 0.55) return 'wind-packed';
   const bowl = Math.hypot((p.x - 1150) / 760, (p.y - 2350) / 1150) < 0.9;
   return bowl ? 'deep' : 'powder';
+}
+
+// --- powder moguls ----------------------------------------------------------------
+
+/**
+ * Fields of natural powder moguls along the routes' lines, a few at a time: a small hump of wind-drifted snow that
+ * anyone can pop off with A, and throw a trick off, whether the Lead is near or not. Only on open snow, never in the
+ * couloir or on its ice, and well clear of the bigger lips, the drops, the cliffs, the stops and the landing benches.
+ */
+export const MOGUL = {
+  /** How far apart the fields are along a line, and how many moguls each one has. */
+  spacing: 460,
+  perField: 3,
+  /** The size of one: half width, run-up, tail, rise. And the least speed it launches from. */
+  width: 13,
+  runup: 22,
+  tail: 26,
+  rise: 4,
+  minSpeed: 24,
+  /** Clearances. */
+  apart: 46,
+  fromFeature: 150,
+  fromStop: 130,
+  fromCliff: 220,
+} as const;
+
+function placeMoguls(): NaturalFeature[] {
+  const out: NaturalFeature[] = [];
+  const big = [...WILD_FEATURES, ...WILD_DROPS, ...HUCK_LIPS];
+  const stops = WILD_ROUTE_IDS.flatMap((id) => WILD_ROUTES[id].stops.map((s) => s.pos));
+  const pads = LANDING_ZONE_IDS.map((id) => LANDING_ZONES[id].pos);
+  const fits = (p: Vec): boolean => wildOpenSnow(p, 36) && !inCouloir(p) && !onCouloirIce(p)
+    && !insideRock(p, 40) && !nearDrop(p, 90) && !lethalCliffAt(p) && (cliffMargin(p)?.gap ?? Infinity) > MOGUL.fromCliff
+    && big.every((f) => dist(p, f.lip) > MOGUL.fromFeature) && stops.every((s) => dist(p, s) > MOGUL.fromStop)
+    && pads.every((s) => dist(p, s) > MOGUL.fromStop) && out.every((m) => dist(p, m.lip) > MOGUL.apart);
+  for (const id of WILD_ROUTE_IDS) {
+    const line = WILD_ROUTES[id].line;
+    const rng = stream('wild-mountain', `moguls-${id}`);
+    const length = polylineLength(line);
+    for (let at = 320; at < length - 200; at += MOGUL.spacing) {
+      for (let k = 0; k < MOGUL.perField; k++) {
+        // The first on the line itself, the others to either side of it and a little further down.
+        const along = at + k * rng.range(40, 70);
+        const side = k === 0 ? rng.range(-10, 10) : (k % 2 ? 1 : -1) * rng.range(36, 64);
+        const a = pointAlong(line, along - 12);
+        const b = pointAlong(line, along + 12);
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const t = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+        const mid = pointAlong(line, along);
+        const p = { x: mid.x - t.y * side, y: mid.y + t.x * side };
+        if (!fits(p)) continue;
+        out.push({
+          id: `mogul-${id}-${out.length}`, name: 'Powder mogul', lip: p, forward: t,
+          width: MOGUL.width, runup: MOGUL.runup, tail: MOGUL.tail, rise: MOGUL.rise * rng.range(0.85, 1.15),
+          minSpeed: MOGUL.minSpeed, dog: true, rock: false, mogul: true,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export const WILD_MOGULS: readonly NaturalFeature[] = placeMoguls();
+
+/** The lips that shape the snow, bucketed so a height sample looks only at the ones near it. */
+const FEATURE_CELL = 200;
+let featureBuckets: Map<number, NaturalFeature[]> | null = null;
+const NONE: readonly NaturalFeature[] = [];
+
+function featuresNear(x: number, y: number): readonly NaturalFeature[] {
+  if (!featureBuckets) {
+    featureBuckets = new Map();
+    for (const f of [...WILD_FEATURES, ...WILD_MOGULS]) {
+      const reach = f.width + Math.max(f.runup, f.tail);
+      for (let cx = Math.floor((f.lip.x - reach) / FEATURE_CELL); cx <= Math.floor((f.lip.x + reach) / FEATURE_CELL); cx++) {
+        for (let cy = Math.floor((f.lip.y - reach) / FEATURE_CELL); cy <= Math.floor((f.lip.y + reach) / FEATURE_CELL); cy++) {
+          const key = cy * 4096 + cx;
+          const list = featureBuckets.get(key);
+          if (list) list.push(f);
+          else featureBuckets.set(key, [f]);
+        }
+      }
+    }
+  }
+  return featureBuckets.get(Math.floor(y / FEATURE_CELL) * 4096 + Math.floor(x / FEATURE_CELL)) ?? NONE;
 }
 
 // --- the region ----------------------------------------------------------------
@@ -753,7 +870,7 @@ export const WILD_TERRAIN: RegionTerrain = {
   openSnow: wildOpenSnow,
   routeClearance: () => -1000,
   baseSurface: wildSurface,
-  features: [...WILD_FEATURES, ...WILD_DROPS, ...HUCK_LIPS],
+  features: [...WILD_FEATURES, ...WILD_DROPS, ...HUCK_LIPS, ...WILD_MOGULS],
   steepAt: inCouloir,
   debris: wildDebris,
 };

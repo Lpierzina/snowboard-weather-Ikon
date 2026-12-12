@@ -79,6 +79,10 @@ export class DogMesh {
   private cos = 1;
   private sin = 0;
   private lift = 0;
+  /** The height, off the snow under her, below which she is out of sight: the snow itself while she dives, else none. */
+  get snowline(): number {
+    return this.lift < 0 ? 0.4 : -1e4;
+  }
   /** Eased between poses, so a change of gait is not a snap. */
   private hipZ: number = HIP.z;
   private chestZ: number = CHEST.z;
