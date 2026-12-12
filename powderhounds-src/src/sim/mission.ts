@@ -1228,9 +1228,9 @@ export class MissionSim {
   }
 
   /** The trick the stick would pick now, for the prompt. */
-  trickOffered(stick: Vec): string | null {
+  trickOffered(stick: Vec, style = false): string | null {
     if (!this.canTrickRide()) return null;
-    const pick = pickTrick(this.state.player.gear, stick);
+    const pick = pickTrick(this.state.player.gear, stick, style);
     return trickName(pick.id, this.state.player.gear);
   }
 
@@ -1243,11 +1243,14 @@ export class MissionSim {
     return f ? f.name : null;
   }
 
-  /** A in the air: a trick, picked by the stick. The flight is the ride's own; the trick only changes how it lands. */
-  requestRideTrick(stick: Vec): boolean {
+  /**
+   * A in the air: a trick, picked by the stick. The style button (`style`) picks from a second set by the same
+   * stick. The flight is the ride's own; the trick only changes how it lands.
+   */
+  requestRideTrick(stick: Vec, style = false): boolean {
     if (!this.canTrickRide()) return false;
     const ride = this.state.player.ride as RideState;
-    const pick = pickTrick(this.state.player.gear, stick);
+    const pick = pickTrick(this.state.player.gear, stick, style);
     ride.trick = startTrick(pick.id, pick.dir, ride.air!.height);
     this.emit({ kind: 'ride', cue: 'trick', at: { ...ride.pos } });
     return true;

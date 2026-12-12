@@ -59,6 +59,7 @@ import type { MapMachines } from './terrain3d/vehicles';
 import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
+import { dogTrickProgress } from '../sim/dog-tricks';
 import { dogPose, guestLean, guestRidingPose, ridingPose, useMapActors } from './characters/pose';
 import { TWEAK_TURN, airGather, airPitch, pushContact, pushLands, rideMotion, trickPose } from './characters/ride-motion';
 import type { RiderLook, RiderMotionFit, RiderPose } from './characters/rider-art';
@@ -192,7 +193,12 @@ const KICKED = {
   shadow: 90,
 } as const;
 /** Her prints in soft snow: one every `stride` metres, each fading over `life` seconds. */
-const MOXIE_PRINTS = { stride: 13, life: 7 } as const;
+const MOXIE_PRINTS = { stride: 13, life: 7, side: 2.3 } as const;
+/**
+ * How wide one of her paw marks lies on the snow in the Follow view, in world units: a paw of the dog as she is drawn
+ * there (dog.ts, at FIGURE.follow x FIGURE.dog), not the mark the elevated view enlarges to read from above.
+ */
+const PAW_FOLLOW = 1.7;
 /** Half the gap between a skier's two skis, in metres. */
 const SKI_STANCE = 4.6;
 
@@ -1440,6 +1446,7 @@ export class WorldScene extends Phaser.Scene {
         ground: (dx, dy) => sledDog ? 0 : ground(m.pos.x + dx, m.pos.y + dy) - base,
         // The dog is drawn at the size people are against the mountain; on the sled's rack she sits as she always has.
         scale: sledDog ? 1 : FIGURE.follow * FIGURE.dog,
+        trick: d.trick ? { id: d.trick.id, k: dogTrickProgress(d.trick), dir: d.trick.dir } : null,
       });
     }
     // The riders' picture is repainted as they change pose: it goes across again whenever it has been.
@@ -1573,7 +1580,7 @@ export class WorldScene extends Phaser.Scene {
       // The elevated view exaggerates paw marks and spray to read at a distance. In perspective,
       // those same sizes would put a wall of snow in front of the camera as Moxie bounds.
       const puff = sheet === SHEET.atlas && (frame.name === 'puff' || frame.name === 'plume' || frame.name === 'clump');
-      const effectScale = puff ? 0.53 : sheet === SHEET.atlas && frame.name === 'paw' ? 0.52 : 1;
+      const effectScale = puff ? 0.53 : sheet === SHEET.atlas && frame.name === 'paw' ? PAW_FOLLOW / Math.max(frame.cutWidth * Math.abs(obj.scaleX), 1e-3) : 1;
       let w = frame.cutWidth * Math.abs(obj.scaleX) * effectScale;
       let h = frame.cutHeight * Math.abs(obj.scaleY) * effectScale;
       const sign = frame.name === 'boundary-sign' || frame.name === 'closed-sign' || frame.name === 'double-black-sign';
@@ -3616,7 +3623,7 @@ export class WorldScene extends Phaser.Scene {
       const lean = Math.abs(g.lean);
       // Off a lip or a mogul: drawn in the air their own ride has them in, and in any trick they throw, as the Lead is.
       const air = g.state === 'skiing' && g.air && !this.mapActors ? g.air : null;
-      const trick = air ? trickPose(air.trick) : null;
+      const trick = air ? trickPose(air.trick, g.kind) : null;
       const pose: Pose = {
         id: g.id,
         pos: g.pos,
@@ -3997,7 +4004,7 @@ export class WorldScene extends Phaser.Scene {
     }
     const k = this.actorScale() * this.figureSize();
     // A trick under way shows on the figure: a spin turns all of it on the spot, a grab or a tweak is a held pose.
-    const trick = ride.air ? trickPose(ride.trick) : null;
+    const trick = ride.air ? trickPose(ride.trick, s.player.gear) : null;
     const pose: Pose = {
       id: 99,
       pos: p.pos,
@@ -4195,7 +4202,7 @@ export class WorldScene extends Phaser.Scene {
         const print = this.prints[this.printNext % budget.prints];
         this.printNext++;
         // Left and right feet fall either side of her line.
-        const side = this.printNext % 2 ? 3 : -3;
+        const side = this.printNext % 2 ? MOXIE_PRINTS.side : -MOXIE_PRINTS.side;
         print.born = this.animT;
         print.img
           .setPosition(m.pos.x - facing.y * side, m.pos.y + facing.x * side)

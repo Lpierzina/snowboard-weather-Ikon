@@ -96,6 +96,10 @@ export const HELI = {
   /** How close the Lead has to be to a guest, Moxie or the aircraft to act there. */
   reach: 55,
   aircraftReach: 80,
+  /** How near the Lead's own riding leaves them to the aircraft at the valley pickup: enough to board from while Moxie is played. */
+  pickupReach: 150,
+  /** Moxie's speed coming in to a waiting aircraft from a long way off, units a second: her flat-out run. */
+  moxieCalled: 320,
   /** Seconds between one passenger and the next at the door. */
   doorEvery: 0.9,
 } as const;
@@ -1040,7 +1044,8 @@ export class HeliDropSim extends MissionSim {
     const s = this.state;
     if (guestsIn && !h.moxieAboard) {
       const from = s.moxie.pos;
-      s.moxie.pos = this.walk(from, door, dt, HELI.walk * 1.2);
+      // Called in from wherever she is: at a run while she is far off, at the party's walk over the last of it.
+      s.moxie.pos = this.walk(from, door, dt, dist(from, door) > HELI.aircraftReach * 1.5 ? HELI.moxieCalled : HELI.walk * 1.2);
       s.moxie.moving = dist(from, s.moxie.pos) > 0.01;
       if (s.moxie.moving) s.moxie.facing = normalize(sub(door, from));
       if (dist(s.moxie.pos, door) < 5 && this.doorClock <= 0) {
@@ -3344,8 +3349,20 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     if (hd.stage !== 'pickup') return 'Get the group to the valley pickup first';
     if (hd.heli.at !== 'valley-lz' || hd.heli.phase === 'spindown') return hd.heli.at === null ? 'The aircraft is on its way back' : 'Wait for the aircraft';
-    if (!this.nearAircraft()) return 'Walk to the helicopter';
+    if (!this.nearAircraft() && !this.moxieAtPickup()) return 'Walk to the helicopter';
     return null;
+  }
+
+  /**
+   * Played as Moxie, the Lead is not the player's to walk the last steps to the door: the Lead where their own
+   * riding stopped them at the pickup, or Moxie herself at the aircraft, is the party there to board.
+   */
+  private moxieAtPickup(): boolean {
+    const s = this.state;
+    if (s.control.owner !== 'moxie') return false;
+    const h = this.hd.heli;
+    if (h.region !== this.hd.region) return false;
+    return dist(h.pos, s.player.pos) <= HELI.pickupReach || (!s.moxie.aboard && dist(h.pos, s.moxie.pos) <= HELI.aircraftReach);
   }
 
   /** Everyone back aboard at the valley: the run is done and its results stand. */

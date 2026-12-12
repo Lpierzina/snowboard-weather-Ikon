@@ -44,6 +44,7 @@ export function gamepadPrompts(app: App): string {
   const action = app.sim.currentInteraction();
   // A, by priority: whatever is offered (a rescue step, a door), a trick in the air, a push at a crawl, a jump at speed.
   const trick = !action ? app.sim.trickOffered({ x: app.pad.left.x, y: -app.pad.left.y }) : null;
+  const style = trick ? app.sim.trickOffered({ x: app.pad.left.x, y: -app.pad.left.y }, true) : null;
   const takeoff = !action && !trick && app.sim.canPopRide() ? app.sim.takeoffAhead() : null;
   const riderA = action ? esc(actionLabel(action, app.sim.state).title)
     : trick ? `Trick: ${esc(trick)}`
@@ -76,8 +77,8 @@ export function gamepadPrompts(app: App): string {
           ['X', sled?.status === 'tipped' || sled?.status === 'crashed' ? 'Right sled' : 'Hold + steer: pivot'],
           ...(sled && (canRockSnowmobile(sled) || (sled.status === 'bogged' && !isSnowmobileDeepStuck(sled))) ? [['B', 'Rock']] : []),
           ['A', 'Dismount stopped'], ['D-pad ↑', 'Commands']]
-          : app.dayOff ? [['A', riderA], ...(player.mode === 'ski' && !player.hike ? [['RB', 'Jump']] : []), ['D-pad ↑', 'Day controls']]
-          : [['A', probeTakesA(app) ? 'Ping' : riderA], ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
+          : app.dayOff ? [['A', riderA], ...(style ? [['X', `Style: ${esc(style)}`]] : []), ...(player.mode === 'ski' && !player.hike ? [['RB', 'Jump']] : []), ['D-pad ↑', 'Day controls']]
+          : [['A', probeTakesA(app) ? 'Ping' : riderA], ...(style ? [['X', `Style: ${esc(style)}`]] : []), ['D-pad ↑', 'Commands'], ['LB/RB', 'Tools']]),
         ...(app.tour && phase !== 'muster' ? [['X/Y', 'Hold / Follow']] : []),
         ...(switchOffered(app) ? [['D-pad ←', 'Hold: Moxie']] : []),
         ['View', 'Map'], ['Menu', 'Pause'],

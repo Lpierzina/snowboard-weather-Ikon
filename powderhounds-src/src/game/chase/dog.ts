@@ -23,6 +23,11 @@ export interface DogPose {
    * them and she is still `jump` off it: only the dog is smaller. Left out, 1.
    */
   scale?: number;
+  /**
+   * A trick in the air (sim/dog-tricks.ts), `k` 0..1 through it: all four legs thrown out, a flat turn, a flip
+   * backwards or a roll about her spine. Left out, none.
+   */
+  trick?: { id: 'superdog' | 'helicopter' | 'backflip' | 'roll'; k: number; dir: number } | null;
 }
 
 type RGB = readonly [number, number, number];
@@ -101,8 +106,13 @@ export class DogMesh {
   build(pose: DogPose): void {
     const started = performance.now();
     this.count = 0;
-    this.cos = Math.cos(pose.heading);
-    this.sin = Math.sin(pose.heading);
+    const trick = pose.trick && pose.trick.k > 0 && pose.trick.k < 1 ? pose.trick : null;
+    // Eased in and out, so a turn starts and stops like a body and not like a dial.
+    const through = trick ? trick.k * trick.k * (3 - 2 * trick.k) : 0;
+    const turn = trick ? through * Math.PI * 2 * (trick.dir < 0 ? -1 : 1) : 0;
+    const heading = pose.heading + (trick?.id === 'helicopter' ? turn : 0);
+    this.cos = Math.cos(heading);
+    this.sin = Math.sin(heading);
     const c = this.cos;
     const s = this.sin;
     // Built at full size and shrunk about the snow under her: a paw built at an offset lands at `size` of it, so the
@@ -200,6 +210,14 @@ export class DogMesh {
         footX = mix(footX, tuckX, this.air);
         footZ = mix(footZ, tuckZ, this.air);
       }
+      if (trick && trick.id !== 'helicopter') {
+        // Thrown out straight for the Superdog, and held there through its middle; gathered tight for a flip or a roll.
+        const held = Math.sin(Math.min(1, trick.k * 1.6) * Math.PI / 2) * Math.sin(Math.min(1, (1 - trick.k) * 2.4) * Math.PI / 2);
+        const outX = trick.id === 'superdog' ? jointX + (fore ? 15.5 : -16.5) : jointX + (fore ? 3 : -2);
+        const outZ = trick.id === 'superdog' ? jointZ - 2.2 : jointZ - 7.5;
+        footX = mix(footX, outX, held);
+        footZ = mix(footZ, outZ, held);
+      }
       this.leg(jointX, jointZ, footX, footZ, side, fore);
     }
 
@@ -208,6 +226,7 @@ export class DogMesh {
 
     this.extent.front = this.nose.x;
     this.extent.top = Math.max(chestZ, hipZ) + 20 + this.lift;
+    if (trick && (trick.id === 'backflip' || trick.id === 'roll')) this.tumble(trick.id === 'roll', trick.id === 'roll' ? turn : Math.abs(turn), (chestZ + hipZ) / 2 - 1 + this.lift);
     if (size !== 1) this.shrink(size);
     this.poseMs += (performance.now() - started - this.poseMs) * 0.1;
   }
@@ -459,6 +478,30 @@ export class DogMesh {
   }
 
   /** Everything just built, drawn at `size` about the snow under her, at the same height off it. */
+  /**
+   * The whole of her turned about her own middle: nose over tail (a backflip, nose going up and back), or about her
+   * spine (a roll). Normals turn with her, so the light stays where it is.
+   */
+  private tumble(roll: boolean, angle: number, middle: number): void {
+    const d = this.data;
+    // The map axis the turn carries into height: forward for a flip, her side for a roll.
+    const ax = roll ? this.sin : this.cos;
+    const ay = roll ? -this.cos : this.sin;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    for (let at = 0; at < this.count * DOG_VERTEX; at += DOG_VERTEX) {
+      for (let o = 0; o < 6; o += 3) {
+        const z0 = o === 0 ? d[at + 2] - middle : d[at + 5];
+        const f = d[at + o] * ax + d[at + o + 1] * ay;
+        const f2 = f * ca - z0 * sa;
+        const z2 = f * sa + z0 * ca;
+        d[at + o] += (f2 - f) * ax;
+        d[at + o + 1] += (f2 - f) * ay;
+        d[at + o + 2] = o === 0 ? z2 + middle : z2;
+      }
+    }
+  }
+
   private shrink(size: number): void {
     const d = this.data;
     for (let at = 0; at < this.count * DOG_VERTEX; at += DOG_VERTEX) {

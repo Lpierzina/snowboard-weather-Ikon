@@ -10,6 +10,8 @@ import { XB } from './gamepad';
 export const SWITCH_HOLD = 0.45;
 /** How far a trigger is pulled before it counts as held: Moxie sprints or noses down, she does not half do either. */
 export const DOG_TRIGGER = 0.3;
+/** How far the stick is pushed before a pulled RT is her sprint and no longer her nose. */
+export const DOG_SNIFF_STICK = 0.5;
 
 export type DogAction = 'jump' | 'investigate' | 'bark' | 'cancel';
 export type DogHold = 'sprint' | 'focus';
@@ -90,7 +92,8 @@ export interface DogPadSettings {
 }
 
 /**
- * Left stick moves, right stick turns the camera and brings it in and out, RT sprints, LT puts her nose down, X
+ * Left stick moves, right stick turns the camera and brings it in and out, RT sprints with the stick pushed to run
+ * and puts her nose down with it at rest or only leaned, LT puts her nose down at any pace, X
  * investigates, Y barks and B is her cancel. A jumps; pressed with her nose down, where she cannot jump, it
  * investigates instead. What A means is settled when it goes down, so pulling LT under a held A presses nothing.
  */
@@ -102,12 +105,15 @@ export class DogPadReader {
   }
 
   read(pad: DogPad, settings: DogPadSettings): DogIntent {
-    const focus = pad.lt >= DOG_TRIGGER;
+    // RT is her nose while the stick is at rest or only leaned, and her sprint once it is pushed to run.
+    const pulled = pad.rt >= DOG_TRIGGER;
+    const sniff = pulled && Math.hypot(pad.left.x, pad.left.y) < DOG_SNIFF_STICK;
+    const focus = pad.lt >= DOG_TRIGGER || sniff;
     if (!pad.down(XB.a)) this.a = null;
     else this.a ??= focus ? 'investigate' : 'jump';
     return {
       move: { x: pad.left.x, y: pad.left.y },
-      sprint: pad.rt >= DOG_TRIGGER,
+      sprint: pulled && !sniff,
       focus,
       jump: this.a === 'jump',
       investigate: this.a === 'investigate' || pad.down(XB.x),
@@ -309,7 +315,10 @@ export const MOXIE_KEYS: readonly ControlRow[] = [
 export const MOXIE_PAD: readonly ControlRow[] = [
   ['Left stick', 'Run. With the follow camera, up is away from the camera'],
   ['Right stick', 'Turn the camera; push and pull to bring it in and out'],
-  ['RT / LT', 'Sprint / nose down to read the scent'],
+  ['RT', 'Sprint while she runs. Standing or walking, nose down to smell'],
+  ['LT', 'Nose down to read the scent, at any pace'],
+  ['Run, A, then RT', 'In soft snow: a dive into the powder (as RT + A is)'],
+  ['A in the air', 'A trick, picked by the stick. B: Barrel Roll'],
   ['A', 'Jump. With her nose down, Investigate'],
   ['X / Y', 'Investigate / Bark'],
   ['B', 'Stop pawing; otherwise sit, or stand again'],
