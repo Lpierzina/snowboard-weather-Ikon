@@ -56,6 +56,14 @@ describe('the controller, as Moxie', () => {
     expect(new DogPadReader().read(pad({ lt: 0.8 }), SETTINGS)).toMatchObject({ sprint: false, focus: true });
   });
 
+  it('RT is her nose with the stick at rest or only leaned, and her sprint once it is pushed to run', () => {
+    expect(new DogPadReader().read(pad({ rt: 0.9 }), SETTINGS)).toMatchObject({ sprint: false, focus: true });
+    expect(new DogPadReader().read(pad({ left: { x: 0.3, y: 0.2 }, rt: 0.9 }), SETTINGS)).toMatchObject({ sprint: false, focus: true });
+    expect(new DogPadReader().read(pad({ left: { x: 0, y: -0.8 }, rt: 0.9 }), SETTINGS)).toMatchObject({ sprint: true, focus: false });
+    // A with her nose down that way investigates, as it does under LT.
+    expect(new DogPadReader().read(pad({ rt: 0.9, held: [XB.a] }), SETTINGS)).toMatchObject({ jump: false, investigate: true });
+  });
+
   it('scales and inverts the camera stick by the gamepad settings, and never past full', () => {
     const read = (s: typeof SETTINGS) => new DogPadReader().read(pad({ right: { x: 0.8, y: 0.5 } }), s);
     expect(read({ cameraSensitivity: 2, invertY: false })).toMatchObject({ orbit: 1, zoom: 1 });

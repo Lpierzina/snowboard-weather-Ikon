@@ -1567,6 +1567,8 @@ export class App {
       return;
     }
     if (this.dayOff && p.hit(XB.rb) && this.sim.requestRidePop()) return;
+    // In the air, X is the style button: a second set of tricks, picked by the same stick as A's.
+    if (p.hit(XB.x) && !this.sim.currentInteraction() && this.sim.requestRideTrick({ x: this.pad.left.x, y: -this.pad.left.y }, true)) return;
     if (this.dayOff && (p.hit(XB.up) || p.hit(XB.x))) this.padHud = true;
     else if (this.heli && p.hit(XB.up)) this.padHud = true;
     else if (cycle && !this.playground && !this.dayOff) this.cycleTool(cycle);
@@ -2806,6 +2808,7 @@ export class App {
       return;
     }
     if (e.code === 'KeyX' && this.view === 'field' && !this.modal && (this.sim.requestRideTrick(this.trickStickFromKeys()) || this.sim.requestRideA(this.trickStickFromKeys()) || this.sim.requestRidePop())) return;
+    if (e.code === 'KeyV' && this.view === 'field' && !this.modal && this.sim.requestRideTrick(this.trickStickFromKeys(), true)) return;
     if (e.code === 'KeyE') {
       this.keys.add(e.code);
       this.interact();

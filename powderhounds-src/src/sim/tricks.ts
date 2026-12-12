@@ -11,7 +11,7 @@
 
 import type { RiderKind } from './types';
 
-export type TrickId = 'grab' | 'spread' | 'spin' | 'tweak' | 'indy' | 'method' | 'shifty';
+export type TrickId = 'grab' | 'spread' | 'spin' | 'tweak' | 'indy' | 'method' | 'shifty' | 'twister' | 'spingrab';
 export type TrickPhase = 'entry' | 'execution' | 'recovery' | 'prep';
 
 export interface TrickDef {
@@ -45,6 +45,9 @@ export const TRICKS: Record<TrickId, TrickDef> = {
   // The quickest there is, for the short air off a powder mogul or a roll: the skis or the board swung across the
   // flight and back. Not on the stick: it is what a trick asked for coming into a jump becomes when the air is too
   // short for the one picked (see trickThatFits in heli-drop.ts).
+  // The style button's two (X on a controller, C on the keys): the same honest poses, put together.
+  twister: { id: 'twister', name: 'Twister Spread', kind: 'both', entry: 0.08, execution: 0.26, recovery: 0.1, rotation: 0, points: 180, shows: 'Spread and twisted pose (still)' },
+  spingrab: { id: 'spingrab', name: '360 Mute', kind: 'both', entry: 0.08, execution: 0.66, recovery: 0.12, rotation: SPIN, points: 310, shows: 'Full turn of the figure, grab held' },
   shifty: { id: 'shifty', name: 'Shifty', kind: 'both', entry: 0.03, execution: 0.12, recovery: 0.07, rotation: 0, points: 70, shows: 'Shifty pose (still)' },
 };
 
@@ -54,10 +57,21 @@ export const TRICK_SET: Record<RiderKind, { neutral: TrickId; up: TrickId; side:
   board: { neutral: 'indy', up: 'method', side: 'spin', down: 'tweak' },
 };
 
+/**
+ * The style button's picks, by the same stick: a grabbed 360 to either side, the twisted pose otherwise. Up and down
+ * throw it to one side and the other.
+ */
+export const STYLE_SET: Record<RiderKind, { neutral: TrickId; up: TrickId; side: TrickId; down: TrickId }> = {
+  ski: { neutral: 'twister', up: 'twister', side: 'spingrab', down: 'twister' },
+  board: { neutral: 'twister', up: 'twister', side: 'spingrab', down: 'twister' },
+};
+
 /** A board's spin and tweak are the same moves under the same names. */
 export function trickName(id: TrickId, kind: RiderKind): string {
   if (kind === 'board' && id === 'spin') return 'Frontside 360';
   if (kind === 'board' && id === 'tweak') return 'Tweaked Air';
+  if (kind === 'board' && id === 'twister') return 'Stalefish';
+  if (kind === 'board' && id === 'spingrab') return '360 Indy';
   return TRICKS[id].name;
 }
 
@@ -74,13 +88,14 @@ export interface TrickState {
   startHeight: number;
 }
 
-/** Which trick a stick asks for. The stick is screen-free: x across, y up positive. */
-export function pickTrick(kind: RiderKind, stick: { x: number; y: number }): { id: TrickId; dir: -1 | 1 } {
-  const set = TRICK_SET[kind];
+/** Which trick a stick asks for, with A or (`style`) the style button. The stick is screen-free: x across, y up positive. */
+export function pickTrick(kind: RiderKind, stick: { x: number; y: number }, style = false): { id: TrickId; dir: -1 | 1 } {
+  const set = (style ? STYLE_SET : TRICK_SET)[kind];
   const m = Math.hypot(stick.x, stick.y);
   if (m < 0.45) return { id: set.neutral, dir: 1 };
   if (Math.abs(stick.x) > Math.abs(stick.y)) return { id: set.side, dir: stick.x >= 0 ? 1 : -1 };
-  return { id: stick.y > 0 ? set.up : set.down, dir: 1 };
+  // The style button's twisted pose goes to one side with the stick up and the other with it down.
+  return { id: stick.y > 0 ? set.up : set.down, dir: style && stick.y < 0 ? -1 : 1 };
 }
 
 /**

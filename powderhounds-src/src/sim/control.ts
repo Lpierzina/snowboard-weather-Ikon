@@ -1,6 +1,7 @@
 import type { Vec } from './geometry';
 import type { MissionState } from './types';
 import type { Surface } from './snow';
+import type { DogTrick } from './dog-tricks';
 
 export type Character = 'lead' | 'moxie';
 export type DogGait = 'idle' | 'walk' | 'trot' | 'run' | 'sprint' | 'bound' | 'jump' | 'climb' | 'sniff' | 'dig' | 'bark' | 'sit';
@@ -26,6 +27,10 @@ export interface DogControl {
   featureJumps: number;
   /** The lip she last left the snow from, played, until a mode that cares about it has read it. */
   lastLeap?: string | null;
+  /** A trick under way in the air (dog-tricks.ts), and what she has landed so far. */
+  trick?: DogTrick | null;
+  tricksLanded?: number;
+  trickPoints?: number;
   gait: DogGait;
   surface: Surface;
   clue: number;

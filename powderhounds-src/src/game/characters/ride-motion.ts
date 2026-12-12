@@ -108,7 +108,7 @@ export const TWEAK_TURN = 0.75;
  * eased out of it through the recovery, and gone while the landing is spotted. A spin turns the figure by as far as
  * the trick has turned the rider; a grab or a tweak is a held pose, as tricks.ts says of them. None reads as null.
  */
-export function trickPose(trick: TrickState | null | undefined): TrickFit | null {
+export function trickPose(trick: TrickState | null | undefined, kind: 'ski' | 'board' = 'ski'): TrickFit | null {
   const p = trick ? TRICKS[trick.id] : undefined;
   if (!trick || !p) return null;
   const held = trick.phase === 'entry' ? ease(num(trick.t) / p.entry)
@@ -125,6 +125,18 @@ export function trickPose(trick: TrickState | null | undefined): TrickFit | null
   else if (trick.id === 'method') {
     fit.grab = held;
     fit.tweak = held * side;
+  } else if (trick.id === 'twister') {
+    // A skier's legs thrown wide and swung across; a snowboarder's stalefish, grabbed and turned the other way.
+    if (kind === 'board') {
+      fit.grab = held;
+      fit.tweak = -held * side;
+    } else {
+      fit.spread = 0.7 * held;
+      fit.tweak = 0.7 * held * side;
+    }
+  } else if (trick.id === 'spingrab') {
+    fit.spin = num(trick.yaw) * side;
+    fit.grab = held;
   } else if (trick.id === 'spin') {
     fit.spin = num(trick.yaw) * side;
     // Wound up and carried round compact: the knees come up a little through the turn.

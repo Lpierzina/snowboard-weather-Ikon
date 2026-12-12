@@ -3,6 +3,7 @@ import { LEAD_RESPONSE } from './control';
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, scale, sub } from './geometry';
 import { crossedFeature } from './natural-features';
+import { DOG_TRICKS, dogAirLeft, dogTrickKick, dogTrickThatFits, pickDogTrick } from './dog-tricks';
 import { type DogDive, diveClear, leapClear, moveSpeedCap, startDive, stepMove } from './dog-moves';
 import { clearAt, moveThrough, terrainAt } from './obstacles';
 import { slopeAt } from './relief';
@@ -32,6 +33,8 @@ export class MoxiePlayer {
   private featureFlight: { z: number; vertical: number; distance: number } | null = null;
   /** A dive into the powder under way (see dog-moves.ts): A pressed while she sprints through soft snow. */
   private dive: DogDive | null = null;
+  /** Whether she was sprinting when her hop left the snow: a sprint pulled after that, in the air, is a dive. */
+  private hopSprint = false;
   private handoff = 0;
   private orbitGrace = 0;
   private nextPulse = 0;
@@ -61,6 +64,7 @@ export class MoxiePlayer {
     s.moxie.height = 0;
     this.sitting = false;
     const c = s.control.moxie;
+    c.trick = null;
     this.clearDig(c);
     c.jumpHeight = c.speed = c.clue = 0;
     c.velocity = { x: 0, y: 0 };
@@ -115,6 +119,11 @@ export class MoxiePlayer {
     const pressed = this.pressed;
     this.pressed = {};
     m.barkAge += dt;
+    // In the air her jump button is a trick, picked by the stick; her cancel button is the Barrel Roll.
+    if ((pressed.jump || pressed.cancel) && c.jumpHeight > 0 && !this.dive) {
+      this.startTrick(s, input, !pressed.jump, ctx.emit);
+      pressed.jump = pressed.cancel = false;
+    }
     if (pressed.cancel) {
       if (this.digTarget) this.clearDig(c);
       else this.sitting = !this.sitting;
@@ -232,6 +241,45 @@ export class MoxiePlayer {
     return Math.round(clamp(best + texture * Math.min(1, best * 4), 0, 1) * 12) / 12;
   }
 
+  /**
+   * A trick in the air. Off a lip the flight is what it is: she throws the one asked for if there is air for it,
+   * the Superdog if not, and nothing if there is not air for that. In a hop on the spot she kicks for the height
+   * the trick needs. Either way it is a show: it changes nothing about where she lands or how.
+   */
+  private startTrick(s: MissionState, stick: Vec, other: boolean, emit: (e: SimEvent) => void): void {
+    const c = s.control.moxie;
+    if (c.trick || c.jumpHeight <= 0 || this.dive) return;
+    const want = pickDogTrick(stick, s.moxie.facing, other);
+    let pick: typeof want | null = want;
+    if (this.featureFlight) {
+      pick = dogTrickThatFits(want, dogAirLeft(c.jumpHeight, this.featureFlight.vertical, JUMP_GRAVITY));
+    } else {
+      this.jumpSpeed = dogTrickKick(c.jumpHeight, this.jumpSpeed, JUMP_GRAVITY, DOG_TRICKS[want.id].time + 0.06);
+      pick = dogTrickThatFits(want, dogAirLeft(c.jumpHeight, this.jumpSpeed, JUMP_GRAVITY));
+    }
+    if (!pick) return;
+    c.trick = { id: pick.id, t: 0, dir: pick.dir };
+    emit({ kind: 'moxie-motion', cue: 'bound' });
+  }
+
+  /** Move her trick on; on the snow again, count it if she got it round. */
+  private stepTrick(s: MissionState, dt: number, emit: (e: SimEvent) => void): void {
+    const c = s.control.moxie;
+    const trick = c.trick;
+    if (!trick) return;
+    const def = DOG_TRICKS[trick.id];
+    if (c.jumpHeight > 0 && !this.dive) {
+      trick.t += dt;
+      return;
+    }
+    c.trick = null;
+    // Landed within a frame or two of done is done: the pose is already back under her.
+    if (trick.t < def.time - 0.05) return;
+    c.tricksLanded = (c.tricksLanded ?? 0) + 1;
+    c.trickPoints = (c.trickPoints ?? 0) + def.points;
+    emit({ kind: 'toast', text: `Moxie · ${def.name} +${def.points}`, tone: 'good' });
+  }
+
   private motion(s: MissionState, snow: SnowField, input: DogInput, focus: boolean, jumpPressed: boolean, dt: number,
     allowed: (pos: Vec) => boolean, emit: (e: SimEvent) => void): void {
     const c = s.control.moxie;
@@ -281,7 +329,20 @@ export class MoxiePlayer {
       this.dive = startDive();
       jump = false;
     }
-    if (jump && c.jumpHeight <= 0 && !this.featureFlight && !this.dive && !this.digTarget && !focus) this.jumpSpeed = 25;
+    if (jump && c.jumpHeight <= 0 && !this.featureFlight && !this.dive && !this.digTarget && !focus) {
+      this.jumpSpeed = 25;
+      this.hopSprint = sprint;
+    }
+    // The other way round is the same dive: a running hop, and the sprint pulled while she is in the air.
+    if (sprint && !this.hopSprint && !this.dive && !this.featureFlight && !c.trick && c.jumpHeight > 0 && this.jumpSpeed !== 0 && speed > 60
+      && diveClear(m.pos, scale(c.velocity, 1 / speed), speed, (p) => snow.surfaceAt(p), allowed, MOXIE.girth)) {
+      // From where the hop has her, so there is no step in her height: over the top and nose first into the snow.
+      this.dive = startDive();
+      this.dive.height = Math.max(this.dive.height, c.jumpHeight);
+      this.dive.vertical = Math.min(this.dive.vertical, this.jumpSpeed);
+      this.jumpSpeed = 0;
+      this.hopSprint = true;
+    }
     if (!this.featureFlight && !this.dive && (c.jumpHeight > 0 || this.jumpSpeed > 0)) {
       c.jumpHeight = Math.max(0, c.jumpHeight + this.jumpSpeed * dt);
       this.jumpSpeed -= JUMP_GRAVITY * dt;
@@ -352,6 +413,8 @@ export class MoxiePlayer {
       this.nextPulse = s.clock.shift + 0.49;
       emit({ kind: 'moxie-motion', cue: 'bound' });
     }
+
+    this.stepTrick(s, dt, emit);
 
     if (input.orbit) {
       this.orbitGrace = 1.5;

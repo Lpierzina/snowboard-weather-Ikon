@@ -268,6 +268,32 @@ describe('Moxie off her feet', () => {
       expect(pressed).toBe(true);
       return { deepest, highest, cues };
     };
+    // The other order is the same dive: a running hop, and the sprint pulled once she is in the air.
+    const late = ((): { deepest: number; cues: Record<string, number> } => {
+      const sim = onTheMountain();
+      expect(sim.switchCharacter().ok).toBe(true);
+      const s = sim.state;
+      const cues = countDogCues(sim);
+      const line = WILD_ROUTES['glacier-bowl'].line;
+      const from = pointAlong(line, 1300);
+      const way = normalize(sub(pointAlong(line, 1400), from));
+      s.moxie.pos = { ...from };
+      s.control.moxie.heading = Math.atan2(way.y, way.x);
+      s.control.moxie.velocity = scale(way, 110);
+      let deepest = 0;
+      let hopped = false;
+      for (let t = 0; t < 3; t += STEP) {
+        const up = s.control.moxie.jumpHeight > 0;
+        sim.setDogInput({ ...way, sprint: hopped && up, jump: !hopped && t > 0.2 });
+        if (t > 0.2) hopped = true;
+        sim.step(STEP);
+        deepest = Math.min(deepest, s.moxie.height ?? 0);
+      }
+      return { deepest, cues };
+    })();
+    expect(late.deepest).toBeLessThan(-10);
+    expect(late.cues.dive).toBe(1);
+    expect(late.cues.surface).toBe(1);
     const dive = run(true);
     expect(dive.deepest).toBeLessThan(-10);
     expect(dive.cues.dive).toBe(1);

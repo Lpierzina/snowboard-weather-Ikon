@@ -283,5 +283,17 @@ describe('Keep Up with Tomas: the day', () => {
     expect(atCopter(sim.state.player.pos)).toBe(true);
     expect(sim.state.moxie.stamina).toBeGreaterThan(0);
     expect(stamina).toBeGreaterThan(0);
+    // Still Moxie, the day can be ended from here: the Lead's last steps to the door are not hers to walk, so the
+    // Lead where the riding stopped them is at the aircraft, and boarding is offered once it is down and waiting.
+    expect(sim.state.control.owner).toBe('moxie');
+    expect(stepFor(sim, 120, () => sim.checkBoardPickup() === null)).toBe(true);
+    expect(heliPanel(appFor(sim))).not.toContain('Walk to the helicopter');
+    expectOk(sim.boardPickup(), 'board for the flight, played as Moxie');
+    expect(sim.hd.stage).toBe('complete');
+    expect(sim.hd.completion).toBeTruthy();
+    // Everyone gets aboard from there, Moxie too, and the day goes on to the next lap or home.
+    expect(stepFor(sim, 120, () => sim.checkContinue() === null)).toBe(true);
+    expect(sim.hd.moxieAboard && sim.hd.leadAboard).toBe(true);
+    expectOk(sim.continueFromCompletion(), 'on from the lap');
   }, 120_000);
 });
