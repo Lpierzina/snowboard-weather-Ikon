@@ -269,7 +269,7 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
     p.mode === 'ski'
       ? s.phase === 'muster'
         ? 'On skis, at the front of the group'
-        : 'On skis, leading the group'
+        : s.heliDrop?.tomasDay ? 'On skis, chasing Tomas' : 'On skis, leading the group'
       : p.mode === 'foot'
         ? tour && s.phase === 'briefing'
           ? 'Planning the tour at the Patrol Hut'

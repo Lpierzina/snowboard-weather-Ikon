@@ -8,7 +8,7 @@
 import type { Vec } from './geometry';
 import type { RegionId } from './region';
 import { stream } from './rng';
-import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED } from './scenario';
+import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isTomasDay } from './scenario';
 import type { RiderKind } from './types';
 import type { LandingZone, LandingZoneId, WildRouteId } from './wild-mountain';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_ROUTE_IDS, wildElevation } from './wild-mountain';
@@ -72,6 +72,8 @@ export interface HeliGuestDef {
   kind: RiderKind;
   ability: Ability;
   outfit: number;
+  /** Drawn as one of the crew instead of in a guest's outfit: Tomas, riding with the Lead on his day off. */
+  look?: 'tomas';
   /** One line the roster shows. */
   note: string;
   /** Share of a steady cruise this guest rides at when the pace is open. */
@@ -106,8 +108,25 @@ export const RIDER_STYLES: readonly RiderStyle[] = [
   { label: 'Big slashes; slow on flats, strong in deep snow', weave: 38, weaveLength: 190, lane: -28, reaction: 2.1, maxDrop: 7.5, confidence: 0.8, airControl: 0.76, consistency: 0.8, precision: 0.7, powder: 0.98, stamina: 980 },
 ];
 
+/** Tomas on his day off: the surest skier on the patrol, and the fastest. */
+export const TOMAS_STYLE: RiderStyle = {
+  label: 'Fast, sure, airs everything', weave: 18, weaveLength: 110, lane: 0, reaction: 0.2, maxDrop: 9, confidence: 1, airControl: 0.95,
+  consistency: 0.95, precision: 0.95, powder: 1, stamina: 100000,
+};
+
+/** On a Keep Up with Tomas day the only other rider is Tomas: kit checked by himself, already at the pad. */
+function tomasRider(): HeliGuestDef {
+  return {
+    id: 0, name: 'Tomas', kind: 'ski', ability: 'expert', outfit: 0, look: 'tomas',
+    note: 'Patrol, day off. Skis fast and airs everything. Keep up.', pace: 1, style: TOMAS_STYLE,
+    kit: { transceiverBattery: 96, transceiverMode: 'send', helmetFastened: true, radioChannel: TRIP_CHANNEL },
+    arrives: { x: HELIPAD.muster.x + 24, y: HELIPAD.muster.y + 8 }, arrivesAfter: 0,
+  };
+}
+
 export function heliGuests(seed: string): HeliGuestDef[] {
   const key = seed.trim().toUpperCase();
+  if (isTomasDay(key)) return [tomasRider()];
   // The canonical heli day and the expert day fly four expert riders. The storm day and drawn seeds keep two strong
   // advanced riders, so the route board's ability limits still have something to say.
   const expert = key === HELI_DROP_EXPERT_SEED || key === HELI_DROP_SEED;
@@ -304,7 +323,7 @@ function profile(seed: string, region: RegionId): SkyKey[] {
         ];
   }
   const rng = stream(key, `heli-sky-${region}`);
-  const calm = key === HELI_DROP_EXPERT_SEED ? 0.7 : 1;
+  const calm = key === HELI_DROP_EXPERT_SEED || isTomasDay(key) ? 0.7 : 1;
   const w0 = (resort ? 10 : 18) * calm + rng.range(-2, 2);
   return [
     { at: 0, label: 'Clear and cold', windKmh: w0, visibility: 0.96, ceiling: 6400, snowRate: 0, cloudCover: 0.15 },
@@ -379,6 +398,8 @@ export function wildConditions(seed: string): WildConditions {
   if (key === HELI_DROP_SEED) return { rimLoaded: true, spineCrust: true, deepWells: true, fangStable: true };
   if (key === HELI_DROP_EXPERT_SEED) return { rimLoaded: false, spineCrust: true, deepWells: true, fangStable: true };
   if (key === HELI_DROP_STORM_SEED) return { rimLoaded: true, spineCrust: true, deepWells: true, fangStable: false };
+  // Tomas's day off: settled snow everywhere he goes, the couloir included.
+  if (isTomasDay(key)) return { rimLoaded: false, spineCrust: false, deepWells: false, fangStable: true };
   const rng = stream(key, 'wild-conditions');
   return { rimLoaded: rng.chance(0.5), spineCrust: rng.chance(0.6), deepWells: rng.chance(0.8), fangStable: rng.chance(0.55) };
 }
@@ -464,8 +485,9 @@ export function tripHour(t: number): number {
 }
 
 /** Why a second drop cannot be offered, or null. At most one is ever flown. */
-export function bonusBlock(input: { drops: number; fuel: number; hour: number; sky: HeliSky; openIncident: boolean; groupSize: number }): string | null {
-  if (input.drops >= 2) return 'One more drop has already been flown';
+export function bonusBlock(input: { drops: number; fuel: number; hour: number; sky: HeliSky; openIncident: boolean; groupSize: number; maxDrops?: number }): string | null {
+  const most = input.maxDrops ?? 2;
+  if (input.drops >= most) return most === 2 ? 'One more drop has already been flown' : `That was the last of ${most} laps`;
   if (input.openIncident) return 'An incident is still open';
   if (input.groupSize === 0) return 'Nobody left to ride';
   if (input.hour >= TRIP_CLOCK.lastDrop) return 'Too late in the day for another drop';

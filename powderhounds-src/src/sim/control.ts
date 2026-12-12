@@ -24,6 +24,8 @@ export interface DogControl {
   jumpHeight: number;
   /** Completed jumps off authored terrain, independent of in-place hops. */
   featureJumps: number;
+  /** The lip she last left the snow from, played, until a mode that cares about it has read it. */
+  lastLeap?: string | null;
   gait: DogGait;
   surface: Surface;
   clue: number;

@@ -62,6 +62,11 @@ import { TRICKS, canStartTrick, pickTrick, scoreTrick, startTrick } from './tric
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { HOP_SPEED } from './ride-air';
+import { isTomasDay } from './scenario';
+import {
+  TOMAS, TOMAS_CHEERS, alongLine, atCopter, gapText, jumpSpeed, lineLength, newTomasRun, recordProgress, secondsBehind, tomasLineFor, tomasRoute, tomasVerdict,
+  type TomasLine, type TomasResult, type TomasRun,
+} from './heli-tomas';
 import { pointInPolygon } from './geometry';
 
 // --- tuning -------------------------------------------------------------------------
@@ -179,6 +184,8 @@ export interface HeliGuestView {
   ability: HeliGuestDef['ability'];
   note: string;
   outfit: number;
+  /** Drawn as Tomas, not in a guest's outfit. */
+  look?: 'tomas';
   mode: HeliGuestMode;
   region: RegionId;
   pos: Vec;
@@ -263,6 +270,8 @@ export interface HeliRunStats {
   lowest: number;
   /** How the Lead led it, scored when the run ends. */
   leadership?: LeadershipScore;
+  /** A Keep Up with Tomas lap: how far behind him the Lead got to the copter, and the jumps matched. */
+  tomas?: TomasResult;
 }
 
 export interface HeliIncident {
@@ -320,6 +329,10 @@ export interface HeliDropState {
   aiLead: string;
   /** The freeride itself: the measures of the Lead's leading, the last trick, the warning showing, and how it ended. */
   freeride: HeliFreeride;
+  /** A Keep Up with Tomas day: Tomas leads, the Lead and Moxie follow. Null on a guided trip. */
+  tomasDay: boolean;
+  /** This lap's chase, while it is on. */
+  tomas: TomasRun | null;
 }
 
 export interface HeliFreeride {
@@ -419,9 +432,34 @@ interface Rider {
   called: Set<string>;
 }
 
+/** How well Tomas brings his skis to the landing's slope in the air. */
+const TOMAS_STYLE_AIR = 0.95;
+
+/**
+ * Tomas's pace for the ground a ride is on and the ground just ahead of it: open snow, light trees, thick timber or
+ * technical ground, the couloir and the ice at its foot. `tight` is where nobody tucks.
+ */
+function tomasPace(ride: RideState): { limit: number; tight: boolean } {
+  const heading = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+  const look = Math.max(20, ride.speed * 1.1);
+  const ahead = { x: ride.pos.x + heading.x * look, y: ride.pos.y + heading.y * look };
+  const forest = Math.max(wildForest(ride.pos.x, ride.pos.y), wildForest(ahead.x, ahead.y));
+  const couloir = inCouloir(ride.pos) || inCouloir(ahead);
+  const tight = terrainAt(ride.pos) !== 'rideable' || forest > GROUP.ai.dense;
+  const limit = couloir ? TOMAS.pace.couloir + (ride.surface === 'icy' ? TOMAS.iceRun : 0) : tight ? TOMAS.pace.tight : forest > 0.3 ? TOMAS.pace.light : TOMAS.pace.open;
+  return { limit, tight: tight || couloir };
+}
+
 export class HeliDropSim extends MissionSim {
   private readonly defs: HeliGuestDef[];
   private readonly conditions: WildConditions;
+  /** A Keep Up with Tomas day, his line this lap, the route it runs as, and when he drops in. */
+  private readonly tomasDay: boolean;
+  private tomasLine: TomasLine | null = null;
+  private tomasRouteNow: WildRoute | null = null;
+  private tomasDropAt = 0;
+  private tomasStuck = 0;
+  private tomasSkate: Vec | null = null;
   private readonly riders: Rider[];
   /** Moxie's leap or dive under way while she follows on her own (see dog-moves.ts), and when she may dive again. */
   private dogMove: DogMove | null = null;
@@ -453,6 +491,7 @@ export class HeliDropSim extends MissionSim {
     const s = this.state;
     this.defs = heliGuests(seed);
     this.conditions = wildConditions(seed);
+    this.tomasDay = isTomasDay(seed);
     this.riders = this.defs.map(() => ({ ride: null, arc: 0, stuck: 0, alone: 0, strain: 0, walkTo: null, hereAtStop: false, call: null, waiting: 0, riding: 0, hard: 0, tweaked: false, called: new Set<string>() }));
     s.guests = [];
     s.liftRunning = false;
@@ -475,7 +514,7 @@ export class HeliDropSim extends MissionSim {
       hour: tripHour(0),
       tripSeconds: 0,
       guests: this.defs.map((d) => ({
-        id: d.id, name: d.name, kind: d.kind, ability: d.ability, note: d.note, outfit: d.outfit, mode: 'arriving', region: 'resort',
+        id: d.id, name: d.name, kind: d.kind, ability: d.ability, note: d.note, outfit: d.outfit, look: d.look, mode: 'arriving', region: 'resort',
         pos: { ...d.arrives }, facing: normalize(sub(HELIPAD.muster, d.arrives)), speed: 0, seat: null, checks: newGuestChecks(d), met: false,
       })),
       checklist: { guests: [], moxieReady: false, briefing: false, boarded: false },
@@ -514,12 +553,31 @@ export class HeliDropSim extends MissionSim {
       moxieAboard: false,
       aiLead: '',
       freeride: { leadership: newLeadership(), lastTrick: null, lastCall: null, warning: null, shown: [], assist: [], fatal: null, cleanLine: null },
+      tomasDay: this.tomasDay,
+      tomas: null,
     };
     // The checklist reads the same objects the guests carry, so a fix shows everywhere at once.
     this.hd.checklist.guests = this.hd.guests.map((g) => g.checks);
-    this.syncGuests();
-    this.say('Tomas', `Morning, Lead. Heli day: four booked for the Wild Mountain. I’m on base radio at the helipad. ${this.hd.skies.resort.label} here.`, 'info');
-    this.explain('meet');
+    if (this.tomasDay) {
+      // Tomas is crew, on his day off: at the pad already, his own kit checked. Ines runs base radio today.
+      const tomas = this.hd.guests[0];
+      tomas.met = true;
+      tomas.mode = 'waiting';
+      tomas.checks.present = true;
+      for (const item of GEAR_CHECKS) {
+        tomas.checks[item] = 'ready';
+        tomas.checks.findings[item] = 'Checked by Tomas himself';
+      }
+      this.hd.base = 'Ines on base radio at the helipad';
+      s.tomas.status = 'Riding with you today';
+      this.syncGuests();
+      this.say('Tomas', `Day off, Lead! You, me and Moxie on the Wild Mountain. I’m not waiting for anybody today: keep up, and be at the copter right behind me.`, 'info');
+      this.say('Ines', `Morning both. I’ve got base radio. ${this.hd.skies.resort.label} here. Ready Moxie, take Kai’s briefing and board.`, 'info');
+    } else {
+      this.syncGuests();
+      this.say('Tomas', `Morning, Lead. Heli day: four booked for the Wild Mountain. I’m on base radio at the helipad. ${this.hd.skies.resort.label} here.`, 'info');
+      this.explain('meet');
+    }
     // One boundary for the region: every call from outside (the app, the input layer, a test) runs with this
     // sim's mountain active, so an inherited command (probe, dig, step out of the skis, what the interact key
     // offers) asks the Wild Mountain's terrain when the Lead is on it, and the resort's when not. Nothing is left
@@ -1119,7 +1177,12 @@ export class HeliDropSim extends MissionSim {
     if (region === 'wild' && aboard) {
       for (const g of hd.guests) if (g.mode === 'seated') g.region = 'wild';
       this.log('crew', 'Over the Wild Mountain.');
-      if (hd.drops === 0 && !this.reconFlown) {
+      if (hd.drops === 0 && this.tomasDay) {
+        // Tomas has picked the line already and isn't saying: straight up to the summit.
+        this.say('Kai', 'Summit Landing. Tomas says it’s his call today.', 'info');
+        this.plan({ kind: 'fly', path: [{ ...SUMMIT_HOVER }], agl: HELI.hoverAgl * 2, speed: HELI.approach });
+        this.plan({ kind: 'hover', why: 'route', until: () => this.hd.route !== null || this.hd.stage === 'return-flight', hold: () => lzHold(this.skyNow('wild'), LANDING_ZONES['summit-lz']) });
+      } else if (hd.drops === 0 && !this.reconFlown) {
         hd.dialogue = {
           speaker: 'Kai',
           text: 'That’s the Wild Mountain. I can run a recon pass down the Fang and along the Spine on the way up: you get eyes on the couloir and the crest, and it costs us fuel. Or straight up to Summit Landing.',
@@ -1336,7 +1399,22 @@ export class HeliDropSim extends MissionSim {
   // =====================================================================================
 
   private get route(): WildRoute | null {
+    if (this.tomasDay && this.tomasRouteNow && this.hd.route) return this.tomasRouteNow;
     return this.hd.route ? WILD_ROUTES[this.hd.route] : null;
+  }
+
+  /** Over the summit on a Tomas day: Tomas picks the way down, a different one each lap, and doesn't say which. */
+  private tomasPicks(): void {
+    const hd = this.hd;
+    const line = tomasLineFor(this.scenario.seed, hd.drops + 1);
+    this.tomasLine = line;
+    this.tomasRouteNow = tomasRoute(line);
+    hd.route = line.via;
+    hd.decisions.push({ stop: 'route', choice: line.name, at: this.state.clock.shift });
+    this.say('Tomas', line.says, 'info');
+    this.say('Kai', 'Setting down on Summit Landing.', 'info');
+    this.log('crew', `Lap ${hd.drops + 1} with Tomas: ${line.name}.`);
+    this.plan({ kind: 'land', at: 'summit-lz', hold: () => lzHold(this.skyNow('wild'), LANDING_ZONES['summit-lz']) });
   }
 
   /** Unload at the summit: guests, Moxie, then the Lead. Each steps out of the door and walks clear of the disc. */
@@ -1435,9 +1513,18 @@ export class HeliDropSim extends MissionSim {
     };
     this.runStart = s.clock.shift;
     this.moxieLast = { ...s.moxie.pos };
-    this.explain('regroup');
-    this.say('Kai', 'Lifting. I’ll be waiting at the valley pickup. Have a good one.', 'info');
-    this.say('Lead', `${route.name}. Follow me, ${active === 1 ? 'one guest' : `${active} guests`}, and stop where I stop.`, 'info');
+    if (this.tomasDay && this.tomasLine) {
+      hd.tomas = newTomasRun(hd.drops, this.tomasLine);
+      this.tomasDropAt = s.clock.shift + TOMAS.dropIn;
+      this.tomasStuck = 0;
+      this.tomasSkate = null;
+      this.say('Kai', 'Lifting. I’ll be at the valley pickup. Race you both down.', 'info');
+      this.say('Tomas', `Lap ${hd.drops}. Three, two, one… see you at the copter!`, 'info');
+    } else {
+      this.explain('regroup');
+      this.say('Kai', 'Lifting. I’ll be waiting at the valley pickup. Have a good one.', 'info');
+      this.say('Lead', `${route.name}. Follow me, ${active === 1 ? 'one guest' : `${active} guests`}, and stop where I stop.`, 'info');
+    }
     this.plan({ kind: 'climb', agl: HELI.cruiseAgl * 0.6 });
     this.planToValley();
   }
@@ -1628,6 +1715,10 @@ export class HeliDropSim extends MissionSim {
       return;
     }
     if (hd.stage !== 'descent') return;
+    if (this.tomasDay) {
+      this.chaseTomas(dt);
+      return;
+    }
     const route = this.route;
     if (!route) return;
     if (!s.player.ride) {
@@ -1695,18 +1786,28 @@ export class HeliDropSim extends MissionSim {
     hd.aiLead = wait ?? '';
     if (wait) this.leadStatus(wait);
     else this.leadStatus(`AI Lead guiding · ${stop ? `next: ${stop.name}` : 'to the valley pickup'}`);
-    const stopping = !!wait && dist(goal, s.player.pos) < 30;
+    this.aiLeadRide(dt, goal, !!wait && dist(goal, s.player.pos) < 30, jumping);
+  }
+
+  /** The AI Lead's riding toward `goal`: an expert's pace for the ground, round the trunks, off the jump it is going for. */
+  private aiLeadRide(dt: number, goal: Vec, stopping: boolean, jumping: boolean, chase?: { limit: number; brake: boolean; tuck: boolean }): void {
+    const s = this.state;
+    const hd = this.hd;
+    const ride = s.player.ride as RideState;
     // An expert's pace: quick on open snow, through light trees round the trunks, steadier in thick timber and on
-    // technical ground, and in the group's own pace when it has been held down.
+    // technical ground, and in the group's own pace when it has been held down. Chasing Tomas, the pace it is given.
     const forest = wildForest(s.player.pos.x, s.player.pos.y);
     const tight = terrainAt(s.player.pos) !== 'rideable' || forest > GROUP.ai.dense || inCouloir(s.player.pos);
-    const limit = (tight ? GROUP.ai.tight : forest > 0.3 ? GROUP.ai.light : GROUP.ai.open) * (hd.order === 'slow' ? GROUP.slowPace : 1);
+    const limit = chase ? chase.limit : (tight ? GROUP.ai.tight : forest > 0.3 ? GROUP.ai.light : GROUP.ai.open) * (hd.order === 'slow' ? GROUP.slowPace : 1);
     const aim = stopping || jumping || ride.air ? (stopping ? s.player.pos : goal) : wayAround(s.player.pos, goal);
     // A powder mogul it is going for, it pops at the lip, as a player does with A.
-    const mogulLip = jumping && !ride.air ? featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, ride.speed / 60 + 2) : null;
+    // Chasing Tomas the lip is looked for one step ahead, however long the step, so the pop is never stepped over.
+    const mogulLip = jumping && !ride.air ? featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, ride.speed * (chase ? Math.max(dt, 1 / 60) : 1 / 60) + 2) : null;
+    const over = ride.speed > (jumping && !chase ? Math.max(limit, 40) : limit);
     const out = stepRide(ride, {
-      steer: stopping ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: stopping || ride.speed > (jumping ? Math.max(limit, 40) : limit), target: null, through: true,
+      steer: stopping ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: stopping || over || !!chase?.brake, target: null, through: true,
       pace: GROUP.aiPace, naturalJumps: jumping || !!ride.air, pop: !!mogulLip?.mogul,
+      ...(chase?.tuck && !over ? { tuck: 1, tuckBoost: EXPERT.tuck } : {}),
     }, this.snow, dt);
     this.leadRode(out);
     s.player.pos = { ...ride.pos };
@@ -1720,6 +1821,7 @@ export class HeliDropSim extends MissionSim {
   private leadRode(out: RideResult): void {
     const hd = this.hd;
     const ride = this.state.player.ride;
+    if (out.launched && ride) this.matchJump(this.tomasJumpAt(ride), 'lead');
     if (out.launched && ride?.air?.feature && !featureById(ride.air.feature)?.mogul && !hd.freeride.shown.includes(ride.air.feature)) {
       hd.freeride.shown.push(ride.air.feature);
       hd.freeride.leadership.shown++;
@@ -2216,6 +2318,278 @@ export class HeliDropSim extends MissionSim {
     }
   }
 
+  // =====================================================================================
+  // Keep Up with Tomas
+  // =====================================================================================
+
+  /**
+   * Tomas rides his line: fast, round the trunks, off every jump on it he can land clean, a trick when the air allows,
+   * and easing off a moment when the Lead or Moxie hits one of his jumps after him. All of it on `stepRide`.
+   */
+  private rideTomas(dt: number): void {
+    const hd = this.hd;
+    const s = this.state;
+    const run = hd.tomas;
+    const line = this.tomasLine;
+    const g = hd.guests[0];
+    const r = this.riders[0];
+    if (!run || !line || !g || g.mode === 'seated') return;
+    if (!r.ride) {
+      r.ride = newRide(g.kind, g.pos, g.facing);
+      r.ride.surface = this.snow.surfaceAt(g.pos);
+    }
+    const ride = r.ride;
+    ride.pos = { ...g.pos };
+    const now = s.clock.shift;
+    if (run.startedAt === null) {
+      // On the bench, looking down his line, until he drops in.
+      g.facing = normalize(sub(pointAlong(line.line, 140), g.pos));
+      g.mode = 'held';
+      g.speed = 0;
+      if (now < this.tomasDropAt) return;
+      run.startedAt = now;
+      run.history.push({ t: now, along: alongLine(line.line, g.pos) });
+      this.say('Tomas', 'Dropping in!', 'info');
+    }
+    const at = alongLine(line.line, g.pos);
+    if (run.tomasAt === null) recordProgress(run, now, at);
+    run.easeLeft = Math.max(0, run.easeLeft - dt);
+    const done = run.tomasAt !== null;
+    // At the copter he pulls up beside it, uphill of the disc, and waits.
+    const spot = add(LANDING_ZONES['valley-lz'].pos, { x: -40, y: -60 });
+    const end = lineLength(line.line);
+    let aim = done || at > end - 160 ? spot : pointAlong(line.line, at + TOMAS.lookahead + Math.min(90, ride.speed));
+    // His pace for the ground he is on and the ground just ahead, less while he is easing off for the Lead.
+    const heading = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+    const pace = tomasPace(ride);
+    const tight = pace.tight;
+    let limit = pace.limit;
+    if (run.easeLeft > 0) limit *= TOMAS.ease.share;
+    let jump = false;
+    let feature: NaturalFeature | null = null;
+    if (!done && !ride.air) {
+      const toward = normalize(sub(aim, ride.pos));
+      const f = featureAhead(ride.pos, toward, TOMAS.jumpLook);
+      if (f && !f.trickToLand && closestPointOnPolyline(f.lip, line.line).distance <= TOMAS.jumpReach + f.width * 0.5) {
+        // He goes for it at the fastest speed he lands it clean from, checking into it; one he never would, he skirts.
+        const v = jumpSpeed(f, limit);
+        if (v !== null) {
+          aim = add(f.lip, scale(f.forward, 40));
+          jump = true;
+          feature = f;
+          limit = v;
+        } else aim = bypassPoint(f, ride.pos);
+      }
+    }
+    // Never toward a lethal cliff: his line stands off every one, and close to a lip he brakes back onto it.
+    let brake = false;
+    const soon = add(ride.pos, scale(heading, Math.max(12, ride.speed * 0.9)));
+    const edge = cliffMargin(soon);
+    if (lethalCliffAt(soon) || wentOver(ride.pos, soon) || (edge && edge.gap < 14)) {
+      brake = true;
+      aim = pointAlong(line.line, at + 30);
+      jump = false;
+    }
+    const huck = crossedHuck(ride.pos, soon) ?? crossedHuck(ride.pos, aim);
+    if (huck && !ride.air) {
+      aim = huckBypass(huck, ride.pos);
+      jump = false;
+    }
+    if (done) limit = dist(g.pos, spot) < 40 ? 0 : 20;
+    if (ride.speed > limit) brake = true;
+    if (!jump && !ride.air && !done) aim = wayAround(ride.pos, aim);
+    const lip = jump && feature?.mogul && !ride.air ? featureCoordinates(feature, ride.pos).along : null;
+    const pop = lip !== null && lip > -(ride.speed * Math.max(dt, 1 / 60) + 2) && lip < 0;
+    const stopped = done && dist(g.pos, spot) < 40;
+    if (this.tomasSkate && !stopped) {
+      // Skating it out across a flat, as any expert does, until the snow tips down again.
+      if (dist(this.tomasSkate, g.pos) < 6 || dist(aim, this.tomasSkate) > 8) this.tomasSkate = aim;
+      const before = g.pos;
+      g.pos = moveThrough(g.pos, this.walk(g.pos, this.tomasSkate, dt, GROUP.skate.speed), OBSTACLE.rider, false).pos;
+      g.facing = normalize(sub(this.tomasSkate, g.pos));
+      g.mode = 'walking';
+      const fall = (terrainHeight(g.pos.x, g.pos.y) - terrainHeight(g.pos.x + g.facing.x * 20, g.pos.y + g.facing.y * 20)) / 20;
+      if (fall > GROUP.skate.grade || dist(before, g.pos) < 0.05) {
+        this.tomasSkate = null;
+        this.tomasStuck = 0;
+        r.ride = newRide(g.kind, g.pos, g.facing);
+        if (fall > GROUP.skate.grade) r.ride.speed = GROUP.skate.off;
+      }
+      return;
+    }
+    const out = stepRide(ride, {
+      steer: stopped ? { x: 0, y: 0 } : sub(aim, ride.pos), brake: brake || stopped, target: null, through: true,
+      // He lets it run: an expert's tuck wherever he is not checking his speed, and he holds more than most would.
+      pace: stopped || done ? 1 : TOMAS.hold, tuck: brake || stopped || done || tight ? 0 : 1, tuckBoost: EXPERT.tuck,
+      push: !stopped && ride.speed < 4, pop, naturalJumps: jump || !!ride.air, spot: TOMAS_STYLE_AIR,
+    }, this.snow, dt);
+    if (out.launched && ride.air?.feature) {
+      const f = featureById(ride.air.feature);
+      if (f && !run.jumps.some((j) => j.id === f.id)) run.jumps.push({ id: f.id, name: f.mogul ? 'the powder mogul' : f.name, at: now });
+    }
+    this.tomasTrick(ride, run.lap);
+    const moved = dist(g.pos, ride.pos);
+    g.pos = { ...ride.pos };
+    g.facing = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
+    g.speed = ride.speed;
+    g.mode = stopped && ride.speed < 1 ? 'held' : 'riding';
+    if (out.moved > 0 || moved > 0) this.snow.ride(sub(g.pos, scale(g.facing, moved)), g.pos);
+    if (out.landing?.quality === 'fall') this.say('Tomas', 'Ha! Even I eat it sometimes. Up and going!', 'info');
+    // The copter: he is there, and the clock on the Lead starts.
+    if (!done && atCopter(g.pos)) {
+      run.tomasAt = now;
+      this.say('Tomas', run.leadAt !== null ? 'You beat me down! Okay, okay, that one’s yours.' : 'Copter! Come on, Lead, five seconds!', 'good');
+      this.log('tour', `Tomas at the copter: ${line.name}.`);
+    }
+    if (!stopped && !ride.air && ride.speed < 4 && dist(aim, g.pos) > 20) this.tomasStuck += dt;
+    else this.tomasStuck = 0;
+    if (this.tomasStuck > GROUP.stuckWalk) this.tomasSkate = aim;
+  }
+
+  /** In the air off one of his jumps, he throws something when the flight has room for it and a beat to spot the landing. */
+  private tomasTrick(ride: RideState, lap: number): void {
+    const air = ride.air;
+    if (!air || ride.trick || !air.feature || this.trickWeighed.has(air)) return;
+    const f = featureById(air.feature);
+    // A powder mogul he just pops and rides on: the tricks are for the lips with the air for them.
+    if (!f || f.mogul || !canStartTrick(air.height, air.vertical, false)) return;
+    this.trickWeighed.add(air);
+    const pick = pickTrick('ski', { x: 0, y: 0 });
+    const def = TRICKS[pick.id];
+    const left = forecastFlight(f, ride.speed).airtime - air.duration;
+    if (left < def.entry + def.execution + def.recovery + 0.2) return;
+    if (stream(this.scenario.seed, `tomas-trick-${lap}-${f.id}`).range(0, 1) > 0.85) return;
+    ride.trick = startTrick(pick.id, pick.dir, air.height);
+  }
+
+  /**
+   * The AI Lead on a Tomas day, while the player is Moxie: after Tomas down his line, at an expert's pace (not his),
+   * off the jumps on it. It waits for nobody: there is nobody to wait for.
+   */
+  private chaseTomas(dt: number): void {
+    const s = this.state;
+    const hd = this.hd;
+    const run = hd.tomas;
+    const line = this.tomasLine;
+    if (!run || !line) return;
+    if (!s.player.ride) {
+      s.player.mode = 'ski';
+      this.mount();
+    }
+    const ride = s.player.ride as RideState;
+    ride.pos = { ...s.player.pos };
+    const at = alongLine(line.line, s.player.pos);
+    const there = run.leadAt !== null;
+    const spot = add(LANDING_ZONES['valley-lz'].pos, { x: 10, y: -66 });
+    let goal = there || at > lineLength(line.line) - 160 ? spot : pointAlong(line.line, at + GROUP.lookahead + Math.min(60, ride.speed));
+    const waiting = run.startedAt === null;
+    let jumping = false;
+    // Near his pace, as the Lead riding hard would: the same ground read the same way, a little short of his.
+    const pace = tomasPace(ride);
+    let limit = pace.limit * TOMAS.aiShare;
+    let brake = false;
+    if (!waiting && !there) {
+      const toward = normalize(sub(goal, s.player.pos));
+      const f = featureAhead(s.player.pos, toward, 80);
+      const v = f && !f.trickToLand && ride.speed >= f.minSpeed * 0.8 ? jumpSpeed(f, limit) : null;
+      if (f && v !== null) {
+        goal = add(f.lip, scale(f.forward, 40));
+        jumping = true;
+        limit = v;
+      } else if (f) goal = bypassPoint(f, s.player.pos);
+      const lip = cliffMargin(goal);
+      if (lip && lip.gap < 90) goal = pointAlong(line.line, at + 40);
+      // Close to any lethal lip it brakes back onto his line, as he does.
+      const soon = add(ride.pos, scale({ x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, Math.max(12, ride.speed * 0.9)));
+      const edge = cliffMargin(soon);
+      if (lethalCliffAt(soon) || wentOver(ride.pos, soon) || (edge && edge.gap < 14)) {
+        brake = true;
+        jumping = false;
+        goal = pointAlong(line.line, at + 30);
+      }
+    }
+    hd.aiLead = waiting ? 'AI Lead ready: Tomas drops in first' : there ? 'AI Lead at the copter' : `AI Lead chasing Tomas · ${gapText(run.gap ?? 0)}`;
+    this.leadStatus(hd.aiLead);
+    const chase = waiting || there ? undefined : { limit, brake, tuck: !pace.tight && !brake && !jumping };
+    this.aiLeadRide(dt, goal, waiting || (there && dist(s.player.pos, spot) < 30), jumping, chase);
+  }
+
+  /**
+   * The jump the Lead just took off from, as Tomas counts it: the feature the flight left, or, for a pop just
+   * short of one of his lips, that lip (the pop carries the Lead over it all the same).
+   */
+  private tomasJumpAt(ride: RideState): string | null {
+    if (ride.air?.feature) return ride.air.feature;
+    const run = this.hd.tomas;
+    if (!run || !ride.air) return null;
+    const f = featureAhead(ride.pos, { x: Math.cos(ride.heading), y: Math.sin(ride.heading) }, TOMAS.popReach);
+    return f && run.jumps.some((j) => j.id === f.id) ? f.id : null;
+  }
+
+  /** The Lead or Moxie hit a jump: one of Tomas's, after him, and not matched yet? He eases off and cheers it. */
+  private matchJump(id: string | null | undefined, by: 'lead' | 'moxie'): void {
+    const hd = this.hd;
+    const run = hd.tomas;
+    if (!this.tomasDay || !run || !id || hd.stage !== 'descent') return;
+    const his = run.jumps.find((j) => j.id === id);
+    if (!his || run.matched.some((m) => m.id === id)) return;
+    run.matched.push({ id, name: his.name, by, at: this.state.clock.shift });
+    const mogul = !!WILD_TERRAIN.features.find((f) => f.id === id)?.mogul;
+    if (run.tomasAt === null) run.easeLeft = Math.max(run.easeLeft, mogul ? TOMAS.ease.mogul : TOMAS.ease.seconds);
+    const named = run.matched.filter((m) => !WILD_TERRAIN.features.find((f) => f.id === m.id)?.mogul).length;
+    if (!mogul) this.say('Tomas', TOMAS_CHEERS[(named - 1) % TOMAS_CHEERS.length](his.name, by), 'good');
+    // Whoever is played is "you"; the other one is named.
+    const who = by === 'moxie' ? (this.state.control.owner === 'moxie' ? 'You (Moxie) matched' : 'Moxie matched') : this.state.control.owner === 'moxie' ? 'The Lead matched' : 'You matched';
+    this.toast(`${who} Tomas off ${his.name}: he eases off`, 'good');
+    this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.5 });
+  }
+
+  /**
+   * Every step of a Tomas day's descent: the gap to him, a jump Moxie took while played, and the copter. The Lead
+   * counts as there at the aircraft; once both are, the lap's verdict stands and the party is at the pickup.
+   */
+  private stepKeepUp(): void {
+    const hd = this.hd;
+    const s = this.state;
+    const run = hd.tomas;
+    const line = this.tomasLine;
+    if (!run || !line || hd.stage !== 'descent') return;
+    const now = s.clock.shift;
+    const c = s.control.moxie;
+    if (c.lastLeap) {
+      this.matchJump(c.lastLeap, 'moxie');
+      c.lastLeap = null;
+    }
+    const at = alongLine(line.line, s.player.pos);
+    run.gapUnits = run.along - at;
+    run.gap = run.leadAt !== null && run.tomasAt !== null ? run.leadAt - run.tomasAt
+      : run.tomasAt !== null ? now - run.tomasAt
+        : secondsBehind(run, at, now);
+    const g = hd.guests[0];
+    s.tomas.status = run.startedAt === null ? 'On the bench, about to drop in'
+      : run.tomasAt !== null ? 'At the copter'
+        : `${run.easeLeft > 0 ? 'Easing off for you' : 'Riding fast'} · ${metresText(Math.max(0, dist(g.pos, s.player.pos)))} away`;
+    if (run.leadAt === null && atCopter(s.player.pos)) {
+      run.leadAt = now;
+      if (run.tomasAt === null) this.say('Lead', 'Copter! Where are you, Tomas?', 'good');
+    }
+    if (run.leadAt === null || run.tomasAt === null || run.result) return;
+    run.result = tomasVerdict(run);
+    const v = run.result as TomasResult;
+    hd.stage = 'pickup';
+    hd.order = 'hold';
+    const current = hd.current as HeliRunStats;
+    current.seconds = now - this.runStart;
+    current.guestsDown = 1;
+    current.vertical = current.highest - current.lowest;
+    current.tomas = v;
+    if (v.gap < 0) this.say('Tomas', `You beat me by ${(-v.gap).toFixed(1)} seconds! Who taught you to ski like that?`, 'good');
+    else if (v.keptUp) this.say('Tomas', `${v.gap.toFixed(1)} seconds behind me. You kept up! Nice riding.`, 'good');
+    else this.say('Tomas', `${v.gap.toFixed(1)} seconds. Gotta be within ${TOMAS.keepUp}! Next lap, hit my jumps and I’ll ease up.`, 'info');
+    this.toast(v.keptUp ? `Kept up with Tomas · ${gapText(v.gap)}` : `Tomas by ${v.gap.toFixed(1)} s · within ${TOMAS.keepUp} s keeps up`, v.keptUp ? 'good' : 'warn');
+    this.log('tour', `Lap ${run.lap}, ${run.name}: ${gapText(v.gap)} at the copter; ${v.matched} of ${v.jumps} of his jumps matched.`);
+  }
+
   /** 0..1: how tired a guest is, from their time on the snow against their stamina and their hard landings. */
   private fatigue(id: number): number {
     const r = this.riders[id];
@@ -2673,7 +3047,12 @@ export class HeliDropSim extends MissionSim {
     const run = hd.current as HeliRunStats;
     run.leadership = scoreLeadership(hd.freeride.leadership, { ...run, fatal: false });
     hd.runs.push(run);
-    hd.completion = { title: 'WILD MOUNTAIN — DESCENT COMPLETE!', run };
+    const v = run.tomas;
+    hd.completion = {
+      title: !v ? 'WILD MOUNTAIN — DESCENT COMPLETE!' : v.gap < 0 ? 'YOU BEAT TOMAS DOWN!' : v.keptUp ? 'YOU KEPT UP WITH TOMAS!' : `TOMAS BY ${v.gap.toFixed(1)} SECONDS`,
+      run,
+    };
+    if (this.tomasDay) hd.tomas = null;
     hd.current = null;
     this.emit({ kind: 'tour', cue: 'lodge' });
     return OK;
@@ -2691,11 +3070,11 @@ export class HeliDropSim extends MissionSim {
     const reason = this.checkContinue();
     if (reason) return no(reason);
     hd.completion = null;
-    const block = bonusBlock({ drops: hd.drops, fuel: hd.heli.fuel, hour: hd.hour, sky: this.skyNow('wild'), openIncident: this.state.phase !== 'heli-drop', groupSize: hd.guests.filter((g) => g.mode === 'seated').length });
+    const block = bonusBlock({ drops: hd.drops, fuel: hd.heli.fuel, hour: hd.hour, sky: this.skyNow('wild'), openIncident: this.state.phase !== 'heli-drop', groupSize: hd.guests.filter((g) => g.mode === 'seated').length, maxDrops: this.maxDrops });
     hd.bonusReason = block;
     if (block) {
       hd.bonus = 'unavailable';
-      this.say('Kai', `No second drop today: ${block}. Taking you home.`, 'info');
+      this.say('Kai', this.tomasDay ? `${block}. Taking you both home.` : `No second drop today: ${block}. Taking you home.`, 'info');
       this.planHome();
       return OK;
     }
@@ -2707,7 +3086,12 @@ export class HeliDropSim extends MissionSim {
   checkBonus(): string | null {
     const hd = this.hd;
     if (hd.stage !== 'bonus-offer') return 'Not offered';
-    return bonusBlock({ drops: hd.drops, fuel: hd.heli.fuel, hour: hd.hour, sky: this.skyNow('wild'), openIncident: false, groupSize: hd.guests.filter((g) => g.mode === 'seated').length });
+    return bonusBlock({ drops: hd.drops, fuel: hd.heli.fuel, hour: hd.hour, sky: this.skyNow('wild'), openIncident: false, groupSize: hd.guests.filter((g) => g.mode === 'seated').length, maxDrops: this.maxDrops });
+  }
+
+  /** Drops the day allows: one more after the first on a guided trip; a few laps with Tomas. */
+  private get maxDrops(): number {
+    return this.tomasDay ? TOMAS.laps : 2;
   }
 
   /** ONE MORE HELI DROP? Yes: back up to the summit, the route board again. */
@@ -2719,7 +3103,9 @@ export class HeliDropSim extends MissionSim {
     hd.route = null;
     hd.stage = 'flight-out';
     hd.heli.dest = 'Summit Landing';
-    this.log('crew', 'One more drop: back to the summit.');
+    this.log('crew', this.tomasDay ? `Lap ${hd.drops + 1} with Tomas: back to the summit.` : 'One more drop: back to the summit.');
+    this.tomasLine = null;
+    this.tomasRouteNow = null;
     this.plan(
       { kind: 'spool', hold: () => lzHold(this.skyNow('wild'), LANDING_ZONES['valley-lz']) },
       { kind: 'climb', agl: HELI.cruiseAgl },
@@ -2752,6 +3138,12 @@ export class HeliDropSim extends MissionSim {
       hour: hd.hour,
       outcome: hd.runs.length === 0 ? 'No drop flown.' : evacuated.length ? `${home} guests flown home with the group; ${evacuated.join(', ')} flown out to the aid team.` : `All ${home} guests flown home.`,
     };
+    if (this.tomasDay) {
+      const laps = hd.runs.filter((r) => r.tomas);
+      const kept = laps.filter((r) => r.tomas!.keptUp).length;
+      hd.results.title = 'KEEP UP WITH TOMAS — THE DAY';
+      hd.results.outcome = laps.length === 0 ? 'No lap ridden.' : `Kept up with Tomas on ${kept} of ${laps.length} ${laps.length === 1 ? 'lap' : 'laps'}.`;
+    }
     this.log('crew', `Trip over at the resort helipad: ${hd.results.outcome}`);
     this.transition('debrief');
   }
@@ -2929,7 +3321,8 @@ export class HeliDropSim extends MissionSim {
     this.snow.setWind(sky.windKmh);
 
     this.stepCraft(dt);
-    if (this.routeBoardOpen) hd.routes = routeOptions(this.guestsForRoutes(), hd.recon, hd.skies.wild, hd.authorised);
+    if (this.tomasDay && this.routeBoardOpen && hd.route === null) this.tomasPicks();
+    else if (this.routeBoardOpen) hd.routes = routeOptions(this.guestsForRoutes(), hd.recon, hd.skies.wild, hd.authorised);
 
     switch (hd.stage) {
       case 'helipad':
@@ -3052,7 +3445,10 @@ export class HeliDropSim extends MissionSim {
       const allowed = (p: Vec) => !lethalCliffAt(p) && (cliffMargin(p)?.gap ?? Infinity) > 60;
       const lip = crossedFeature(from, m.pos, dir, speed, true);
       const leap = lip ? leapClear(from, dir, speed, allowed, MOXIE.girth, lip) : null;
-      if (lip && leap) this.dogMove = startLeap(from, leap.vertical, lip.id);
+      if (lip && leap) {
+        this.dogMove = startLeap(from, leap.vertical, lip.id);
+        this.matchJump(lip.id, 'moxie');
+      }
       else if (s.clock.shift >= this.dogDiveAt && diveClear(m.pos, dir, speed, (p) => this.snow.surfaceAt(p), allowed, MOXIE.girth)) {
         this.dogMove = startDive();
         this.dogDiveAt = s.clock.shift + stream(this.scenario.seed, `moxie-dive-${this.dogDives++}`).range(5, 10);
@@ -3080,7 +3476,7 @@ export class HeliDropSim extends MissionSim {
   /** Where Moxie sweeps from: the last guest on the Lead's track, while the Lead has the controls on the descent. */
   private sweepAnchor(): { pos: Vec; facing: Vec; name: string } | null {
     const s = this.state;
-    if (this.hd.stage !== 'descent' || s.control.owner !== 'lead' || s.moxie.state !== 'heel') return null;
+    if (this.hd.stage !== 'descent' || s.control.owner !== 'lead' || s.moxie.state !== 'heel' || this.tomasDay) return null;
     const active = this.activeGuests();
     if (!active.length) return null;
     const last = active.reduce((a, b) => (this.riders[b.id].arc < this.riders[a.id].arc ? b : a));
@@ -3105,15 +3501,20 @@ export class HeliDropSim extends MissionSim {
     this.watchLead(dt);
     if (hd.freeride.fatal) return;
     this.stepPatient(dt);
-    this.stepGuests(dt);
+    if (this.tomasDay) this.rideTomas(dt);
+    else this.stepGuests(dt);
     if (hd.freeride.fatal) return;
-    this.stepStops();
+    if (!this.tomasDay) this.stepStops();
     const moxieBefore = { ...s.moxie.pos };
     this.stepMoxie(dt);
     // Moxie is never hurt and never falls: the lip of a lethal cliff is as far as she goes.
     if (lethalCliffAt(s.moxie.pos)) s.moxie.pos = moxieBefore;
-    this.measureGroup(dt);
-    this.stepPickup();
+    if (this.tomasDay) {
+      this.stepKeepUp();
+    } else {
+      this.measureGroup(dt);
+      this.stepPickup();
+    }
     const run = hd.current;
     if (run) {
       run.distance += dist(before, s.player.pos);
@@ -3166,6 +3567,7 @@ export class HeliDropSim extends MissionSim {
           : g.mode === 'held' ? 'held' : 'waiting',
       variant: g.outfit,
       outfit: g.outfit,
+      look: g.look,
       facing: { ...g.facing },
       kind: g.kind,
       lean: this.riders[g.id].ride?.lean ?? 0,

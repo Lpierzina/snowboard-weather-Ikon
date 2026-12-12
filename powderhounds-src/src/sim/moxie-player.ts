@@ -272,6 +272,7 @@ export class MoxiePlayer {
       if (leap) {
         this.featureFlight = { z: groundAt(m.pos) + 0.04, vertical: leap.vertical, distance: 0 };
         c.jumpHeight = 0.04;
+        c.lastLeap = feature?.id ?? null;
       }
     }
     // A pressed at a sprint through soft snow is a dive: up, nose first into the powder, and out again a metre on.

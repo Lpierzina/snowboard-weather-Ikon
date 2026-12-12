@@ -42,7 +42,17 @@ export const HELI_DROP_SEED = 'HELI-DROP-1201';
 export const HELI_DROP_EXPERT_SEED = 'HELI-DROP-EXPERT';
 /** A front on the peak at first: every flight is held until the weather window opens. */
 export const HELI_DROP_STORM_SEED = 'HELI-DROP-STORM';
+/**
+ * KEEP UP WITH TOMAS: a day off. The Lead, Moxie and Tomas fly out to the Wild Mountain and Tomas leads, a different
+ * way down each lap, fast. Keep up: be at the valley pickup's aircraft no more than five seconds after him.
+ */
+export const HELI_TOMAS_SEED = 'HELI-DROP-TOMAS';
 const HELI_DROP_PREFIX = 'HELI-DROP';
+
+/** A Keep Up with Tomas day: the named seed, or any seed of its own made from it. */
+export function isTomasDay(seed: string): boolean {
+  return seed.trim().toUpperCase().startsWith(HELI_TOMAS_SEED);
+}
 
 const TOUR_PREFIX = 'KESTREL-TOUR';
 const HOURGLASS_PREFIX = 'HOURGLASS-TOUR';
@@ -79,6 +89,13 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     title: 'HELI-DROP — THE WILD MOUNTAIN',
     label: 'Heli-Drop',
     blurb: 'Fly four guests and Moxie from the resort helipad to a remote peak twice the resort’s vertical. Check every guest, choose the line, guide the group down, and get everyone to the valley pickup.',
+  },
+  {
+    seed: HELI_TOMAS_SEED,
+    kind: 'heli-drop',
+    title: 'KEEP UP WITH TOMAS — THE WILD MOUNTAIN',
+    label: 'Keep Up with Tomas',
+    blurb: 'A day off with Tomas, Moxie and the helicopter. Tomas skis fast and takes a different way down every lap, airing every jump he finds. Keep up: hit his jumps and he eases off to cheer you, and be at the copter no more than 5 seconds after him. Play the Lead or Moxie at any time.',
   },
 ];
 

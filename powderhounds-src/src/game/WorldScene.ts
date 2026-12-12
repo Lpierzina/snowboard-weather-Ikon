@@ -3305,6 +3305,8 @@ export class WorldScene extends Phaser.Scene {
     const tk = riding && !this.mapActors ? k : fk;
     this.place(this.tomas, t.pos, tk, riding && !this.mapActors && f.tomas < 0);
     this.contactShadow(this.tomasShadow, t.pos, tk, riding ? 1.45 : 0.73, 0.86);
+    // On his day off he is out riding with the Lead, drawn with the party: not also at the radio.
+    if (s.heliDrop?.tomasDay) for (const obj of [this.tomas, this.tomasShadow]) obj.setVisible(false);
 
     // Snowcat
     const cat = s.cat;
@@ -3428,7 +3430,8 @@ export class WorldScene extends Phaser.Scene {
       const rider = this.guests[i];
       if (!rider) return;
       // Tour guests have an outfit each. The lift-line guests share the first four.
-      const variant = g.outfit !== undefined ? g.outfit % 10 : g.variant % 4;
+      // Tomas, riding with the Lead on his day off, is drawn as himself.
+      const variant: RiderLook = g.look ?? (g.outfit !== undefined ? g.outfit % 10 : g.variant % 4);
       const board = g.kind === 'board';
       const away = g.state === 'away';
       rider.body.setVisible(!away);

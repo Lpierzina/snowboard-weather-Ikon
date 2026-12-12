@@ -122,7 +122,7 @@ function leadLine(s: MissionState): string {
   if (s.phase === 'briefing') return s.tour ? 'At the Patrol Hut, planning the tour' : 'At the Patrol Hut for the briefing';
   const def = s.tour ? TOURS[s.tour.tourId] : null;
   if (s.phase === 'muster') return def && def.backcountry.length > 0 ? `At ${def.startName}, reading the upper route` : `At ${def?.startName ?? 'the top'}, at the front of the group`;
-  if (p.mode === 'ski') return s.tour?.committed ? 'On skis, leading the group outside the resort' : 'On skis, leading the group';
+  if (p.mode === 'ski') return s.tour?.committed ? 'On skis, leading the group outside the resort' : s.heliDrop?.tomasDay ? 'On skis, chasing Tomas' : 'On skis, leading the group';
   return p.mode === 'foot' ? 'On foot' : p.mode === 'snowmobile' ? 'On the snowmobile' : p.mode === 'towing' ? 'Towing the rescue sled' : 'Driving the snowcat';
 }
 
