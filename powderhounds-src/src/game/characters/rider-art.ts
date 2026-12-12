@@ -179,6 +179,85 @@ function tone(color: string, exposure: number): string {
   return value;
 }
 
+/** A point of a rider, in art units: x east and y south of the ground anchor, z above the snow. */
+export type RiderPoint = Readonly<V>;
+
+/**
+ * Where a solid rider's faces go (see `solidRider`): the same garments the painter draws, as triangles with a normal
+ * at each corner and one colour, for a camera that can stand anywhere round them.
+ */
+export interface SolidSink {
+  tri(a: RiderPoint, b: RiderPoint, c: RiderPoint, na: RiderPoint, nb: RiderPoint, nc: RiderPoint, color: string): void;
+}
+
+/** Set while a rider is being built solid: every garment goes to it instead of to the canvas. */
+let sink: SolidSink | null = null;
+/** Whether the solid being built carries its stitching, patches and straps: left off a figure too far away to show them. */
+let sinkTrim = true;
+/** How far stitching, patches and lenses stand off the cloth they are on, so they are never fought over by the depth test. */
+const PATCH = 0.1;
+const STITCH = 0.16;
+
+/** A garment as a solid: its rings joined into a skin with rounded shading, capped at both ends, its trim laid on it. */
+function solidMesh(out: SolidSink, axes: Frame, rings: readonly Ring[], material: Material, trim?: Trim): void {
+  const R = rings.length;
+  const world = rings.flatMap(({ at, half, front, back = front }) => RING.map(({ s, f }) =>
+    put(at, axes.front, f * (f > 0 ? front : back), axes.side, s * half, 0)));
+  const normals = world.map((p, at) => {
+    const i = Math.floor(at / N);
+    const j = at % N;
+    const along = sub(world[Math.min(R - 1, i + 1) * N + j], world[Math.max(0, i - 1) * N + j]);
+    const around = sub(world[i * N + ((j + 1) % N)], world[i * N + ((j + N - 1) % N)]);
+    const out3 = sub(p, rings[i].at);
+    const n = cross(around, along);
+    if (Math.hypot(n.x, n.y, n.z) < 1e-6) return unit(out3);
+    return dot(n, out3) < 0 ? unit(mul(n, -1)) : unit(n);
+  });
+  for (let i = 0; i + 1 < R; i++) {
+    for (let j = 0; j < N; j++) {
+      const k = (j + 1) % N;
+      const ids = [i * N + j, i * N + k, (i + 1) * N + k, (i + 1) * N + j];
+      const [a, b, c2, d] = ids.map((id) => world[id]);
+      const [na, nb, nc, nd] = ids.map((id) => normals[id]);
+      const color = material(i, j);
+      out.tri(a, b, c2, na, nb, nc, color);
+      out.tri(a, c2, d, na, nc, nd, color);
+      if (!trim || !sinkTrim) continue;
+      const fn = unit(add(add(na, nb), add(nc, nd)));
+      const on = (u: number, w: number, off: number): V => add(mix(mix(a, b, u), mix(d, c2, u), w), mul(fn, off));
+      trim({
+        tone: (shade, exposure = 1) => tone(shade, exposure),
+        panel: (list, shade) => {
+          const pts = list.map(([u, w]) => on(u, w, PATCH));
+          const mid = mul(pts.reduce(add, EMPTY), 1 / pts.length);
+          for (let q = 0; q < pts.length; q++) out.tri(mid, pts[q], pts[(q + 1) % pts.length], fn, fn, fn, shade);
+        },
+        line: (list, shade, width) => {
+          for (let q = 0; q + 1 < list.length; q++) {
+            const from = on(list[q][0], list[q][1], STITCH);
+            const to = on(list[q + 1][0], list[q + 1][1], STITCH);
+            const wide = mul(unit(cross(fn, sub(to, from))), width / 2);
+            out.tri(sub(from, wide), sub(to, wide), add(to, wide), fn, fn, fn, shade);
+            out.tri(sub(from, wide), add(to, wide), add(from, wide), fn, fn, fn, shade);
+          }
+        },
+      }, i, j);
+    }
+  }
+  const cap = (ring: number, toward: number, color: string): void => {
+    const n = unit(sub(rings[ring].at, rings[toward].at));
+    const mid = mul(world.slice(ring * N, ring * N + N).reduce(add, EMPTY), 1 / N);
+    for (let j = 0; j < N; j++) out.tri(mid, world[ring * N + j], world[ring * N + ((j + 1) % N)], n, n, n, color);
+  };
+  cap(0, 1, material(0, -1));
+  cap(R - 1, R - 2, material(R - 2, N));
+}
+
+/** A straight round bar between two points: a pole, a shaft, an aerial. */
+function rod(c: CanvasRenderingContext2D, jobs: Job[], a: V, b: V, radius: number, color: string): void {
+  mesh(c, jobs, limbFrame(a, b, v(1, 0, 0)), [{ at: a, half: radius, front: radius }, { at: b, half: radius, front: radius }], () => color);
+}
+
 /**
  * Draw an extruded, beveled garment, not a screen-facing symbol. Panels and
  * their stitching share coordinates on the same faces and naturally foreshorten
@@ -186,6 +265,10 @@ function tone(color: string, exposure: number): string {
  */
 function mesh(c: CanvasRenderingContext2D, jobs: Job[], axes: Frame, rings: readonly Ring[],
   material: Material, trim?: Trim, edging = 0.76, order?: number): void {
+  if (sink) {
+    solidMesh(sink, axes, rings, material, trim);
+    return;
+  }
   const world = rings.flatMap(({ at, half, front, back = front }) => RING.map(({ s, f }) =>
     put(at, axes.front, f * (f > 0 ? front : back), axes.side, s * half, 0)));
   const points = world.map(project);
@@ -646,7 +729,10 @@ function drawPack(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit)
   if (heavy) {
     const root = put(mix(hips, chest, 0.24), body.front, -5.9, body.side, 4.3, 0);
     const tip = put(add(chest, mul(body.up, 2.8)), body.front, -4.7, body.side, 4.8, 0);
-    jobs.push({ depth: depth(mix(root, tip, 0.51)) - 0.8, draw: () => {
+    if (sink) {
+      rod(c, jobs, root, tip, 0.42, '#7b8d9a');
+      rod(c, jobs, put(tip, body.front, 0, body.side, -1.4, 0), put(tip, body.front, 0, body.side, 1.3, 0), 0.5, '#e5aa5e');
+    } else jobs.push({ depth: depth(mix(root, tip, 0.51)) - 0.8, draw: () => {
       line(c, [project(root), project(tip)], INK, 1.18);
       line(c, [project(root), project(tip)], '#7b8d9a', 0.56);
       line(c, [project(put(tip, body.front, 0, body.side, -1.4, 0)), project(put(tip, body.front, 0, body.side, 1.3, 0))], '#e5aa5e', 1.06);
@@ -703,7 +789,11 @@ function drawArm(c: CanvasRenderingContext2D, jobs: Job[], arm: Arm, rig: Rig, o
     if (t === 1 && (s === 0 || s === 7 || s === 6)) p.line([[0.14, 0.53], [0.82, 0.48]], p.tone(HARDWARE), 0.35);
   }, 0.62, depth(hand) + 0.52);
 
-  if (side > 0 && (pose === 'radio' || pose === 'inspect')) {
+  if (sink && side > 0 && (pose === 'radio' || pose === 'inspect')) {
+    const top = add(hand, mul(UP, pose === 'radio' ? 3.8 : 2.4));
+    rod(c, jobs, add(hand, mul(UP, 0.12)), top, 0.62, '#597587');
+    rod(c, jobs, top, add(top, v(-0.13, 0, 1.4)), 0.2, '#e7aa55');
+  } else if (side > 0 && (pose === 'radio' || pose === 'inspect')) {
     const a = project(add(hand, mul(UP, 0.12)));
     const b = project(add(hand, mul(UP, pose === 'radio' ? 3.8 : 2.4)));
     jobs.push({ depth: depth(hand) + 1.35, draw: () => {
@@ -785,6 +875,15 @@ function drawHead(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit,
 function drawShaft(c: CanvasRenderingContext2D, jobs: Job[], hand: V, tip: V, color: string, isProbe: boolean): void {
   const direction = unit(sub(hand, tip));
   const grip = add(hand, mul(direction, isProbe ? 3.15 : 1.65));
+  if (sink) {
+    rod(c, jobs, tip, grip, isProbe ? 0.36 : 0.26, isProbe ? '#e2a74e' : '#a2b3c0');
+    rod(c, jobs, mix(hand, tip, isProbe ? 0.18 : 0.12), grip, 0.5, INK);
+    rod(c, jobs, add(grip, mul(direction, -0.78)), grip, 0.56, color);
+    // The basket: a flat disc a little way up from the tip.
+    const at = mix(tip, hand, 0.07);
+    if (!isProbe) mesh(c, jobs, limbFrame(tip, grip, v(1, 0, 0)), [{ at, half: 1.25, front: 1.25 }, { at: add(at, mul(direction, 0.22)), half: 1.25, front: 1.25 }], () => INK);
+    return;
+  }
   const end = project(tip);
   const top = project(grip);
   const basket = project(mix(tip, hand, isProbe ? 0.025 : 0.07));
@@ -836,18 +935,42 @@ export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipmen
     const [grip, blade] = rig.shovel;
     const cut = add(blade, mul(unit(sub(blade, grip)), 6.5));
     const side = mul(rig.body.side, 4.5);
-    jobs.push({ depth: depth(blade), draw: () => {
+    if (sink) {
+      rod(c, jobs, grip, blade, 0.5, '#adbdca');
+      const n = unit(cross(sub(cut, blade), side));
+      for (const [a, b, d] of [[add(cut, side), blade, cut], [cut, blade, sub(cut, side)]] as const) sink.tri(a, b, d, n, n, n, '#eaa43c');
+    } else jobs.push({ depth: depth(blade), draw: () => {
       line(c, [project(grip), project(blade)], '#adbdca', 1.65);
       panel(c, [project(blade), project(add(cut, side)), project(cut), project(sub(cut, side))], '#eaa43c');
     } });
   }
   drawHead(c, jobs, rig, o, look);
+  // Built solid, every garment has already gone to the sink: there is nothing to paint.
+  if (sink) return;
   jobs.sort((a, b) => a.depth - b.depth);
   c.save();
   c.lineJoin = 'round';
   c.lineCap = 'round';
   for (const job of jobs) job.draw();
   c.restore();
+}
+
+/**
+ * The same rider, built solid: every garment, the pack, the helmet and goggles, the poles and whatever is in the hands
+ * goes to `out` as lit triangles in place of paint. The follow camera draws its people from this, the way it draws
+ * Moxie, so they turn in the light and are seen from wherever it stands. The skis or the board stay the scene's.
+ * `trim` off leaves out the stitching, patches and lenses: the plain garments, for a figure too far off to show them.
+ */
+export function solidRider(out: SolidSink, look: RiderLook, equipment: Equipment,
+  angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit, trim = true): void {
+  const none = null as unknown as CanvasRenderingContext2D;
+  sink = out;
+  sinkTrim = trim;
+  try {
+    drawRider(none, look, equipment, angle, pose, phase, lean, fit);
+  } finally {
+    sink = null;
+  }
 }
 
 type Joint = Readonly<{ x: number; y: number; z: number }>;

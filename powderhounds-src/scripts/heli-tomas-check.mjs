@@ -71,6 +71,20 @@ const boarded = await fixture(() => {
 assert.deepEqual(boarded, [true, true, true]);
 await page.waitForTimeout(2000);
 assert.match(await text('[data-heli-step]'), /Tomas picks the line today/);
+// The flight out is flown, not skipped, as far as the other mountain: the helicopter flies into a snow flurry, the
+// picture changes mountain inside the whiteout, and it clears over the Wild Mountain. The first run is lit as morning.
+const veil = () => page.evaluate(() => { const c = document.querySelector('canvas.flurry'); return !!c && c.style.display !== 'none'; });
+assert.equal(await veil(), false, 'no flurry on the pad');
+await until(() => { const a = window.__powderhoundsFixture.crossingAhead(); window.__powderhoundsFixture.dismissExplanation(); return a !== null && a < 330; });
+assert.equal(await veil(), true, 'the flurry builds before the crossing');
+await shot('t01b-flurry');
+await until(() => window.__powderhoundsFixture.hd.heli.region === 'wild');
+assert.equal(await veil(), true, 'and is still over the picture as the Wild Mountain comes in');
+await shot('t01c-flurry-clearing');
+await until(() => { const c = document.querySelector('canvas.flurry'); return !!c && c.style.display === 'none'; });
+const morning = await page.evaluate(() => window.__powderhounds.fieldPerformance?.chase ?? null);
+assert.ok(morning && morning.morning > 0.9 && morning.noon < 0.1, `the first run is lit as morning: ${JSON.stringify(morning && [morning.morning, morning.noon])}`);
+await shot('t01d-over-the-wild');
 await skipLegs('descent');
 await page.waitForTimeout(500);
 assert.ok(await page.locator('.heli__keepup').isVisible(), 'the keep-up block is on the panel');
@@ -120,6 +134,9 @@ await page.waitForTimeout(1500);
 assert.match(await text('.heli__keepup'), /(behind|ahead of|level with) Tomas/);
 assert.match(await page.locator('.party').first().textContent(), /chasing Tomas/);
 assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), /Tomas · \d+ m away/);
+// The Lead and Tomas are solid figures in the Follow camera, as Moxie is.
+const solid = await page.evaluate(() => window.__powderhounds.fieldPerformance?.chase?.figures ?? 0);
+assert.ok(solid >= 1, `people are built solid in the Follow camera: ${solid}`);
 await shot('t03-chasing');
 await until(() => (window.__powderhoundsFixture.hd.tomas?.matched.length ?? 0) >= 1);
 await page.waitForTimeout(300);
@@ -152,6 +169,11 @@ await until(() => window.__powderhoundsFixture.continueFromCompletion().ok);
 await page.waitForTimeout(500);
 assert.match(await text('.heli__bonus'), /ONE MORE LAP WITH TOMAS\?/);
 await shot('t08-one-more-lap');
+// With the first run done the day has turned to a bright clear midday.
+await until(() => (window.__powderhounds.fieldPerformance?.chase?.noon ?? 0) > 0.9, 60_000);
+const noon = await page.evaluate(() => window.__powderhounds.fieldPerformance.chase);
+assert.ok(noon.morning < 0.1, `midday after the first run: ${JSON.stringify([noon.morning, noon.noon])}`);
+await shot('t08b-midday');
 
 // Home from here, for the debrief.
 await fixture(() => window.__powderhoundsFixture.declineBonus());

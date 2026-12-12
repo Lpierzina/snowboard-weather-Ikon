@@ -33,6 +33,17 @@ On a pad, **D-pad Up** opens the panel. The D-pad moves through it, **A** presse
 
 The flight is the aircraft flying in real time. It does not wait at the resort. The leg between the mountains is a short cut (about 1.2 s) rather than a long flight over empty map, and the Wild Mountain's Follow camera is built during it.
 
+**The crossing is a snow flurry.** Over the last 620 units before the crossing the helicopter flies into a flurry: snow streams past and thickens to a whiteout. The picture changes mountain inside the whiteout, and it clears over about 2.2 s on the far side. It is the same both ways and in every flight camera. With reduced motion there are no flakes: the picture fades to white and back. It is only shown to whoever is riding in the aircraft (`FLURRY`, `stepFlurry` and `drawFlurry` in `src/game/WorldScene.ts`; `HeliDropSim.crossingAhead()` says how far off the crossing is and is read by nothing in the rules).
+
+**The ride is eased.** The rules fly the aircraft straight from waypoint to waypoint at a fixed height over whatever snow is under it. Drawn as flown, it turned on the spot at each waypoint and rode every ridge and gully. The Follow camera now draws it, and rides with it, eased (`src/game/chase/flight-ease.ts`):
+
+- its path is rounded through the turns and its nose comes round gently, so the bank the aircraft already shows builds and comes off smoothly;
+- it holds a height over the lie of the country 320 units ahead and behind, not over each bump, and never less than 45% of its flown height over the snow right under it;
+- below 8 units over the snow it is exactly where the rules have it, so it lands, loads and lifts on the spot;
+- the camera behind it starts to rise for a ridge before it reaches it and settles back slowly (`HELI_SHOT.swell` and `lookahead` in `src/game/chase/heli-shot.ts`).
+
+Nothing in the rules changed: the flight, its timing, fuel and landing zones are as they were. The view from above and the minimap show the aircraft where the rules have it.
+
 #### The camera through the trip
 
 - **On the pad, from above.** A trip starts in the view from above, the riding camera in the settings (Elevated, or Tactical with the classic camera). The guests arriving, the aid station and the aircraft are all in view for check-in.
@@ -386,6 +397,25 @@ On the Wild Mountain, a lethal-cliff warning is three short taps, with a 2.6 s c
 
 Each one sits below every alert in priority, so a guest separation or Moxie's alert always comes through over the rotor. They are played through the existing haptics service and its settings. `scripts/heli-check.mjs` checks that the game asks the Gamepad API's `vibrationActuator` for effects during the flight. **Physical Xbox vibration has not been verified on real hardware.**
 
+## The look of the Follow camera
+
+These apply wherever the Follow camera is used, on the resort and on the Wild Mountain.
+
+**People are solid figures, like Moxie.** The Lead, Tomas and the guests were painted pictures stood up to face the camera, one of 32 fixed directions, repainted 12–20 times a second. Moxie was a lit solid. Now the people near the camera are built the same way she is (`src/game/chase/rider-mesh.ts`), each frame, from the pose the scene has just put them in:
+
+- The solid is made from the same rig, garments and colours as the painted figure (`solidRider` in `src/game/characters/rider-art.ts`): jacket cuts, packs, helmet, goggles, boots, gloves, poles, the Lead's cross patches and the stitching. So everyone is who they were.
+- Every pose comes with it: riding, carving, braking, the tuck, a push, the air and its tricks (grab, spread, tweak), a fall, standing, walking, the radio, the probe and the shovel.
+- They are lit by the same sun and sky as Moxie and seen from wherever the camera is, and they move through a pose rather than stepping between painted frames.
+- The ten people nearest the camera within 700 units are solid (five within 320 on low detail). Beyond that, in a chairlift's chair, or while fading in or out, a person is still the painted figure. Stitching and patches are left off a solid figure more than 300 units from the camera.
+- Skis, boards, shadows and thrown snow are drawn as before.
+- The view from above is unchanged: it still uses the painted figures.
+
+One solid figure is about 5,200 vertices with its trim and takes about 1 ms to build here in the test runner while the suite was running, so ten is the cap.
+
+**Moxie is nine tenths of her old size** beside a person in the Follow camera (`FIGURE.dog` in `src/game/figure-scale.ts`). Her paws still meet the snow under them and her jump is the same height. **Her head has more to it** (`headAndNeck` in `src/game/chase/dog.ts`): amber eyes with a dark rim, the pale spots over them, the lighter insides of her ears, a round nose pad, a cream throat and cheek ruff, and a lower jaw that drops to show her tongue when she pants at a run or a climb, or barks. Her body, legs and tail are unchanged.
+
+**The time of day on a Keep Up with Tomas day** (`src/game/chase/daylight.ts`). The first run is lit as morning: a warm low sun, blue in the shade, a little colour in the sky. Once the first run is finished the light turns, easing over ten to fifteen seconds, to a bright clear midday for every run after it: a whiter and stronger sun, a deeper blue overhead, and the eye carries about 30% further. A storm takes both away. The sun stays where the mountain's baked shadows have it, so only the colour and strength of the light change, not the direction of the shadows. The guided Heli-Drop trip and every other scenario are lit exactly as before.
+
 ## Architecture
 
 - **`src/sim/region.ts`** holds the active region and the shape a region fills in (`RegionTerrain`). With no region entered, every query answers for the resort exactly as before. Region code wraps itself in `withRegion`.
@@ -429,6 +459,11 @@ Each one sits below every alert in priority, so a guest separation or Moxie's al
 
 - **`tests/heli-tomas.spec.ts`** (9): Keep Up with Tomas. The scenario is listed and is Tomas alone, his kit already checked; every line is off the lethal cliffs, huck bands and rock and ends at the copter, and the three laps are three different lines; the five-second rule and the gap text; at the summit he picks the line and drops in first, and the panel shows the gap and no group orders; his jumps count once each, only after he has hit them, and ease him off; a cautious Lead who skips his jumps does not keep up; a Lead who lets it run past him beats him; three laps on his tail, A at his jumps after him, keep up, and he never falls, with the lap screens, the one-more-lap offer and the day's debrief; and played as Moxie, the AI Lead chases him down to the copter.
 
+- **`tests/follow-look.spec.ts`** (16): the look of the Follow camera.
+  - People: every rider builds solid in every pose and on every kind of gear, as whole triangles with unit normals; the figure stands on its anchor at the size and the way round asked for, where the rig has its joints; it wears the rider's own colours, and a grab folds the mesh as it folds the rig; far-off figures drop their trim; the buffer is never overrun.
+  - The flight: against the rules' own flight over rough ground, the drawn path's sharpest swerve is under a fifth, the nose's under 35%, and the height's under half, and it rides up and down under 60% as much; it is never more than 260 units from the flown position or under 45% of its flown height; on the ground it is exactly as flown, and a change of mountain is not eased across; the camera rises for a ridge no later than it must and far more gently; `crossingAhead` counts down to the crossing and is null otherwise.
+  - The light: morning for the first run and midday after; every other day unchanged; the morning warm with blue shade, midday brighter, whiter and clearer; a storm takes both away.
+  - Moxie: nine tenths the size; amber eyes, brow spots and inner ears, all on her head; her tongue out at a run and a bark, and not standing.
 - **`tests/heli-tricks.spec.ts`** (12): A at a jump is a trick off it, every time. The trick's pose eases in, holds and eases out. A grab, a spread, a tweak either way, a Shifty, a Method and a 360 each move the figure's joints as they should, and none of it shows on the snow. The trick picked fits the air: the stick's pick, else the grab, else a Shifty, else none. The speed checked to into every jump on the mountain lands clean either side of it and is never faster than the run-in. Fast at a mogul, A checks the speed late, lets the brake off for the takeoff, pops it and lands the trick clean. A little wide of a mogul, A holds the line onto it; without A the Lead runs past beside it. Turned off the jump after A, the trick and the check are let go. Off Glacier Step, A pops the ledge for real air and a trick, where rolling off barely leaves the snow. With nothing to jump, A is the skate-hop it was. Down his line on three days, A at every jump offered, at 60 and 30 frames a second: a trick off every air and nobody down.
 - **`tests/heli-moguls.spec.ts`** (12): the ice's place and its snow; guests faster on the ice and slower below it; where moguls are placed and their humps; A pops the Lead higher than rolling over a mogul; guests launch, grab and land cleanly off moguls with no calls; the dive's phases and where a dive is allowed; following Moxie dives, surfaces and leaps in stride with the group; played Moxie dives on Sprint + Jump and leaps a mogul; she can leap most moguls, none toward a lethal cliff.
 - **`tests/wild-mountain.spec.ts`** (11): region isolation, the resort unchanged, the Wild Mountain's vertical, collision, snow, scenery and routes.
@@ -540,19 +575,23 @@ node scripts/heli-freeride-captures.mjs --url http://127.0.0.1:5173/powderhounds
 
 ### Keep Up with Tomas captures
 
-Taken from the live game by `scripts/heli-tomas-check.mjs --captures DIR`, which also asserts each step. The descent is ridden by the same stick-and-brake driver as the sim tests, kept on Tomas's tail, with A wherever the panel offers **Jump + trick**.
+Taken from the live game by `scripts/heli-tomas-check.mjs --captures DIR`, which also asserts each step. It also asserts that the flurry is up before the crossing and gone after it, that people are built solid in the Follow camera, and that the light is morning on the first run and midday after it. The descent is ridden by the same stick-and-brake driver as the sim tests, kept on Tomas's tail, with A wherever the panel offers **Jump + trick**.
 
 | Capture | What it shows |
 |---|---|
 | `t01-helipad.jpg` | The helipad: Tomas already checked in by himself, and the next step is the helicopter. |
+| `t01b-flurry.jpg` | The flight out, flown rather than skipped: the flurry before the crossing, at or near whiteout. |
+| `t01c-flurry-clearing.jpg` | The Wild Mountain coming in as the flurry clears. |
+| `t01d-over-the-wild.jpg` | Over the Wild Mountain in the first run's morning light. |
 | `t02-drop-in.jpg` | The summit: Tomas on his line, about to drop in, and the keep-up block in place of the group orders. |
 | `t03a-trick.jpg` | The Lead's first trick, held still mid-trick for the picture: in the air off one of the jumps, the trick's pose on the figure. The check then asserts it is landed and scored. |
-| `t03-chasing.jpg` | After him down Glacier Bowl: the gap in seconds and metres, "chasing Tomas" on the Lead's card, and the minimap's distance to him. |
+| `t03-chasing.jpg` | After him down Glacier Bowl: the gap in seconds and metres, "chasing Tomas" on the Lead's card, and the minimap's distance to him. The Lead and Tomas are solid figures. |
 | `t04-matched.jpg` | The Lead hit one of his jumps after him: he cheers it and eases off. |
 | `t05-as-moxie.jpg` | A turn as Moxie: the AI Lead chases him meanwhile. |
 | `t06-copter.jpg` | Both at the copter: the lap's verdict on the radio. |
 | `t07-lap-complete.jpg` | The lap screen: his line, the gap, kept up or not, and his jumps matched. |
 | `t08-one-more-lap.jpg` | ONE MORE LAP WITH TOMAS? with the fuel, the hour and the weather. |
+| `t08b-midday.jpg` | The same place a few seconds later: the first run done, the light has turned to midday. |
 | `t09-debrief.jpg` | The day's debrief: laps kept up and his jumps matched, lap by lap. |
 
 ## Performance findings
@@ -597,29 +636,32 @@ The numbers were measured in this repository's headless Chromium, with SwiftShad
 
 These parts are not done, or are done only in part:
 
-1. **Most tricks are held poses.** The 360 turns the figure frame by frame. The grabs, Spread Eagle, Tweak, Shifty and Method are each one pose, eased in and out, not a hand-animated movement.
-2. **A Dimensional (3D) Wild Mountain map.** The Follow camera is 3D on the Wild Mountain, but the full map (**View**) there is the Classic, top-down map. The Dimensional Map's own renderer (`src/game/terrain3d/index.ts`) still reads the resort's bounds. The pieces it needs now exist: the region-aware heightfield and structures used by `wild-site.ts`.
-3. **The helicopter is solid in the 3D views; the cabin has no interior.** The Follow camera, the flight camera and the Dimensional Map draw the helicopter as a solid aircraft (`src/game/chase/aircraft.ts`):
+1. **The new look has only been seen on software rendering.** The solid people, Moxie's face, the morning and midday light, the eased flight and the flurry were checked in headless Chromium on SwiftShader, which draws the Follow camera at about a third of full resolution and about ten frames a second. The numbers in the tests say the flight is smoother; how it feels at 60 frames a second on a real GPU has not been seen. The cost of ten solid figures a frame (about 50,000 vertices, built on the CPU) has not been measured on a phone.
+2. **Solid people are for the nearest ten.** A crowd at the base, and anyone riding a chair, is still painted. Up close the two can be told apart.
+3. **The time of day does not move the sun.** Morning and midday change the light's colour, strength and the sky, not the direction of the shadows, which are baked into the mountain. The view from above is not tinted.
+4. **Most tricks are held poses.** The 360 turns the figure frame by frame. The grabs, Spread Eagle, Tweak, Shifty and Method are each one pose, eased in and out, not a hand-animated movement.
+5. **A Dimensional (3D) Wild Mountain map.** The Follow camera is 3D on the Wild Mountain, but the full map (**View**) there is the Classic, top-down map. The Dimensional Map's own renderer (`src/game/terrain3d/index.ts`) still reads the resort's bounds. The pieces it needs now exist: the region-aware heightfield and structures used by `wild-site.ts`.
+6. **The helicopter is solid in the 3D views; the cabin has no interior.** The Follow camera, the flight camera and the Dimensional Map draw the helicopter as a solid aircraft (`src/game/chase/aircraft.ts`):
    - a rounded cabin in the operator's blue and white, with its glass nose;
    - the cowling, a four-blade main rotor and a tail rotor that turn with the rotor speed;
    - the boom, the fin and the skids;
    - a shadow on the snow that fades the higher it flies.
 
    The classic top-down map still uses the side-on sprite, now turned to face the way the aircraft flies. The cabin view is the front seat's eye line, just ahead of the nose glass. No seats, panel or other passengers are modelled inside the aircraft.
-4. **Streaming the Wild Mountain's trees.** The Follow camera's 3,560 trees and the map's 3,797 props are each built at once, during the flight in. On a weak device, building them in chunks around the camera would spread the cost.
-5. **Physical Xbox vibration** has not been verified on real hardware. The browser checks record the Gamepad API calls only.
-6. **The freeride captures are set up by placement.** `scripts/heli-freeride-captures.mjs` puts the party at each feature (the Apron Ledge, a cliff lip, the timber) and then plays it with the simulated pad. The cliff, drop and trick physics are the game's own, but the run between them is not ridden. `scripts/heli-check.mjs --rest` rides the whole descent.
-7. **Some long tests run close to vitest's 5 s limit.** On the container these changes were made in, these took 5.1–5.8 s, and so timed out, even run alone and on the commit before this change:
+7. **Streaming the Wild Mountain's trees.** The Follow camera's 3,560 trees and the map's 3,797 props are each built at once, during the flight in. On a weak device, building them in chunks around the camera would spread the cost.
+8. **Physical Xbox vibration** has not been verified on real hardware. The browser checks record the Gamepad API calls only.
+9. **The freeride captures are set up by placement.** `scripts/heli-freeride-captures.mjs` puts the party at each feature (the Apron Ledge, a cliff lip, the timber) and then plays it with the simulated pad. The cliff, drop and trick physics are the game's own, but the run between them is not ridden. `scripts/heli-check.mjs --rest` rides the whole descent.
+10. **Some long tests run close to vitest's 5 s limit.** On the container these changes were made in, these took 5.1–5.8 s, and so timed out, even run alone and on the commit before this change:
    - "from liftoff to the summit..." in `tests/heli-drop.spec.ts`;
    - "the guests pick up speed on it..." in `tests/heli-moguls.spec.ts`;
    - "down the Black Fang behind a Lead who commits..." and "a Lead who drops into the Black Fang..." in `tests/heli-freeride.spec.ts`;
    - "holding the pace down..." in `tests/riding.spec.ts`, when the full suite is running.
 
    They are timeouts, not failed assertions, and are unrelated to this change. Their limits and assertions were left as they were.
-8. **Follow-camera performance on real GPUs** has not been measured; the figures above are SwiftShader's.
-9. **Mogul tricks are the same held poses.** A guest's grab off a mogul is drawn with the same grab pose as the Lead's (see item 1).
-10. **The `?speed=` debug multiplier can skip a mogul.** At three times speed one frame's step can carry Moxie past a lip's catch box, so she runs over it. At normal speed the steps are a few units and she leaps it.
-11. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
-12. **Keep Up with Tomas: the same seed is the same day.** His three lines come from the seed, so `HELI-DROP-TOMAS` always rides the same three in the same order (Glacier Bowl, then Glacier Bowl to the Fang's foot, then Eagle Spine). Seeds such as `HELI-DROP-TOMAS-3` give other days.
-13. **Keep Up with Tomas: only the Lead's arrival counts.** Playing Moxie, she can reach the copter first, but the lap ends when the Lead does. Moxie's part is matching his jumps, which gives the AI Lead time.
-14. **Keep Up with Tomas: the balance was measured with scripted riders.** The table above comes from riders that read his line from the sim and steer by it, and press A at each of his jumps as the panel offers it. A player sees only him and the snow ahead, so the same speeds will feel harder. It has not been tuned against human play.
+11. **Follow-camera performance on real GPUs** has not been measured; the figures above are SwiftShader's.
+12. **Mogul tricks are the same held poses.** A guest's grab off a mogul is drawn with the same grab pose as the Lead's (see item 4).
+13. **The `?speed=` debug multiplier can skip a mogul.** At three times speed one frame's step can carry Moxie past a lip's catch box, so she runs over it. At normal speed the steps are a few units and she leaps it.
+14. **Small HUD wording while aboard.** The party cards on the left still describe the Lead as "On foot" while seated in the aircraft. The Flight card and the panel give the aircraft's state.
+15. **Keep Up with Tomas: the same seed is the same day.** His three lines come from the seed, so `HELI-DROP-TOMAS` always rides the same three in the same order (Glacier Bowl, then Glacier Bowl to the Fang's foot, then Eagle Spine). Seeds such as `HELI-DROP-TOMAS-3` give other days.
+16. **Keep Up with Tomas: only the Lead's arrival counts.** Playing Moxie, she can reach the copter first, but the lap ends when the Lead does. Moxie's part is matching his jumps, which gives the AI Lead time.
+17. **Keep Up with Tomas: the balance was measured with scripted riders.** The table above comes from riders that read his line from the sim and steer by it, and press A at each of his jumps as the panel offers it. A player sees only him and the snow ahead, so the same speeds will feel harder. It has not been tuned against human play.

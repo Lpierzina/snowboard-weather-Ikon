@@ -3,6 +3,7 @@ import { drawDog, type DogPose } from './dog-art';
 import { CHARACTER_ATLAS as A, DOG_CLIPS, RIDER_CLIPS, characterColor } from './manifest';
 import { directionAngle, directionIndex } from './pose';
 import { drawRider, type RiderFit, type RiderLook, type RiderPose } from './rider-art';
+import type { RiderShape } from '../chase/rider-mesh';
 
 type Img = Phaser.GameObjects.Image;
 type Look = RiderLook | 'moxie';
@@ -33,6 +34,10 @@ export class CharacterAtlas {
   private readonly slots = new Map<Img, Slot>();
   private dirty = false;
   private time = 0;
+  /** The time unstepped, and a count of frames: what a solid figure is posed from (see `shape`). */
+  private now = 0;
+  private tick = 0;
+  private readonly shapes = new Map<Img, RiderShape & { tick: number }>();
   private reduced = false;
   private icon = false;
   private painted = 0;
@@ -52,6 +57,8 @@ export class CharacterAtlas {
     // Sample animation and body shape at a common cadence to coalesce GPU uploads.
     const hz = low ? 12 : 20;
     this.time = Math.floor(time * hz) / hz;
+    this.now = time;
+    this.tick++;
     this.reduced = reduced;
     this.icon = icon;
     this.painted = this.paintMs = this.uploadMs = 0;
@@ -64,8 +71,27 @@ export class CharacterAtlas {
     const fitKey = fit ? [fit.scale, fit.skiHalf, fit.skiLead, fit.skiFan * 10, fit.stance, fit.pace * 3,
       ...(m ? [m.tuck * 2, m.side, m.pitch * 3, m.gather * 1.5, m.press * 2, (m.grab ?? 0) * 2, (m.spread ?? 0) * 2, (m.tweak ?? 0) * 2] : [])]
       .map((n) => Math.round(n * 4)).join('/') : '';
+    const frames = last - first + 1;
+    const slot = this.slots.get(img);
+    const cycle = this.reduced ? 0 : fraction === undefined ? ((this.now * fps + Number(slot?.id ?? 0) * 2.71) / frames) % 1 : Math.min(0.999, Math.max(0, fraction));
+    this.shapes.set(img, { look, gear, angle, pose, phase: cycle, lean: Math.min(1, Math.max(-1, lean)), fit, tick: this.tick });
     this.draw(img, look, angle, pose, first, last, fps, fraction, lean, `${gear}/${fitKey}`,
       (c, a, p, l) => drawRider(c, look, gear, a, pose, p, l, fit));
+  }
+
+  /**
+   * The rider this image was posed as this frame, exactly as asked for: the angle unrounded and the cycle unstepped.
+   * The follow camera builds its solid figures from it. Null for an image that was not posed as a rider this frame.
+   */
+  /** Every image posed as a rider this frame. */
+  *posed(): IterableIterator<Img> {
+    if (this.icon) return;
+    for (const [img, shape] of this.shapes) if (shape.tick === this.tick) yield img;
+  }
+
+  shape(img: Img): RiderShape | null {
+    const shape = this.shapes.get(img);
+    return shape && shape.tick === this.tick && !this.icon ? shape : null;
   }
 
   dog(img: Img, angle: number, pose: DogPose, fraction?: number): void {

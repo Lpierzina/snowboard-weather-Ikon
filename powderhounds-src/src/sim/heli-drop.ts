@@ -1114,6 +1114,19 @@ export class HeliDropSim extends MissionSim {
     if (h.hold && !held) this.emit({ kind: 'heli', cue: 'hold', at: { ...h.pos }, strength: 0.6 });
   }
 
+  /**
+   * How far the aircraft still has to fly before it crosses to the other mountain: 0 while it is crossing, null when
+   * no crossing is next. For the picture only (the flurry it flies into); nothing in the rules reads it.
+   */
+  crossingAhead(): number | null {
+    const [leg, next] = this.legs;
+    if (leg?.kind === 'transit') return 0;
+    if (leg?.kind !== 'fly' || next?.kind !== 'transit' || !leg.path.length) return null;
+    let far = dist(this.hd.heli.pos, leg.path[0]);
+    for (let i = 1; i < leg.path.length; i++) far += dist(leg.path[i - 1], leg.path[i]);
+    return far;
+  }
+
   private flyLeg(dt: number): void {
     const h = this.hd.heli;
     const leg = this.legs[0];

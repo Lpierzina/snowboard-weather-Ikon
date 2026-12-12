@@ -44,6 +44,10 @@ export const HELI_SHOT = {
   body: 28,
   /** Never closer to the snow than this. */
   clearance: 40,
+  /** It starts to rise this far before it would have to, and settles back slowly. */
+  swell: 45,
+  /** How many points of the snow ahead of it, on the way to the aircraft, it rises for. */
+  lookahead: 5,
   far: 15000,
   /**
    * The wide shot: full from `far` out from the summit, gone by `near`. The camera stands `back` behind the aircraft
@@ -82,6 +86,9 @@ export class HeliShot {
   /** How much further than usual the eye carries in this shot. */
   haze = 1;
   private ready = false;
+  /** How far the camera is being held up over a ridge, eased. */
+  private lift = 0;
+  private liftWant = 0;
 
   /** Forget the last frame: the next step frames the shot at once, with nothing easing in. */
   snap(): void {
@@ -173,6 +180,17 @@ export class HeliShot {
       fx /= n; fy /= n; fz /= n;
     }
     // Never in the snow: over a ridge behind the aircraft the camera rises with it.
+    // It is lifted clear early and let down slowly, so a ridge passing under the camera is a swell and not a bump: the
+    // snow it is about to be over (the way to the aircraft is the way it is going) counts before it gets there.
+    let need = 0;
+    for (let i = 0; i <= HELI_SHOT.lookahead; i++) {
+      const t = (i / HELI_SHOT.lookahead) * 0.8;
+      const room = HELI_SHOT.clearance + HELI_SHOT.swell * (1 - 0.75 * (i / HELI_SHOT.lookahead));
+      need = Math.max(need, ground(ex + (ax - ex) * t, ey + (ay - ey) * t) + room - ez);
+    }
+    this.liftWant = fresh ? need : this.liftWant + (need - this.liftWant) * ease(need > this.liftWant ? 6 : 0.9);
+    this.lift = fresh ? need : this.lift + (this.liftWant - this.lift) * ease(7);
+    ez += this.lift;
     ez = Math.max(ez, ground(ex, ey) + HELI_SHOT.clearance, ground((ex + ax) / 2, (ey + ay) / 2) + HELI_SHOT.clearance);
     e[0] = ex; e[1] = ey; e[2] = ez;
     f[0] = fx; f[1] = fy; f[2] = fz;
