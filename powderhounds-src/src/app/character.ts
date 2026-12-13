@@ -30,10 +30,12 @@ export interface DogIntent {
   orbit: number;
   /** -1..1: bring the follow camera in (negative) or let it out. */
   zoom: number;
+  /** -1..1: tip the follow camera up (negative), to look up and around, or down on her from higher. */
+  tilt: number;
 }
 
 export function dogIdle(): DogIntent {
-  return { move: { x: 0, y: 0 }, sprint: false, focus: false, jump: false, investigate: false, bark: false, cancel: false, orbit: 0, zoom: 0 };
+  return { move: { x: 0, y: 0 }, sprint: false, focus: false, jump: false, investigate: false, bark: false, cancel: false, orbit: 0, zoom: 0, tilt: 0 };
 }
 
 const unit = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0);
@@ -55,6 +57,8 @@ export const DOG_KEYS = {
   orbitRight: ['KeyC'],
   zoomIn: ['Equal', 'NumpadAdd'],
   zoomOut: ['Minus', 'NumpadSubtract'],
+  tiltUp: ['PageUp', 'BracketRight'],
+  tiltDown: ['PageDown', 'BracketLeft'],
 } as const;
 
 export const DOG_HELD_KEYS: ReadonlySet<string> = new Set(Object.values(DOG_KEYS).flat());
@@ -72,6 +76,7 @@ export function keyDogIntent(keys: ReadonlySet<string>, move: Vec): DogIntent {
     cancel: false,
     orbit: (held(K.orbitRight) ? 1 : 0) - (held(K.orbitLeft) ? 1 : 0),
     zoom: (held(K.zoomOut) ? 1 : 0) - (held(K.zoomIn) ? 1 : 0),
+    tilt: (held(K.tiltDown) ? 1 : 0) - (held(K.tiltUp) ? 1 : 0),
   };
 }
 
@@ -92,7 +97,8 @@ export interface DogPadSettings {
 }
 
 /**
- * Left stick moves, right stick turns the camera and brings it in and out, RT sprints with the stick pushed to run
+ * Left stick moves, right stick turns the camera and tips it up and down (pushed away looks up, unless the camera's
+ * Y is inverted), D-pad Down and Right let it out and bring it in, RT sprints with the stick pushed to run
  * and puts her nose down with it at rest or only leaned, LT puts her nose down at any pace, X
  * investigates, Y barks and B is her cancel. A jumps; pressed with her nose down, where she cannot jump, it
  * investigates instead. What A means is settled when it goes down, so pulling LT under a held A presses nothing.
@@ -120,7 +126,8 @@ export class DogPadReader {
       bark: pad.down(XB.y),
       cancel: pad.down(XB.b),
       orbit: unit(pad.right.x * settings.cameraSensitivity),
-      zoom: unit(pad.right.y * settings.cameraSensitivity * (settings.invertY ? -1 : 1)),
+      zoom: (pad.down(XB.down) ? 1 : 0) - (pad.down(XB.right) ? 1 : 0),
+      tilt: unit(pad.right.y * settings.cameraSensitivity * (settings.invertY ? -1 : 1)),
     };
   }
 }
@@ -211,6 +218,7 @@ export function dogInput(intent: DogIntent, facing: number): DogInput {
     cancel: intent.cancel,
     orbit: intent.orbit,
     zoom: intent.zoom,
+    tilt: intent.tilt,
   };
 }
 
@@ -306,6 +314,7 @@ export const MOXIE_KEYS: readonly ControlRow[] = [
   ['B', 'Bark. Beside someone lying on the snow, or a guest in trouble, it tells the Lead'],
   ['Esc', 'Stop pawing; otherwise sit, or stand again'],
   ['Z / C', 'Turn the camera. It comes back behind her as she runs'],
+  ['PgUp / PgDn, or ] / [', 'Tip the follow camera: up to look into the trees and up the slope, down to look over the snow round her. It stays where it is put'],
   ['− / =', 'Camera further out / closer in'],
   ['V', 'Camera: Follow, behind her, or Tactical, from above with north up'],
   ['M / Space', 'Operations map / pause, as for the Lead'],
@@ -314,7 +323,8 @@ export const MOXIE_KEYS: readonly ControlRow[] = [
 
 export const MOXIE_PAD: readonly ControlRow[] = [
   ['Left stick', 'Run. With the follow camera, up is away from the camera'],
-  ['Right stick', 'Turn the camera; push and pull to bring it in and out'],
+  ['Right stick', 'Look around: turn the camera, and tip it up into the trees or down over the snow round her. The tilt stays where it is put'],
+  ['D-pad ↓ / →', 'Hold: camera further out / closer in'],
   ['RT', 'Sprint while she runs. Standing or walking, nose down to smell'],
   ['LT', 'Nose down to read the scent, at any pace'],
   ['Run, A, then RT', 'In soft snow: a dive into the powder (as RT + A is)'],

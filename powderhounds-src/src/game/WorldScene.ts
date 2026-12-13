@@ -459,7 +459,7 @@ const CAT_SHOT = { ...SNOWCAT.bound, frame: 104 } as const;
 
 const EMPTY_CHASE = {
   drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
-  active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
+  active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, tip: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
 };
 /** Height of a closure rope above the snow. */
 const ROPE_HEIGHT = 22;
@@ -827,6 +827,7 @@ export class WorldScene extends Phaser.Scene {
     this.bindInput();
 
     this.app.project = (world) => this.worldToScreen(world);
+    this.app.sight = (world) => this.groundSight(world);
     this.app.padMap = (action, dt) => this.controllerMap(action, dt);
     this.app.fx = (event) => this.onSimEvent(event);
     this.scale.on('resize', () => this.layoutFog());
@@ -1293,6 +1294,7 @@ export class WorldScene extends Phaser.Scene {
         jump: outside ? 0 : lead ? chairClearance ?? motion?.clearance ?? riding?.air?.height ?? 0 : jump,
         orbit: follow ? view.orbit : played ? d.cameraYaw : 0,
         distance: !follow && played ? d.cameraDistance : undefined,
+        tilt: !follow && played ? d.cameraPitch : undefined,
         lead: outside ? {
           groupRoom: 0, groupSide: 0, groupAhead: 0, pitch: view.pitch, bank: 0, direct: true, vehicle: 1, machine: CAT_SHOT,
           distance: app.settings.gamepad.followDistance,
@@ -1731,13 +1733,13 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli'; seat?: SnowcatCameraMode; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli'; seat?: SnowcatCameraMode; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
     const vehicles = chase.renderer.vehicles;
     const sled = { ...vehicles.stats, drawCalls: vehicles.shown.reduce((n, { mesh }) => n + Number(mesh.opaque > 0) + Number(mesh.count > mesh.opaque), 0) };
-    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
+    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
   }
 
   /** The follow camera's own frame time, measured to the end of the GPU's work. For the browser checks; null while it is not showing. */
@@ -2689,6 +2691,17 @@ export class WorldScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const at = this.onMap(world);
     return { x: (at.x - cam.midPoint.x) * cam.zoom + cam.width / 2, y: (at.y - cam.midPoint.y) * cam.zoom + cam.height / 2 };
+  }
+
+  /** A point of the snow on the screen, and whether it is in front of the lens: the follow camera stands on the snow too. */
+  groundSight(world: Vec): { x: number; y: number; ahead: boolean } {
+    if (this.chase && this.chaseMix > 0.5) {
+      const rig = this.chase.rig;
+      const on = rig.project(world.x, world.y, this.chase.ground(world.x, world.y));
+      return { x: on.x, y: on.y, ahead: on.depth >= rig.near };
+    }
+    const on = this.worldToScreen(world);
+    return { x: on.x, y: on.y, ahead: true };
   }
 
   // --- frame -----------------------------------------------------------------

@@ -1,5 +1,5 @@
 import type { DogInput } from './control';
-import { LEAD_RESPONSE } from './control';
+import { DOG_CAMERA_TILT, LEAD_RESPONSE } from './control';
 import type { Vec } from './geometry';
 import { add, clamp, dist, length, scale, sub } from './geometry';
 import { crossedFeature } from './natural-features';
@@ -422,5 +422,7 @@ export class MoxiePlayer {
     } else if (this.orbitGrace > 0) this.orbitGrace -= dt;
     else if (m.moving) c.cameraYaw *= Math.exp(-dt * 2.4);
     if (input.zoom) c.cameraDistance = clamp((c.cameraDistance ?? 34) + input.zoom * 21 * dt, 18, 60);
+    // The tilt is left where it is put: a look up into the trees is held while she runs under them.
+    if (input.tilt) c.cameraPitch = clamp((c.cameraPitch ?? 0) + clamp(input.tilt, -1, 1) * DOG_CAMERA_TILT.rate * dt, DOG_CAMERA_TILT.up, DOG_CAMERA_TILT.down);
   }
 }

@@ -17,6 +17,7 @@
     "evac-check": "node scripts/evac-check.mjs",
     "nav-check": "node scripts/nav-check.mjs",
     "moxie-check": "node scripts/moxie-check.mjs",
+    "moxie-nose-check": "node scripts/moxie-nose-check.mjs",
     "lead-follow-check": "node scripts/lead-follow-check.mjs",
     "cat-camera-check": "node scripts/cat-camera-check.mjs",
     "map-check": "node scripts/map-check.mjs",

@@ -195,6 +195,10 @@ try {
     get controller() {
       return { active: app.controllerActive, hud: app.padHud, cursor: app.padCursor, guest: app.selectedGuest };
     },
+    /** Moxie's nose as the HUD is drawing it on the snow round her: whether it shows, and what it says. */
+    get scentHud() {
+      return { ...app.scentHud };
+    },
     /** The Lead's camera: which of the three is in use, whether the player picked it, and where the follow camera looks. */
     get leadCamera() {
       const rig = app.leadRig;

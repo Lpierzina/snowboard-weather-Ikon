@@ -193,6 +193,18 @@ ul {
 
 /* --- top ------------------------------------------------------------------ */
 
+/* Moxie's nose, drawn on the snow round her (ui/scent-hud.ts): over the mountain, under every panel, and never in the way of a tap. */
+.scent-hud {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+.scent-hud[hidden] {
+  display: none;
+}
+
 .hud-top {
   position: absolute;
   top: 10px;

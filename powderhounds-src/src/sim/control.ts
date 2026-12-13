@@ -16,7 +16,15 @@ export interface DogInput extends Vec {
   cancel?: boolean;
   orbit?: number;
   zoom?: number;
+  /** -1..1: tip the follow camera. Negative looks up; positive looks down on her from higher. */
+  tilt?: number;
 }
+
+/**
+ * How far the follow camera tips at the player's hand, in radians, and how fast. `up` is looking up past her at the
+ * trees and the slope ahead; `down` is looking down on her and the snow round her from higher.
+ */
+export const DOG_CAMERA_TILT = { up: -0.8, down: 0.75, rate: 1.15 } as const;
 
 export interface DogControl {
   heading: number;
@@ -37,6 +45,8 @@ export interface DogControl {
   digProgress: number;
   cameraYaw: number;
   cameraDistance?: number;
+  /** What the player has tipped the follow camera by, in radians: negative looks up, positive looks down from higher. Left out, level. */
+  cameraPitch?: number;
   interaction: string;
 }
 

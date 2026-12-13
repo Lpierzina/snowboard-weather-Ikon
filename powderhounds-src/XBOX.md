@@ -77,7 +77,8 @@ Hold **D-pad Left** in the field to switch between Moxie and the Lead. Tapping s
 | Input | Moxie in the field |
 |---|---|
 | Left stick | Move |
-| Right stick | Orbit and adjust follow-camera distance |
+| Right stick | Look around: turn the follow camera, and tip it up into the trees or down over the snow round her. The tilt stays where you leave it; camera Y inversion applies |
+| D-pad Down / Right (hold) | Follow camera further out / closer in |
 | RT / LT | Sprint / focus and check scent |
 | A | Jump, or investigate while focusing |
 | X / Y | Investigate / bark and alert the Lead |

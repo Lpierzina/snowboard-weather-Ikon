@@ -23,8 +23,105 @@ existing controls, field camera, and rescue tools are unchanged.
 
 On keyboard, use WASD or arrows to move, Shift to sprint, X to jump, Q to
 focus, E to investigate, B to bark, and Esc to cancel or sit. Z/C orbit the
-follow camera; minus/equal adjust distance and V selects Follow or Tactical.
+follow camera; Page Up/Page Down (or `]`/`[`) tip it up and down; minus/equal
+adjust distance and V selects Follow or Tactical.
 See the [Xbox guide](../XBOX.md) for controller controls.
+
+## Looking around
+
+In the Follow camera Moxie's view tips up and down as well as turning. On a
+controller it is the right stick: across turns the camera, pushed away looks
+up, pulled back looks down (Settings → Gamepad → Invert camera Y swaps the
+two). The camera's distance, which that axis used to set, is now a held
+**D-pad Down** (further out) and **D-pad Right** (closer in).
+
+- **Up**: the boom comes down behind her until the lens is skimming the snow,
+  and from there the view itself tips up. She is carried down the picture as
+  it does, only until her paws reach the bottom of the screen, so she is never
+  lost. The top of the picture goes from just over the horizon to well up the
+  trunks of the trees in front of her: where a treed squirrel is, and where
+  the slope above her goes.
+- **Down**: the camera rises over her and looks down on the snow round her,
+  nearly from above at the limit. Good for reading the scent ring and the
+  ground she has already sampled.
+
+The tilt stays where it is put. Unlike the turn, which comes back behind her
+as she runs, nothing recentres it: a look up into the timber is held while she
+runs under it. It moves with the hand, without easing. It is Moxie's alone:
+the Lead's camera has its own tilt and takes no notice of hers. The Tactical
+camera and the map are not tipped.
+
+On a touchscreen there is no camera control for Moxie, turn or tilt: this has
+not changed.
+
+![Tipped up: the treetops, with Moxie low in the picture](play-as-moxie/n02-tilt-up.jpg)
+![Tipped down: the snow round her, and the ring](play-as-moxie/n03-tilt-down.jpg)
+
+## Her nose, on the snow
+
+While Moxie is played and out on the snow, her nose is drawn round her: a
+see-through ring on the ground at her feet, lying on the terrain in the Follow
+camera and flat in the Tactical one. Her status panel still says the same in
+words and bars; the ring is the picture of it, where the player is already
+looking. It is drawn on a canvas of its own over the mountain and under every
+panel, and takes no taps.
+
+**Squirrels (Moxie's Day Off).** The rules give her nose the nearest squirrel
+not yet treed: which way, how far and how strong. The ring shows all three.
+
+- The ring's colour runs from ice blue (nothing) through gold and amber to
+  ember as the scent strengthens.
+- A fan runs out from the rim toward the squirrel, with chevrons moving along
+  it and a marker standing up from the snow at its end, so the direction
+  reads even with the camera low. The fan is narrower and longer the stronger
+  the scent.
+- A plate under the ring has the bars and the words: `SQUIRREL · ahead left ·
+  38 m`.
+- A squirrel under the snow close by is marked where it is, with rings
+  spreading on the snow over it: the place to dive in beside.
+- With nothing on the air the ring is faint and says to head for the trees.
+  When the run is over it is gone.
+
+![The ring on a squirrel](play-as-moxie/n01-nose-squirrel.jpg)
+
+**A search (patrol, tours, the heli-drop slide, the day-off rescue).** Here
+the rules publish only how strong the scent is under her nose, and only while
+her nose is down. That has not changed, and the ring is given nothing else.
+What it adds is memory:
+
+- Every patch she puts her nose on is kept for a while (about 75 seconds, the
+  last 56 patches) with what she smelled there, and drawn where it was: a
+  small blue ring for cold ground, a filled dot from gold to ember for scent,
+  bigger the stronger. The ground already covered, and where it was warm, is
+  on the snow to read.
+- The rim of the ring is the meter: twelve segments, lit round as the scent
+  grows.
+- Which way the scent grows is worked out from those samples alone, by a
+  least-squares plane through them with the fresher ones counting for more.
+  When there is enough to go on (four patches, spread out, differing by at
+  least one step of the meter) the ring draws a softer fan that way, wider
+  when it is less sure, and the plate says `stronger ahead right`. A straight
+  run of samples only says stronger ahead or behind; casting across the slope
+  is what gives it a side.
+- The plate also says `Warmer`, `Colder` or `Steady` against the last patch a
+  few strides back, and `Investigate here` when the rules offer Investigate.
+- The strongest patch she remembers has a pin in it, if she has moved off it.
+- While she paws, the rim fills with how far through she is.
+- With her nose up the ring fades to what she remembers, and goes once that
+  is stale. A new shift starts with nothing remembered; a switch to the Lead
+  and back keeps it.
+
+The pointer in a search is a reading, not the answer. The scent in the rules
+is patchy on purpose, and near the source the samples flatten out; the ring
+says how sure it is by how wide and how faint the fan is. Nothing drawn reads
+where anyone is buried: the browser check and the unit tests both look for
+the buried place in what the ring holds, and it is not there.
+
+![A cast across the debris: the trail, the meter and the reading](play-as-moxie/n04-nose-search.jpg)
+![On the strong scent](play-as-moxie/n05-nose-strong.jpg)
+![The same from the Tactical camera](play-as-moxie/n06-nose-tactical.jpg)
+
+Reduced motion (Settings) holds the ring still: nothing sweeps or pulses.
 
 AI Lead follows the approved route, slows for gaps in the line, and waits for
 headcount at regroups. If a gathered group is still holding, press **B** on
@@ -72,6 +169,17 @@ On the dev server, `npm run moxie-check -- --rescue --url
 http://127.0.0.1:5173/powderhounds/` uses the original Stormline avalanche:
 after the normal response, Moxie investigates and marks the area, then the Lead
 confirms and treats the casualty. `--seed CLEARING-0907` runs the other patrol shift.
+
+`npm run moxie-nose-check -- --url http://127.0.0.1:5173/powderhounds/` (dev
+server only) checks the tilt and the scent ring: on Moxie's Day Off it stands
+her near a squirrel in the timber, reads the ring, tips the camera up and down
+with the keys and with the right stick of a simulated controller, and lets the
+camera out and in with the D-pad; on the Stormline shift it plays the real
+opening to the avalanche, casts her across the debris with her nose down, and
+compares the ring's reading with where the scent really is, which only the
+check knows. `--captures DIR` saves the six pictures above; `--only hunt` or
+`--only search` runs one half. The unit tests are `tests/moxie-camera-tilt.spec.ts`
+and `tests/scent-hud.spec.ts`.
 
 The browser check uses standard Gamepad API snapshots and a simulated vibration
 actuator. In the controlled exercises it drives the characters with normal

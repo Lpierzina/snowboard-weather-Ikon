@@ -52,7 +52,8 @@ describe('changing places with a held D-pad Left', () => {
 describe('the controller, as Moxie', () => {
   it('puts movement on the left stick, the camera on the right, and sprint and focus on the triggers', () => {
     const intent = new DogPadReader().read(pad({ left: { x: 0.5, y: -1 }, right: { x: 0.6, y: -0.4 }, rt: 0.9, lt: 0.1 }), SETTINGS);
-    expect(intent).toMatchObject({ move: { x: 0.5, y: -1 }, sprint: true, focus: false, orbit: 0.6, zoom: -0.4 });
+    // The right stick looks around: across turns the camera, pushed away tips it up. It no longer brings it in and out.
+    expect(intent).toMatchObject({ move: { x: 0.5, y: -1 }, sprint: true, focus: false, orbit: 0.6, tilt: -0.4, zoom: 0 });
     expect(new DogPadReader().read(pad({ lt: 0.8 }), SETTINGS)).toMatchObject({ sprint: false, focus: true });
   });
 
@@ -66,8 +67,17 @@ describe('the controller, as Moxie', () => {
 
   it('scales and inverts the camera stick by the gamepad settings, and never past full', () => {
     const read = (s: typeof SETTINGS) => new DogPadReader().read(pad({ right: { x: 0.8, y: 0.5 } }), s);
-    expect(read({ cameraSensitivity: 2, invertY: false })).toMatchObject({ orbit: 1, zoom: 1 });
-    expect(read({ cameraSensitivity: 0.5, invertY: true })).toMatchObject({ orbit: 0.4, zoom: -0.25 });
+    expect(read({ cameraSensitivity: 2, invertY: false })).toMatchObject({ orbit: 1, tilt: 1 });
+    expect(read({ cameraSensitivity: 0.5, invertY: true })).toMatchObject({ orbit: 0.4, tilt: -0.25 });
+  });
+
+  it('lets the camera out with a held D-pad Down and brings it in with D-pad Right', () => {
+    const read = (held: number[]) => new DogPadReader().read(pad({ held }), SETTINGS);
+    expect(read([XB.down])).toMatchObject({ zoom: 1, tilt: 0, orbit: 0 });
+    expect(read([XB.right])).toMatchObject({ zoom: -1 });
+    expect(read([XB.down, XB.right])).toMatchObject({ zoom: 0 });
+    // D-pad Up is her commands and a held D-pad Left changes places: neither moves the camera.
+    expect(read([XB.up, XB.left])).toMatchObject({ zoom: 0, tilt: 0 });
   });
 
   it('gives X investigate, Y bark and B cancel, with A as the jump', () => {
@@ -101,9 +111,15 @@ describe('the keyboard and the thumbs, as Moxie', () => {
   it('reads her held keys, and none of them is one both characters share', () => {
     const keys = new Set(['ShiftLeft', 'KeyQ', 'KeyX', 'KeyE', 'KeyB', 'KeyC', 'Minus']);
     expect(keyDogIntent(keys, { x: 0, y: -1 })).toEqual({
-      move: { x: 0, y: -1 }, sprint: true, focus: true, jump: true, investigate: true, bark: true, cancel: false, orbit: 1, zoom: 1,
+      move: { x: 0, y: -1 }, sprint: true, focus: true, jump: true, investigate: true, bark: true, cancel: false, orbit: 1, zoom: 1, tilt: 0,
     });
     expect(keyDogIntent(new Set(['KeyZ', 'Equal']), { x: 0, y: 0 })).toMatchObject({ orbit: -1, zoom: -1 });
+    // Page Up and ] look up; Page Down and [ look down on her from higher. Both at once is neither.
+    expect(keyDogIntent(new Set(['PageUp']), { x: 0, y: 0 })).toMatchObject({ tilt: -1 });
+    expect(keyDogIntent(new Set(['BracketRight']), { x: 0, y: 0 })).toMatchObject({ tilt: -1 });
+    expect(keyDogIntent(new Set(['PageDown']), { x: 0, y: 0 })).toMatchObject({ tilt: 1 });
+    expect(keyDogIntent(new Set(['BracketLeft']), { x: 0, y: 0 })).toMatchObject({ tilt: 1 });
+    expect(keyDogIntent(new Set(['PageUp', 'PageDown']), { x: 0, y: 0 })).toMatchObject({ tilt: 0 });
     expect(keyDogIntent(new Set(), { x: 0, y: 0 })).toEqual(dogIdle());
     for (const shared of ['Tab', 'Space', 'KeyM', 'Escape', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyV', 'KeyH', 'KeyP'])
       expect(DOG_HELD_KEYS.has(shared), shared).toBe(false);
