@@ -83,11 +83,31 @@ function trunk(mesh: SolidMesh, a: Point, b: Point, r: number, seed: number): vo
   mesh.face([...lo].reverse(), WOOD, 0, [-dx, -dy, -dz]);
 }
 
+/**
+ * The wood itself to the follow camera: a run of small boxes along a fallen or leaning trunk. One box round the whole
+ * length of it is as wide as the trunk is long, and as tall as the slope it lies down: a camera following anyone
+ * beside it, or under a leaning one, was inside that box with nowhere to stand.
+ */
+function woodSolids(mesh: SolidMesh, a: Point, b: Point, r: number): void {
+  const along = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const pieces = Math.max(1, Math.ceil(along / Math.max(8, r * 2.5)));
+  for (let k = 0; k < pieces; k++) {
+    const t0 = k / pieces, t1 = (k + 1) / pieces;
+    const p = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0, a[2] + (b[2] - a[2]) * t0];
+    const q = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1, a[2] + (b[2] - a[2]) * t1];
+    mesh.solid(Math.min(p[0], q[0]) - r, Math.max(p[0], q[0]) + r, Math.min(p[1], q[1]) - r, Math.max(p[1], q[1]) + r, Math.min(p[2], q[2]) - r, Math.max(p[2], q[2]) + r);
+  }
+}
+
 /** One piece of downed timber or a loose boulder, drawn where the rules put it and as large as they say it is. */
 function raiseDebris(mesh: SolidMesh, field: Heightfield, d: RegionDebris, shadows: StructureShadow[]): void {
   const g = (x: number, y: number): number => field.sample(x, y);
   const seed = hash2(Math.round(d.a.x * 7), Math.round(d.a.y * 11));
   const start = mesh.mark;
+  const shade = (): void => {
+    const mx = (d.a.x + d.b.x) / 2, my = (d.a.y + d.b.y) / 2;
+    shadows.push({ x: mx, y: my, half: Math.max(d.r, Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) / 2) * 0.6, height: Math.max(3, d.height) });
+  };
   switch (d.kind) {
     case 'rock':
       raiseBoulder(mesh, field, { pos: d.a, scale: d.r / 24, variant: Math.floor(seed * 3) }, shadows);
@@ -111,8 +131,11 @@ function raiseDebris(mesh: SolidMesh, field: Heightfield, d: RegionDebris, shado
       // The root end on the ground, the crown caught high: the low part is what anyone runs into.
       const r = d.r;
       const z0 = g(d.a.x, d.a.y) + r * 0.6;
-      trunk(mesh, [d.a.x, d.a.y, z0], [d.b.x, d.b.y, g(d.b.x, d.b.y) + 22 + seed * 10], r, seed);
-      break;
+      const foot: Point = [d.a.x, d.a.y, z0];
+      const top: Point = [d.b.x, d.b.y, g(d.b.x, d.b.y) + 22 + seed * 10];
+      trunk(mesh, foot, top, r, seed);
+      woodSolids(mesh, foot, top, r);
+      return shade();
     }
     case 'buried-log':
     case 'log': {
@@ -125,13 +148,14 @@ function raiseDebris(mesh: SolidMesh, field: Heightfield, d: RegionDebris, shado
         const y = d.a.y + ((d.b.y - d.a.y) * k) / steps;
         const next: Point = [x, y, g(x, y) - sink];
         trunk(mesh, prev, next, d.r * (1 - (0.25 * k) / steps), seed + k);
+        woodSolids(mesh, prev, next, d.r);
         prev = next;
       }
-      break;
+      return shade();
     }
   }
-  const mx = (d.a.x + d.b.x) / 2, my = (d.a.y + d.b.y) / 2;
-  shadows.push({ x: mx, y: my, half: Math.max(d.r, Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) / 2) * 0.6, height: Math.max(3, d.height) });
+  shade();
+  // A stump or a tangle of limbs is as wide as it is long: one box round it is the thing itself.
   mesh.solidSince(start);
 }
 

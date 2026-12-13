@@ -15,7 +15,8 @@ type Box = CameraSolid & { tree?: boolean };
 /**
  * Spatial index of rendered solids. Of a tree only the trunk is solid here, with a small pad: in close timber a
  * box the width of the crown left the camera no room behind a rider and sent the picture up to the view from above
- * and back, tree after tree. Structures and rock keep their full pad.
+ * and back, tree after tree. Structures and rock keep their full pad. Asked with `wood` false, standing trees are
+ * left out altogether: Moxie's camera looks through timber (see the rig).
  */
 export function cameraBlocker(solids: readonly CameraSolid[], trees: readonly Standing[], sheet: SpriteSheet, ground: HeightAt): SolidAt {
   const cells = new Map<number, Box[]>();
@@ -38,10 +39,11 @@ export function cameraBlocker(solids: readonly CameraSolid[], trees: readonly St
     const base = ground(tree.x, tree.y);
     insert({ x0: tree.x - r, x1: tree.x + r, y0: tree.y - r, y1: tree.y + r, lo: base - 4, hi: base + tree.scale * frame.h * frame.oy * 0.88, tree: true });
   }
-  return (x, y, h, margin) => {
+  return (x, y, h, margin, wood = true) => {
     const cell = cells.get(key(Math.floor(x / CELL), Math.floor(y / CELL)));
     if (!cell) return false;
     for (const b of cell) {
+      if (b.tree && !wood) continue;
       const pad = b.tree ? Math.min(margin, TRUNK.pad) : margin;
       if (x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad && h >= b.lo - pad && h <= b.hi + pad) return true;
     }

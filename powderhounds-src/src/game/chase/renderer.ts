@@ -67,7 +67,8 @@ export interface ChaseFrame {
   /** How big a flake is against the usual: 1, or more in the thick of a blizzard. Left out, 1. */
   flakeSize?: number;
   drift: { x: number; y: number; z: number };
-  subject: { x: number; y: number; h: number };
+  /** Where the camera's subject stands. `through` when its camera looks through standing trees, as Moxie's does: a tree at her back thins in front of her. */
+  subject: { x: number; y: number; h: number; through?: boolean };
   dog: { x: number; y: number; ground: number; heading: number; shadow: number; mesh: DogMesh | null };
   /** The people near the camera, built solid (see rider-mesh.ts). Left out or empty, everyone is a painted figure. */
   figures?: FigureBatch | null;
@@ -1277,6 +1278,7 @@ export class ChaseRenderer {
 
     const mesh = frame.dog.mesh;
     const subjectAt = rig.project(cx, cy, frame.subject.h);
+    const seen = subjectAt.visible ? (frame.subject.through ? 2 : 1) : 0;
     if (mesh && mesh.count > 0) {
       this.common(this.dog, frame, fog);
       gl.uniform3f(this.dog.u('uBase'), frame.dog.x, frame.dog.y, frame.dog.ground);
@@ -1323,7 +1325,7 @@ export class ChaseRenderer {
     if (this.solidTreeCount) {
       this.common(this.tree3d, frame, fog);
       gl.uniform3f(this.tree3d.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
-      gl.uniform4f(this.tree3d.u('uDogView'), subjectAt.x * dpr, this.canvas.height - subjectAt.y * dpr, subjectAt.depth, subjectAt.visible ? 1 : 0);
+      gl.uniform4f(this.tree3d.u('uDogView'), subjectAt.x * dpr, this.canvas.height - subjectAt.y * dpr, subjectAt.depth, seen);
       gl.uniform1f(this.tree3d.u('uPixels'), this.canvas.height);
       gl.uniform3f(this.tree3d.u('uNear'), frame.subject.x, frame.subject.y, solidReach);
       for (const kind of this.solidTrees) {
@@ -1340,7 +1342,7 @@ export class ChaseRenderer {
     gl.uniform3f(this.tree.u('uRight'), r[0], r[1], r[2]);
     gl.uniform3f(this.tree.u('uUp'), u[0], u[1], u[2]);
     gl.uniform3f(this.tree.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
-    gl.uniform4f(this.tree.u('uDogView'), subjectAt.x * dpr, this.canvas.height - subjectAt.y * dpr, subjectAt.depth, subjectAt.visible ? 1 : 0);
+    gl.uniform4f(this.tree.u('uDogView'), subjectAt.x * dpr, this.canvas.height - subjectAt.y * dpr, subjectAt.depth, seen);
     gl.uniform1f(this.tree.u('uPixels'), this.canvas.height);
     gl.uniform3f(this.tree.u('uNear'), frame.subject.x, frame.subject.y, this.solidTreeCount ? solidReach : -1e6);
     gl.uniform1i(this.tree.u('uSheet'), 5);

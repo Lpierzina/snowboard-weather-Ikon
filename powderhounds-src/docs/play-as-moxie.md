@@ -57,6 +57,40 @@ not changed.
 ![Tipped up: the treetops, with Moxie low in the picture](play-as-moxie/n02-tilt-up.jpg)
 ![Tipped down: the snow round her, and the ring](play-as-moxie/n03-tilt-down.jpg)
 
+### In the timber
+
+Hunting squirrels, Moxie is in among standing trunks, fallen logs, leaning
+trees and boulders the whole way down, and the Follow picture stays up through
+all of it. It used to give way to the view from above for a moment, now and
+then, and come straight back: a flash of the map in the middle of a chase.
+There were two causes, and both are gone.
+
+- **Standing trees.** Her camera looks through them. A trunk behind her used
+  to pull the camera in, and one right at her back left it nowhere to stand.
+  Now a tree between the lens and her thins to a lattice round her, a tree at
+  the lens is not drawn, and the tree she is standing under thins on the
+  camera's side of her, so she is seen through it. The Lead's camera is as it
+  was: it goes round a trunk.
+- **Fallen and leaning trunks.** To the camera each was one box round the whole
+  piece, as wide as the trunk is long and as tall as the slope it lies down, so
+  a camera following her beside a log, or under a leaning tree, was "inside"
+  it. Each is now only as solid as its wood. Boulders are still solid, as rock.
+
+If her camera ever is left with nowhere to stand (in among boulders, say), the
+picture now fades toward the view from above and back, as the Lead's does,
+instead of cutting to it for a frame. With reduced motion it gives way at once,
+as before.
+
+![A tree at her back, seen through](play-as-moxie/n07-tree-at-her-back.jpg)
+![Beside a fallen trunk](play-as-moxie/n08-beside-a-fallen-trunk.jpg)
+
+`tests/moxie-camera-timber.spec.ts` plays a 200-second hunt down the real Wild
+Mountain with her camera level, tipped up and tipped down, and asks that it has
+a picture on every frame (158 frames of that hunt had none before). The code is
+`reachAt` in `src/game/chase/rig.ts`, `cameraBlocker` in
+`src/game/chase/collision.ts`, `woodSolids` in `src/game/chase/wild-site.ts`
+and the solid-tree programme in `src/game/chase/shaders.ts`.
+
 ## Her nose, on the snow
 
 While Moxie is played and out on the snow, her nose is drawn round her: a

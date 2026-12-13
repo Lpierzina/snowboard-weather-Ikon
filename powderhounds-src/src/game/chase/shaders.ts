@@ -358,7 +358,7 @@ layout(location = 3) in vec4 iUv;
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
-uniform vec4 uDogView;  // screen x, y in pixels, depth, on
+uniform vec4 uDogView;  // screen x, y in pixels, depth, on (2 when the camera looks through timber: Moxie's)
 uniform vec3 uNear;     // where the camera's subject stands (east, south), and how far out trees are stood up solid
 out vec2 vUv;
 out float vDist;
@@ -373,7 +373,7 @@ void main() {
   vUv = mix(iUv.xy, iUv.zw, vec2(aCorner.x, down));
   vDist = distance(rel, uEye);
   vDepth = dot(rel - uEye, uForward);
-  vAhead = uDogView.w * step(vDepth, uDogView.z - 9.0);
+  vAhead = min(uDogView.w, 1.0) * step(vDepth, uDogView.z - 9.0);
   // Near the subject the tree is a solid one (TREE3D below): the cutout hands over to it across a band.
   float out_ = distance(iPlace.xy, uNear.xy);
   vFar = smoothstep(uNear.z - 70.0, uNear.z, out_);
@@ -439,9 +439,13 @@ void main() {
   vNormal = vec3(aNormal.x * c - aNormal.y * s, aNormal.x * s + aNormal.y * c, aNormal.z);
   vColor = aColor * iTurn.y;
   vView = uEye - rel;
-  // The whole tree thins together, by where its trunk stands.
+  // The whole tree thins together, by where its trunk stands. A tree she is standing under, its trunk level with her
+  // or right behind her, is not ahead of her by that rule: of that one, whatever is on the lens's side of her thins.
+  // Her camera looks through standing timber (see the rig), so the tree at her back is between the lens and her.
   vDepth = dot(root - uEye, uForward);
-  vAhead = uDogView.w * step(vDepth, uDogView.z - 9.0);
+  float own = dot(rel - uEye, uForward);
+  float under = step(1.5, uDogView.w) * (1.0 - smoothstep(uDogView.z - 10.0, uDogView.z - 2.0, own));
+  vAhead = min(uDogView.w, 1.0) * max(step(vDepth, uDogView.z - 9.0), under);
   vNearness = 1.0 - smoothstep(uNear.z - 70.0, uNear.z, distance(iPlace.xy, uNear.xy));
   vUpTree = aPos.z;
   gl_Position = uMatrix * vec4(rel, 1.0);

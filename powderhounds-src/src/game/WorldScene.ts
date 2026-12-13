@@ -1313,15 +1313,17 @@ export class WorldScene extends Phaser.Scene {
         figure: FIGURE.follow,
       });
       if (!chase.rig.safe) {
-        // The Lead's picture fades a little; anyone else's, and a reduced-motion one, gives way at once as before.
-        this.chaseOpen = follow && !reduced ? Math.max(0, this.chaseOpen - dt * CHASE.dim) : 0;
+        // The picture fades a little; a reduced-motion one gives way at once as before. Moxie's used to give way at once
+        // too, and hers is pinned far more often than the Lead's: she noses under leaning trunks and in among boulders,
+        // and every pinned frame showed as a flash of the field view.
+        this.chaseOpen = !reduced ? Math.max(0, this.chaseOpen - dt * CHASE.dim) : 0;
         // A trunk passing behind a rider is gone in a frame or two. Anything that lasts sends the camera up, to come back down properly.
         this.chaseBlockedFor += dt;
         if (follow && this.chaseBlockedFor >= CHASE.blockedFor) this.chaseSwoop = this.chaseClearFor = 0;
       } else {
         this.chaseBlockedFor = 0;
-        // Back from a moment with no shot, the picture is let in over a few frames. The Lead's is never there one frame and gone the next.
-        this.chaseOpen = follow && !reduced ? Math.min(1, this.chaseOpen + dt * CHASE.reopen) : 1;
+        // Back from a moment with no shot, the picture is let in over a few frames. It is never there one frame and gone the next.
+        this.chaseOpen = !reduced ? Math.min(1, this.chaseOpen + dt * CHASE.reopen) : 1;
         if (follow) this.chaseClearFor += dt;
       }
       this.chaseMix *= this.chaseOpen;
@@ -1500,7 +1502,7 @@ export class WorldScene extends Phaser.Scene {
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count,
       flakeSize: blizzard.size,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
-      subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow },
+      subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow, through: !craft && !cat && !lead },
       dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
       dig: { x: m.pos.x + cos * 13 * FIGURE.follow * FIGURE.dog, y: m.pos.y + sin * 13 * FIGURE.follow * FIGURE.dog, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },

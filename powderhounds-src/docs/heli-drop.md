@@ -113,6 +113,7 @@ Follow is the default camera from the drop to the pickup. It is the resort's cha
 - The wild chase is built while the aircraft is between the mountains, so it never stalls the drop. It is released on restart.
 - **R3** cycles Follow → Elevated → Map as at the resort. In Follow, the stick steers relative to the rider; in the overhead views, it steers in map directions.
 - While the Lead (or Moxie, when played) is aboard, the same renderer rides with the aircraft instead: see *The camera through the trip*.
+- To the camera, a fallen or leaning trunk is only as solid as its wood (a run of small boxes along it), and Moxie's camera looks through standing trees: see *In the timber* in [play-as-moxie.md](play-as-moxie.md). The Lead's camera still goes round a trunk.
 
 #### Four expert guests, and their jump calls
 
