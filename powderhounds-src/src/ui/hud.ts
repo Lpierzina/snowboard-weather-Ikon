@@ -35,6 +35,7 @@ import { tourMusterPanel, tourPlanPanel, tourRosterPanel } from './tour-panels';
 import { navView, toggleNavAid } from '../app/cat-nav';
 import { drawNavMinimap, minimapWindow } from '../game/nav-overlay';
 import { WILD_MINIMAP_ZOOMS, drawWildMinimap, wildMinimapModel, wildMinimapText, type WildMinimapModel } from './wild-minimap';
+import { ScentMemory, drawScentHud, scentHudModel } from './scent-hud';
 import { toMetres } from '../sim/units';
 import { navCard, navRow } from './nav-panels';
 import { catDashLine } from './cat-panels';
@@ -73,6 +74,10 @@ export class Hud {
   private readonly root: HTMLElement;
   private readonly slots: Record<string, HTMLElement> = {};
   private readonly minimap: HTMLCanvasElement;
+  /** Moxie's nose, drawn on the snow round her: see scent-hud.ts. `nose` is the ground she has sampled. */
+  private readonly scent: HTMLCanvasElement;
+  private readonly nose = new ScentMemory();
+  private scentSize = { w: 0, h: 0, dpr: 0 };
   private readonly stick: HTMLElement;
   private readonly knob: HTMLElement;
   private trackerOpen: boolean;
@@ -86,6 +91,7 @@ export class Hud {
   private infoKey = '';
   private generation = -1;
   private minimapAt = -1;
+  private scentGeneration = -1;
   private overlayKey = '';
   private lastPhase = '';
   /** The pointer that holds the thumbstick, and the pointer that holds the action button. */
@@ -160,6 +166,11 @@ export class Hud {
     this.minimap.width = MINIMAP.w;
     this.minimap.height = MINIMAP.h;
     this.minimap.className = 'minimap__canvas';
+    this.scent = document.createElement('canvas');
+    this.scent.className = 'scent-hud';
+    this.scent.hidden = true;
+    this.scent.setAttribute('aria-hidden', 'true');
+    root.insertBefore(this.scent, root.firstChild);
     this.stick = document.createElement('div');
     this.stick.className = 'stick';
     this.stick.hidden = true;
@@ -1056,6 +1067,76 @@ export class Hud {
     this.measure(layout, width, height, briefing);
     if (layout !== 'wide') app.play = { ...app.clear };
     this.placeCamera(layout);
+    this.renderScent(width, height);
+  }
+
+  /**
+   * Moxie's nose on the snow round her, while she is the one being played and out on it: the ring, which way the
+   * scent lies and the ground she has sampled. Her status panel says the same in words; this is the picture of it.
+   */
+  private renderScent(width: number, height: number): void {
+    const app = this.app;
+    const s = app.sim.state;
+    const d = s.control.moxie;
+    const canvas = this.scent;
+    const report = app.scentHud;
+    const hd = app.heli?.hd ?? null;
+    const hunt = hd?.hunt && hd.region === 'wild' ? hd.hunt : null;
+    const out = app.playingMoxie && app.view === 'field' && !app.modal && !app.title && s.phase !== 'briefing' && s.phase !== 'muster' && s.phase !== 'debrief'
+      && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort'));
+    if (!out) {
+      if (!canvas.hidden) canvas.hidden = true;
+      // A switch to the Lead and back keeps what she had sampled; a new shift does not.
+      if (app.generation !== this.scentGeneration) this.nose.reset();
+      this.scentGeneration = app.generation;
+      report.shown = false;
+      report.presence = 0;
+      return;
+    }
+    if (app.generation !== this.scentGeneration) {
+      this.scentGeneration = app.generation;
+      this.nose.reset();
+    }
+    const now = s.clock.shift;
+    const noseDown = d.gait === 'sniff' || d.gait === 'dig' || d.clue > 0 || d.digProgress > 0;
+    // Only a search is remembered: a squirrel moves, and the rules already say where it is.
+    if (!hunt && noseDown && !s.paused) this.nose.note(s.moxie.pos, d.clue, now);
+    const model = scentHudModel({
+      now, pos: s.moxie.pos, facing: s.moxie.facing, noseDown, clue: d.clue, dig: d.digProgress,
+      investigate: /Investigate/.test(d.interaction),
+      hunt: hunt ? { strength: hunt.scent.strength, toward: hunt.scent.toward, distance: hunt.scent.distance, under: hunt.scent.under, over: hunt.over } : null,
+      memory: this.nose,
+    });
+    report.shown = model.presence > 0;
+    report.mode = model.mode;
+    report.presence = model.presence;
+    report.strength = model.strength;
+    report.pointing = model.toward !== null;
+    report.inferred = model.inferred;
+    report.trail = model.trail.length;
+    report.title = model.title;
+    report.detail = model.detail;
+    if (!(model.presence > 0)) {
+      if (!canvas.hidden) canvas.hidden = true;
+      return;
+    }
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const size = this.scentSize;
+    if (size.w !== width || size.h !== height || size.dpr !== dpr) {
+      size.w = width; size.h = height; size.dpr = dpr;
+      canvas.width = Math.max(1, Math.round(width * dpr));
+      canvas.height = Math.max(1, Math.round(height * dpr));
+    }
+    if (canvas.hidden) canvas.hidden = false;
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawScentHud(ctx, {
+      width, height, time: performance.now() / 1000, still: app.settings.reducedMotion, clear: app.clear,
+      project: (world) => {
+        const on = app.sight(world);
+        return on.ahead ? on : null;
+      },
+    }, model, s.moxie.pos);
   }
 
   // --- patrol camera ---------------------------------------------------------

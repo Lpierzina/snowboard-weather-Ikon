@@ -121,6 +121,7 @@ const KEY_HINTS: readonly (readonly [string, string, string])[] = [
   ['B', 'Y', 'Bark'],
   ['Esc', 'B', 'Sit · in the air: Roll'],
   ['V', 'RB', 'Camera'],
+  ['PgUp/PgDn', 'RS', 'Look up / down'],
 ];
 
 /**
@@ -193,11 +194,11 @@ export function moxiePadRows(app: App): [string, string][] {
   const d = app.sim.state.control.moxie;
   const nose = d.gait === 'sniff' || d.gait === 'dig';
   return [
-    ['LS', 'Run'], ['RS', 'Camera'], ['RT', 'Running: Sprint · Still: Nose'], ['LT', 'Nose'],
+    ['LS', 'Run'], ['RS', 'Look: turn · up / down'], ['RT', 'Running: Sprint · Still: Nose'], ['LT', 'Nose'],
     // In the air A is a trick by the stick (let go: Superdog, to a side: Helicopter 360, pulled back: Backflip) and B rolls her.
     ['A', nose ? 'Investigate' : d.jumpHeight > 0 ? 'Trick (+ stick)' : 'Jump · again: Trick'], ['X/Y', 'Investigate / Bark'],
     ['B', d.jumpHeight > 0 ? 'Barrel Roll' : d.digProgress > 0 ? 'Stop' : 'Sit'],
-    ['LB/RB', 'View'], ['D-pad ←', 'Hold: Lead'], ['D-pad ↑', 'Commands'], ['View', 'Map'], ['Menu', 'Pause'],
+    ['LB/RB', 'View'], ['D-pad ←', 'Hold: Lead'], ['D-pad ↑', 'Commands'], ['D-pad ↓/→', 'Camera out / in'], ['View', 'Map'], ['Menu', 'Pause'],
   ];
 }
 

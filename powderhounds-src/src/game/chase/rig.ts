@@ -31,6 +31,15 @@ export const BOOM_SCALE = 4.4;
 export const BOOM = { fallback: 34, min: 70, max: 290 } as const;
 const PITCH = { rest: 0.4, min: 0.1, steep: 1.3, max: 1.42 } as const;
 /**
+ * Moxie's camera tipped up by the player. The boom comes down behind her as far as `PITCH.min`, skimming the snow;
+ * past that the lens has nowhere lower to go, so the view itself tips up from where it stands, up to `most`, and
+ * she is carried down the picture as it does: only until her paws are `foot` of the picture's height above its
+ * bottom edge. That is the whole screen and not only what the HUD leaves clear: looking up is a look at the
+ * trees, and the middle of the bottom edge is where the HUD has least.
+ * `step` is the most the player's hand moves the boom in one frame without easing.
+ */
+export const TIP = { most: 0.34, rate: 14, foot: 0.03, step: 0.2 } as const;
+/**
  * A Lead on skis or a board carrying real speed. `rush` is the range of speed past where the ordinary pace framing
  * has given all it has: over it the camera stands a little further back, opens the lens a little more and leaves
  * more of the picture above the rider. A hop up to `hop` high lifts the focus as far as it always did; above that
@@ -91,6 +100,11 @@ export interface RigInput {
   orbit: number;
   /** `control.moxie.cameraDistance`, or undefined for the default. */
   distance: number | undefined;
+  /**
+   * `control.moxie.cameraPitch`: how far the player has tipped Moxie's camera, in radians. Negative looks up, into
+   * the trees and up the slope; positive looks down on her from higher. Left out, level. The Lead's own is `lead.pitch`.
+   */
+  tilt?: number;
   reduced: boolean;
   /** 0 is the field view's own top-down picture, 1 is the follow camera. */
   swoop: number;
@@ -169,7 +183,10 @@ export class ChaseRig {
   private side = 0;
   private ahead = 0;
   private sled = 0;
+  private asked = 0;
   private ready = false;
+  /** How far the view is tipped up from where the lens stands, in radians: Moxie's camera asked to look higher than its boom can go. */
+  tip = 0;
   /** How far the shot is raised, in radians, to see the snow ahead of a Lead at speed over a roll or a lip. */
   rise = 0;
   /**
@@ -295,8 +312,19 @@ export class ChaseRig {
       const sy = Math.sin(yaw);
       return (this.ground(pos.x + cy * 40, pos.y + sy * 40) - this.ground(pos.x - cy * 40, pos.y - sy * 40)) / 80;
     };
+    // What the player has tipped Moxie's camera by. Their hand is not eased: the picture moves as the stick does.
+    const tilt = lead || !Number.isFinite(input.tilt) ? 0 : clamp(input.tilt as number, -1.2, 1.2);
+    if (!lead && this.ready && tilt !== this.asked && Math.abs(tilt - this.asked) <= TIP.step) {
+      // Only as far as it moves the boom: past its lowest the hand is tipping the view, and the boom stays down.
+      const along = PITCH.rest - Math.atan(this.grade) * 0.9;
+      const moved = clamp(along + tilt, PITCH.min, PITCH.steep) - clamp(along + this.asked, PITCH.min, PITCH.steep);
+      this.pitch = clamp(this.pitch + moved, PITCH.min, PITCH.max);
+    }
+    this.asked = tilt;
+    /** The pitch asked for along a line of sight, before the boom's own limits. */
+    const asked = (slope: number): number => (lead ? 0.48 - 0.05 * sled + lead.pitch : PITCH.rest + tilt) - Math.atan(slope) * (lead ? 0.64 : 0.9);
     const shot = (yaw: number, slope: number): { pitch: number; limit: number } => {
-      let pitch = clamp((lead ? 0.48 - 0.05 * sled + lead.pitch : PITCH.rest) - Math.atan(slope) * (lead ? 0.64 : 0.9), PITCH.min, PITCH.steep);
+      let pitch = clamp(asked(slope), PITCH.min, PITCH.steep);
       const reach = (tilt: number): number => reachAt(yaw, tilt, want);
       let limit = reach(pitch);
       if (limit < want * 0.72) {
@@ -389,6 +417,12 @@ export class ChaseRig {
     // escaped that initial overlap, keep her controls in the clear follow view.
     this.safe = this.boom >= minBoom && (!lead || !this.blocked(pos.x, pos.y, ground + bound.height, 0));
     this.pitch = shown;
+    // Asked to look higher than the boom goes: the rest of it is the view tipping up from where the lens stands.
+    // Her paws are her own height under the point the picture holds, as the lens draws it at the boom's length.
+    const foot = h - Math.max(12, h * TIP.foot) - ay - (bound.height * focal) / Math.max(24, this.boom);
+    const tip = tilt < 0 ? clamp(PITCH.min - asked(this.grade), 0, clamp(Math.atan(foot / focal), 0, TIP.most)) : 0;
+    this.tip += (tip - this.tip) * ease(TIP.rate);
+    if (Math.abs(tip - this.tip) < 1e-4) this.tip = tip;
     this.roll += ((reduced ? 0 : clamp(lead?.bank ?? 0, -0.035, 0.035)) - this.roll) * ease(4);
     this.yaw = yaw;
     this.fov = fov;
@@ -422,7 +456,7 @@ export class ChaseRig {
     const f = top ? base + (fov - base) * e : fov;
     this.anchor.x = top ? w / 2 + (ax - w / 2) * e : ax;
     this.anchor.y = top ? h / 2 + (ay - h / 2) * e : ay;
-    this.place(fx, fy, fz, y, p, dist, f, aspect, reduced ? 0 : this.roll * e);
+    this.place(fx, fy, fz, y, p, dist, f, aspect, reduced ? 0 : this.roll * e, this.tip * e);
   }
 
   /**
@@ -479,6 +513,7 @@ export class ChaseRig {
     this.fov = input.fov ?? clamp(2 * Math.atan(Math.tan(SEAT.across) / aspect), SEAT.fov[0], SEAT.fov[1]);
     this.viewYaw = this.yaw = Math.atan2(f[1], f[0]);
     this.pitch = Math.asin(clamp(-f[2], -1, 1));
+    this.tip = 0;
     this.boom = 0;
     this.swing = 0;
     this.safe = true;
@@ -520,7 +555,7 @@ export class ChaseRig {
     return d === 0 || this.clearDistance(at, h, dx / d, dy / d, dz / d, d, 0) === d;
   }
 
-  private place(fx: number, fy: number, fz: number, yaw: number, pitch: number, dist: number, fov: number, aspect: number, roll: number): void {
+  private place(fx: number, fy: number, fz: number, yaw: number, pitch: number, dist: number, fov: number, aspect: number, roll: number, tip = 0): void {
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const cp = Math.cos(pitch);
@@ -544,6 +579,16 @@ export class ChaseRig {
     this.viewYaw = yaw;
     const e = this.eye;
     e[0] = fx - f[0] * dist; e[1] = fy - f[1] * dist; e[2] = fz - f[2] * dist;
+    if (tip !== 0) {
+      // The lens stays where the boom put it and looks higher: the subject goes down the picture, the trees come into it.
+      const ct = Math.cos(tip);
+      const st = Math.sin(tip);
+      for (let i = 0; i < 3; i++) {
+        const x = f[i];
+        f[i] = x * ct + u[i] * st;
+        u[i] = u[i] * ct - x * st;
+      }
+    }
     // Deep valleys far below a high camera need the far plane further off.
     this.near = clamp(dist * 0.03, NEAR, 40);
     this.far = FAR + dist * 2;

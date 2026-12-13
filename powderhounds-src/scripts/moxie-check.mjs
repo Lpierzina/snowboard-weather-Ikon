@@ -21,7 +21,7 @@ const devUrl = arg('url', null);
 assert.ok(!(rescue || exercise) || devUrl, 'Pass --url for the local Vite server to run a controlled fixture');
 assert.ok(!exercise || (hourglass && !rescue), 'The controlled missing-guest exercise is for the Hourglass tour');
 assert.ok(!regroup || (!rescue && !exercise), '--continue checks the guided-tour regroup without a rescue fixture');
-const B = { a: 0, x: 2, y: 3, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, left: 14 };
+const B = { a: 0, x: 2, y: 3, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, down: 13, left: 14 };
 const size = { width: 1200, height: 760 };
 const server = await serveRepo();
 const browser = await chromium.launch({
@@ -446,10 +446,15 @@ async function verify() {
   await set({ axes: [0, 0, 0, 0] });
   if (captures) await page.screenshot({ path: join(captures, `${region}_moxie_follow.png`) });
   if (!exercise && !canvasOnly) {
+    // The right stick pulled back tips the camera down over her, and leaves the distance alone; D-pad Down lets it out.
     const distance = (await state()).control.moxie.cameraDistance ?? 34;
     await set({ axes: [0, 0, 0, 0.6] });
-    await until((before) => window.__powderhounds.state.control.moxie.cameraDistance > before + 0.25, distance);
+    await until(() => (window.__powderhounds.state.control.moxie.cameraPitch ?? 0) > 0.1);
     await set({ axes: [0, 0, 0, 0] });
+    assert.equal((await state()).control.moxie.cameraDistance ?? 34, distance, 'the right stick does not move the camera in or out');
+    await set({ button: B.down, value: 1 });
+    await until((before) => window.__powderhounds.state.control.moxie.cameraDistance > before + 0.25, distance);
+    await set({ button: B.down, value: 0 });
     await press(B.rb);
     await until(() => window.__powderhounds.state.control.camera === 'tactical');
     await press(B.rb);
