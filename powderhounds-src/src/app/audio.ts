@@ -29,7 +29,10 @@ export type SoundName =
   | 'paw'
   | 'sniff'
   | 'chirp'
-  | 'chatter';
+  | 'chatter'
+  | 'buried-whistle'
+  | 'buried-shout'
+  | 'buried-radio';
 
 export class Sound {
   enabled = true;
@@ -37,6 +40,8 @@ export class Sound {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private chairWind: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
+  /** How loud whatever is being played now is, against its written level: something far off is the same sound, quieter. */
+  private level = 1;
 
   /** Browsers only allow audio after a gesture, so this is called from the first key or click. */
   unlock(): void {
@@ -109,7 +114,7 @@ export class Sound {
     osc.frequency.setValueAtTime(freq, t);
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + duration);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * this.level), t + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     osc.connect(g).connect(this.master);
     osc.start(t);
@@ -129,15 +134,25 @@ export class Sound {
     filter.frequency.exponentialRampToValueAtTime(Math.max(30, to), t + duration);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.05, duration * 0.2));
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * this.level), t + Math.min(0.05, duration * 0.2));
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     src.connect(filter).connect(g).connect(this.master);
     src.start(t);
     src.stop(t + duration + 0.05);
   }
 
-  play(name: SoundName): void {
+  /** `level` is how much of the sound arrives, 0..1: what is heard from far off, or from under the snow. */
+  play(name: SoundName, level = 1): void {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    this.level = Math.min(1, Math.max(0.05, level));
+    try {
+      this.voice(name);
+    } finally {
+      this.level = 1;
+    }
+  }
+
+  private voice(name: SoundName): void {
     switch (name) {
       case 'click':
         this.tone(880, 660, 0.06, 'triangle', 0.25);
@@ -234,6 +249,28 @@ export class Sound {
       case 'chatter':
         // The last minute: the whole timber at it, one after another.
         for (let i = 0; i < 7; i++) this.tone(3100 + ((i * 370) % 900), 2300 + ((i * 210) % 500), 0.05, 'triangle', 0.1, i * 0.085 + (i % 2) * 0.02);
+        break;
+      case 'buried-whistle':
+        // A pea whistle blown under a metre of snow: thin, a little unsteady, and three of them, the way help is called.
+        for (let i = 0; i < 3; i++) {
+          this.tone(2350, 2280, 0.26, 'sine', 0.13, i * 0.36);
+          this.tone(2420, 2330, 0.26, 'sine', 0.05, i * 0.36 + 0.01);
+          this.hiss(0.24, 2600, 2300, 0.05, i * 0.36, 3);
+        }
+        break;
+      case 'buried-shout':
+        // A voice through snow has lost everything but its low end: two muffled calls.
+        this.tone(250, 190, 0.34, 'sawtooth', 0.11);
+        this.hiss(0.32, 520, 330, 0.13, 0, 1.6);
+        this.tone(280, 170, 0.42, 'sawtooth', 0.1, 0.48);
+        this.hiss(0.4, 560, 300, 0.12, 0.48, 1.6);
+        break;
+      case 'buried-radio':
+        // A handset keyed under the snow: a burst of static, the squelch tail, and the click as it lets go.
+        this.hiss(0.22, 3200, 2200, 0.13);
+        this.tone(1250, 1250, 0.05, 'square', 0.05, 0.05);
+        this.hiss(0.1, 2600, 1500, 0.11, 0.26);
+        this.tone(900, 700, 0.04, 'square', 0.05, 0.37);
         break;
       case 'alarm':
         this.tone(740, 740, 0.16, 'square', 0.16);

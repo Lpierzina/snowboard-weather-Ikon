@@ -146,6 +146,8 @@ export class VehiclePoser {
   private readonly cat = new Tracked();
   private readonly patientSled = new Trailer();
   private readonly tourSled = new Trailer();
+  /** Moxie Takes Point: a rescue sled each for the Lead and Tomas. */
+  private readonly pointSleds = { lead: new Trailer(), tomas: new Trailer() };
   private tomasYaw = 0;
   private stamp = NaN;
   /** The resort's helicopter has no heading of its own: it is drawn facing the way it has been seen to go. */
@@ -308,6 +310,31 @@ export class VehiclePoser {
       this.tourSled.drop();
       out.solid.tourSled = false;
     }
+    // Moxie Takes Point: the Lead's sled and Tomas's, empty on its rope until somebody dug out is strapped into it.
+    const point = s.heliDrop?.point ?? null;
+    const onSnow = !!point && point.inSight && s.heliDrop?.region === 'wild' && (point.phase === 'rescue' || point.phase === 'wrap-up');
+    for (const id of ['lead', 'tomas'] as const) {
+      const sled = this.pointSleds[id];
+      if (!point || !onSnow) {
+        sled.drop();
+        continue;
+      }
+      const r = point.rescuers[id];
+      const facing = Math.atan2(r.facing.y, r.facing.x);
+      const hx = r.pos.x - Math.cos(facing) * TOW.reach;
+      const hy = r.pos.y - Math.sin(facing) * TOW.reach;
+      sled.follow(hx, hy, TOW.rope, facing, false);
+      const aboard = r.carrying !== null ? point.victims[r.carrying] : null;
+      out.rescueSleds.push({
+        id: `point-${id}`,
+        x: sled.x, y: sled.y, heading: sled.heading,
+        patient: aboard ? { hat: GUEST_HATS[((aboard.outfit % GUEST_HATS.length) + GUEST_HATS.length) % GUEST_HATS.length] } : null,
+        tow: r.moving ? { x: hx, y: hy, z: ground(hx, hy) + TOW.hand, kind: 'rope' } : null,
+        anchor: { x: r.pos.x, y: r.pos.y },
+        powder: powderAt(sled.x, sled.y),
+        reduced,
+      });
+    }
     this.aircraft(s, dt, out, reduced);
     return out;
   }
@@ -352,6 +379,8 @@ export class VehiclePoser {
     this.cat.drop();
     this.patientSled.drop();
     this.tourSled.drop();
+    this.pointSleds.lead.drop();
+    this.pointSleds.tomas.drop();
     this.heli.drop();
     this.heliWas.x = NaN;
     this.tomasYaw = 0;

@@ -1265,6 +1265,18 @@ def('sled', 84, 40, 0.5, 32 / 40, (c) => {
   seg(c, [6, 30, 0, 34], INK, 3);
 });
 
+// A rescue sled with nobody in it yet: the bag rolled on the deck and the straps buckled over it.
+def('sled-empty', 84, 40, 0.5, 32 / 40, (c) => {
+  poly(c, [6, 30, 12, 16, 70, 16, 80, 24, 76, 32], '#e8641f', 2.5);
+  rr(c, 16, 14, 52, 10, 3, '#2a3446', 2.2);
+  rr(c, 22, 9, 26, 12, 6, PAL.teal, 2.2);
+  rr(c, 30, 9, 5, 12, 0, PAL.amber, 0);
+  rr(c, 40, 9, 5, 12, 0, PAL.amber, 0);
+  rr(c, 22, 9, 26, 12, 6, null, 2.2);
+  seg(c, [54, 12, 62, 22], '#9aa6b8', 3);
+  seg(c, [6, 30, 0, 34], INK, 3);
+});
+
 def('patient', 70, 34, 0.5, 26 / 34, (c) => {
   ell(c, 35, 24, 33, 9, 'rgba(120,150,204,0.55)', 0);
   rr(c, 12, 14, 34, 13, 6, '#8d5bd6', 2.5);

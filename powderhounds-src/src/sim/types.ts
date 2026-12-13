@@ -392,6 +392,8 @@ export interface GuestState {
   air?: { height: number; vertical: number; pitch: number; trick?: TrickState };
   /** Drawn as one of the crew rather than in a guest's outfit: Tomas, riding on his day off. */
   look?: 'tomas';
+  /** On a rescue, on foot with nothing carried: digging, packing a sled, hauling one, or with their hands free. */
+  work?: 'dig' | 'pack' | 'tow' | 'free';
 }
 
 export interface SlideState {
@@ -517,7 +519,9 @@ export type SimEvent =
    * Moxie's day off: a squirrel went under the snow, came up, was flushed out, bolted for a tree, was treed or
    * chirped; a rock was flagged; the last minute began; time was called.
    */
-  | { kind: 'hunt'; cue: 'dive' | 'surface' | 'flushed' | 'bolt' | 'treed' | 'chirp' | 'flag' | 'frenzy' | 'time'; at: Vec };
+  | { kind: 'hunt'; cue: 'dive' | 'surface' | 'flushed' | 'bolt' | 'treed' | 'chirp' | 'flag' | 'frenzy' | 'time'; at: Vec }
+  /** Moxie Takes Point. `strength` is how loud a whistle, shout or crackle is to whoever is played, 0..1; 1 for the rest. */
+  | { kind: 'point'; cue: 'whistle' | 'voice' | 'radio' | 'spotted' | 'found' | 'dig' | 'out' | 'staged' | 'lift' | 'saved' | 'minute' | 'time' | 'all-out'; at: Vec; strength: number };
 
 export type HeliCue = 'spool' | 'liftoff' | 'cruise' | 'touchdown' | 'shutdown' | 'door' | 'hold' | 'skid' | 'downwash';
 /**

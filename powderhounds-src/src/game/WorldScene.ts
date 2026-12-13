@@ -38,6 +38,7 @@ import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, pain
 import { treeFrame } from './art/species';
 import { WildView } from './wild-view';
 import { HuntView, SOLID_SQUIRRELS, SQUIRREL_FOLLOW } from './hunt-view';
+import { PointView, drawPointGround } from './point-view';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
@@ -46,7 +47,7 @@ import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
-import { tomasDaylight, type Daylight } from './chase/daylight';
+import { rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { FlightEase } from './chase/flight-ease';
 import { FigureBatch } from './chase/rider-mesh';
 import { squirrelMesh } from './chase/squirrel-mesh';
@@ -503,6 +504,7 @@ export class WorldScene extends Phaser.Scene {
   private wild: WildView | null = null;
   /** Moxie's day off: the squirrels and the Lead's flags, while there is a hunt on. */
   private huntView: HuntView | null = null;
+  private pointView: PointView | null = null;
   /** The squirrels the follow camera built solid this frame: their painted figures, which it then leaves out. */
   private readonly squirrelsMeshed = new Set<object>();
   /** Which mountain the map is drawing. */
@@ -1483,16 +1485,20 @@ export class WorldScene extends Phaser.Scene {
     const wind = (30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     const dt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
+    // On the rescue the air fills as the ten minutes go: more flakes, and bigger, until there is little else to see.
+    const blizzard = rescueSnow(s.heliDrop?.point && !resort ? s.heliDrop.point.storm.k : 0);
     return {
       rig: chase.rig,
       time: this.animT,
       storm: this.storm,
-      visibility: s.weather.visibility,
+      // On the rescue the snow closes in further than the weather's own figure says: the far side of the debris goes.
+      visibility: s.weather.visibility * (s.heliDrop?.point && !resort ? rescueSight(s.heliDrop.point.storm.k) : 1),
       cloud: s.weather.cloudCover ?? 0,
       dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
       light: this.daylightNow(dt),
       haze: craft ? this.heliShot.haze : 1,
-      flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes,
+      flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count,
+      flakeSize: blizzard.size,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
       subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow },
       dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
@@ -1516,6 +1522,13 @@ export class WorldScene extends Phaser.Scene {
    */
   private daylightNow(dt: number): Daylight | undefined {
     const hd = this.app.heli?.hd;
+    // A rescue late in the afternoon: the light going all the way through, wherever the aircraft is.
+    if (hd?.point) {
+      const want = rescueDaylight(hd.point.storm.k);
+      if (!this.daylight) this.daylight = { ...want };
+      this.daylight.dusk = (this.daylight.dusk ?? 0) + ((want.dusk ?? 0) - (this.daylight.dusk ?? 0)) * (1 - Math.exp(-dt / 3));
+      return this.daylight;
+    }
     if (!hd?.tomasDay) {
       this.daylight = null;
       return undefined;
@@ -2231,6 +2244,8 @@ export class WorldScene extends Phaser.Scene {
     this.wild?.destroy();
     this.wild = null;
     this.huntView?.clear();
+    this.pointView?.clear();
+    this.app.perf.point = { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false };
     this.app.wildGround = null;
     // The Wild Mountain's follow camera goes with it.
     if (this.chases.wild) {
@@ -2792,6 +2807,20 @@ export class WorldScene extends Phaser.Scene {
     } else if (this.huntView) {
       this.huntView.clear();
       app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
+    }
+    // The rescue's marks, the dug-out and the two sleds: on the Wild Mountain only, and only once the slide is in sight.
+    const point = app.heli?.hd.point ?? null;
+    if (point) {
+      this.pointView ??= new PointView({
+        sprite: (name, x, y, depth) => this.sprite(name, x, y, depth),
+        setFrame: (img, name) => this.setFrame(img, name),
+        seen: (facing) => this.seenFacing(facing),
+      });
+      this.pointView.sync({ point, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild });
+      app.perf.point = { ...this.pointView.drawn, ground: wild && point.inSight };
+    } else if (this.pointView) {
+      this.pointView.clear();
+      this.pointView = null;
     }
     if (!wild) this.syncScenery(s);
     if (!wild) this.tows.sync({
@@ -3364,8 +3393,10 @@ export class WorldScene extends Phaser.Scene {
       // In line for a lift the rules walk the Lead up to where it loads; aboard one, the riders' pass poses the figure.
       const transit = this.leadTransit;
       const queueing = !!transit && !transit.passenger && dist(p.pos, LIFTS[transit.id].base) >= 1;
-      const pose: RiderPose = p.channel?.kind === 'shovel-snowmobile' ? 'shovel' : digging || probing ? 'probe'
-        : p.channel?.kind === 'stabilize' || (!p.moving && !queueing && this.animT < this.guestContactUntil) ? 'assist'
+      // On a rescue the Lead digs where Moxie has marked, and packs whoever comes out into the sled.
+      const crew = s.heliDrop?.point && !p.moving ? s.heliDrop.point.rescuers.lead.task : null;
+      const pose: RiderPose = p.channel?.kind === 'shovel-snowmobile' || crew === 'dig' ? 'shovel' : digging || probing ? 'probe'
+        : crew === 'pack' || p.channel?.kind === 'stabilize' || (!p.moving && !queueing && this.animT < this.guestContactUntil) ? 'assist'
           : p.channel ? 'inspect'
             : p.moving || queueing ? (p.mode === 'towing' ? 'sled' : 'walk') : 'stand';
       if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, p.facing), pose);
@@ -3662,10 +3693,16 @@ export class WorldScene extends Phaser.Scene {
         rider.edge = g.edge;
         rider.owed = 0;
         const walking = rider.speed > 3;
-        if (onScreen) this.characters.rider(rider.body, variant, 'foot', this.actorHeading(g.pos, g.facing), walking ? 'walk' : 'stand');
+        // On a rescue their hands are full or free, never carrying a board: digging, packing a sled, or hauling one.
+        const work: RiderPose | null = !g.work ? null : walking ? (g.work === 'tow' ? 'sled' : 'walk') : g.work === 'dig' ? 'shovel' : g.work === 'pack' ? 'assist' : 'stand';
+        if (onScreen) this.characters.rider(rider.body, variant, 'foot', this.actorHeading(g.pos, g.facing), work ?? (walking ? 'walk' : 'stand'));
         this.place(rider.body, g.pos, gk);
         if (this.mapActors) rider.body.setDepth(DEPTH.marker + g.pos.y / 10000);
-        this.poseHiker(rider, g.pos, g.facing, g.kind, variant, gk, gk);
+        if (work) {
+          rider.body.setRotation(0);
+          rider.gear.setVisible(false);
+          rider.gear2.setVisible(false);
+        } else this.poseHiker(rider, g.pos, g.facing, g.kind, variant, gk, gk);
         return;
       }
       const guest = s.tour?.guests[i];
@@ -4769,6 +4806,12 @@ export class WorldScene extends Phaser.Scene {
       this.dashedLine(g, closed(pts), 26, 20);
     }
 
+    // Moxie Takes Point: the slide above the trees, the landing site beside it, her marks and the holes dug at them.
+    const point = s.heliDrop?.point;
+    if (point && point.inSight && this.shownRegion === 'wild' && this.pointView) {
+      drawPointGround(g, point, { time: this.animT, px, still: this.app.settings.reducedMotion, blocks: this.pointView.blocks(point.site) });
+    }
+
     for (const slide of s.slides) {
       const path = ZONES[slide.zoneId].flowPath;
       const total = polylineLength(path);
@@ -5765,7 +5808,10 @@ export class WorldScene extends Phaser.Scene {
 
     // Between the mountains the helicopter flies into a flurry: the snow thickens to a whiteout, the mountain under
     // it changes inside that, and it clears over the other one.
-    this.drawFlurry(this.stepFlurry(dt), dt, reduced);
+    // On the rescue the storm itself is across the picture, thicker by the minute; the map is left readable.
+    const point = s.heliDrop?.point;
+    const blown = point && s.heliDrop?.region === 'wild' && point.phase !== 'standby' && point.phase !== 'over' ? rescueVeil(point.storm.k) * (1 - map) : 0;
+    this.drawFlurry(Math.max(this.stepFlurry(dt), blown), dt, reduced);
   }
 
   /** The flurry over the picture: a veil of white that thickens to a whiteout, and the snow streaming past in it. */

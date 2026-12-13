@@ -52,7 +52,18 @@ export const HELI_TOMAS_SEED = 'HELI-DROP-TOMAS';
  * run to put twenty squirrels up trees; the Lead flags five rocks on the way down. You start out as Moxie.
  */
 export const HELI_MOXIE_SEED = 'HELI-DROP-MOXIE';
+/**
+ * MOXIE TAKES POINT: a rescue. Four snowboarders with no guide and no avalanche gear are under a slide just above the
+ * Wild Mountain's tree line, in the last of the afternoon with a storm coming in. The Lead, Tomas and Moxie have ten
+ * minutes: find the slide from the aircraft, then Moxie finds the four and the Lead and Tomas dig and sled them out.
+ */
+export const HELI_POINT_SEED = 'HELI-DROP-POINT';
 const HELI_DROP_PREFIX = 'HELI-DROP';
+
+/** A Moxie Takes Point rescue: the named seed, or any seed of its own made from it. */
+export function isPointDay(seed: string): boolean {
+  return seed.trim().toUpperCase().startsWith(HELI_POINT_SEED);
+}
 
 /** A Moxie's Day Off: the named seed, or any seed of its own made from it. */
 export function isMoxieDay(seed: string): boolean {
@@ -113,6 +124,13 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     title: 'MOXIE’S DAY OFF — THE WILD MOUNTAIN',
     label: 'Moxie’s Day Off',
     blurb: 'Just the Lead, Moxie and the helicopter. You start as Moxie: the timber is full of white, gray and brown squirrels, with more white ones out on the snowfields, and she means to tree 20 of them in 6 minutes. Smell them out, chase them, dive into the snow after the ones that tunnel. In the last minute they are all out. The Lead flags 5 rocks on the way down and waits at the copter. Play either at any time.',
+  },
+  {
+    seed: HELI_POINT_SEED,
+    kind: 'heli-drop',
+    title: 'MOXIE TAKES POINT — THE WILD MOUNTAIN',
+    label: 'Moxie Takes Point',
+    blurb: 'A rescue. Late afternoon, snow falling hard: four snowboarders with no guide and no avalanche gear are buried by a slide just above the tree line. Find the slide from the helicopter, then you are Moxie: only her nose and ears can find them. One has a radio, two have whistles, one can only shout. The Lead and Tomas dig where she marks, sled each one to the landing site, and the helicopter lifts them out one at a time. 10 minutes before the storm shuts the mountain, and the slide is somewhere new every time. Switch to the Lead at any time to dig and haul.',
   },
 ];
 

@@ -22,7 +22,7 @@ import { DAY_OFF_LINES, DayOffSim } from '../sim/day-off';
 import type { DayOffLine } from '../sim/day-off';
 import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
-import { DEFAULT_SEED, canonicalSeed, scenarioKind } from '../sim/scenario';
+import { DEFAULT_SEED, canonicalSeed, isPointDay, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
 import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
@@ -41,7 +41,7 @@ import {
   resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
 import { DayOffStore, browserStorage } from './day-off-store';
-import { loadLearned, resetLearned, saveLearned } from './heli-store';
+import { loadLearned, nextPointPlay, resetLearned, saveLearned } from './heli-store';
 import { CatGauge, catCompassMove, catEngaged, catMotion, compassCatInput, padCatInput, sendCatInput } from './cat-drive';
 import type { DogAction, DogHold, DogIntent } from './character';
 import { ChaseFrame, DOG_HELD_KEYS, DogPadReader, HoldSwitch, NORTH, dogIdle, dogInput, keyDogIntent, leadOnlyReason, touchDogIntent, withTaps } from './character';
@@ -180,7 +180,9 @@ function createSim(seed: string, gear: RiderKind): MissionSim {
   // Numbers tuned in the playground stay in the playground.
   if (kind !== 'playground') resetRideTuning();
   const sim = kind === 'playground' ? new PlaygroundSim(seed) : kind === 'tour' ? new TourSim(seed)
-    : kind === 'day-off' ? new DayOffSim() : kind === 'heli-drop' ? new HeliDropSim(seed, { learned: loadLearned(browserStorage()) }) : new MissionSim(seed);
+    : kind === 'day-off' ? new DayOffSim()
+      // A rescue is never the same twice: every play of it has the slide somewhere else along the tree line.
+      : kind === 'heli-drop' ? new HeliDropSim(seed, { learned: loadLearned(browserStorage()), attempt: isPointDay(seed) ? nextPointPlay(browserStorage()) : 0 }) : new MissionSim(seed);
   if (kind !== 'shift' && gear === 'board') sim.setGear('board');
   return sim;
 }
@@ -301,7 +303,7 @@ export class App {
    */
   sight: (world: Vec) => { x: number; y: number; ahead: boolean } = (world) => ({ x: world.x, y: world.y, ahead: true });
   /** What Moxie's scent ring is showing, for the browser check and nobody else. */
-  scentHud: { shown: boolean; mode: 'hunt' | 'search' | null; presence: number; strength: number; pointing: boolean; inferred: boolean; trail: number; title: string; detail: string } =
+  scentHud: { shown: boolean; mode: 'hunt' | 'search' | 'rescue' | null; presence: number; strength: number; pointing: boolean; inferred: boolean; trail: number; title: string; detail: string } =
     { shown: false, mode: null, presence: 0, strength: 0, pointing: false, inferred: false, trail: 0, title: '', detail: '' };
   /** The scene's camera: zoom, the map point at the middle of the screen, how far it has moved from the field view to the map, and how far the map has tilted. */
   camera = { zoom: 1, x: 0, y: 0, blend: 1, tilt: 0 };
@@ -422,7 +424,7 @@ export class App {
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
-  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, hunt: { squirrels: 0, flags: 0, solid: 0 } };
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, hunt: { squirrels: 0, flags: 0, solid: 0 }, point: { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false } };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -458,6 +460,7 @@ export class App {
   private nextToast = 1;
   private lastRadioSound = -10;
   private lastChirpSound = -10;
+  private lastDigSound = -10;
   private stall = 0;
   private lastTouchAt = -10;
   private mouseStart: Vec | null = null;
@@ -728,6 +731,7 @@ export class App {
       case 'load-up': result = sim.loadUp(); closes = true; break;
       case 'send-moxie': result = sim.sendMoxie(); break;
       case 'flag': result = sim.flagRock(); break;
+      case 'spot': result = sim.spotSlide(); break;
       case 'continue': result = sim.continueFromCompletion(); break;
       case 'bonus-yes': result = sim.acceptBonus(); closes = true; break;
       case 'bonus-no': result = sim.declineBonus(); closes = true; break;
@@ -1871,6 +1875,23 @@ export class App {
           this.sound.play('chatter');
         }
         break;
+      case 'point':
+        // A whistle, a shout or a crackle from under the snow is as loud as whoever is played hears it: the sim has
+        // already worked that out, Moxie's ears or a person's. The rest is the rescue's own news.
+        if (event.cue === 'whistle' || event.cue === 'voice' || event.cue === 'radio') {
+          this.sound.play(event.cue === 'whistle' ? 'buried-whistle' : event.cue === 'voice' ? 'buried-shout' : 'buried-radio', 0.25 + 0.75 * event.strength);
+        } else if (event.cue === 'dig') {
+          if (this.now - this.lastDigSound > 0.3) {
+            this.lastDigSound = this.now;
+            this.sound.play('dig', 0.6);
+          }
+        } else if (event.cue === 'spotted' || event.cue === 'found') this.sound.play('found');
+        else if (event.cue === 'staged') this.sound.play('click');
+        else if (event.cue === 'lift') this.sound.play('rotor');
+        else if (event.cue === 'saved' || event.cue === 'all-out') this.sound.play('good');
+        else if (event.cue === 'minute') this.sound.play('radio');
+        else if (event.cue === 'time') this.sound.play('alarm');
+        break;
       default:
         break;
     }
@@ -2291,7 +2312,7 @@ export class App {
   holdGroup(): void {
     if (this.heli) {
       // On Moxie's day off there is no group to hold: the same button plants a flag at the rock in reach.
-      if (!this.modal && !this.leadOnly()) this.heliCommand(this.heli.hd.moxieDay ? 'flag' : 'order', 'hold');
+      if (!this.modal && !this.leadOnly() && !this.heli.hd.pointDay) this.heliCommand(this.heli.hd.moxieDay ? 'flag' : 'order', 'hold');
       return;
     }
     const tour = this.tour;
@@ -2303,7 +2324,7 @@ export class App {
   followMe(): void {
     if (this.heli) {
       // On Moxie's day off: send her after the squirrel the Lead can see.
-      if (!this.modal && !this.leadOnly()) this.heliCommand(this.heli.hd.moxieDay ? 'send-moxie' : 'order', 'follow');
+      if (!this.modal && !this.leadOnly() && !this.heli.hd.pointDay) this.heliCommand(this.heli.hd.moxieDay ? 'send-moxie' : 'order', 'follow');
       return;
     }
     const tour = this.tour;
@@ -2313,7 +2334,7 @@ export class App {
 
   slowPace(): void {
     if (this.heli) {
-      if (!this.modal && !this.leadOnly() && !this.heli.hd.moxieDay) this.heliCommand('order', 'slow');
+      if (!this.modal && !this.leadOnly() && !this.heli.hd.moxieDay && !this.heli.hd.pointDay) this.heliCommand('order', 'slow');
       return;
     }
     const tour = this.tour;

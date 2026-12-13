@@ -53,7 +53,7 @@ import type { AbilityId, AbilityStatus, Interaction, PatientState, Phase, Result
 import type { ZoneId } from './resort';
 import { metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
-import { FANG, GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest } from './wild-mountain';
+import { FANG, GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest, wildWhere } from './wild-mountain';
 import { cliffMargin, cliffRelief, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
 import { CLEAN_IMPACT, EXPERT, bypassPoint, forecastFlight, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
 import { crossedFeature, featureAhead, featureById, featureCoordinates, type NaturalFeature } from './natural-features';
@@ -62,7 +62,13 @@ import { TRICKS, TRICK_SET, canStartTrick, pickTrick, scoreTrick, startTrick, ty
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
-import { isMoxieDay, isTomasDay } from './scenario';
+import { isMoxieDay, isPointDay, isTomasDay } from './scenario';
+import type { DogInput } from './control';
+import {
+  POINT, inHand, markFound, newPointState, nextForLift, pointClock, pointResult, pointer, radioHint, scentOf as victimScent, senseWords, stepRescuers, stepSignals, stillUnder,
+  stormAt, stormWords, sweepPath, takeAboard,
+  type PointEvent, type PointResult, type PointState, type PointWorld, type Rescuer, type Victim,
+} from './point-rescue';
 import {
   HUNT, SQUIRRELS, callOff, huntClock, huntResult, plantSquirrels, scentOf, scentWords, squirrelForLead, squirrelInSight, stepSquirrels, watchSquirrels,
   type HuntResult, type HuntTree, type HuntWorld, type Scent, type Squirrel,
@@ -218,7 +224,7 @@ export interface HeliCraftView {
   rotor: number;
   doorOpen: boolean;
   /** Where it is on the ground, when it is. */
-  at: LandingZoneId | 'helipad' | null;
+  at: LandingZoneId | 'helipad' | 'slide-lz' | null;
   dest: string;
   transit: { from: RegionId; to: RegionId; progress: number } | null;
   fuel: number;
@@ -282,6 +288,8 @@ export interface HeliRunStats {
   tomas?: TomasResult;
   /** A run of Moxie's day off: squirrels treed, rocks flagged, and whether both jobs were done in the time. */
   hunt?: HuntResult;
+  /** A Moxie Takes Point rescue: who was found, dug out and flown out, and whether the search was called off. */
+  point?: PointResult;
 }
 
 /** A rock near the Lead's line on Moxie's day off: one that wants a flag by it. */
@@ -381,6 +389,9 @@ export interface HeliDropState {
   /** Moxie's day off: the Lead and Moxie alone, squirrels to tree and rocks to flag. */
   moxieDay: boolean;
   hunt: HuntState | null;
+  /** Moxie takes point: a slide above the trees with four under it (see point-rescue.ts). Null on any other trip. */
+  pointDay: boolean;
+  point: PointState | null;
 }
 
 export interface HeliFreeride {
@@ -409,7 +420,7 @@ type Leg =
   | { kind: 'fly'; path: Vec[]; agl: number; speed: number; recon?: boolean }
   | { kind: 'transit'; to: RegionId; entry: Vec; heading: number; seconds?: number }
   | { kind: 'hover'; why: 'dialogue' | 'route' | 'weather'; until: () => boolean; hold?: () => string | null }
-  | { kind: 'land'; at: LandingZoneId | 'helipad'; hold: () => string | null }
+  | { kind: 'land'; at: LandingZoneId | 'helipad' | 'slide-lz'; hold: () => string | null }
   | { kind: 'spindown' };
 
 const SEAT_OFFSETS: readonly Vec[] = [
@@ -454,6 +465,34 @@ function huntMinutes(): string {
 const HUNT_ROUTE: WildRouteId = 'timber-ghost';
 /** The AI Lead's pace on Moxie's day off: unhurried, with rocks to flag, and at the copter well inside the time. */
 const HUNT_PACE = { open: 78, light: 60, tight: 46, rock: 46 } as const;
+
+/** The Wild Mountain as the rescue's rules ask about it (point-rescue.ts). One for everybody: it holds no state. */
+let pointWorld: PointWorld | null = null;
+export function wildPointWorld(): PointWorld {
+  if (pointWorld) return pointWorld;
+  const wild = <T>(fn: () => T): T => withRegion(WILD_TERRAIN, fn);
+  const open = (p: Vec): boolean => !WILD_TERRAIN.inRock(p) && !inCouloir(p) && cliffRelief(p.x, p.y) < 1 && (cliffMargin(p)?.gap ?? Infinity) > 70 && clearAt(p, OBSTACLE.rider, false);
+  pointWorld = {
+    bounds: WILD_TERRAIN.playBounds,
+    treeline: (x) => WILD_TERRAIN.treelineY(x),
+    slope: (p) => WILD_TERRAIN.slopeAt(p),
+    open: (p) => wild(() => open(p)),
+    clear: (p, margin) => wild(() => WILD_TERRAIN.openSnow(p, margin) && open(p) && !nearestObstacle(p, margin)),
+    walk: (from, to, far) => wild(() => {
+      const gap = dist(from, to);
+      if (gap < 0.01 || far <= 0) return { ...from };
+      const aim = wayAround(from, to, OBSTACLE.rider);
+      const reach = dist(from, aim);
+      const next = reach < 0.01 ? to : add(from, scale(sub(aim, from), Math.min(far, gap) / reach));
+      return moveThrough(from, next, OBSTACLE.rider, false).pos;
+    }),
+    where: (p) => wildWhere(p),
+  };
+  return pointWorld;
+}
+
+/** Where the aircraft sets down, by name: a landing zone of the mountain's, the resort pad, or the site beside a slide. */
+type PadId = LandingZoneId | 'helipad' | 'slide-lz';
 
 /** The height the shared helicopter view draws as fully aloft, in terrain height units. */
 const AIRCRAFT_DRAW_HEIGHT = 460;
@@ -644,6 +683,21 @@ export class HeliDropSim extends MissionSim {
   private aiRock: { id: number; since: number } | null = null;
   private aiRockSkipped = new Set<number>();
   private huntWorld: HuntWorld | null = null;
+  /** Moxie takes point: which play of the seed this is, and the small things the rescue keeps between ticks. */
+  private readonly pointDay: boolean;
+  private barkHeld = false;
+  private barkedAt = -Infinity;
+  private moxieDug = 0;
+  private castAt = 0;
+  private digBeats = new Map<number, number>();
+  /** The air search: which way along the tree line the aircraft set out (1 east, -1 west), and whether it has turned for home. */
+  private sweepOut = 1;
+  private sweepTurned = false;
+  /** Whose hole Moxie has her paws in, the press that started it, and how hard the stick is over. */
+  private moxieHelp: number | null = null;
+  private digPress = false;
+  private digHeld = false;
+  private dogStick = 0;
   private readonly riders: Rider[];
   /** Moxie's leap or dive under way while she follows on her own (see dog-moves.ts), and when she may dive again. */
   private dogMove: DogMove | null = null;
@@ -670,13 +724,14 @@ export class HeliDropSim extends MissionSim {
   private stoppedAt: { stop: string; at: number } | null = null;
   private warnedAt = -Infinity;
 
-  constructor(seed: string, opts: { learned?: readonly ExplanationId[] } = {}) {
+  constructor(seed: string, opts: { learned?: readonly ExplanationId[]; attempt?: number } = {}) {
     super(seed);
     const s = this.state;
     this.defs = heliGuests(seed);
     this.conditions = wildConditions(seed);
     this.tomasDay = isTomasDay(seed);
     this.moxieDay = isMoxieDay(seed);
+    this.pointDay = isPointDay(seed);
     this.riders = this.defs.map(() => ({ ride: null, arc: 0, stuck: 0, alone: 0, strain: 0, walkTo: null, hereAtStop: false, call: null, waiting: 0, riding: 0, hard: 0, tweaked: false, called: new Set<string>() }));
     s.guests = [];
     s.liftRunning = false;
@@ -742,6 +797,8 @@ export class HeliDropSim extends MissionSim {
       tomas: null,
       moxieDay: this.moxieDay,
       hunt: null,
+      pointDay: this.pointDay,
+      point: this.pointDay ? newPointState(seed, opts.attempt ?? 0, wildPointWorld(), HELIPAD.pos) : null,
     };
     // The checklist reads the same objects the guests carry, so a fix shows everywhere at once.
     this.hd.checklist.guests = this.hd.guests.map((g) => g.checks);
@@ -768,6 +825,28 @@ export class HeliDropSim extends MissionSim {
       this.startAs('moxie');
       this.say('Lead', `Day off, Moxie. Just you and me on the Wild Mountain. I’ve ${HUNT.flags} rocks to flag on the way down; the squirrels are all yours.`, 'info');
       this.say('Kai', 'Doors are open. Run on over and load up, Moxie.', 'info');
+    } else if (this.pointDay) {
+      // A call-out. Tomas is crew and at the aircraft already, the kit is on the sleds, and there is nothing to brief
+      // that Kai has not said on the run across the pad.
+      const tomas = this.hd.guests[0];
+      tomas.met = true;
+      tomas.mode = 'waiting';
+      tomas.checks.present = true;
+      for (const item of GEAR_CHECKS) {
+        tomas.checks[item] = 'ready';
+        tomas.checks.findings[item] = 'Checked by Tomas himself';
+      }
+      this.hd.checklist.moxieReady = true;
+      this.hd.checklist.briefing = true;
+      this.hd.base = 'Ines on base radio at the helipad';
+      s.tomas.status = 'On the rescue with you';
+      this.hd.hour = POINT.hour;
+      this.syncGuests();
+      this.startAs('moxie');
+      this.say('Ines', `Call-out! Four snowboarders overdue on the Wild Mountain: no guide, no transceivers, no shovels. One of them, Rafe, got through on a radio: a slide took all four, somewhere just above the tree line. He can’t say where.`, 'warn');
+      this.say('Ines', 'Two of the others have whistles. The fourth has nothing but her voice.', 'warn');
+      this.say('Kai', `It’s snowing hard over there and getting worse. I can give you ${Math.round(POINT.seconds / 60)} minutes over the mountain, no more. Load up!`, 'warn');
+      this.say('Lead', 'Nobody finds them without a transceiver but you, Moxie. You take point. Tomas and I dig where you mark, a sled each.', 'info');
     } else {
       this.syncGuests();
       this.say('Tomas', `Morning, Lead. Heli day: four booked for the Wild Mountain. I’m on base radio at the helipad. ${this.hd.skies.resort.label} here.`, 'info');
@@ -810,6 +889,8 @@ export class HeliDropSim extends MissionSim {
   // =====================================================================================
 
   private explain(id: ExplanationId): void {
+    // A call-out is no time for a card about how a guided day works.
+    if (this.pointDay) return;
     if (this.hd.learned.includes(id) || this.hd.explanation?.id === id) return;
     this.hd.explanation = { id, ...EXPLANATIONS[id] };
   }
@@ -1314,18 +1395,18 @@ export class HeliDropSim extends MissionSim {
         break;
       }
       case 'land': {
-        const at = leg.at === 'helipad' ? HELIPAD.pos : LANDING_ZONES[leg.at].pos;
+        const at = this.padPos(leg.at);
         const hold = leg.hold();
         if (hold) {
           h.hold = hold;
           h.phase = 'hover';
-          h.status = `Holding off ${leg.at === 'helipad' ? 'the pad' : LANDING_ZONES[leg.at].name}: ${hold}`;
+          h.status = `Holding off ${leg.at === 'helipad' ? 'the pad' : this.padName(leg.at)}: ${hold}`;
           h.agl += clamp(HELI.hoverAgl * 2 - h.agl, -HELI.climbRate * dt, HELI.climbRate * dt);
           burn(FUEL.flyPerSecond * 0.8);
           return;
         }
         h.phase = 'landing';
-        h.status = `Landing at ${leg.at === 'helipad' ? 'the resort pad' : LANDING_ZONES[leg.at].name}`;
+        h.status = `Landing at ${this.padName(leg.at)}`;
         burn(FUEL.flyPerSecond * 0.7);
         const gap = dist(h.pos, at);
         h.speed = Math.min(30, Math.max(4, gap));
@@ -1340,10 +1421,10 @@ export class HeliDropSim extends MissionSim {
           h.phase = 'landed';
           h.at = leg.at;
           h.doorOpen = true;
-          h.status = `On the ground at ${leg.at === 'helipad' ? 'the resort pad' : LANDING_ZONES[leg.at].name}`;
+          h.status = `On the ground at ${this.padName(leg.at)}`;
           this.emit({ kind: 'heli', cue: 'touchdown', at: { ...h.pos }, strength: 1 });
-          // A bench on the mountain is never quite level: the skids settle onto it.
-          if (leg.at !== 'helipad' && LANDING_ZONES[leg.at].exposure >= 0.45) this.emit({ kind: 'heli', cue: 'skid', at: { ...h.pos }, strength: 0.6 });
+          // A bench on the mountain is never quite level: the skids settle onto it. Open snow beside a slide still less.
+          if (leg.at === 'slide-lz' || (leg.at !== 'helipad' && LANDING_ZONES[leg.at].exposure >= 0.45)) this.emit({ kind: 'heli', cue: 'skid', at: { ...h.pos }, strength: 0.6 });
           this.legs.shift();
           this.landed(leg.at);
         }
@@ -1365,10 +1446,31 @@ export class HeliDropSim extends MissionSim {
     h.altitude = groundUnder(h.region, h.pos) + h.agl;
   }
 
+  private padPos(at: PadId): Vec {
+    return at === 'helipad' ? HELIPAD.pos : at === 'slide-lz' ? (this.hd.point as PointState).site.lz : LANDING_ZONES[at].pos;
+  }
+
+  private padName(at: PadId): string {
+    return at === 'helipad' ? 'the resort pad' : at === 'slide-lz' ? 'the slide' : LANDING_ZONES[at].name;
+  }
+
   /** The first leg out: lift from the pad, climb out east, cross to the Wild Mountain, and ask about a recon pass. */
   private planOutbound(): void {
     const hd = this.hd;
     hd.heli.dest = 'the Wild Mountain';
+    if (hd.point) {
+      // A call-out comes in over the mountain where the search starts: below the tree line, wherever the sweep begins.
+      const sweep = sweepPath(hd.point.site, wildPointWorld(), hd.point.attempt);
+      const b = WILD_TERRAIN.playBounds;
+      const entry = { x: clamp(sweep[0].x, b.minX + 300, b.maxX - 300), y: Math.min(sweep[0].y + 1100, b.maxY - 400) };
+      this.plan(
+        { kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) },
+        { kind: 'climb', agl: HELI.cruiseAgl },
+        { kind: 'fly', path: RESORT_EXIT.map((p) => ({ ...p })), agl: HELI.cruiseAgl, speed: HELI.cruise },
+        { kind: 'transit', to: 'wild', entry, heading: Math.atan2(sweep[0].y - entry.y, sweep[0].x - entry.x), seconds: HELI.cut },
+      );
+      return;
+    }
     this.plan(
       { kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('wild')) },
       { kind: 'climb', agl: HELI.cruiseAgl },
@@ -1386,7 +1488,9 @@ export class HeliDropSim extends MissionSim {
     if (region === 'wild' && aboard) {
       for (const g of hd.guests) if (g.mode === 'seated') g.region = 'wild';
       this.log('crew', 'Over the Wild Mountain.');
-      if (hd.drops === 0 && (this.tomasDay || this.moxieDay)) {
+      if (hd.point) {
+        if (hd.point.phase === 'standby') this.beginAirSearch();
+      } else if (hd.drops === 0 && (this.tomasDay || this.moxieDay)) {
         // Tomas has picked the line already and isn't saying: straight up to the summit. On Moxie's day the timber is the only way down she will hear of.
         this.say('Kai', this.moxieDay ? 'Summit Landing. Somebody back there can smell the timber already.' : 'Summit Landing. Tomas says it’s his call today.', 'info');
         this.plan({ kind: 'fly', path: [{ ...SUMMIT_HOVER }], agl: HELI.hoverAgl * 2, speed: HELI.approach });
@@ -1501,8 +1605,24 @@ export class HeliDropSim extends MissionSim {
     return OK;
   }
 
-  private landed(at: LandingZoneId | 'helipad'): void {
+  private landed(at: PadId): void {
     const hd = this.hd;
+    const point = hd.point;
+    if (point && at !== 'helipad') {
+      if (at === 'slide-lz' && hd.leadAboard && point.phase === 'landing') {
+        hd.stage = 'drop';
+        this.doorClock = 0.6;
+        for (const g of hd.guests) if (g.mode === 'seated') g.mode = 'unloading';
+      } else if (at === 'slide-lz' && point.lift.phase === 'inbound') {
+        point.lift.phase = 'pad';
+        if (point.phase === 'rescue') this.say('Kai', nextForLift(point) ? 'Back on the pad. Next one to the door!' : 'Back on the pad, rotor turning. Bring me the next one.', 'info');
+      } else if (at === 'valley-lz' && point.lift.phase === 'outbound') {
+        point.lift.phase = 'aid';
+        point.lift.timer = POINT.unload;
+      }
+      return;
+    }
+    if (at === 'slide-lz') return;
     if (at === 'summit-lz' && hd.leadAboard) {
       hd.stage = 'drop';
       this.doorClock = 0.6;
@@ -1574,6 +1694,8 @@ export class HeliDropSim extends MissionSim {
     const leg = this.legs[0];
     if (leg.kind === 'hover' && leg.why !== 'weather' && !leg.until()) return 'The pilot is waiting for you';
     if (!this.hd.leadAboard) return 'Only aboard';
+    const point = this.hd.point;
+    if (point && (point.phase === 'air-search' || point.phase === 'landing')) return 'Eyes out: the slide is down there somewhere';
     return null;
   }
 
@@ -1748,6 +1870,7 @@ export class HeliDropSim extends MissionSim {
   }
 
   checkGroupOrder(order: GroupOrder): string | null {
+    if (this.hd.point) return 'No group to order: Tomas knows his job';
     const blocked = this.onHill();
     if (blocked) return blocked;
     if (this.hd.order === order) return order === 'hold' ? 'The group is holding' : order === 'slow' ? 'The pace is already down' : 'The group is following';
@@ -3480,6 +3603,13 @@ export class HeliDropSim extends MissionSim {
     const reason = this.checkContinue();
     if (reason) return no(reason);
     hd.completion = null;
+    if (hd.point) {
+      hd.bonus = 'unavailable';
+      hd.bonusReason = 'The storm has shut the mountain';
+      this.say('Kai', hd.point.result?.allSaved ? 'All four out, and all of you in. Taking you home.' : 'I can’t stay over this mountain another minute. Taking you home.', 'info');
+      this.planHome();
+      return OK;
+    }
     const block = this.huntBlock() ?? bonusBlock({ drops: hd.drops, fuel: hd.heli.fuel, hour: hd.hour, sky: this.skyNow('wild'), openIncident: this.state.phase !== 'heli-drop', groupSize: this.ridersAboard(), maxDrops: this.maxDrops });
     hd.bonusReason = block;
     if (block) {
@@ -3578,6 +3708,13 @@ export class HeliDropSim extends MissionSim {
         : `Moxie treed ${treed} ${treed === 1 ? 'squirrel' : 'squirrels'} and the Lead flagged ${flags} ${flags === 1 ? 'rock' : 'rocks'} in ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}; ${done} of ${runs.length} done in the time.`;
       hd.hunt = null;
     }
+    if (hd.point) {
+      const r = hd.runs[hd.runs.length - 1]?.point;
+      hd.results.title = 'MOXIE TAKES POINT — THE RESCUE';
+      hd.results.outcome = !r ? 'The search never began.'
+        : r.allSaved ? `All four found, dug out and flown out, with ${pointClock(POINT.seconds - r.seconds)} to spare.`
+          : `${r.saved} of ${r.of} flown out before the storm shut the mountain. The search for ${r.of - r.saved === 1 ? 'the last one' : `the other ${r.of - r.saved}`} was called off.`;
+    }
     this.log('crew', `Trip over at the resort helipad: ${hd.results.outcome}`);
     this.transition('debrief');
   }
@@ -3650,11 +3787,20 @@ export class HeliDropSim extends MissionSim {
       s.control.moxie.interaction = 'Run to the helicopter to load up';
       hd.aiLead = s.player.moving ? 'The Lead is walking to the helicopter' : 'The Lead is waiting at the door';
     }
+    // On a call-out Tomas is at the door with the sleds already.
+    const tomas = this.pointDay ? hd.guests[0] : null;
+    if (tomas) {
+      const spot = add(this.door(), rotate({ x: -14, y: -18 }, hd.heli.heading));
+      if (dist(tomas.pos, spot) > 1) {
+        tomas.facing = normalize(sub(spot, tomas.pos));
+        tomas.pos = this.walk(tomas.pos, spot, dt);
+      } else tomas.facing = normalize(sub(hd.heli.pos, tomas.pos));
+    }
     if (dist(s.moxie.pos, hd.heli.pos) <= HUNT.padReach) this.loadUp();
   }
 
   checkLoadUp(): string | null {
-    if (!this.moxieDay) return 'Only on Moxie’s day off';
+    if (!this.moxieDay && !this.pointDay) return 'Only on Moxie’s day off';
     if (this.hd.stage !== 'helipad') return 'Already loaded';
     return null;
   }
@@ -3674,6 +3820,12 @@ export class HeliDropSim extends MissionSim {
     this.hd.stage = 'flight-out';
     this.hd.aiLead = '';
     this.legs = [];
+    if (this.pointDay) {
+      for (const g of this.hd.guests) g.mode = 'boarding';
+      this.say('Kai', 'In, in, in! Tomas, Moxie, Lead. Doors!', 'info');
+      this.log('crew', 'Tomas, Moxie and the Lead aboard for the Wild Mountain.');
+      return OK;
+    }
     this.say('Kai', 'In you get, Moxie. Lead, you’re up front.', 'info');
     this.log('crew', 'Moxie and the Lead aboard for the Wild Mountain.');
     return OK;
@@ -3989,6 +4141,584 @@ export class HeliDropSim extends MissionSim {
   }
 
   // =====================================================================================
+  // Moxie takes point: a slide above the trees, four under it, ten minutes (rules in point-rescue.ts)
+  // =====================================================================================
+
+  /** The rescue's clock and its weather, from the moment the aircraft is over the mountain; and the look-out from the air. */
+  private stepPointClock(dt: number): void {
+    const hd = this.hd;
+    const p = hd.point;
+    if (!p || p.phase === 'standby' || p.phase === 'over') return;
+    const before = p.left;
+    if (!p.calledOff && p.saved < p.victims.length) {
+      p.seconds += dt;
+      p.left = Math.max(0, POINT.seconds - p.seconds);
+    }
+    p.storm = stormAt(p.seconds);
+    // The debris shows on the snow once it is near enough to pick out, and stays in sight from then on.
+    if (!p.inSight && dist(hd.heli.pos, p.site.centre) <= POINT.spot.bark * p.storm.sight) p.inSight = true;
+    if (p.phase === 'air-search') {
+      // Going out along the tree line the crew are looking through the snow for a whole mountain's worth of slope and
+      // go straight over it. They pick it out for themselves only on the way back, close under the aircraft; or at
+      // the end of the line, where there is nowhere else it can be. Her bark is what saves the time in between.
+      const swept = this.legs[0]?.kind === 'hover';
+      const back = Math.cos(hd.heli.heading) * this.sweepOut < -0.5;
+      if (back && !this.sweepTurned) {
+        this.sweepTurned = true;
+        this.say('Kai', 'End of the mountain and nothing. Coming back along it. Moxie, anything?', 'warn');
+      }
+      if (swept || (back && dist(hd.heli.pos, p.site.centre) <= POINT.spot.crew * p.storm.sight)) this.slideSeen('crew');
+    }
+    if (p.phase !== 'rescue') return;
+    for (const mark of [300, 120, 60] as const) {
+      if (before > mark && p.left <= mark) {
+        const under = stillUnder(p).length;
+        this.emit({ kind: 'point', cue: 'minute', at: { ...p.site.lz }, strength: 1 });
+        this.toast(`${pointClock(mark)} left · ${stormWords(p.storm)}`, 'warn');
+        this.say('Kai', mark === 300 ? `Five minutes. It’s closing in: ${under ? `${under} still under.` : 'get them to me.'}` : mark === 120 ? 'Two minutes! I can barely see the trees.' : 'One minute, and then I’m pulling you all out.', 'warn');
+        const radio = p.victims.find((v) => v.signal === 'radio');
+        if (radio?.status === 'buried' && mark !== 60) {
+          this.say('Ines', mark === 300 ? `Base. ${radio.name} is still talking to me, but he says the snow has set like concrete round him. Find him, Moxie.` : `Base. ${radio.name} has stopped answering the radio.`, 'warn');
+        }
+      }
+    }
+    if (p.left <= 0 && !p.calledOff) this.callOffSearch();
+  }
+
+  /** Over the mountain: the clock starts, and Kai runs the tree line looking for debris. */
+  private beginAirSearch(): void {
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    p.phase = 'air-search';
+    this.legs = [];
+    hd.heli.dest = 'the tree line';
+    const sweep = sweepPath(p.site, wildPointWorld(), p.attempt);
+    const going = sweep[1].x > sweep[0].x ? 'east' : 'west';
+    this.sweepOut = going === 'east' ? 1 : -1;
+    this.sweepTurned = false;
+    this.plan(
+      { kind: 'fly', path: sweep.map((q) => ({ ...q })), agl: HELI.hoverAgl * 2.4, speed: 135 },
+      { kind: 'hover', why: 'dialogue', until: () => (this.hd.point as PointState).spotted },
+    );
+    this.emit({ kind: 'point', cue: 'minute', at: { ...hd.heli.pos }, strength: 1 });
+    this.toast('Find the slide! Bark when you see it', 'info');
+    this.say('Kai', `Over the Wild Mountain, and the clock is running: ${Math.round(POINT.seconds / 60)} minutes. I’ll run the tree line ${going}. Eyes out for debris.`, 'warn');
+    this.say('Lead', 'You’ll see it before we do, Moxie. Sing out!', 'info');
+    this.log('crew', `Air search begun along the tree line: ${stormWords(p.storm).toLowerCase()}.`);
+  }
+
+  checkSpot(): string | null {
+    const p = this.hd.point;
+    if (!p) return 'Only on a rescue';
+    if (p.phase !== 'air-search') return p.spotted ? 'The slide is found' : 'Not over the mountain yet';
+    return null;
+  }
+
+  /** Moxie barks at the window. If the debris is where she can see it, the slide is found there and then. */
+  spotSlide(): Result {
+    const reason = this.checkSpot();
+    if (reason) return no(reason);
+    const s = this.state;
+    const p = this.hd.point as PointState;
+    if (s.clock.shift - this.barkedAt < 0.7) return no('She has only just barked');
+    this.barkedAt = s.clock.shift;
+    s.moxie.barkAge = 0;
+    this.emit({ kind: 'moxie', cue: 'bark' });
+    // Once it has been in sight a bark still counts for a while after the aircraft has gone over: she saw it back there.
+    const far = dist(this.hd.heli.pos, p.site.centre);
+    const range = POINT.spot.bark * p.storm.sight;
+    if (!p.inSight || far > range * POINT.spot.behind) {
+      this.toast(p.inSight ? 'It is well behind now: Kai is coming back along the line' : 'Nothing down there yet: keep looking', 'info');
+      return no(p.inSight ? 'Too far behind now' : 'Nothing in sight yet');
+    }
+    this.slideSeen('moxie');
+    return OK;
+  }
+
+  private slideSeen(by: 'moxie' | 'crew'): void {
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    if (p.spotted) return;
+    p.spotted = true;
+    p.inSight = true;
+    p.spottedBy = by;
+    p.spottedAt = p.seconds;
+    p.phase = 'landing';
+    this.legs = [];
+    hd.heli.dest = 'the slide';
+    this.plan(
+      { kind: 'fly', path: [add(p.site.lz, { x: 0, y: 150 })], agl: HELI.hoverAgl * 1.5, speed: HELI.cruise },
+      { kind: 'land', at: 'slide-lz', hold: () => null },
+    );
+    this.emit({ kind: 'point', cue: 'spotted', at: { ...p.site.centre }, strength: 1 });
+    this.toast(`${by === 'moxie' ? 'Moxie has seen the slide!' : 'Slide found'} · ${pointClock(p.left)} left`, 'good');
+    if (by === 'moxie') this.say('Kai', `Good dog! I have it: debris just above the trees, ${p.site.where.toLowerCase()}. Putting you down beside the toe.`, 'good');
+    else {
+      this.say('Tomas', 'There! Debris, just above the trees.', 'warn');
+      this.say('Kai', `I have it, ${p.site.where.toLowerCase()}. Putting you down beside the toe.`, 'info');
+    }
+    this.log('search', `Slide found from the air ${pointClock(p.seconds)} in, ${by === 'moxie' ? 'by Moxie' : 'by the crew'}: ${p.site.where}.`);
+  }
+
+  /** On the snow beside the slide: everyone out, the clock running, and Moxie in front. */
+  private startRescue(): void {
+    const hd = this.hd;
+    const s = this.state;
+    const p = hd.point as PointState;
+    hd.stage = 'descent';
+    hd.drops++;
+    hd.order = 'follow';
+    hd.decision = null;
+    p.phase = 'rescue';
+    s.player.mode = 'foot';
+    s.player.ride = null;
+    s.player.hike = null;
+    const tomas = hd.guests[0];
+    tomas.mode = 'ready';
+    p.rescuers.lead.pos = { ...s.player.pos };
+    p.rescuers.tomas.pos = { ...tomas.pos };
+    const h = elevation(s.player.pos.x, s.player.pos.y);
+    hd.current = {
+      drop: hd.drops, route: 'timber-ghost', name: `The slide · ${p.site.where}`, vertical: 0, distance: 0, seconds: 0, topSpeed: 0, regroups: 0, regroupsMissed: 0,
+      guestsStarted: 0, guestsDown: 0, incidents: 0, moxieDistance: 0, highest: h, lowest: h,
+    };
+    this.runStart = s.clock.shift;
+    this.moxieLast = { ...s.moxie.pos };
+    this.moxieDug = 0;
+    this.castAt = 0;
+    this.moxieHelp = null;
+    this.say('Kai', 'Rotor’s turning. Bring them to me here, one at a time: I’ll run each one down to the aid tent in the valley.', 'info');
+    const hint = radioHint(p);
+    if (hint) this.say('Ines', `Base. I have ${hint.name} on the radio from under the snow. He says: “${hint.words}”`, 'info');
+    this.say('Lead', `Find them, Moxie! ${pointClock(p.left)} on the clock.`, 'info');
+    this.toast('Moxie takes point: nose down across the debris', 'info');
+    this.log('tour', `On the debris ${pointClock(p.seconds)} after coming over the mountain. Four to find.`);
+  }
+
+  private digBeat(v: Victim): boolean {
+    const now = this.state.clock.shift;
+    if (now < (this.digBeats.get(v.id) ?? 0)) return false;
+    this.digBeats.set(v.id, now + POINT.dig.beat);
+    return true;
+  }
+
+  /** Every step of the rescue on the snow: the Lead and Tomas, Moxie and what she has, the aircraft's shuttle, the end. */
+  private stepRescue(dt: number): void {
+    const s = this.state;
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    const tomas = hd.guests[0];
+    const lead = p.rescuers.lead;
+    const tm = p.rescuers.tomas;
+    const leadPlayed = s.control.owner === 'lead';
+    const before = { ...s.player.pos };
+    if (leadPlayed) {
+      // Under the player's hands the Lead walks as on any call-out: on foot, or hauling a loaded sled.
+      s.player.mode = lead.carrying !== null ? 'towing' : 'foot';
+      this.movePlayer(dt);
+      if (lethalCliffAt(s.player.pos)) s.player.pos = before;
+      lead.pos = { ...s.player.pos };
+      lead.facing = { ...s.player.facing };
+      lead.moving = s.player.moving;
+    }
+    tm.pos = { ...tomas.pos };
+    const events = stepRescuers(p, wildPointWorld(), dt, { played: leadPlayed ? 'lead' : null, moxie: s.moxie.pos, moxieDigs: this.moxieHelp, digBeat: (v) => this.digBeat(v) });
+    if (!leadPlayed) {
+      s.player.pos = { ...lead.pos };
+      s.player.facing = { ...lead.facing };
+      s.player.moving = lead.moving;
+      s.player.mode = lead.carrying !== null ? 'towing' : 'foot';
+      s.player.ride = null;
+      hd.aiLead = lead.status ? `AI Lead · ${lead.status}` : '';
+      if (hd.aiLead) this.leadStatus(hd.aiLead);
+    } else hd.aiLead = '';
+    tomas.pos = { ...tm.pos };
+    tomas.facing = { ...tm.facing };
+    tomas.speed = tm.moving ? (tm.carrying !== null ? POINT.tow : POINT.walk) : 0;
+    tomas.mode = tm.moving ? 'walking' : 'ready';
+    // His card says what he is doing, as the Lead's does.
+    s.tomas.status = tm.status || 'On the debris, with the rescue sled';
+    for (const e of events) this.pointEvent(e);
+    this.stepPointMoxie(dt);
+    this.stepLift(dt);
+    if (p.phase === 'wrap-up') this.stepWrapUp(dt);
+    const run = hd.current;
+    if (run) {
+      run.distance += dist(before, s.player.pos);
+      const h = elevation(s.player.pos.x, s.player.pos.y);
+      run.highest = Math.max(run.highest, h);
+      run.lowest = Math.min(run.lowest, h);
+      if (this.moxieLast) run.moxieDistance += dist(this.moxieLast, s.moxie.pos);
+      this.moxieLast = { ...s.moxie.pos };
+    }
+  }
+
+  private pointEvent(e: PointEvent): void {
+    const s = this.state;
+    const p = this.hd.point as PointState;
+    const v = p.victims[e.victim];
+    const who = (id: 'lead' | 'tomas' | null): string => (id === 'tomas' ? 'Tomas' : 'Lead');
+    switch (e.kind) {
+      case 'signal': {
+        // Moxie hears it from several times as far off as a person does.
+        const loud = s.control.owner === 'moxie' ? e.moxie : e.people;
+        if (loud > 0) this.emit({ kind: 'point', cue: e.signal, at: e.at, strength: loud });
+        if (e.people > 0) p.leadHears = { kind: e.signal, loud: e.people, age: 0 };
+        break;
+      }
+      case 'dig':
+        this.emit({ kind: 'point', cue: 'dig', at: e.at, strength: 0.5 });
+        break;
+      case 'claimed':
+        this.log('rescue', `${who(e.by)} to Moxie’s mark.`);
+        break;
+      case 'out': {
+        const state = p.seconds < 300 ? 'cold, awake and talking' : p.seconds < 480 ? 'very cold and drowsy' : 'barely awake';
+        this.emit({ kind: 'point', cue: 'out', at: { ...v.hole }, strength: 1 });
+        this.emit({ kind: 'found' });
+        this.toast(`${v.name} is out of the snow`, 'good');
+        this.say(who(e.by), `${v.name} is out! ${state[0].toUpperCase()}${state.slice(1)}. Into the sled.`, 'good');
+        this.log('rescue', `${v.name} dug out ${pointClock(p.seconds)} in: ${state}.`);
+        break;
+      }
+      case 'packed':
+        this.log('rescue', `${v.name} packed into ${e.by === 'lead' ? 'the Lead’s' : 'Tomas’s'} sled.`);
+        break;
+      case 'staged':
+        this.emit({ kind: 'point', cue: 'staged', at: { ...v.pos }, strength: 1 });
+        this.toast(`${v.name} is at the landing site`, 'good');
+        this.log('rescue', `${v.name} at the landing site ${pointClock(p.seconds)} in.`);
+        break;
+    }
+  }
+
+  /**
+   * Where Moxie works to while the Lead has the controls: along whatever her nose or her ears have, and with
+   * nothing on the air, across the debris from the top of the deposit to its toe. The same trick as a squirrel
+   * (see quarryAnchor): told the Lead is standing just so, her heel slot is the place.
+   */
+  private pointAnchor(): { pos: Vec; facing: Vec; cue: string } | null {
+    const p = this.hd.point as PointState;
+    const m = this.state.moxie;
+    if (m.state !== 'heel') return null;
+    const heel = (to: Vec, cue: string): { pos: Vec; facing: Vec; cue: string } => ({ pos: add(to, { x: 44, y: -26 }), facing: { x: 1, y: 0 }, cue });
+    // With nobody left to find she digs where digging is going on; once the search is over she stays with it to the end.
+    if (p.phase !== 'rescue' || !p.victims.some((v) => v.status === 'buried')) {
+      let hole: Victim | null = null;
+      for (const v of p.victims) {
+        if (v.status !== 'digging' && !(v.status === 'found' && p.phase === 'rescue')) continue;
+        if (!hole || dist(m.pos, v.hole) < dist(m.pos, hole.hole)) hole = v;
+      }
+      return hole ? heel(add(hole.hole, { x: 0, y: -17 }), `Digging for ${hole.name}`) : null;
+    }
+    const at = pointer(p.sense);
+    const v = p.sense.id !== null ? p.victims[p.sense.id] : null;
+    if (at.under && v) return heel(v.pos, 'Nose down: someone is under here');
+    // Left to herself she works at a steady pace, nose down: a player's Moxie covers the ground faster.
+    let way: Vec;
+    let cue: string;
+    if (at.toward) {
+      way = at.toward;
+      cue = at.what === 'scent' ? 'On a scent' : `Going to a ${at.what === 'whistle' ? 'whistle' : at.what === 'voice' ? 'voice' : 'radio crackle'}`;
+    } else {
+      const casts = p.site.casts;
+      if (dist(m.pos, casts[this.castAt % casts.length]) < 40) this.castAt++;
+      way = normalize(sub(casts[this.castAt % casts.length], m.pos));
+      cue = 'Casting across the debris';
+    }
+    return heel(add(m.pos, scale(way, POINT.moxie.reach)), cue);
+  }
+
+  /** Her paws in a hole that is already marked: she digs beside whoever is there, or makes a start on her own. */
+  private stepMoxieHelp(played: boolean): void {
+    const s = this.state;
+    const p = this.hd.point as PointState;
+    const m = s.moxie;
+    const c = s.control.moxie;
+    const pressed = this.digPress;
+    this.digPress = false;
+    const open = (v: Victim): boolean => v.status === 'found' || v.status === 'digging';
+    const near = (v: Victim): boolean => dist(m.pos, v.hole) <= POINT.dig.reach;
+    if (p.phase !== 'rescue' && p.phase !== 'wrap-up') {
+      this.moxieHelp = null;
+      return;
+    }
+    if (played) {
+      const cur = this.moxieHelp !== null ? p.victims[this.moxieHelp] : null;
+      if (cur && (!open(cur) || !near(cur) || this.dogStick > 0.25)) this.moxieHelp = null;
+      if (this.moxieHelp === null && pressed && c.speed < 38 && c.jumpHeight === 0) {
+        const at = p.victims.find((v) => open(v) && near(v));
+        if (at) this.moxieHelp = at.id;
+      }
+    } else {
+      const at = p.victims.find((v) => open(v) && dist(m.pos, v.hole) <= 26 && !m.moving);
+      this.moxieHelp = at && (p.phase !== 'rescue' || !p.victims.some((v) => v.status === 'buried')) ? at.id : null;
+    }
+    const v = this.moxieHelp !== null ? p.victims[this.moxieHelp] : null;
+    if (!v) return;
+    if (played) c.gait = 'dig';
+    m.cue = `Digging for ${v.name}`;
+    if (this.digBeat(v)) this.emit({ kind: 'moxie', cue: 'dig' });
+  }
+
+  private stepPointMoxie(dt: number): void {
+    const s = this.state;
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    const m = s.moxie;
+    const c = s.control.moxie;
+    const played = s.control.owner === 'moxie';
+    const searching = p.phase === 'rescue';
+    const before = { ...m.pos };
+    const anchor = played ? null : this.pointAnchor();
+    this.stepMoxieControl(dt, {
+      playerPos: anchor?.pos ?? s.player.pos, playerFacing: anchor?.facing ?? s.player.facing, playerMode: 'foot', catPos: s.cat.pos,
+      // Under the player's hands she digs where she is close enough to: the same press as on any search.
+      truth: played && searching ? { targets: p.victims.filter((v) => v.status === 'buried').map((v) => ({ id: v.id, scent: v.pos, alertPoint: v.pos })), clues: [] } : null,
+      emit: (e) => this.emit(e),
+      say: () => {},
+      mark: () => {},
+      onAlert: (id) => this.moxieFound(id),
+      onInterest: () => {},
+    });
+    // Moxie is never hurt and never falls: the lip of a lethal cliff is as far as she goes.
+    if (lethalCliffAt(m.pos)) m.pos = before;
+    if (!played) m.height = 0;
+    this.stepMoxieHelp(played);
+
+    const nose = played ? c.gait === 'sniff' || c.gait === 'dig' : true;
+    Object.assign(p.sense, searching ? victimScent(p.victims, m.pos, nose, p.storm, wildPointWorld()) : { scent: 0, id: null, toward: null, distance: null, under: false });
+    if (!searching) p.sense.heard = null;
+    else for (const e of stepSignals(p.victims, p.sense, p.seconds, dt, p.storm, m.pos, [s.player.pos, hd.guests[0].pos])) this.pointEvent(e);
+    if (p.leadHears && (p.leadHears.age += dt) > POINT.hear.hold) p.leadHears = null;
+    // The one with the radio can say when she is close: he hears her before she is over him.
+    for (const v of p.victims) {
+      if (!searching || v.status !== 'buried' || v.signal !== 'radio' || v.heardHer || dist(m.pos, v.pos) > 110) continue;
+      v.heardHer = true;
+      this.say(v.name, '…something’s scratching up there. Is that a dog? I’m here! I’m right here!', 'warn');
+    }
+
+    if (played) {
+      this.moxieDug = 0;
+      const at = pointer(p.sense);
+      c.clue = Math.round(at.strength * 12) / 12;
+      const helping = this.moxieHelp !== null ? p.victims[this.moxieHelp] : null;
+      const hole = helping ? null : p.victims.find((v) => (v.status === 'found' || v.status === 'digging') && dist(m.pos, v.hole) <= POINT.dig.reach);
+      if (helping) c.interaction = `Digging for ${helping.name}: ${Math.round(helping.dig * 100)}% • Move to stop`;
+      else if (searching) {
+        const left = p.victims.filter((v) => v.status === 'buried').length;
+        c.interaction = c.digProgress > 0 ? 'Digging: someone is under here!'
+          : p.sense.under ? 'Right under you • Dig: Investigate'
+            : hole ? `${hole.name} is marked here • Dig to help: Investigate`
+              : !left ? 'All four are found • Help dig, or switch to the Lead'
+                : `${senseWords(p.sense, m.facing)}${nose || at.toward ? '' : ' • Nose down (Focus) smells further'}`;
+      } else if (p.phase === 'wrap-up') {
+        c.interaction = hole ? `${hole.name} is still under • Dig to help: Investigate` : p.calledOff ? 'Search called off • Back to the helicopter' : 'All four are out • Back to the helicopter';
+      }
+      return;
+    }
+    if (!searching) return;
+    // On her own she digs where her nose puts her, and that is the find.
+    const v = p.sense.under && p.sense.id !== null ? p.victims[p.sense.id] : null;
+    if (v && m.state === 'heel') {
+      this.moxieDug += dt;
+      m.cue = 'Digging: she has someone!';
+      if (this.digBeat(v)) this.emit({ kind: 'moxie', cue: 'dig' });
+      if (this.moxieDug >= POINT.moxie.dig) {
+        this.moxieDug = 0;
+        this.emit({ kind: 'moxie', cue: 'alert' });
+        this.moxieFound(v.id);
+      }
+    } else {
+      this.moxieDug = 0;
+      if (anchor && m.state === 'heel') m.cue = anchor.cue;
+    }
+  }
+
+  /** Her mark: this is where to dig. She is free again at once; the digging is the Lead's and Tomas's. */
+  private moxieFound(id: number): void {
+    const s = this.state;
+    const p = this.hd.point as PointState;
+    if (!markFound(p, id)) return;
+    const v = p.victims[id];
+    const m = s.moxie;
+    m.state = 'heel';
+    m.target = null;
+    m.barkAge = 0;
+    this.moxieBrain.alertId = null;
+    this.moxieBrain.alertStand = null;
+    const n = p.victims.filter((q) => q.foundAt !== null).length;
+    const left = p.victims.length - n;
+    this.emit({ kind: 'point', cue: 'found', at: { ...v.hole }, strength: 1 });
+    this.emit({ kind: 'moxie', cue: 'bark' });
+    this.toast(`${s.control.owner === 'moxie' ? 'Found one!' : 'Moxie has found one!'} ${n} of ${p.victims.length} marked`, 'good');
+    this.say('Lead', left ? `Moxie’s marked one! We’ve got this one, girl: go and find the ${left === 1 ? 'last one' : `other ${left}`}.` : 'That’s the fourth mark! Good dog, Moxie. Good dog!', 'good');
+    this.log('search', `Moxie marked a burial ${pointClock(p.seconds)} in: ${n} of ${p.victims.length}.`);
+  }
+
+  /** The aircraft takes one at a time: from the landing site to the aid tent in the valley, and back for the next. */
+  private stepLift(dt: number): void {
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    const h = hd.heli;
+    const lift = p.lift;
+    const onPad = h.at === 'slide-lz' && h.phase === 'landed';
+    if (lift.phase === 'pad') {
+      // Once the search is over nothing leaves alone: the last lift takes everybody.
+      const next = onPad && p.phase === 'rescue' ? nextForLift(p) : null;
+      if (!next) return;
+      lift.phase = 'loading';
+      lift.carrying = next.id;
+      lift.timer = POINT.load;
+      this.emit({ kind: 'heli', cue: 'door', strength: 0.3 });
+      return;
+    }
+    if (lift.phase === 'loading') {
+      lift.timer -= dt;
+      if (lift.timer > 0 || lift.carrying === null) return;
+      const v = p.victims[lift.carrying];
+      takeAboard(p, v.id);
+      h.seats[SEAT.patient] = 'patient';
+      this.emit({ kind: 'point', cue: 'saved', at: { ...h.pos }, strength: 1 });
+      this.toast(`${v.name} is aboard · ${p.saved} of ${p.victims.length} saved`, 'good');
+      this.log('evac', `${v.name} aboard the aircraft ${pointClock(p.seconds)} in: ${p.saved} of ${p.victims.length}.`);
+      if (p.saved >= p.victims.length) {
+        // The fourth goes out with everybody.
+        lift.phase = 'pad';
+        this.allOut();
+        return;
+      }
+      if (p.phase !== 'rescue') {
+        lift.phase = 'pad';
+        return;
+      }
+      lift.phase = 'outbound';
+      h.dest = 'Valley Pickup';
+      this.say('Kai', `Got ${v.name}. Down to the aid tent and straight back.`, 'good');
+      this.emit({ kind: 'point', cue: 'lift', at: { ...h.pos }, strength: 1 });
+      this.plan(
+        { kind: 'climb', agl: HELI.cruiseAgl * 0.5 },
+        { kind: 'fly', path: [add(LANDING_ZONES['valley-lz'].pos, { x: 0, y: -160 })], agl: HELI.cruiseAgl * 0.5, speed: HELI.cruise },
+        { kind: 'land', at: 'valley-lz', hold: () => null },
+      );
+      return;
+    }
+    if (lift.phase === 'aid') {
+      lift.timer -= dt;
+      if (lift.timer > 0) return;
+      const v = lift.carrying !== null ? p.victims[lift.carrying] : null;
+      h.seats[SEAT.patient] = null;
+      lift.carrying = null;
+      lift.flown++;
+      // Hot refuel at the valley: the shuttle is never short.
+      h.fuel = FUEL.capacity;
+      lift.phase = 'inbound';
+      h.dest = 'the slide';
+      if (v) this.log('evac', `${v.name} handed to the aid team in the valley.`);
+      this.plan(
+        { kind: 'climb', agl: HELI.cruiseAgl * 0.5 },
+        { kind: 'fly', path: [add(p.site.lz, { x: 0, y: 150 })], agl: HELI.cruiseAgl * 0.5, speed: HELI.cruise },
+        { kind: 'land', at: 'slide-lz', hold: () => null },
+      );
+    }
+  }
+
+  /** All four are aboard or flown: the rescue is done, and everyone goes home in the aircraft that is on the pad. */
+  private allOut(): void {
+    const p = this.hd.point as PointState;
+    if (p.phase !== 'rescue') return;
+    p.phase = 'wrap-up';
+    p.wrapping = 0;
+    this.emit({ kind: 'point', cue: 'all-out', at: { ...p.site.lz }, strength: 1 });
+    this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.8 });
+    this.toast(`All four saved · ${pointClock(p.left)} to spare`, 'good');
+    this.say('Kai', 'That’s all four! Everybody in: Moxie, that means you!', 'good');
+    this.say('Lead', 'All four, Moxie. You found every one of them. Come on in!', 'good');
+    this.log('rescue', `All four aboard ${pointClock(p.seconds)} in.`);
+  }
+
+  /** The ten minutes are gone and the weather has shut the mountain: whoever is in hand comes out, and nobody else. */
+  private callOffSearch(): void {
+    const p = this.hd.point as PointState;
+    if (p.calledOff || p.phase !== 'rescue') return;
+    p.calledOff = true;
+    p.phase = 'wrap-up';
+    p.wrapping = 0;
+    const under = stillUnder(p);
+    const digging = under.filter((v) => v.status === 'digging').length;
+    this.emit({ kind: 'point', cue: 'time', at: { ...p.site.lz }, strength: 1 });
+    this.toast('Time! The storm has shut the mountain: the search is called off', 'warn');
+    this.say('Kai', digging ? 'That’s the weather. I’m pulling you out. Finish the one you’re digging and nothing else: I can’t hold here.' : 'That’s the weather, and it’s not coming back. I’m pulling you all out now.', 'warn');
+    this.say('Lead', under.length - digging > 0 ? 'Search is off, Moxie. Come in, girl. We can’t reach the rest tonight.' : 'Time, Moxie. Come in, girl.', 'warn');
+    this.log('search', `Search called off at ${pointClock(POINT.seconds)}: ${p.saved} flown out, ${inHand(p).length} in hand, ${under.length - digging} not reached.`);
+  }
+
+  /** After the last one is aboard, or the call: everyone to the pad, and into the aircraft when it is there. */
+  private stepWrapUp(dt: number): void {
+    const s = this.state;
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    p.wrapping += dt;
+    // A dig that was under way is finished, inside the overtime; after that the hole is left.
+    if (p.calledOff && p.wrapping > POINT.overtime) {
+      for (const v of p.victims) {
+        if (v.status !== 'digging') continue;
+        v.status = 'lost';
+        v.by = null;
+        v.helper = null;
+      }
+    }
+    const pending = p.victims.some((v) => v.status === 'out' || v.status === 'sled' || v.status === 'digging');
+    const h = hd.heli;
+    if (pending || h.at !== 'slide-lz' || h.phase !== 'landed' || p.lift.phase !== 'pad') return;
+    const at = (q: Vec, reach: number): boolean => dist(q, p.site.lz) <= reach;
+    const played = s.control.owner;
+    // Whoever is not played is at the pad already when they have nothing else to do; whoever is played comes, or is called.
+    if (played !== 'lead' && !at(s.player.pos, 110)) return;
+    if (!at(hd.guests[0].pos, 110)) return;
+    const waited = p.wrapping > (played === 'moxie' ? 14 : 30);
+    const there = played === 'moxie' ? dist(s.moxie.pos, h.pos) <= HUNT.padReach + 30 : dist(s.player.pos, h.pos) <= HELI.aircraftReach + 30;
+    if (!there && !waited) return;
+    this.boardRescue();
+  }
+
+  /** Into the aircraft: whoever is at the landing site goes too, and the rescue's verdict is written. */
+  private boardRescue(): void {
+    const s = this.state;
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    for (const v of p.victims) {
+      if (v.status !== 'staged') continue;
+      takeAboard(p, v.id);
+      this.log('evac', `${v.name} lifted out with the party on the last flight.`);
+    }
+    p.phase = 'over';
+    const result = pointResult(p);
+    p.result = result;
+    for (const g of hd.guests) g.mode = 'boarding';
+    s.tomas.status = 'Aboard with the sleds';
+    s.player.mode = 'foot';
+    s.player.ride = null;
+    s.player.moveTarget = null;
+    this.doorClock = 0;
+    if (s.control.owner === 'moxie') this.settleDog();
+    hd.stage = 'complete';
+    hd.aiLead = '';
+    const run = hd.current as HeliRunStats;
+    run.seconds = s.clock.shift - this.runStart;
+    run.vertical = run.highest - run.lowest;
+    run.point = result;
+    hd.runs.push(run);
+    hd.current = null;
+    hd.completion = {
+      title: result.allSaved ? `ALL FOUR SAVED — ${pointClock(POINT.seconds - result.seconds)} TO SPARE` : result.saved === 0 ? 'SEARCH CALLED OFF' : `${result.saved} OF ${result.of} SAVED — SEARCH CALLED OFF`,
+      run,
+    };
+    this.emit({ kind: 'tour', cue: 'lodge' });
+    this.log('tour', `The rescue: ${result.saved} of ${result.of} flown out, ${result.found} found, ${result.dugOut} dug out${result.calledOff ? '; search called off' : ''}.`);
+  }
+
+  // =====================================================================================
   // Interactions, abilities, switching
   // =====================================================================================
 
@@ -4017,6 +4747,8 @@ export class HeliDropSim extends MissionSim {
       // The resort's snowcat and its helicopter pad are not out here: the tow ends at the landing zone.
       return null;
     }
+    // On a rescue the Lead's hands are full already: standing at Moxie's mark is digging it.
+    if (hd.point) return null;
     if (hd.stage === 'pickup' && this.nearAircraft()) {
       const r = this.checkBoardPickup();
       return r ? bad('heli-board-pickup', 'Board for the flight', r) : good('heli-board-pickup', 'Board for the flight');
@@ -4063,12 +4795,19 @@ export class HeliDropSim extends MissionSim {
    * (patrol charges, the ridge cannon, the drone, the snowcat, the resort helicopter call) stay at the resort.
    */
   override abilities(target?: ZoneId | null): AbilityStatus[] {
+    // With no transceivers under the snow there is nothing for a probe to hear, and Moxie needs no sending.
+    if (this.pointDay) return super.abilities(target ?? null).map((a) => ({ ...a, ok: false, active: false, reason: HELI_TOOLS.has(a.id) ? 'No transceivers under the snow: only Moxie can find them' : RESORT_ONLY }));
     return super.abilities(target ?? null).map((a) => (HELI_TOOLS.has(a.id) ? a : { ...a, ok: false, active: false, reason: RESORT_ONLY }));
   }
 
   override characterSwitchBlock(): string | null {
     const hd = this.hd;
     if (hd.leadAboard || hd.moxieAboard) return 'Everyone is in the helicopter';
+    if (hd.point) {
+      // On the debris either of them is the player's at any moment, sled or no sled.
+      if (hd.stage !== 'descent') return 'Switch once you are on the snow';
+      return this.state.paused ? 'Resume play to switch characters' : null;
+    }
     if (hd.stage === 'helipad' || hd.stage === 'results') return 'Switch once you are on the mountain';
     if (hd.stage !== 'descent' && !(this.moxieDay && hd.stage === 'pickup')) return this.moxieDay ? 'Switch once you are both on the snow' : 'Wait for the group to be on the snow';
     if (hd.freeride.fatal) return 'The expedition has ended';
@@ -4076,6 +4815,7 @@ export class HeliDropSim extends MissionSim {
   }
 
   override checkMoxieSearch(target: Vec | null): string | null {
+    if (this.pointDay) return 'Moxie has point: she is searching already';
     if (this.hd.stage !== 'descent') return 'Moxie works on the mountain';
     return super.checkMoxieSearch(target);
   }
@@ -4132,7 +4872,25 @@ export class HeliDropSim extends MissionSim {
   // =====================================================================================
 
   private skyNow(region: RegionId): HeliSky {
-    return heliSky(this.scenario.seed, region, this.hd.tripSeconds);
+    const base = heliSky(this.scenario.seed, region, this.hd.tripSeconds);
+    const point = this.hd.point;
+    if (!point) return base;
+    // The last of the afternoon with a storm coming in: over the Wild Mountain it is the rescue's own weather.
+    if (region === 'resort') return { ...base, label: 'Snow coming in', visibility: 0.8, snowRate: 0.3, cloudCover: 0.9, windKmh: Math.min(base.windKmh, 24) };
+    const st = point.storm;
+    return { label: stormWords(st), windKmh: st.windKmh, visibility: st.sight, ceiling: base.ceiling, snowRate: st.snow, cloudCover: 0.9 + 0.1 * st.k };
+  }
+
+  /** In the aircraft Moxie's bark is the news that she has seen the slide; on the snow it is only a bark. */
+  override setDogInput(input: DogInput): void {
+    if (this.pointDay) {
+      if (input.bark && !this.barkHeld && this.hd.point?.phase === 'air-search') this.spotSlide();
+      if (input.investigate && !this.digHeld) this.digPress = true;
+      this.digHeld = !!input.investigate;
+      this.dogStick = Math.hypot(input.x, input.y);
+    }
+    this.barkHeld = !!input.bark;
+    super.setDogInput(input);
   }
 
   override step(dt: number): void {
@@ -4156,7 +4914,8 @@ export class HeliDropSim extends MissionSim {
     s.search.pingCooldown = Math.max(0, s.search.pingCooldown - dt);
     s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
     hd.tripSeconds += dt;
-    hd.hour = tripHour(hd.tripSeconds);
+    hd.hour = hd.point ? POINT.hour + hd.tripSeconds * POINT.hoursPerSecond : tripHour(hd.tripSeconds);
+    this.stepPointClock(dt);
     hd.skies = { resort: this.skyNow('resort'), wild: this.skyNow('wild') };
     hd.lzs = landingZoneStatus(hd.skies.wild);
     const sky = hd.region === 'wild' ? hd.skies.wild : hd.skies.resort;
@@ -4177,14 +4936,20 @@ export class HeliDropSim extends MissionSim {
           if (this.stepBoarding(dt) && !this.flying) this.planOutbound();
         } else if (!this.flying && hd.heli.at === 'valley-lz') this.planOutbound();
         break;
-      case 'drop':
+      case 'drop': {
         // Nobody steps out until the skids are down on the bench.
-        if (hd.heli.at !== 'summit-lz' || hd.heli.phase !== 'landed') break;
+        const dropAt: PadId = hd.point ? 'slide-lz' : 'summit-lz';
+        if (hd.heli.at !== dropAt || hd.heli.phase !== 'landed') break;
         this.stepUnloading(dt);
-        if (!hd.leadAboard && hd.heli.at === 'summit-lz' && hd.guests.every((g) => g.mode !== 'unloading' && g.mode !== 'walking')) this.startDescent();
+        if (!hd.leadAboard && hd.guests.every((g) => g.mode !== 'unloading' && g.mode !== 'walking')) {
+          if (hd.point) this.startRescue();
+          else this.startDescent();
+        }
         break;
+      }
       case 'descent':
-        this.stepDescent(dt);
+        if (hd.point) this.stepRescue(dt);
+        else this.stepDescent(dt);
         break;
       case 'pickup':
         this.stepOnFoot(dt);
@@ -4216,7 +4981,7 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     // Guests make their own way to the pad.
     for (const [i, g] of hd.guests.entries()) {
-      if (g.mode !== 'arriving' && g.mode !== 'waiting') continue;
+      if (this.pointDay || (g.mode !== 'arriving' && g.mode !== 'waiting')) continue;
       if (hd.tripSeconds < this.defs[i].arrivesAfter) continue;
       const spot = add(HELIPAD.muster, { x: (i - 1.5) * 16, y: (i % 2) * 10 });
       if (dist(g.pos, spot) > 1) {
@@ -4226,7 +4991,7 @@ export class HeliDropSim extends MissionSim {
     }
     this.stepOnFoot(dt);
     this.stepMoxie(dt);
-    if (this.moxieDay) this.stepMoxiePad(dt);
+    if (this.moxieDay || this.pointDay) this.stepMoxiePad(dt);
   }
 
   private stepOnFoot(dt: number): void {
@@ -4415,7 +5180,8 @@ export class HeliDropSim extends MissionSim {
       // On foot and going somewhere (to the door, off it, up a rise) is drawn as walking, gear carried: 'skiing' with
       // `hiking` is the walking figure. Standing about is 'waiting'.
       state: g.mode === 'seated' || g.mode === 'buried' || g.mode === 'patient' || g.mode === 'evacuated' || g.region !== hd.region ? 'away'
-        : g.mode === 'riding' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'walking' || g.mode === 'arriving' ? 'skiing'
+        // On a rescue Tomas is on foot the whole time, standing or not: the walking figure, with whatever his hands are doing.
+        : g.mode === 'riding' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'walking' || g.mode === 'arriving' || (hd.point && g.mode === 'ready') ? 'skiing'
           : g.mode === 'held' ? 'held' : 'waiting',
       variant: g.outfit,
       outfit: g.outfit,
@@ -4429,7 +5195,13 @@ export class HeliDropSim extends MissionSim {
         ? guestAir(this.riders[g.id].ride as RideState)
         : undefined,
       hiking: g.mode === 'walking' || g.mode === 'waiting' || g.mode === 'arriving' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'ready',
+      work: hd.point ? this.crewWork(hd.point.rescuers.tomas) : undefined,
     }));
+  }
+
+  /** What a rescuer's hands are doing, for whoever draws them: on a rescue nobody is carrying a board about. */
+  private crewWork(r: Rescuer): 'dig' | 'pack' | 'tow' | 'free' {
+    return r.task === 'dig' ? 'dig' : r.task === 'pack' ? 'pack' : r.carrying !== null ? 'tow' : 'free';
   }
 
   /** Readable run figures for panels. */
