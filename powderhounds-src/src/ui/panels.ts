@@ -35,6 +35,7 @@ import { dayClock, DAY_OFF_LIMIT } from '../sim/day-off';
 import { metres, metresText } from '../sim/units';
 import { LANDING_ZONE_IDS, LANDING_ZONES, wildWhere } from '../sim/wild-mountain';
 import { HUNT, huntClock } from '../sim/squirrels';
+import { POINT, pointClock } from '../sim/point-rescue';
 
 const PHASE_NAME: Record<Phase, string> = {
   briefing: 'Briefing at the Patrol Hut',
@@ -173,6 +174,12 @@ export function statusBar(app: App): string {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
     clock = `<div class="clock${hunt.over ? '' : hunt.frenzy ? ' clock--warn is-running' : ' is-running'}" role="timer" aria-label="Squirrel clock">${ICON.clock}<span>${hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${HUNT.goal}`}</span><b id="hunt-clock">${hunt.over ? 'up' : huntClock(hunt.left)}</b></div>`;
+  } else if (app.heli?.hd.point) {
+    // A call-out: ten minutes from over the mountain, and nothing else is counted.
+    const point = app.heli.hd.point;
+    const done = point.calledOff || point.saved >= point.victims.length || point.phase === 'over';
+    const running = !done && point.phase !== 'standby';
+    clock = `<div class="clock${running ? (point.left <= 120 ? ' clock--warn is-running' : ' is-running') : ''}" role="timer" aria-label="Rescue clock">${ICON.clock}<span>${point.calledOff ? 'Search called off' : point.saved >= point.victims.length ? 'All four out' : point.phase === 'standby' ? 'Rescue clock' : point.phase === 'air-search' ? 'Find the slide' : `Flown out ${point.saved} of ${point.victims.length}`}</span><b id="point-clock">${pointClock(done ? Math.max(0, POINT.seconds - point.seconds) : point.left)}</b></div>`;
   } else {
     clock = `<div class="clock clock--incident${s.clock.incidentRunning ? ' is-running' : ''}" role="timer" aria-label="Incident clock">${ICON.clock}<span>Incident clock</span><b id="incident-clock">${clockText(s.clock.incident ?? 0)}</b></div>`;
   }
@@ -278,7 +285,9 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
       : p.mode === 'foot'
         ? tour && s.phase === 'briefing'
           ? 'Planning the tour at the Patrol Hut'
-          : p.hike
+          : s.heliDrop?.point && (s.heliDrop.point.phase === 'rescue' || s.heliDrop.point.phase === 'wrap-up')
+            ? s.heliDrop.point.rescuers.lead.status || 'On the debris, with the rescue sled'
+            : p.hike
             ? `${p.hike.grade < -0.08 && p.hike.speed > 1 ? 'Hiking up' : 'On foot'}, ${p.gear === 'board' ? 'board' : 'skis'} carried`
             : 'On foot'
         : p.mode === 'snowmobile'

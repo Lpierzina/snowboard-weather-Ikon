@@ -121,6 +121,29 @@ the buried place in what the ring holds, and it is not there.
 ![On the strong scent](play-as-moxie/n05-nose-strong.jpg)
 ![The same from the Tactical camera](play-as-moxie/n06-nose-tactical.jpg)
 
+**A rescue with nothing to listen for (Moxie Takes Point).** Four riders are
+under a slide with no transceivers, and the rules give her nose and her ears
+what a dog would have: the strongest scent of anyone not yet found, with a
+direction once it is strong enough and a distance once it has one, and the
+last whistle, shout or radio crackle she heard. The ring shows whichever she
+would follow.
+
+- A scent with a direction is the fan, the marker and the plate, as for a
+  squirrel: `HUMAN SCENT · right · 7 m`, then `STRONG SCENT` and `VERY STRONG
+  SCENT` as she closes.
+- Right over someone, nose down, it is `RIGHT UNDER YOU! · dig: Investigate`.
+- A sound is a bearing and nothing else: a softer, wider fan and no distance
+  on the plate (`WHISTLE · ahead`). It fades over five seconds unless she
+  hears it again.
+- A faint scent with no direction says so and says to put her nose down;
+  with nothing at all it says to work across the debris.
+- While she helps at a hole the plate reads `DIGGING · move to stop`. With
+  all four found it reads `ALL FOUND`, and when the search is over it goes.
+
+It remembers no ground here: the scent is given with its direction, so there
+is no trail of samples to read. The storm shortens everything the ring can
+show, by the rules and not by the drawing. See [Moxie Takes Point](heli-drop.md#moxie-takes-point).
+
 Reduced motion (Settings) holds the ring still: nothing sweeps or pulses.
 
 AI Lead follows the approved route, slows for gaps in the line, and waits for

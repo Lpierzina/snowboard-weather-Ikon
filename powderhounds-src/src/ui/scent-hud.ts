@@ -147,11 +147,22 @@ export interface ScentHudInput {
   investigate: boolean;
   /** Her day off: the squirrel her nose is on, as the rules give it. Null on any other day. */
   hunt: { strength: number; toward: Vec | null; distance: number | null; under: boolean; over: boolean } | null;
+  /**
+   * Taking point on a slide: what her nose and ears have of whoever is still under the snow. `what` is which of them
+   * it is; a whistle or a shout gives a bearing and no distance. Left out on any other day.
+   */
+  rescue?: {
+    what: 'scent' | 'whistle' | 'voice' | 'radio' | null; strength: number; toward: Vec | null; distance: number | null; under: boolean;
+    /** How many are still to find, and whether the search is over. */
+    left: number; over: boolean;
+    /** She is pawing at a hole already marked, beside the ones digging. */
+    helping: boolean;
+  } | null;
   memory: ScentMemory;
 }
 
 export interface ScentHudModel {
-  mode: 'hunt' | 'search';
+  mode: 'hunt' | 'search' | 'rescue';
   /** How much of itself it shows, 0..1: faint with nothing to say, full on a strong scent. 0 is not drawn at all. */
   presence: number;
   strength: number;
@@ -217,6 +228,29 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     return {
       mode: 'hunt', presence: h.over ? 0 : strength > 0 ? 0.6 + 0.4 * strength : 0.3, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
       toward, sure: toward ? 1 : 0, inferred: false, distance, under, spot, here, trend: null, trail: [], best: null, dig, title, detail,
+    };
+  }
+
+  if (input.rescue) {
+    const r = input.rescue;
+    const quiet = r.over || r.left <= 0;
+    const strength = quiet ? 0 : clamp01(r.strength);
+    const under = !quiet && r.under;
+    const toward = !quiet && !under && strength > 0 && r.toward ? { x: r.toward.x, y: r.toward.y } : null;
+    const distance = toward && r.what === 'scent' && r.distance !== null && Number.isFinite(r.distance) ? r.distance : null;
+    const heard = r.what === 'whistle' ? 'Whistle' : r.what === 'voice' ? 'A shout' : r.what === 'radio' ? 'Radio crackle' : '';
+    const how = strength > 0.75 ? 'Very strong scent' : strength > 0.5 ? 'Strong scent' : 'Human scent';
+    const title = r.helping ? 'Digging' : quiet ? (r.over ? 'Search over' : 'All found') : under ? 'Right under you!'
+      : toward ? (heard || how) : strength > 0 ? 'Faint scent' : 'Nothing yet';
+    const where = [toward ? bearingWords(toward, facing) : '', distance !== null ? metresWords(distance) : ''].filter(Boolean).join(' · ');
+    const detail = r.helping ? 'move to stop' : quiet ? (r.over ? '' : 'help dig, or switch to the Lead') : dig > 0 ? 'someone is under here' : under ? 'dig: Investigate'
+      : toward ? where : strength > 0 ? (input.noseDown ? 'cast about' : 'nose down to place it') : input.noseDown ? 'work across the debris' : 'nose down smells further';
+    // The spot is marked only where her nose has it to the stride: a sound never says how far.
+    const spot = toward && distance !== null && distance <= SCENT_HUD.under ? { x: pos.x + toward.x * distance, y: pos.y + toward.y * distance } : null;
+    return {
+      mode: 'rescue', presence: r.over ? 0 : quiet ? 0.3 : strength > 0 ? 0.6 + 0.4 * strength : 0.34, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
+      toward, sure: toward ? (r.what === 'scent' ? 1 : 0.55) : 0, inferred: toward !== null && r.what !== 'scent', distance, under, spot, here: under, trend: null,
+      trail: [], best: null, dig, title, detail,
     };
   }
 
@@ -310,7 +344,7 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
   const dot = Math.min(1, Math.max(0.4, scentScale(view, pos) / 4.5));
   const show = model.presence;
   const t = view.still ? 0 : view.time;
-  const heat = model.mode === 'hunt' ? 0.3 + 0.7 * model.strength : model.strength;
+  const heat = model.mode !== 'search' ? 0.3 + 0.7 * model.strength : model.strength;
   const lit = scentColour(model.strength > 0 ? heat : 0);
   // On white snow a pale line is no line at all: the cold colour is a clear blue, and every line that matters has
   // a darker, softer one under it.

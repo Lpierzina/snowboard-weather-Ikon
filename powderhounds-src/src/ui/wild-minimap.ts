@@ -5,7 +5,8 @@
 // It never shows what the party does not know: a guest buried in a slide is not drawn until the incident is located,
 // and an incident's place appears only once someone has found it. On Moxie's day off the same goes for squirrels:
 // one up a tree is on the map for good, one on the snow only while Moxie or the Lead has it in sight (and for a few
-// seconds after, fading, where it was last seen), and one under the snow not at all.
+// seconds after, fading, where it was last seen), and one under the snow not at all. On a rescue the slide is on the
+// map only once it has been seen from the air, and each of the four only once Moxie has marked where they lie.
 
 import type { Vec } from '../sim/geometry';
 import { closestPointOnPolyline, dist, polylineLength } from '../sim/geometry';
@@ -15,6 +16,7 @@ import { LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, type LandingZoneId, type WildRouteId } from '../sim/wild-mountain';
 import { TOMAS_LINES } from '../sim/heli-tomas';
 import { HUNT, huntClock, known, type SquirrelKind } from '../sim/squirrels';
+import { pointClock, pointer, type VictimStatus } from '../sim/point-rescue';
 
 /** How far the minimap reaches either side of its centre at each zoom, in world units. */
 export const WILD_MINIMAP_ZOOMS = [700, 1300, 2600] as const;
@@ -44,6 +46,29 @@ export interface WildMinimapModel {
   tomas: { distance: number } | null;
   /** Moxie's day off: the run's clock and counts, the squirrels that are known, the rocks and the flags. */
   hunt: WildMinimapHunt | null;
+  /** Moxie Takes Point: the clock, the slide once it is found, and each of the four once Moxie has marked them. */
+  rescue: WildMinimapRescue | null;
+}
+
+export interface WildMinimapRescue {
+  clock: string;
+  /** All four are aboard, or the search is called off. */
+  over: boolean;
+  calledOff: boolean;
+  /** The slide and the landing site beside it: never before it has been seen from the air. */
+  slide: { outline: readonly Vec[]; deposit: readonly Vec[]; lz: Vec } | null;
+  /** Those Moxie has marked, where they are now. One nobody has found is not on the map. */
+  victims: { id: number; name: string; pos: Vec; status: VictimStatus }[];
+  found: number;
+  saved: number;
+  of: number;
+  /** The aircraft, while it is over this mountain. */
+  copter: { pos: Vec; landed: boolean } | null;
+  /** Playing Moxie: which way her nose or her ears point her, and how strongly. */
+  scent: { toward: Vec; strength: number; under: boolean } | null;
+  /** How far the other one is, and the landing site, from whoever is being played. */
+  partner: number;
+  site: number | null;
 }
 
 export interface WildMinimapHunt {
@@ -131,6 +156,22 @@ export function wildMinimapModel(
     partner: dist(at.lead, at.moxie),
     copter: dist(centre, LANDING_ZONES['valley-lz'].pos),
   } : null;
+  const pt = hd.point && hd.region === 'wild' ? hd.point : null;
+  const lead = pt ? pointer(pt.sense) : null;
+  const rescue: WildMinimapRescue | null = pt ? {
+    clock: pointClock(pt.left),
+    over: pt.phase === 'wrap-up' || pt.phase === 'over',
+    calledOff: pt.calledOff,
+    slide: pt.inSight ? { outline: pt.site.outline, deposit: pt.site.deposit, lz: pt.site.lz } : null,
+    victims: pt.victims.filter((v) => v.foundAt !== null && v.status !== 'saved').map((v) => ({ id: v.id, name: v.name, pos: { ...(v.outAt === null ? v.hole : v.pos) }, status: v.status })),
+    found: pt.victims.filter((v) => v.foundAt !== null).length,
+    saved: pt.saved,
+    of: pt.victims.length,
+    copter: hd.heli.region === 'wild' ? { pos: { ...hd.heli.pos }, landed: hd.heli.phase === 'landed' } : null,
+    scent: at.playing === 'moxie' && pt.phase === 'rescue' && lead && lead.toward && lead.strength > 0 ? { toward: { ...lead.toward }, strength: lead.strength, under: lead.under } : null,
+    partner: dist(at.lead, at.moxie),
+    site: pt.spotted ? dist(centre, pt.site.lz) : null,
+  } : null;
   return {
     window,
     centre: { ...centre },
@@ -149,6 +190,7 @@ export function wildMinimapModel(
     remaining,
     tomas,
     hunt,
+    rescue,
   };
 }
 
@@ -264,6 +306,61 @@ export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number
     ctx.strokeStyle = INK;
     ctx.stroke();
   };
+  if (m.rescue) {
+    const r = m.rescue;
+    if (r.slide) {
+      // The slide as it was seen from the air: the path, the debris, and the landing site beside its toe.
+      path(r.slide.outline);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(219,229,245,0.55)';
+      ctx.fill();
+      path(r.slide.deposit);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(150,170,210,0.85)';
+      ctx.fill();
+      ctx.strokeStyle = '#3d5890';
+      ctx.lineWidth = 1.6 * px;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(r.slide.lz.x, r.slide.lz.y, 6 * px, 0, Math.PI * 2);
+      ctx.fillStyle = AMBER;
+      ctx.fill();
+      ctx.lineWidth = 1.4 * px;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+    }
+    for (const v of r.victims) {
+      const under = v.status === 'found' || v.status === 'digging' || v.status === 'lost';
+      if (under) {
+        // Moxie's mark: dig here.
+        ctx.beginPath();
+        ctx.arc(v.pos.x, v.pos.y, 6 * px, 0, Math.PI * 2);
+        ctx.strokeStyle = RED;
+        ctx.lineWidth = 2.2 * px;
+        ctx.stroke();
+        dot(v.pos, 2.2, v.status === 'digging' ? AMBER : RED);
+      } else {
+        dot(v.pos, 3, TEAL);
+      }
+    }
+    if (r.copter) {
+      // The aircraft: a disc and its rotor.
+      const c = r.copter.pos;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 4.5 * px, 0, Math.PI * 2);
+      ctx.fillStyle = r.copter.landed ? '#f39a4a' : '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 1.4 * px;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(c.x - 8 * px, c.y - 8 * px);
+      ctx.lineTo(c.x + 8 * px, c.y + 8 * px);
+      ctx.moveTo(c.x - 8 * px, c.y + 8 * px);
+      ctx.lineTo(c.x + 8 * px, c.y - 8 * px);
+      ctx.stroke();
+    }
+  }
   for (const g of m.guests) dot(g.pos, 3, g.down ? RED : GUEST);
   if (m.hunt) {
     // Rocks by the line: a grey diamond that wants a flag, a red pennant once it has one.
@@ -340,7 +437,7 @@ export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number
   ctx.stroke();
   ctx.restore();
   // Her nose: a fan from her toward what she smells, wider and paler the fainter it is.
-  const scent = m.hunt?.scent;
+  const scent = m.hunt?.scent ?? m.rescue?.scent;
   if (scent) {
     const a = Math.atan2(scent.toward.y, scent.toward.x);
     const spread = 0.2 + 0.5 * (1 - scent.strength);
@@ -370,6 +467,13 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
     out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
     out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · Copter · ${far(m.hunt.copter)}`);
+    return out;
+  }
+  if (m.rescue) {
+    const r = m.rescue;
+    const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
+    out.push(`${r.calledOff ? 'Called off' : r.over ? 'All aboard' : r.clock} · found ${r.found}/${r.of} · saved ${r.saved}/${r.of}`);
+    out.push(r.slide ? `${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(r.partner)}${r.site !== null ? ` · Landing site · ${far(r.site)}` : ''}` : 'Slide not found yet');
     return out;
   }
   if (m.nextStop) out.push(`${m.nextStop.name} · ${Math.round(metres(m.nextStop.distance))} m`);

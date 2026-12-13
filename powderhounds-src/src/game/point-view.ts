@@ -1,0 +1,235 @@
+// MOXIE TAKES POINT as the scene draws it: the slide on the snow (the scoured track, the fracture across the top,
+// the debris where it stopped), the landing site beside it, Moxie's marks and the holes dug at them, whoever has
+// been dug out, and the two rescue sleds.
+//
+// What lies on the snow is drawn into the scene's own ground layer, in world coordinates, so the Classic map and
+// the follow camera both show it (chase/overlay.ts replays that layer onto the ground round whoever is played).
+// What stands up out of it is a sprite, stood on the snow by both. In the follow camera the sleds are solid
+// (chase/rescue-sled.ts, posed in vehicle-poses.ts) and their painted figures are left out.
+
+import type Phaser from 'phaser';
+import type { Vec } from '../sim/geometry';
+import { POINT, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
+import { SUPERSAMPLE } from './art/atlas';
+import { TOW, Trailer } from './vehicle-poses';
+
+type Img = Phaser.GameObjects.Image;
+type Gfx = Phaser.GameObjects.Graphics;
+
+export interface PointViewHost {
+  sprite(name: string, x: number, y: number, depth?: number): Img;
+  setFrame(img: Img, name: string): void;
+  /** A direction on the mountain as the player sees it on the screen. */
+  seen(facing: Vec): Vec;
+}
+
+const frac = (n: number): number => n - Math.floor(n);
+const noise = (a: number, b: number): number => frac(Math.sin(a * 127.1 + b * 311.7) * 43758.5453);
+
+/** The blocks the slide left: where each lies in the deposit, and how big. The same every frame for the same slide. */
+export function debrisBlocks(site: SlideSite, count = 90): { at: Vec; r: number; shade: number }[] {
+  const out: { at: Vec; r: number; shade: number }[] = [];
+  const from = POINT.slide.track + 0.04;
+  for (let i = 0; i < count; i++) {
+    const t = from + (0.985 - from) * noise(site.index + 1, i * 3 + 1);
+    const u = (noise(site.index + 7, i * 3 + 2) * 2 - 1) * 0.9;
+    out.push({ at: slidePoint(site, t, u), r: 4 + 9 * noise(site.index + 13, i * 3 + 3) ** 1.6, shade: noise(i, site.index) });
+  }
+  return out;
+}
+
+const HOLE_OPEN = (v: Victim): boolean => v.outAt !== null;
+const MARKED = (v: Victim): boolean => v.foundAt !== null && v.outAt === null;
+
+/**
+ * The slide and everything on it that lies flat, drawn into `g` over whatever is there. `px` is a screen pixel in
+ * world units, so lines keep a readable weight on the map.
+ */
+export function drawPointGround(g: Gfx, point: PointState, view: { time: number; px: number; still: boolean; blocks: readonly { at: Vec; r: number; shade: number }[] }): void {
+  const { site } = point;
+  const { px, time } = view;
+  const line = (w: number): number => Math.max(w, w * 0.45 * px);
+  // The path it ran: scoured, a shade bluer than the snow beside it, with the lines the flow left down it.
+  // It has to read from the aircraft in falling snow, so it is a good deal greyer than fresh snow ever is.
+  g.fillStyle(0xbcc6d6, 0.78);
+  g.fillPoints(site.outline as Phaser.Types.Math.Vector2Like[], true);
+  for (const u of [-0.72, -0.4, -0.1, 0.2, 0.48, 0.76]) {
+    const streak: Vec[] = [];
+    for (let t = 0.05; t <= 0.9; t += 0.05) streak.push(slidePoint(site, t, u + 0.05 * Math.sin(t * 9 + u * 5)));
+    g.lineStyle(line(5), 0x8d9bb5, 0.6);
+    g.strokePoints(streak as Phaser.Types.Math.Vector2Like[], false);
+    g.lineStyle(line(2), 0xf1f6ff, 0.7);
+    g.strokePoints(streak.map((q) => ({ x: q.x + line(4), y: q.y })) as Phaser.Types.Math.Vector2Like[], false);
+  }
+  g.lineStyle(line(4), 0x66789c, 0.85);
+  g.strokePoints(site.outline as Phaser.Types.Math.Vector2Like[], true);
+  // Where it stopped: the pile, rougher and greyer, and the blocks in it, each with its shadow downhill.
+  g.fillStyle(0xa3afc6, 0.95);
+  g.fillPoints(site.deposit as Phaser.Types.Math.Vector2Like[], true);
+  for (const b of view.blocks) {
+    g.fillStyle(0x3d527f, 0.7);
+    g.fillCircle(b.at.x + b.r * 0.45, b.at.y + b.r * 0.5, b.r * 1.05);
+    g.fillStyle(b.shade > 0.5 ? 0xd4dff2 : 0xf6f9ff, 0.96);
+    g.fillCircle(b.at.x, b.at.y, b.r);
+  }
+  g.lineStyle(line(5), 0x4f6088, 0.95);
+  g.strokePoints(site.deposit as Phaser.Types.Math.Vector2Like[], true);
+  // The fracture across the top: the wall the slab broke away from, in shadow.
+  g.lineStyle(line(9), 0x2f4168, 0.9);
+  g.strokePoints(site.crownLine as Phaser.Types.Math.Vector2Like[], false);
+  g.lineStyle(line(3), 0xf4f8ff, 0.95);
+  g.strokePoints(site.crownLine.map((p) => ({ x: p.x, y: p.y - line(5) })) as Phaser.Types.Math.Vector2Like[], false);
+
+  // The landing site beside the toe, once there is somebody to put down on it.
+  if (point.spotted) {
+    const lz = site.lz;
+    g.lineStyle(line(5), 0xffb02e, 0.92);
+    g.strokeCircle(lz.x, lz.y, 58);
+    g.lineStyle(line(7), 0xffb02e, 0.92);
+    g.lineBetween(lz.x - 17, lz.y - 22, lz.x - 17, lz.y + 22);
+    g.lineBetween(lz.x + 17, lz.y - 22, lz.x + 17, lz.y + 22);
+    g.lineBetween(lz.x - 17, lz.y, lz.x + 17, lz.y);
+    // Where whoever is dug out waits for the aircraft.
+    const a = stageSpot(site, 0);
+    const b = stageSpot(site, point.victims.length - 1);
+    g.lineStyle(line(3), 0x1f9d8b, 0.85);
+    g.strokeRect(Math.min(a.x, b.x) - 16, a.y - 13, Math.abs(a.x - b.x) + 32, 26);
+  }
+
+  const pulse = view.still ? 0.5 : 0.5 + 0.5 * Math.sin(time * 4.5);
+  for (const v of point.victims) {
+    const { x, y } = v.hole;
+    if (HOLE_OPEN(v) || v.dig > 0) {
+      // The hole: deeper and wider as it goes down, with what came out of it thrown downhill.
+      const k = HOLE_OPEN(v) ? 1 : v.dig;
+      const r = 9 + 15 * k;
+      g.fillStyle(0xf2f6fd, 0.95);
+      g.fillCircle(x + r * 0.9, y + r * 0.75, r * 0.8);
+      g.fillCircle(x - r * 0.8, y + r * 0.85, r * 0.6);
+      g.fillStyle(0x51699c, 0.92);
+      g.fillCircle(x, y, r);
+      g.fillStyle(0x2f4168, 0.9);
+      g.fillCircle(x, y + r * 0.12, r * 0.68);
+    }
+    if (!MARKED(v)) continue;
+    // Moxie's mark: dig here. It beats until somebody is digging, and shows how far down they are.
+    const digging = v.status === 'digging';
+    g.lineStyle(line(4), 0xe5484d, digging ? 0.9 : 0.6 + 0.4 * pulse);
+    g.strokeCircle(x, y, digging ? 34 : 30 + 5 * pulse);
+    if (v.dig > 0) {
+      g.lineStyle(line(6), 0xffb02e, 0.95);
+      g.beginPath();
+      g.arc(x, y, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * v.dig, false);
+      g.strokePath();
+    }
+  }
+}
+
+interface SledShown {
+  img: Img;
+  trail: Trailer;
+  frame: string;
+}
+
+export class PointView {
+  private readonly flags = new Map<number, Img>();
+  private readonly bodies = new Map<number, { img: Img; frame: string }>();
+  private readonly sleds = new Map<RescuerId, SledShown>();
+  private blocksOf: SlideSite | null = null;
+  private blocksList: { at: Vec; r: number; shade: number }[] = [];
+  /** What was drawn this frame, for the browser checks. */
+  drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
+
+  constructor(private readonly host: PointViewHost) {}
+
+  blocks(site: SlideSite): readonly { at: Vec; r: number; shade: number }[] {
+    if (this.blocksOf !== site) {
+      this.blocksOf = site;
+      this.blocksList = debrisBlocks(site);
+    }
+    return this.blocksList;
+  }
+
+  /**
+   * `figure` is the scale people are drawn at and `machine` the scale a sled is. `solidSleds`: the follow camera
+   * has built the sleds as solid figures, so their painted ones are left out.
+   */
+  sync(view: { point: PointState; figure: number; machine: number; solidSleds: boolean; onSnow: boolean }): void {
+    const { point, figure, machine } = view;
+    const host = this.host;
+    const drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
+    const shown = view.onSnow && point.inSight;
+    for (const v of point.victims) {
+      // Her mark is a red pennant on a wand, from the moment she makes it until they are out of the hole.
+      let flag = this.flags.get(v.id);
+      const marked = shown && MARKED(v);
+      if (marked && !flag) {
+        flag = host.sprite('flag-rock', v.hole.x + 20, v.hole.y - 14, v.hole.y - 14);
+        this.flags.set(v.id, flag);
+      }
+      if (flag) {
+        flag.setVisible(marked).setScale(figure / SUPERSAMPLE);
+        if (marked) drawn.flags++;
+      }
+      // Out of the snow they lie by the hole while they are wrapped; at the landing site they wait in a bivvy bag.
+      const frame = !shown ? null : v.status === 'out' ? 'patient' : v.status === 'staged' ? 'sheltered' : null;
+      let body = this.bodies.get(v.id);
+      if (frame && !body) {
+        body = { img: host.sprite(frame, v.pos.x, v.pos.y), frame };
+        this.bodies.set(v.id, body);
+      }
+      if (body) {
+        body.img.setVisible(!!frame);
+        if (frame) {
+          if (body.frame !== frame) {
+            body.frame = frame;
+            host.setFrame(body.img, frame);
+          }
+          const at = v.status === 'out' ? { x: v.hole.x - 4, y: v.hole.y + 30 } : v.pos;
+          body.img.setPosition(at.x, at.y).setDepth(at.y).setScale(figure / SUPERSAMPLE);
+          drawn.bodies++;
+        }
+      }
+    }
+    for (const id of ['lead', 'tomas'] as const) {
+      const r = point.rescuers[id];
+      let sled = this.sleds.get(id);
+      const out = shown && (point.phase === 'rescue' || point.phase === 'wrap-up');
+      if (!out) {
+        if (sled) {
+          sled.img.setVisible(false);
+          sled.trail.drop();
+        }
+        continue;
+      }
+      if (!sled) {
+        sled = { img: host.sprite('sled-empty', r.pos.x, r.pos.y), trail: new Trailer(), frame: 'sled-empty' };
+        this.sleds.set(id, sled);
+      }
+      const facing = Math.atan2(r.facing.y, r.facing.x);
+      sled.trail.follow(r.pos.x - Math.cos(facing) * TOW.reach, r.pos.y - Math.sin(facing) * TOW.reach, TOW.rope, facing, false);
+      const frame = r.carrying !== null ? 'sled' : 'sled-empty';
+      if (sled.frame !== frame) {
+        sled.frame = frame;
+        host.setFrame(sled.img, frame);
+      }
+      const nose = host.seen({ x: Math.cos(sled.trail.heading), y: Math.sin(sled.trail.heading) });
+      sled.img.setPosition(sled.trail.x, sled.trail.y).setDepth(sled.trail.y).setScale(((nose.x < 0 ? -1 : 1) * machine) / SUPERSAMPLE, machine / SUPERSAMPLE).setVisible(!view.solidSleds);
+      drawn.sleds++;
+      if (r.carrying !== null) drawn.loaded++;
+    }
+    this.drawn = drawn;
+  }
+
+  clear(): void {
+    for (const f of this.flags.values()) f.destroy();
+    this.flags.clear();
+    for (const b of this.bodies.values()) b.img.destroy();
+    this.bodies.clear();
+    for (const s of this.sleds.values()) s.img.destroy();
+    this.sleds.clear();
+    this.blocksOf = null;
+    this.blocksList = [];
+    this.drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
+  }
+}

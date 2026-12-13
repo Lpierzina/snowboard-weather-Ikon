@@ -37,6 +37,7 @@ import { drawNavMinimap, minimapWindow } from '../game/nav-overlay';
 import { WILD_MINIMAP_ZOOMS, drawWildMinimap, wildMinimapModel, wildMinimapText, type WildMinimapModel } from './wild-minimap';
 import { ScentMemory, drawScentHud, scentHudModel } from './scent-hud';
 import { toMetres } from '../sim/units';
+import { pointer } from '../sim/point-rescue';
 import { navCard, navRow } from './nav-panels';
 import { catDashLine } from './cat-panels';
 import './nav.css';
@@ -1082,6 +1083,7 @@ export class Hud {
     const report = app.scentHud;
     const hd = app.heli?.hd ?? null;
     const hunt = hd?.hunt && hd.region === 'wild' ? hd.hunt : null;
+    const point = hd?.point && hd.region === 'wild' && (hd.point.phase === 'rescue' || hd.point.phase === 'wrap-up') ? hd.point : null;
     const out = app.playingMoxie && app.view === 'field' && !app.modal && !app.title && s.phase !== 'briefing' && s.phase !== 'muster' && s.phase !== 'debrief'
       && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort'));
     if (!out) {
@@ -1100,11 +1102,17 @@ export class Hud {
     const now = s.clock.shift;
     const noseDown = d.gait === 'sniff' || d.gait === 'dig' || d.clue > 0 || d.digProgress > 0;
     // Only a search is remembered: a squirrel moves, and the rules already say where it is.
-    if (!hunt && noseDown && !s.paused) this.nose.note(s.moxie.pos, d.clue, now);
+    if (!hunt && !point && noseDown && !s.paused) this.nose.note(s.moxie.pos, d.clue, now);
+    const nose = point ? pointer(point.sense) : null;
     const model = scentHudModel({
       now, pos: s.moxie.pos, facing: s.moxie.facing, noseDown, clue: d.clue, dig: d.digProgress,
       investigate: /Investigate/.test(d.interaction),
       hunt: hunt ? { strength: hunt.scent.strength, toward: hunt.scent.toward, distance: hunt.scent.distance, under: hunt.scent.under, over: hunt.over } : null,
+      rescue: point && nose ? {
+        what: nose.what, strength: nose.strength, toward: nose.toward, distance: nose.distance, under: nose.under,
+        left: point.victims.filter((v) => v.status === 'buried').length, over: point.phase !== 'rescue' && !/Digging for/.test(d.interaction),
+        helping: /Digging for/.test(d.interaction),
+      } : null,
       memory: this.nose,
     });
     report.shown = model.presence > 0;

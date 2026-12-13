@@ -35,3 +35,39 @@ export function saveLearned(storage: KeyValueStorage | null, learned: readonly E
 export function resetLearned(storage: KeyValueStorage | null): boolean {
   return saveLearned(storage, []);
 }
+
+// --- Moxie takes point: how many times the rescue has been played here ----------------
+
+export const POINT_PLAYS_KEY = 'powderhounds.heliDrop.pointPlays';
+
+let pointPlays = 0;
+
+/**
+ * Which play of the rescue this is on this device, counted from 0, and the count moved on by one. The slide comes
+ * down somewhere else for every number. Storage that is missing, or refuses, leaves the count to this page alone.
+ */
+export function nextPointPlay(storage: KeyValueStorage | null): number {
+  let n = pointPlays;
+  if (storage) {
+    try {
+      const kept = Number(storage.getItem(POINT_PLAYS_KEY) ?? '0');
+      if (Number.isFinite(kept) && kept >= 0) n = Math.max(n, Math.floor(kept));
+    } catch {
+      // Private browsing, or storage switched off: this page's own count does.
+    }
+  }
+  pointPlays = n + 1;
+  if (storage) {
+    try {
+      storage.setItem(POINT_PLAYS_KEY, String(n + 1));
+    } catch {
+      // Nothing to do: the next play on this page still moves on.
+    }
+  }
+  return n;
+}
+
+/** For tests: this page's own count, back to nothing. */
+export function resetPointPlays(): void {
+  pointPlays = 0;
+}

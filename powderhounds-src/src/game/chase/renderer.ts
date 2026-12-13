@@ -64,6 +64,8 @@ export interface ChaseFrame {
   haze?: number;
   /** Flakes to draw, and how far the air has carried them since the last frame: east, south, up. */
   flakes: number;
+  /** How big a flake is against the usual: 1, or more in the thick of a blizzard. Left out, 1. */
+  flakeSize?: number;
   drift: { x: number; y: number; z: number };
   subject: { x: number; y: number; h: number };
   dog: { x: number; y: number; ground: number; heading: number; shadow: number; mesh: DogMesh | null };
@@ -122,7 +124,7 @@ const QUAD = 22;
 const SPRITE_VERTEX = 9;
 const MAX_QUADS = 2600;
 const CHUNK = 32;
-const MAX_FLAKES = 2200;
+const MAX_FLAKES = 3600;
 const SNOW_BOX = [560, 560, 280] as const;
 
 class Program {
@@ -1397,7 +1399,7 @@ export class ChaseRenderer {
       const ahead = SNOW_BOX[0] * 0.36;
       gl.uniform3f(this.snow.u('uCentre'), rig.eye[0] + rig.forward[0] * ahead, rig.eye[1] + rig.forward[1] * ahead, rig.eye[2] + rig.forward[2] * ahead);
       gl.uniform3f(this.snow.u('uForward'), rig.forward[0], rig.forward[1], rig.forward[2]);
-      gl.uniform1f(this.snow.u('uPoint'), rig.pixelsPerUnit(1) * dpr);
+      gl.uniform1f(this.snow.u('uPoint'), rig.pixelsPerUnit(1) * dpr * (frame.flakeSize ?? 1));
       gl.uniform1f(this.snow.u('uStrength'), 0.85 - 0.2 * storm);
       gl.bindVertexArray(this.snowVao);
       gl.drawArrays(gl.POINTS, 0, flakes);

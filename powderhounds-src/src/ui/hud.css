@@ -1799,6 +1799,76 @@ button:focus-visible {
 .heli__scent {
   margin: 2px 0;
 }
+/* Moxie takes point: the four under the snow, one line each, and the clock going red in the last two minutes. */
+.heli__victims {
+  margin: 3px 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+}
+.heli__victim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.heli__victim > span:not(.chip) {
+  opacity: 0.8;
+  font-size: 0.92em;
+}
+.heli__victim .chip {
+  margin-left: auto;
+  font-size: 11px;
+  white-space: normal;
+}
+.heli__victim[data-status="saved"] {
+  opacity: 0.7;
+}
+.heli__late {
+  color: #ff8a8e;
+}
+.heli__sig--radio {
+  border-color: rgba(122, 184, 255, 0.8);
+}
+.heli__sig--whistle {
+  border-color: rgba(255, 210, 122, 0.8);
+}
+.heli__sig--voice {
+  border-color: rgba(255, 138, 142, 0.8);
+}
+.heli__rescued {
+  width: 100%;
+  margin: 6px 0;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.heli__rescued th,
+.heli__rescued td {
+  padding: 3px 5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+.heli__rescued td:last-child {
+  white-space: normal;
+}
+.heli__rescued thead th {
+  border-top: 0;
+  opacity: 0.75;
+  font-weight: 600;
+}
+.heli__rescued tr[data-status="lost"] td:last-child {
+  color: #ff8a8e;
+}
+.heli__rescued tr[data-status="saved"] td:last-child {
+  color: #49d6c4;
+}
 .heli__row {
   display: flex;
   flex-wrap: wrap;

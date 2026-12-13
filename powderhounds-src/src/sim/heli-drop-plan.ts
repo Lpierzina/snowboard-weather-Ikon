@@ -8,7 +8,7 @@
 import type { Vec } from './geometry';
 import type { RegionId } from './region';
 import { stream } from './rng';
-import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isMoxieDay, isTomasDay } from './scenario';
+import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isMoxieDay, isPointDay, isTomasDay } from './scenario';
 import type { RiderKind } from './types';
 import type { LandingZone, LandingZoneId, WildRouteId } from './wild-mountain';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_ROUTE_IDS, wildElevation } from './wild-mountain';
@@ -115,10 +115,10 @@ export const TOMAS_STYLE: RiderStyle = {
 };
 
 /** On a Keep Up with Tomas day the only other rider is Tomas: kit checked by himself, already at the pad. */
-function tomasRider(): HeliGuestDef {
+function tomasRider(rescue = false): HeliGuestDef {
   return {
     id: 0, name: 'Tomas', kind: 'ski', ability: 'expert', outfit: 0, look: 'tomas',
-    note: 'Patrol, day off. Skis fast and airs everything. Keep up.', pace: 1, style: TOMAS_STYLE,
+    note: rescue ? 'Patrol. Shovel, rescue sled, and a strong back.' : 'Patrol, day off. Skis fast and airs everything. Keep up.', pace: 1, style: TOMAS_STYLE,
     kit: { transceiverBattery: 96, transceiverMode: 'send', helmetFastened: true, radioChannel: TRIP_CHANNEL },
     arrives: { x: HELIPAD.muster.x + 24, y: HELIPAD.muster.y + 8 }, arrivesAfter: 0,
   };
@@ -126,7 +126,8 @@ function tomasRider(): HeliGuestDef {
 
 export function heliGuests(seed: string): HeliGuestDef[] {
   const key = seed.trim().toUpperCase();
-  if (isTomasDay(key)) return [tomasRider()];
+  // Tomas rides with the Lead and Moxie on a rescue as he does on his day off: crew, his own kit seen to.
+  if (isTomasDay(key) || isPointDay(key)) return [tomasRider(isPointDay(key))];
   // Moxie's day off: the Lead and Moxie, and nobody to look after.
   if (isMoxieDay(key)) return [];
   // The canonical heli day and the expert day fly four expert riders. The storm day and drawn seeds keep two strong
