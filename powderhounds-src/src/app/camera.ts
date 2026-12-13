@@ -23,6 +23,7 @@
 import { droneAirborne, droneStatus } from '../sim/drone';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist, smoothstep } from '../sim/geometry';
+import { atTheSlide } from '../sim/point-rescue';
 import { LANDMARKS, ZONES } from '../sim/resort';
 import { bandWords } from '../sim/search';
 import { TOURS } from '../sim/tours';
@@ -124,7 +125,7 @@ function leadLine(s: MissionState): string {
   if (s.phase === 'muster') return def && def.backcountry.length > 0 ? `At ${def.startName}, reading the upper route` : `At ${def?.startName ?? 'the top'}, at the front of the group`;
   if (p.mode === 'ski') return s.tour?.committed ? 'On skis, leading the group outside the resort' : s.heliDrop?.tomasDay ? 'On skis, chasing Tomas' : s.heliDrop?.moxieDay ? 'On skis, flagging rocks' : 'On skis, leading the group';
   const point = s.heliDrop?.point;
-  if (point && p.mode === 'foot' && (point.phase === 'rescue' || point.phase === 'wrap-up')) return point.rescuers.lead.status || 'On the debris, with the rescue sled';
+  if (point && p.mode === 'foot' && atTheSlide(point)) return point.rescuers.lead.status || 'On the debris, with the rescue sled';
   return p.mode === 'foot' ? 'On foot' : p.mode === 'snowmobile' ? 'On the snowmobile' : p.mode === 'towing' ? 'Towing the rescue sled' : 'Driving the snowcat';
 }
 

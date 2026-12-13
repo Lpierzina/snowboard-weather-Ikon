@@ -284,6 +284,11 @@ export class HuntView {
     return this.flags.size;
   }
 
+  /** The Lead's flags as they stand: the follow camera builds each one solid, and leaves its painted figure out. */
+  get standing(): ReadonlyMap<number, Img> {
+    return this.flags;
+  }
+
   clear(): void {
     for (const { img, shadow, chirp } of this.shown.values()) {
       img.destroy();

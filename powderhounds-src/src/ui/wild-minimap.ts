@@ -74,6 +74,8 @@ export interface WildMinimapRescue {
 export interface WildMinimapHunt {
   clock: string;
   over: boolean;
+  /** The bonus round after a rescue: nothing to reach and no rocks, and the copter is the one at the slide. */
+  bonus: boolean;
   /** The last minute of the run. */
   frenzy: boolean;
   treed: number;
@@ -142,6 +144,7 @@ export function wildMinimapModel(
   const hunt: WildMinimapHunt | null = run && hd.region === 'wild' ? {
     clock: huntClock(run.left),
     over: run.over,
+    bonus: run.bonus,
     frenzy: run.frenzy,
     treed: run.treed,
     goal: HUNT.goal,
@@ -154,13 +157,13 @@ export function wildMinimapModel(
     rocks: run.rocks.filter((r) => r.flagged || at.playing === 'lead').map((r) => ({ id: r.id, pos: { ...r.pos }, flagged: r.flagged })),
     scent: at.playing === 'moxie' && !run.over && run.scent.strength > 0 && run.scent.toward ? { toward: { ...run.scent.toward }, strength: run.scent.strength, under: run.scent.under } : null,
     partner: dist(at.lead, at.moxie),
-    copter: dist(centre, LANDING_ZONES['valley-lz'].pos),
+    copter: dist(centre, run.bonus && hd.point ? hd.point.site.lz : LANDING_ZONES['valley-lz'].pos),
   } : null;
   const pt = hd.point && hd.region === 'wild' ? hd.point : null;
   const lead = pt ? pointer(pt.sense) : null;
   const rescue: WildMinimapRescue | null = pt ? {
     clock: pointClock(pt.left),
-    over: pt.phase === 'wrap-up' || pt.phase === 'over',
+    over: pt.phase === 'bonus' || pt.phase === 'wrap-up' || pt.phase === 'over',
     calledOff: pt.calledOff,
     slide: pt.inSight ? { outline: pt.site.outline, deposit: pt.site.deposit, lz: pt.site.lz } : null,
     victims: pt.victims.filter((v) => v.foundAt !== null && v.status !== 'saved').map((v) => ({ id: v.id, name: v.name, pos: { ...(v.outAt === null ? v.hole : v.pos) }, status: v.status })),
@@ -465,8 +468,9 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
   if (m.tomas) out.push(`Tomas · ${Math.round(metres(m.tomas.distance))} m away`);
   if (m.hunt) {
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
-    out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
-    out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · Copter · ${far(m.hunt.copter)}`);
+    if (m.hunt.bonus) out.push(`${m.hunt.over ? 'Time to go' : `Bonus · ${m.hunt.clock}`} · treed ${m.hunt.treed} · all four out`);
+    else out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
+    out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · ${m.hunt.bonus ? 'Landing site' : 'Copter'} · ${far(m.hunt.copter)}`);
     return out;
   }
   if (m.rescue) {

@@ -2,8 +2,10 @@
 // the call-out at the helipad with the player as Moxie, Load up, the air search along the tree line with nothing on
 // the snow until the slide is near enough to pick out, her bark, the landing beside the debris, then the rescue: her
 // nose and ears on the scent ring, a find, the Lead and Tomas digging at her mark, a sled towed to the landing site,
-// the aircraft lifting one at a time, a turn as the Lead, the storm closing in, the last lift, the rescue's screen
-// and the debrief. Then the same call-out played again, where the slide is somewhere else, with Moxie left sitting:
+// the aircraft lifting one at a time, a turn as the Lead, the storm closing in, the last lift, the bonus round in the
+// timber under the slide (squirrels, until the party goes home), the rescue's screen and the debrief. In the follow
+// camera her flags, whoever is dug out and the snow out of each hole are solid, and the mountain's painted trees
+// are left out of it. Then the same call-out played again, where the slide is somewhere else, with Moxie left sitting:
 // the ten minutes run out and the search is called off. `--captures DIR` saves a picture of each.
 //   node scripts/heli-point-check.mjs --url http://127.0.0.1:5173/powderhounds/ [--captures DIR]
 import assert from 'node:assert/strict';
@@ -50,7 +52,7 @@ const shot = async (name) => {
     process.exit(0);
   }
 };
-const perf = () => page.evaluate(() => { const p = window.__powderhounds.fieldPerformance; return { chase: p.chase && { active: p.chase.active, subject: p.chase.subject }, point: p.point }; });
+const perf = () => page.evaluate(() => { const p = window.__powderhounds.fieldPerformance; return { chase: p.chase && { active: p.chase.active, subject: p.chase.subject }, point: p.point, hunt: p.hunt, follow: p.follow }; });
 const rescue = () => fixture(() => {
   const sim = window.__powderhoundsFixture; const p = sim.hd.point; const s = sim.state;
   return {
@@ -99,7 +101,14 @@ const installBot = () => fixture(async () => {
     if (hd.stage !== 'descent') return;
     if (s.control.owner === 'moxie') {
       if (window.__bot === 'idle') { sim.setDogInput({ x: 0, y: 0 }); return; }
-      if (p.phase !== 'rescue') { const d = unit(m.pos, hd.heli.pos); sim.setDogInput({ x: d.x, y: d.y }); return; }
+      if (p.phase === 'bonus' && window.__bot !== 'home') {
+        // The bonus round: after the nearest squirrel that is not up a tree yet.
+        const left = hd.hunt.squirrels.filter((q) => q.mode !== 'treed').sort((a, b) => D(a.pos, m.pos) - D(b.pos, m.pos));
+        const d = left.length ? unit(m.pos, left[0].pos) : { x: 0, y: 0 };
+        sim.setDogInput({ x: d.x, y: d.y, sprint: true });
+        return;
+      }
+      if (p.phase !== 'rescue') { const d = unit(m.pos, hd.heli.pos); sim.setDogInput({ x: d.x, y: d.y, sprint: p.phase === 'bonus' }); return; }
       const at = pointer(p.sense);
       let to = p.site.casts[cast % p.site.casts.length];
       if (D(m.pos, to) < 34) cast++;
@@ -260,6 +269,14 @@ assert.equal(found1.length >= 1, true);
 assert.match(await text('.heli__point'), /Found [1-4] of 4/);
 assert.ok((await perf()).point.flags >= 1, 'her mark is flagged on the snow');
 assert.match(await minimap(), /found [1-4]\/4/);
+// In the follow camera her flag is a thing stood in the snow, not a picture of one; the mountain's painted trees and
+// rocks are left out of the picture (the camera stands each up itself); and nothing on the snow is drawn as a marker
+// over whatever is in front of it.
+let seen = await perf();
+assert.ok(seen.chase?.active, 'Moxie is in the follow camera on the debris');
+assert.ok(seen.point.solid >= 1, `her flag is solid in the follow camera: ${JSON.stringify(seen.point)}`);
+assert.ok(seen.follow.leftOut > 0, `the painted trees and rocks are left out of the follow camera: ${JSON.stringify(seen.follow)}`);
+assert.ok(seen.follow.onTop < 40, `nothing on the snow is drawn over everything: ${JSON.stringify(seen.follow)}`);
 await shot('p06-found');
 await release();
 
@@ -274,6 +291,9 @@ assert.match(await text('.heli__point'), /You cannot find them: she can/);
 assert.match(await text('.heli__point'), /Digging \d+%/);
 assert.match(await page.locator('.party').first().textContent(), /Digging/);
 assert.equal(await fixture(() => window.__powderhoundsFixture.abilities().some((a) => a.ok)), false, 'no probe and no transceiver search: there is nothing under the snow for them to hear');
+// The flag, and the two heaps of what has come out of the hole so far.
+seen = await perf();
+assert.ok(seen.point.solid >= 3, `the flag and the snow thrown out of the hole are solid: ${JSON.stringify(seen.point)}`);
 await shot('p07-lead-digging');
 await release();
 
@@ -293,7 +313,9 @@ await holdWhen((sim) => { const l = sim.hd.point.lift; return l.phase === 'loadi
 r = await rescue();
 assert.equal(r.lift, 'loading');
 assert.match(await text('[data-point-lift]'), /Loading \w+ · one at a time/);
-assert.ok((await perf()).point.bodies >= 1, 'whoever is waiting for the aircraft is drawn at the landing site');
+seen = await perf();
+assert.ok(seen.point.bodies >= 1, 'whoever is waiting for the aircraft is drawn at the landing site');
+assert.ok(seen.point.solid >= seen.point.bodies + seen.point.flags, `and is solid in the follow camera, like the flags: ${JSON.stringify(seen.point)}`);
 await shot('p09-lift');
 await fixture(() => { window.__bot = 'moxie'; });
 await release();
@@ -321,14 +343,64 @@ assert.equal(nose.title, 'Digging');
 await shot('p11-moxie-digs');
 await release();
 
+// ======================================================================================
+// All four aboard with weather to spare: the bonus round
+// ======================================================================================
+// The last of them goes down to the aid tent like the others, and until the storm shuts the mountain the timber
+// under the slide is hers.
+const bonus = () => fixture(() => {
+  const sim = window.__powderhoundsFixture; const h = sim.hd.hunt; const p = sim.hd.point;
+  return { phase: p.phase, left: p.left, seconds: p.seconds, ended: p.bonus?.ended ?? null, hunt: h && { bonus: h.bonus, over: h.over, treed: h.treed, squirrels: h.squirrels.length, kinds: [...new Set(h.squirrels.map((q) => q.kind))].length } };
+});
+await holdWhen((sim) => sim.hd.point.phase === 'bonus' && sim.hd.point.lift.phase === 'outbound' && sim.hd.heli.phase !== 'landed', 'the bonus round', 400_000);
+let b = await bonus();
+assert.equal((await rescue()).saved, 4);
+assert.ok(b.hunt && b.hunt.bonus && !b.hunt.over && b.hunt.treed === 0 && b.hunt.squirrels >= 10 && b.hunt.kinds === 3, JSON.stringify(b));
+assert.ok(b.left > 40, `weather to spare: ${b.left}`);
+assert.match(await text('.heli__point'), /All four are out · \d:\d\d of weather left/);
+assert.match(await text('[data-point-bonus]'), /Bonus Squirrels treed 0/);
+assert.match(await text('.heli__point'), /run back to it to finish early/);
+assert.match(await text('.clock'), /Bonus · treed 0 ?\d:\d\d/);
+assert.match(await minimap(), /Bonus · \d:\d\d · treed 0 · all four out/);
+await shot('p11b-bonus-start');
+await release();
+
+// Down into the trees: one up a trunk, with Moxie under it.
+await holdWhen((sim) => { const h = sim.hd.hunt; const m = sim.state.moxie.pos; return !!h && h.treed >= 1 && h.squirrels.some((q) => q.mode === 'treed' && Math.hypot(q.pos.x - m.x, q.pos.y - m.y) < 110); }, 'a squirrel treed', 300_000);
+b = await bonus();
+assert.equal(b.phase, 'bonus');
+assert.ok(b.hunt.treed >= 1, JSON.stringify(b));
+assert.match(await text('[data-bonus-treed]'), /^[1-9]\d*$/);
+assert.match(await text('.clock'), /Bonus · treed [1-9]/);
+seen = await perf();
+assert.ok(seen.hunt.squirrels >= 1, `the squirrels are drawn: ${JSON.stringify(seen.hunt)}`);
+assert.ok(seen.hunt.solid >= 1, `and solid in the follow camera: ${JSON.stringify(seen.hunt)}`);
+assert.ok(seen.follow.leftOut > 0 && seen.follow.onTop < 40, `in the timber, every tree is stood up once and nothing is drawn over everything: ${JSON.stringify(seen.follow)}`);
+nose = await page.evaluate(() => window.__powderhounds.scentHud);
+assert.equal(nose.mode, 'hunt', 'her nose is on squirrels now');
+await shot('p11c-bonus-treed');
+await release();
+
+// A few more, and home once the aircraft is back on the pad: running back to it ends the round early.
+await holdWhen((sim) => { const p = sim.hd.point; return p.phase !== 'bonus' || (sim.hd.hunt.treed >= 3 && p.lift.phase === 'pad' && sim.hd.heli.at === 'slide-lz' && sim.hd.heli.phase === 'landed'); }, 'three treed and the aircraft back', 300_000);
+b = await bonus();
+console.log('bonus', JSON.stringify(b));
+assert.ok(b.hunt.treed >= 3, JSON.stringify(b));
+await shot('p11d-bonus-timber');
+await fixture(() => { window.__bot = 'home'; });
+await release();
+
 // The last of them aboard.
 await until(() => window.__powderhoundsFixture.hd.stage === 'complete', 400_000);
 await page.waitForTimeout(1500);
 const run = await fixture(() => window.__powderhoundsFixture.hd.runs[0].point);
-console.log('play 1', JSON.stringify({ saved: run.saved, seconds: Math.round(run.seconds), spottedAt: Math.round(run.spottedAt), by: run.spottedBy, where: run.where, victims: run.victims.map((v) => `${v.name} ${Math.round(v.foundAt)}/${Math.round(v.outAt)}/${Math.round(v.savedAt)}`) }));
+console.log('play 1', JSON.stringify({ saved: run.saved, seconds: Math.round(run.seconds), spottedAt: Math.round(run.spottedAt), by: run.spottedBy, where: run.where, bonus: run.bonus, victims: run.victims.map((v) => `${v.name} ${Math.round(v.foundAt)}/${Math.round(v.outAt)}/${Math.round(v.savedAt)}`) }));
 assert.ok(run.allSaved && run.saved === 4 && !run.calledOff && run.seconds < 600 && run.spottedBy === 'moxie', JSON.stringify(run));
+assert.ok(run.bonus && run.bonus.treed >= 3 && ['early', 'all', 'storm'].includes(run.bonus.ended), JSON.stringify(run.bonus));
 assert.match(await text('.heli__complete h2'), /^ALL FOUR SAVED — \d:\d\d TO SPARE$/);
 assert.match(await text('.heli__complete'), /Found by Moxie ?4 of 4/);
+assert.match(await text('[data-point-bonus-result]'), /Bonus: squirrels treed ?\d+ in \d:\d\d/);
+assert.equal(await fixture(() => window.__powderhoundsFixture.hd.hunt), null, 'the squirrels have the timber to themselves again');
 assert.equal(await page.locator('.heli__rescued tbody tr[data-status="saved"]').count(), 4);
 assert.match(await text('.clock'), /All four out/);
 await shot('p12-all-saved');
@@ -341,6 +413,7 @@ await page.waitForTimeout(800);
 assert.match(await text('.debrief--heli'), /MOXIE TAKES POINT/);
 assert.match(await text('.debrief--heli'), /All four found, dug out and flown out, with \d:\d\d to spare/);
 assert.match(await text('.debrief__total'), /4\/4 ?Flown out/);
+assert.match(await text('.debrief--heli'), /Bonus: squirrels treed ?\d+/);
 await shot('p13-debrief');
 
 // ======================================================================================

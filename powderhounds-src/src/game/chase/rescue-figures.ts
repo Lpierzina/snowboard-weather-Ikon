@@ -1,0 +1,311 @@
+// What stands and lies on the snow of a rescue, as solid figures for the follow camera: the red pennant on its wand
+// that marks where Moxie says to dig (and the Lead's flags by the rocks on her day off), whoever has been dug out and
+// lies wrapped by the hole, whoever waits at the landing site in a bivvy bag, and the snow thrown out of a hole.
+// Like Moxie, the riders and the squirrels they are lit triangles, seen from wherever the camera stands, so a flag
+// is a flag from behind it and a patient is somebody lying there, not a card turned to the lens.
+//
+// Each is built in its own space: +x the way it faces (a pennant streams along +x, someone lying has their head at
+// +x, someone sitting looks along +x), +y across, +z up, the snow at z 0, in the units the painted figures are drawn
+// in (a standing person is about fifty tall). Each look is built once and kept; the scene sets it down where it is.
+// Pure numbers: no Phaser, no DOM, no WebGL.
+
+/** Position, normal and colour: nine floats a vertex, the same layout as the dog's, the riders' and the squirrels'. */
+export const RESCUE_FIGURE_VERTEX = 9;
+
+export interface SolidFigure {
+  data: Float32Array;
+  /** Vertices. */
+  count: number;
+}
+
+type RGB = readonly [number, number, number];
+type P = readonly [number, number, number];
+const rgb = (hex: string): RGB => [parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255];
+const rgbOf = (n: number): RGB => [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+const TAU = Math.PI * 2;
+
+const SNOW = rgb('#f4f8ff');
+const SNOW_SHADE = rgb('#c3d0e6');
+const WAND = rgb('#f2f4f8');
+const INK = rgb('#1b2233');
+const RED = rgb('#e5484d');
+const RED_DEEP = rgb('#b8323a');
+const SKIN = rgb('#e9b48f');
+const SKIN_DEEP = rgb('#c98f6b');
+const EYE = rgb('#14121a');
+const MAT = rgb('#2a3446');
+const MAT_EDGE = rgb('#3d4c66');
+const FOIL = rgb('#f2c94e');
+const FOIL_DEEP = rgb('#c8862a');
+const TROUSER = rgb('#2c3a55');
+const BOOT = rgb('#1b2233');
+const BAG = rgb('#1f9d8b');
+const BAG_DEEP = rgb('#167565');
+const STRAP = rgb('#ffb02e');
+
+/** The jackets the four came up the mountain in. */
+const JACKETS = [rgb('#8d5bd6'), rgb('#2f7fd0'), rgb('#d6475b'), rgb('#3aa66a'), rgb('#e58a2e')] as const;
+/** Their hats, the same ones the sled shows them in (vehicle-poses.ts). */
+const HATS = [0xf2c14e, 0xe8eef6, 0x5b6f96, 0x3f6ea8, 0x22324e, 0xe58fb1, 0xe5484d, 0xff9ec2, 0x2a3550, 0x49d6c4].map(rgbOf);
+const pick = <T>(list: readonly T[], n: number): T => list[((Math.round(n) % list.length) + list.length) % list.length];
+
+type Paint = (nx: number, ny: number, nz: number) => RGB;
+
+class Build {
+  readonly out: number[] = [];
+
+  private vertex(p: P, nx: number, ny: number, nz: number, c: RGB): void {
+    this.out.push(p[0], p[1], p[2], nx, ny, nz, c[0], c[1], c[2]);
+  }
+
+  /**
+   * A rounded lump: `rx` along its own length, `ry` across, `rz` deep, its length tipped up by `tilt` radians from
+   * level. `paint` is asked for a colour by which way a face looks in the lump's own space.
+   */
+  blob(cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, tilt: number, paint: Paint, segs = 8, lats = 6): void {
+    const ct = Math.cos(tilt);
+    const st = Math.sin(tilt);
+    const ring = (i: number, j: number): number[] => {
+      const phi = -Math.PI / 2 + (Math.PI * i) / lats;
+      const theta = (TAU * j) / segs;
+      const ux = Math.sin(phi);
+      const uy = Math.cos(phi) * Math.cos(theta);
+      const uz = Math.cos(phi) * Math.sin(theta);
+      const px = ux * rx;
+      const pz = uz * rz;
+      let nx = ux / rx;
+      let ny = uy / ry;
+      let nz = uz / rz;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      return [cx + px * ct - pz * st, cy + uy * ry, cz + px * st + pz * ct, nx * ct - nz * st, ny, nx * st + nz * ct, nx, ny, nz];
+    };
+    for (let i = 0; i < lats; i++) {
+      for (let j = 0; j < segs; j++) {
+        const a = ring(i, j);
+        const b = ring(i, j + 1);
+        const c = ring(i + 1, j + 1);
+        const d = ring(i + 1, j);
+        const face = (p: number[], q: number[], r: number[]): void => {
+          const colour = paint((p[6] + q[6] + r[6]) / 3, (p[7] + q[7] + r[7]) / 3, (p[8] + q[8] + r[8]) / 3);
+          for (const v of [p, q, r]) this.vertex([v[0], v[1], v[2]], v[3], v[4], v[5], colour);
+        };
+        if (i > 0) face(a, b, c);
+        if (i < lats - 1) face(a, c, d);
+      }
+    }
+  }
+
+  /** A round bar from `a` to `b`, `ra` thick at one end and `rb` at the other, closed at both. */
+  tube(a: P, b: P, ra: number, rb: number, colour: RGB, sides = 6): void {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-6) return;
+    const d: P = [dx / len, dy / len, dz / len];
+    const up: P = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    let u: P = [d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]];
+    const ul = Math.hypot(u[0], u[1], u[2]);
+    u = [u[0] / ul, u[1] / ul, u[2] / ul];
+    const v: P = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+    const at = (end: P, r: number, k: number): { p: P; n: P } => {
+      const t = (TAU * k) / sides;
+      const c = Math.cos(t), s = Math.sin(t);
+      const n: P = [u[0] * c + v[0] * s, u[1] * c + v[1] * s, u[2] * c + v[2] * s];
+      return { p: [end[0] + n[0] * r, end[1] + n[1] * r, end[2] + n[2] * r], n };
+    };
+    for (let k = 0; k < sides; k++) {
+      const a0 = at(a, ra, k), a1 = at(a, ra, k + 1), b0 = at(b, rb, k), b1 = at(b, rb, k + 1);
+      for (const q of [a0, a1, b1, a0, b1, b0]) this.vertex(q.p, q.n[0], q.n[1], q.n[2], colour);
+      this.vertex(a, -d[0], -d[1], -d[2], colour);
+      this.vertex(a1.p, -d[0], -d[1], -d[2], colour);
+      this.vertex(a0.p, -d[0], -d[1], -d[2], colour);
+      this.vertex(b, d[0], d[1], d[2], colour);
+      this.vertex(b0.p, d[0], d[1], d[2], colour);
+      this.vertex(b1.p, d[0], d[1], d[2], colour);
+    }
+  }
+
+  /**
+   * A sheet of cloth through four corners, `thick` through: two faces a hair apart, each lit from its own side, so
+   * whichever side the camera is on it sees a lit face and never the back of the other one.
+   */
+  sheet(a: P, b: P, c: P, d: P, colour: RGB, thick: number): void {
+    const tri = (p: P, q: P, r: P): void => {
+      const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2];
+      const vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz);
+      if (len < 1e-7) return;
+      nx /= len; ny /= len; nz /= len;
+      for (const side of [1, -1]) {
+        const o = side * thick * 0.5;
+        for (const w of side > 0 ? [p, q, r] : [p, r, q]) this.vertex([w[0] + nx * o, w[1] + ny * o, w[2] + nz * o], nx * side, ny * side, nz * side, colour);
+      }
+    };
+    tri(a, b, c);
+    tri(a, c, d);
+  }
+
+  /** A slab lying on the snow: `x0..x1` by `y0..y1`, `z0..z1` thick. */
+  slab(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, top: RGB, edge: RGB): void {
+    const q = (a: P, b: P, c: P, d: P, n: P, colour: RGB): void => {
+      for (const w of [a, b, c, a, c, d]) this.vertex(w, n[0], n[1], n[2], colour);
+    };
+    q([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], top);
+    q([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0], edge);
+    q([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], edge);
+    q([x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [-1, 0, 0], edge);
+    q([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], [1, 0, 0], edge);
+  }
+
+  done(): SolidFigure {
+    return { data: new Float32Array(this.out), count: this.out.length / RESCUE_FIGURE_VERTEX };
+  }
+}
+
+const plain = (c: RGB): Paint => () => c;
+/** Lit from above: the colour on top, a deeper one underneath. */
+const shaded = (top: RGB, under: RGB): Paint => (_x, _y, nz) => (nz > -0.15 ? top : under);
+
+/** The wand stands this tall, and the pennant on it is this long: in the painted figures' units. */
+export const FLAG = { wand: 40, pennant: 24, steps: 12 } as const;
+
+function buildFlag(phase: number): SolidFigure {
+  const b = new Build();
+  // A little snow heaped at its foot, where it was pushed in.
+  b.blob(0, 0, 0.3, 2.8, 2.8, 1.4, 0, shaded(SNOW, SNOW_SHADE), 7, 4);
+  b.tube([0, 0, 0], [0, 0, FLAG.wand], 0.66, 0.5, WAND, 6);
+  b.blob(0, 0, FLAG.wand + 0.2, 0.95, 0.95, 0.95, 0, plain(INK), 5, 3);
+  // The pennant: made fast down the top of the wand, and flying from there in the wind. The wave runs out along it,
+  // small at the wand and widest at the point; a whole number of them goes by in a cycle, so the cycle has no seam.
+  const n = 8;
+  const tall = 6.7;
+  const at = (i: number, edge: number): P => {
+    const s = i / n;
+    const wave = Math.sin(TAU * (phase - 1.15 * s)) * 2.5 * s + Math.sin(TAU * (2 * phase - 2.3 * s)) * 0.8 * s * s;
+    return [0.5 + FLAG.pennant * s, wave, FLAG.wand - 0.9 - tall - 1.7 * s * s + edge * tall * (1 - s)];
+  };
+  for (let i = 0; i < n; i++) {
+    b.sheet(at(i, 1), at(i + 1, 1), at(i + 1, 0), at(i, 0), RED, 0.34);
+    b.sheet(at(i, 0), at(i + 1, 0), at(i + 1, -1), at(i, -1), RED_DEEP, 0.34);
+  }
+  return b.done();
+}
+
+const flags = new Map<number, SolidFigure>();
+
+/** A red pennant on a wand, `phase` (0..1) through the wave that runs along it. */
+export function flagFigure(phase: number): SolidFigure {
+  const step = ((Math.round(phase * FLAG.steps) % FLAG.steps) + FLAG.steps) % FLAG.steps;
+  let mesh = flags.get(step);
+  if (!mesh) {
+    mesh = buildFlag(step / FLAG.steps);
+    flags.set(step, mesh);
+  }
+  return mesh;
+}
+
+/**
+ * - `lying`: just out of the hole, on a mat on their back, a foil blanket over them: head at +x.
+ * - `sheltered`: at the landing site in a bivvy bag, sat up with their knees out in front, looking along +x.
+ */
+export type PatientStance = 'lying' | 'sheltered';
+
+/** A head: a hat over the crown and the back of it, the face on the side `face` looks out of. */
+function head(b: Build, x: number, y: number, z: number, hat: RGB, face: 'up' | 'ahead'): void {
+  const r = 4.3;
+  const paint: Paint = face === 'up'
+    ? (nx, _ny, nz) => (nx > 0.28 || nz < -0.3 ? hat : nz > 0.72 ? SKIN : SKIN_DEEP)
+    : (nx, _ny, nz) => (nz > 0.42 || nx < -0.2 ? hat : nx > 0.7 ? SKIN : SKIN_DEEP);
+  b.blob(x, y, z, r, r * 0.96, r, 0, paint, 10, 7);
+  // The roll of the hat's brim, and a bobble on top of it.
+  if (face === 'up') {
+    b.blob(x + 1.5, y, z + 0.4, 1.2, r * 1.02, r * 0.96, 0, plain(mix(hat, INK, 0.25)), 8, 4);
+    b.blob(x + r + 0.6, y, z, 1.3, 1.3, 1.3, 0, plain(mix(hat, SNOW, 0.5)), 5, 4);
+    for (const side of [-1, 1]) b.blob(x - 0.6, y + side * 1.55, z + r * 0.93, 0.55, 0.55, 0.4, 0, plain(EYE), 4, 3);
+    b.blob(x - 1.7, y, z + r * 0.97, 0.8, 0.7, 0.7, 0, plain(SKIN_DEEP), 4, 3);
+  } else {
+    b.blob(x, y, z + 1.6, r * 1.02, r * 1.0, 1.2, 0, plain(mix(hat, INK, 0.25)), 8, 4);
+    b.blob(x, y, z + r + 0.6, 1.3, 1.3, 1.3, 0, plain(mix(hat, SNOW, 0.5)), 5, 4);
+    for (const side of [-1, 1]) b.blob(x + r * 0.93, y + side * 1.55, z + 0.3, 0.4, 0.55, 0.55, 0, plain(EYE), 4, 3);
+    b.blob(x + r * 0.98, y, z - 0.9, 0.7, 0.7, 0.8, 0, plain(SKIN_DEEP), 4, 3);
+  }
+}
+
+function buildPatient(stance: PatientStance, outfit: number): SolidFigure {
+  const b = new Build();
+  const jacket = pick(JACKETS, outfit);
+  const jacketDeep = mix(jacket, INK, 0.35);
+  const hat = pick(HATS, outfit);
+  if (stance === 'lying') {
+    // The mat they were lifted onto, so they are off the snow.
+    b.slab(-29, 25, -8.6, 8.6, 0, 1.1, MAT, MAT_EDGE);
+    // Boots out of the end of the blanket.
+    for (const side of [-1, 1]) b.blob(-27, side * 2.9, 4.4, 2.7, 2.3, 3.6, 0, plain(BOOT), 6, 4);
+    b.blob(-17, 0, 4.2, 9.5, 5.4, 3.2, 0, plain(TROUSER), 8, 5);
+    // The jacket, arms down their sides, mitts on.
+    b.blob(5.5, 0, 5.6, 10.5, 6.9, 4.5, 0, shaded(jacket, jacketDeep), 10, 6);
+    for (const side of [-1, 1]) {
+      b.tube([11.5, side * 6.9, 5.9], [0.5, side * 7.5, 4.9], 2.1, 1.9, jacketDeep, 6);
+      b.blob(-0.6, side * 7.5, 4.8, 2.3, 2.1, 2.1, 0, plain(TROUSER), 6, 4);
+    }
+    // A foil blanket over them from the chest down, tucked in at the sides: bright on top, gold in the folds.
+    b.blob(-9.5, 0, 5.2, 16.5, 7.4, 4.3, 0, (_x, ny, nz) => (nz > 0.5 ? FOIL : Math.abs(ny) > 0.75 ? FOIL_DEEP : mix(FOIL, FOIL_DEEP, 0.5)), 10, 6);
+    b.blob(15, 0, 5.4, 2.4, 5.2, 3.5, 0, plain(jacketDeep), 8, 4);
+    head(b, 20.2, 0, 5.9, hat, 'up');
+  } else {
+    // A pad under them, and the bag: legs out in front, sat up in it, zipped to the chin.
+    b.slab(-11, 24, -8.6, 8.6, 0, 1.0, MAT, MAT_EDGE);
+    b.blob(8.5, 0, 4.6, 13.5, 6.3, 3.9, 0, shaded(BAG, BAG_DEEP), 10, 6);
+    b.blob(20.2, 0, 5.8, 3.0, 5.0, 4.6, 0, shaded(BAG, BAG_DEEP), 8, 5);
+    b.blob(-4.6, 0, 12.4, 10, 6.8, 5.7, 1.34, shaded(BAG, BAG_DEEP), 10, 6);
+    // Arms folded inside it, and the two straps it is cinched with.
+    for (const side of [-1, 1]) b.blob(-1.4, side * 5.4, 13.2, 3.1, 2.7, 4.6, 0, plain(BAG_DEEP), 6, 4);
+    b.blob(6, 0, 4.9, 1.1, 6.5, 4.0, 0, plain(STRAP), 8, 4);
+    b.blob(-4.2, 0, 14.2, 6.0, 7.0, 1.1, 0.2, plain(STRAP), 8, 4);
+    b.blob(-3.9, 0, 20.4, 3.6, 6.2, 2.5, 0, plain(BAG_DEEP), 8, 4);
+    head(b, -3.2, 0, 25.4, hat, 'ahead');
+  }
+  return b.done();
+}
+
+const patients = new Map<string, SolidFigure>();
+
+/** Whoever has been dug out, in the hat and jacket `outfit` gives them. */
+export function patientFigure(stance: PatientStance, outfit: number): SolidFigure {
+  const key = `${stance}:${Math.round(outfit)}`;
+  let mesh = patients.get(key);
+  if (!mesh) {
+    mesh = buildPatient(stance, outfit);
+    patients.set(key, mesh);
+  }
+  return mesh;
+}
+
+const SPOIL_KINDS = 3;
+const spoil: SolidFigure[] = [];
+
+/**
+ * A heap of the snow thrown out of a hole: one across (so the scene sets it down at the size the heap is), lumpy,
+ * `kind` picking one of a few shapes so two heaps side by side are not the same heap.
+ */
+export function spoilFigure(kind: number): SolidFigure {
+  const k = ((Math.round(kind) % SPOIL_KINDS) + SPOIL_KINDS) % SPOIL_KINDS;
+  let mesh = spoil[k];
+  if (!mesh) {
+    const b = new Build();
+    const paint = shaded(SNOW, SNOW_SHADE);
+    const lit: Paint = (nx, ny, nz) => (nz > 0.55 ? SNOW : nx + ny > 0.5 ? SNOW_SHADE : paint(nx, ny, nz));
+    b.blob(0, 0, 0.02, 0.5, 0.46, 0.3, 0, lit, 9, 5);
+    // Clods on it and round it, where the shovelfuls landed.
+    const lumps = [[0.22, 0.12, 0.2, 0.2], [-0.2, -0.14, 0.2, 0.19], [0.05, -0.26, 0.12, 0.16], [-0.3, 0.2, 0.08, 0.15], [0.36, -0.1, 0.06, 0.13], [-0.04, 0.33, 0.07, 0.14]];
+    lumps.forEach(([x, y, z, r], i) => {
+      const turn = k * 2.1 + i * 0.4;
+      const c = Math.cos(turn), s = Math.sin(turn);
+      b.blob(x * c - y * s, x * s + y * c, z, r, r * 0.9, r * 0.62, 0, lit, 6, 4);
+    });
+    mesh = spoil[k] = b.done();
+  }
+  return mesh;
+}

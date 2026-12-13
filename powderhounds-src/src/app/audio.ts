@@ -8,6 +8,7 @@ export type SoundName =
   | 'bark'
   | 'whine'
   | 'dig'
+  | 'paw-dig'
   | 'ping-0'
   | 'ping-1'
   | 'ping-2'
@@ -40,6 +41,8 @@ export class Sound {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private chairWind: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
+  /** How many shovelfuls and rakes of a paw have sounded, which is what makes each a little unlike the last. */
+  private digs = 0;
   /** How loud whatever is being played now is, against its written level: something far off is the same sound, quieter. */
   private level = 1;
 
@@ -174,9 +177,23 @@ export class Sound {
         this.tone(700, 1100, 0.22, 'sine', 0.2);
         this.tone(1100, 760, 0.2, 'sine', 0.16, 0.2);
         break;
-      case 'dig':
-        this.hiss(0.14, 1600, 500, 0.4, 0, 0.5);
+      case 'dig': {
+        // A shovelful: the blade bites into the debris, levers through it, and the load lands on the heap. No two
+        // are quite the same, so a minute of digging is not one sound over and over.
+        const v = 0.88 + 0.24 * ((this.digs++ * 0.618) % 1);
+        this.hiss(0.05, 3200 * v, 1500 * v, 0.4, 0, 1.4);
+        this.tone(150 * v, 68, 0.08, 'sine', 0.24, 0.015);
+        this.hiss(0.17, 1500 * v, 420, 0.42, 0.04, 0.6);
+        this.hiss(0.16, 760 * v, 220, 0.2, 0.3, 0.5);
         break;
+      }
+      case 'paw-dig': {
+        // Moxie's own digging: quick rakes of her forepaws through loose snow, lighter and higher than a shovel.
+        const v = 0.9 + 0.2 * ((this.digs++ * 0.618) % 1);
+        for (let i = 0; i < 3; i++) this.hiss(0.06, 2700 * v, 1150 * v, 0.3 - 0.04 * i, i * 0.085, 1.1);
+        this.hiss(0.12, 900, 300, 0.12, 0.2, 0.5);
+        break;
+      }
       case 'ping-0':
       case 'ping-1':
       case 'ping-2':

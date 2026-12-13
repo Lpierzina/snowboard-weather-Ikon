@@ -77,12 +77,13 @@ describe('Moxie’s low camera and her jump, as they were', () => {
       rows.push([mesh.count, sum, weighted, mesh.nose.x, mesh.nose.z, mesh.extent.front, mesh.extent.back, mesh.extent.top].map(round));
     }
     expect(rows).toEqual([
-      // Her body, tail and legs are as they were (the same back, the same height); her head carries more now: eyes,
-      // brow spots, the insides of her ears, a nose pad, her ruff and her lower jaw.
-      [3150, 103853.833, 5087719.621, 28.461, 21.971, 28.461, -30.978, 41.075],
-      [3150, 111642.562, 5470649.717, 28.461, 23.032, 28.461, -30.978, 43.937],
-      [3150, 112509.376, 5511206.704, 28.461, 19.063, 28.461, -30.978, 43.148],
-      [3150, 100528.987, 4924808.597, 28.461, 20.194, 28.461, -30.978, 39.082],
+      // Her body and tail are as they were (the same back, the same height, the same nose and reach: the last five
+      // figures have not moved). Her head carries more: eyes set in the fur with a glint in each, the insides of her
+      // ears, a nose pad, her ruff and her lower jaw. And each leg ends in a snow bootie now, strapped above the paw.
+      [3918, 117750.084, 5770931.941, 28.461, 21.971, 28.461, -30.978, 41.075],
+      [3918, 128037.529, 6275683.019, 28.461, 23.032, 28.461, -30.978, 43.937],
+      [3918, 131233.386, 6433832.395, 28.461, 19.063, 28.461, -30.978, 43.148],
+      [3918, 114001.388, 5588898.342, 28.461, 20.194, 28.461, -30.978, 39.082],
     ]);
   });
 });

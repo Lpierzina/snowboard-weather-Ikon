@@ -9,7 +9,8 @@ import { CAMERA_SOLID_PAD } from './collision';
 
 export interface V2 { x: number; y: number }
 export type HeightAt = (x: number, y: number) => number;
-export type SolidAt = (x: number, y: number, h: number, margin: number) => boolean;
+/** True where solid scenery stands. `wood` false leaves standing trees out of it: only the ground's own rock and what is built or fallen answers. */
+export type SolidAt = (x: number, y: number, h: number, margin: number, wood?: boolean) => boolean;
 
 /** Moxie as the camera needs her: a sphere that holds the whole dog, nose to tail tip and paws to ears. */
 export const DOG_BOUND = { radius: 31, height: 18 } as const;
@@ -291,7 +292,10 @@ export class ChaseRig {
     const minBoom = lead ? (body.radius + NEAR + Math.abs(this.focusH - bodyH)) / 0.97 : 24;
     const reachAt = (yaw: number, tilt: number, distance: number, trace = true): number => {
       const dx = -Math.cos(yaw) * Math.cos(tilt), dy = -Math.sin(yaw) * Math.cos(tilt), dz = Math.sin(tilt);
-      let end = trace ? this.clearDistance(pos, this.focusH, dx, dy, dz, distance, 6) : distance;
+      // Moxie's camera looks through standing timber: a tree between the lens and her thins to a lattice and one at
+      // the lens is not drawn at all, so a trunk behind her does not pull the camera in. She runs right up to trunks,
+      // and a boom that every one of them pinned left no picture at all for as long as she stood with her back to one.
+      let end = trace ? this.clearDistance(pos, this.focusH, dx, dy, dz, distance, 6, !!lead) : distance;
       // The centre ray can miss a nearby wall even when it fills the edge of the
       // image. Give the lens room, including during eased outward recovery.
       if (lead && end >= minBoom) {
@@ -527,12 +531,12 @@ export class ChaseRig {
     return z < this.ground(x, y) + 12 || this.blocked(x, y, z, CAMERA_SOLID_PAD);
   }
 
-  /** Nearest obstruction along a ray. Features stay solid; only foliage shading can thin. */
-  private clearDistance(at: V2, h: number, dx: number, dy: number, dz: number, length: number, margin: number): number {
+  /** Nearest obstruction along a ray. Features stay solid; only foliage shading can thin, and with `wood` false a standing tree is no obstruction at all. */
+  private clearDistance(at: V2, h: number, dx: number, dy: number, dz: number, length: number, margin: number, wood = true): number {
     const steps = Math.max(1, Math.ceil(length * Math.max(Math.hypot(dx, dy) / 8, Math.abs(dz) / 12)));
     // The existing summit spawn can overlap a visual lift column. A boom may start
     // there, but its lens must stand outside it; never skip a second obstruction.
-    let leaving = margin > 0 && this.blocked(at.x, at.y, h, 0);
+    let leaving = margin > 0 && this.blocked(at.x, at.y, h, 0, wood);
     for (let i = 1; i <= steps; i++) {
       const d = length * i / steps;
       const x = at.x + dx * d, y = at.y + dy * d, z = h + dz * d;
@@ -540,7 +544,7 @@ export class ChaseRig {
       // keeping full clearance at the lens even when it retracts all the way in.
       const pad = margin * Math.min(1, d / 22);
       if (z < this.ground(x, y) + pad + 1) return leaving ? 0 : length * (i - 1) / steps;
-      if (this.blocked(x, y, z, pad)) {
+      if (this.blocked(x, y, z, pad, wood)) {
         if (leaving && d <= 24) continue;
         return leaving ? 0 : length * (i - 1) / steps;
       }

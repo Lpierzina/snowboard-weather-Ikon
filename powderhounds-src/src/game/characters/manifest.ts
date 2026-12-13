@@ -31,7 +31,7 @@ export const RIDER_CLIPS = {
   regroup: [0, 15, 8],
   assist: [0, 15, 8],
   probe: [0, 15, 12],
-  shovel: [0, 9, 25],
+  shovel: [0, 15, 14],
   fall: [0, 15, 0],
   recover: [0, 15, 0],
   radio: [0, 15, 8],

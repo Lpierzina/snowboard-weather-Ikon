@@ -6,7 +6,7 @@ import type { Vec } from '../src/sim/geometry';
 import { dist, pointInPolygon } from '../src/sim/geometry';
 import { wildPointWorld } from '../src/sim/heli-drop';
 import {
-  NO_SENSE, POINT, RIDERS, SIGNALS, digPace, digSeconds, inHand, markFound, newPointState, nextForLift, plantVictims, pointClock, pointResult, pointSite, pointer,
+  NO_SENSE, POINT, RIDERS, SIGNALS, atTheSlide, bonusLine, digPace, digSeconds, inHand, markFound, newPointState, nextForLift, plantVictims, pointClock, pointResult, pointSite, pointer,
   radioHint, scentOf, sectorOf, senseWords, signalLeft, siteOrder, slidePoint, slideSites, stepRescuers, stepSignals, stillUnder, stormAt, stormWords, sweepPath,
   takeAboard, victimWords,
 } from '../src/sim/point-rescue';
@@ -495,6 +495,75 @@ describe('Moxie Takes Point: the verdict', () => {
     expect(r).toMatchObject({ saved: 1, inTime: 1, found: 3, dugOut: 2, allSaved: false, calledOff: true, seconds: POINT.seconds });
     expect(r.victims.map((v) => v.status)).toEqual(['saved', 'lost', 'staged', 'lost']);
     expect(victimWords(state.victims[3], state.rescuers)).toBe('Not reached');
+  });
+});
+
+describe('Moxie Takes Point: the bonus round’s rules', () => {
+  it('the squirrels’ line runs through the timber under the toe, wherever the slide came down, and stays on the mountain', () => {
+    const b = world.bounds;
+    for (let attempt = 0; attempt < slideSites(world).length; attempt++) {
+      const site = pointSite(SEED, attempt, world);
+      const line = bonusLine(site, world);
+      expect(line).toHaveLength(5);
+      for (const q of line) {
+        // Below the toe and below where the trees start, never out on the debris.
+        expect(q.y, `play ${attempt}`).toBeGreaterThan(site.toe.y + POINT.slide.toeAbove);
+        expect(q.y, `play ${attempt}`).toBeGreaterThan(world.treeline(site.toe.x));
+        expect(pointInPolygon(q, site.deposit)).toBe(false);
+        expect(q.x).toBeGreaterThanOrEqual(b.minX + 120);
+        expect(q.x).toBeLessThanOrEqual(b.maxX - 120);
+        expect(q.y).toBeLessThanOrEqual(b.maxY - 120);
+      }
+      // Across the hill from one side of the toe to the other, dipping into the timber and back twice.
+      for (let i = 1; i < line.length; i++) expect(line[i].x).toBeGreaterThan(line[i - 1].x);
+      expect(line[4].x - line[0].x).toBeGreaterThan(POINT.bonus.wide);
+      expect(line[0].x).toBeLessThanOrEqual(site.toe.x);
+      expect(line[4].x).toBeGreaterThanOrEqual(site.toe.x);
+      expect(line[1].y).toBeGreaterThan(line[0].y + 100);
+      expect(line[3].y).toBeGreaterThan(line[4].y + 100);
+      expect(line[2].y).toBe(line[0].y);
+      // The same slide has the same line.
+      expect(bonusLine(pointSite(SEED, attempt, world), world)).toEqual(line);
+    }
+  });
+
+  it('is on the snow with the rescue and the walk back, the Lead and Tomas wait at the pad through it, and its count is in the verdict', () => {
+    const state = onTheSnow();
+    const on: PointState['phase'][] = ['rescue', 'bonus', 'wrap-up'];
+    for (const phase of ['standby', 'air-search', 'landing', 'rescue', 'bonus', 'wrap-up', 'over'] as const) {
+      state.phase = phase;
+      expect(atTheSlide(state), phase).toBe(on.includes(phase));
+    }
+    expect(state.allOutAt).toBeNull();
+    expect(state.bonus).toBeNull();
+    expect(pointResult(onTheSnow()).bonus).toBeNull();
+    // All four aboard, the bonus on: nobody is left to dig for, and nobody follows her into the trees.
+    state.victims.forEach((v, i) => {
+      v.foundAt = 60 + i * 20;
+      v.outAt = 200 + i * 40;
+      state.seconds = 280 + i * 30;
+      v.status = 'staged';
+      takeAboard(state, v.id);
+    });
+    state.phase = 'bonus';
+    state.allOutAt = state.seconds;
+    state.rescuers.lead.pos = { x: state.site.centre.x, y: state.site.centre.y };
+    crewOnly(state, 40, () => dist(state.rescuers.lead.pos, state.site.lz) < 40);
+    for (const r of [state.rescuers.lead, state.rescuers.tomas]) {
+      expect(r.task).toBe('board');
+      expect(r.status).toBe('At the landing site, watching Moxie go');
+      expect(dist(r.pos, state.site.lz)).toBeLessThan(45);
+    }
+    state.phase = 'wrap-up';
+    crewOnly(state, 0.2);
+    expect(state.rescuers.lead.status).toBe('Back to the helicopter');
+    state.bonus = { treed: 5, white: 2, gray: 2, brown: 1, seconds: 140, ended: 'storm' };
+    const r = pointResult(state);
+    expect(r.bonus).toEqual({ treed: 5, white: 2, gray: 2, brown: 1, seconds: 140, ended: 'storm' });
+    expect(r.bonus).not.toBe(state.bonus);
+    // The time to spare is the rescue's, whatever the squirrels took after.
+    expect(r.seconds).toBe(370);
+    expect(r.allSaved).toBe(true);
   });
 });
 
