@@ -37,7 +37,7 @@ import { drawNavMinimap, minimapWindow } from '../game/nav-overlay';
 import { WILD_MINIMAP_ZOOMS, drawWildMinimap, wildMinimapModel, wildMinimapText, type WildMinimapModel } from './wild-minimap';
 import { ScentMemory, drawScentHud, scentHudModel } from './scent-hud';
 import { toMetres } from '../sim/units';
-import { pointer } from '../sim/point-rescue';
+import { atTheSlide, pointer } from '../sim/point-rescue';
 import { navCard, navRow } from './nav-panels';
 import { catDashLine } from './cat-panels';
 import './nav.css';
@@ -1083,7 +1083,7 @@ export class Hud {
     const report = app.scentHud;
     const hd = app.heli?.hd ?? null;
     const hunt = hd?.hunt && hd.region === 'wild' ? hd.hunt : null;
-    const point = hd?.point && hd.region === 'wild' && (hd.point.phase === 'rescue' || hd.point.phase === 'wrap-up') ? hd.point : null;
+    const point = hd?.point && hd.region === 'wild' && atTheSlide(hd.point) ? hd.point : null;
     const out = app.playingMoxie && app.view === 'field' && !app.modal && !app.title && s.phase !== 'briefing' && s.phase !== 'muster' && s.phase !== 'debrief'
       && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort'));
     if (!out) {

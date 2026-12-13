@@ -15,6 +15,7 @@ import { POINT, pointer } from '../src/sim/point-rescue';
 import type { PointState } from '../src/sim/point-rescue';
 import { HELI_DROP_SEED, HELI_MOXIE_SEED, HELI_POINT_SEED, HELI_TOMAS_SEED, SCENARIOS, isMoxieDay, isPointDay, isTomasDay, scenarioKind } from '../src/sim/scenario';
 import { heliDebrief, heliPanel, heliStatus } from '../src/ui/heli-panels';
+import { statusBar } from '../src/ui/panels';
 import { ScentMemory, scentHudModel } from '../src/ui/scent-hud';
 import { wildMinimapModel, wildMinimapText } from '../src/ui/wild-minimap';
 import { stepFor } from './heli-drive';
@@ -617,6 +618,313 @@ describe('Moxie Takes Point: played again', () => {
     expect(kept.get(POINT_PLAYS_KEY)).toBe('1');
     resetPointPlays();
   });
+});
+
+describe('Moxie Takes Point: the bonus round', () => {
+  /** The rescue played through to the moment the fourth is aboard and the aircraft leaves with them. */
+  function toBonus(attempt = 0): HeliDropSim {
+    const sim = toRescue(attempt);
+    play(sim, { until: () => point(sim).phase !== 'rescue' });
+    expect(point(sim).phase).toBe('bonus');
+    return sim;
+  }
+  /** Moxie after the nearest squirrel that is not up a tree yet, flat out; or sat where she is. */
+  function chase(sim: HeliDropSim, opts: { seconds: number; until?: () => boolean; sit?: boolean; onStep?: () => void }): void {
+    const m = sim.state.moxie;
+    for (let t = 0; t < opts.seconds && sim.hd.stage === 'descent'; t += FRAME) {
+      if (opts.until?.()) break;
+      const left = (sim.hd.hunt?.squirrels ?? []).filter((q) => q.mode !== 'treed').sort((a, b) => dist(a.pos, m.pos) - dist(b.pos, m.pos));
+      if (opts.sit || !left.length || sim.hd.hunt?.over) sim.setDogInput({ x: 0, y: 0 });
+      else sim.setDogInput({ ...normalize(sub(left[0].pos, m.pos)), sprint: true });
+      sim.step(FRAME);
+      opts.onStep?.();
+    }
+    sim.setDogInput({ x: 0, y: 0 });
+  }
+
+  it('with all four aboard and weather to spare, the last is flown down, and the timber under the slide is Moxie’s until every squirrel is up a tree', () => {
+    const sim = toBonus(0);
+    const hd = sim.hd;
+    const p = point(sim);
+    const hunt = hd.hunt!;
+    // All four are saved, and that is when the rescue's own clock is read: the weather's goes on.
+    expect(p.saved).toBe(4);
+    expect(p.allOutAt).toBeCloseTo(p.seconds, 1);
+    expect(p.left).toBeGreaterThan(POINT.bonus.least);
+    expect(p.calledOff).toBe(false);
+    expect(hd.stage).toBe('descent');
+    // The fourth goes down to the aid tent like the other three, alone.
+    expect(p.lift.phase).toBe('outbound');
+    expect(p.lift.carrying).not.toBeNull();
+    expect(said(sim)).toMatch(/That’s all four! I’ll run \w+ down to the aid tent and come back for you three\. The weather gives us \d:\d\d, no more/);
+    expect(said(sim)).toMatch(/You found every one of them\. Good dog! There are squirrels in that timber below us: go on, go and get them!/);
+    expect(said(sim)).toMatch(/All four aboard \d:\d\d in/);
+    // Squirrels in the timber under the slide: no count to reach, no rocks to flag, none out on the open snow.
+    expect(hunt.bonus).toBe(true);
+    expect(hunt.over).toBe(false);
+    expect(hunt.squirrels.length).toBeGreaterThanOrEqual(10);
+    expect(hunt.squirrels.length).toBeLessThanOrEqual(POINT.bonus.population);
+    expect(hunt.rocks).toHaveLength(0);
+    for (const q of hunt.squirrels) {
+      expect(q.field).toBe(false);
+      expect(q.home.y).toBeGreaterThan(p.site.toe.y);
+      expect(Math.abs(q.home.x - p.site.toe.x)).toBeLessThan(POINT.bonus.wide + 460);
+      expect(pointInPolygon(q.pos, p.site.deposit)).toBe(false);
+    }
+    expect(new Set(hunt.squirrels.map((q) => q.kind)).size).toBe(3);
+
+    // What the player is shown: the bonus, the weather's clock, and her nose on squirrels now.
+    const app = appFor(sim);
+    const panel = heliPanel(app);
+    expect(panel).toMatch(/data-point-phase="bonus"/);
+    expect(panel).toMatch(/data-point-bonus="on"/);
+    expect(panel).toMatch(/All four are out · \d:\d\d of weather left/);
+    expect(panel).toMatch(/Squirrels treed <b data-bonus-treed>0<\/b>/);
+    expect(panel).toMatch(/<b>Nose:<\/b>/);
+    expect(panel).toMatch(/run back to it to finish early/);
+    expect(panel.match(/data-status="saved"/g)).toHaveLength(4);
+    expect(panel).not.toMatch(/Nose &amp; ears/);
+    expect(statusBar(app)).toMatch(/Bonus · treed 0<\/span><b id="hunt-clock">\d:\d\d<\/b>/);
+    const m = wildMinimapModel(hd, view(sim), 1, 1.5);
+    expect(m.hunt?.bonus).toBe(true);
+    expect(wildMinimapText(m).join(' | ')).toMatch(/^Bonus · \d:\d\d · treed 0 · all four out \| Lead · \d+ m · Landing site · \d+ m$/);
+    // The debris and the landing site are still on her map.
+    expect(m.rescue?.slide).not.toBeNull();
+
+    // The storm does not stop for it, and the Lead and Tomas wait at the pad.
+    const k = p.storm.k;
+    const left = p.left;
+    chase(sim, { seconds: 6, sit: true });
+    expect(p.phase).toBe('bonus');
+    expect(p.left).toBeLessThan(left - 5);
+    expect(p.storm.k).toBeGreaterThan(k);
+    expect(hunt.left).toBe(p.left);
+    for (const id of ['lead', 'tomas'] as const) {
+      expect(p.rescuers[id].task).toBe('board');
+      expect(p.rescuers[id].status).toBe('At the landing site, watching Moxie go');
+    }
+    expect(heliPanel(appFor(sim))).toMatch(/Flying \w+ to the valley|At the aid tent in the valley|On its way back for the three of you/);
+
+    // Into the trees after them.
+    const toasts: string[] = [];
+    let scented = false;
+    let nose = '';
+    chase(sim, {
+      seconds: 400,
+      until: () => p.phase !== 'bonus',
+      onStep: () => {
+        for (const e of sim.drainEvents()) {
+          if (e.kind === 'toast') toasts.push(e.text);
+          else if (e.kind === 'radio') heard.set(sim, [...(heard.get(sim) ?? []), `${e.message.from}: ${e.message.text}`]);
+        }
+        if (hunt.scent.strength > 0.3 && !scented) {
+          scented = true;
+          nose = sim.state.control.moxie.interaction;
+          // Her scent ring is the hunt's, not the rescue's.
+          const ring = scentHudModel({
+            now: 1, pos: sim.state.moxie.pos, facing: sim.state.moxie.facing, noseDown: false, clue: 0, dig: 0, investigate: false,
+            hunt: { strength: hunt.scent.strength, toward: hunt.scent.toward, distance: hunt.scent.distance, under: hunt.scent.under, over: hunt.over }, rescue: null, memory: new ScentMemory(),
+          });
+          expect(ring.mode).toBe('hunt');
+          expect(ring.presence).toBeGreaterThan(0.6);
+        }
+      },
+    });
+    expect(scented).toBe(true);
+    expect(nose).not.toMatch(/helicopter|All four/);
+    expect(toasts.some((t) => /^Treed a (white|gray|brown) squirrel · 1 for the bonus$/.test(t))).toBe(true);
+    expect(toasts.some((t) => / of 20$/.test(t))).toBe(false);
+    // Every one of them up a tree before the weather shut: that ends it.
+    expect(p.phase).toBe('wrap-up');
+    expect(p.seconds).toBeLessThan(POINT.seconds);
+    expect(p.bonus).toMatchObject({ treed: hunt.squirrels.length, ended: 'all' });
+    expect(p.bonus!.white + p.bonus!.gray + p.bonus!.brown).toBe(p.bonus!.treed);
+    expect(hunt.over).toBe(true);
+    expect(toasts.some((t) => /^Every squirrel on the hill is up a tree/.test(t))).toBe(true);
+    expect(said(sim)).toMatch(/That’s every squirrel in the timber, Moxie: \d+ of them! Come on in, girl/);
+    const done = heliPanel(appFor(sim));
+    expect(done).toMatch(/data-point-bonus="over"/);
+    expect(done).toMatch(/Back to the helicopter/);
+    // Her nose is off the squirrels from the next moment on.
+    sim.step(FRAME);
+    expect(sim.state.control.moxie.interaction).toBe('All four are out • Back to the helicopter');
+    expect(sim.state.control.moxie.clue).toBe(0);
+
+    // Back to the aircraft, and the day's verdict: all four saved with the time there was to spare, and the squirrels.
+    const allOutAt = p.allOutAt as number;
+    play(sim);
+    expect(hd.stage).toBe('complete');
+    expect(hd.hunt).toBeNull();
+    const r = hd.runs[0].point!;
+    expect(r.allSaved).toBe(true);
+    expect(r.seconds).toBeCloseTo(allOutAt, 1);
+    expect(r.bonus).toEqual(p.bonus);
+    const spare = Math.ceil(POINT.seconds - r.seconds);
+    expect(hd.completion?.title).toBe(`ALL FOUR SAVED — ${Math.floor(spare / 60)}:${String(spare % 60).padStart(2, '0')} TO SPARE`);
+    const screen = heliPanel(appFor(sim));
+    expect(screen).toMatch(new RegExp(`Bonus: squirrels treed</dt><dd><b>${r.bonus!.treed}</b> in \\d:\\d\\d · \\d+ white · \\d+ gray · \\d+ brown · every one on the hill`));
+    expect(statusBar(appFor(sim))).toMatch(/All four out/);
+    goHome(sim);
+    expect(stepFor(sim, 600, () => hd.stage === 'results')).toBe(true);
+    expect(hd.results?.outcome).toMatch(/All four found, dug out and flown out, with \d:\d\d to spare/);
+    expect(heliDebrief(appFor(sim))).toMatch(new RegExp(`Bonus: squirrels treed</dt><dd>${r.bonus!.treed}</dd>`));
+  }, 90_000);
+
+  it('left alone, the squirrels keep their trees and the storm ends it at the ten minutes: the snow is too heavy, and they have to go', () => {
+    const sim = toBonus(1);
+    const hd = sim.hd;
+    const p = point(sim);
+    const allOutAt = p.allOutAt as number;
+    const toasts: string[] = [];
+    let warned = -1;
+    let backAt = -1;
+    chase(sim, {
+      seconds: 400,
+      sit: true,
+      until: () => p.phase !== 'bonus',
+      onStep: () => {
+        for (const e of sim.drainEvents()) {
+          if (e.kind === 'toast') toasts.push(e.text);
+          else if (e.kind === 'radio') heard.set(sim, [...(heard.get(sim) ?? []), `${e.message.from}: ${e.message.text}`]);
+        }
+        if (warned < 0 && p.left <= POINT.bonus.warn) warned = p.left;
+        if (backAt < 0 && p.lift.phase === 'pad' && hd.heli.at === 'slide-lz' && hd.heli.phase === 'landed') backAt = p.seconds;
+      },
+    });
+    // The aircraft was back on the pad long before; sitting beside it without having gone anywhere ends nothing.
+    expect(backAt).toBeGreaterThan(allOutAt + 20);
+    expect(backAt).toBeLessThan(POINT.seconds - 30);
+    expect(p.lift.flown).toBe(4);
+    expect(p.phase).toBe('wrap-up');
+    expect(p.seconds).toBeCloseTo(POINT.seconds, 0);
+    expect(p.left).toBe(0);
+    expect(p.storm.k).toBe(1);
+    expect(p.calledOff).toBe(false);
+    expect(p.bonus).toMatchObject({ treed: 0, white: 0, gray: 0, brown: 0, ended: 'storm' });
+    expect(p.bonus!.seconds).toBeCloseTo(POINT.seconds - allOutAt, 0);
+    expect(warned).toBeGreaterThan(POINT.bonus.warn - 1);
+    expect(toasts.some((t) => /^1:00 of weather left · /.test(t))).toBe(true);
+    expect(toasts.some((t) => /^The snow is too heavy: time to go · 0 squirrels up trees$/.test(t))).toBe(true);
+    expect(said(sim)).toMatch(/One more minute of this and I can’t lift/);
+    expect(said(sim)).toMatch(/That’s the weather\. Everybody in, now: I can’t hold here/);
+    expect(said(sim)).toMatch(/Leave them, Moxie! All four people home/);
+    expect(said(sim)).not.toMatch(/Search called off/);
+    expect(statusBar(appFor(sim))).toMatch(/All four out · 0 treed<\/span><b id="hunt-clock">go<\/b>/);
+    expect(wildMinimapText(wildMinimapModel(hd, view(sim), 1, 1.5)).join(' | ')).toMatch(/^Time to go · treed 0 · all four out/);
+    // Called in, and aboard: the clock stopped where the storm stopped it, and the time to spare is the rescue's own.
+    play(sim);
+    expect(hd.stage).toBe('complete');
+    expect(p.seconds).toBeCloseTo(POINT.seconds, 0);
+    const r = hd.runs[0].point!;
+    expect(r).toMatchObject({ saved: 4, allSaved: true, calledOff: false });
+    expect(r.seconds).toBeCloseTo(allOutAt, 1);
+    expect(hd.completion?.title).toMatch(/^ALL FOUR SAVED — [1-9]:\d\d TO SPARE$/);
+    expect(heliPanel(appFor(sim))).toMatch(/Bonus: squirrels treed<\/dt><dd><b>0<\/b> in \d:\d\d · until the storm shut the mountain/);
+    expect(statusBar(appFor(sim))).toMatch(/All four out<\/span><b id="point-clock">[1-9]:\d\d<\/b>/);
+  }, 90_000);
+
+  it('running back to the helicopter once it is down ends it early; standing by the pad without having left does not', () => {
+    const sim = toBonus(2);
+    const hd = sim.hd;
+    const p = point(sim);
+    const m = sim.state.moxie;
+    const hunt = hd.hunt!;
+    const down = (): boolean => p.lift.phase === 'pad' && hd.heli.at === 'slide-lz' && hd.heli.phase === 'landed';
+    // Off into the timber while the aircraft is away, and a squirrel or two up trees.
+    chase(sim, { seconds: 200, until: () => down() && hunt.treed >= 2 });
+    expect(p.phase).toBe('bonus');
+    expect(down()).toBe(true);
+    expect(dist(m.pos, p.site.lz)).toBeGreaterThan(POINT.bonus.away);
+    const treed = hunt.treed;
+    expect(treed).toBeGreaterThanOrEqual(2);
+    expect(heliPanel(appFor(sim))).toMatch(/The helicopter is back on the pad: run back to it to finish early/);
+    // Home.
+    for (let t = 0; t < 60 && p.phase === 'bonus'; t += FRAME) {
+      sim.setDogInput({ ...normalize(sub(p.site.lz, m.pos)), sprint: true });
+      sim.step(FRAME);
+    }
+    expect(p.phase).toBe('wrap-up');
+    expect(dist(m.pos, p.site.lz)).toBeLessThanOrEqual(POINT.bonus.back + 12);
+    expect(p.seconds).toBeLessThan(POINT.seconds - 20);
+    expect(p.bonus?.ended).toBe('early');
+    expect(p.bonus!.treed).toBeGreaterThanOrEqual(treed);
+    expect(said(sim)).toMatch(/Everybody in\. Let’s go while I can still see the valley/);
+    play(sim, { seconds: 60 });
+    expect(hd.stage).toBe('complete');
+    expect(hd.runs[0].point!.bonus).toMatchObject({ ended: 'early' });
+    expect(heliPanel(appFor(sim))).toMatch(/back to the helicopter early/);
+  }, 90_000);
+
+  it('with almost no weather left when the fourth is aboard there is no bonus: everyone goes out together', () => {
+    const sim = toRescue(0);
+    const hd = sim.hd;
+    const p = point(sim);
+    play(sim, { until: () => p.lift.phase === 'loading' && p.saved === 3 });
+    expect(p.lift.phase).toBe('loading');
+    // The door is open for the last of them with twenty seconds of the ten minutes left.
+    p.seconds = POINT.seconds - POINT.bonus.least / 2;
+    p.left = POINT.bonus.least / 2;
+    let bonus = false;
+    play(sim, { onStep: () => { bonus ||= p.phase === 'bonus' || hd.hunt !== null; } });
+    expect(bonus).toBe(false);
+    expect(hd.stage).toBe('complete');
+    expect(p.bonus).toBeNull();
+    expect(p.lift.flown).toBe(3);
+    const r = hd.runs[0].point!;
+    expect(r).toMatchObject({ saved: 4, allSaved: true, calledOff: false, bonus: null });
+    expect(said(sim)).toMatch(/That’s all four! Everybody in: Moxie, that means you!/);
+    // The door took its four seconds.
+    expect(hd.completion?.title).toMatch(/^ALL FOUR SAVED — 0:1\d TO SPARE$/);
+    expect(heliPanel(appFor(sim))).not.toMatch(/Bonus/);
+  }, 60_000);
+
+  it('played as the Lead: Moxie goes after what she can see near the Lead, the Lead can send her, and walking back to the aircraft ends it', () => {
+    const sim = toBonus(1);
+    const hd = sim.hd;
+    const p = point(sim);
+    const hunt = hd.hunt!;
+    const s = sim.state;
+    expect(sim.switchCharacter().ok).toBe(true);
+    expect(s.control.owner).toBe('lead');
+    const panel = heliPanel(appFor(sim));
+    expect(panel).toMatch(/Walk down into the timber below the slide: Moxie chases what she sees near you/);
+    expect(panel).toMatch(/data-act="heli" data-cmd="send-moxie"|Send Moxie/);
+    // By the pad there is nothing in sight to send her after.
+    expect(sim.checkSendMoxie()).toBe('No squirrel in sight');
+    let sent = false;
+    let chased = false;
+    for (let t = 0; t < 240 && p.phase === 'bonus' && hunt.treed < 2; t += FRAME) {
+      const left = hunt.squirrels.filter((q) => q.mode !== 'treed').sort((a, b) => dist(a.pos, s.player.pos) - dist(b.pos, s.player.pos));
+      sim.setMoveTarget(left.length && dist(left[0].pos, s.player.pos) > 70 ? left[0].pos : null);
+      if (!sent && sim.checkSendMoxie() === null) {
+        expect(sim.sendMoxie().ok).toBe(true);
+        expect(hunt.chase?.sent).toBe(true);
+        sent = true;
+      }
+      chased ||= hunt.chase !== null;
+      sim.step(FRAME);
+    }
+    expect(chased).toBe(true);
+    expect(sent).toBe(true);
+    expect(hunt.treed).toBeGreaterThanOrEqual(2);
+    expect(said(sim)).toMatch(/Moxie! (White|Gray|Brown) squirrel! Go on!/);
+    expect(dist(s.player.pos, p.site.lz)).toBeGreaterThan(POINT.bonus.away);
+    // The Lead walks back up to the aircraft, and that is that.
+    for (let t = 0; t < 200 && p.phase === 'bonus'; t += FRAME) {
+      sim.setMoveTarget(p.site.lz);
+      sim.step(FRAME);
+    }
+    sim.setMoveTarget(null);
+    // At the aircraft already, with Tomas there: they are aboard the moment the bonus is over.
+    expect(p.phase).toBe('over');
+    expect(p.seconds).toBeLessThan(POINT.seconds - 20);
+    expect(p.bonus?.ended).toBe('early');
+    expect(p.bonus!.treed).toBeGreaterThanOrEqual(2);
+    expect(hd.stage).toBe('complete');
+    expect(hd.hunt).toBeNull();
+    expect(hd.runs[0].point!.bonus).toEqual(p.bonus);
+    expect(hd.completion?.title).toMatch(/^ALL FOUR SAVED/);
+  }, 90_000);
 });
 
 describe('Moxie Takes Point: the look of it', () => {

@@ -424,7 +424,7 @@ export class App {
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
-  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, hunt: { squirrels: 0, flags: 0, solid: 0 }, point: { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false } };
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, follow: { leftOut: 0, onTop: 0 }, hunt: { squirrels: 0, flags: 0, solid: 0 }, point: { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false, solid: 0 } };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -1815,7 +1815,7 @@ export class App {
         if (this.playingMoxie && event.cue !== 'guest') this.sound.play(({ bound: 'paw', land: 'paw', scent: 'sniff', dive: 'paw', surface: 'paw' } as const)[event.cue]);
         break;
       case 'moxie':
-        this.sound.play(({ send: 'whistle', resume: 'bark', recall: 'whistle', clue: 'whine', interest: 'whine', alert: 'bark', bark: 'bark', dig: 'dig', 'no-scent': 'whine', tired: 'whine', ready: 'click' } as const)[event.cue]);
+        this.sound.play(({ send: 'whistle', resume: 'bark', recall: 'whistle', clue: 'whine', interest: 'whine', alert: 'bark', bark: 'bark', dig: 'paw-dig', 'no-scent': 'whine', tired: 'whine', ready: 'click' } as const)[event.cue]);
         break;
       case 'probe':
         this.sound.play(event.reading.band === 'strike' ? 'strike' : (`ping-${Math.max(0, Math.min(4, event.reading.bars))}` as SoundName));
@@ -1881,9 +1881,10 @@ export class App {
         if (event.cue === 'whistle' || event.cue === 'voice' || event.cue === 'radio') {
           this.sound.play(event.cue === 'whistle' ? 'buried-whistle' : event.cue === 'voice' ? 'buried-shout' : 'buried-radio', 0.25 + 0.75 * event.strength);
         } else if (event.cue === 'dig') {
-          if (this.now - this.lastDigSound > 0.3) {
+          // One shovelful sounds at a time, however many shovels are going.
+          if (this.now - this.lastDigSound > 0.55) {
             this.lastDigSound = this.now;
-            this.sound.play('dig', 0.6);
+            this.sound.play('dig', 0.7);
           }
         } else if (event.cue === 'spotted' || event.cue === 'found') this.sound.play('found');
         else if (event.cue === 'staged') this.sound.play('click');
@@ -2323,8 +2324,9 @@ export class App {
 
   followMe(): void {
     if (this.heli) {
-      // On Moxie's day off: send her after the squirrel the Lead can see.
-      if (!this.modal && !this.leadOnly() && !this.heli.hd.pointDay) this.heliCommand(this.heli.hd.moxieDay ? 'send-moxie' : 'order', 'follow');
+      // On Moxie's day off, and in the bonus round after a rescue: send her after the squirrel the Lead can see.
+      const bonus = !!this.heli.hd.hunt?.bonus;
+      if (!this.modal && !this.leadOnly() && (bonus || !this.heli.hd.pointDay)) this.heliCommand(this.heli.hd.moxieDay || bonus ? 'send-moxie' : 'order', 'follow');
       return;
     }
     const tour = this.tour;

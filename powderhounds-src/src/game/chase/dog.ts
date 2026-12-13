@@ -42,9 +42,23 @@ const INK = rgb('#17131a');
 const ORANGE = rgb('#f87424');
 const ORANGE_DEEP = rgb('#c34a1b');
 const WEBBING = rgb('#2c3440');
-const AMBER = rgb('#c8862a');
+const EYE_BROWN = rgb('#5b3517');
+const GLINT = rgb('#fdfbf5');
 const PINK = rgb('#e58a8f');
 const EAR_INNER = rgb('#a9705a');
+
+/**
+ * Where an eye sits in her head's own frame (along her muzzle, out from the middle, up), and the way it looks out of
+ * her face there: forward, out and up, a unit along the skull's own slope so the eye lies in it.
+ */
+const EYE = { along: 3.35, out: 3.08, up: 1.0, look: [0.6, 0.72, 0.36] } as const;
+/**
+ * Digging: rakes of a forepaw a second, how far each reaches along the snow, how high it comes off it going forward
+ * and how far into it coming back, and how far her shoulders rock with it.
+ */
+const DIG = { rate: 6.2, reach: 4.6, lift: 4.2, bite: 1.4, rock: 0.9 } as const;
+/** How far up the lower leg a bootie comes, as a share of it. */
+const BOOTIE = { cuff: 0.34 } as const;
 
 /** Position, normal and colour: nine floats a vertex, relative to the snow under her. */
 export const DOG_VERTEX = 9;
@@ -140,7 +154,8 @@ export class DogMesh {
     if (gait === 'sit') {
       hip = 9.2; chest = 21.2; neck = 1.0; nod = -0.45; tail = -0.2; wag = 0.3;
     } else if (gait === 'dig') {
-      hip = 18.4; chest = 14.6; neck = -0.35; nod = -1.05; tail = 0.25; wag = 0.5;
+      // Forequarters down in a bow and hindquarters up and braced, her nose at the hole and her tail going.
+      hip = 18.9; chest = 13.8; neck = -0.42; nod = -1.0; tail = 0.5; wag = 0.85;
     } else if (gait === 'sniff') {
       chest = 17.8; neck = -0.5; nod = -1.0; tail = -0.35; wag = 0.35;
     } else if (gait === 'bark') {
@@ -170,8 +185,10 @@ export class DogMesh {
     const mid = (gFore + gHind) / 2;
     const rock = step && (gait === 'run' || gait === 'sprint' || gait === 'bound') ? Math.sin(pose.phase * Math.PI * 2) * 1.5 * this.amp * calm : 0;
     const leap = this.air * (pose.rise >= 0 ? 2.4 : -1.6);
-    const hipZ = this.hipZ + mid - tip / 2 + bob - rock - leap * 0.5;
-    const chestZ = this.chestZ + mid + tip / 2 + bob + rock + leap;
+    // Digging, the whole of her rocks with each rake of a paw: shoulders down into it as the hips come up.
+    const heave = gait === 'dig' ? Math.sin(t * DIG.rate * Math.PI * 4) * DIG.rock * calm : 0;
+    const hipZ = this.hipZ + mid - tip / 2 + bob - rock - leap * 0.5 - heave * 0.5;
+    const chestZ = this.chestZ + mid + tip / 2 + bob + rock + leap + heave;
     const spine = (x: number): number => hipZ + (chestZ - hipZ) * clamp((x - HIP.x) / (CHEST.x - HIP.x), -0.35, 1.3);
 
     this.torso(spine);
@@ -195,9 +212,15 @@ export class DogMesh {
           raise = Math.sin(swing * Math.PI) * step.lift * this.amp;
         }
       } else if (gait === 'dig' && fore) {
-        const scrape = t * 5.5 + (side > 0 ? 0 : 0.5);
-        footX += 2.6 + Math.sin(scrape * Math.PI * 2) * 3.4;
-        raise = Math.max(0, Math.cos(scrape * Math.PI * 2)) * 3.2;
+        // Her forepaws rake the snow back under her, one and then the other: each reaches forward off the snow, bites
+        // into it and drags back through it.
+        const scrape = (t * DIG.rate + (side > 0 ? 0 : 0.5)) * Math.PI * 2;
+        const lifted = Math.cos(scrape);
+        footX += 3.0 + Math.sin(scrape) * DIG.reach * (0.5 + 0.5 * calm);
+        raise = lifted > 0 ? lifted * DIG.lift * calm : lifted * DIG.bite;
+      } else if (gait === 'dig') {
+        // And her hind feet are set back and wide to pull against.
+        footX -= 1.6;
       } else if (gait === 'sit' && !fore) {
         footX = -4.6;
       }
@@ -297,15 +320,19 @@ export class DogMesh {
       radii.push(1.35);
       coat.push(TAN);
     }
-    pts.push(endX, y1, endZ, endX + 1.3, y1, footZ + 0.9, endX + 2.5, y1, footZ + 0.5);
-    radii.push(1.25, 1.55, 0.5);
-    coat.push(CREAM, CREAM, CREAM);
+    // A snow bootie on every paw, for the ice and the cold: orange like her vest, cinched above the paw with a dark
+    // strap, the leg going into it cream. The strap is a step out from the leg, so it reads as something she wears.
+    const last = pts.length - 3;
+    const up = (k: number): [number, number, number] => [mix(endX, pts[last], k), mix(y1, pts[last + 1], k), mix(endZ, pts[last + 2], k)];
+    pts.push(...up(BOOTIE.cuff + 0.05), ...up(BOOTIE.cuff), ...up(BOOTIE.cuff - 0.12), endX, y1, endZ, endX + 1.5, y1, footZ + 1.05, endX + 3.0, y1, footZ + 0.8, endX + 3.5, y1, footZ + 0.75);
+    radii.push(1.25, 1.75, 1.7, 1.7, 2.0, 1.2, 0.2);
+    coat.push(CREAM, WEBBING, ORANGE, ORANGE, ORANGE, ORANGE_DEEP, WEBBING);
     this.tube(pts, radii, 6, coat);
   }
 
   /**
    * Her neck and head: a sable crown over a tan face with a cream throat and cheek ruff, a dark muzzle ending in a
-   * round nose pad, amber eyes under pale brow spots, pricked ears with their lighter insides, and a lower jaw that
+   * round nose pad, dark brown eyes set in the fur, pricked ears with their lighter insides, and a lower jaw that
    * drops to show her tongue when she pants at a run or barks.
    */
   private headAndNeck(chestZ: number, t: number, calm: number, barking: boolean, panting: boolean): void {
@@ -378,13 +405,18 @@ export class DogMesh {
       const [ibx, ibz] = at(-0.55, 4.0);
       const [itx, itz] = at(-1.45, 8.3);
       this.tube([ibx, side * 2.6, ibz, mix(ibx, itx, 0.5), side * 3.0, mix(ibz, itz, 0.5), itx, side * 3.2, itz], [1.25, 0.95, 0.1], 5, [EAR_INNER, EAR_INNER, EAR_INNER]);
-      // Eye: amber, with a dark rim and pupil, set a little forward-facing.
-      const [ex, ez] = at(2.9, 1.45);
-      const [fx, fz] = at(3.35, 1.45);
-      this.tube([ex, side * 2.45, ez, mix(ex, fx, 0.5), side * 3.0, ez, fx, side * 3.4, fz, fx + ax * 0.12, side * 3.55, fz + az * 0.12], [1.0, 0.95, 0.5, 0.1], 6, [INK, AMBER, INK, INK]);
-      // The pale spot over each eye.
-      const [qx, qz] = at(2.7, 2.75);
-      this.tube([qx, side * 1.9, qz - 0.2, qx, side * 2.55, qz, qx, side * 2.95, qz - 0.35], [0.4, 0.7, 0.15], 5, [TAN, CREAM, CREAM]);
+      // Eye: dark and soft, set in the face where her skull runs down to her muzzle, looking forward and a little
+      // out. It lies in the fur, a dark rim round a deep brown iris, and does not stand out of her head; a point of
+      // light on it is what makes it an eye from across the slope.
+      const [ex, ez] = at(EYE.along, EYE.up);
+      const ey = side * EYE.out;
+      const ox = ax * EYE.look[0] + ux * EYE.look[2];
+      const oy = side * EYE.look[1];
+      const oz = az * EYE.look[0] + uz * EYE.look[2];
+      const eye = (k: number): [number, number, number] => [ex + ox * k, ey + oy * k, ez + oz * k];
+      this.tube([...eye(-0.8), ...eye(0.08), ...eye(0.2), ...eye(0.27), ...eye(0.29)], [0.95, 0.9, 0.7, 0.36, 0.04], SIDES, [INK, INK, EYE_BROWN, INK, INK]);
+      const [gx, gy, gz] = eye(0.3);
+      this.tube([gx + ux * 0.3, gy, gz + uz * 0.3, gx + ux * 0.3 + ox * 0.07, gy + oy * 0.07, gz + uz * 0.3 + oz * 0.07], [0.2, 0.03], 4, [GLINT, GLINT]);
       // Cheek ruff: the tuft of longer coat behind her jaw.
       const [c0x, c0z] = at(-0.4, -1.2);
       const [c1x, c1z] = at(-2.2, -2.4);

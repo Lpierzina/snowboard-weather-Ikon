@@ -9,8 +9,9 @@
 
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
-import { POINT, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
+import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
 import { SUPERSAMPLE } from './art/atlas';
+import { flagFigure, patientFigure, spoilFigure, type SolidFigure } from './chase/rescue-figures';
 import { TOW, Trailer } from './vehicle-poses';
 
 type Img = Phaser.GameObjects.Image;
@@ -40,6 +41,26 @@ export function debrisBlocks(site: SlideSite, count = 90): { at: Vec; r: number;
 
 const HOLE_OPEN = (v: Victim): boolean => v.outAt !== null;
 const MARKED = (v: Victim): boolean => v.foundAt !== null && v.outAt === null;
+
+/** How wide a hole is across, `k` (0..1) of the way down. */
+const holeRadius = (k: number): number => 9 + 15 * k;
+/** The two heaps of what came out of it, thrown downhill: where each lies from the hole, and how big, by the hole's own radius. */
+const SPOIL = [{ x: 0.9, y: 0.75, r: 0.8 }, { x: -0.8, y: 0.85, r: 0.6 }] as const;
+
+/**
+ * Something of the rescue the follow camera stands up solid (chase/rescue-figures.ts): the figure, where on the map
+ * it is, `lift` above the snow there, how many world units one of its own is, and which way it faces. `img` is its
+ * painted figure, which that camera then leaves out.
+ */
+export interface PointSolid {
+  mesh: SolidFigure;
+  x: number;
+  y: number;
+  lift: number;
+  size: number;
+  yaw: number;
+  img: Img | null;
+}
 
 /**
  * The slide and everything on it that lies flat, drawn into `g` over whatever is there. `px` is a screen pixel in
@@ -102,10 +123,9 @@ export function drawPointGround(g: Gfx, point: PointState, view: { time: number;
     if (HOLE_OPEN(v) || v.dig > 0) {
       // The hole: deeper and wider as it goes down, with what came out of it thrown downhill.
       const k = HOLE_OPEN(v) ? 1 : v.dig;
-      const r = 9 + 15 * k;
+      const r = holeRadius(k);
       g.fillStyle(0xf2f6fd, 0.95);
-      g.fillCircle(x + r * 0.9, y + r * 0.75, r * 0.8);
-      g.fillCircle(x - r * 0.8, y + r * 0.85, r * 0.6);
+      for (const heap of SPOIL) g.fillCircle(x + r * heap.x, y + r * heap.y, r * heap.r);
       g.fillStyle(0x51699c, 0.92);
       g.fillCircle(x, y, r);
       g.fillStyle(0x2f4168, 0.9);
@@ -125,6 +145,9 @@ export function drawPointGround(g: Gfx, point: PointState, view: { time: number;
   }
 }
 
+/** Which way a pennant streams: down the wind, a little south of east. */
+const FLAG_YAW = 0.45;
+
 interface SledShown {
   img: Img;
   trail: Trailer;
@@ -139,6 +162,11 @@ export class PointView {
   private blocksList: { at: Vec; r: number; shade: number }[] = [];
   /** What was drawn this frame, for the browser checks. */
   drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
+  /** What stands and lies on the debris this frame, as the follow camera builds it: flags, patients, thrown snow. */
+  readonly solids: PointSolid[] = [];
+  /** How far through its wave a pennant is, and the time that was reckoned at. */
+  private wave = 0;
+  private waveAt = 0;
 
   constructor(private readonly host: PointViewHost) {}
 
@@ -154,11 +182,16 @@ export class PointView {
    * `figure` is the scale people are drawn at and `machine` the scale a sled is. `solidSleds`: the follow camera
    * has built the sleds as solid figures, so their painted ones are left out.
    */
-  sync(view: { point: PointState; figure: number; machine: number; solidSleds: boolean; onSnow: boolean }): void {
+  sync(view: { point: PointState; figure: number; machine: number; solidSleds: boolean; onSnow: boolean; time: number; still: boolean }): void {
     const { point, figure, machine } = view;
     const host = this.host;
     const drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
     const shown = view.onSnow && point.inSight;
+    const solids = this.solids;
+    solids.length = 0;
+    // The wind takes every pennant the same way, and harder as the storm comes in.
+    this.wave = (this.wave + Math.min(0.1, Math.max(0, view.time - this.waveAt)) * (0.9 + 0.9 * point.storm.k)) % 1;
+    this.waveAt = view.time;
     for (const v of point.victims) {
       // Her mark is a red pennant on a wand, from the moment she makes it until they are out of the hole.
       let flag = this.flags.get(v.id);
@@ -169,7 +202,18 @@ export class PointView {
       }
       if (flag) {
         flag.setVisible(marked).setScale(figure / SUPERSAMPLE);
-        if (marked) drawn.flags++;
+        if (marked) {
+          drawn.flags++;
+          const phase = view.still ? 0.2 : (this.wave + v.id * 0.37) % 1;
+          solids.push({ mesh: flagFigure(phase), x: flag.x, y: flag.y, lift: 0, size: figure, yaw: FLAG_YAW + (view.still ? 0 : 0.16 * Math.sin(view.time * 0.9 + v.id * 1.7)), img: flag });
+        }
+      }
+      // What came out of the hole, heaped where it was thrown: higher as they go down.
+      if (shown && (HOLE_OPEN(v) || v.dig > 0)) {
+        const r = holeRadius(HOLE_OPEN(v) ? 1 : v.dig);
+        SPOIL.forEach((heap, i) => {
+          solids.push({ mesh: spoilFigure(v.id * 2 + i), x: v.hole.x + r * heap.x, y: v.hole.y + r * heap.y, lift: -0.4, size: r * heap.r * 2.1, yaw: v.id * 1.3 + i, img: null });
+        });
       }
       // Out of the snow they lie by the hole while they are wrapped; at the landing site they wait in a bivvy bag.
       const frame = !shown ? null : v.status === 'out' ? 'patient' : v.status === 'staged' ? 'sheltered' : null;
@@ -188,13 +232,17 @@ export class PointView {
           const at = v.status === 'out' ? { x: v.hole.x - 4, y: v.hole.y + 30 } : v.pos;
           body.img.setPosition(at.x, at.y).setDepth(at.y).setScale(figure / SUPERSAMPLE);
           drawn.bodies++;
+          // By the hole they lie across the slope, head to the east; at the landing site they sit facing the pad.
+          const lying = v.status === 'out';
+          const pad = Math.atan2(point.site.lz.y - at.y, point.site.lz.x - at.x);
+          solids.push({ mesh: patientFigure(lying ? 'lying' : 'sheltered', v.outfit), x: at.x, y: at.y, lift: -0.3, size: figure, yaw: lying ? (v.id % 2 ? Math.PI : 0) : pad, img: body.img });
         }
       }
     }
     for (const id of ['lead', 'tomas'] as const) {
       const r = point.rescuers[id];
       let sled = this.sleds.get(id);
-      const out = shown && (point.phase === 'rescue' || point.phase === 'wrap-up');
+      const out = shown && atTheSlide(point);
       if (!out) {
         if (sled) {
           sled.img.setVisible(false);
@@ -222,6 +270,7 @@ export class PointView {
   }
 
   clear(): void {
+    this.solids.length = 0;
     for (const f of this.flags.values()) f.destroy();
     this.flags.clear();
     for (const b of this.bodies.values()) b.img.destroy();

@@ -280,6 +280,11 @@ export interface WildViewHost {
 export class WildView {
   private ground: Img | null = null;
   private trees: Img[] = [];
+  /**
+   * Every tree and rock the scenery stands, as the painted sprites of this view. The follow camera stands each of them
+   * up itself, solid (chase/wild-site.ts), so it leaves these out of its picture: drawn as well, a tree was there twice.
+   */
+  readonly standing = new Set<object>();
   private marks: Phaser.GameObjects.Graphics | null = null;
   private hazards: Phaser.GameObjects.Graphics | null = null;
   private names: { text: Phaser.GameObjects.Text; at: Vec; major: boolean }[] = [];
@@ -310,6 +315,7 @@ export class WildView {
       const img = this.host.sprite(name, p.pos.x, p.pos.y);
       img.setScale(img.scaleX * p.scale);
       this.trees.push(img);
+      this.standing.add(img);
     }
     // What lies on the snow and stands out of it: the downed timber, the lip of each lethal cliff with ticks toward
     // the drop, and the small drops on the lines. Drawn once, where the rules put them and as large as they are.
@@ -392,6 +398,7 @@ export class WildView {
     this.ground?.destroy();
     for (const t of this.trees) t.destroy();
     this.trees = [];
+    this.standing.clear();
     this.marks?.destroy();
     this.marks = null;
     this.hazards?.destroy();

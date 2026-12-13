@@ -1001,9 +1001,11 @@ function dog(c: Ctx, o: Dog): void {
   const sit = o.legs === 'sit';
   const dig = o.legs === 'dig-a' || o.legs === 'dig-b';
   const by = sit ? 27 : dig ? 25 : 24;
+  // Each leg ends in a snow bootie, orange like her harness.
   const leg = (x: number, y: number, dx: number, len: number, color: string): void => {
     seg(c, [x, y, x + dx, y + len], INK, 7);
     seg(c, [x, y, x + dx, y + len], color, 3.6);
+    seg(c, [x + dx * 0.7, y + len * 0.7, x + dx, y + len], color === PAL.moxieDark ? '#b65a22' : '#f87424', 4.2);
   };
   // Tail.
   const tailUp = o.head === 'up' || o.legs === 'spread';

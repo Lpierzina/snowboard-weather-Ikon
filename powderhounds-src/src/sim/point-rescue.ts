@@ -104,6 +104,15 @@ export const POINT = {
     /** How far ahead of herself she is sent while she searches: it sets her pace. */
     reach: 38,
   },
+  /**
+   * With all four aboard and weather still to spare, the aircraft runs the last of them down on its own and Moxie
+   * has the squirrels in the timber under the slide until the storm shuts the mountain. With less of the clock
+   * than `least` left there is no time for it and everyone goes out together. `population` squirrels live there,
+   * their trees along a line that starts `below` the toe, runs `wide` either side of it and dips `deep` into the
+   * timber. Whoever is played ends it early by going further than `away` from the landing site and coming back
+   * within `back` of it with the aircraft down. The last `warn` seconds are called on the radio.
+   */
+  bonus: { least: 40, population: 26, below: 300, wide: 440, deep: 300, away: 230, back: 95, warn: 60 },
 } as const;
 
 /** The four of them. Rafe got through on the radio; who lies where under the debris changes every time. */
@@ -559,6 +568,36 @@ export function newRescuer(id: RescuerId, pos: Vec): Rescuer {
   return { id, pos: { ...pos }, facing: { x: 0, y: -1 }, moving: false, task: 'wait', victim: null, carrying: null, status: '' };
 }
 
+/** Squirrels put up trees in the time left over after the rescue, and how long that was. */
+export interface PointBonus {
+  treed: number;
+  white: number;
+  gray: number;
+  brown: number;
+  seconds: number;
+  /** The storm ended it; or whoever was played came back to the aircraft before then; or there was nothing left to chase. */
+  ended: 'storm' | 'early' | 'all';
+}
+
+/** On the snow at the slide: the rescue itself, the bonus after it, and the walk back to the aircraft. */
+export function atTheSlide(state: PointState): boolean {
+  return state.phase === 'rescue' || state.phase === 'bonus' || state.phase === 'wrap-up';
+}
+
+/**
+ * The line the bonus round's squirrels live along: through the timber under the slide's toe, across the hill, kept
+ * inside the mountain's edges.
+ */
+export function bonusLine(site: SlideSite, world: PointWorld): Vec[] {
+  const b = world.bounds;
+  const y = Math.min(b.maxY - 120, Math.max(site.toe.y + POINT.bonus.below, world.treeline(site.toe.x) + POINT.bonus.below - POINT.slide.toeAbove));
+  const x0 = clamp(site.toe.x - POINT.bonus.wide, b.minX + 120, b.maxX - 120);
+  const x1 = clamp(site.toe.x + POINT.bonus.wide, b.minX + 120, b.maxX - 120);
+  // Down into the timber and back up to its edge, twice: a line with trees all the way along it.
+  const deep = Math.min(b.maxY - 120, y + POINT.bonus.deep);
+  return [0, 0.25, 0.5, 0.75, 1].map((k, i) => ({ x: x0 + (x1 - x0) * k, y: i % 2 ? deep : y }));
+}
+
 export interface PointResult {
   saved: number;
   of: number;
@@ -574,6 +613,8 @@ export interface PointResult {
   spottedAt: number | null;
   where: string;
   victims: { name: string; signal: SignalKind; status: VictimStatus; foundAt: number | null; outAt: number | null; savedAt: number | null }[];
+  /** The squirrels, when there was time left over for them. */
+  bonus: PointBonus | null;
 }
 
 export interface PointState {
@@ -584,12 +625,18 @@ export interface PointState {
    * - `air-search`: looking for the slide from the aircraft. The clock is running.
    * - `landing`: seen: the aircraft is putting the party down beside it.
    * - `rescue`: on the debris.
+   * - `bonus`: all four are aboard with weather to spare: the last is flown down, and Moxie has the squirrels in
+   *   the timber under the slide until the storm shuts the mountain.
    * - `wrap-up`: all four are aboard, or the search is called off: everyone to the aircraft.
    * - `over`: aboard.
    */
-  phase: 'standby' | 'air-search' | 'landing' | 'rescue' | 'wrap-up' | 'over';
+  phase: 'standby' | 'air-search' | 'landing' | 'rescue' | 'bonus' | 'wrap-up' | 'over';
   seconds: number;
   left: number;
+  /** The clock when the fourth of them was aboard. */
+  allOutAt: number | null;
+  /** What Moxie did with the time that was left over, once that is done. */
+  bonus: PointBonus | null;
   calledOff: boolean;
   /** Seconds since the search was called off or the last of them was aboard. */
   wrapping: number;
@@ -613,7 +660,7 @@ export interface PointState {
 export function newPointState(seed: string, attempt: number, world: PointWorld, start: Vec): PointState {
   const site = pointSite(seed, attempt, world);
   return {
-    attempt, site, phase: 'standby', seconds: 0, left: POINT.seconds, calledOff: false, wrapping: 0, storm: stormAt(0), spotted: false, inSight: false, spottedBy: null, spottedAt: null,
+    attempt, site, phase: 'standby', seconds: 0, left: POINT.seconds, allOutAt: null, bonus: null, calledOff: false, wrapping: 0, storm: stormAt(0), spotted: false, inSight: false, spottedBy: null, spottedAt: null,
     victims: plantVictims(seed, attempt, site, world),
     rescuers: { lead: newRescuer('lead', start), tomas: newRescuer('tomas', start) },
     sense: { ...NO_SENSE }, leadHears: null, lift: { phase: 'pad', carrying: null, timer: 0, flown: 0 }, saved: 0, result: null,
@@ -674,7 +721,7 @@ export function stepRescuers(state: PointState, world: PointWorld, dt: number,
   const out: PointEvent[] = [];
   const { victims, rescuers, site } = state;
   const list = [rescuers.lead, rescuers.tomas];
-  const ending = state.phase === 'wrap-up' || state.phase === 'over';
+  const ending = state.phase === 'bonus' || state.phase === 'wrap-up' || state.phase === 'over';
   const near = (r: Rescuer, v: Victim): boolean => dist(r.pos, v.hole) <= POINT.dig.reach;
 
   // Whoever is played has what they are standing at, and lets go of what they have walked away from.
@@ -767,7 +814,7 @@ export function stepRescuers(state: PointState, world: PointWorld, dt: number,
       }
     } else if (ending) {
       r.task = 'board';
-      r.status = 'Back to the helicopter';
+      r.status = state.phase === 'bonus' ? 'At the landing site, watching Moxie go' : 'Back to the helicopter';
       go(add(site.lz, { x: r.id === 'lead' ? -22 : 24, y: 30 }), POINT.walk, 6);
     } else if (state.phase === 'rescue') {
       r.task = 'follow';
@@ -875,6 +922,7 @@ export function pointResult(state: PointState): PointResult {
     allSaved: saved.length === state.victims.length,
     spottedBy: state.spottedBy, spottedAt: state.spottedAt, where: state.site.where,
     victims: state.victims.map((v) => ({ name: v.name, signal: v.signal, status: v.status, foundAt: v.foundAt, outAt: v.outAt, savedAt: v.savedAt })),
+    bonus: state.bonus ? { ...state.bonus } : null,
   };
 }
 

@@ -401,9 +401,45 @@ interface Rig {
   arms: Arm[];
   probe?: [V, V];
   shovel?: [V, V];
+  /** How much snow is on the shovel's blade, 0..1. */
+  load?: number;
 }
 
 const POLE = 21.5;
+
+/**
+ * One shovelful, `phase` 0..1 through it: the blade is driven into the snow, levered up with its load, swung out to
+ * the side and tipped, and brought back for the next. Where the blade's neck and the grip are (ahead of the digger,
+ * to their side, above the snow), how much further the back bends over it, how far the shoulders have turned with
+ * the throw, and how much snow is on the blade.
+ */
+export interface ShovelStroke {
+  blade: readonly [number, number, number];
+  grip: readonly [number, number, number];
+  bend: number;
+  turn: number;
+  load: number;
+}
+const SHOVEL_KEYS: readonly (readonly [number, readonly [number, number, number], readonly [number, number, number], number, number])[] = [
+  [0, [19, 3, 9], [5, -3, 27], 0, 0],
+  [0.24, [25, 2, -1.5], [11, -2, 22], 0.26, -0.05],
+  [0.46, [18, 4, 9.5], [4, -3, 24.5], 0.02, 0],
+  [0.68, [8, 20, 19], [0, 4, 26], -0.24, 0.5],
+  [0.82, [6, 22, 15], [0, 5, 25], -0.2, 0.55],
+  [1, [19, 3, 9], [5, -3, 27], 0, 0],
+];
+export function shovelStroke(phase: number): ShovelStroke {
+  const t = phase - Math.floor(phase);
+  let i = 0;
+  while (i < SHOVEL_KEYS.length - 2 && SHOVEL_KEYS[i + 1][0] <= t) i++;
+  const a = SHOVEL_KEYS[i];
+  const b = SHOVEL_KEYS[i + 1];
+  const k = ease((t - a[0]) / (b[0] - a[0]));
+  const at = (p: readonly [number, number, number], q: readonly [number, number, number]): [number, number, number] => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+  // The blade comes out of the snow full, and is empty again once it has been tipped.
+  const load = clamp((t - 0.26) / 0.08, 0, 1) * clamp((0.76 - t) / 0.06, 0, 1);
+  return { blade: at(a[1], b[1]), grip: at(a[2], b[2]), bend: a[3] + (b[3] - a[3]) * k, turn: a[4] + (b[4] - a[4]) * k, load };
+}
 
 function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit): Rig {
   const flex = o.flex;
@@ -445,6 +481,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const seated = pose === 'seated' || driving;
   const kneeling = pose === 'assist';
   const shoveling = pose === 'shovel';
+  const dig = shoveling ? shovelStroke(phase) : null;
   const stance = fit?.stance ?? (o.goofy ? -1 : 1);
   const fallingSide = lean < 0 ? -1 : 1;
   // The legs and the gear go where a tweak kicks them; the body turns a little the other way against it.
@@ -453,20 +490,23 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const across = ground(legAngle + Math.PI / 2);
   // Kicking along, a snowboarder opens the chest toward where the board is going.
   const bodyAngle = angle - 0.35 * TWEAK_TURN * tweak
-    + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04) - (kicking ? 0.6 * engaged : 0)) : (carving ? -lean * 0.16 : 0));
+    + (board ? stance * (Math.PI / 2 - (carving ? 0.16 : 0.04) - (kicking ? 0.6 * engaged : 0)) : (carving ? -lean * 0.16 : 0))
+    + (dig ? dig.turn : 0);
   const front = ground(bodyAngle);
   const side = ground(bodyAngle + Math.PI / 2);
   const sway = carving ? stride * 0.45 : walking ? roll * 0.85 : stride * 0.25;
   const pace = fit?.pace ?? 0.5;
   // Legs fold under a landing, draw up in the air and load through a push; never further than the fall's own heap.
   const sink = Math.min(20.5, (carving ? flex * crouch + 0.8 * Math.abs(lean) + 0.48 * roll + 1.65 * pace + 7.4 * press + 7.2 * gather + 1.5 * drive + 4 * grab
-    : crouch * (recovering ? 1 - 0.65 * phase : 1)) + (recovering ? 1.25 * (1 - phase) : 0));
+    : crouch * (recovering ? 1 - 0.65 * phase : 1)) + (recovering ? 1.25 * (1 - phase) : 0)
+    // The knees give as the blade is driven in, and straighten to lift it.
+    + (dig ? 12 * Math.max(0, dig.bend) : 0));
   const hipForward = fall ? -3.2 : seated ? -4 : kneeling ? -2.6 : carving ? -(board ? 0.1 : pitch * 4.8) : 0;
   // The weight goes over the planted pole, and over the front foot while the back one kicks.
   const hips = put(put(EMPTY, front, hipForward, across, lean * bank * 4.8 + sway + (poling ? pushSide * 1.1 * drive : 0), (27.8 - sink) * h),
     travel, kicking ? 3.3 * engaged : 0, across, kicking ? stance * 1.2 * engaged : 0, 0);
   const recovery = recovering ? 1 - phase : 1;
-  const lay = put(EMPTY, front, (pitch + 0.2 * drive + 0.1 * press - (shoveling ? 0.16 * stride : 0)) * recovery * (board && carving ? 0.54 + 0.3 * stowed : 1), across, lean * bank * flex, 1);
+  const lay = put(EMPTY, front, (pitch + 0.2 * drive + 0.1 * press + (dig ? dig.bend : 0)) * recovery * (board && carving ? 0.54 + 0.3 * stowed : 1), across, lean * bank * flex, 1);
   // In the air the body stays square to the skis or board: tips up, it lies back along the line of flight.
   const flown = fly ? put(lay, travel, -Math.sin(fly) * 0.72, across, 0, 0) : lay;
   // Reaching for a grab, the rider folds forward over the gear.
@@ -485,9 +525,8 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const probePoint = put(EMPTY, front, 12.2, side, 1.75, 0);
   const probeGrip = add(probePoint, v(-front.x * 2.8, -front.y * 2.8, 18.5 + 2 * stride));
   if (search) probe = [probeGrip, probePoint];
-  const shove = (1 + stride) / 2;
-  const shovel: Rig['shovel'] = shoveling
-    ? [put(EMPTY, front, 6, side, -2, 23 + 6 * shove), put(EMPTY, front, 24 - 5 * shove, side, 4 + 8 * shove, 2 + 11 * shove)]
+  const shovel: Rig['shovel'] = dig
+    ? [put(EMPTY, front, dig.grip[0], side, dig.grip[1], dig.grip[2]), put(EMPTY, front, dig.blade[0], side, dig.blade[1], dig.blade[2])]
     : undefined;
   for (const s of SIDES) {
     const step = s * stride;
@@ -527,7 +566,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     let hand = put(shoulder, front, armReach + (walking ? -step * 5.8 : stride * (carving ? s * 1.25 : 0.45)),
       side, s * armSpread, -drop + (carving ? -s * lean * 2.6 : 0) - 2.2 * press);
     if (search && probe) hand = add(probeGrip, s > 0 ? EMPTY : v(front.x * 0.4, front.y * 0.4, -3.0));
-    if (shovel) hand = mix(shovel[0], shovel[1], s > 0 ? 0.36 : 0.05);
+    if (shovel) hand = mix(shovel[0], shovel[1], s > 0 ? 0.42 : 0.04);
     if (pose === 'radio' && s > 0) hand = put(head, front, 3.15, side, 3.6 * w, -4.6);
     if (pose === 'regroup' && s > 0) hand = put(shoulder, front, ski ? 5.7 : 6.8, side, 2.5, ski ? -10.6 : -8.0);
     if (pose === 'inspect') hand = put(shoulder, front, s > 0 ? 8.1 : 9.2, side, -s * 2.15, s > 0 ? -9.5 : -11.2);
@@ -575,7 +614,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     }
     arms.push({ shoulder, elbow, hand, tip });
   }
-  return { hips, body, chest, head, face, legs, arms, probe, shovel };
+  return { hips, body, chest, head, face, legs, arms, probe, shovel, load: dig?.load };
 }
 
 function drawLeg(c: CanvasRenderingContext2D, jobs: Job[], leg: Leg, o: Outfit, equipment: Equipment): void {
@@ -932,16 +971,38 @@ export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipmen
   });
   if (rig.probe) drawShaft(c, jobs, rig.probe[0], rig.probe[1], o.trim, true);
   if (rig.shovel) {
+    // An avalanche shovel: a shaft with a T grip, and a scoop of a blade wider than a hand, dished to hold its load.
     const [grip, blade] = rig.shovel;
-    const cut = add(blade, mul(unit(sub(blade, grip)), 6.5));
-    const side = mul(rig.body.side, 4.5);
+    const along = unit(sub(blade, grip));
+    const wide = unit(sub(rig.body.side, mul(along, along.x * rig.body.side.x + along.y * rig.body.side.y + along.z * rig.body.side.z)));
+    const raw = unit(cross(along, wide));
+    // The face of the blade that holds the snow is the one that looks up.
+    const up = raw.z < 0 ? mul(raw, -1) : raw;
+    const at = (l: number, w: number, h = 0): V => add(add(add(blade, mul(along, l)), mul(wide, w)), mul(up, h));
+    const scoop = [at(0, 0), at(1.7, 4.5, 0.9), at(9.6, 4.1, 0.9), at(10.6, 0), at(9.6, -4.1, 0.9), at(1.7, -4.5, 0.9)];
+    const load = rig.load ?? 0;
+    const heap = [at(2.2, 3.4, 1.1), at(8.6, 3.2, 1.1), at(8.6, -3.2, 1.1), at(2.2, -3.4, 1.1)];
+    const crest = at(5.4, 0, 1.1 + 3.6 * load);
     if (sink) {
-      rod(c, jobs, grip, blade, 0.5, '#adbdca');
-      const n = unit(cross(sub(cut, blade), side));
-      for (const [a, b, d] of [[add(cut, side), blade, cut], [cut, blade, sub(cut, side)]] as const) sink.tri(a, b, d, n, n, n, '#eaa43c');
+      const out = sink;
+      rod(c, jobs, grip, blade, 0.62, '#adbdca');
+      rod(c, jobs, add(grip, mul(wide, 2.1)), sub(grip, mul(wide, 2.1)), 0.7, '#2c3440');
+      // Two faces a hair apart, each lit from its own side: the blade is a blade from above it and from under it.
+      const face = (a: V, b: V, d: V, color: string, under: string): void => {
+        const n = unit(cross(sub(b, a), sub(d, a)));
+        const top = n.x * up.x + n.y * up.y + n.z * up.z < 0 ? mul(n, -1) : n;
+        const lift = mul(top, 0.22);
+        const down = mul(top, -1);
+        out.tri(add(a, lift), add(b, lift), add(d, lift), top, top, top, color);
+        out.tri(sub(a, lift), sub(d, lift), sub(b, lift), down, down, down, under);
+      };
+      for (let i = 1; i < scoop.length - 1; i++) face(scoop[0], scoop[i], scoop[i + 1], '#f09a2a', '#b86a1c');
+      if (load > 0.02) for (let i = 0; i < heap.length; i++) face(crest, heap[i], heap[(i + 1) % heap.length], '#f4f8ff', '#c3d0e6');
     } else jobs.push({ depth: depth(blade), draw: () => {
-      line(c, [project(grip), project(blade)], '#adbdca', 1.65);
-      panel(c, [project(blade), project(add(cut, side)), project(cut), project(sub(cut, side))], '#eaa43c');
+      line(c, [project(grip), project(blade)], '#adbdca', 1.9);
+      line(c, [project(add(grip, mul(wide, 2.1))), project(sub(grip, mul(wide, 2.1)))], '#2c3440', 2.1);
+      panel(c, scoop.map(project), '#f09a2a');
+      if (load > 0.02) panel(c, [project(heap[0]), project(crest), project(heap[1]), project(heap[2]), project(heap[3])], '#f4f8ff');
     } });
   }
   drawHead(c, jobs, rig, o, look);

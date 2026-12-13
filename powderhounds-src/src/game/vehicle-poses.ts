@@ -9,6 +9,7 @@ import type { Surface } from '../sim/snow';
 import type { MissionState } from '../sim/types';
 import type { AircraftPose } from './chase/aircraft';
 import { drawnCraft } from '../sim/heli-drop';
+import { atTheSlide } from '../sim/point-rescue';
 import { RESCUE_SLED, type RescueSledPose } from './chase/rescue-sled';
 import type { SnowcatPose } from './chase/snowcat';
 import { snowmobileHitch, type SnowmobilePose } from './chase/snowmobile';
@@ -312,7 +313,7 @@ export class VehiclePoser {
     }
     // Moxie Takes Point: the Lead's sled and Tomas's, empty on its rope until somebody dug out is strapped into it.
     const point = s.heliDrop?.point ?? null;
-    const onSnow = !!point && point.inSight && s.heliDrop?.region === 'wild' && (point.phase === 'rescue' || point.phase === 'wrap-up');
+    const onSnow = !!point && point.inSight && s.heliDrop?.region === 'wild' && atTheSlide(point);
     for (const id of ['lead', 'tomas'] as const) {
       const sled = this.pointSleds[id];
       if (!point || !onSnow) {

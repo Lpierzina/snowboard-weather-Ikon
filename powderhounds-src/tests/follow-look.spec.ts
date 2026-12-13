@@ -350,14 +350,41 @@ describe('Moxie in the follow camera', () => {
     expect(now.nose.x / full.nose.x).toBeCloseTo(0.9, 5);
   });
 
-  it('has a face: amber eyes, the pale spots over them, the lighter insides of her ears, all on her head', () => {
+  it('has a face: dark brown eyes set in the fur with a glint in each, and the lighter insides of her ears, all on her head', () => {
     const mesh = build('stand');
-    const amber = (r: number, g: number, b: number): boolean => Math.abs(r - 0.784) < 0.02 && Math.abs(g - 0.525) < 0.02 && Math.abs(b - 0.165) < 0.02;
-    const inner = (r: number, g: number, b: number): boolean => Math.abs(r - 0.663) < 0.02 && Math.abs(g - 0.439) < 0.02 && Math.abs(b - 0.353) < 0.02;
+    const like = (to: readonly number[]) => (r: number, g: number, b: number): boolean => Math.abs(r - to[0]) < 0.02 && Math.abs(g - to[1]) < 0.02 && Math.abs(b - to[2]) < 0.02;
+    const brown = like([0.357, 0.208, 0.09]);
+    const glint = like([0.992, 0.984, 0.961]);
+    const inner = like([0.663, 0.439, 0.353]);
     const head = (x: number, z: number): boolean => x > 12 && z > 22;
-    expect(coloured(mesh, (r, g, b, x, z) => amber(r, g, b) && head(x, z))).toBeGreaterThan(40);
-    expect(coloured(mesh, (r, g, b, x, z) => amber(r, g, b) && !head(x, z))).toBe(0);
+    expect(coloured(mesh, (r, g, b, x, z) => brown(r, g, b) && head(x, z))).toBeGreaterThan(40);
+    expect(coloured(mesh, (r, g, b, x, z) => brown(r, g, b) && !head(x, z))).toBe(0);
+    // A point of light in each eye, and nowhere else on her.
+    expect(coloured(mesh, (r, g, b, x, z) => glint(r, g, b) && head(x, z))).toBeGreaterThan(20);
+    expect(coloured(mesh, (r, g, b, x, z) => glint(r, g, b) && !head(x, z))).toBe(0);
+    // The flat amber discs she had for eyes are gone.
+    expect(coloured(mesh, like([0.784, 0.525, 0.165]))).toBe(0);
     expect(coloured(mesh, (r, g, b, x, z) => inner(r, g, b) && head(x, z))).toBeGreaterThan(40);
+  });
+
+  it('wears an orange snow bootie on every paw, strapped above it, in every gait', () => {
+    const orange = (r: number, g: number, b: number): boolean => Math.abs(r - 0.973) < 0.02 && Math.abs(g - 0.455) < 0.02 && Math.abs(b - 0.141) < 0.02;
+    for (const gait of ['stand', 'run', 'bark', 'dig', 'sit', 'sniff'] as const) {
+      const mesh = new DogMesh();
+      for (let k = 0; k < 3; k++) mesh.build({ gait: gait as never, phase: 0.3, speed: gait === 'run' ? 200 : 0, jump: 0, rise: 0, time: 10 + k * 0.016, heading: 0, reduced: false, ground: () => 0 });
+      // Orange low on each of her four legs: fore and hind, left and right. Her vest is orange too, and well above it.
+      const paws = [0, 0, 0, 0];
+      let lowest = Infinity;
+      for (let i = 0; i < mesh.count; i++) {
+        const o = i * DOG_VERTEX;
+        if (!orange(mesh.data[o + 6], mesh.data[o + 7], mesh.data[o + 8])) continue;
+        const z = mesh.data[o + 2];
+        lowest = Math.min(lowest, z);
+        if (z < 7) paws[(mesh.data[o] > 0 ? 0 : 2) + (mesh.data[o + 1] > 0 ? 0 : 1)]++;
+      }
+      for (const n of paws) expect(n, gait).toBeGreaterThan(20);
+      expect(lowest, gait).toBeLessThan(2.5);
+    }
   });
 
   it('pants with her tongue out at a run and when she barks, and keeps her mouth shut standing', () => {

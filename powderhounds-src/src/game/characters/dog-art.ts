@@ -17,6 +17,8 @@ const SABLE: Coat = ['#686056', '#3b3431', '#251f22'];
 const MASK: Coat = ['#776250', '#483831', '#272326'];
 const FAR: Coat = ['#be925f', '#895c3e', '#49352e'];
 const FAR_PAW: Coat = ['#d5af80', '#a97d54', '#684936'];
+// Her snow booties, the orange of her vest: the ones on her far side are in her own shade.
+const FAR_BOOT: Coat = ['#cf8a45', '#b25a26', '#73301c'];
 const ORANGE: Coat = ['#ffb74f', '#f87424', '#a83519'];
 const WEBBING: Coat = ['#65534e', '#373338', '#25202a'];
 const INK: Coat = ['#595554', '#2d2728', '#181922'];
@@ -218,13 +220,18 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
     const mid: V = [lerp(joint[0], wrist[0], 0.56), lerp(joint[1], wrist[1], 0.58), lerp(joint[2], wrist[2], 0.56)];
     ribbon([hip, joint, mid, wrist, toe], [front ? 2.85 : 4.3, front ? 2.2 : 3.0, 1.55, 1.05, 0.7], blendCoat(FAR, TAN, light));
     ribbon([mid, wrist, toe], [1.32, 1.1, 0.8], blendCoat(FAR_PAW, HONEY, light));
-    ball(toe, front ? 2.06 : 1.85, 1.46, 1.35, blendCoat(FAR_PAW, CREAM, light));
+    // A snow bootie on every paw, for the ice and the cold: orange, cinched above the paw with a dark strap.
+    const boot = blendCoat(FAR_BOOT, ORANGE, light);
+    const cuff: V = [lerp(wrist[0], mid[0], 0.42), lerp(wrist[1], mid[1], 0.42), lerp(wrist[2], mid[2], 0.42)];
+    ribbon([cuff, wrist, toe], [1.5, 1.42, 1.1], boot);
+    ball(toe, front ? 2.2 : 2.0, 1.56, 1.45, boot);
+    ball(cuff, 1.62, 1.62, 0.6, blendCoat(INK, WEBBING, light));
     if (light > 0) {
       c.save();
       c.globalAlpha *= light;
       stroke([offset(joint, front ? -0.5 : 0.3, side * 1.1, 1.2), offset(mid, -0.2, side * 0.8, 0)], '#ffdb9a72', 0.58);
-      stroke([offset(toe, 1.15, -0.45, 0.57), offset(toe, 1.54, -0.45, 0.02)], '#7e563876', 0.52);
-      stroke([offset(toe, 1.15, 0.4, 0.57), offset(toe, 1.54, 0.4, 0.02)], '#7e563876', 0.52);
+      stroke([offset(toe, 1.15, -0.45, 0.57), offset(toe, 1.54, -0.45, 0.02)], '#8f3a1588', 0.52);
+      stroke([offset(toe, 1.15, 0.4, 0.57), offset(toe, 1.54, 0.4, 0.02)], '#8f3a1588', 0.52);
       c.restore();
     }
   };
@@ -337,7 +344,7 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
         [2, side * 3.95, -0.55], [0, side * 4.2, 0.58]], MASK, true);
       if (visible > 0.06) {
         faceOval(1.86, side * 3.83, 1.19, 1.15, 0.4, 0.64, '#262027');
-        faceOval(2.07, side * 4.02, 1.20, 0.56, 0.22, 0.4, '#a86939');
+        faceOval(2.07, side * 4.02, 1.20, 0.56, 0.22, 0.4, '#7a4a22');
         faceOval(2.23, side * 4.12, 1.36, 0.25, 0.15, 0.22, '#fff0d4');
         stroke([head(0.6, side * 3.87, 2.08), head(1.64, side * 3.81, 2.28), head(2.66, side * 3.6, 2.0)],
           '#ecb575b5', 0.65);

@@ -39,6 +39,8 @@ import { treeFrame } from './art/species';
 import { WildView } from './wild-view';
 import { HuntView, SOLID_SQUIRRELS, SQUIRREL_FOLLOW } from './hunt-view';
 import { PointView, drawPointGround } from './point-view';
+import { flagFigure } from './chase/rescue-figures';
+import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
@@ -88,7 +90,8 @@ import { TrailSigns } from './trail-signs';
  * a whiteout by `white`, then clears over `clear` seconds on the far side.
  */
 const FLURRY = { from: 620, white: 60, clear: 2.2, flakes: 90, rush: 1.9, veil: '#f3f7fd' } as const;
-const DEPTH = { backdrop: -1100, ground: -1000, overview: -900, decal: -500, tracks: -480, trail: -450, rope: -400, cable: 5200, ops: 6000, marker: 6400, leader: 6990, label: 7000, fog: 8990, weather: 9000 } as const;
+/** A flag by a rock on Moxie's day off, in the follow camera: world units to one of the figure's own, and the way its pennant streams. */
+const ROCK_FLAG = { size: 0.85, yaw: 0.45 } as const;
 const CABLE_HEIGHT = 166;
 /**
  * A chair on the Summit Express. The cable going up runs this far to the left of the lift line as the field view
@@ -193,6 +196,9 @@ const KICKED = {
   hard: { count: 10, power: 1, out: 62, shake: [0.0024, 170] },
   push: { count: 2, power: 0.35, out: 16 },
   moxie: { count: 3, power: 0.45, out: 24 },
+  // A shovelful thrown onto the heap beside the hole, and what Moxie's forepaws rake out behind her: both go one way.
+  shovel: { count: 4, power: 0.6, out: 9, carry: 46 },
+  paws: { count: 3, power: 0.4, out: 7, carry: 38 },
   shadow: 90,
 } as const;
 /** Her prints in soft snow: one every `stride` metres, each fading over `life` seconds. */
@@ -507,6 +513,12 @@ export class WorldScene extends Phaser.Scene {
   private pointView: PointView | null = null;
   /** The squirrels the follow camera built solid this frame: their painted figures, which it then leaves out. */
   private readonly squirrelsMeshed = new Set<object>();
+  /** The flags and the patients the follow camera built solid this frame: their painted figures are left out. */
+  private readonly stoodSolid = new Set<object>();
+  /** How many figures of a rescue (flags, patients, heaps of thrown snow) it built, for the browser checks. */
+  private rescueSolids = 0;
+  /** Shovelfuls thrown so far on a rescue, so that they land on one heap beside the hole and then the other. */
+  private shovelfuls = 0;
   /** Which mountain the map is drawing. */
   private shownRegion: 'resort' | 'wild' = 'resort';
   /** The resort's own art, with whether each was showing, while the Wild Mountain is drawn instead. */
@@ -1582,10 +1594,35 @@ export class WorldScene extends Phaser.Scene {
         if (figures.addMesh(mesh.data, mesh.count, q.x, q.y, ground(q.x, q.y) + q.h, q.size, q.yaw)) meshed.add(q.img);
       }
     }
+    // What stands and lies on the snow of a rescue, and the Lead's flags on her day off: solid as well, each in
+    // place of its painted figure, so a flag is not a card turned to the lens and a patient is somebody lying there.
+    const stood = this.stoodSolid;
+    stood.clear();
+    this.rescueSolids = 0;
+    for (const f of this.pointView?.solids ?? []) {
+      if (Math.abs(f.x - at.x) > CHASE.sprites || Math.abs(f.y - at.y) > CHASE.sprites) continue;
+      if (!figures.addMesh(f.mesh.data, f.mesh.count, f.x, f.y, ground(f.x, f.y) + f.lift, f.size, f.yaw)) continue;
+      this.rescueSolids++;
+      if (f.img) stood.add(f.img);
+    }
+    for (const [id, img] of this.huntView?.standing ?? []) {
+      if (!img.visible || Math.abs(img.x - at.x) > CHASE.sprites || Math.abs(img.y - at.y) > CHASE.sprites) continue;
+      const still = this.app.settings.reducedMotion;
+      const flag = flagFigure(still ? 0.2 : (this.animT * 1.1 + id * 0.37) % 1);
+      if (figures.addMesh(flag.data, flag.count, img.x, img.y, ground(img.x, img.y), ROCK_FLAG.size, ROCK_FLAG.yaw + (still ? 0 : 0.16 * Math.sin(this.animT * 0.9 + id * 1.7)))) stood.add(img);
+    }
+    // The Wild Mountain's painted trees and rocks: this camera has stood every one of them up solid already.
+    const standing = chase.region === 'wild' ? this.wild?.standing : undefined;
+    let leftOut = 0;
+    let onTop = 0;
     for (const child of this.children.list) {
       const obj = child as Img;
       if (obj.type !== 'Image' || !obj.visible || obj.alpha <= 0.004 || obj.scrollFactorX === 0 || obj.cameraFilter !== 0) continue;
-      if (this.flat.has(obj) || this.solidArt.has(obj) || meshed.has(obj)) continue;
+      if (standing?.has(obj)) {
+        leftOut++;
+        continue;
+      }
+      if (this.flat.has(obj) || this.solidArt.has(obj) || meshed.has(obj) || stood.has(obj)) continue;
       if (solidDog && (obj === this.moxie || obj === this.dogShadow)) continue;
       if (obj !== this.snowmobile && obj !== this.player && obj !== this.playerShadow && this.machineSprite(obj, this.vehiclePoser.poses.solid, false)) continue;
       if (solidSled === 'parked' && obj === this.snowmobile ||
@@ -1663,8 +1700,10 @@ export class WorldScene extends Phaser.Scene {
         list.upright(sheet, x, y, height - 4 - hung.drop, w, h, ox, obj.originY, u0, v0, u1, v1, obj.rotation, tint, obj.alpha, false, hung.dx);
         continue;
       }
-      list.upright(sheet, gx, gy, ground(gx, gy) + (up ? up.h : lift), w, h, ox, obj.originY, u0, v0, u1, v1, obj.rotation, tint, alpha, obj.depth >= DEPTH.cable, up ? up.aside : 0);
+      list.upright(sheet, gx, gy, ground(gx, gy) + (up ? up.h : lift), w, h, ox, obj.originY, u0, v0, u1, v1, obj.rotation, tint, alpha, drawnOnTop(obj.depth), up ? up.aside : 0);
+      if (drawnOnTop(obj.depth)) onTop++;
     }
+    this.app.perf.follow = { leftOut, onTop };
 
     // Closure ropes: the lines the scene strung between its posts, hung at their height over the ground they cross.
     // The resort's ropes are put away over the Wild Mountain, and stay out of its follow camera too.
@@ -2247,7 +2286,7 @@ export class WorldScene extends Phaser.Scene {
     this.wild = null;
     this.huntView?.clear();
     this.pointView?.clear();
-    this.app.perf.point = { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false };
+    this.app.perf.point = { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false, solid: 0 };
     this.app.wildGround = null;
     // The Wild Mountain's follow camera goes with it.
     if (this.chases.wild) {
@@ -2818,8 +2857,8 @@ export class WorldScene extends Phaser.Scene {
         setFrame: (img, name) => this.setFrame(img, name),
         seen: (facing) => this.seenFacing(facing),
       });
-      this.pointView.sync({ point, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild });
-      app.perf.point = { ...this.pointView.drawn, ground: wild && point.inSight };
+      this.pointView.sync({ point, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion });
+      app.perf.point = { ...this.pointView.drawn, ground: wild && point.inSight, solid: this.chasing ? this.rescueSolids : 0 };
     } else if (this.pointView) {
       this.pointView.clear();
       this.pointView = null;
@@ -3401,7 +3440,10 @@ export class WorldScene extends Phaser.Scene {
         : crew === 'pack' || p.channel?.kind === 'stabilize' || (!p.moving && !queueing && this.animT < this.guestContactUntil) ? 'assist'
           : p.channel ? 'inspect'
             : p.moving || queueing ? (p.mode === 'towing' ? 'sled' : 'walk') : 'stand';
-      if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, p.facing), pose);
+      // Digging or packing, the Lead is turned to the hole whichever way they walked up to it.
+      const hole = crew === 'dig' || crew === 'pack' ? s.heliDrop?.point?.victims[s.heliDrop.point.rescuers.lead.victim ?? -1]?.hole : undefined;
+      const look = hole && dist(p.pos, hole) > 1 ? normalize(sub(hole, p.pos)) : p.facing;
+      if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, look), pose);
       this.place(this.player, p.pos, fk);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
@@ -5972,9 +6014,23 @@ export class WorldScene extends Phaser.Scene {
         }
         break;
       case 'moxie':
-        if (event.cue === 'dig') this.burst(this.app.sim.state.moxie.pos, 2, 40, 0.9);
+        if (event.cue === 'dig') {
+          // What her forepaws rake out goes back between her hind legs.
+          const dog = this.app.sim.state.moxie;
+          const back = { x: -dog.facing.x, y: -dog.facing.y };
+          this.burst(dog.pos, 1, 26, 0.7);
+          this.kickSnow({ x: dog.pos.x + back.x * 6, y: dog.pos.y + back.y * 6 }, back, KICKED.paws.carry, KICKED.paws, 0.9);
+        }
         // She is off again on her own: one ring where she leaves from, so the eye finds her.
         if (event.cue === 'resume') this.rings.push({ pos: { ...this.app.sim.state.moxie.pos }, born: this.app.now, life: 1.1, color: hex(PAL.amber), maxRadius: 90 });
+        break;
+      case 'point':
+        if (event.cue === 'dig') {
+          // A shovelful out of the hole and onto one heap beside it, then the other.
+          const side = this.shovelfuls++ % 2 === 0 ? 1 : -1;
+          const toss = normalize({ x: side, y: 0.5 });
+          this.kickSnow({ x: event.at.x + toss.x * 8, y: event.at.y + toss.y * 4 }, toss, KICKED.shovel.carry, KICKED.shovel, 0.6 + 0.8 * event.strength);
+        }
         break;
       case 'tour': {
         const st = this.app.sim.state;
