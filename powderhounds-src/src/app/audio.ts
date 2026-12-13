@@ -27,7 +27,9 @@ export type SoundName =
   | 'switch'
   | 'hop'
   | 'paw'
-  | 'sniff';
+  | 'sniff'
+  | 'chirp'
+  | 'chatter';
 
 export class Sound {
   enabled = true;
@@ -222,6 +224,16 @@ export class Sound {
       case 'sniff':
         this.hiss(0.07, 2600, 3400, 0.16, 0, 1.4);
         this.hiss(0.09, 2800, 3600, 0.2, 0.11, 1.4);
+        break;
+      case 'chirp':
+        // A squirrel spooked: three quick, thin notes, each falling away.
+        this.tone(3500, 2500, 0.05, 'triangle', 0.13);
+        this.tone(3800, 2700, 0.045, 'triangle', 0.12, 0.075);
+        this.tone(3350, 2300, 0.06, 'triangle', 0.1, 0.15);
+        break;
+      case 'chatter':
+        // The last minute: the whole timber at it, one after another.
+        for (let i = 0; i < 7; i++) this.tone(3100 + ((i * 370) % 900), 2300 + ((i * 210) % 500), 0.05, 'triangle', 0.1, i * 0.085 + (i % 2) * 0.02);
         break;
       case 'alarm':
         this.tone(740, 740, 0.16, 'square', 0.16);

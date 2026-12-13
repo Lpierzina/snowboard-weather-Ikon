@@ -80,6 +80,37 @@ export class FigureBatch implements SolidSink {
     return true;
   }
 
+  /**
+   * A mesh built already, in its own space with +x the way it faces (chase/squirrel-mesh.ts): set down at (x, y, z)
+   * on the map, `size` world units to one of its own, turned `turn` round from the map's east. Nine floats a vertex,
+   * as here. False when there is no room left for it.
+   */
+  addMesh(data: Float32Array, count: number, x: number, y: number, z: number, size: number, turn: number): boolean {
+    if (this.count + count > FIGURE_MAX_VERTICES - 9000) return false;
+    const started = performance.now();
+    const ox = x - this.base.x;
+    const oy = y - this.base.y;
+    const oz = z - this.base.z;
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const d = this.data;
+    let at = this.count * FIGURE_VERTEX;
+    for (let i = 0, from = 0; i < count; i++, from += FIGURE_VERTEX, at += FIGURE_VERTEX) {
+      const px = data[from], py = data[from + 1];
+      const nx = data[from + 3], ny = data[from + 4];
+      d[at] = ox + (px * c - py * s) * size;
+      d[at + 1] = oy + (px * s + py * c) * size;
+      d[at + 2] = oz + data[from + 2] * size;
+      d[at + 3] = nx * c - ny * s;
+      d[at + 4] = nx * s + ny * c;
+      d[at + 5] = data[from + 5];
+      d[at + 6] = data[from + 6]; d[at + 7] = data[from + 7]; d[at + 8] = data[from + 8];
+    }
+    this.count += count;
+    this.buildMs += performance.now() - started;
+    return true;
+  }
+
   tri(a: RiderPoint, b: RiderPoint, c: RiderPoint, na: RiderPoint, nb: RiderPoint, nc: RiderPoint, color: string): void {
     if (this.count + 3 > FIGURE_MAX_VERTICES) return;
     const paint = rgb(color);

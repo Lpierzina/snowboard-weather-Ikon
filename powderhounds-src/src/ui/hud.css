@@ -817,6 +817,10 @@ button:focus-visible {
   border-color: var(--blue);
   color: var(--blue);
 }
+.chip--warn {
+  border-color: var(--amber);
+  color: var(--amber);
+}
 
 .estimate p {
   font-size: 12.5px;

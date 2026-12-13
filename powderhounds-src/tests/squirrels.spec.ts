@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Vec } from '../src/sim/geometry';
 import { dist, normalize, sub } from '../src/sim/geometry';
 import {
-  HUNT, SQUIRRELS, SQUIRREL_KINDS, callOff, huntClock, huntResult, inTheOpen, known, plantSquirrels, scentOf, scentWords, squirrelForLead, squirrelInSight,
-  stepSquirrels, treedCount, watchSquirrels,
+  HUNT, SQUIRRELS, SQUIRREL_KINDS, callOff, huntClock, huntResult, inTheOpen, known, onSnowfield, plantSquirrels, scentOf, scentWords, sightOf, squirrelForLead,
+  squirrelInSight, stepSquirrels, treedCount, watchSquirrels,
 } from '../src/sim/squirrels';
 import type { HuntDog, HuntTree, HuntWorld, Squirrel, SquirrelEvent, SquirrelKind } from '../src/sim/squirrels';
 
@@ -23,6 +23,18 @@ function stand(): { world: HuntWorld; trees: HuntTree[]; line: Vec[] } {
   };
   return { world, trees, line: [{ x: SIDE / 2, y: 0 }, { x: SIDE / 2, y: LENGTH }] };
 }
+
+/**
+ * The same strip with a snowfield down the middle of it: no tree for three hundred and thirty units either side of
+ * the line, and timber beyond.
+ */
+const MEADOW = 330;
+function meadow(): { world: HuntWorld; trees: HuntTree[]; line: Vec[] } {
+  const base = stand();
+  const trees = base.trees.filter((t) => Math.abs(t.pos.x - SIDE / 2) > MEADOW).map((t, i) => ({ ...t, prop: i }));
+  return { world: { ...base.world, treesNear: (p, reach) => trees.filter((t) => dist(t.pos, p) <= reach) }, trees, line: base.line };
+}
+const nearestTree = (p: Vec, trees: readonly HuntTree[]): number => Math.min(...trees.map((t) => dist(t.pos, p)));
 
 const plant = (lap = 0): { list: Squirrel[]; world: HuntWorld; line: Vec[] } => {
   const { world, line } = stand();
@@ -80,12 +92,14 @@ describe('the three kinds of squirrel', () => {
     for (const kind of SQUIRREL_KINDS) expect(SQUIRRELS[kind].speed).toBeLessThan(208);
   });
 
-  it('the run asks for twenty treed in five minutes, and five rocks flagged', () => {
+  it('the run asks for twenty treed in six minutes, and five rocks flagged', () => {
     expect(HUNT.goal).toBe(20);
-    expect(HUNT.seconds).toBe(300);
+    expect(HUNT.seconds).toBe(360);
     expect(HUNT.flags).toBe(5);
     expect(HUNT.population).toBeGreaterThanOrEqual(HUNT.goal * 2);
-    expect(huntClock(300)).toBe('5:00');
+    // The last minute of it is the one they are all out in.
+    expect(HUNT.frenzy.last).toBe(60);
+    expect(huntClock(360)).toBe('6:00');
     expect(huntClock(59.2)).toBe('1:00');
     expect(huntClock(0.4)).toBe('0:01');
     expect(huntClock(-3)).toBe('0:00');
@@ -383,6 +397,270 @@ describe('her nose and their eyes', () => {
     a.mode = 'treed';
     expect(squirrelInSight([a], moxie, leadNear, HUNT.leash)).toBeNull();
     expect(squirrelForLead([a], leadNear)).toBeNull();
+  });
+});
+
+describe('the white ones of the snowfields', () => {
+  it('live out on open snow beside the timber, as well as in it: white, each on its own patch, the same every time', () => {
+    const { world, trees, line } = meadow();
+    const list = plantSquirrels('SQUIRREL-TEST', 0, line, world);
+    const onFields = list.filter((s) => s.field);
+    const inTimber = list.filter((s) => !s.field);
+    expect(onFields.length).toBe(HUNT.field.population);
+    // The timber has its own, all three kinds, white among them; and they come first.
+    expect(inTimber.length).toBeGreaterThan(HUNT.population * 0.6);
+    for (const kind of SQUIRREL_KINDS) expect(inTimber.some((s) => s.kind === kind)).toBe(true);
+    expect(list.findIndex((s) => s.field)).toBe(inTimber.length);
+    for (const [i, s] of list.entries()) expect(s.id).toBe(i);
+    for (const s of onFields) {
+      expect(s.kind).toBe('white');
+      expect(s.mode).toBe('forage');
+      // Open snow: no tree near, and the timber in reach to run back to.
+      const gap = nearestTree(s.home, trees);
+      expect(gap).toBeGreaterThan(HUNT.field.clear);
+      expect(gap).toBeLessThanOrEqual(HUNT.field.far);
+      expect(world.open(s.pos)).toBe(true);
+      expect(onSnowfield(s, world)).toBe(true);
+    }
+    for (const a of onFields) for (const b of onFields) if (a.id < b.id) expect(dist(a.home, b.home)).toBeGreaterThanOrEqual(HUNT.field.apart);
+    // Down the line, not all at one end.
+    const ys = onFields.map((s) => s.home.y);
+    expect(Math.min(...ys)).toBeLessThan(LENGTH * 0.3);
+    expect(Math.max(...ys)).toBeGreaterThan(LENGTH * 0.7);
+    const again = plantSquirrels('SQUIRREL-TEST', 0, line, world);
+    expect(again.map((s) => [s.kind, s.field, s.home.x, s.home.y])).toEqual(list.map((s) => [s.kind, s.field, s.home.x, s.home.y]));
+    // With no snowfield there are none, and the timber is planted just as it is with one.
+    expect(plant().list.some((s) => s.field)).toBe(false);
+    expect(plantSquirrels('SQUIRREL-TEST', 0, line, world, HUNT.population, 0).map((s) => [s.kind, s.home.x, s.home.y])).toEqual(inTimber.map((s) => [s.kind, s.home.x, s.home.y]));
+  });
+
+  it('left alone one stays out on its snowfield', () => {
+    const { world, trees, line } = meadow();
+    const list = plantSquirrels('SQUIRREL-TEST', 0, line, world).filter((s) => s.field);
+    for (let t = 0; t < 60; t += DT) stepSquirrels(list, null, world, DT, t);
+    for (const s of list) {
+      expect(dist(s.pos, s.home)).toBeLessThan(HUNT.forage.range + HUNT.forage.digReach[1] + 30);
+      expect(nearestTree(s.pos, trees)).toBeGreaterThan(HUNT.field.clear - HUNT.forage.range - HUNT.forage.digReach[1] - 30);
+      expect(['forage', 'alert', 'tunnel']).toContain(s.mode);
+    }
+  });
+
+  it('chased, it runs back to the trees with her behind it, and is treed there', () => {
+    const { world, trees, line } = meadow();
+    const all = plantSquirrels('SQUIRREL-TEST', 0, line, world).filter((s) => s.field);
+    let treed = 0;
+    for (const q of all.slice(0, 6)) {
+      const out = nearestTree(q.pos, trees);
+      expect(out).toBeGreaterThan(HUNT.field.clear - 70);
+      // She comes at it from further out on the snowfield, so the trees are behind it.
+      const side = q.pos.x < SIDE / 2 ? 1 : -1;
+      const from = { x: q.pos.x + side * 230, y: q.pos.y - 40 };
+      const dog = { ...from };
+      let dashes = 0;
+      let was = q.mode;
+      let leftSnowAt: number | null = null;
+      let t = 0;
+      for (; t < 50 && q.mode !== 'treed'; t += DT) {
+        const gap = dist(dog, q.pos);
+        const dir = normalize(sub(q.pos, dog));
+        const stride = Math.min(205 * DT, Math.max(0, gap - 4));
+        dog.x += dir.x * stride;
+        dog.y += dir.y * stride;
+        const before = nearestTree(q.pos, trees);
+        stepSquirrels([q], { pos: dog, under: q.mode === 'tunnel' && gap < HUNT.flush, nose: q.mode === 'tunnel' }, world, DT, t, [dog]);
+        if (q.mode === 'flee' && was !== 'flee') dashes++;
+        // A dash begun out in the open is a dash toward the timber.
+        if (q.mode === 'flee' && before > HUNT.cover + 20 && q.moving) expect(nearestTree(q.pos, trees)).toBeLessThan(before + 0.01);
+        if (leftSnowAt === null && nearestTree(q.pos, trees) <= HUNT.cover) leftSnowAt = t;
+        // It is never treed out on the snow: only at a trunk.
+        const now: string = q.mode;
+        if (now === 'climb' || now === 'treed') expect(dist(q.pos, q.tree!.pos)).toBeLessThan(q.tree!.r + 3);
+        was = q.mode;
+      }
+      const ended: string = q.mode;
+      if (ended === 'treed') treed++;
+      expect(leftSnowAt, `squirrel ${q.id} reached the timber`).not.toBeNull();
+      expect(dashes + (ended === 'treed' ? 1 : 0)).toBeGreaterThan(0);
+    }
+    expect(treed).toBeGreaterThanOrEqual(5);
+  });
+
+  it('shaken off in the timber, it goes back out to its own snowfield', () => {
+    const { world, trees, line } = meadow();
+    const q = plantSquirrels('SQUIRREL-TEST', 0, line, world).find((s) => s.field)!;
+    const home = { ...q.home };
+    // Into the timber on its own side, and nobody after it.
+    const side = q.pos.x < SIDE / 2 ? -1 : 1;
+    q.pos = { x: SIDE / 2 + side * (MEADOW + 70), y: q.pos.y };
+    q.mode = 'alert';
+    q.left = 0.2;
+    q.nerve = 1;
+    expect(nearestTree(q.pos, trees)).toBeLessThan(HUNT.cover);
+    for (let t = 0; t < 120; t += DT) stepSquirrels([q], null, world, DT, t);
+    expect(q.home).toEqual(home);
+    expect(dist(q.pos, home)).toBeLessThan(HUNT.forage.range + HUNT.forage.digReach[1] + 30);
+  });
+});
+
+describe('a spooked squirrel chirps', () => {
+  /** Squirrels put down by hand round a spot well inside the stand, all looking for food. */
+  function group(spots: readonly Vec[]): { list: Squirrel[]; world: HuntWorld } {
+    const { list, world } = plant();
+    const picked = list.slice(0, spots.length);
+    for (const [i, q] of picked.entries()) {
+      q.pos = { ...spots[i] };
+      q.home = { ...spots[i] };
+      q.goal = null;
+      q.left = 5;
+      q.kind = 'gray';
+    }
+    return { list: picked, world };
+  }
+  const at: Vec = { x: 1200, y: 3000 };
+
+  it('when she comes on it, and the ones on the snow near it dart; the ones out of earshot do not', () => {
+    const near = { x: at.x + 120, y: at.y + 60 };
+    const far = { x: at.x + HUNT.chirp.hear + 160, y: at.y + 120 };
+    const { list, world } = group([at, near, far]);
+    const [q, a, b] = list;
+    // She is right on the first one, and too far from the other two for either to have noticed her.
+    const dog = { x: at.x - SQUIRRELS.gray.bolt + 6, y: at.y };
+    expect(dist(dog, a.pos)).toBeGreaterThan(SQUIRRELS.gray.notice);
+    const events = stepSquirrels(list, { pos: dog, under: false, nose: false }, world, DT, 0, [dog]);
+    const chirp = events.find((e) => e.kind === 'chirp');
+    expect(chirp).toMatchObject({ kind: 'chirp', id: q.id, squirrel: 'gray', heard: 1 });
+    expect(q.mode).toBe('flee');
+    expect(q.chirp).toBeCloseTo(HUNT.chirp.shown, 5);
+    // The near one darts, away from her; the far one goes on looking for food.
+    expect(a.mode).toBe('flee');
+    expect(a.darting).toBe(true);
+    expect(a.facing.x).toBeGreaterThan(0);
+    expect(b.mode).toBe('forage');
+    expect(b.darting).toBe(false);
+    // A dart is a short one, and costs it none of its nerve.
+    expect(a.left).toBeLessThan(SQUIRRELS.gray.dash * 1.15 * HUNT.chirp.dash + 1e-6);
+    const start = { ...a.pos };
+    for (let t = DT; t < 3 && a.mode === 'flee'; t += DT) stepSquirrels([a], { pos: dog, under: false, nose: false }, world, DT, t, [dog]);
+    expect(dist(a.pos, start)).toBeGreaterThan(30);
+    expect(dist(a.pos, start)).toBeLessThan(SQUIRRELS.gray.speed * SQUIRRELS.gray.dash * 1.15 * HUNT.chirp.dash + 8);
+    expect(a.mode).toBe('alert');
+    expect(a.nerve).toBe(0);
+    expect(a.darting).toBe(false);
+  });
+
+  it('a little, not all the time: one chirp, then not again until it has had time to draw breath; and a dart is not a chirp', () => {
+    const { q, world } = one('brown');
+    const dog = { x: q.pos.x - 60, y: q.pos.y };
+    const { events } = chase(q, world, dog, 20);
+    const chirps = events.filter((e) => e.kind === 'chirp');
+    expect(chirps.length).toBeGreaterThanOrEqual(1);
+    // However long she is on it, no more of them than its breath allows.
+    expect(chirps.length).toBeLessThanOrEqual(Math.ceil(20 / HUNT.chirp.every) + 1);
+    // The ones that dart at a chirp say nothing themselves: one chirp, however many hear it.
+    const spots = [at, { x: at.x + 90, y: at.y }, { x: at.x + 60, y: at.y + 90 }, { x: at.x + 110, y: at.y - 80 }];
+    const g = group(spots);
+    const d = { x: at.x - SQUIRRELS.gray.bolt + 6, y: at.y };
+    const first = stepSquirrels(g.list, { pos: d, under: false, nose: false }, g.world, DT, 0, [d]);
+    expect(first.filter((e) => e.kind === 'chirp').length).toBe(1);
+    expect(first.find((e) => e.kind === 'chirp')).toMatchObject({ heard: 3 });
+    // And having darted, they are not set off again by the next chirp straight away.
+    for (const s of g.list.slice(1)) {
+      s.mode = 'forage';
+      s.darting = false;
+      s.left = 5;
+    }
+    g.list[0].mode = 'forage';
+    g.list[0].chirpAge = Infinity;
+    const second = stepSquirrels(g.list, { pos: d, under: false, nose: false }, g.world, DT, DT, [d]);
+    expect(second.find((e) => e.kind === 'chirp')).toMatchObject({ heard: 0 });
+  });
+
+  it('flushed out of the snow, or scared by a dive beside it, it chirps as it goes', () => {
+    const { q, world } = one('gray');
+    const dog = { x: q.pos.x + 30, y: q.pos.y };
+    const events = stepSquirrels([q], { pos: dog, under: true, nose: false }, world, DT, 0, [dog]);
+    expect(events.map((e) => e.kind)).toEqual(expect.arrayContaining(['bolt', 'chirp']));
+    expect(q.mode).toBe('to-tree');
+  });
+
+  it('one up a tree, or under the snow, does not dart at a chirp', () => {
+    const spots = [at, { x: at.x + 80, y: at.y }, { x: at.x + 60, y: at.y + 70 }];
+    const { list, world } = group(spots);
+    list[1].mode = 'treed';
+    list[2].mode = 'tunnel';
+    list[2].goal = { x: at.x + 160, y: at.y + 160 };
+    list[2].span = list[2].left = 3;
+    list[2].t = 1;
+    const dog = { x: at.x - SQUIRRELS.gray.bolt + 6, y: at.y };
+    const events = stepSquirrels(list, { pos: dog, under: false, nose: false }, world, DT, 0, [dog]);
+    expect(events.find((e) => e.kind === 'chirp')).toMatchObject({ heard: 0 });
+    expect(list[1].mode).toBe('treed');
+    expect(list[2].mode).toBe('tunnel');
+  });
+});
+
+describe('the last minute', () => {
+  const ground = (list: Squirrel[], world: HuntWorld, frenzy: boolean, seconds: number): { travelled: number; events: SquirrelEvent[]; moving: number } => {
+    const events: SquirrelEvent[] = [];
+    let travelled = 0;
+    let moving = 0;
+    let steps = 0;
+    for (let t = 0; t < seconds; t += DT) {
+      const was = list.map((s) => ({ ...s.pos }));
+      events.push(...stepSquirrels(list, null, world, DT, t, [], frenzy));
+      for (const [i, s] of list.entries()) {
+        if (s.mode !== 'tunnel') travelled += dist(s.pos, was[i]);
+        if (s.moving) moving++;
+      }
+      steps++;
+    }
+    return { travelled, events, moving: moving / (steps * list.length) };
+  };
+
+  it('they are all out and on the move: more of them hopping about, over far more ground, and none under the snow', () => {
+    const calm = plant();
+    const wild = plant();
+    const before = ground(calm.list, calm.world, false, 45);
+    const after = ground(wild.list, wild.world, true, 45);
+    expect(after.travelled).toBeGreaterThan(before.travelled * 3);
+    expect(after.moving).toBeGreaterThan(before.moving * 1.25);
+    expect(after.moving).toBeGreaterThan(0.55);
+    // Nothing goes under the snow to dig once it has started, and nothing trees itself.
+    expect(before.events.some((e) => e.kind === 'dive')).toBe(true);
+    expect(after.events.filter((e) => e.kind === 'dive').length).toBe(0);
+    expect(after.events.some((e) => e.kind === 'treed')).toBe(false);
+    for (const s of wild.list) {
+      expect(['forage', 'alert', 'flee']).toContain(s.mode);
+      expect(dist(s.pos, s.home)).toBeLessThan(HUNT.forage.range * HUNT.frenzy.range + SQUIRRELS[s.kind].speed * SQUIRRELS[s.kind].dash * 1.15 * HUNT.chirp.dash * 3 + 40);
+    }
+  });
+
+  it('they chatter at each other and set each other darting, with no dog near', () => {
+    const calm = plant();
+    const wild = plant();
+    const before = ground(calm.list, calm.world, false, 30);
+    const after = ground(wild.list, wild.world, true, 30);
+    expect(before.events.some((e) => e.kind === 'chirp')).toBe(false);
+    const chirps = after.events.filter((e) => e.kind === 'chirp');
+    expect(chirps.length).toBeGreaterThan(wild.list.length * 0.5);
+    // Not a din: no squirrel more often than its breath allows.
+    expect(chirps.length).toBeLessThanOrEqual(wild.list.length * (30 / HUNT.chirp.every + 1));
+  });
+
+  it('one that is moving is picked out from further off than one sat still', () => {
+    const { q } = one('white');
+    q.moving = false;
+    expect(sightOf(q)).toBe(SQUIRRELS.white.sight);
+    q.moving = true;
+    expect(sightOf(q)).toBeCloseTo(SQUIRRELS.white.sight * HUNT.movingSight, 6);
+    const eyes = { x: q.pos.x + SQUIRRELS.white.sight * 1.15, y: q.pos.y };
+    watchSquirrels([q], eyes, null, DT);
+    expect(known(q)).toBe(true);
+    expect(squirrelInSight([q], eyes, eyes, HUNT.leash)).toBe(q);
+    const still = one('white').q;
+    still.moving = false;
+    watchSquirrels([still], { x: still.pos.x + SQUIRRELS.white.sight * 1.15, y: still.pos.y }, null, DT);
+    expect(known(still)).toBe(false);
   });
 });
 

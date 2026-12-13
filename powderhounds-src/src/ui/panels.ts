@@ -172,7 +172,7 @@ export function statusBar(app: App): string {
   } else if (app.heli?.hd.hunt) {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
-    clock = `<div class="clock${hunt.over ? '' : hunt.left < 30 ? ' clock--warn is-running' : ' is-running'}" role="timer" aria-label="Squirrel clock">${ICON.clock}<span>${hunt.over ? 'Time' : `Treed ${hunt.treed} of ${HUNT.goal}`}</span><b id="hunt-clock">${hunt.over ? 'up' : huntClock(hunt.left)}</b></div>`;
+    clock = `<div class="clock${hunt.over ? '' : hunt.frenzy ? ' clock--warn is-running' : ' is-running'}" role="timer" aria-label="Squirrel clock">${ICON.clock}<span>${hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${HUNT.goal}`}</span><b id="hunt-clock">${hunt.over ? 'up' : huntClock(hunt.left)}</b></div>`;
   } else {
     clock = `<div class="clock clock--incident${s.clock.incidentRunning ? ' is-running' : ''}" role="timer" aria-label="Incident clock">${ICON.clock}<span>Incident clock</span><b id="incident-clock">${clockText(s.clock.incident ?? 0)}</b></div>`;
   }

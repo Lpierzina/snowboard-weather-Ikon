@@ -128,12 +128,12 @@ function hunt(app: App, sim: HeliDropSim): string {
   const who = moxie
     ? `<p class="heli__scent" data-scent="${h.scent.strength.toFixed(2)}"><b>Nose:</b> ${esc(h.over ? 'The Lead is calling: back to the copter' : h.scent.strength > 0 ? scentWords(h.scent, s.moxie.facing) : 'Nothing on the air. Head for the trees.')}</p>
       ${hd.aiLead ? `<p class="panel__note">${esc(hd.aiLead)}</p>` : ''}
-      <p class="panel__note">Squirrels run from her and dive under the snow. Stay on one and it trees; ${esc(pad ? 'hold RT to smell one under the snow, and run, A, then RT to dive in beside it' : 'hold the nose key to smell one under the snow, and dive in beside it (sprint + jump)')}.</p>`
+      <p class="panel__note">Squirrels run from her and dive under the snow; a spooked one chirps and the ones near it dart. Stay on one and it trees; ${esc(pad ? 'hold RT to smell one under the snow, and run, A, then RT to dive in beside it' : 'hold the nose key to smell one under the snow, and dive in beside it (sprint + jump)')}. White ones out on the snowfields run back to the trees.</p>`
     : `<p class="panel__note"><b>Moxie:</b> ${esc(s.moxie.cue || 'At heel')}</p>
       <div class="heli__row">${heli('send-moxie', 'Send Moxie', { primary: !sim.checkSendMoxie(), reason: sim.checkSendMoxie(), hint: pad ? 'Y' : 'After the squirrel you can see' })}${heli('flag', 'Flag the rock', { reason: sim.checkFlag(), hint: pad ? 'A at a rock' : 'E at a rock' })}</div>
       <p class="panel__note">Ride easy through the timber: Moxie chases what she sees near you. Rocks by the line are on the minimap.</p>`;
-  return `<div class="heli__keepup heli__hunt" role="status" data-keep-up="${!h.over || done}" data-hunt-over="${h.over}">
-    <p class="heli__gap"><b data-hunt-clock>${esc(head)}</b> · Run ${h.lap} of 2</p>
+  return `<div class="heli__keepup heli__hunt" role="status" data-keep-up="${!h.over || done}" data-hunt-over="${h.over}" data-hunt-frenzy="${h.frenzy}">
+    <p class="heli__gap"><b data-hunt-clock>${esc(head)}</b> · Run ${h.lap} of 2${h.frenzy ? ' · <span class="chip chip--warn">Last minute: they are all out</span>' : ''}</p>
     <p>Treed <b data-hunt-treed>${h.treed}</b> of ${HUNT.goal} ${kinds}</p>
     <p>Rocks flagged <b data-hunt-flags>${h.flags}</b> of ${HUNT.flags}${h.leadAt !== null ? ' · <span class="chip chip--open">Lead at the copter</span>' : ''}</p>
     ${who}
