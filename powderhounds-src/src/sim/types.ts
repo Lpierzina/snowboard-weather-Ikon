@@ -513,8 +513,11 @@ export type SimEvent =
   /** The helicopter, for sound and the controller: the rotor spooling, lifting, flying, touching down, shutting down. */
   | { kind: 'heli'; cue: HeliCue; at?: Vec; strength: number }
   | { kind: 'freeride'; cue: FreerideCue; strength: number }
-  /** Moxie's day off: a squirrel went under the snow, came up, was flushed out, bolted for a tree or was treed; a rock was flagged. */
-  | { kind: 'hunt'; cue: 'dive' | 'surface' | 'flushed' | 'bolt' | 'treed' | 'flag' | 'time'; at: Vec };
+  /**
+   * Moxie's day off: a squirrel went under the snow, came up, was flushed out, bolted for a tree, was treed or
+   * chirped; a rock was flagged; the last minute began; time was called.
+   */
+  | { kind: 'hunt'; cue: 'dive' | 'surface' | 'flushed' | 'bolt' | 'treed' | 'chirp' | 'flag' | 'frenzy' | 'time'; at: Vec };
 
 export type HeliCue = 'spool' | 'liftoff' | 'cruise' | 'touchdown' | 'shutdown' | 'door' | 'hold' | 'skid' | 'downwash';
 /**

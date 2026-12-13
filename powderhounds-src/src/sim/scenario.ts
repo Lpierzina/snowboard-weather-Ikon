@@ -48,7 +48,7 @@ export const HELI_DROP_STORM_SEED = 'HELI-DROP-STORM';
  */
 export const HELI_TOMAS_SEED = 'HELI-DROP-TOMAS';
 /**
- * MOXIE'S DAY OFF: the Lead, Moxie and the helicopter on the Wild Mountain, and nobody else. Moxie has five minutes a
+ * MOXIE'S DAY OFF: the Lead, Moxie and the helicopter on the Wild Mountain, and nobody else. Moxie has six minutes a
  * run to put twenty squirrels up trees; the Lead flags five rocks on the way down. You start out as Moxie.
  */
 export const HELI_MOXIE_SEED = 'HELI-DROP-MOXIE';
@@ -112,7 +112,7 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     kind: 'heli-drop',
     title: 'MOXIE’S DAY OFF — THE WILD MOUNTAIN',
     label: 'Moxie’s Day Off',
-    blurb: 'Just the Lead, Moxie and the helicopter. You start as Moxie: the timber is full of white, gray and brown squirrels, and she means to tree 20 of them in 5 minutes. Smell them out, chase them, dive into the snow after the ones that tunnel. The Lead flags 5 rocks on the way down and waits at the copter. Play either at any time.',
+    blurb: 'Just the Lead, Moxie and the helicopter. You start as Moxie: the timber is full of white, gray and brown squirrels, with more white ones out on the snowfields, and she means to tree 20 of them in 6 minutes. Smell them out, chase them, dive into the snow after the ones that tunnel. In the last minute they are all out. The Lead flags 5 rocks on the way down and waits at the copter. Play either at any time.',
   },
 ];
 

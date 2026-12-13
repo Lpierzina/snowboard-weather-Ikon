@@ -49,6 +49,8 @@ export interface WildMinimapModel {
 export interface WildMinimapHunt {
   clock: string;
   over: boolean;
+  /** The last minute of the run. */
+  frenzy: boolean;
   treed: number;
   goal: number;
   flags: number;
@@ -115,6 +117,7 @@ export function wildMinimapModel(
   const hunt: WildMinimapHunt | null = run && hd.region === 'wild' ? {
     clock: huntClock(run.left),
     over: run.over,
+    frenzy: run.frenzy,
     treed: run.treed,
     goal: HUNT.goal,
     flags: run.flags,
@@ -365,7 +368,7 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
   if (m.tomas) out.push(`Tomas · ${Math.round(metres(m.tomas.distance))} m away`);
   if (m.hunt) {
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
-    out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
+    out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
     out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · Copter · ${far(m.hunt.copter)}`);
     return out;
   }

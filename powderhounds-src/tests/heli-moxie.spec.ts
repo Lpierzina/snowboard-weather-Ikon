@@ -1,5 +1,5 @@
 // MOXIE'S DAY OFF: the Wild Mountain, just the Lead and Moxie, and the player starts as Moxie. Twenty squirrels to
-// tree in five minutes on the way down through the timber, while the Lead flags five rocks and waits at the copter.
+// tree in six minutes on the way down through the timber, while the Lead flags five rocks and waits at the copter.
 // Everything here is played through the sim, as a player plays it: Moxie's stick, sprint and nose, or the Lead's.
 import { describe, expect, it } from 'vitest';
 import type { App } from '../src/app/app';
@@ -53,6 +53,8 @@ function huntAsMoxie(sim: HeliDropSim, opts: { until?: () => boolean; seconds?: 
   let mark = { ...s.moxie.pos };
   let markAt = hunt.seconds;
   let detour = 0;
+  let backOut = 0;
+  let heading: Vec = { x: 0, y: 1 };
   const skip = new Map<number, number>();
   for (let t = 0; t < (opts.seconds ?? 420) && (hd.stage === 'descent' || hd.stage === 'pickup') && s.control.owner === 'moxie'; t += FRAME) {
     if (opts.until?.()) break;
@@ -60,6 +62,8 @@ function huntAsMoxie(sim: HeliDropSim, opts: { until?: () => boolean; seconds?: 
     const now = hunt.seconds;
     if (now - markAt > 1.5) {
       if (dist(mark, m.pos) < 12 && detour <= now) {
+        // Wedged against a trunk or a fallen log: back out the way she came before going round.
+        backOut = now + 1.2;
         detour = now + 6;
         if (target !== null) skip.set(target, now + 25);
         if (hunt.scent.id !== null) skip.set(hunt.scent.id, now + 25);
@@ -89,8 +93,9 @@ function huntAsMoxie(sim: HeliDropSim, opts: { until?: () => boolean; seconds?: 
     if (!to) to = pointAlong(LINE, closestPointOnPolyline(m.pos, LINE).along + 200);
     const goal = to;
     const around = withRegion(WILD_TERRAIN, () => wayAround(m.pos, goal, 3.5));
-    const dir = normalize(sub(around, m.pos));
-    sim.setDogInput({ x: dir.x, y: dir.y, sprint: !focus && !!q && dist(m.pos, q.pos) < 160, focus });
+    const dir = backOut > now ? { x: -heading.x, y: -heading.y } : normalize(sub(around, m.pos));
+    if (backOut <= now && Math.hypot(dir.x, dir.y) > 0.5) heading = dir;
+    sim.setDogInput({ x: dir.x, y: dir.y, sprint: !focus && !!q && dist(m.pos, q.pos) < 160, focus: focus && backOut <= now });
     sim.step(FRAME);
   }
   sim.setDogInput({ x: 0, y: 0 });
@@ -143,7 +148,9 @@ describe('Moxie’s Day Off: the scenario', () => {
     expect(entry).toBeDefined();
     expect(entry!.title).toMatch(/MOXIE’S DAY OFF/);
     expect(entry!.blurb).toMatch(/You start as Moxie/);
-    expect(entry!.blurb).toMatch(/tree 20 of them in 5 minutes/);
+    expect(entry!.blurb).toMatch(/tree 20 of them in 6 minutes/);
+    expect(entry!.blurb).toMatch(/white ones out on the snowfields/);
+    expect(entry!.blurb).toMatch(/In the last minute they are all out/);
     expect(entry!.blurb).toMatch(/white, gray and brown squirrels/);
     expect(entry!.blurb).toMatch(/The Lead flags 5 rocks/);
     expect(scenarioKind(HELI_MOXIE_SEED)).toBe(scenarioKind(HELI_DROP_SEED));
@@ -168,7 +175,7 @@ describe('Moxie’s Day Off: the scenario', () => {
     expect(hd.hunt).toBeNull();
     const panel = heliPanel(appFor(sim));
     expect(panel).toMatch(/You are Moxie\. Run to the helicopter/);
-    expect(panel).toMatch(/tree 20 squirrels in 5:00/);
+    expect(panel).toMatch(/tree 20 squirrels in 6:00/);
     expect(panel).toMatch(/data-cmd="load-up"/);
     expect(panel).not.toMatch(/Meet your guests|Take the briefing/);
     // The Lead comes over to the door without being played.
@@ -227,15 +234,29 @@ describe('Moxie’s Day Off: the scenario', () => {
     expect(hunt.squirrels.length).toBeGreaterThanOrEqual(HUNT.goal * 2);
     for (const kind of SQUIRREL_KINDS) expect(hunt.squirrels.filter((q) => q.kind === kind).length).toBeGreaterThanOrEqual(8);
     expect(hunt.rocks.length).toBeGreaterThanOrEqual(HUNT.flags * 2);
+    // In the timber, and white ones out on the snowfields beside it as well.
+    const onFields = hunt.squirrels.filter((q) => q.field);
+    expect(onFields.length).toBe(HUNT.field.population);
+    expect(hunt.squirrels.length - onFields.length).toBeGreaterThanOrEqual(HUNT.population - 6);
     withRegion(WILD_TERRAIN, () => {
+      const treesWithin = (p: Vec, reach: number): number => obstaclesIn(p.x - reach, p.y - reach, p.x + reach, p.y + reach).filter((o) => o.kind === 'tree' && dist(o.pos, p) <= reach).length;
       for (const q of hunt.squirrels) {
-        // At home by a tree, in the timber below the alpine, off the line, and nowhere near a cliff.
-        expect(obstaclesIn(q.home.x - 8, q.home.y - 8, q.home.x + 8, q.home.y + 8).some((o) => o.kind === 'tree')).toBe(true);
+        // Nowhere near a cliff, and never on bare rock.
         expect(lethalCliffAt(q.pos)).toBeNull();
         expect(cliffRelief(q.pos.x, q.pos.y)).toBeLessThan(1);
         expect(WILD_TERRAIN.inRock(q.pos)).toBe(false);
+        if (q.field) {
+          // A white one on open snow: no tree near it, and the timber in reach to be chased back to.
+          expect(q.kind).toBe('white');
+          expect(treesWithin(q.home, HUNT.field.clear - 12)).toBe(0);
+          expect(treesWithin(q.home, HUNT.field.far + 12)).toBeGreaterThan(0);
+          continue;
+        }
+        // At home by a tree, in the timber below the alpine, off the line.
+        expect(obstaclesIn(q.home.x - 8, q.home.y - 8, q.home.x + 8, q.home.y + 8).some((o) => o.kind === 'tree')).toBe(true);
         expect(closestPointOnPolyline(q.home, LINE).distance).toBeGreaterThanOrEqual(HUNT.home.near - 3);
       }
+      for (const a of onFields) for (const b of onFields) if (a.id < b.id) expect(dist(a.home, b.home)).toBeGreaterThanOrEqual(HUNT.field.apart);
       for (const r of hunt.rocks) {
         expect(closestPointOnPolyline(r.pos, LINE).distance).toBeLessThanOrEqual(HUNT.rockReach + 1);
         expect(r.flagged).toBe(false);
@@ -243,7 +264,9 @@ describe('Moxie’s Day Off: the scenario', () => {
     });
     const panel = heliPanel(appFor(sim));
     expect(panel).toMatch(/heli__hunt/);
-    expect(panel).toMatch(/<b data-hunt-clock>(5:00|4:59) left<\/b> · Run 1 of 2/);
+    expect(panel).toMatch(/<b data-hunt-clock>(6:00|5:59) left<\/b> · Run 1 of 2/);
+    expect(panel).toMatch(/data-hunt-frenzy="false"/);
+    expect(panel).not.toMatch(/Last minute/);
     expect(panel).toMatch(/Treed <b data-hunt-treed>0<\/b> of 20/);
     expect(panel).toMatch(/Rocks flagged <b data-hunt-flags>0<\/b> of 5/);
     expect(panel).toMatch(/<b>Nose:<\/b>/);
@@ -253,7 +276,7 @@ describe('Moxie’s Day Off: the scenario', () => {
 });
 
 describe('Moxie’s Day Off: played as Moxie', () => {
-  it('she trees twenty in the five minutes while the AI Lead flags five rocks and waits at the copter; done in time, they fly up and do it again, then home', () => {
+  it('she trees twenty in the six minutes while the AI Lead flags five rocks and waits at the copter; done in time, they fly up and do it again, then home', () => {
     const sim = toDescent();
     const s = sim.state;
     const hd = sim.hd;
@@ -281,8 +304,37 @@ describe('Moxie’s Day Off: played as Moxie', () => {
     expect(mid).toMatch(new RegExp(`Treed <b data-hunt-treed>${first.treed}</b> of 20`));
     expect(mid).toMatch(/AI Lead/);
 
-    // The rest of the run.
-    huntAsMoxie(sim);
+    // The rest of the run, listening for them.
+    const heard = { chirp: 0, frenzy: 0, last: '' };
+    const said: string[] = [];
+    const listen = (): boolean => {
+      for (const e of sim.drainEvents()) {
+        if (e.kind === 'hunt' && e.cue === 'chirp') heard.chirp++;
+        if (e.kind === 'hunt' && e.cue === 'frenzy') {
+          heard.frenzy++;
+          heard.last = heliPanel(appFor(sim));
+        }
+        if (e.kind === 'toast') said.push(e.text);
+      }
+      return false;
+    };
+    sim.drainEvents();
+    huntAsMoxie(sim, { until: listen });
+    listen();
+    // Spooked, they chirped; and the last minute was called once, with the squirrels all out.
+    expect(heard.chirp).toBeGreaterThan(first.treed);
+    expect(heard.frenzy).toBe(1);
+    expect(said).toContain('Last minute: every squirrel is out!');
+    expect(heard.last).toMatch(/data-hunt-frenzy="true"/);
+    expect(heard.last).toMatch(/Last minute: they are all out/);
+    expect(heard.last).toMatch(/<b data-hunt-clock>(1:00|0:59) left<\/b>/);
+    expect(first.frenzy).toBe(false);
+    // White ones were chased in off the snowfields and treed in the timber.
+    const fromFields = first.squirrels.filter((q) => q.field && q.mode === 'treed');
+    expect(fromFields.length).toBeGreaterThan(0);
+    withRegion(WILD_TERRAIN, () => {
+      for (const q of fromFields) expect(obstaclesIn(q.pos.x - 12, q.pos.y - 12, q.pos.x + 12, q.pos.y + 12).some((o) => o.kind === 'tree')).toBe(true);
+    });
     // The AI Lead: five rocks flagged, at the copter with time on the clock, and waiting there for her.
     expect(first.flags).toBeGreaterThanOrEqual(HUNT.flags);
     expect(first.rocks.filter((r) => r.flagged).every((r) => r.by === 'ai-lead')).toBe(true);
@@ -344,12 +396,12 @@ describe('Moxie’s Day Off: played as Moxie', () => {
     expect(debrief).not.toMatch(/Leadership/);
   }, 240_000);
 
-  it('a run that is not done in the time is not flown again: the Lead calls her at 5:00 and Kai takes them home', () => {
+  it('a run that is not done in the time is not flown again: the Lead calls her at 6:00 and Kai takes them home', () => {
     const sim = toDescent(`${HELI_MOXIE_SEED}-2`);
     const s = sim.state;
     const hd = sim.hd;
     const hunt = hd.hunt!;
-    // She sits on the bench at the summit for the whole five minutes.
+    // She sits on the bench at the summit for the whole six minutes.
     const start = { ...s.moxie.pos };
     let leadWaited = false;
     expect(stepFor(sim, HUNT.seconds + 30, () => {

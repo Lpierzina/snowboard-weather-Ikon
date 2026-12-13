@@ -303,6 +303,8 @@ export interface HuntState {
   left: number;
   /** The clock has run out, or the party has boarded: nothing treed after this counts. */
   over: boolean;
+  /** The last minute: every squirrel is out and on the move. */
+  frenzy: boolean;
   squirrels: Squirrel[];
   treed: number;
   rocks: HuntRock[];
@@ -442,9 +444,15 @@ const WILD_EXIT: Vec = { x: 4250, y: 8000 };
 /** The recon pass: down the Fang Band, along the couloir, then up the spine. */
 const RECON_PATH: readonly Vec[] = [{ x: 3200, y: 4200 }, { x: 2160, y: 3400 }, { x: 2190, y: 2100 }, { x: 2210, y: 1500 }, { x: 2860, y: 1800 }, { x: 2900, y: 2800 }, { x: 2600, y: 1300 }];
 const SUMMIT_HOVER: Vec = { x: 2200, y: 1060 };
+/** The length of a run on Moxie's day off, in words: "Six". */
+function huntMinutes(): string {
+  const n = Math.round(HUNT.seconds / 60);
+  return ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'][n] ?? String(n);
+}
+
 /** Moxie's day off goes down through the timber: where the squirrels live. */
 const HUNT_ROUTE: WildRouteId = 'timber-ghost';
-/** The AI Lead's pace on Moxie's day off: unhurried, with rocks to flag, and at the copter well inside the five minutes. */
+/** The AI Lead's pace on Moxie's day off: unhurried, with rocks to flag, and at the copter well inside the time. */
 const HUNT_PACE = { open: 78, light: 60, tight: 46, rock: 46 } as const;
 
 /** The height the shared helicopter view draws as fully aloft, in terrain height units. */
@@ -3689,14 +3697,15 @@ export class HeliDropSim extends MissionSim {
     const squirrels = plantSquirrels(this.scenario.seed, hd.drops, route.line, this.huntGround());
     const rocks = this.huntRocks(route.line);
     hd.hunt = {
-      lap: hd.drops, seconds: 0, left: HUNT.seconds, over: false, squirrels, treed: 0, rocks, flags: 0,
+      lap: hd.drops, seconds: 0, left: HUNT.seconds, over: false, frenzy: false, squirrels, treed: 0, rocks, flags: 0,
       scent: { strength: 0, id: null, toward: null, distance: null, under: false }, chase: null, leadAt: null, called: false,
     };
     this.aiRock = null;
     this.aiRockSkipped.clear();
     this.say('Kai', 'Lifting. I’ll be at the valley pickup with the doors open.', 'info');
-    this.say('Lead', `Five minutes, Moxie: ${HUNT.goal} squirrels. I’ll flag my ${HUNT.flags} rocks and wait for you at the copter. Go!`, 'info');
-    this.log('tour', `Run ${hd.drops}: ${squirrels.length} squirrels in the timber, ${rocks.length} rocks near the line.`);
+    this.say('Lead', `${huntMinutes()} minutes, Moxie: ${HUNT.goal} squirrels. I’ll flag my ${HUNT.flags} rocks and wait for you at the copter. Go!`, 'info');
+    const onFields = squirrels.filter((q) => q.field).length;
+    this.log('tour', `Run ${hd.drops}: ${squirrels.length - onFields} squirrels in the timber, ${onFields} white ones out on the snowfields, ${rocks.length} rocks near the line.`);
   }
 
   /**
@@ -3731,10 +3740,18 @@ export class HeliDropSim extends MissionSim {
       hunt.seconds += dt;
       hunt.left = Math.max(0, HUNT.seconds - hunt.seconds);
     }
+    // The last minute: they are all out, and the Lead says so.
+    const frenzy = onSnow && !hunt.over && hunt.left <= HUNT.frenzy.last;
+    if (frenzy && !hunt.frenzy) {
+      this.emit({ kind: 'hunt', cue: 'frenzy', at: { ...m.pos } });
+      this.toast('Last minute: every squirrel is out!', 'info');
+      this.say('Lead', hunt.treed >= HUNT.goal ? `One minute left, Moxie, and they’re all out now. Any more?` : `One minute, Moxie! They’re all out now: ${HUNT.goal - hunt.treed} to go. Get them!`, 'info');
+    }
+    hunt.frenzy = frenzy;
     const hunting = onSnow && !hunt.over && !hd.moxieAboard;
     const nose = played ? c.gait === 'sniff' || c.gait === 'dig' : !!hunt.chase;
     const dog = hunting ? { pos: m.pos, under: (m.height ?? 0) < 0, nose } : null;
-    for (const e of stepSquirrels(hunt.squirrels, dog, this.huntGround(), dt, hunt.seconds, [m.pos, s.player.pos])) {
+    for (const e of stepSquirrels(hunt.squirrels, dog, this.huntGround(), dt, hunt.seconds, [m.pos, s.player.pos], frenzy)) {
       this.emit({ kind: 'hunt', cue: e.kind, at: e.at });
       if (e.kind !== 'treed') continue;
       hunt.treed++;
@@ -3788,12 +3805,13 @@ export class HeliDropSim extends MissionSim {
     if (hd.stage === 'pickup' && played && !this.checkBoardPickup() && (hunt.over || dist(m.pos, hd.heli.pos) <= HUNT.padReach)) this.boardPickup();
   }
 
-  /** The five minutes are up, or the party is boarding: Moxie is called off and the count stands. */
+  /** The time is up, or the party is boarding: Moxie is called off and the count stands. */
   private endHunt(): void {
     const hunt = this.hd.hunt;
     if (!hunt || hunt.over) return;
     const timeUp = hunt.left <= 0;
     hunt.over = true;
+    hunt.frenzy = false;
     hunt.called = true;
     hunt.chase = null;
     hunt.treed += callOff(hunt.squirrels, hunt.seconds);
@@ -3801,7 +3819,7 @@ export class HeliDropSim extends MissionSim {
     if (!timeUp) return;
     const enough = hunt.treed >= HUNT.goal;
     this.toast(`Time! ${hunt.treed} ${hunt.treed === 1 ? 'squirrel' : 'squirrels'} treed`, enough ? 'good' : 'warn');
-    this.say('Lead', hunt.leadAt !== null ? `Time, Moxie! ${hunt.treed} up trees. Come on in!` : `That’s the five minutes: ${hunt.treed} up trees. Down to the copter.`, enough ? 'good' : 'info');
+    this.say('Lead', hunt.leadAt !== null ? `Time, Moxie! ${hunt.treed} up trees. Come on in!` : `That’s the ${huntMinutes().toLowerCase()} minutes: ${hunt.treed} up trees. Down to the copter.`, enough ? 'good' : 'info');
   }
 
   /** Boarding at the valley: the run's verdict. */

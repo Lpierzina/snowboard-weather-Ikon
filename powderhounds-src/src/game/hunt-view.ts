@@ -4,14 +4,19 @@
 // A squirrel on the snow is drawn where the rules have it. One in a tree is put on the tree as each view draws that
 // tree: up the picture of it on the Classic map, and on the ridge of a real bough of the solid tree in the follow
 // camera (chase/tree-mesh.ts), on the side the dog is on, so it sits where she can see it and it can scold her.
+//
+// On the map a squirrel is a painted figure. In the follow camera the ones near whoever is played are solid
+// (chase/squirrel-mesh.ts): this works out, for every squirrel it draws, the pose and the place its solid figure
+// would have, and the scene builds the near ones from that and leaves their painted figures out.
 
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { clamp, dist } from '../sim/geometry';
 import type { HuntState } from '../sim/heli-drop';
-import { SQUIRRELS, type Squirrel, type SquirrelMode } from '../sim/squirrels';
+import { SQUIRRELS, type Squirrel, type SquirrelKind, type SquirrelMode } from '../sim/squirrels';
 import { WILD_TERRAIN } from '../sim/wild-mountain';
 import { SUPERSAMPLE } from './art/atlas';
+import type { SquirrelPose } from './chase/squirrel-mesh';
 import { wildStandingOf } from './chase/wild-site';
 import { treeForm, treePerch, treeTurn } from './chase/tree-mesh';
 import { FIGURE } from './figure-scale';
@@ -44,8 +49,32 @@ const SETTLE = 0.45;
  */
 export const SQUIRREL_FOLLOW = 0.62;
 
+/**
+ * Squirrels this near whoever is played are solid in the follow camera, the nearest `most` of them; further off they
+ * stay painted, as a crowd of people does.
+ */
+export const SOLID_SQUIRRELS = { reach: 460, most: 16 } as const;
+
+/** A squirrel as the follow camera would stand it up solid. */
+export interface SolidSquirrel {
+  /** Its painted figure, which is left out of the picture when this is built. */
+  img: Img;
+  kind: SquirrelKind;
+  x: number;
+  y: number;
+  /** Above the snow at (x, y). */
+  h: number;
+  /** The way it faces on the map, radians round from east. */
+  yaw: number;
+  /** World units to one unit of its mesh. */
+  size: number;
+  pose: SquirrelPose;
+}
+
 interface Shown {
   img: Img;
+  shadow: Img;
+  chirp: Img | null;
   mode: SquirrelMode;
   frame: string;
 }
@@ -106,6 +135,8 @@ export class HuntView {
 
   /** Squirrels drawn this frame, for the browser checks. */
   drawn = 0;
+  /** Every squirrel drawn this frame as its solid figure would be: the follow camera builds the near ones. */
+  readonly solids: SolidSquirrel[] = [];
 
   sync(view: { hunt: HuntState; dt: number; time: number; centre: Vec; still: boolean; size: number }): void {
     const { hunt, dt, time, centre } = view;
@@ -116,6 +147,7 @@ export class HuntView {
       this.lap = hunt.lap;
     }
     let drawn = 0;
+    this.solids.length = 0;
     for (const s of hunt.squirrels) {
       let had = this.shown.get(s.id);
       const was = had?.mode ?? s.mode;
@@ -124,24 +156,29 @@ export class HuntView {
       if (had) had.mode = s.mode;
       const far = dist(s.pos, centre) > REACH;
       if (far || s.mode === 'tunnel') {
-        if (had) had.img.setVisible(false);
-        else if (!far) this.shown.set(s.id, { img: this.make(s), mode: s.mode, frame: '' });
+        if (had) this.hide(had);
+        else if (!far) this.shown.set(s.id, this.make(s));
         continue;
       }
       if (!had) {
-        had = { img: this.make(s), mode: s.mode, frame: '' };
+        had = this.make(s);
         this.shown.set(s.id, had);
       }
       const img = had.img;
       const def = SQUIRRELS[s.kind];
       const size = (def.size / SUPERSAMPLE) * view.size;
+      // World units to one unit of the painted figure, which is the unit its solid one is built in.
+      const unit = def.size * view.size;
       let pose: 'sit' | 'run-0' | 'run-1' = 'sit';
       let rotation = 0;
       let face = host.seen(s.facing).x;
+      const solid: SolidSquirrel = { img, kind: s.kind, x: s.pos.x, y: s.pos.y, h: 0, yaw: Math.atan2(s.facing.y, s.facing.x), size: unit, pose: { stance: 'sit', phase: 0, flick: 0.5 } };
+      // Chirping, its tail goes like a whip.
+      const chirping = s.chirp > 0 && !view.still;
       if (s.mode === 'climb' || s.mode === 'treed') {
         const at = squirrelInTree(s);
         if (!at) {
-          img.setVisible(false);
+          this.hide(had);
           continue;
         }
         // Toward whichever side of the tree it is on.
@@ -150,21 +187,43 @@ export class HuntView {
           // Head up the trunk, then along the bough.
           pose = view.still || Math.floor(time * 14 + s.id) % 2 ? 'run-0' : 'run-1';
           rotation = (face < 0 ? 1 : -1) * (Math.PI / 2) * (1 - at.out);
-        } else if (!view.still) {
+          const phase = view.still ? 0.5 : (time * 3.4 + s.id * 0.37) % 1;
+          // Belly to the trunk on the way up; then out along the bough, away from it.
+          solid.pose = { stance: s.mode === 'climb' ? 'climb' : 'run', phase, flick: 0.5 };
+          solid.yaw = s.mode === 'climb' ? s.side + Math.PI : s.side;
+        } else {
           // Up there and not coming down: it scolds, with a flick of the tail.
-          rotation = Math.sin(time * 11 + s.id * 2.3) * 0.07 * (Math.sin(time * 1.7 + s.id) > 0.2 ? 1 : 0);
+          const scolding = !view.still && Math.sin(time * 1.7 + s.id) > 0.2;
+          if (scolding) rotation = Math.sin(time * 11 + s.id * 2.3) * 0.07;
+          solid.pose = { stance: 'sit', phase: 0, flick: scolding ? 0.5 + 0.5 * Math.sin(time * 11 + s.id * 2.3) : 0.5 };
+          solid.yaw = s.side;
         }
         img.setPosition(at.map.x, at.map.y - at.map.up).setDepth(at.map.y + 1.5);
         host.raise(img, 0);
         host.place(img, { x: at.world.x, y: at.world.y, h: at.world.h, aside: 0 });
+        solid.x = at.world.x;
+        solid.y = at.world.y;
+        solid.h = at.world.h;
+        had.shadow.setVisible(false);
       } else {
-        if (s.moving) pose = view.still || Math.floor(s.t * (s.mode === 'forage' ? 7 : 13) + s.id) % 2 ? 'run-0' : 'run-1';
-        // Looking for food it has its nose in the snow, and sits up now and again to look about.
-        else if (s.mode === 'forage') pose = (time * 0.6 + s.id * 0.37) % 1 < 0.3 ? 'sit' : 'run-1';
         const up = Math.max(0, s.height);
+        if (s.moving) {
+          pose = view.still || Math.floor(s.t * (s.mode === 'forage' ? 7 : 13) + s.id) % 2 ? 'run-0' : 'run-1';
+          solid.pose = { stance: 'run', phase: view.still ? 0.5 : (s.t * (s.mode === 'forage' ? 3.5 : 6.5) + s.id * 0.37) % 1, flick: 0.5 };
+        } else if (s.mode === 'forage' && !chirping && (time * 0.6 + s.id * 0.37) % 1 >= 0.3) {
+          // Looking for food it has its nose in the snow, and sits up now and again to look about.
+          pose = 'run-1';
+          solid.pose = { stance: 'nose', phase: 0, flick: 0.5 };
+        } else {
+          solid.pose = { stance: 'sit', phase: 0, flick: chirping ? 0.5 + 0.5 * Math.sin(time * 38 + s.id) : 0.5 };
+        }
         img.setPosition(s.pos.x, s.pos.y - up).setDepth(s.pos.y);
         host.raise(img, up);
         host.place(img, null);
+        solid.h = up;
+        // Its shadow stays on the snow under a hop, and shrinks as it goes up.
+        const spread = clamp(1 - up / (26 * unit), 0.55, 1);
+        had.shadow.setPosition(s.pos.x, s.pos.y).setDepth(s.pos.y - 0.6).setScale(size * spread).setAlpha(0.5 + 0.5 * spread).setVisible(true);
       }
       const frame = `squirrel-${s.kind}-${pose}`;
       if (had.frame !== frame) {
@@ -172,6 +231,17 @@ export class HuntView {
         host.setFrame(img, frame);
       }
       img.setScale(size).setFlipX(face < 0).setRotation(rotation).setVisible(true);
+      // The chirp of one that has been spooked: a mark by its head for as long as it lasts.
+      if (s.chirp > 0 && s.mode !== 'climb' && s.mode !== 'treed') {
+        had.chirp ??= host.sprite('squirrel-chirp', s.pos.x, s.pos.y);
+        const top = solid.h + 13 * unit;
+        const side = face < 0 ? -1 : 1;
+        had.chirp.setPosition(s.pos.x + side * 7 * unit, s.pos.y - top).setDepth(s.pos.y + 0.5).setScale(size).setFlipX(side < 0).setAlpha(clamp(s.chirp / 0.25, 0, 1)).setVisible(true);
+        host.raise(had.chirp, top);
+      } else if (had.chirp) {
+        had.chirp.setVisible(false);
+      }
+      this.solids.push(solid);
       drawn++;
     }
     this.drawn = drawn;
@@ -190,8 +260,16 @@ export class HuntView {
     while (this.holes.length && this.holes[0].age >= HOLE_FOR) this.holes.shift()?.img.destroy();
   }
 
-  private make(s: Squirrel): Img {
-    return this.host.sprite(`squirrel-${s.kind}-sit`, s.pos.x, s.pos.y).setVisible(false);
+  private make(s: Squirrel): Shown {
+    const shadow = this.host.sprite('squirrel-shadow', s.pos.x, s.pos.y, s.pos.y - 0.6).setVisible(false);
+    this.host.lay(shadow);
+    return { img: this.host.sprite(`squirrel-${s.kind}-sit`, s.pos.x, s.pos.y).setVisible(false), shadow, chirp: null, mode: s.mode, frame: '' };
+  }
+
+  private hide(shown: Shown): void {
+    shown.img.setVisible(false);
+    shown.shadow.setVisible(false);
+    shown.chirp?.setVisible(false);
   }
 
   private hole(at: Vec): void {
@@ -207,7 +285,12 @@ export class HuntView {
   }
 
   clear(): void {
-    for (const { img } of this.shown.values()) img.destroy();
+    for (const { img, shadow, chirp } of this.shown.values()) {
+      img.destroy();
+      shadow.destroy();
+      chirp?.destroy();
+    }
+    this.solids.length = 0;
     for (const img of this.flags.values()) img.destroy();
     for (const { img } of this.holes) img.destroy();
     this.shown.clear();

@@ -7,6 +7,10 @@
 // heels, or dash after dash without shaking her, or a dive into the snow beside them) do they bolt for the nearest
 // trunk and climb. Once up they stay up, scolding: a treed squirrel is treed for the rest of the run.
 //
+// A squirrel that is spooked chirps, and the ones on the snow near enough to hear it dart. Some of the white ones
+// live out on the open snowfields beside the timber, where they are all but invisible; chased, they run back to
+// the trees. And in the last minute of a run every squirrel is out and on the move.
+//
 // Moxie smells them long before she sees them. With her nose down she can smell one under the snow when she is
 // close, and a dive into the snow beside one flushes it out and up a tree.
 //
@@ -71,12 +75,31 @@ export const SQUIRRELS: Record<SquirrelKind, SquirrelDef> = {
 /** Tunable. Distances are world units; `× 0.72` of a unit a second is a km/h on the speedometer. */
 export const HUNT = {
   /** The run: this long from the drop, this many treed, and this many rocks flagged by the Lead. */
-  seconds: 300,
+  seconds: 360,
   goal: 20,
   flags: 5,
-  /** Squirrels on the mountain for a run, and how the three kinds share it. */
+  /** Squirrels in the timber for a run, and how the three kinds share it. */
   population: 56,
   share: { gray: 0.4, brown: 0.33, white: 0.27 } as Record<SquirrelKind, number>,
+  /**
+   * White squirrels out on the snowfields as well: this many, each at a spot with no tree within `clear` of it and
+   * one within `far`, no two within `apart`. Spots are looked for this far either side of the Lead's line. Chased,
+   * one runs for the timber; it will be anywhere within `reach` of a tree.
+   */
+  field: { population: 12, clear: 150, far: 520, apart: 230, reach: 640, offsets: [45, -45, 130, -130, 240, -240, 360, -360, 480, -480] as readonly number[] },
+  /**
+   * A spooked squirrel chirps, no more often than `every` seconds; one on the snow within `hear` of it darts, a
+   * dash `dash` of its usual one, and will not be set off again for `rest`. The chirp shows for `shown` seconds.
+   */
+  chirp: { every: 3, hear: 190, rest: 3.5, dash: 0.55, shown: 0.7 },
+  /**
+   * The last `last` seconds of a run: every squirrel is out and on the move. They hop about this much faster, rest
+   * this share of the time, range this much further from home, leave off digging, and chatter (this chance at each
+   * stop), which sets the ones around them darting.
+   */
+  frenzy: { last: 60, speed: 2.6, rest: 0.25, range: 1.7, chatter: 0.22 },
+  /** A squirrel that is moving is picked out from this much further off than one sat still. */
+  movingSight: 1.3,
   /** A home tree is this far off the Lead's line at least and at most, and this far from the next home. */
   home: { near: 40, far: 430, apart: 95 },
   /** How far a forager strays from its tree, how fast it hops about, and how often it digs for food under the snow. */
@@ -147,8 +170,10 @@ export interface Squirrel {
   mode: SquirrelMode;
   /** Seconds in the mode. */
   t: number;
-  /** Its own tree, where it forages. */
+  /** Its own tree, where it forages; for one of the snowfields, its own patch of open snow. */
   home: Vec;
+  /** It lives out on a snowfield, not in the timber. */
+  field: boolean;
   /** Where it is going: a spot to forage at, the end of a dash, where a tunnel comes up, the foot of a trunk. */
   goal: Vec | null;
   /** The tree it is climbing or sitting in, which side of the trunk it is on, and how far up, 0..1 of the tree. */
@@ -168,6 +193,12 @@ export interface Squirrel {
   rng: number;
   /** Moving this step. */
   moving: boolean;
+  /** Seconds left of the chirp it is giving, and seconds since it last chirped and since it last darted at one. */
+  chirp: number;
+  chirpAge: number;
+  dartAge: number;
+  /** The dash it is on was set off by another's chirp, not by the dog: it does not count against its nerve. */
+  darting: boolean;
   /** The run's clock when it was treed, and who treed it. */
   treedAt: number | null;
   /** Seconds since Moxie and since the Lead last saw it, and where that was. Infinity: never. */
@@ -181,7 +212,9 @@ export type SquirrelEvent =
   | { kind: 'dive'; id: number; at: Vec }
   | { kind: 'surface'; id: number; at: Vec }
   | { kind: 'flushed'; id: number; at: Vec }
-  | { kind: 'bolt'; id: number; at: Vec };
+  | { kind: 'bolt'; id: number; at: Vec }
+  /** Spooked, it chirped: `heard` squirrels near it darted. */
+  | { kind: 'chirp'; id: number; squirrel: SquirrelKind; at: Vec; heard: number };
 
 /** What the squirrels need to know about Moxie this step. */
 export interface HuntDog {
@@ -201,11 +234,20 @@ function chance(s: Squirrel): number {
 }
 const between = (s: Squirrel, lo: number, hi: number): number => lo + (hi - lo) * chance(s);
 
+function fresh(id: number, kind: SquirrelKind, pos: Vec, turn: number, home: Vec, field: boolean, left: number, rng: number): Squirrel {
+  return {
+    id, kind, pos, facing: { x: Math.cos(turn), y: Math.sin(turn) }, mode: 'forage', t: 0, home: { ...home }, field, goal: null, tree: null, side: 0, up: 0,
+    climbed: 0, height: 0, left, span: 0, nerve: 0, rng: (rng ^ (id * 2654435761)) >>> 0, moving: false, chirp: 0, chirpAge: Infinity, dartAge: Infinity, darting: false,
+    treedAt: null, seenByMoxie: Infinity, seenByLead: Infinity, lastSeen: null,
+  };
+}
+
 /**
  * Where the squirrels live on a run: home trees spread down the timber either side of the Lead's line, no two close
- * together, the three kinds mixed. The same seed and lap plant the same squirrels at the same trees.
+ * together, the three kinds mixed; and then white ones out on the snowfields beside it, each on its own patch of
+ * open snow. The same seed and lap plant the same squirrels in the same places.
  */
-export function plantSquirrels(seed: string, lap: number, line: readonly Vec[], world: HuntWorld, population: number = HUNT.population): Squirrel[] {
+export function plantSquirrels(seed: string, lap: number, line: readonly Vec[], world: HuntWorld, population: number = HUNT.population, onFields: number = HUNT.field.population): Squirrel[] {
   const rng = stream(seed, `squirrels-${lap}`);
   const length = polylineLength(line);
   // Every tree a squirrel could call home, by how far down the line it stands.
@@ -221,14 +263,13 @@ export function plantSquirrels(seed: string, lap: number, line: readonly Vec[], 
       homes.push({ tree, along: c.along });
     }
   }
-  if (!homes.length) return [];
   homes.sort((a, b) => a.along - b.along || a.tree.prop - b.tree.prop);
-  const first = homes[0].along;
-  const last = homes[homes.length - 1].along;
+  const first = homes[0]?.along ?? 0;
+  const last = homes[homes.length - 1]?.along ?? 0;
   const out: Squirrel[] = [];
   const taken: Vec[] = [];
   // One squirrel to each stretch of the timbered line, so they are spread down the whole of it.
-  for (let i = 0; i < population; i++) {
+  for (let i = 0; i < population && homes.length; i++) {
     const from = first + ((last - first) * i) / population;
     const to = first + ((last - first) * (i + 1)) / population;
     const stretch = homes.filter((h) => h.along >= from && h.along <= to && !taken.some((q) => dist(q, h.tree.pos) < HUNT.home.apart));
@@ -243,11 +284,47 @@ export function plantSquirrels(seed: string, lap: number, line: readonly Vec[], 
     if (!world.open(pos)) pos = add(home.pos, scale({ x: Math.cos(turn + Math.PI), y: Math.sin(turn + Math.PI) }, home.r + out0));
     if (!world.open(pos)) continue;
     taken.push(home.pos);
-    out.push({
-      id: out.length, kind, pos, facing: { x: Math.cos(turn), y: Math.sin(turn) }, mode: 'forage', t: 0, home: { ...home.pos }, goal: null, tree: null, side: 0, up: 0,
-      climbed: 0, height: 0, left: rng.range(0.2, 2), span: 0, nerve: 0, rng: (Math.floor(rng.next() * 4294967296) ^ (out.length * 2654435761)) >>> 0, moving: false,
-      treedAt: null, seenByMoxie: Infinity, seenByLead: Infinity, lastSeen: null,
-    });
+    const left = rng.range(0.2, 2);
+    out.push(fresh(out.length, kind, pos, turn, home.pos, false, left, Math.floor(rng.next() * 4294967296)));
+  }
+
+  // The white ones of the snowfields: open snow with the timber in reach, down the whole of the line. Their own
+  // run of chance, so the timber is planted the same whether or not anything lives out here.
+  if (onFields <= 0) return out;
+  const frng = stream(seed, `squirrels-field-${lap}`);
+  const spots: { pos: Vec; along: number }[] = [];
+  for (let along = 0; along <= length; along += 110) {
+    const p = pointAlong(line, along);
+    const dir = normalize(sub(pointAlong(line, Math.min(length, along + 12)), pointAlong(line, Math.max(0, along - 12))));
+    const across = { x: -dir.y, y: dir.x };
+    for (const off of HUNT.field.offsets) {
+      const pos = add(p, scale(across, off));
+      if (!world.open(pos) || world.treesNear(pos, HUNT.field.clear).length || !world.treesNear(pos, HUNT.field.far).length) continue;
+      spots.push({ pos, along });
+    }
+  }
+  if (!spots.length) return out;
+  const fieldHomes: Vec[] = [];
+  const free = (from: number, to: number): { pos: Vec; along: number }[] =>
+    spots.filter((f) => f.along >= from && f.along <= to && !fieldHomes.some((q) => dist(q, f.pos) < HUNT.field.apart));
+  const settle = (spot: { pos: Vec; along: number }): void => {
+    fieldHomes.push(spot.pos);
+    const turn = frng.range(0, Math.PI * 2);
+    const left = frng.range(0.2, 2);
+    out.push(fresh(out.length, 'white', { ...spot.pos }, turn, spot.pos, true, left, Math.floor(frng.next() * 4294967296)));
+  };
+  // One to a stretch of the line where there is a snowfield on it, then the rest wherever there is room left.
+  const f0 = spots[0].along;
+  const f1 = spots[spots.length - 1].along;
+  for (let i = 0; i < onFields; i++) {
+    const roll = frng.next();
+    const stretch = free(f0 + ((f1 - f0) * i) / onFields, f0 + ((f1 - f0) * (i + 1)) / onFields);
+    if (stretch.length) settle(stretch[Math.floor(roll * stretch.length) % stretch.length]);
+  }
+  while (fieldHomes.length < onFields) {
+    const rest = free(f0, f1);
+    if (!rest.length) break;
+    settle(rest[Math.floor(frng.next() * rest.length) % rest.length]);
   }
   return out;
 }
@@ -302,31 +379,54 @@ function toTree(s: Squirrel, dog: Vec, world: HuntWorld): void {
   s.goal = tree ? { ...tree.pos } : null;
 }
 
-/** Ground it will run to: open, and with a tree near enough to make for. */
-function inCover(p: Vec, world: HuntWorld): boolean {
-  return world.open(p) && world.treesNear(p, HUNT.cover).length > 0;
+/**
+ * Ground it will run to: open, and with a tree near enough to make for. One of the snowfields will be anywhere the
+ * timber is in reach.
+ */
+function inCover(p: Vec, world: HuntWorld, s: Squirrel | null = null): boolean {
+  if (!world.open(p)) return false;
+  if (world.treesNear(p, HUNT.cover).length > 0) return true;
+  return !!s?.field && world.treesNear(p, HUNT.field.reach).length > 0;
+}
+
+/** Out on a snowfield, with no tree near enough to make for. */
+export function onSnowfield(s: Squirrel, world: HuntWorld): boolean {
+  return s.field && world.treesNear(s.pos, HUNT.cover).length === 0;
 }
 
 /**
- * A dash away from her: straight away if that keeps it in the timber, else the nearest way round that does. With
- * no way to run that is not out into the open, it makes for a tree there and then. False when it did that.
+ * A dash away from `from` (the dog, or a chirp): straight away if that keeps it in the timber, else the nearest way
+ * round that does. One out on a snowfield runs for the trees instead, bearing off from her as it goes. `share` of a
+ * full dash. With no way to run that is not out into the open, it makes for a tree there and then if `orTree`, and
+ * else stays where it is. False when it did not start a dash.
  */
-function startDash(s: Squirrel, dog: Vec, def: SquirrelDef, world: HuntWorld): boolean {
-  const away = normalize(sub(s.pos, dog));
-  const dir = rotate(Math.hypot(away.x, away.y) > 0.01 ? away : s.facing, between(s, -def.jink, def.jink));
-  const span = def.dash * between(s, 0.85, 1.15);
+function startDash(s: Squirrel, from: Vec, def: SquirrelDef, world: HuntWorld, share = 1, orTree = true): boolean {
+  const away = normalize(sub(s.pos, from));
+  let dir = Math.hypot(away.x, away.y) > 0.01 ? away : s.facing;
+  let jink = 1;
+  if (onSnowfield(s, world)) {
+    // The trees it can reach without running at her, and a line to them that bends away from her.
+    const tree = pickTree(s, from, world, HUNT.field.reach);
+    if (tree) {
+      dir = normalize(add(normalize(sub(tree.pos, s.pos)), scale(dir, 0.4)));
+      jink = 0.5;
+    }
+  }
+  dir = rotate(dir, between(s, -def.jink, def.jink) * jink);
+  const span = def.dash * between(s, 0.85, 1.15) * share;
   const side = chance(s) < 0.5 ? 1 : -1;
   for (const turn of [0, 0.7 * side, -0.7 * side, 1.3 * side, -1.3 * side, 1.9 * side, -1.9 * side]) {
     const way = turn ? rotate(dir, turn) : dir;
-    if (!inCover(add(s.pos, scale(way, def.speed * span)), world)) continue;
+    if (!inCover(add(s.pos, scale(way, def.speed * span)), world, s)) continue;
     s.mode = 'flee';
     s.t = 0;
     s.left = span;
     s.facing = way;
     s.goal = null;
+    s.darting = false;
     return true;
   }
-  toTree(s, dog, world);
+  if (orTree) toTree(s, from, world);
   return false;
 }
 
@@ -336,7 +436,7 @@ function startTunnel(s: Squirrel, dog: Vec | null, world: HuntWorld, reach: read
   for (let tries = 0; tries < 6; tries++) {
     const dir = rotate(away, between(s, -1.1, 1.1));
     const exit = add(s.pos, scale(dir, between(s, reach[0], reach[1])));
-    if (!inCover(exit, world) || !world.soft(exit)) continue;
+    if (!inCover(exit, world, s) || !world.soft(exit)) continue;
     s.mode = 'tunnel';
     s.t = 0;
     s.goal = exit;
@@ -351,13 +451,27 @@ function startTunnel(s: Squirrel, dog: Vec | null, world: HuntWorld, reach: read
 
 /**
  * Move every squirrel on by `dt`. `now` is the run's own clock. Moxie's dive, her nose and how close she is are all
- * the squirrels answer to; the Lead rides past and they sit up and watch.
+ * the squirrels answer to; the Lead rides past and they sit up and watch. One that is spooked chirps, and the ones
+ * near it dart. `frenzy` is the last minute of a run, when they are all out and on the move.
  */
-export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: HuntWorld, dt: number, now: number, watchers: readonly Vec[] = []): SquirrelEvent[] {
+export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: HuntWorld, dt: number, now: number, watchers: readonly Vec[] = [], frenzy = false): SquirrelEvent[] {
   const events: SquirrelEvent[] = [];
+  const chirps: { s: Squirrel; event: Extract<SquirrelEvent, { kind: 'chirp' }> }[] = [];
+  /** A chirp, if it has not just given one. */
+  const spook = (s: Squirrel): void => {
+    if (s.chirpAge < HUNT.chirp.every) return;
+    s.chirpAge = 0;
+    s.chirp = HUNT.chirp.shown;
+    const event = { kind: 'chirp' as const, id: s.id, squirrel: s.kind, at: { ...s.pos }, heard: 0 };
+    events.push(event);
+    chirps.push({ s, event });
+  };
   for (const s of list) {
     const def = SQUIRRELS[s.kind];
     s.moving = false;
+    s.chirp = Math.max(0, s.chirp - dt);
+    s.chirpAge += dt;
+    s.dartAge += dt;
     if (s.mode === 'treed') {
       s.t += dt;
       continue;
@@ -385,6 +499,7 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
       if (flushed && dog) {
         events.push({ kind: 'flushed', id: s.id, at: { ...s.pos } });
         s.nerve = def.nerve;
+        spook(s);
         toTree(s, dog.pos, world);
         continue;
       }
@@ -406,6 +521,7 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
     if (dog?.under && gap < HUNT.scare && s.mode !== 'to-tree') {
       events.push({ kind: 'bolt', id: s.id, at: { ...s.pos } });
       s.nerve = def.nerve;
+      spook(s);
       toTree(s, dog.pos, world);
     }
 
@@ -462,9 +578,11 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
         s.height = def.hop * Math.abs(Math.sin(s.t * 12));
         continue;
       }
-      // The end of a dash: a look back.
+      // The end of a dash: a look back. A dart at another's chirp was not a dash from her.
       s.height = 0;
-      if (dog && gap < HUNT.safe) {
+      const darted = s.darting;
+      s.darting = false;
+      if (dog && gap < HUNT.safe && !darted) {
         s.nerve++;
         if (s.nerve >= def.nerve) {
           toTree(s, dog.pos, world);
@@ -482,6 +600,7 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
     if (s.mode === 'alert') {
       s.left -= dt;
       if (dog && gap < def.bolt) {
+        spook(s);
         startDash(s, dog.pos, def, world);
         continue;
       }
@@ -490,11 +609,12 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
         continue;
       }
       if (dog && gap < Math.max(def.notice, s.nerve > 0 ? HUNT.safe : 0)) {
+        spook(s);
         startDash(s, dog.pos, def, world);
         continue;
       }
-      // She has gone: where it has ended up is home now, by the nearest tree.
-      const near = world.treesNear(s.pos, 120);
+      // She has gone: where it has ended up is home now, by the nearest tree. One of the snowfields goes back out.
+      const near = s.field ? [] : world.treesNear(s.pos, 120);
       if (near.length) s.home = { ...near.reduce((a, b) => (dist(b.pos, s.pos) < dist(a.pos, s.pos) ? b : a)).pos };
       s.nerve = Math.max(0, s.nerve - 1);
       s.mode = 'forage';
@@ -506,6 +626,7 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
 
     // Foraging.
     if (dog && gap < def.bolt) {
+      spook(s);
       startDash(s, dog.pos, def, world);
       continue;
     }
@@ -519,23 +640,43 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
       continue;
     }
     if (s.goal) {
-      const there = dist(s.pos, s.goal) < 2 || !run(s, s.goal, HUNT.forage.speed, dt, world);
-      s.height = s.moving ? def.hop * 0.5 * Math.abs(Math.sin(s.t * 9)) : 0;
+      const there = dist(s.pos, s.goal) < 2 || !run(s, s.goal, HUNT.forage.speed * (frenzy ? HUNT.frenzy.speed : 1), dt, world);
+      s.height = s.moving ? def.hop * (frenzy ? 0.8 : 0.5) * Math.abs(Math.sin(s.t * (frenzy ? 12 : 9))) : 0;
       if (there) {
         s.goal = null;
         s.height = 0;
-        s.left = between(s, HUNT.forage.rest[0], HUNT.forage.rest[1]);
+        s.left = between(s, HUNT.forage.rest[0], HUNT.forage.rest[1]) * (frenzy ? HUNT.frenzy.rest : 1);
       }
       continue;
     }
+    // The last minute: a rest that had longer to run is cut short, and it is off again.
+    if (frenzy) s.left = Math.min(s.left, HUNT.forage.rest[1] * HUNT.frenzy.rest);
     s.left -= dt;
     if (s.left > 0) continue;
-    // Something under the snow: down after it, and up again a little way off.
-    if (chance(s) < HUNT.forage.dig && startTunnel(s, null, world, HUNT.forage.digReach, between(s, HUNT.forage.digReach[0], HUNT.forage.digReach[1]) / between(s, HUNT.forage.digFor[0], HUNT.forage.digFor[1]))) continue;
+    if (frenzy) {
+      // All of them out, on the move and chattering at each other: no time for what is under the snow.
+      if (chance(s) < HUNT.frenzy.chatter) spook(s);
+    } else if (chance(s) < HUNT.forage.dig && startTunnel(s, null, world, HUNT.forage.digReach, between(s, HUNT.forage.digReach[0], HUNT.forage.digReach[1]) / between(s, HUNT.forage.digFor[0], HUNT.forage.digFor[1]))) {
+      // Something under the snow: down after it, and up again a little way off.
+      continue;
+    }
     const turn = between(s, 0, Math.PI * 2);
-    const spot = add(s.home, scale({ x: Math.cos(turn), y: Math.sin(turn) }, between(s, 10, HUNT.forage.range)));
+    const spot = add(s.home, scale({ x: Math.cos(turn), y: Math.sin(turn) }, between(s, 10, HUNT.forage.range * (frenzy ? HUNT.frenzy.range : 1))));
     if (world.open(spot)) s.goal = spot;
     else s.left = 0.3;
+  }
+
+  // Whoever is on the snow near a chirp darts: away from her if she is about, else away from the one that chirped.
+  for (const { s: from, event } of chirps) {
+    for (const q of list) {
+      if (q === from || (q.mode !== 'forage' && q.mode !== 'alert') || q.dartAge < HUNT.chirp.rest || dist(q.pos, from.pos) > HUNT.chirp.hear) continue;
+      q.dartAge = 0;
+      const run0 = dog && dist(dog.pos, q.pos) < HUNT.safe * 1.4 ? dog.pos : from.pos;
+      if (!startDash(q, run0, SQUIRRELS[q.kind], world, HUNT.chirp.dash, false)) continue;
+      q.darting = true;
+      q.height = 0;
+      event.heard++;
+    }
   }
   return events;
 }
@@ -543,6 +684,11 @@ export function stepSquirrels(list: Squirrel[], dog: HuntDog | null, world: Hunt
 /** Whether a squirrel is where eyes can find it: on the snow or on a trunk, never under the snow. */
 export function inTheOpen(s: Squirrel): boolean {
   return s.mode !== 'tunnel';
+}
+
+/** How far off Moxie picks it out: further when it is running or hopping about than when it is sat still. */
+export function sightOf(s: Squirrel): number {
+  return SQUIRRELS[s.kind].sight * (s.moving ? HUNT.movingSight : 1);
 }
 
 /**
@@ -560,7 +706,7 @@ export function watchSquirrels(list: Squirrel[], moxie: Vec | null, lead: Vec | 
       continue;
     }
     if (!inTheOpen(s)) continue;
-    const sight = SQUIRRELS[s.kind].sight;
+    const sight = sightOf(s);
     const byMoxie = !!moxie && dist(moxie, s.pos) <= sight;
     const byLead = !!lead && dist(lead, s.pos) <= sight * HUNT.leadSight;
     if (byMoxie) s.seenByMoxie = 0;
@@ -642,7 +788,7 @@ export function squirrelInSight(list: readonly Squirrel[], moxie: Vec, lead: Vec
   for (const s of list) {
     if (s.mode === 'treed' || s.mode === 'climb' || !inTheOpen(s)) continue;
     const d = dist(moxie, s.pos);
-    if (d > SQUIRRELS[s.kind].sight || dist(lead, s.pos) > leash) continue;
+    if (d > sightOf(s) || dist(lead, s.pos) > leash) continue;
     if (d < gap) {
       gap = d;
       best = s;
@@ -671,6 +817,7 @@ export function callOff(list: Squirrel[], now: number): number {
       s.tree = null;
       s.goal = null;
       s.height = 0;
+      s.darting = false;
     }
   }
   return treed;

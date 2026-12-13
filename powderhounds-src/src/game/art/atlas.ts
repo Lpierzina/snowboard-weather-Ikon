@@ -3,6 +3,7 @@
 
 import { INK, PAL } from './palette';
 import { drawRider } from '../characters/rider-art';
+import { SQUIRREL_COATS as SQUIRREL_FUR } from '../chase/squirrel-mesh';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -1301,9 +1302,9 @@ def('flag-rock', 40, 62, 0.14, 58 / 62, (c) => {
 // The Wild Mountain's squirrels, nose to the east. White ones are the colour of the snow and drawn with a thin line,
 // so they are found late; gray ones are the big ones; brown ones are the ones that hop.
 const SQUIRREL_COATS = {
-  white: { coat: '#f7f9fc', belly: '#ffffff', tail: '#ffffff', line: '#8fa2be', lw: 1.3 },
-  gray: { coat: '#8b929d', belly: '#dfe3e9', tail: '#a9b0bb', line: INK, lw: 1.5 },
-  brown: { coat: '#9a5a2a', belly: '#ecca9c', tail: '#bd7436', line: INK, lw: 1.5 },
+  white: { ...SQUIRREL_FUR.white, line: '#8fa2be', lw: 1.3 },
+  gray: { ...SQUIRREL_FUR.gray, line: INK, lw: 1.5 },
+  brown: { ...SQUIRREL_FUR.brown, line: INK, lw: 1.5 },
 } as const;
 
 function squirrel(c: Ctx, kind: keyof typeof SQUIRREL_COATS, pose: 'sit' | 'run-0' | 'run-1'): void {
@@ -1373,6 +1374,26 @@ function squirrel(c: Ctx, kind: keyof typeof SQUIRREL_COATS, pose: 'sit' | 'run-
 for (const kind of ['white', 'gray', 'brown'] as const) {
   for (const pose of ['sit', 'run-0', 'run-1'] as const) def(`squirrel-${kind}-${pose}`, 30, 24, 0.5, 21 / 24, (c) => squirrel(c, kind, pose));
 }
+
+// Under a squirrel on the snow, so that a hop reads as one; and the chirp of one that has been spooked.
+def('squirrel-shadow', 20, 9, 0.5, 0.5, (c) => {
+  ell(c, 10, 4.5, 8.6, 3.4, 'rgba(46,74,128,0.3)', 0);
+});
+def('squirrel-chirp', 16, 14, 0.5, 1, (c) => {
+  for (const [r, a] of [[4, 0.95], [7.5, 0.75], [11, 0.5]] as const) {
+    c.beginPath();
+    c.arc(1.5, 12.5, r, -Math.PI * 0.46, -Math.PI * 0.06);
+    c.lineCap = 'round';
+    c.lineWidth = 2.6;
+    c.strokeStyle = `rgba(255,255,255,${a})`;
+    c.stroke();
+    c.beginPath();
+    c.arc(1.5, 12.5, r, -Math.PI * 0.46, -Math.PI * 0.06);
+    c.lineWidth = 1.4;
+    c.strokeStyle = `rgba(33,52,96,${a})`;
+    c.stroke();
+  }
+});
 
 // Where a squirrel went under the snow, or came up out of it.
 def('squirrel-hole', 18, 12, 0.5, 0.5, (c) => {

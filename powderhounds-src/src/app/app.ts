@@ -251,6 +251,9 @@ function loadSettings(): Settings {
   return base;
 }
 
+/** How far off a squirrel's chirp is heard by whoever is played, world units. */
+const CHIRP_EARSHOT = 620;
+
 export class App {
   sim: MissionSim;
   seed: string;
@@ -411,7 +414,7 @@ export class App {
   /** True while the on-screen brake is held down. */
   holdBrake = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
-  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, hunt: { squirrels: 0, flags: 0 } };
+  perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, hunt: { squirrels: 0, flags: 0, solid: 0 } };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
   clear = { l: 0, t: 0, r: 0, b: 0 };
   /** `clear`, less what passes over it for a moment: a radio call, a message, a prompt. Off-screen markers stay inside it. */
@@ -446,6 +449,7 @@ export class App {
   private lastSpeed = 0;
   private nextToast = 1;
   private lastRadioSound = -10;
+  private lastChirpSound = -10;
   private stall = 0;
   private lastTouchAt = -10;
   private mouseStart: Vec | null = null;
@@ -1844,6 +1848,20 @@ export class App {
         if (event.cue === 'shovel') this.sound.play('dig');
         else if (event.cue === 'tow-attached') this.sound.play('click');
         else if (event.cue === 'tow-complete') this.sound.play('good');
+        break;
+      case 'hunt':
+        if (event.cue === 'chirp') {
+          // Heard as far as a chirp carries from whoever is played, and never a din: the mark by its head is the same
+          // news for the eye.
+          const state = this.sim.state;
+          const ear = this.playingMoxie ? state.moxie.pos : state.player.pos;
+          if (dist(ear, event.at) <= CHIRP_EARSHOT && this.now - this.lastChirpSound > 0.22) {
+            this.lastChirpSound = this.now;
+            this.sound.play('chirp');
+          }
+        } else if (event.cue === 'frenzy') {
+          this.sound.play('chatter');
+        }
         break;
       default:
         break;

@@ -37,7 +37,7 @@ import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
 import { treeFrame } from './art/species';
 import { WildView } from './wild-view';
-import { HuntView, SQUIRREL_FOLLOW } from './hunt-view';
+import { HuntView, SOLID_SQUIRRELS, SQUIRREL_FOLLOW } from './hunt-view';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
@@ -49,6 +49,7 @@ import { HeliShot } from './chase/heli-shot';
 import { tomasDaylight, type Daylight } from './chase/daylight';
 import { FlightEase } from './chase/flight-ease';
 import { FigureBatch } from './chase/rider-mesh';
+import { squirrelMesh } from './chase/squirrel-mesh';
 import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
@@ -502,6 +503,8 @@ export class WorldScene extends Phaser.Scene {
   private wild: WildView | null = null;
   /** Moxie's day off: the squirrels and the Lead's flags, while there is a hunt on. */
   private huntView: HuntView | null = null;
+  /** The squirrels the follow camera built solid this frame: their painted figures, which it then leaves out. */
+  private readonly squirrelsMeshed = new Set<object>();
   /** Which mountain the map is drawing. */
   private shownRegion: 'resort' | 'wild' = 'resort';
   /** The resort's own art, with whether each was showing, while the Wild Mountain is drawn instead. */
@@ -1550,10 +1553,22 @@ export class WorldScene extends Phaser.Scene {
     nearest.sort((a, b) => a.far - b.far);
     nearest.length = Math.min(nearest.length, low ? FIGURES.maxLow : FIGURES.max);
     const solidFigures = new Map(nearest.map((n) => [n.img, n.far]));
+    // Moxie's day off: the squirrels near whoever is played are solid too, each in the pose the hunt has it in.
+    const meshed = this.squirrelsMeshed;
+    meshed.clear();
+    const squirrels = this.huntView?.solids;
+    if (squirrels?.length) {
+      const near = squirrels.map((q) => ({ q, far: Math.hypot(q.x - at.x, q.y - at.y) })).filter((n) => n.far < SOLID_SQUIRRELS.reach).sort((a, b) => a.far - b.far);
+      near.length = Math.min(near.length, low ? SOLID_SQUIRRELS.most / 2 : SOLID_SQUIRRELS.most);
+      for (const { q } of near) {
+        const mesh = squirrelMesh(q.kind, q.pose);
+        if (figures.addMesh(mesh.data, mesh.count, q.x, q.y, ground(q.x, q.y) + q.h, q.size, q.yaw)) meshed.add(q.img);
+      }
+    }
     for (const child of this.children.list) {
       const obj = child as Img;
       if (obj.type !== 'Image' || !obj.visible || obj.alpha <= 0.004 || obj.scrollFactorX === 0 || obj.cameraFilter !== 0) continue;
-      if (this.flat.has(obj) || this.solidArt.has(obj)) continue;
+      if (this.flat.has(obj) || this.solidArt.has(obj) || meshed.has(obj)) continue;
       if (solidDog && (obj === this.moxie || obj === this.dogShadow)) continue;
       if (obj !== this.snowmobile && obj !== this.player && obj !== this.playerShadow && this.machineSprite(obj, this.vehiclePoser.poses.solid, false)) continue;
       if (solidSled === 'parked' && obj === this.snowmobile ||
@@ -2756,14 +2771,14 @@ export class WorldScene extends Phaser.Scene {
           seen: (facing) => this.seenFacing(facing),
         });
         this.huntView.sync({ hunt: hd.hunt, dt: frozen ? 0 : dt, time: this.animT, centre: s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos, still: app.settings.reducedMotion, size: this.actorScale() * this.figureSize() * (this.chasing ? SQUIRREL_FOLLOW : 1) });
-        app.perf.hunt = { squirrels: this.huntView.drawn, flags: this.huntView.flagged };
+        app.perf.hunt = { squirrels: this.huntView.drawn, flags: this.huntView.flagged, solid: this.chasing ? this.squirrelsMeshed.size : 0 };
       } else if (this.huntView) {
         this.huntView.clear();
-        app.perf.hunt = { squirrels: 0, flags: 0 };
+        app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
       }
     } else if (this.huntView) {
       this.huntView.clear();
-      app.perf.hunt = { squirrels: 0, flags: 0 };
+      app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
     }
     if (!wild) this.syncScenery(s);
     if (!wild) this.tows.sync({
