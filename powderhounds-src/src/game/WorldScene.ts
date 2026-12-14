@@ -1495,6 +1495,7 @@ export class WorldScene extends Phaser.Scene {
       roll: parked || !motion ? undefined : motion.status === 'tipped' ? motion.tipped * 1.48 : clamp(motion.roll, -.68, .68),
       pitch: parked || !motion ? undefined : clamp(motion.pitch, -.66, .66),
       ...leadSnowmobileLoad(parked ? undefined : motion, mounted, dig ? dig.elapsed / dig.duration : 0),
+      wheelie: mounted && !parked ? motion?.wheelie ?? 0 : 0,
       steering: mounted ? motion?.steer : 0, airHeight: mounted ? motion?.clearance : 0,
       throttle: mounted ? motion?.throttle : 0, brake: mounted ? motion?.brake : 0,
       powder: motion?.snow === 'deep' ? 1 : motion?.snow === 'soft' ? .5 : 0,

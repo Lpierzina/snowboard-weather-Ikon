@@ -126,6 +126,8 @@ export interface FxSource {
   upright: boolean;
   trail: boolean;
   reduced: boolean;
+  /** How many times the usual snow comes off the back of the track: more than 1 setting off flat out. */
+  roost?: number;
   /** Left out, it is a snowmobile. */
   shape?: FxShape;
 }
@@ -224,7 +226,7 @@ export class SnowmobileEffects {
     const dir = s.speed < -1 ? -1 : 1;
 
     const churn = onSnow && (pace > 6 || s.throttle > 0.25) ? clamp((pace / 170) * 0.55 + s.throttle * 0.75, 0, 1) * loose : 0;
-    trace.roost = Math.min(3, trace.roost + budget.roost * churn * calm * dt);
+    trace.roost = Math.min(3 * (s.roost ?? 1), trace.roost + budget.roost * churn * calm * (s.roost ?? 1) * dt);
     while (trace.roost >= 1) {
       trace.roost--;
       const across = (this.random() - 0.5) * shape.spread;
@@ -239,7 +241,7 @@ export class SnowmobileEffects {
         s.x + cos * from + sin * across, s.y + sin * from - cos * across, s.ground + 2.5,
         cos * along + sin * side, sin * along - cos * side, 28 + 52 * s.throttle * (0.4 + 0.6 * s.powder) + this.random() * 22,
         clod ? 0.42 + this.random() * 0.2 : 0.46 + this.random() * 0.38 + 0.25 * s.powder,
-        (clod ? 2.6 + this.random() * 1.8 : 5.2 + this.random() * 3.6) * shape.puff, clod ? 0.2 : 2.2 + s.powder, clod ? 0.9 : 0.6 + 0.25 * s.powder, clod ? 1 : 0,
+        (clod ? 2.6 + this.random() * 1.8 : 5.2 + this.random() * 3.6) * shape.puff * (1 + 0.3 * ((s.roost ?? 1) - 1)), clod ? 0.2 : 2.2 + s.powder, clod ? 0.9 : 0.6 + 0.25 * s.powder, clod ? 1 : 0,
       );
     }
 

@@ -64,7 +64,7 @@ import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
 import { isMoxieDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
 import { ROAD_RUN, catAt, catPath, newRoadState, newScene, newWellsState, roadWeather, wellsLine, type RoadSceneId, type RoadState } from './road-run';
-import { ROAD, ROAD_END, ROAD_LENGTH, ROAD_START, VALLEY_TERRAIN, roadAt, roadPilot, roadPoint, valleySledWorld } from './valley-road';
+import { ROAD, ROAD_END, ROAD_LENGTH, ROAD_START, VALLEY_TERRAIN, roadPilot, roadPoint, valleySledWorld, wayAt } from './valley-road';
 import { newSnowmobile, seatSnowmobile, stepSnowmobile, type SnowmobileEvent, type SnowmobileInput, type SnowmobileMode, type SnowmobileWorld } from './snowmobile';
 import { sledAssist } from './snowmobile-assist';
 import type { DogInput } from './control';
@@ -4936,9 +4936,9 @@ export class HeliDropSim extends MissionSim {
   }
 
   /** The Lead at the bars and Moxie on the back, stopped on the road `at` along it, facing up it (`way` 1) or home. */
-  private seatRoadSled(at: number, way: 1 | -1): void {
+  private seatRoadSled(at: number, way: 1 | -1, place?: { pos: Vec; tangent: Vec }): void {
     const s = this.state;
-    const here = roadPoint(at);
+    const here = place ?? roadPoint(at);
     const heading = Math.atan2(here.tangent.y * way, here.tangent.x * way);
     const facing = { x: Math.cos(heading), y: Math.sin(heading) };
     const p = s.player;
@@ -5050,8 +5050,9 @@ export class HeliDropSim extends MissionSim {
       input = this.sledInput ?? sledAssist(p.pos, sled.facing, motion.speed, this.input, null, false);
     } else input = { throttle: 0, brake: 0.4, steer: 0 };
     // Down, or wedged in the timber going nowhere: the sled is stood back on the road, and the time is what it costs.
-    const here = roadAt(motion.x, motion.y);
-    const stuck = motion.status === 'crashed' || motion.status === 'tipped' || motion.status === 'bogged' || (here.d > ROAD.shoulder + 30 && motion.speed < 24 && !scene);
+    const here = wayAt(motion.x, motion.y);
+    const stuck = motion.status === 'crashed' || motion.status === 'tipped' || motion.status === 'bogged'
+      || (here.d > (here.on === 'cut' ? ROAD.cut.soft : ROAD.timber) && motion.speed < 24 && !scene);
     if (stuck) {
       road.down += dt;
       if (road.down >= ROAD_RUN.reset || scene) this.resetRoadSled(way);
@@ -5063,7 +5064,7 @@ export class HeliDropSim extends MissionSim {
     s.moxie.aboard = true;
     s.moxie.pos = { ...p.pos };
     for (const e of events) this.roadSledEvent(e);
-    const fix = roadAt(motion.x, motion.y);
+    const fix = wayAt(motion.x, motion.y);
     road.s = fix.s;
     road.speed = motion.speed;
     road.airborne = motion.status === 'airborne';
@@ -5080,8 +5081,9 @@ export class HeliDropSim extends MissionSim {
 
   private resetRoadSled(way: 1 | -1): void {
     const road = this.hd.road as RoadState;
-    const fix = roadAt(this.state.player.pos.x, this.state.player.pos.y);
-    this.seatRoadSled(fix.s, way);
+    // Back on whichever it left: the road, or the short cut it was on.
+    const fix = wayAt(this.state.player.pos.x, this.state.player.pos.y);
+    this.seatRoadSled(fix.s, way, fix);
     road.resets++;
     this.emit({ kind: 'snowmobile', cue: 'recovered', at: { ...this.state.player.pos }, strength: 0.6 });
     if (!road.scene) this.toast('Back on the road', 'info');

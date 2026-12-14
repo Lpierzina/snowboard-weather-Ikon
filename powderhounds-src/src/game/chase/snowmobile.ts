@@ -42,6 +42,8 @@ export interface SnowmobilePose {
   impact?: number;
   /** 0..1: how much of the drive the track is throwing away as spin. The belt runs ahead of the ground and throws more. */
   spin?: number;
+  /** 0..1: setting off flat out, nose up, with the snow going out the back. */
+  wheelie?: number;
   /** 0..1: how far the track has dug itself in. The back of the machine settles into the snow. */
   bog?: number;
   /** Who is driving. Null or left out, it is standing empty. */
@@ -174,6 +176,9 @@ export const SLED = {
   lugs: { high: 24, low: 12 },
   round: 128,
 } as const;
+
+/** The coil spring over each front shock: where along the shock it starts and ends, its turns, and its size. */
+const COIL = { from: 0.3, to: 0.97, turns: 4, around: 4, radius: 2.3, wire: 0.45 } as const;
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
@@ -530,6 +535,32 @@ export class SnowmobileMesh {
     this.tube([hx, hy, hz, mix(hx, sx, 0.62), mix(hy, sy, 0.62), mix(hz, sz, 0.62)], [1.55, 1.55], b.low ? 4 : 6);
     this.paint(STEEL, METAL);
     this.tube([mix(hx, sx, 0.62), mix(hy, sy, 0.62), mix(hz, sz, 0.62), sx, sy, sz], [0.9, 0.9], 4);
+    if (!b.low) {
+      // The coil over the shock, from its collar to the leg: it closes up as the ski comes up under the body.
+      const ax = sx - hx;
+      const ay = sy - hy;
+      const az = sz - hz;
+      const len = Math.hypot(ax, ay, az) || 1;
+      const ux = ax / len, uy = ay / len, uz = az / len;
+      // Two directions square to the shock.
+      let px = uy, py = -ux, pz = 0;
+      const pl = Math.hypot(px, py) || 1;
+      px /= pl; py /= pl;
+      const qx = uy * pz - uz * py, qy = uz * px - ux * pz, qz = ux * py - uy * px;
+      const coil: number[] = [];
+      const radii: number[] = [];
+      const turns = COIL.turns * COIL.around;
+      for (let i = 0; i <= turns; i++) {
+        const t = mix(COIL.from, COIL.to, i / turns);
+        const a = (i / COIL.around) * Math.PI * 2;
+        const c = Math.cos(a) * COIL.radius;
+        const k = Math.sin(a) * COIL.radius;
+        coil.push(hx + ax * t + px * c + qx * k, hy + ay * t + py * c + qy * k, hz + az * t + pz * c + qz * k);
+        radii.push(COIL.wire);
+      }
+      this.paint(RED_DEEP, PAINT);
+      this.tube(coil, radii, 3);
+    }
     this.paint(CHARCOAL, METAL);
     this.tube([S.x, y, z + 1, S.x - 0.8, y - side * 0.8, z + 10.6], [1.3, 1.1], b.low ? 4 : 6);
 

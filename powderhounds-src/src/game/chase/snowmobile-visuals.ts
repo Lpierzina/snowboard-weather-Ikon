@@ -14,6 +14,8 @@ export const MAX_SLEDS = 3;
 export const SLED_RANGE = { detail: 520, far: 2600 } as const;
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+/** How far a full landing puts the nose down, in radians, and how quickly it rocks back, in radians a second. */
+const NOD = { deep: 0.1, rate: 9 } as const;
 
 /** Match the rendered suspension and track load to the Lead sled's simulated state. */
 export function leadSnowmobileLoad(
@@ -77,7 +79,7 @@ export class SnowmobileActor {
   private kick = 0;
   private readonly built = new Float64Array(19).fill(NaN);
   private readonly now = new Float64Array(19);
-  private readonly source: FxSource = { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false };
+  private readonly source: FxSource = { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false, roost: 1 };
   private readonly input: SnowmobileBuild = {
     heading: 0, pitch: 0, roll: 0, compression: 0, steer: 0, air: 0, track: 0, sink: 0, rider: null, lean: 0, crouch: 0, flap: 0, brake: 0,
     lights: false, cargo: false, low: false, ground: () => 0,
@@ -145,7 +147,11 @@ export class SnowmobileActor {
     this.impact = impact;
     this.peak = air > 0.6 ? Math.max(this.peak, air) : 0;
     this.air = air;
-    this.compression = toward(this.compression, flying ? -1 : clamp(pose.suspension ?? 0, -1, 1), ease(flying ? 9 : reduced ? 22 : 14));
+    // Setting off flat out it sits down on the back of its track; given the rules' own springs it follows them
+    // closely enough that a landing is seen to go down, come back and settle.
+    const wheelie = clamp(pose.wheelie ?? 0, 0, 1);
+    const squat = reduced ? 0.25 * wheelie : 0.55 * wheelie;
+    this.compression = toward(this.compression, flying ? -1 : clamp((pose.suspension ?? 0) + squat, -1, 1), ease(flying ? 9 : reduced ? 22 : pose.suspension === undefined ? 14 : 26));
     if (hit > 0) {
       this.hitAt = time;
       this.compression = Math.max(this.compression, reduced ? 0.3 + 0.3 * hit : 0.3 + 0.7 * hit);
@@ -162,7 +168,7 @@ export class SnowmobileActor {
     this.sink = toward(this.sink, flying ? 0 : powder * 1.8, ease(6));
     this.dug = toward(this.dug, flying ? 0 : bog, ease(4));
     this.lean = toward(this.lean, pose.rider ? clamp(this.steer * fast * 0.34 - this.roll * 0.45, -0.5, 0.5) : 0, ease(6));
-    this.crouch = toward(this.crouch, pose.rider ? clamp(throttle * 0.4 + fast * 0.45 + (flying ? 0.25 : 0) + this.kick * 0.5, 0, 1) : 0, ease(5));
+    this.crouch = toward(this.crouch, pose.rider ? clamp(throttle * 0.4 + fast * 0.45 + (flying ? 0.25 : 0) + this.kick * 0.5 + wheelie * 0.45, 0, 1) : 0, ease(5 + 4 * wheelie));
     this.flap = toward(this.flap, fast, ease(6));
     const working = upright && !flying ? (0.28 + 0.72 * powder) * clamp(pace / 60 + throttle + bog, 0, 1) : 0;
     this.pack = toward(this.pack, 0.1 + 0.8 * working, ease(working > this.pack ? 1.6 : 0.3));
@@ -171,7 +177,7 @@ export class SnowmobileActor {
     if (pose.effects === false) this.trace.reset();
     else {
       const s = this.source;
-      s.x = x; s.y = y; s.ground = base; s.heading = heading; s.speed = pose.speed; s.steer = this.steer; s.throttle = Math.max(throttle, spin * 0.8); s.powder = powder;
+      s.x = x; s.y = y; s.ground = base; s.heading = heading; s.speed = pose.speed; s.steer = this.steer; s.throttle = Math.max(throttle, spin * 0.8, wheelie); s.powder = Math.max(powder, 0.85 * wheelie); s.roost = 1 + (reduced ? 0.6 : 2.2) * wheelie;
       s.air = air; s.upright = upright; s.trail = pose.trail !== false; s.reduced = reduced;
       if (hit > 0) effects.burst(s, hit, time, groundAt);
       effects.feed(this.trace, s, dt, time, groundAt);
@@ -180,7 +186,8 @@ export class SnowmobileActor {
     const b = this.input;
     b.heading = heading;
     // Dug in, it sits down at the back: the track in its own hole, the skis still on top of the snow.
-    b.pitch = this.pitch + this.dug * 0.13;
+    // A landing puts the nose down first and brings it back up through level once before it settles.
+    b.pitch = this.pitch + this.dug * 0.13 - (reduced || this.kick < 1e-3 ? 0 : NOD.deep * this.kick * Math.cos((time - this.hitAt) * NOD.rate));
     b.roll = this.roll;
     b.compression = this.compression;
     b.steer = this.steer;
