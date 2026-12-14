@@ -21,6 +21,8 @@ import { ChaseRig } from './rig';
 import { cameraBlocker } from './collision';
 import { WILD, WILD_TERRAIN } from '../../sim/wild-mountain';
 import { WILD_DRAPE, buildWildField, buildWildStanding, buildWildStructures, paintWildSurface } from './wild-site';
+import { VALLEY_DRAPE, buildValleyField, buildValleyStanding, buildValleyStructures, paintValleySurface } from './valley-site';
+import { VALLEY, valleyHeight } from '../../sim/valley-road';
 import type { Sun } from '../terrain3d/heightfield';
 import type { Drape } from '../terrain3d/masks';
 
@@ -64,7 +66,7 @@ export interface Chase {
   buildMs: number;
 }
 
-export type ChaseRegion = 'resort' | 'wild';
+export type ChaseRegion = 'resort' | 'wild' | 'valley';
 
 /** What a mountain brings to its follow camera: its ground, its trees, its solids and its painted snow. */
 interface ChaseSite {
@@ -102,6 +104,15 @@ const SITES: Record<ChaseRegion, ChaseSite> = {
     drape: WILD_DRAPE,
     world: WILD,
     ground: WILD_TERRAIN.terrainHeight,
+  },
+  valley: {
+    field: buildValleyField,
+    standing: () => buildValleyStanding(),
+    structures: (field) => buildValleyStructures(field),
+    decal: paintValleySurface,
+    drape: VALLEY_DRAPE,
+    world: VALLEY,
+    ground: valleyHeight,
   },
 };
 
@@ -143,7 +154,7 @@ export class ChaseBuilder {
           break;
         case 3: {
           // The Wild Mountain is twice the size and has nothing painted but its pads: a coarser texel holds the same memory.
-          const coarse = this.region === 'wild' ? 2 : 1;
+          const coarse = this.region === 'resort' ? 1 : 2;
           const texel = (this.detail === 'low' || this.software ? 5 : 2.5) * coarse;
           this.decal = this.site.decal(texel, this.structures as Structures, sun);
           break;

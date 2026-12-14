@@ -14,7 +14,7 @@
 import type { Vec } from './geometry';
 import type { NaturalFeature } from './natural-features';
 
-export type RegionId = 'resort' | 'wild';
+export type RegionId = 'resort' | 'wild' | 'valley';
 
 /** The scenery a region plants: the same shape the resort's scenery list has, so one painter draws both. */
 export interface RegionProp {

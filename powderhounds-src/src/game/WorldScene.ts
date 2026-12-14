@@ -37,6 +37,9 @@ import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
 import { treeFrame } from './art/species';
 import { WildView } from './wild-view';
+import { ValleyView } from './valley-view';
+import { VALLEY, VALLEY_PLAY } from '../sim/valley-road';
+import type { RegionId } from '../sim/region';
 import { HuntView, SOLID_SQUIRRELS, SQUIRREL_FOLLOW } from './hunt-view';
 import { PointView, drawPointGround } from './point-view';
 import { flagFigure } from './chase/rescue-figures';
@@ -508,6 +511,7 @@ export class WorldScene extends Phaser.Scene {
   private terrainArt: Img[] = [];
   /** The Wild Mountain's own ground and trees: built the first time the party is over it, released on restart. */
   private wild: WildView | null = null;
+  private valley: ValleyView | null = null;
   /** Moxie's day off: the squirrels and the Lead's flags, while there is a hunt on. */
   private huntView: HuntView | null = null;
   private pointView: PointView | null = null;
@@ -520,7 +524,7 @@ export class WorldScene extends Phaser.Scene {
   /** Shovelfuls thrown so far on a rescue, so that they land on one heap beside the hole and then the other. */
   private shovelfuls = 0;
   /** Which mountain the map is drawing. */
-  private shownRegion: 'resort' | 'wild' = 'resort';
+  private shownRegion: RegionId = 'resort';
   /** The resort's own art, with whether each was showing, while the Wild Mountain is drawn instead. */
   private resortHidden = new Map<Phaser.GameObjects.Components.Visible, boolean>();
   /** The painted top-down ground. It gives way to the terrain as the map tilts. */
@@ -1134,8 +1138,8 @@ export class WorldScene extends Phaser.Scene {
         // The one started in the flight finishes first.
       } else if (!this.chaseBuilder) {
         const region = this.shownRegion;
-        this.chaseBuilder = region === 'wild'
-          ? new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild')
+        this.chaseBuilder = region !== 'resort'
+          ? new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, region)
           : new ChaseBuilder(this.sceneryProps, this.terrain?.field ?? null, detail, this.terrainProbe.software && !this.chaseFull);
         if (want === 'moxie') app.toast('Bringing the camera down behind Moxie…', 'info');
       } else {
@@ -1522,7 +1526,7 @@ export class WorldScene extends Phaser.Scene {
       patch: { x: at.x + chase.rig.forward[0] * (lead ? 86 : 46), y: at.y + chase.rig.forward[1] * (lead ? 86 : 46) },
       // The snowcat and Tomas's machine stay at the resort: on another mountain their positions are the resort's.
       vehicles: machines.tomas && resort ? (pose ? [pose, machines.tomas] : [machines.tomas]) : pose ? [pose] : undefined,
-      snowcats: resort ? machines.snowcats : undefined,
+      snowcats: resort || s.heliDrop?.road?.cat ? machines.snowcats : undefined,
       rescueSleds: machines.rescueSleds,
       aircraft: machines.aircraft,
       figures: this.figureBatch,
@@ -1612,7 +1616,7 @@ export class WorldScene extends Phaser.Scene {
       if (figures.addMesh(flag.data, flag.count, img.x, img.y, ground(img.x, img.y), ROCK_FLAG.size, ROCK_FLAG.yaw + (still ? 0 : 0.16 * Math.sin(this.animT * 0.9 + id * 1.7)))) stood.add(img);
     }
     // The Wild Mountain's painted trees and rocks: this camera has stood every one of them up solid already.
-    const standing = chase.region === 'wild' ? this.wild?.standing : undefined;
+    const standing = chase.region === 'wild' ? this.wild?.standing : chase.region === 'valley' ? this.valley?.standing : undefined;
     let leftOut = 0;
     let onTop = 0;
     for (const child of this.children.list) {
@@ -1849,12 +1853,13 @@ export class WorldScene extends Phaser.Scene {
 
   private mapResort(): Box {
     if (this.shownRegion === 'wild') return WILD_PLAY;
+    if (this.shownRegion === 'valley') return VALLEY_PLAY;
     return this.tilt > 0 && this.terrain ? this.terrain.projection.resortBoxAt(this.tilt) : RESORT_BOUNDS;
   }
 
   /** The size of the mountain being drawn, for the field camera's edges. */
   private worldSize(): { width: number; height: number } {
-    return this.shownRegion === 'wild' ? WILD : WORLD;
+    return this.shownRegion === 'wild' ? WILD : this.shownRegion === 'valley' ? VALLEY : WORLD;
   }
 
   /** What may be skipped as off screen. On the tilted map the screen is not a rectangle of the world, so nothing is. */
@@ -2191,12 +2196,18 @@ export class WorldScene extends Phaser.Scene {
     // The Wild Mountain is built while the aircraft is between the mountains, so its one-off cost (painting the
     // ground, planting its trees) falls in the flight rather than on arrival.
     if (this.app.heli?.hd.heli.region === 'transit' && !this.wild?.built) this.buildWild().setVisible(false);
+    // On a road run it is built while the opening scene plays, clear of the drive itself.
+    const road = this.app.heli?.hd.road;
+    if (road && road.leg === 'out' && road.scene && road.scene.t > 2.5 && !this.wild?.built) this.buildWild().setVisible(false);
     const want = this.app.heli?.hd.region ?? 'resort';
     if (want === this.shownRegion) return;
     this.shownRegion = want;
     this.swapChase(want);
-    if (want === 'wild') {
-      this.buildWild().setVisible(true);
+    if (want !== 'resort') {
+      if (want === 'wild') this.buildWild().setVisible(true);
+      else this.wild?.setVisible(false);
+      if (want === 'valley') this.buildValley().setVisible(true);
+      else this.valley?.setVisible(false);
       const resort: Phaser.GameObjects.Components.Visible[] = [
         ...this.painted, this.overview, ...this.terrainArt, ...this.fine, ...this.props, ...this.chunks.map((c) => c.img),
         ...this.labels.map((l) => l.text), ...this.zoneChips.values(), ...this.towLabels.map((t) => t.label.text), ...this.poles, ...this.tourMarkers,
@@ -2221,7 +2232,8 @@ export class WorldScene extends Phaser.Scene {
     if (this.chases.wild || this.chaseFailed || !this.terrainProbe.available) return;
     // Staged a piece a frame through the whole flight out, not only the moment between the mountains.
     const hd = this.app.heli?.hd;
-    const transit = !!hd && (hd.heli.region === 'transit' || (hd.leadAboard && hd.stage !== 'return-flight'));
+    // A road run stages it on the way out, once the valley's own camera is standing.
+    const transit = !!hd && (hd.heli.region === 'transit' || (hd.leadAboard && hd.stage !== 'return-flight') || (hd.stage === 'road-out' && (!!this.chases.valley || this.chaseFailed)));
     if (!transit && this.wildPrebuild === null) return;
     this.wildPrebuild ??= new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild');
     const built = this.wildPrebuild.step();
@@ -2265,9 +2277,16 @@ export class WorldScene extends Phaser.Scene {
     return this.wild;
   }
 
+  private buildValley(): ValleyView {
+    this.valley ??= new ValleyView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, labelDepth: DEPTH.label });
+    if (!this.valley.built) this.valley.build();
+    return this.valley;
+  }
+
   private showResort(): void {
     this.shownRegion = 'resort';
     this.wild?.setVisible(false);
+    this.valley?.setVisible(false);
     for (const [obj, was] of this.resortHidden) obj.setVisible(was);
     this.resortHidden.clear();
     this.detailShown = -1;
@@ -2276,14 +2295,24 @@ export class WorldScene extends Phaser.Scene {
 
   /** The resort's people and machines stay at the resort: Tomas on base radio, Ines and her snowcat, the lift. */
   private hideResortActors(): void {
-    for (const obj of [this.tomas, this.tomasShadow, this.cat, this.snowmobile, this.drone, this.droneShadow, this.dogShuttle, ...this.chairs]) obj.setVisible(false);
+    // A road run takes the new sled with it, and the snowcat follows it to the Wild Mountain.
+    const road = this.app.heli?.hd.road ?? null;
+    for (const obj of [this.tomas, this.tomasShadow, this.drone, this.droneShadow, this.dogShuttle, ...this.chairs]) obj.setVisible(false);
+    if (!road) this.snowmobile.setVisible(false);
+    if (!road?.cat) this.cat.setVisible(false);
   }
 
   private onRestart(): void {
     // A new scenario starts at the resort. The Wild Mountain is released, and built again if it is flown to.
-    if (this.shownRegion === 'wild') this.showResort();
+    if (this.shownRegion !== 'resort') this.showResort();
     this.wild?.destroy();
     this.wild = null;
+    this.valley?.destroy();
+    this.valley = null;
+    if (this.chases.valley) {
+      this.chases.valley.renderer.dispose();
+      delete this.chases.valley;
+    }
     this.huntView?.clear();
     this.pointView?.clear();
     this.app.perf.point = { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false, solid: 0 };
@@ -2293,7 +2322,7 @@ export class WorldScene extends Phaser.Scene {
       this.chases.wild.renderer.dispose();
       delete this.chases.wild;
     }
-    if (this.chaseBuilder?.region === 'wild') this.chaseBuilder = null;
+    if (this.chaseBuilder && this.chaseBuilder.region !== 'resort') this.chaseBuilder = null;
     this.wildPrebuild = null;
     this.chase = this.chases.resort ?? null;
     this.generation = this.app.generation;
@@ -2805,6 +2834,7 @@ export class WorldScene extends Phaser.Scene {
     this.terrain?.renderer.setDetail(app.settings.terrain === 'low' ? 'low' : 'high');
     this.switchRegion();
     const wild = this.shownRegion === 'wild';
+    const away = this.shownRegion !== 'resort';
     this.revealSelection(dt);
     this.leadTransit = findLiftRider(s.lifts, 'lead');
     this.updateCamera(dt, s);
@@ -2849,6 +2879,10 @@ export class WorldScene extends Phaser.Scene {
       this.huntView.clear();
       app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
     }
+    if (this.shownRegion === 'valley') {
+      this.hideResortActors();
+      this.valley?.sync({ zoom: this.cameras.main.zoom, seen: this.cameras.main.worldView });
+    }
     // The rescue's marks, the dug-out and the two sleds: on the Wild Mountain only, and only once the slide is in sight.
     const point = app.heli?.hd.point ?? null;
     if (point) {
@@ -2863,8 +2897,8 @@ export class WorldScene extends Phaser.Scene {
       this.pointView.clear();
       this.pointView = null;
     }
-    if (!wild) this.syncScenery(s);
-    if (!wild) this.tows.sync({
+    if (!away) this.syncScenery(s);
+    if (!away) this.tows.sync({
       lifts: s.lifts,
       simDt,
       detail: this.detail,
@@ -2874,7 +2908,7 @@ export class WorldScene extends Phaser.Scene {
     });
     this.thinCover(s, dt);
     this.drawDecals(s);
-    if (!wild) {
+    if (!away) {
       this.drawTrails(s);
       this.drawOps(s);
       this.trailSigns.sync(navView(app).closures);
@@ -2991,8 +3025,19 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private fieldZoom(): number {
-    return clamp(Math.min(this.scale.width, this.scale.height * 1.3) / 780, 0.62, 1.3);
+    const base = clamp(Math.min(this.scale.width, this.scale.height * 1.3) / 780, 0.62, 1.3);
+    // Seen from above, the valley road at speed needs the road ahead in the picture: the faster, the higher.
+    const road = this.app.heli?.hd.road;
+    if (road && this.shownRegion === 'valley') {
+      const want = 1 / (1 + Math.max(0, road.speed) / 190);
+      this.roadZoom += (want - this.roadZoom) * 0.04;
+      return base * this.roadZoom;
+    }
+    this.roadZoom = 1;
+    return base;
   }
+
+  private roadZoom = 1;
 
   /** Frame time, smoothed. When frames run long the thrown snow thins out first, and comes back when they recover. */
   private watchFrames(dt: number): void {
@@ -3342,7 +3387,7 @@ export class WorldScene extends Phaser.Scene {
    */
   private syncDetail(): void {
     // The resort's painting and detail stay put away while the Wild Mountain is shown; showResort makes this redo it.
-    if (this.shownRegion === 'wild') return;
+    if (this.shownRegion !== 'resort') return;
     const detail = this.detail;
     const tilt = this.tilt;
     const turned = tilt !== this.tiltShown;

@@ -67,9 +67,14 @@ export interface PointSolid {
  * world units, so lines keep a readable weight on the map.
  */
 export function drawPointGround(g: Gfx, point: PointState, view: { time: number; px: number; still: boolean; blocks: readonly { at: Vec; r: number; shade: number }[] }): void {
-  const { site } = point;
-  const { px, time } = view;
+  const { px } = view;
   const line = (w: number): number => Math.max(w, w * 0.45 * px);
+  if (!point.wells) drawSlide(g, point, view, line);
+  drawMarks(g, point, view, line);
+}
+
+function drawSlide(g: Gfx, point: PointState, view: { time: number; px: number; still: boolean; blocks: readonly { at: Vec; r: number; shade: number }[] }, line: (w: number) => number): void {
+  const { site } = point;
   // The path it ran: scoured, a shade bluer than the snow beside it, with the lines the flow left down it.
   // It has to read from the aircraft in falling snow, so it is a good deal greyer than fresh snow ever is.
   g.fillStyle(0xbcc6d6, 0.78);
@@ -116,7 +121,10 @@ export function drawPointGround(g: Gfx, point: PointState, view: { time: number;
     g.lineStyle(line(3), 0x1f9d8b, 0.85);
     g.strokeRect(Math.min(a.x, b.x) - 16, a.y - 13, Math.abs(a.x - b.x) + 32, 26);
   }
+}
 
+function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boolean }, line: (w: number) => number): void {
+  const { time } = view;
   const pulse = view.still ? 0.5 : 0.5 + 0.5 * Math.sin(time * 4.5);
   for (const v of point.victims) {
     const { x, y } = v.hole;
@@ -173,7 +181,7 @@ export class PointView {
   blocks(site: SlideSite): readonly { at: Vec; r: number; shade: number }[] {
     if (this.blocksOf !== site) {
       this.blocksOf = site;
-      this.blocksList = debrisBlocks(site);
+      this.blocksList = site.deposit.length ? debrisBlocks(site) : [];
     }
     return this.blocksList;
   }
@@ -242,7 +250,8 @@ export class PointView {
     for (const id of ['lead', 'tomas'] as const) {
       const r = point.rescuers[id];
       let sled = this.sleds.get(id);
-      const out = shown && atTheSlide(point);
+      // In the tree wells there are no sleds: whoever is out waits where they are for the snowcat.
+      const out = shown && atTheSlide(point) && !point.wells;
       if (!out) {
         if (sled) {
           sled.img.setVisible(false);

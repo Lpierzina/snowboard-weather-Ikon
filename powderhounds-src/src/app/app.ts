@@ -22,12 +22,13 @@ import { DAY_OFF_LINES, DayOffSim } from '../sim/day-off';
 import type { DayOffLine } from '../sim/day-off';
 import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
-import { DEFAULT_SEED, canonicalSeed, isPointDay, scenarioKind } from '../sim/scenario';
+import { DEFAULT_SEED, canonicalSeed, isPointDay, isRoadDay, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
 import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
 import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
 import { WILD_TERRAIN } from '../sim/wild-mountain';
+import { VALLEY_TERRAIN } from '../sim/valley-road';
 import type { WildRouteId } from '../sim/wild-mountain';
 import { enterRegion } from '../sim/region';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
@@ -182,7 +183,7 @@ function createSim(seed: string, gear: RiderKind): MissionSim {
   const sim = kind === 'playground' ? new PlaygroundSim(seed) : kind === 'tour' ? new TourSim(seed)
     : kind === 'day-off' ? new DayOffSim()
       // A rescue is never the same twice: every play of it has the slide somewhere else along the tree line.
-      : kind === 'heli-drop' ? new HeliDropSim(seed, { learned: loadLearned(browserStorage()), attempt: isPointDay(seed) ? nextPointPlay(browserStorage()) : 0 }) : new MissionSim(seed);
+      : kind === 'heli-drop' ? new HeliDropSim(seed, { learned: loadLearned(browserStorage()), attempt: isPointDay(seed) || isRoadDay(seed) ? nextPointPlay(browserStorage()) : 0 }) : new MissionSim(seed);
   if (kind !== 'shift' && gear === 'board') sim.setGear('board');
   return sim;
 }
@@ -641,7 +642,8 @@ export class App {
   private enterRecreation(): void {
     // A Heli-Drop starts from above, so the whole pad, the guests arriving and the aircraft are in view; the camera
     // comes down behind the Lead once the group is boarding (see `directHeliCamera`).
-    this.dayOffCamera = this.heli ? this.cameraPin ?? this.fromAbove : this.dayOff ? this.cameraPin ?? 'follow' : null;
+    // A road run starts at speed on the sled: behind it from the first frame.
+    this.dayOffCamera = this.heli ? this.cameraPin ?? (this.heli.hd.road ? 'follow' : this.fromAbove) : this.dayOff ? this.cameraPin ?? 'follow' : null;
     this.heliShot = this.heli ? heliShotOf(this.heli.hd) : '';
     this.heliLearned = this.heli?.hd.learned.length ?? 0;
     if (!this.playground && !this.dayOff && !this.heli) return;
@@ -724,6 +726,7 @@ export class App {
       case 'route': result = sim.chooseRoute(a as WildRouteId); closes = true; break;
       case 'abort': result = sim.abortDrop(); break;
       case 'skip': result = sim.skipFlight(); break;
+      case 'skip-scene': result = sim.skipScene(); break;
       case 'camera': this.toast(`Flight camera: ${sim.cycleCamera()}`, 'info'); this.sound.play('click'); return;
       case 'decide': result = sim.decide(a); closes = true; break;
       case 'order': result = sim.orderGroup(a as GroupOrder); break;
@@ -903,7 +906,8 @@ export class App {
    * drawing and the input all ask the same mountain the simulation is on. The resort when there is no heli trip.
    */
   enterPartyRegion(): void {
-    enterRegion(this.heli?.hd.region === 'wild' ? WILD_TERRAIN : null);
+    const region = this.heli?.hd.region;
+    enterRegion(region === 'wild' ? WILD_TERRAIN : region === 'valley' ? VALLEY_TERRAIN : null);
   }
 
   frame(dt: number): void {
@@ -1500,6 +1504,12 @@ export class App {
       }
     }
     if (!this.controllerActive) return;
+    // A scene is playing: A gets on with it, and does nothing else.
+    if (this.heli?.hd.road?.scene && !this.modal && !this.overlay && !this.sim.state.paused && !this.padHud && p.hit(XB.a)) {
+      this.heliCommand('skip-scene');
+      p.suppress();
+      return;
+    }
     if (!p.down(XB.a)) this.padDigHeld = false;
     const paused = this.sim.state.paused;
     // Out on the snow with nothing over it: the only place a held D-pad Left changes places, and where B is Moxie's own.
@@ -2783,6 +2793,11 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
+    if (this.heli?.hd.road?.scene && !this.modal && !this.overlay && (e.code === 'Enter' || e.code === 'KeyE')) {
+      e.preventDefault();
+      if (!e.repeat) this.heliCommand('skip-scene');
+      return;
+    }
     if (e.code === 'Tab' && !e.shiftKey && this.tabSwitches()) {
       e.preventDefault();
       if (!e.repeat) this.switchCharacter();

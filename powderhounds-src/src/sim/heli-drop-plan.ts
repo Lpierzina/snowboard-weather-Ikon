@@ -8,7 +8,7 @@
 import type { Vec } from './geometry';
 import type { RegionId } from './region';
 import { stream } from './rng';
-import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isMoxieDay, isPointDay, isTomasDay } from './scenario';
+import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isMoxieDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
 import type { RiderKind } from './types';
 import type { LandingZone, LandingZoneId, WildRouteId } from './wild-mountain';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_ROUTE_IDS, wildElevation } from './wild-mountain';
@@ -129,7 +129,8 @@ export function heliGuests(seed: string): HeliGuestDef[] {
   // Tomas rides with the Lead and Moxie on a rescue as he does on his day off: crew, his own kit seen to.
   if (isTomasDay(key) || isPointDay(key)) return [tomasRider(isPointDay(key))];
   // Moxie's day off: the Lead and Moxie, and nobody to look after.
-  if (isMoxieDay(key)) return [];
+  // The valley road run is the Lead and Moxie on one sled.
+  if (isMoxieDay(key) || isRoadDay(key)) return [];
   // The canonical heli day and the expert day fly four expert riders. The storm day and drawn seeds keep two strong
   // advanced riders, so the route board's ability limits still have something to say.
   const expert = key === HELI_DROP_EXPERT_SEED || key === HELI_DROP_SEED;

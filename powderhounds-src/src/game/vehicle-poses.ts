@@ -313,7 +313,7 @@ export class VehiclePoser {
     }
     // Moxie Takes Point: the Lead's sled and Tomas's, empty on its rope until somebody dug out is strapped into it.
     const point = s.heliDrop?.point ?? null;
-    const onSnow = !!point && point.inSight && s.heliDrop?.region === 'wild' && atTheSlide(point);
+    const onSnow = !!point && !point.wells && point.inSight && s.heliDrop?.region === 'wild' && atTheSlide(point);
     for (const id of ['lead', 'tomas'] as const) {
       const sled = this.pointSleds[id];
       if (!point || !onSnow) {

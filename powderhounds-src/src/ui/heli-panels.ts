@@ -16,6 +16,7 @@ import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES } from '../sim/wild-mounta
 import { clockText } from '../sim/scoring';
 import { kmh, metresText } from '../sim/units';
 import { esc } from './morph';
+import { ROAD_HEAD, roadDebrief, roadPanel, roadStatus } from './road-panel';
 import { button } from './panels';
 
 const STAGE_HEAD: Record<HeliDropState['stage'], string> = {
@@ -29,6 +30,8 @@ const STAGE_HEAD: Record<HeliDropState['stage'], string> = {
   'bonus-offer': 'One more heli drop?',
   'return-flight': 'In the air · home to the resort',
   results: 'Trip over',
+  'road-out': 'Valley Road Run · to the Wild Mountain',
+  'road-back': 'Valley Road Run · home',
 };
 
 /** Moxie's day off reads as its own day at the top of the panel. */
@@ -66,6 +69,7 @@ export function heliStatus(app: App): string {
   const hd = sim.hd;
   const sky = hd.region === 'wild' ? hd.skies.wild : hd.skies.resort;
   const open = LANDING_ZONE_IDS.filter((id) => hd.lzs[id] === null).length;
+  if (hd.road) return roadStatus(sim);
   if (hd.point) {
     // A call-out: no landing zones to choose between. The weather is the rescue's own, and it only gets worse.
     const bits = [hd.region === 'wild' ? 'Wild Mountain' : 'Resort', hourText(hd.hour), `Aircraft: ${hd.heli.status}`, `Fuel ${Math.round(hd.heli.fuel)} min`, `${sky.label}, wind ${Math.round(sky.windKmh)} km/h`];
@@ -468,7 +472,8 @@ export function heliPanel(app: App): string {
   if (!sim) return '';
   const hd = sim.hd;
   let body = '';
-  switch (hd.stage) {
+  if (hd.road) body = roadPanel(app, sim);
+  else switch (hd.stage) {
     case 'helipad':
       body = hd.point ? pointPad(app, sim) : hd.moxieDay ? moxiePad(app, sim) : checklist(app, sim);
       break;
@@ -514,7 +519,7 @@ export function heliPanel(app: App): string {
       break;
   }
   return `<section class="tracker heli" aria-label="Heli-Drop" data-stage="${hd.stage}">
-    <div class="tracker__row"><div class="tracker__head"><b aria-live="polite">${esc((hd.point ? POINT_HEAD[hd.stage] : hd.moxieDay ? MOXIE_HEAD[hd.stage] : undefined) ?? STAGE_HEAD[hd.stage])}</b><span class="tracker__now">${esc(hd.base)}</span></div></div>
+    <div class="tracker__row"><div class="tracker__head"><b aria-live="polite">${esc((hd.road ? ROAD_HEAD[hd.stage] : hd.point ? POINT_HEAD[hd.stage] : hd.moxieDay ? MOXIE_HEAD[hd.stage] : undefined) ?? STAGE_HEAD[hd.stage])}</b><span class="tracker__now">${esc(hd.base)}</span></div></div>
     <div class="heli__body">${heliStatus(app)}${explanationCard(hd)}${body}
     ${app.controllerActive && !app.padHud ? '<p class="panel__note">D-pad ↑ to use this panel.</p>' : ''}</div>
   </section>`;
@@ -530,7 +535,8 @@ export function heliDebrief(app: App): string {
   const hunts = hd.runs.filter((run) => run.hunt);
   const treed = hunts.reduce((n, run) => n + (run.hunt?.treed ?? 0), 0);
   const huntsDone = hunts.filter((run) => run.hunt?.done).length;
-  const rescue = hd.pointDay;
+  const road = !!hd.road;
+  const rescue = hd.pointDay && !road;
   const saved = hd.runs.reduce((n, run) => n + (run.point?.saved ?? 0), 0);
   // A Tomas day is two friends' laps, not a guided trip: the day is laps kept up, with no guests and no leadership score.
   const trip = tomas ? `<section><h2>The day</h2><dl class="stats">
@@ -554,10 +560,10 @@ export function heliDebrief(app: App): string {
       <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
     </dl><p class="panel__note">The slide comes down somewhere else along the tree line every time this is played, and the four lie in different places under it.</p></section>` : '';
   return `<div class="overlay overlay--debrief" role="dialog" aria-modal="true" aria-labelledby="debrief-title"><div class="debrief debrief--heli">
-    <header class="debrief__head"><div><p class="board__kicker">${tomas ? 'KEEP UP WITH TOMAS' : day ? 'MOXIE’S DAY OFF' : rescue ? 'MOXIE TAKES POINT' : 'HELI-DROP'} — The Wild Mountain · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
-      <div class="debrief__total"><b>${tomas ? `${kept}/${hd.runs.length}` : day ? treed : rescue ? `${saved}/${RIDERS.length}` : hd.runs.length}</b><span>${tomas ? 'Laps kept up' : day ? 'Squirrels treed' : rescue ? 'Flown out' : hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
-    <div class="debrief__again">${button('restart', 'Fly again', { primary: true, data: { seed: app.seed }, hint: rescue ? 'A new slide, somewhere else on the tree line' : 'Same seed, same day' })}${button('heli', 'Show explanations again', { data: { cmd: 'explain-reset' } })}</div>
-    ${trip}${tomas || day || rescue ? '' : `<section><h2>The trip</h2><dl class="stats">
+    <header class="debrief__head"><div><p class="board__kicker">${road ? 'THE VALLEY ROAD RUN' : tomas ? 'KEEP UP WITH TOMAS' : day ? 'MOXIE’S DAY OFF' : rescue ? 'MOXIE TAKES POINT' : 'HELI-DROP'} — The Wild Mountain · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
+      <div class="debrief__total"><b>${road ? `${hd.runs.reduce((n, run) => n + (run.point?.dugOut ?? 0), 0)}/${RIDERS.length}` : tomas ? `${kept}/${hd.runs.length}` : day ? treed : rescue ? `${saved}/${RIDERS.length}` : hd.runs.length}</b><span>${road ? 'Out before the snowcat' : tomas ? 'Laps kept up' : day ? 'Squirrels treed' : rescue ? 'Flown out' : hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
+    <div class="debrief__again">${button('restart', road ? 'Ride again' : 'Fly again', { primary: true, data: { seed: app.seed }, hint: road ? 'The four are in different trees every time' : rescue ? 'A new slide, somewhere else on the tree line' : 'Same seed, same day' })}${button('heli', 'Show explanations again', { data: { cmd: 'explain-reset' } })}</div>
+    ${road ? roadDebrief(app.heli!) : trip}${tomas || day || rescue || road ? '' : `<section><h2>The trip</h2><dl class="stats">
       <div><dt>Guests flown home</dt><dd>${r?.guestsHome ?? 0}</dd></div>
       <div><dt>Flown out to the aid team</dt><dd>${r?.evacuated.length ? r.evacuated.map(esc).join(', ') : 'Nobody'}</dd></div>
       <div><dt>Incidents</dt><dd>${r?.incidents ?? 0}</dd></div>
@@ -565,7 +571,7 @@ export function heliDebrief(app: App): string {
       <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
       <div><dt>One more drop</dt><dd>${esc(hd.bonus === 'unavailable' ? `Not offered: ${hd.bonusReason ?? ''}` : hd.bonus)}</dd></div>
     </dl></section>`}
-    ${hd.runs.map((run) => `<section><h2>${rescue ? 'The rescue' : `${tomas ? 'Lap' : day ? 'Run' : 'Drop'} ${run.drop} · ${esc(run.name)}`}</h2>${runFacts(run)}${tomas || day || rescue ? '' : leadershipFacts(run)}</section>`).join('')}
+    ${road ? '' : hd.runs.map((run) => `<section><h2>${rescue ? 'The rescue' : `${tomas ? 'Lap' : day ? 'Run' : 'Drop'} ${run.drop} · ${esc(run.name)}`}</h2>${runFacts(run)}${tomas || day || rescue ? '' : leadershipFacts(run)}</section>`).join('')}
     ${hd.freeride.fatal ? `<section><h2>Expedition ended</h2><p>${esc(hd.freeride.fatal.name)} fell from ${esc(hd.freeride.fatal.cliff)}, ${esc(hd.freeride.fatal.where)}. The expedition ended there: no further riding, no bonus drop and no score for the run.</p></section>` : ''}
     ${hd.incidents.length ? `<section><h2>Incidents</h2><ul>${hd.incidents.map((i) => `<li><b>${esc(i.name)}</b>: ${esc(i.cause)}. ${i.located ? `Located by ${i.located === 'moxie' ? 'Moxie' : 'the probe'}. ` : ''}${esc(i.outcome ?? 'Open')}</li>`).join('')}</ul></section>` : ''}
   </div></div>`;
