@@ -4,7 +4,7 @@
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { clamp } from '../sim/geometry';
-import { CREEK_CROSSINGS, ROAD, ROAD_END, ROAD_START, VALLEY, VALLEY_PLAY, creekLines, roadLine, roadPoint, valleyForest, valleyHeight, valleyScenery } from '../sim/valley-road';
+import { BANKS, CREEK_CROSSINGS, ROAD, ROAD_END, ROAD_START, VALLEY, VALLEY_PLAY, creekLines, cutLines, roadLine, roadPoint, valleyForest, valleyHeight, valleyScenery } from '../sim/valley-road';
 import { treeFrame } from './art/species';
 
 /** World units per ground pixel. */
@@ -48,6 +48,19 @@ export function paintValleyRoad(ctx: CanvasRenderingContext2D): void {
     ctx.lineWidth = ROAD.creek.half * 0.5;
     ctx.stroke();
   }
+  // The short cuts: a sled's width of packed snow through the timber, with a pair of poles where each leaves the road.
+  for (const line of cutLines()) {
+    trace(ctx, line);
+    ctx.strokeStyle = 'rgba(214,224,236,0.9)';
+    ctx.lineWidth = ROAD.cut.soft * 2;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(196,208,224,1)';
+    ctx.lineWidth = ROAD.cut.packed * 2;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(132,150,176,0.6)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
   const road = roadLine();
   trace(ctx, road);
   ctx.strokeStyle = 'rgba(214,224,236,0.9)';
@@ -76,6 +89,28 @@ export function paintValleyRoad(ctx: CanvasRenderingContext2D): void {
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
+    ctx.stroke();
+  }
+  // The banks of plowed snow along the sides: a lit face, a shaded one, and an orange lip.
+  for (const b of BANKS) {
+    const at = roadPoint(b.s);
+    const n = { x: -at.tangent.y * b.side, y: at.tangent.x * b.side };
+    const cx = at.pos.x + n.x * ROAD.bank.at;
+    const cy = at.pos.y + n.y * ROAD.bank.at;
+    const turn = Math.atan2(at.tangent.y, at.tangent.x);
+    ctx.fillStyle = 'rgba(244,248,253,0.95)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, ROAD.bank.ramp + ROAD.bank.top / 2, ROAD.bank.half + ROAD.bank.edge, turn, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(150,170,198,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(cx + n.x * 5, cy + n.y * 5, ROAD.bank.ramp * 0.8, ROAD.bank.half, turn, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240,112,40,0.95)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx - n.x * ROAD.bank.half, cy - n.y * ROAD.bank.half);
+    ctx.lineTo(cx + n.x * ROAD.bank.half, cy + n.y * ROAD.bank.half);
     ctx.stroke();
   }
   ctx.strokeStyle = 'rgba(240,112,40,0.95)';

@@ -154,6 +154,11 @@ export interface SnowmobileState {
   engine: number;
   /** 0..1: how much of the drive the track is throwing away as spin. */
   spin: number;
+  /**
+   * 0..1: setting off flat out. The track is driving harder than the sled's weight can hold its nose down: the skis
+   * are light, the bars do little, and the snow goes out the back. It is over as the sled gets up to speed.
+   */
+  wheelie: number;
   /** 0..1: the share of its grip on flat packed snow the track has here and now. 0 off the snow or stuck. */
   traction: number;
   /** Seconds off the snow: 0 on it. */
@@ -351,6 +356,13 @@ export interface SnowmobileTuning {
   /** The speed under which the pivot is fully engaged, and the radians a second it swings the sled on packed snow. */
   pivotSpeed: number;
   pivotRate: number;
+  /**
+   * Setting off flat out: how far the nose comes up, in radians, the speed by which it is back down, and the share
+   * of the steering the light skis still give while it is up. A `noseUp` of 0 is a sled that never does it.
+   */
+  noseUp: number;
+  wheelieBelow: number;
+  wheelieSteer: number;
 }
 
 /** Tunable. The two columns are the whole difference between the two ways to drive. */
@@ -390,6 +402,9 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     buryGrade: 0.55,
     pivotSpeed: 22,
     pivotRate: 2.6,
+    noseUp: 0,
+    wheelieBelow: 150,
+    wheelieSteer: 1,
   },
   'sim-lite': {
     label: 'Simulation Lite',
@@ -426,6 +441,9 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     buryGrade: 0.48,
     pivotSpeed: 14,
     pivotRate: 1.6,
+    noseUp: 0,
+    wheelieBelow: 150,
+    wheelieSteer: 1,
   },
   // The resort's new high-speed sled: the arcade sled with a bigger engine, longer legs and a tighter line at speed.
   sport: {
@@ -463,6 +481,9 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     buryGrade: 0.55,
     pivotSpeed: 22,
     pivotRate: 2.6,
+    noseUp: 0.26,
+    wheelieBelow: 300,
+    wheelieSteer: 0.35,
   },
 };
 
@@ -516,7 +537,13 @@ export const SNOWMOBILE = {
   damping: 17,
   joltKick: 5,
   joltScale: 120,
-  landKick: 11,
+  landKick: 18,
+  /** The share of a hard landing's kick that a landing just short of hard gives, falling away to nothing with no fall at all. */
+  landSoft: 0.8,
+  /** Setting off flat out: the throttle from which the nose starts to come up, and how quickly it rises and settles, per second. */
+  wheelieFrom: 0.6,
+  wheelieUp: 11,
+  wheelieDown: 3.5,
   /** A change in the snow's vertical speed this sharp is a jolt worth a cue, and how long before the next one. */
   roughAt: 45,
   roughQuiet: 0.35,
@@ -698,6 +725,7 @@ export function newSnowmobile(at: Vec, heading = -Math.PI / 2, mode: SnowmobileM
     shift: 0,
     engine: 0,
     spin: 0,
+    wheelie: 0,
     traction: 1,
     air: 0,
     snow: 'packed',
@@ -741,7 +769,7 @@ export function haltSnowmobile(s: SnowmobileState): void {
   const buried = isSnowmobileDeepStuck(s);
   s.status = buried ? 'bogged' : 'riding';
   s.vx = s.vy = s.vz = s.speed = s.forward = s.slip = s.yawRate = 0;
-  s.steer = s.throttle = s.brake = s.engine = s.spin = 0;
+  s.steer = s.throttle = s.brake = s.engine = s.spin = s.wheelie = 0;
   s.reverse = false;
   s.shift = s.air = s.clearance = 0;
   s.z = s.ground;
@@ -1281,7 +1309,13 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     // longitudinal thrust or high-speed cornering grip, or change the terrain wall test.
     const edgeHold = edgeHoldOf(s, kind, vf);
     const budget = (T.sideGrip + edgeHold) * snow.grip * slope.level;
-    const steered = (s.steer * snow.steer * vf) / (T.radius + Math.abs(vf) * T.radiusPerSpeed);
+    // Flat out from a standstill the nose comes up and stays up until the sled is at speed: the skis are barely on
+    // the snow, so the bars do little until it comes down.
+    const off = T.noseUp > 0 && !s.reverse && s.pivot <= 0
+      ? smooth((s.throttle - R.wheelieFrom) / (1 - R.wheelieFrom)) * (1 - smooth(Math.max(0, vf) / T.wheelieBelow)) * snow.grip
+      : 0;
+    s.wheelie = ease(s.wheelie, off, off > s.wheelie ? R.wheelieUp : R.wheelieDown, h);
+    const steered = ((s.steer * snow.steer * vf) / (T.radius + Math.abs(vf) * T.radiusPerSpeed)) * (1 - (1 - T.wheelieSteer) * s.wheelie);
     // Pivoting, the nose goes the way the bars are turned in either gear, as far as the slope leaves it room.
     let swung = 0;
     if (s.pivot > 0) {
@@ -1417,6 +1451,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     vl = -vf * k + vl * c;
     vf = f;
     s.spin = ease(s.spin, 0, 14, h);
+    s.wheelie = ease(s.wheelie, 0, R.wheelieDown, h);
     s.traction = 0;
   }
 
@@ -1512,7 +1547,8 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
       s.air = 0;
       s.z = under;
       s.vz = clamp(rising, -R.maxVertical, R.maxVertical);
-      s.suspensionRate += strength * R.landKick;
+      // The springs take up every landing, a soft one a little and a hard one to the stops.
+      s.suspensionRate += Math.max(strength, R.landSoft * Math.sqrt(clamp(closing / T.hardLanding, 0, 1))) * R.landKick;
       const keep = 1 - T.landScrub * strength;
       s.vx *= keep;
       s.vy *= keep;
@@ -1531,7 +1567,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     s.pitch = ease(s.pitch, Math.atan2(s.vz, Math.max(speed, R.airSpeed)) * R.airPitch, R.airAttitude, h);
     s.roll = ease(s.roll, 0, R.airAttitude, h);
   } else {
-    s.pitch = ease(s.pitch, Math.atan(slope.ahead), R.attitude, h);
+    s.pitch = ease(s.pitch, Math.atan(slope.ahead) + s.wheelie * T.noseUp, R.attitude, h);
     s.roll = ease(s.roll, Math.atan(-slope.right) + clamp(lateral / R.leanAt, -1, 1) * R.lean, R.attitude, h);
   }
   s.engine = ease(s.engine, 0.12 + 0.88 * Math.max(s.throttle, 0.75 * Math.min(1, speed / T.topSpeed)), 8, h);
@@ -1619,6 +1655,7 @@ function mend(s: SnowmobileState): void {
   if (!Number.isFinite(s.bounceWait)) s.bounceWait = 0;
   if (!Number.isFinite(s.bounces)) s.bounces = 0;
   if (!Number.isFinite(s.pivot)) s.pivot = 0;
+  if (!Number.isFinite(s.wheelie)) s.wheelie = 0;
   s.buried = s.buried === true;
   s.pivotLimit = s.pivotLimit === true;
   s.sinking = s.sinking === true;

@@ -40,7 +40,7 @@ function drive(app: App, sim: HeliDropSim): string {
     <p class="heli__gap"><b data-road-clock${out && p.left <= 480 ? ' class="heli__late"' : ''}>${esc(out ? `${pointClock(p.left)} until the snowcat` : `On the road ${pointClock(road.back)}`)}</b> · ${esc(stormWords(p.storm))}</p>
     <p><b data-road-progress>${Math.round(done * 100)}%</b> of the way ${out ? 'to the Wild Mountain' : 'home'} · <b data-road-speed>${kmh(road.speed)}</b> km/h${road.airborne ? ' · <span class="chip chip--open">Airborne</span>' : ''}</p>
     <p class="panel__note">${creeks ? `${creeks} creek ${creeks === 1 ? 'crossing' : 'crossings'} ahead: the orange line is the take-off. ` : ''}Jumps <b>${road.flights}</b> · spills <b data-road-resets>${road.resets}</b></p>
-    <p class="panel__note">${esc(how)}. Stay on the packed lane: the shoulders are soft, the timber is deep, and a tree at this speed costs you the time it takes to stand the sled back up.</p>
+    <p class="panel__note">${esc(how)}. The road is wide and packed: the banks of snow along its sides are the big jumps, and a tight track through the timber cuts across the inside of each hairpin. Off the packed snow it is deep, and a tree at this speed costs you the time it takes to stand the sled back up.</p>
   </div>`;
 }
 
