@@ -11,6 +11,7 @@
     "powderhounds:e2e": "npm --prefix powderhounds-src run e2e",
     "powderhounds:map-check": "npm --prefix powderhounds-src run map-check",
     "powderhounds:touch-check": "npm --prefix powderhounds-src run touch-check",
+    "powderhounds:mobile-check": "npm --prefix powderhounds-src run mobile-check",
     "powderhounds:camera-check": "npm --prefix powderhounds-src run camera-check",
     "powderhounds:title-check": "npm --prefix powderhounds-src run title-check",
     "powderhounds:tour-check": "npm --prefix powderhounds-src run tour-check",

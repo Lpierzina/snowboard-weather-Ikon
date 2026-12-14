@@ -12,10 +12,19 @@ import type { AbilityId, Interaction, MissionState } from '../sim/types';
  */
 export type Layout = 'wide' | 'portrait' | 'landscape';
 
+/**
+ * The longest side, in CSS pixels, of what is held in the hands as a tablet: 10 and 11-inch ones are 1024 to 1280 long.
+ * A 12.9-inch one (1366) is past it, with the small touchscreen laptops of the same size, and has room for the desktop's layout.
+ */
+export const TABLET_MAX = 1280;
+
 export function layoutOf(width: number, height: number, touch: boolean): Layout {
   // Thumb controls flank the view on a short, wide screen. With a mouse that window keeps the desktop layout it always had.
   if (touch && width > height && height < 640) return 'landscape';
   if (width < 720) return 'portrait';
+  // A tablet is held in the hands like a phone: thumbs at the corners, and the picture in the middle is the point of it.
+  // It gets the phone's layouts, not the desktop's columns of cards. A touchscreen bigger than a tablet keeps the desktop's.
+  if (touch && Math.max(width, height) <= TABLET_MAX) return width > height ? 'landscape' : 'portrait';
   return 'wide';
 }
 

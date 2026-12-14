@@ -136,7 +136,14 @@ function rescuePanel(app: App, rescue: DayOffRescueState): string {
   </section>`;
 }
 
-export function dayOffPanel(app: App): string {
+/** Whether the day's panel has choices on it right now: on a touchscreen it is folded to its heading when it has none. */
+export function dayOffPanelNeeded(app: App): boolean {
+  const day = app.dayOff?.day;
+  if (!day) return false;
+  return !!day.rescue || day.stage === 'choose-line' || day.stage === 'run-complete';
+}
+
+export function dayOffPanel(app: App, open = true): string {
   const sim = app.dayOff!;
   const day = sim.day;
   if (day.rescue) return rescuePanel(app, day.rescue);
@@ -189,8 +196,16 @@ export function dayOffPanel(app: App): string {
   }
   const lines = pick ? `<div class="day-off__lines" role="group" aria-label="Downhill lines">${(Object.keys(DAY_OFF_LINES) as DayOffLine[]).map((id) =>
     button('day-line', DAY_OFF_LINES[id].name, { small: true, selected: day.line === id, reason: sim.checkLine(id), hint: lineHint(app, id), data: { id } })).join('')}</div>` : '';
-  return `<section class="tracker day-off" aria-label="Day Off &amp; First Tracks">
-    <div class="tracker__row"><div class="tracker__head"><b>${esc(headline)}</b><span class="tracker__now">${esc(detail)}</span></div></div>
+  // Under a finger the heading is the fold: a tap opens the panel and another puts it away.
+  const fold = app.touch;
+  const head = `<b>${esc(headline)}</b><span class="tracker__now">${esc(detail)}</span>`;
+  if (fold && !open) {
+    return `<section class="tracker day-off tracker--touch heli--fold" aria-label="Day Off &amp; First Tracks">
+    <div class="tracker__row"><button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="false">${head}<i class="heli__chev" aria-hidden="true"></i></button></div>
+  </section>`;
+  }
+  return `<section class="tracker day-off${fold ? ' tracker--touch heli--fold is-open' : ''}" aria-label="Day Off &amp; First Tracks">
+    <div class="tracker__row">${fold ? `<button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="true">${head}<i class="heli__chev" aria-hidden="true"></i></button>` : `<div class="tracker__head">${head}</div>`}</div>
     <div class="day-off__body">
       ${day.intro ? `<p>“Morning, Lead. You’re off duty today. First chair is yours. Enjoy the fresh snow!” <span>— Dispatch</span></p>${button('day-intro', 'Dismiss intro', { small: true })}` : ''}
       ${day.stage === 'base' ? savedBests(app) : ''}

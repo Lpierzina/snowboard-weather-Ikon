@@ -883,7 +883,9 @@ async function fieldControls(p, check, plan) {
 
   // The tray: every ability, each with its name and its state in words.
   const tools = await page.evaluate(() => Array.from(document.querySelectorAll('.tray .tool')).map((t) => ({ id: t.dataset.id, name: t.querySelector('b')?.textContent ?? '', state: t.querySelector('.tool__state')?.textContent ?? '', locked: t.classList.contains('tool--locked') })));
-  check.ok(tools.length === 8 && tools.every((t) => t.name && t.state), 'The tools tray lists all eight abilities with a name and a state', tools.map((t) => t.name).join(', '));
+  // Since Play as Moxie, the tray ends with the tool that changes who is played: it is not an ability and has no id.
+  const abilities = tools.filter((t) => t.id);
+  check.ok(abilities.length === 8 && tools.length - abilities.length <= 1 && tools.every((t) => t.name && t.state), 'The tools tray lists all eight abilities with a name and a state', tools.map((t) => t.name).join(', '));
   const locked = tools.filter((t) => t.locked);
   check.ok(locked.length > 0 && locked.every((t) => t.state.length > 4 && t.state !== 'Ready'), 'Each locked tool says what it is waiting for, with no hover', locked.slice(0, 2).map((t) => `${t.name}: ${t.state}`).join(' | '));
   await auditTargets(p, check, 'Tools tray');
@@ -1410,7 +1412,9 @@ async function sizes(browser, origin) {
     { name: 'Short upright viewport, toolbars showing (375 x 553)', width: 375, height: 553, layout: 'portrait' },
     { name: 'Small phone on its side (667 x 375)', width: 667, height: 375, layout: 'landscape' },
     { name: 'Phone on its side, toolbars showing (844 x 340)', width: 844, height: 340, layout: 'landscape' },
-    { name: 'Tablet (1024 x 768)', width: 1024, height: 768, layout: 'wide' },
+    // A tablet is held like a phone, and gets the phone's layouts: the picture in the middle, the controls at the thumbs.
+    { name: 'Tablet on its side (1024 x 768)', width: 1024, height: 768, layout: 'landscape' },
+    { name: 'Tablet upright (768 x 1024)', width: 768, height: 1024, layout: 'portrait' },
   ];
   for (const c of cases) {
     const tag = `${c.width}x${c.height}`;

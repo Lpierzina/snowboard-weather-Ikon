@@ -467,10 +467,67 @@ export function runFacts(run: HeliRunStats): string {
   </dl>`;
 }
 
-export function heliPanel(app: App): string {
+/**
+ * Whether the panel has to be read or pressed right now: on a touchscreen it is folded to its heading whenever it
+ * does not, so the snow, the sled and the dog are what the screen shows.
+ */
+export function heliPanelNeeded(sim: HeliDropSim): boolean {
+  const hd = sim.hd;
+  if (hd.road?.scene) return false;
+  if (hd.decision || hd.freeride.fatal) return true;
+  switch (hd.stage) {
+    case 'descent':
+    case 'road-out':
+    case 'road-back':
+      return false;
+    case 'flight-out':
+    case 'return-flight':
+    case 'drop':
+      return hd.routes.length > 0 && !hd.route && hd.heli.phase === 'hover';
+    default:
+      return true;
+  }
+}
+
+/** The folded panel's one line: the count that matters in this part of the day. */
+export function heliLine(app: App): string {
   const sim = app.heli;
   if (!sim) return '';
   const hd = sim.hd;
+  const road = hd.road;
+  if (road?.scene) return road.scene.title;
+  // Something to read once is waiting in the panel: it says so, and does not open over the picture to say it.
+  if (hd.explanation) return `Note: ${hd.explanation.title} · tap to read`;
+  if (road && hd.stage !== 'descent') {
+    const out = hd.stage === 'road-out';
+    const done = Math.round(Math.min(1, Math.max(0, out ? road.s / road.of : 1 - road.s / road.of)) * 100);
+    return `${done}% of the way ${out ? 'to the Wild Mountain' : 'home'} · jumps ${road.flights}`;
+  }
+  const p = hd.point;
+  if (p && hd.stage === 'descent') {
+    if (p.phase === 'bonus' && hd.hunt) return `All four out · squirrels treed ${hd.hunt.treed}`;
+    const found = p.victims.filter((v) => v.status !== 'buried').length;
+    const out = p.victims.filter((v) => v.status !== 'buried' && v.status !== 'found' && v.status !== 'digging').length;
+    return p.wells ? `Found ${found} of ${p.victims.length} · out of the snow ${out}` : `Found ${found} of ${p.victims.length} · flown out ${p.saved}`;
+  }
+  if (hd.hunt && hd.stage === 'descent') return hd.hunt.over ? `Time! ${hd.hunt.treed} treed` : `Squirrels treed ${hd.hunt.treed} of ${HUNT.goal}`;
+  if (hd.tomas && hd.stage === 'descent') return `Lap ${hd.tomas.lap} of ${TOMAS.laps} · jumps matched ${hd.tomas.matched.length}`;
+  if (hd.stage === 'descent' && hd.route) {
+    const route = WILD_ROUTES[hd.route];
+    const stop = route.stops[hd.stopIndex] ?? null;
+    return `${route.name} · next: ${stop ? stop.name : 'valley pickup'}`;
+  }
+  return hd.base;
+}
+
+export function heliPanel(app: App, open = true): string {
+  const sim = app.heli;
+  if (!sim) return '';
+  const hd = sim.hd;
+  // A scene has the screen to itself on a touchscreen: its words are in the bars.
+  if (app.touch && hd.road?.scene) return '';
+  // On the road the bar over the picture has the clock, the road and the speed: folded, the panel would only repeat it.
+  if (app.touch && !open && hd.road && hd.stage !== 'descent') return '';
   let body = '';
   if (hd.road) body = roadPanel(app, sim);
   else switch (hd.stage) {
@@ -518,10 +575,14 @@ export function heliPanel(app: App): string {
       body = '<p>Trip over. Results on the debrief.</p>';
       break;
   }
-  return `<section class="tracker heli" aria-label="Heli-Drop" data-stage="${hd.stage}">
-    <div class="tracker__row"><div class="tracker__head"><b aria-live="polite">${esc((hd.road ? ROAD_HEAD[hd.stage] : hd.point ? POINT_HEAD[hd.stage] : hd.moxieDay ? MOXIE_HEAD[hd.stage] : undefined) ?? STAGE_HEAD[hd.stage])}</b><span class="tracker__now">${esc(hd.base)}</span></div></div>
-    <div class="heli__body">${heliStatus(app)}${explanationCard(hd)}${body}
-    ${app.controllerActive && !app.padHud ? '<p class="panel__note">D-pad ↑ to use this panel.</p>' : ''}</div>
+  const title = (hd.road ? ROAD_HEAD[hd.stage] : hd.point ? POINT_HEAD[hd.stage] : hd.moxieDay ? MOXIE_HEAD[hd.stage] : undefined) ?? STAGE_HEAD[hd.stage];
+  // Under a finger the heading is the fold: a tap opens the panel and another puts it away.
+  const fold = app.touch;
+  const head = `<b aria-live="polite">${esc(title)}</b><span class="tracker__now">${esc(fold && !open ? heliLine(app) : hd.base)}</span>`;
+  return `<section class="tracker heli${fold ? ` tracker--touch heli--fold${open ? ' is-open' : ''}` : ''}" aria-label="Heli-Drop" data-stage="${hd.stage}">
+    <div class="tracker__row">${fold ? `<button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}">${head}<i class="heli__chev" aria-hidden="true"></i></button>` : `<div class="tracker__head">${head}</div>`}</div>
+    ${fold && !open ? '' : `<div class="heli__body">${heliStatus(app)}${explanationCard(hd)}${body}
+    ${app.controllerActive && !app.padHud ? '<p class="panel__note">D-pad ↑ to use this panel.</p>' : ''}</div>`}
   </section>`;
 }
 

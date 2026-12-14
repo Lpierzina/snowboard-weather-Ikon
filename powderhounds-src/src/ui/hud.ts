@@ -19,8 +19,8 @@ import type { AbilityId, StationId, TourMarkerKind } from '../sim/types';
 import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
-import { dayOffDebrief, dayOffDeck, dayOffPanel } from './day-off-panels';
-import { heliDebrief, heliPanel } from './heli-panels';
+import { dayOffDebrief, dayOffDeck, dayOffPanel, dayOffPanelNeeded } from './day-off-panels';
+import { heliDebrief, heliPanel, heliPanelNeeded } from './heli-panels';
 import { roadHud, roadScene } from './road-panel';
 import type { DayOffLine } from '../sim/day-off';
 import './bonus.css';
@@ -92,6 +92,8 @@ export class Hud {
   private infoMin = false;
   private infoKey = '';
   private generation = -1;
+  /** The part of a heli day the panel was last drawn for. */
+  private heliStage = '';
   private minimapAt = -1;
   private scentGeneration = -1;
   private overlayKey = '';
@@ -743,6 +745,11 @@ export class Hud {
       case 'dog-sprint':
         // Held, not pressed: pointerdown and the lift carry it.
         break;
+      case 'play-as':
+        // The card of whoever is already played does nothing: there is no one to change places with.
+        if ((d.who === 'moxie') !== app.playingMoxie) app.switchCharacter();
+        this.trayOpen = false;
+        break;
       case 'switch-character':
         app.switchCharacter();
         this.trayOpen = false;
@@ -848,9 +855,20 @@ export class Hud {
       if (s.phase === 'tour' && this.lastPhase === 'muster') this.briefingMin = narrow;
       this.lastPhase = s.phase;
       if (narrow) this.trackerOpen = false;
+      this.heliStage = '';
     }
 
     const playing = !app.modal && !briefing && s.phase !== 'debrief';
+    // On a touchscreen a heli day's panel is open while it has to be read or pressed, and folded for the action. Each
+    // new part of the day starts folded again.
+    const foldable = app.heli !== null || app.dayOff !== null;
+    const panelNeeded = app.heli !== null ? heliPanelNeeded(app.heli) : dayOffPanelNeeded(app);
+    const heliStage = app.heli ? `${app.heli.hd.stage}|${app.heli.hd.point?.phase ?? ''}|${panelNeeded}` : app.dayOff ? `${app.dayOff.day.stage}|${panelNeeded}` : '';
+    if (heliStage !== this.heliStage) {
+      this.heliStage = heliStage;
+      // Open when it has something to press, folded when it has not; from there the heading's own tap decides.
+      if (touch && foldable) this.trackerOpen = panelNeeded;
+    }
     // Moxie is being played: her HUD and her buttons stand where the Lead's tools were. None of those is drawn.
     const dog = app.playingMoxie;
     const targeting = touch && app.targeting !== null;
@@ -954,18 +972,20 @@ export class Hud {
 
     morph(this.slots.top, panels.statusBar(app) + panels.topButtons(app, { open: logOpen, unread: lastRadio > this.radioSeen }));
     // On a phone the portraits are too small to press; everywhere else a crew card pins its photo.
-    morph(this.slots.left, playground || dayOff ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow }));
+    morph(this.slots.left, playground || dayOff ? '' : panels.party(app, { pin: this.director.pin, press: !touch || !narrow, play: touch && playing && !ops ? (dog ? 'moxie' : 'lead') : null, locked: touch ? app.checkSwitch() : null }));
 
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
     // The resort's minimap is its trails and zones; over the Wild Mountain the minimap is the Wild Mountain's own.
     const wildMap = app.heli?.hd.region === 'wild';
     // The valley road is one road: it has a bar over the picture, not a map.
     const valleyMap = app.heli?.hd.region === 'valley';
-    morph(this.slots.road, briefing ? '' : roadHud(app) + roadScene(app));
+    const roadBar = briefing ? '' : roadHud(app);
+    this.root.classList.toggle('hud--roadbar', roadBar !== '');
+    morph(this.slots.road, briefing ? '' : roadBar + roadScene(app));
     // Once an expedition has ended on a cliff, the panel's one remaining action needs the room more than the map.
     const showMinimap = !ops && !narrow && !briefing && !valleyMap && !(wildMap && app.heli?.hd.freeride.fatal);
-    const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app))
-      : heliOn && s.phase !== 'debrief' ? heliPanel(app)
+    const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app, !touch || this.trackerOpen))
+      : heliOn && s.phase !== 'debrief' ? heliPanel(app, !touch || this.trackerOpen)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
     // On a phone the riding controls card takes the passing-message strip under the objective: clear of the rider and the thumbs.
     const strip = compactTouch && tutorialOpen ? rideTutorial(app) : playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';

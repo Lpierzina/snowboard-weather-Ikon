@@ -120,6 +120,16 @@ On a touchscreen the same actions are on screen, and the game needs no keyboard,
 
 The controls follow whichever input was used last, so a touchscreen laptop can switch between the two at any time. A phone held upright gets a bottom sheet for the briefing and zone details that folds to one row; on its side the sheet takes the right-hand side. Setting a waypoint on open snow, away from any zone or landmark, is still a right-click or Shift-click.
 
+**Phones and tablets: the picture first.** A tablet, either way up, gets the same layouts as a phone (anything touched whose longer side is 1280 px or less); a bigger touchscreen keeps the desktop one. While something is happening the HUD keeps off the middle of the screen:
+
+- **Touch a portrait to play them.** In the crew strip the Lead's portrait and Moxie's are buttons. The one you are playing has an amber ring; the other carries a small swap badge. Touch it and you are them. When the two cannot change places just then the portrait is dimmed and says why.
+- **The mission panel folds to one row.** On a heli day and on Moxie's Day Off the panel opens by itself when there is something on it to press (the checklist at the helipad, the route board, a decision) and folds to its heading and one line of count once you are riding, driving or hunting: `Found 2 of 4 · flown out 1`, `Squirrels treed 3 of 8`, `Lap 2 of 3 · jumps matched 4`. A touch on the heading opens it and another folds it; a note to read says so on the fold (`Note: … · tap to read`).
+- **On the Valley Road the panel is put away** and a slim bar across the top carries the distance, speed and jumps, so the sled and the road have the screen. Cut-scenes have it to themselves.
+- **The Lead's camera buttons** sit in a column at the left edge above the thumbstick, out of the middle.
+- **Two toasts at most.** A touchscreen shows the two newest messages, not a column of four down the picture.
+
+`npm run powderhounds:mobile-check` starts the Valley Road Run, Moxie's Day Off, Moxie Takes Point and the default shift by touch at four sizes (phone upright and on its side, tablet each way) and measures it: no panel, bar or button on the middle of the picture (a toast may pass over its edge for a few seconds), a ceiling on how much of the screen the HUD stands on with the thumbstick and buttons counted in (45% on a phone upright, 50% on its side, 30% on a tablet; measured 35 to 48% on the phone and 15 to 28% on the tablet), the fold opening and closing, and a touch on a portrait changing who you play. It runs an emulated touchscreen in headless Chromium; none of this has been tried on a real phone or tablet.
+
 Five scenarios are built in. Add `?seed=` to the URL or pick one on the storm board:
 
 - `STORMLINE-0412` (default): the weather closes in and the helicopter is grounded. Where the snowcat spent the morning decides the ground evacuation.
@@ -230,6 +240,7 @@ npm run powderhounds:build     # type-check and rebuild powderhounds/
 npm run powderhounds:e2e       # plays eight full shifts in Chrome against the build, the 1-, 2- and 3-person fixtures included (CHROME=/path/to/chrome)
 npm run powderhounds:map-check # operations map framing, labels, clicks and field alignment, with screenshots
 npm run powderhounds:touch-check # plays both seeds on phone-sized screens with touch events only, with screenshots
+npm run powderhounds:mobile-check # phone and tablet: is the action in view? fold the panel, touch a portrait to change who you play
 npm run powderhounds:camera-check # the Patrol Camera on both seeds: mouse, keyboard and touch, map and field view, missing photos
 npm run powderhounds:title-check # the opening screen: four links on desktop, upright phone and phone on its side, by tap, mouse and keyboard, with screenshots
 npm run powderhounds:tour-check # plays Kestrel to the Cache nine ways on a desktop and a phone-sized touch screen, with screenshots

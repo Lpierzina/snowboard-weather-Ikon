@@ -22,6 +22,7 @@
     "cat-camera-check": "node scripts/cat-camera-check.mjs",
     "map-check": "node scripts/map-check.mjs",
     "touch-check": "node scripts/touch-check.mjs",
+    "mobile-check": "node scripts/mobile-check.mjs",
     "camera-check": "node scripts/camera-check.mjs",
     "title-check": "node scripts/title-check.mjs",
     "tour-check": "node scripts/tour-check.mjs",
