@@ -38,6 +38,13 @@ export const HELI_SHOT = {
   ahead: 700,
   below: 40,
   fov: 0.9,
+  /**
+   * How firmly the camera's height is held to the aircraft's, per second. Left behind by `slack` times how far above
+   * the aircraft it rides, it is held `catch` times more firmly again, and more the further it is left.
+   */
+  follow: 2.2,
+  slack: 1.6,
+  catch: 0.6,
   /** How quickly the camera swings round behind the nose after a turn, per second. */
   turn: 1.3,
   /** The middle of the cabin over the bottom of the skids. */
@@ -86,6 +93,9 @@ export class HeliShot {
   /** How much further than usual the eye carries in this shot. */
   haze = 1;
   private ready = false;
+  /** The height the outside camera takes the aircraft to be at, held softly to where it is, and its rate. */
+  private rides = 0;
+  private climb = 0;
   /** How far the camera is being held up over a ridge, eased. */
   private lift = 0;
   private liftWant = 0;
@@ -125,6 +135,24 @@ export class HeliShot {
       return;
     }
 
+    // The camera's own height is held to the aircraft's softly. Flying up a mountain the aircraft climbs in surges, and
+    // a camera bolted to it took the whole picture up and down with every one. Held softly, the aircraft rises and
+    // settles a little in the picture and the mountain behind it keeps still. It still looks where the aircraft is.
+    if (fresh) {
+      this.rides = az;
+      this.climb = 0;
+    } else if (dt > 0) {
+      const d = this.rides - az;
+      // The further behind it is left, the harder it is pulled: over country that throws the aircraft about it keeps
+      // up, without ever being stopped short.
+      const most = HELI_SHOT.above * HELI_SHOT.slack;
+      const w = HELI_SHOT.follow * (1 + HELI_SHOT.catch * (d / most) ** 2);
+      const k = Math.exp(-w * dt);
+      const t = (this.climb + w * d) * dt;
+      this.rides = az + (d + t) * k;
+      this.climb = (this.climb - w * t) * k;
+    }
+    const rides = this.rides;
     this.over += ((input.overlook ? 1 : 0) - this.over) * ease(HELI_SHOT.overlook.ease);
     const o = smooth(this.over);
     const want = o > 0.5 ? HELI_SHOT.overlook.yaw : input.heading;
@@ -145,7 +173,7 @@ export class HeliShot {
     const below = HELI_SHOT.below + (L.below - HELI_SHOT.below) * o;
     const nx = ax - cy * back;
     const ny = ay - sy * back;
-    const nz = az + above;
+    const nz = rides + above;
     let fx = ax + cy * ahead - nx;
     let fy = ay + sy * ahead - ny;
     let fz = az - below - nz;
@@ -162,7 +190,7 @@ export class HeliShot {
       const uy = off > 1 ? (ay - peak.y) / off : -sy;
       const gx = ax + ux * g.back;
       const gy = ay + uy * g.back;
-      const gz = az + g.above;
+      const gz = rides + g.above;
       const peakZ = ground(peak.x, peak.y) + g.peakAbove;
       const toCraft = Math.atan2(az - gz, g.back);
       const toPeak = Math.atan2(peakZ - gz, off + g.back);

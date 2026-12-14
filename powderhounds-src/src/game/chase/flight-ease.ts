@@ -18,12 +18,17 @@ export const FLIGHT_EASE = {
   /** How firmly the drawn aircraft is held to the flown path, its nose to the flown heading and its height to the eased height, per second. */
   path: 2.6,
   turn: 2.2,
-  height: 1.8,
+  height: 1.2,
   /** The country its height is held over: this far ahead of and behind it, sampled `samples` times. */
-  window: 320,
+  window: 600,
   samples: 9,
   /** Never less than this share of its flown height over the snow right under it. */
   floor: 0.45,
+  /**
+   * It looks this many seconds up its way, to `most` at the furthest, for snow that would bring it under that floor,
+   * and starts up for it with `spare` to spare.
+   */
+  ahead: { seconds: 3, most: 700, samples: 10, spare: 6 },
   /** Below `from` over the snow it is drawn exactly as flown; by `full` the easing is all in. */
   from: 8,
   full: 60,
@@ -63,6 +68,8 @@ export class FlightEase implements FlownCraft {
   private vh = 0;
   private alt = 0;
   private va = 0;
+  private lastX = 0;
+  private lastY = 0;
   private ready = false;
 
   /** Forget the last frame: the next step starts from where the aircraft is. */
@@ -84,7 +91,24 @@ export class FlightEase implements FlownCraft {
       sum += ground(craft.x + cos * k * E.window, craft.y + sin * k * E.window) * w;
       weight += w;
     }
-    const wantAlt = Math.max(sum / weight + craft.agl, under + craft.agl * E.floor);
+    // The snow it is flying at: whatever stands higher than its floor over the next couple of seconds of its way is
+    // climbed for now, while there is time to do it gently. Left until it was underneath, a steep face came as a kick.
+    const moved = this.ready && dt > 0 ? Math.hypot(craft.x - this.lastX, craft.y - this.lastY) : 0;
+    const pace = this.ready && dt > 0 && moved < E.jump ? moved / dt : 0;
+    const way = pace > 1 ? Math.atan2(craft.y - this.lastY, craft.x - this.lastX) : craft.heading;
+    this.lastX = craft.x;
+    this.lastY = craft.y;
+    let rising = under + craft.agl * E.floor;
+    const reach = Math.min(E.ahead.most, pace * E.ahead.seconds);
+    if (reach > 1) {
+      const wc = Math.cos(way);
+      const ws = Math.sin(way);
+      for (let i = 1; i <= E.ahead.samples; i++) {
+        const d = (i / E.ahead.samples) * reach;
+        rising = Math.max(rising, ground(craft.x + wc * d, craft.y + ws * d) + craft.agl * E.floor + E.ahead.spare);
+      }
+    }
+    const wantAlt = Math.max(sum / weight + craft.agl, rising);
     if (!this.ready || Math.hypot(craft.x - this.sx, craft.y - this.sy) > E.jump) {
       this.ready = true;
       this.sx = craft.x; this.sy = craft.y; this.vx = this.vy = 0;
