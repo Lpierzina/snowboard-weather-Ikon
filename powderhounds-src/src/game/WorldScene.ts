@@ -52,6 +52,7 @@ import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
+import { LiftShot } from './chase/lift-shot';
 import { rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { FlightEase } from './chase/flight-ease';
 import { FigureBatch } from './chase/rider-mesh';
@@ -735,6 +736,9 @@ export class WorldScene extends Phaser.Scene {
   private chaseSubject: 'lead' | 'moxie' | 'cat' | 'heli' = 'moxie';
   /** Heli-Drop's camera with the aircraft: outside it or in the front seat, and the wide shot on the way in. */
   private readonly heliShot = new HeliShot();
+  /** The camera that rides the chairlift with the Lead, and whether it was the one on screen last frame. */
+  private readonly liftShot = new LiftShot();
+  private liftShown = false;
   /** The people near the follow camera, built solid each frame from the poses the scene put them in. */
   private readonly figureBatch = new FigureBatch();
   /** Heli-Drop's aircraft as the follow camera draws it: the flight the rules fly, eased through its turns and over the bumps. */
@@ -1199,6 +1203,8 @@ export class WorldScene extends Phaser.Scene {
     }
     this.catPose = catPose;
     this.catSeated = false;
+    const rodeLift = this.liftShown;
+    this.liftShown = false;
     if (chase && cab && (ready || this.chaseMix > 0)) {
       const rigStart = performance.now();
       chase.renderer.setDetail(detail);
@@ -1252,6 +1258,48 @@ export class WorldScene extends Phaser.Scene {
         eye: shot.eye, forward: shot.forward, up: [0, 0, 1], yaw: 0, pitch: 0,
         rest: 0, fov: shot.fov, far: shot.far,
       });
+      this.chaseOpen = 1;
+      this.chaseBlockedFor = 0;
+      this.chaseClearFor = Infinity;
+      this.chaseRigMs = performance.now() - rigStart;
+    } else if (chase && chase.lift && lead && s.dayOff && this.leadTransit?.id === 'summit-express' && this.leadTransit.passenger && (ready || held || this.chaseMix > 0)) {
+      // On the chair the camera is the lift's own: it rides behind the chair and clear of the towers, and does not go
+      // looking for a way round each one as the follow camera on the snow would.
+      const rigStart = performance.now();
+      chase.renderer.setDetail(detail);
+      chase.renderer.adapt(this.frameMs);
+      const lift = LIFTS['summit-express'];
+      const chair = this.leadTransit.passenger;
+      const along = lift.path[0].y + (lift.path[1].y - lift.path[0].y) * clamp(chair.elapsed / lift.duration, 0, 1);
+      const liftLine = chase.lift;
+      const cableAt = (y: number): number => liftLine.cable(y, -1)[2];
+      const [cx, cy, rope] = chase.lift.cable(along, -1);
+      const far = chase.lift.cable(along, 1);
+      const carrier = this.figureSize();
+      const place = pelvisPlace(lift.capacity, chair.slot, carrier);
+      const heading = Math.atan2(lift.top.y - lift.base.y, lift.top.x - lift.base.x);
+      // The towers stand between the two ropes: the camera keeps to this rope's own side of them.
+      const out = (cx - far[0]) * -Math.sin(heading) + (cy - far[1]) * Math.cos(heading) >= 0 ? 1 : -1;
+      const shot = this.liftShot;
+      if (!rodeLift) shot.snap();
+      shot.step({
+        dt: s.paused ? 0 : dt,
+        x: cx + CHAIR_FRAME.forward.x * place.along + CHAIR_FRAME.across.x * place.across,
+        y: cy + CHAIR_FRAME.forward.y * place.along + CHAIR_FRAME.across.y * place.across,
+        // The rope ahead of the chair and behind it is known: the camera's height is taken along it.
+        height: (d) => (d === 0 ? rope : cableAt(along + Math.sin(heading) * d)) - 4 - place.drop,
+        heading, out,
+        speed: Math.hypot(lift.top.x - lift.base.x, lift.top.y - lift.base.y) / lift.duration,
+        ground: chase.ground,
+        aspect: this.scale.width / Math.max(1, this.scale.height),
+        figure: FIGURE.follow,
+      });
+      chase.rig.seat({
+        width: this.scale.width, height: this.scale.height, clear: app.clear,
+        eye: shot.eye, forward: shot.forward, up: [0, 0, 1], yaw: 0, pitch: 0,
+        rest: 0, fov: shot.fov, far: shot.far,
+      });
+      this.liftShown = true;
       this.chaseOpen = 1;
       this.chaseBlockedFor = 0;
       this.chaseClearFor = Infinity;
@@ -1798,6 +1846,21 @@ export class WorldScene extends Phaser.Scene {
     const vehicles = chase.renderer.vehicles;
     const sled = { ...vehicles.stats, drawCalls: vehicles.shown.reduce((n, { mesh }) => n + Number(mesh.opaque > 0) + Number(mesh.count > mesh.opaque), 0) };
     return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
+  }
+
+  /**
+   * Where the camera is this frame, for the browser checks that measure how steadily it moves: the follow camera's eye
+   * and the way it looks while it is on screen, and the middle and zoom of the view from above.
+   */
+  cameraTrace(): { subject: string | null; mix: number; eye: number[] | null; forward: number[] | null; field: { x: number; y: number; zoom: number } } {
+    const rig = this.chase?.rig;
+    const cam = this.cameras.main;
+    const on = !!rig && this.chasing;
+    return {
+      subject: this.chaseSubject ?? null, mix: this.chaseMix,
+      eye: on ? [rig.eye[0], rig.eye[1], rig.eye[2]] : null, forward: on ? [rig.forward[0], rig.forward[1], rig.forward[2]] : null,
+      field: { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom },
+    };
   }
 
   /** The follow camera's own frame time, measured to the end of the GPU's work. For the browser checks; null while it is not showing. */

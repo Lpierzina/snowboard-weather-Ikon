@@ -41,9 +41,13 @@ The flight is the aircraft flying in real time. It does not wait at the resort. 
 **The ride is eased.** The rules fly the aircraft straight from waypoint to waypoint at a fixed height over whatever snow is under it. Drawn as flown, it turned on the spot at each waypoint and rode every ridge and gully. The Follow camera now draws it, and rides with it, eased (`src/game/chase/flight-ease.ts`):
 
 - its path is rounded through the turns and its nose comes round gently, so the bank the aircraft already shows builds and comes off smoothly;
-- it holds a height over the lie of the country 320 units ahead and behind, not over each bump, and never less than 45% of its flown height over the snow right under it;
+- it holds a height over the lie of the country 600 units ahead and behind, not over each bump, and never less than 45% of its flown height over the snow right under it;
+- it looks three seconds up its way (700 units at most) and starts up early for snow that would bring it under that floor. Left until the face was underneath, the floor threw it upward in one frame under the summit;
 - below 8 units over the snow it is exactly where the rules have it, so it lands, loads and lifts on the spot;
-- the camera behind it starts to rise for a ridge before it reaches it and settles back slowly (`HELI_SHOT.swell` and `lookahead` in `src/game/chase/heli-shot.ts`).
+- the camera behind it starts to rise for a ridge before it reaches it and settles back slowly (`HELI_SHOT.swell` and `lookahead` in `src/game/chase/heli-shot.ts`);
+- the camera's height follows the aircraft's softly (`HELI_SHOT.follow`, `slack`, `catch`): when the aircraft lifts off, climbs or settles, it moves in the picture and the picture itself stays level, then catches up. It still aims at the aircraft where it really is.
+
+Flown at 60 frames a second in `tests/heli-ride.spec.ts`, the camera's vertical acceleration on the ride in peaks at about 80 units/s². Before, it was 3,295 at lift-off and 14,064 over the face under the summit. That is measured in the test and in headless Chromium, not on a phone or with a real GPU. Not changed: the cabin and tactical cameras, and how the camera swings sideways in a turn.
 
 Nothing in the rules changed: the flight, its timing, fuel and landing zones are as they were. The view from above and the minimap show the aircraft where the rules have it.
 
@@ -662,6 +666,8 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 - **`tests/hourglass.spec.ts`**: the scenario list includes the new seeds.
 - **`tests/heli-expert-ride.spec.ts`** (8): hoppable logs exist; the Lead hops a log with A and strikes it without; hop timing and kick limits; guests hop the Lead's log with no strikes or incidents; the skate-hop on the flat beats gliding; no hop below hop speed; the expert tuck is faster; the resort and the helipad are unchanged.
 - **`tests/heli-cliffs.spec.ts`** (6): the lethal cliffs are exactly three times their old heights; the Rim Cliffs are not lethal; their shape and lip tiling; landing them without a trick is a fall, not a death; a trick lands them; the guests go round.
+- **`tests/heli-ride.spec.ts`** (5): the real ride in at 60 frames a second: the camera is never kicked up or down, the aircraft stays in the picture, the camera is never left far behind it, and the eased aircraft starts up early for a face ahead of it.
+- **`tests/lift-shot.spec.ts`** (7): the chairlift camera on the real Summit Express: no dip at the towers, steady heading, clear of the snow and the towers, the rider in the picture, no lag on the climb.
 - **`tests/heli-camera.spec.ts`** (8): the trip's camera stages, in order (pad, boarding, aboard, snow); the exterior shot behind the aircraft, swinging round behind a turn; never in the snow; the cabin seat ahead of the nose; the wide shot up the Wild Mountain's valley, with the aircraft low in the picture and the summit in it; closing in near the summit; the look down the mountain for the route board; and the real flight in, wide at the valley and close at the summit with no cut on the way.
 - **`tests/chase-trunks.spec.ts`**: the Follow camera's tree solids are trunk-sized, and a blocked view dims and holds before it changes.
 - **`tests/heli-group-flow.spec.ts`** (8): the couloir ridden as part of the Glacier Bowl route on its line, tucked and against one wall, each with no incident, fall or collision and never a guest within 170 under another; no guest stalls 3 s in the timber, even with the Lead off the line; a hard-riding guest hits no trees; the AI Lead is down Glacier Bowl and Timber Ghost quickly, faster than 45, airing a drop on the way with no incident; Moxie sweeps behind the last guest.

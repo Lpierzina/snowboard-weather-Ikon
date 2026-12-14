@@ -228,6 +228,8 @@ try {
       return { tool: app.tourTool, move: app.tourMove, marker: app.tourMarker };
     },
     tourMarkers: () => scene.tourMarkerInfo(),
+    /** Where the camera is this frame: see `WorldScene.cameraTrace`. */
+    cameraTrace: () => scene.cameraTrace(),
     characterFrames: () => scene.characterInfo(),
     get fieldPerformance() {
       return { ...scene.performanceInfo(), simulationMs: app.simulationMs, characterAtlas: scene.characterInfo(), effects: scene.effectInfo(), wild: { buildMs: app.perf.wildBuildMs, props: app.perf.wildProps, drawn: app.perf.wildDrawn, chaseMs: app.perf.wildChaseMs }, follow: app.perf.follow, hunt: app.perf.hunt, point: app.perf.point };
