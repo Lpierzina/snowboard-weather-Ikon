@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { STICK_DEAD_ZONE, TOOL_SHORT, actionLabel, layoutOf, quickTools, stickVector } from '../src/app/touch';
+import { STICK_DEAD_ZONE, TOOL_SHORT, TABLET_MAX, actionLabel, layoutOf, quickTools, stickVector } from '../src/app/touch';
 import { Autopilot } from '../src/sim/autopilot';
 import { MissionSim, TUNING } from '../src/sim/mission';
 import { ALTERNATE_SEED, DEFAULT_SEED } from '../src/sim/scenario';
@@ -32,9 +32,19 @@ describe('layout', () => {
     expect(layoutOf(932, 430, true)).toBe('landscape');
   });
 
-  test('a tablet keeps the desktop layout', () => {
-    expect(layoutOf(1024, 768, true)).toBe('wide');
-    expect(layoutOf(768, 1024, true)).toBe('wide');
+  test('a tablet is held like a phone and gets the phone’s layouts, up to the largest tablet', () => {
+    expect(layoutOf(1024, 768, true)).toBe('landscape');
+    expect(layoutOf(768, 1024, true)).toBe('portrait');
+    expect(layoutOf(1180, 820, true)).toBe('landscape');
+    expect(layoutOf(TABLET_MAX, 1024, true)).toBe('landscape');
+    expect(layoutOf(1024, TABLET_MAX, true)).toBe('portrait');
+  });
+
+  test('a touchscreen bigger than a tablet, and any screen with a mouse, keeps the desktop layout', () => {
+    expect(layoutOf(1920, 1080, true)).toBe('wide');
+    expect(layoutOf(TABLET_MAX + 1, 1024, true)).toBe('wide');
+    expect(layoutOf(1024, 768, false)).toBe('wide');
+    expect(layoutOf(768, 1024, false)).toBe('wide');
   });
 
   test('a mouse never gets the landscape layout, so a short desktop window looks as it did', () => {

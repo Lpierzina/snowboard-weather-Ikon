@@ -235,6 +235,10 @@ export interface RosterCamera {
   pin: CameraSubject | null;
   /** False on a phone, where the portraits are too small to be buttons: the camera card beside them opens the photo. */
   press: boolean;
+  /** On a touchscreen: who is being played, so that a touch on the Lead's or Moxie's own card plays that one. */
+  play?: 'lead' | 'moxie' | null;
+  /** Why they cannot change places right now, if they cannot. */
+  locked?: string | null;
 }
 
 let roster: RosterCamera = { pin: null, press: false };
@@ -244,6 +248,13 @@ function member(key: string, portrait: string, name: string, line: string, extra
   const pinned = subject !== undefined && roster.pin === subject;
   const body = `<span class="portrait portrait--${portrait}"></span><span class="member__body"><b>${esc(name)}</b><span class="member__line">${esc(line)}</span>${extra}</span>${pinned ? `<span class="member__pin">${ICON.pin}</span>` : ''}`;
   const classes = `member ${cls}${pinned ? ' is-pinned' : ''}`;
+  // Under a finger, the Lead's card and Moxie's are how you choose who to play: touch the one you want.
+  if (roster.play && (key === 'lead' || key === 'moxie')) {
+    const you = roster.play === key;
+    const who = key === 'lead' ? 'the Lead' : 'Moxie';
+    const why = you ? null : roster.locked ?? null;
+    return `<button type="button" class="${classes} member--play${you ? ' is-you' : ''}${why ? ' is-locked' : ''}" data-key="${key}" data-act="play-as" data-who="${key}" aria-pressed="${you}" aria-label="${you ? `Playing ${who}` : `Play as ${who}${why ? `. ${esc(why)}` : ''}`}"${why ? ' aria-disabled="true"' : ''}>${body}${you ? '' : `<span class="member__swap" aria-hidden="true">${ICON.swap}</span>`}</button>`;
+  }
   // A card with a photo is a button: hover or focus previews it, a press pins it. The card's text is its name.
   if (subject && roster.press) {
     return `<button type="button" class="${classes}" data-key="${key}" data-act="cam-pin" data-cam="${subject}" aria-pressed="${pinned}" aria-description="${pinned ? 'Unpin' : 'Pin'} this photo in the Patrol Camera">${body}</button>`;
@@ -793,13 +804,18 @@ export function radioFresh(app: App): string {
   return `<div class="radio-fresh tone-${m.tone}" role="status" data-key="f${m.id}">${ICON.radio}<span><b>${esc(m.from)}</b> ${esc(m.text)}</span></div>`;
 }
 
+/** How many toasts a touchscreen shows at once. */
+export const TOUCH_TOASTS = 2;
+
 export function toasts(app: App): string {
   const banner = app.banner && !app.modal ? `<div class="banner">${esc(app.banner.text)}</div>` : '';
   // A guest in trouble has a line of their own above the controls for as long as it lasts: it is not said twice.
   const tour = app.sim.state.tour;
   const said = new Set(tour && (app.sim.state.phase === 'tour' || app.sim.state.phase === 'incident') ? tour.warnings.slice(0, 2).map((w) => w.text) : []);
   // A scene has the screen to itself.
-  const shown = app.heli?.hd.road?.scene ? [] : app.toasts.filter((t) => !said.has(t.text));
+  const all = app.heli?.hd.road?.scene ? [] : app.toasts.filter((t) => !said.has(t.text));
+  // Under a finger the screen is small and the picture is the point: the two newest, not a column of four down it.
+  const shown = app.touch ? all.slice(-TOUCH_TOASTS) : all;
   return `${banner}<div class="toasts" role="status" aria-live="polite">${shown.map((t) => `<div class="toast toast--${t.tone}" data-key="t${t.id}">${t.tone === 'warn' ? ICON.lock : t.tone === 'good' ? ICON.check : ''}${esc(t.text)}</div>`).join('')}</div>`;
 }
 

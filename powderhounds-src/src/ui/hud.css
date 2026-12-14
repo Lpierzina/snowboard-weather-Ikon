@@ -5821,3 +5821,177 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
     animation: none;
   }
 }
+
+/* Under a finger the Lead's card and Moxie's are how you choose who to play: the one in play wears the ring. */
+.member--play {
+  position: relative;
+  touch-action: manipulation;
+}
+.member--play.is-you {
+  border-color: var(--amber);
+  box-shadow:
+    0 0 0 1px rgba(8, 14, 26, 0.9),
+    0 0 0 3px rgba(255, 176, 46, 0.75),
+    0 6px 18px rgba(4, 8, 18, 0.45);
+}
+.member--play.is-locked {
+  opacity: 0.72;
+}
+.member__swap {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--amber);
+  color: #1a1206;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.member__swap svg {
+  width: 13px;
+  height: 13px;
+}
+.member--play.is-locked .member__swap {
+  background: #8e98ad;
+}
+.hud--narrow .member--play {
+  width: 52px;
+  min-height: 48px;
+}
+.hud--narrow .member--play .portrait {
+  width: 38px;
+  height: 38px;
+}
+/* The stamina bar lies along the foot of her portrait, so her card is no taller than the Lead's. */
+.hud--narrow .member--play .member__body {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 3px;
+  width: auto;
+}
+.hud--touch.hud--portrait .hud-right {
+  top: 106px;
+}
+.hud--wide .member--play .member__swap {
+  right: 8px;
+  bottom: 8px;
+}
+
+/* A heli day's panel on a touchscreen: its heading is the fold, and folded it is one short row. */
+.heli--fold .tracker__head {
+  position: relative;
+  padding-right: 26px;
+  text-align: left;
+}
+.heli__chev {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-70%) rotate(45deg);
+  opacity: 0.7;
+}
+.heli--fold.is-open .heli__chev {
+  transform: translateY(-20%) rotate(-135deg);
+}
+.heli--fold:not(.is-open) {
+  width: max-content;
+  max-width: 100%;
+  background: rgba(16, 26, 46, 0.72);
+}
+.heli--fold:not(.is-open) .tracker__head {
+  min-height: 40px;
+}
+.heli--fold:not(.is-open) .tracker__now {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.member--play {
+  z-index: 1;
+}
+/* The road's bar on a phone: under the crew strip upright, under the status bar on its side, and slimmer. */
+.hud--portrait .roadhud {
+  top: calc(env(safe-area-inset-top, 0px) + 112px);
+  width: min(360px, 94vw);
+  padding: 5px 10px 7px;
+  font-size: 11px;
+}
+.hud--landscape .roadhud {
+  left: calc(env(safe-area-inset-left, 0px) + 8px);
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  transform: none;
+  width: 300px;
+  padding: 5px 10px 7px;
+  font-size: 11px;
+}
+.hud--narrow .roadhud__clock,
+.hud--narrow .roadhud__speed {
+  font-size: 17px;
+}
+/* On a phone the camera's two buttons stand at the left edge above the stick, not across the snow in front of the rider. */
+.hud--touch.hud--narrow .lead-camera-strip {
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: flex-start;
+  gap: 6px;
+}
+.hud--touch.hud--narrow .lead-camera-strip .btn {
+  min-height: 48px;
+  padding: 4px 10px;
+  background: rgba(16, 26, 46, 0.72);
+}
+.hud--touch.hud--narrow .lead-camera-strip .btn small {
+  display: none;
+}
+.hud--touch.hud--landscape .lead-camera-strip {
+  position: absolute;
+  left: 0;
+  bottom: 148px;
+}
+/* With the road's bar up, an upright phone's passing lines start under it. */
+.hud--touch.hud--portrait.hud--roadbar .hud-right {
+  top: 184px;
+}
+.hud--touch.hud--portrait .lead-camera-strip {
+  margin-bottom: 10px;
+}
+.hud--touch.hud--landscape .lead-camera-strip {
+  left: calc(8px + env(safe-area-inset-left, 0px) - 50vw + 50%);
+  width: max-content;
+}
+.hud--touch.hud--landscape.hud--field.hud--rider .lead-camera-strip {
+  left: -148px;
+}
+/* Riding on a phone held sideways, the left edge has the ride's own two buttons: the camera's stay in the row. */
+.hud--touch.hud--landscape.hud--field.hud--rider .lead-camera-strip {
+  position: static;
+  flex-direction: row;
+  align-self: auto;
+}
+.day-off.heli--fold .tracker__head {
+  text-align: left;
+  justify-items: start;
+}
+.day-off.heli--fold:not(.is-open) {
+  max-width: min(100%, 340px);
+}
+.day-off.heli--fold:not(.is-open) .tracker__now {
+  white-space: nowrap;
+}
+/* With a panel open down the left of a phone held sideways, the camera's buttons wait under it. */
+.hud--touch.hud--landscape:has(.heli--fold.is-open) .lead-camera-strip,
+.hud--touch.hud--landscape:has(.tracker.is-open) .lead-camera-strip {
+  display: none;
+}
+/* The Tools tray comes up over the left edge: the camera's buttons wait until it is put away. */
+.hud--touch.hud--narrow.hud--tray .lead-camera-strip {
+  display: none;
+}
