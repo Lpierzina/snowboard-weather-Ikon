@@ -5669,3 +5669,155 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::bef
 html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::after {
   content: '\00a0▶';
 }
+
+/* The Valley Road Run: the clock, the road as a bar and the speed, over the picture while the sled is on the road. */
+.hud-road {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+.roadhud {
+  position: absolute;
+  left: 50%;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  transform: translateX(-50%);
+  width: min(460px, 62vw);
+  padding: 8px 14px 10px;
+  border-radius: 12px;
+  background: rgba(16, 26, 46, 0.62);
+  color: #fff;
+  font: 600 13px/1.25 Inter, system-ui, sans-serif;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.roadhud__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.roadhud__row span {
+  flex: 1;
+  opacity: 0.85;
+}
+.roadhud__clock {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.roadhud__clock.is-late {
+  color: #ffb02e;
+}
+.roadhud__speed {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.roadhud__speed small {
+  font-size: 12px;
+  opacity: 0.85;
+}
+.roadhud__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.roadhud__ends {
+  font-size: 11px;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+.roadhud__track {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.24);
+}
+.roadhud__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 4px;
+  background: #f07028;
+}
+.roadhud__creek {
+  position: absolute;
+  top: -3px;
+  width: 3px;
+  height: 14px;
+  margin-left: -1px;
+  background: #9cc8ec;
+}
+.roadhud__sled {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px #1c2b46;
+}
+.roadhud__note {
+  margin: 6px 0 0;
+  text-align: center;
+  color: #ffd27a;
+}
+
+/* A scene between the parts of a road run: bars top and bottom, the picture playing between them. */
+.scene__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 13vh;
+  min-height: 64px;
+  background: #05080f;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 0 5vw;
+  font: 500 16px/1.4 Inter, system-ui, sans-serif;
+  animation: scene-in 0.5s ease-out;
+}
+.scene__bar--top {
+  top: 0;
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.scene__bar--bottom {
+  bottom: 0;
+  height: 17vh;
+  min-height: 84px;
+}
+.scene__bar p {
+  margin: 0;
+  max-width: 900px;
+  text-align: center;
+}
+.scene__skip {
+  pointer-events: auto;
+  flex: none;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  font: 600 12px Inter, system-ui, sans-serif;
+  cursor: pointer;
+}
+@keyframes scene-in {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene__bar {
+    animation: none;
+  }
+}

@@ -21,6 +21,7 @@ import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './
 import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
 import { dayOffDebrief, dayOffDeck, dayOffPanel } from './day-off-panels';
 import { heliDebrief, heliPanel } from './heli-panels';
+import { roadHud, roadScene } from './road-panel';
 import type { DayOffLine } from '../sim/day-off';
 import './bonus.css';
 import './moxie.css';
@@ -156,7 +157,7 @@ export class Hud {
   ) {
     this.root = root;
     this.trackerOpen = layoutOf(window.innerWidth, window.innerHeight, app.touch) === 'wide';
-    for (const name of ['top', 'left', 'camera', 'right', 'bottom', 'ride', 'dock', 'radio', 'toasts', 'edges', 'maptools', 'deck', 'tray', 'overlay']) {
+    for (const name of ['top', 'left', 'camera', 'right', 'bottom', 'ride', 'dock', 'radio', 'road', 'toasts', 'edges', 'maptools', 'deck', 'tray', 'overlay']) {
       const el = document.createElement('div');
       el.className = `hud-${name}`;
       root.appendChild(el);
@@ -958,8 +959,11 @@ export class Hud {
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
     // The resort's minimap is its trails and zones; over the Wild Mountain the minimap is the Wild Mountain's own.
     const wildMap = app.heli?.hd.region === 'wild';
+    // The valley road is one road: it has a bar over the picture, not a map.
+    const valleyMap = app.heli?.hd.region === 'valley';
+    morph(this.slots.road, briefing ? '' : roadHud(app) + roadScene(app));
     // Once an expedition has ended on a cliff, the panel's one remaining action needs the room more than the map.
-    const showMinimap = !ops && !narrow && !briefing && !(wildMap && app.heli?.hd.freeride.fatal);
+    const showMinimap = !ops && !narrow && !briefing && !valleyMap && !(wildMap && app.heli?.hd.freeride.fatal);
     const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app))
       : heliOn && s.phase !== 'debrief' ? heliPanel(app)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
@@ -1082,8 +1086,11 @@ export class Hud {
     const canvas = this.scent;
     const report = app.scentHud;
     const hd = app.heli?.hd ?? null;
-    const hunt = hd?.hunt && hd.region === 'wild' ? hd.hunt : null;
-    const point = hd?.point && hd.region === 'wild' && atTheSlide(hd.point) ? hd.point : null;
+    // In the tree wells her nose has people and squirrels both: the ring shows whichever it is reporting.
+    const mixed = !!hd?.road && hd.point?.phase === 'rescue';
+    const onSquirrel = mixed && app.heli?.noseSubject() === 'squirrel';
+    const hunt = hd?.hunt && hd.region === 'wild' && (!mixed || onSquirrel) ? hd.hunt : null;
+    const point = hd?.point && hd.region === 'wild' && atTheSlide(hd.point) && !onSquirrel ? hd.point : null;
     const out = app.playingMoxie && app.view === 'field' && !app.modal && !app.title && s.phase !== 'briefing' && s.phase !== 'muster' && s.phase !== 'debrief'
       && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort'));
     if (!out) {

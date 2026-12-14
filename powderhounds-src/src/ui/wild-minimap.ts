@@ -141,7 +141,8 @@ export function wildMinimapModel(
   }
   const landings = LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
   const run = hd.hunt;
-  const hunt: WildMinimapHunt | null = run && hd.region === 'wild' ? {
+  // In the tree wells the squirrels are not what she is after, and nothing of them is on her map until the four are out.
+  const hunt: WildMinimapHunt | null = run && hd.region === 'wild' && !(hd.point?.wells && hd.point.phase === 'rescue') ? {
     clock: huntClock(run.left),
     over: run.over,
     bonus: run.bonus,

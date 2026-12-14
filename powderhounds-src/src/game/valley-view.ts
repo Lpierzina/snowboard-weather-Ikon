@@ -1,0 +1,230 @@
+// The Valley Road as the Classic map draws it: its own ground painted from its own terrain, the half-plowed road and
+// the frozen creek laid over it, and its own trees. Built when a road run starts and released when the scenario ends.
+
+import type Phaser from 'phaser';
+import type { Vec } from '../sim/geometry';
+import { clamp } from '../sim/geometry';
+import { CREEK_CROSSINGS, ROAD, ROAD_END, ROAD_START, VALLEY, VALLEY_PLAY, creekLines, roadLine, roadPoint, valleyForest, valleyHeight, valleyScenery } from '../sim/valley-road';
+import { treeFrame } from './art/species';
+
+/** World units per ground pixel. */
+export const VALLEY_TEXEL = 4;
+const SAMPLE = 16;
+const KEY = 'valley-ground';
+
+type Img = Phaser.GameObjects.Image;
+
+const LIGHT = { x: -0.55, y: -0.62, z: 0.56 };
+const SNOW_LIT = [246, 249, 253];
+const SNOW_SHADE = [147, 169, 196];
+const FOREST_FLOOR = [201, 212, 222];
+const OUTSIDE = [125, 142, 166];
+
+const mix = (a: readonly number[], b: readonly number[], t: number): number[] => a.map((v, i) => v + (b[i] - v) * t);
+
+function trace(ctx: CanvasRenderingContext2D, points: readonly Vec[]): void {
+  ctx.beginPath();
+  points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+}
+
+/**
+ * The road and the creek, drawn in world units onto whatever the caller has set up: the map's ground, or the follow
+ * camera's painted snow. The creek's ice first, then the soft shoulders, the packed lane, the two ruts the sleds
+ * have worn, and an orange line across the road where it takes off over each crossing.
+ */
+export function paintValleyRoad(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  for (const line of creekLines()) {
+    trace(ctx, line);
+    ctx.strokeStyle = 'rgba(120,150,186,0.55)';
+    ctx.lineWidth = ROAD.creek.bank * 2;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(150,190,224,0.95)';
+    ctx.lineWidth = ROAD.creek.half * 2;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(226,240,250,0.7)';
+    ctx.lineWidth = ROAD.creek.half * 0.5;
+    ctx.stroke();
+  }
+  const road = roadLine();
+  trace(ctx, road);
+  ctx.strokeStyle = 'rgba(214,224,236,0.9)';
+  ctx.lineWidth = ROAD.shoulder * 2;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(196,208,224,1)';
+  ctx.lineWidth = ROAD.packed * 2;
+  ctx.stroke();
+  // The yards at either end, packed flat.
+  ctx.fillStyle = 'rgba(204,215,230,1)';
+  for (const end of [roadPoint(0).pos, roadPoint(Infinity).pos]) {
+    ctx.beginPath();
+    ctx.arc(end.x, end.y, ROAD.yard * 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(132,150,176,0.6)';
+  ctx.lineWidth = 5;
+  for (const side of [-13, 13]) {
+    ctx.beginPath();
+    for (let i = 0; i < road.length; i++) {
+      const a = road[Math.max(0, i - 1)];
+      const b = road[Math.min(road.length - 1, i + 1)];
+      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const x = road[i].x - ((b.y - a.y) / l) * side;
+      const y = road[i].y + ((b.x - a.x) / l) * side;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(240,112,40,0.95)';
+  ctx.lineWidth = 6;
+  for (const s of CREEK_CROSSINGS) {
+    for (const off of [-ROAD.creek.lip.at - 16, ROAD.creek.lip.at + 16]) {
+      const at = roadPoint(s + off);
+      const n = { x: -at.tangent.y, y: at.tangent.x };
+      ctx.beginPath();
+      ctx.moveTo(at.pos.x - n.x * ROAD.packed, at.pos.y - n.y * ROAD.packed);
+      ctx.lineTo(at.pos.x + n.x * ROAD.packed, at.pos.y + n.y * ROAD.packed);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function blank(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('No 2D canvas for the valley');
+  return { canvas: c, ctx };
+}
+
+/** The whole ground of the valley, one canvas, at VALLEY_TEXEL world units a pixel. */
+export function paintValleyGround(): HTMLCanvasElement {
+  const cols = Math.ceil(VALLEY.width / SAMPLE);
+  const rows = Math.ceil(VALLEY.height / SAMPLE);
+  const small = blank(cols, rows);
+  const data = small.ctx.createImageData(cols, rows);
+  const b = VALLEY_PLAY;
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const x = (i + 0.5) * SAMPLE;
+      const y = (j + 0.5) * SAMPLE;
+      const dx = (valleyHeight(x + SAMPLE, y) - valleyHeight(x - SAMPLE, y)) / (2 * SAMPLE);
+      const dy = (valleyHeight(x, y + SAMPLE) - valleyHeight(x, y - SAMPLE)) / (2 * SAMPLE);
+      const nx = -dx * 1.8;
+      const ny = -dy * 1.8;
+      const lit = clamp((nx * LIGHT.x + ny * LIGHT.y + LIGHT.z) / Math.hypot(nx, ny, 1) / 0.9, 0, 1);
+      let c = mix(SNOW_SHADE, SNOW_LIT, 0.45 + lit * 0.55);
+      const forest = valleyForest(x, y);
+      if (forest > 0.05) c = mix(c, FOREST_FLOOR, clamp(forest, 0, 1) * 0.6);
+      if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) c = mix(c, OUTSIDE, 0.45);
+      const o = (j * cols + i) * 4;
+      data.data[o] = c[0];
+      data.data[o + 1] = c[1];
+      data.data[o + 2] = c[2];
+      data.data[o + 3] = 255;
+    }
+  }
+  small.ctx.putImageData(data, 0, 0);
+  const k = VALLEY_TEXEL;
+  const big = blank(Math.ceil(VALLEY.width / k), Math.ceil(VALLEY.height / k));
+  big.ctx.imageSmoothingEnabled = true;
+  big.ctx.imageSmoothingQuality = 'high';
+  big.ctx.drawImage(small.canvas, 0, 0, big.canvas.width, big.canvas.height);
+  big.ctx.save();
+  big.ctx.scale(1 / k, 1 / k);
+  paintValleyRoad(big.ctx);
+  big.ctx.restore();
+  return big.canvas;
+}
+
+export interface ValleyViewHost {
+  scene: Phaser.Scene;
+  sprite(name: string, x: number, y: number, depth?: number): Img;
+  groundDepth: number;
+  labelDepth: number;
+}
+
+/** The valley's ground and trees, shown while the sled is on the road. */
+export class ValleyView {
+  private ground: Img | null = null;
+  private trees: Img[] = [];
+  /** The painted trees and rocks: the follow camera stands each one up itself, so it leaves these out of its picture. */
+  readonly standing = new Set<object>();
+  private names: Phaser.GameObjects.Text[] = [];
+  private shown = false;
+  drawn = 0;
+  buildMs = 0;
+
+  constructor(private readonly host: ValleyViewHost) {}
+
+  get built(): boolean {
+    return this.ground !== null;
+  }
+
+  build(): void {
+    if (this.ground) return;
+    const began = performance.now();
+    const { scene } = this.host;
+    const art = paintValleyGround();
+    if (scene.textures.exists(KEY)) scene.textures.remove(KEY);
+    scene.textures.addCanvas(KEY, art);
+    this.ground = scene.add.image(0, 0, KEY).setOrigin(0, 0).setScale(VALLEY_TEXEL).setDepth(this.host.groundDepth);
+    for (const p of valleyScenery()) {
+      const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant % 2}`;
+      const img = this.host.sprite(name, p.pos.x, p.pos.y);
+      img.setScale(img.scaleX * p.scale);
+      img.setVisible(false);
+      this.trees.push(img);
+      this.standing.add(img);
+    }
+    const name = (text: string, at: Vec): void => {
+      this.names.push(scene.add
+        .text(at.x, at.y, text, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '15px', fontStyle: 'bold', color: '#ffffff', stroke: '#1c2b46', strokeThickness: 4 })
+        .setOrigin(0.5, -0.9)
+        .setDepth(this.host.labelDepth));
+    };
+    name('The Resort', ROAD_START.pos);
+    name('Wild Mountain · Valley Pickup', ROAD_END.pos);
+    for (const s of CREEK_CROSSINGS) name('Frozen creek', roadPoint(s).pos);
+    this.buildMs = performance.now() - began;
+  }
+
+  setVisible(on: boolean): void {
+    this.shown = on;
+    this.ground?.setVisible(on);
+    for (const n of this.names) n.setVisible(on);
+    if (!on) for (const t of this.trees) t.setVisible(false);
+  }
+
+  /** Each frame in the valley: only the trees in view are drawn, and the names keep a readable size. */
+  sync(view: { zoom: number; seen: Phaser.Geom.Rectangle }): void {
+    if (!this.shown) return;
+    const pad = 160;
+    const { seen } = view;
+    let drawn = 0;
+    for (const t of this.trees) {
+      const on = t.x > seen.x - pad && t.x < seen.right + pad && t.y > seen.y - pad && t.y < seen.bottom + pad * 2;
+      if (t.visible !== on) t.setVisible(on);
+      if (on) drawn++;
+    }
+    this.drawn = drawn;
+    const scale = clamp(1 / view.zoom, 1, 9);
+    for (const n of this.names) n.setScale(scale);
+  }
+
+  destroy(): void {
+    this.ground?.destroy();
+    for (const t of this.trees) t.destroy();
+    this.trees = [];
+    this.standing.clear();
+    for (const n of this.names) n.destroy();
+    this.names = [];
+    this.ground = null;
+    if (this.host.scene.textures.exists(KEY)) this.host.scene.textures.remove(KEY);
+  }
+}

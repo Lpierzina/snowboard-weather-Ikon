@@ -256,7 +256,7 @@ export class MissionSim {
   protected landmarkSeen: Partial<Record<LandmarkId, number>> = {};
   protected briefingOrder = 0;
   protected inDebrisBefore = false;
-  private sledInput: SnowmobileInput | null = null;
+  protected sledInput: SnowmobileInput | null = null;
   private sledRockTap = false;
   private sledPreset: SnowmobileMode = 'arcade';
   private sledNextLimitAt = 0;

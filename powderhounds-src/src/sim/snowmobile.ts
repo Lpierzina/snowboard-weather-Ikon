@@ -46,7 +46,7 @@
 import type { Vec } from './geometry';
 import type { Surface } from './snow';
 
-export type SnowmobileMode = 'arcade' | 'sim-lite';
+export type SnowmobileMode = 'arcade' | 'sim-lite' | 'sport';
 
 /** What the track is on. Packed is a groomed or wind-hardened surface; deep is untracked snow a sled can sink in. */
 export type SnowmobileSnow = 'packed' | 'soft' | 'deep';
@@ -426,6 +426,43 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     buryGrade: 0.48,
     pivotSpeed: 14,
     pivotRate: 1.6,
+  },
+  // The resort's new high-speed sled: the arcade sled with a bigger engine, longer legs and a tighter line at speed.
+  sport: {
+    label: 'High-speed',
+    topSpeed: 372,
+    reverseSpeed: 80,
+    accel: 330,
+    traction: 380,
+    brake: 400,
+    coast: 46,
+    hold: 230,
+    throttleUp: 8,
+    throttleDown: 9,
+    brakeUp: 12,
+    steerRate: 9,
+    yawResponse: 10,
+    radius: 14,
+    radiusPerSpeed: 0.4,
+    sideGrip: 600,
+    airSteer: 0.9,
+    hardLanding: 270,
+    crashLanding: 460,
+    landScrub: 0.08,
+    crashSpeed: 190,
+    crashSeconds: 0.9,
+    tipAt: Infinity,
+    tipSeconds: 1.2,
+    bogSpeed: 14,
+    bogRate: 0.55,
+    rockGain: 0.34,
+    rockHold: 0.14,
+    rockKick: 44,
+    firm: 2.5,
+    trenchGain: 0.34,
+    buryGrade: 0.55,
+    pivotSpeed: 22,
+    pivotRate: 2.6,
   },
 };
 

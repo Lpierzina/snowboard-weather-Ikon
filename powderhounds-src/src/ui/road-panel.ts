@@ -1,0 +1,154 @@
+// The Valley Road Run in the panel and over the picture: the drive's clock, how far along the road the sled is and
+// how fast, the tree-well rescue with both things on Moxie's nose, the scenes between them, and the day's figures.
+
+import type { App } from '../app/app';
+import type { HeliDropSim } from '../sim/heli-drop';
+import { pointClock, senseWords, stormWords, type PointState, type Victim } from '../sim/point-rescue';
+import { ROAD_RUN, type RoadState } from '../sim/road-run';
+import { scentWords, treedCount } from '../sim/squirrels';
+import { CREEK_CROSSINGS } from '../sim/valley-road';
+import { kmh } from '../sim/units';
+import { esc } from './morph';
+
+export const ROAD_HEAD: Record<string, string> = {
+  'road-out': 'Valley Road Run · to the Wild Mountain',
+  descent: 'Valley Road Run · the tree wells',
+  'road-back': 'Valley Road Run · home',
+  results: 'Road run over',
+};
+
+function victimLine(v: Victim): string {
+  return v.status === 'buried' ? 'Not found' : v.status === 'found' ? 'Marked: dig here' : v.status === 'digging' ? `Digging: ${Math.round(v.dig * 100)}%`
+    : v.status === 'staged' ? 'Out, wrapped up' : v.status === 'saved' ? 'In the snowcat' : v.status === 'lost' ? 'Not found' : 'Out';
+}
+
+/** The creek crossings still ahead of the sled, going the way it is going. */
+function creeksAhead(road: RoadState): number {
+  return CREEK_CROSSINGS.filter((s) => (road.leg === 'back' ? s < road.s : s > road.s)).length;
+}
+
+function drive(app: App, sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const road = hd.road as RoadState;
+  const p = hd.point as PointState;
+  const out = road.leg === 'out';
+  const done = out ? road.s / road.of : 1 - road.s / road.of;
+  const pad = app.controllerActive;
+  const how = pad ? 'RT throttle · LT brake · left stick steers' : app.touch ? 'Stick: point where you want to go' : 'W throttle · S brake · A / D steer';
+  const creeks = creeksAhead(road);
+  return `<div class="heli__keepup road" role="status" data-road-leg="${road.leg}" data-road-s="${Math.round(road.s)}">
+    <p class="heli__gap"><b data-road-clock${out && p.left <= 480 ? ' class="heli__late"' : ''}>${esc(out ? `${pointClock(p.left)} until the snowcat` : `On the road ${pointClock(road.back)}`)}</b> · ${esc(stormWords(p.storm))}</p>
+    <p><b data-road-progress>${Math.round(done * 100)}%</b> of the way ${out ? 'to the Wild Mountain' : 'home'} · <b data-road-speed>${kmh(road.speed)}</b> km/h${road.airborne ? ' · <span class="chip chip--open">Airborne</span>' : ''}</p>
+    <p class="panel__note">${creeks ? `${creeks} creek ${creeks === 1 ? 'crossing' : 'crossings'} ahead: the orange line is the take-off. ` : ''}Jumps <b>${road.flights}</b> · spills <b data-road-resets>${road.resets}</b></p>
+    <p class="panel__note">${esc(how)}. Stay on the packed lane: the shoulders are soft, the timber is deep, and a tree at this speed costs you the time it takes to stand the sled back up.</p>
+  </div>`;
+}
+
+function wells(app: App, sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const road = hd.road as RoadState;
+  const p = hd.point as PointState;
+  const s = app.sim.state;
+  const moxie = s.control.owner === 'moxie';
+  const pad = app.controllerActive;
+  const rows = p.victims.map((v) => {
+    const chip = v.status === 'staged' || v.status === 'saved' ? 'open' : v.status === 'buried' ? 'unknown' : 'warn';
+    return `<li class="heli__victim" data-victim="${v.id}" data-status="${v.status}"><b>${esc(v.name)}</b> <span>${esc(v.signal === 'radio' ? 'radio and whistle' : 'whistle')}</span> <span class="chip chip--${chip}">${esc(victimLine(v))}</span></li>`;
+  }).join('');
+  const found = p.victims.filter((v) => v.foundAt !== null).length;
+  const out = p.victims.filter((v) => v.outAt !== null).length;
+  const head = road.cat ? 'The snowcat is in' : p.phase === 'bonus' ? `All four are out · ${pointClock(p.left)} until the snowcat` : `${pointClock(p.left)} until the snowcat`;
+  const h = hd.hunt;
+  let who: string;
+  if (p.phase === 'bonus' && h) {
+    const count = treedCount(h.squirrels);
+    who = `<p data-point-bonus="on"><span class="chip chip--open">Bonus</span> Squirrels treed <b data-bonus-treed>${count.all}</b></p>
+      ${moxie ? `<p class="heli__scent" data-scent="${h.scent.strength.toFixed(2)}"><b>Nose:</b> ${esc(h.scent.strength > 0 ? scentWords(h.scent, s.moxie.facing) : 'Nothing on the air. Into the trees.')}</p>
+      <p class="panel__note">The four are out and warm, and the squirrels are hers until the snowcat pulls in. Stay on one and it trees.</p>`
+        : `<p class="panel__note"><b>Moxie:</b> ${esc(s.moxie.cue || 'At heel')}. Walk into the timber and she chases what she sees near you.</p>`}`;
+  } else if (moxie) {
+    const on = sim.noseSubject();
+    const nose = p.phase !== 'rescue' ? 'Wait for the snowcat' : s.control.moxie.interaction || senseWords(p.sense, s.moxie.facing);
+    who = `<p class="heli__scent" data-nose-on="${on ?? 'none'}" data-scent="${p.sense.scent.toFixed(2)}"><b>Nose &amp; ears:</b> ${esc(nose)}</p>
+      <p class="panel__note">Her nose has people and squirrels both, and reports whichever is stronger: when it says <b>Squirrel!</b>, turn away and cast on. ${esc(pad ? 'Hold RT' : 'Hold the nose key (Focus)')} to put her nose down and smell further; a whistle gives a bearing. Right over someone, ${esc(pad ? 'press X' : 'press Investigate')} to dig and mark them. A squirrel treed now is time thrown away.</p>`;
+  } else {
+    who = `<p class="panel__note"><b>Moxie:</b> ${esc(s.moxie.cue || 'Working the timber')}</p>
+      <p class="panel__note">You cannot find them: she can. Stand still at a place she has marked to dig. Nobody is towed anywhere: whoever is out waits, wrapped up, for the snowcat.</p>`;
+  }
+  return `<div class="heli__keepup heli__point road" role="status" data-point-phase="${p.phase}" data-road-leg="${road.leg}">
+    <p class="heli__gap"><b data-point-clock${p.left <= 120 && p.phase === 'rescue' ? ' class="heli__late"' : ''}>${esc(head)}</b> · ${esc(stormWords(p.storm))}</p>
+    <p>Found <b data-point-found>${found}</b> of ${p.victims.length} · out of the snow <b data-point-out>${out}</b> of ${p.victims.length}${road.distracted ? ` · squirrels chased <b data-road-distracted>${road.distracted}</b>` : ''}</p>
+    <ol class="heli__victims">${rows}</ol>
+    ${who}
+  </div>`;
+}
+
+/** The body of the panel on a road run, whatever stage it is at. */
+export function roadPanel(app: App, sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const road = hd.road as RoadState;
+  if (road.scene) return `<p class="heli__step" data-heli-step>${esc(road.scene.title)}</p><p class="panel__note">${esc(road.scene.lines.join(' '))}</p>`;
+  if (hd.stage === 'road-out' || hd.stage === 'road-back') return drive(app, sim);
+  if (hd.stage === 'descent') return wells(app, sim);
+  return '<p>Road run over. Results on the debrief.</p>';
+}
+
+/** One line for the top of the panel. */
+export function roadStatus(sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const road = hd.road as RoadState;
+  const where = hd.region === 'valley' ? 'The valley road' : 'Wild Mountain · Valley Pickup';
+  const bits = [where, 'Helicopter grounded', road.leg === 'back' || road.leg === 'done' ? 'Snowcat: bringing the four home' : road.cat ? 'Snowcat: at the landing site' : `Snowcat: ${pointClock((hd.point as PointState).left)} out`];
+  return `<p class="heli__status" data-heli-status>${bits.map(esc).join(' · ')}</p>`;
+}
+
+/**
+ * Over the picture while the sled is on the road: the clock, the road as a bar with the creek crossings ticked on
+ * it, and the speed. Nothing while a scene plays.
+ */
+export function roadHud(app: App): string {
+  const hd = app.heli?.hd;
+  const road = hd?.road;
+  if (!hd || !road || road.scene || (hd.stage !== 'road-out' && hd.stage !== 'road-back') || app.sim.state.phase === 'debrief') return '';
+  const p = hd.point as PointState;
+  const out = road.leg === 'out';
+  const k = Math.max(0, Math.min(1, out ? road.s / road.of : 1 - road.s / road.of));
+  const ticks = CREEK_CROSSINGS.map((s) => `<i class="roadhud__creek" style="left:${((out ? s / road.of : 1 - s / road.of) * 100).toFixed(1)}%"></i>`).join('');
+  return `<div class="roadhud" role="status" aria-label="Valley road" data-road-hud>
+    <div class="roadhud__row"><b class="roadhud__clock${out && p.left <= 60 ? ' is-late' : ''}">${esc(out ? pointClock(p.left) : pointClock(road.back))}</b><span>${out ? 'until the snowcat' : 'on the road home'}</span><b class="roadhud__speed">${kmh(road.speed)}<small> km/h</small></b></div>
+    <div class="roadhud__bar"><span class="roadhud__ends">${out ? 'Resort' : 'Wild Mtn'}</span><div class="roadhud__track">${ticks}<i class="roadhud__fill" style="width:${(k * 100).toFixed(1)}%"></i><i class="roadhud__sled" style="left:${(k * 100).toFixed(1)}%"></i></div><span class="roadhud__ends">${out ? 'Wild Mtn' : 'Resort'}</span></div>
+    ${road.down > 0.3 ? '<p class="roadhud__note">Standing the sled back up…</p>' : road.airborne ? '<p class="roadhud__note">Airborne!</p>' : ''}
+  </div>`;
+}
+
+/** A scene: bars top and bottom, its title and lines, and how to get on with it. */
+export function roadScene(app: App): string {
+  const scene = app.heli?.hd.road?.scene;
+  if (!scene || app.sim.state.phase === 'debrief') return '';
+  const skip = app.controllerActive ? 'A to skip' : app.touch ? 'Skip' : 'Enter to skip';
+  const n = Math.min(scene.lines.length, 1 + Math.floor((scene.t / scene.of) * scene.lines.length));
+  return `<div class="scene" role="status" data-scene="${scene.id}">
+    <div class="scene__bar scene__bar--top"><b>${esc(scene.title)}</b></div>
+    <div class="scene__bar scene__bar--bottom"><p>${scene.lines.slice(0, n).map(esc).join('<br>')}</p>
+      <button type="button" class="scene__skip" data-act="heli" data-cmd="skip-scene">${esc(skip)}</button></div>
+  </div>`;
+}
+
+/** The day's figures, on the debrief. */
+export function roadDebrief(sim: HeliDropSim): string {
+  const hd = sim.hd;
+  const road = hd.road as RoadState;
+  const r = hd.runs[hd.runs.length - 1]?.point ?? null;
+  const dug = r ? r.victims.filter((v) => v.outAt !== null).length : 0;
+  const marked = r ? r.victims.filter((v) => v.status === 'saved' && v.outAt === null).length : 0;
+  return `<section><h2>The road run</h2><dl class="stats">
+      <div><dt>Road out</dt><dd>${pointClock(road.out)}</dd></div>
+      <div><dt>Road home</dt><dd>${pointClock(road.back)}</dd></div>
+      <div><dt>Top speed</dt><dd>${kmh(road.topSpeed)} km/h</dd></div>
+      <div><dt>Jumps</dt><dd>${road.flights}</dd></div>
+      <div><dt>Spills</dt><dd>${road.resets}</dd></div>
+      <div><dt>Out of the snow before the snowcat</dt><dd><b>${dug}</b> of ${r?.of ?? 4}${marked ? ` · ${marked} more marked for its crew` : ''}</dd></div>
+      <div><dt>Squirrels chased while people were under</dt><dd>${road.distracted}</dd></div>
+      ${r?.bonus ? `<div data-point-bonus-result><dt>Bonus: squirrels treed</dt><dd><b>${r.bonus.treed}</b> in ${pointClock(r.bonus.seconds)}</dd></div>` : ''}
+    </dl><p class="panel__note">The four go into different trees every time this is played. The snowcat is always ${Math.round(ROAD_RUN.seconds / 60)} minutes behind you.</p></section>`;
+}

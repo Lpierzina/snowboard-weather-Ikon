@@ -58,7 +58,18 @@ export const HELI_MOXIE_SEED = 'HELI-DROP-MOXIE';
  * minutes: find the slide from the aircraft, then Moxie finds the four and the Lead and Tomas dig and sled them out.
  */
 export const HELI_POINT_SEED = 'HELI-DROP-POINT';
+/**
+ * THE VALLEY ROAD RUN: the helicopter is grounded and four riders are down in tree wells at the foot of the Wild
+ * Mountain. The Lead and Moxie take the resort's new high-speed snowmobile along the valley road, Moxie finds the
+ * four among the squirrels, the snowcat arrives at ten minutes, and the two of them ride the road home.
+ */
+export const HELI_ROAD_SEED = 'HELI-DROP-ROAD';
 const HELI_DROP_PREFIX = 'HELI-DROP';
+
+/** A Valley Road Run: the named seed, or any seed of its own made from it. */
+export function isRoadDay(seed: string): boolean {
+  return seed.trim().toUpperCase().startsWith(HELI_ROAD_SEED);
+}
 
 /** A Moxie Takes Point rescue: the named seed, or any seed of its own made from it. */
 export function isPointDay(seed: string): boolean {
@@ -131,6 +142,13 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     title: 'MOXIE TAKES POINT — THE WILD MOUNTAIN',
     label: 'Moxie Takes Point',
     blurb: 'A rescue. Late afternoon, snow falling hard: four snowboarders with no guide and no avalanche gear are buried by a slide just above the tree line. Find the slide from the helicopter, then you are Moxie: only her nose and ears can find them. One has a radio, two have whistles, one can only shout. The Lead and Tomas dig where she marks, sled each one to the landing site, and the helicopter lifts them out one at a time. 10 minutes before the storm shuts the mountain, and the slide is somewhere new every time. Switch to the Lead at any time to dig and haul.',
+  },
+  {
+    seed: HELI_ROAD_SEED,
+    kind: 'heli-drop',
+    title: 'THE VALLEY ROAD RUN — SLED TO THE WILD MOUNTAIN',
+    label: 'Valley Road Run',
+    blurb: 'The helicopter is grounded and four riders are down in tree wells at the foot of the Wild Mountain, with no avalanche gear. Take the resort’s new high-speed snowmobile, Moxie on the back: over the hills and through the woods on the half-plowed valley road, jumping the frozen creek, about 2 minutes flat out. The snowcat is 10 minutes behind, and the clock starts when you leave. At the landing site you are Moxie: one rider has a radio, all four have whistles, and the timber is full of squirrels. Her nose has both, so stay on the people. Get all four out early and the squirrels are hers until the snowcat pulls in. Then ride the road home.',
   },
 ];
 

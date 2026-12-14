@@ -655,6 +655,11 @@ export interface PointState {
   lift: { phase: 'pad' | 'loading' | 'outbound' | 'aid' | 'inbound'; carrying: number | null; timer: number; flown: number };
   saved: number;
   result: PointResult | null;
+  /**
+   * A tree-well rescue by road (see road-run.ts): the Lead alone digs, nobody is sledded anywhere, and whoever is out of
+   * the snow waits at their tree, wrapped up, for the snowcat.
+   */
+  wells?: boolean;
 }
 
 export function newPointState(seed: string, attempt: number, world: PointWorld, start: Vec): PointState {
@@ -720,7 +725,7 @@ export function stepRescuers(state: PointState, world: PointWorld, dt: number,
   crew: { played: RescuerId | null; moxie: Vec; moxieDigs?: number | null; digBeat: (v: Victim) => boolean }): PointEvent[] {
   const out: PointEvent[] = [];
   const { victims, rescuers, site } = state;
-  const list = [rescuers.lead, rescuers.tomas];
+  const list = state.wells ? [rescuers.lead] : [rescuers.lead, rescuers.tomas];
   const ending = state.phase === 'bonus' || state.phase === 'wrap-up' || state.phase === 'over';
   const near = (r: Rescuer, v: Victim): boolean => dist(r.pos, v.hole) <= POINT.dig.reach;
 
@@ -814,7 +819,7 @@ export function stepRescuers(state: PointState, world: PointWorld, dt: number,
       }
     } else if (ending) {
       r.task = 'board';
-      r.status = state.phase === 'bonus' ? 'At the landing site, watching Moxie go' : 'Back to the helicopter';
+      r.status = state.phase === 'bonus' ? 'At the landing site, watching Moxie go' : state.wells ? 'At the sled, waiting for the snowcat' : 'Back to the helicopter';
       go(add(site.lz, { x: r.id === 'lead' ? -22 : 24, y: 30 }), POINT.walk, 6);
     } else if (state.phase === 'rescue') {
       r.task = 'follow';
@@ -861,6 +866,12 @@ export function stepRescuers(state: PointState, world: PointWorld, dt: number,
         v.outAt = state.seconds;
         v.helper = null;
         out.push({ kind: 'out', victim: v.id, by: v.by });
+        if (state.wells) {
+          // Out of a tree well there is nowhere to tow anyone: wrapped up where they are, and on to the next.
+          v.status = 'staged';
+          v.pos = add(v.hole, { x: 0, y: 14 });
+          v.by = null;
+        }
       }
     } else if (v.status === 'out' && v.by) {
       const r = rescuers[v.by];
