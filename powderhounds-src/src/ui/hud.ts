@@ -127,6 +127,7 @@ export class Hud {
   private trayInfo = false;
   /** The pointer that holds the brake button. */
   private brakePointer: number | null = null;
+  private gasPointer: number | null = null;
   /** Playing as Moxie: the pointer that holds Sprint, and when one of her buttons was last pressed on its way down. */
   private sprintPointer: number | null = null;
   private dogPressedAt = -1e9;
@@ -250,6 +251,10 @@ export class Hud {
         this.brakePointer = e.pointerId;
         app.holdBrake = true;
       }
+      if (el.dataset.act === 'gas') {
+        this.gasPointer = e.pointerId;
+        app.holdGas = true;
+      }
       if (el.dataset.act === 'dog-sprint') {
         this.sprintPointer = e.pointerId;
         app.dogHold.sprint = true;
@@ -259,6 +264,12 @@ export class Hud {
         this.dogPressedAt = performance.now();
         app.sound.unlock();
         this.dog(el);
+        return;
+      }
+      // The Lead's jump too: at a lip the moment is the touch, not the lift.
+      if (el.dataset.act === 'ride-jump') {
+        app.sound.unlock();
+        app.rideJump();
         return;
       }
       // Fingers press on the way up, each tracked on its own, so one thumb can use a tool while the other
@@ -277,6 +288,10 @@ export class Hud {
       if (e.pointerId === this.brakePointer) {
         this.brakePointer = null;
         app.holdBrake = false;
+      }
+      if (e.pointerId === this.gasPointer) {
+        this.gasPointer = null;
+        app.holdGas = false;
       }
       if (e.pointerId === this.sprintPointer) {
         this.sprintPointer = null;
@@ -357,6 +372,7 @@ export class Hud {
       const radius = base.width / 2;
       const { move, knob } = stickVector(e.clientX - (base.left + radius), e.clientY - (base.top + radius), radius);
       app.stick = move;
+      app.stickRaw = { x: Math.max(-1, Math.min(1, (e.clientX - (base.left + radius)) / radius)), y: Math.max(-1, Math.min(1, (e.clientY - (base.top + radius)) / radius)) };
       this.knob.style.transform = `translate(${knob.x.toFixed(1)}px, ${knob.y.toFixed(1)}px)`;
       stick.classList.toggle('is-held', true);
     };
@@ -387,6 +403,7 @@ export class Hud {
     const id = this.stickPointer;
     this.stickPointer = null;
     this.app.stick = { x: 0, y: 0 };
+    this.app.stickRaw = { x: 0, y: 0 };
     this.knob.style.transform = '';
     this.stick.classList.remove('is-held');
     if (id !== null && this.stick.hasPointerCapture(id)) this.stick.releasePointerCapture(id);
@@ -741,6 +758,9 @@ export class Hud {
       case 'pg-traffic':
         app.toggleTraffic();
         break;
+      case 'ride-jump':
+        // Pressed on the way down: pointerdown carries it.
+        break;
       case 'brake':
       case 'dog-sprint':
         // Held, not pressed: pointerdown and the lift carry it.
@@ -983,7 +1003,10 @@ export class Hud {
     this.root.classList.toggle('hud--roadbar', roadBar !== '');
     morph(this.slots.road, briefing ? '' : roadBar + roadScene(app));
     // Once an expedition has ended on a cliff, the panel's one remaining action needs the room more than the map.
-    const showMinimap = !ops && !narrow && !briefing && !valleyMap && !(wildMap && app.heli?.hd.freeride.fatal);
+    // A search is the one time a phone needs the map on the picture: where the Lead and the marks are, with her nose down.
+    const searchMap = touch && narrow && wildMap && app.playingMoxie && app.heli?.hd.point?.phase === 'rescue' && app.view === 'field' && !this.trackerOpen;
+    this.root.classList.toggle('hud--searchmap', !!searchMap);
+    const showMinimap = !ops && (!narrow || searchMap) && !briefing && !valleyMap && !(wildMap && app.heli?.hd.freeride.fatal);
     const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app, !touch || this.trackerOpen))
       : heliOn && s.phase !== 'debrief' ? heliPanel(app, !touch || this.trackerOpen)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
@@ -1109,10 +1132,12 @@ export class Hud {
     // In the tree wells her nose has people and squirrels both: the ring shows whichever it is reporting.
     const mixed = !!hd?.road && hd.point?.phase === 'rescue';
     const onSquirrel = mixed && app.heli?.noseSubject() === 'squirrel';
-    const hunt = hd?.hunt && hd.region === 'wild' && (!mixed || onSquirrel) ? hd.hunt : null;
+    // On the valley road her nose is only out during her squirrel break.
+    const roadBreak = !!hd?.road?.chase;
+    const hunt = hd?.hunt && (hd.region === 'wild' || roadBreak) && (!mixed || onSquirrel) ? hd.hunt : null;
     const point = hd?.point && hd.region === 'wild' && atTheSlide(hd.point) && !onSquirrel ? hd.point : null;
     const out = app.playingMoxie && app.view === 'field' && !app.modal && !app.title && s.phase !== 'briefing' && s.phase !== 'muster' && s.phase !== 'debrief'
-      && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort'));
+      && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort' && !roadBreak));
     if (!out) {
       if (!canvas.hidden) canvas.hidden = true;
       // A switch to the Lead and back keeps what she had sampled; a new shift does not.
@@ -1144,6 +1169,7 @@ export class Hud {
       memory: this.nose,
     });
     report.shown = model.presence > 0;
+    this.root.classList.toggle('hud--scent', report.shown);
     report.mode = model.mode;
     report.presence = model.presence;
     report.strength = model.strength;

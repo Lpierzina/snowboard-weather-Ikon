@@ -17,6 +17,8 @@ import { SQUIRRELS, type Squirrel, type SquirrelKind, type SquirrelMode } from '
 import { WILD_TERRAIN } from '../sim/wild-mountain';
 import { SUPERSAMPLE } from './art/atlas';
 import type { SquirrelPose } from './chase/squirrel-mesh';
+import { activeRegion } from '../sim/region';
+import { VALLEY_TERRAIN } from '../sim/valley-road';
 import { wildStandingOf } from './chase/wild-site';
 import { treeForm, treePerch, treeTurn } from './chase/tree-mesh';
 import { FIGURE } from './figure-scale';
@@ -88,7 +90,8 @@ interface Hole {
 export function squirrelInTree(s: Squirrel): { map: { x: number; y: number; up: number }; world: { x: number; y: number; h: number }; out: number } | null {
   const tree = s.tree;
   if (!tree) return null;
-  const prop = WILD_TERRAIN.scenery()[tree.prop];
+  // Whichever mountain the hunt is on: the Wild Mountain's timber, or the valley's beside the road.
+  const prop = (activeRegion() === 'valley' ? VALLEY_TERRAIN : WILD_TERRAIN).scenery()[tree.prop];
   if (!prop) return null;
   const standing = wildStandingOf(prop);
   const form = treeForm(standing.name);

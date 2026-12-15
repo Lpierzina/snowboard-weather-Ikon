@@ -64,7 +64,7 @@ import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
 import { isMoxieDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
 import { ROAD_RUN, catAt, catPath, newRoadState, newScene, newWellsState, roadWeather, wellsLine, type RoadSceneId, type RoadState } from './road-run';
-import { ROAD, ROAD_END, ROAD_LENGTH, ROAD_START, VALLEY_TERRAIN, roadPilot, roadPoint, valleySledWorld, wayAt } from './valley-road';
+import { ROAD, ROAD_END, ROAD_LENGTH, ROAD_START, VALLEY_PLAY, VALLEY_TERRAIN, roadLine, roadPilot, roadPoint, valleySledWorld, wayAt } from './valley-road';
 import { newSnowmobile, seatSnowmobile, stepSnowmobile, type SnowmobileEvent, type SnowmobileInput, type SnowmobileMode, type SnowmobileWorld } from './snowmobile';
 import { sledAssist } from './snowmobile-assist';
 import type { DogInput } from './control';
@@ -74,7 +74,7 @@ import {
   type PointEvent, type PointResult, type PointState, type PointWorld, type Rescuer, type Victim,
 } from './point-rescue';
 import {
-  HUNT, SQUIRRELS, callOff, huntClock, huntResult, plantSquirrels, scentOf, scentWords, squirrelForLead, squirrelInSight, stepSquirrels, treedCount, watchSquirrels,
+  HUNT, SQUIRRELS, callOff, comeDown, huntClock, huntResult, plantSquirrels, scentOf, sendUpTree, scentWords, squirrelForLead, squirrelInSight, stepSquirrels, treedCount, watchSquirrels,
   type HuntResult, type HuntTree, type HuntWorld, type Scent, type Squirrel,
 } from './squirrels';
 import {
@@ -334,6 +334,8 @@ export interface HuntState {
   leadAt: number | null;
   /** The Lead has called her in. */
   called: boolean;
+  /** The squirrels along the valley road: nothing to count, they are only there, until Moxie takes a break for them. */
+  road?: boolean;
 }
 
 export interface HeliIncident {
@@ -694,6 +696,12 @@ export class HeliDropSim extends MissionSim {
   private aiRock: { id: number; since: number } | null = null;
   private aiRockSkipped = new Set<number>();
   private huntWorld: HuntWorld | null = null;
+  private valleyHuntWorld: HuntWorld | null = null;
+  /** The squirrels along the valley road, kept for the way home; when the next one is put out on the road, and how many have been. */
+  private roadCritters: Squirrel[] | null = null;
+  private critterAlong = new Map<number, number>();
+  private dartIn = 3;
+  private darts = 0;
   /** Moxie takes point: which play of the seed this is, and the small things the rescue keeps between ticks. */
   private readonly pointDay: boolean;
   private readonly roadDay: boolean;
@@ -3771,6 +3779,7 @@ export class HeliDropSim extends MissionSim {
 
   /** The mountain as the squirrels know it: its trees, the ground they can be on, the snow they can dive into. */
   private huntGround(): HuntWorld {
+    if (this.hd.region === 'valley') return this.valleyHuntGround();
     if (this.huntWorld) return this.huntWorld;
     const props = WILD_TERRAIN.scenery();
     const b = WILD_TERRAIN.playBounds;
@@ -3794,6 +3803,27 @@ export class HeliDropSim extends MissionSim {
       },
     };
     return this.huntWorld;
+  }
+
+  /** The valley as its squirrels know it: timber both sides of the road, all of it ground they can be on. */
+  private valleyHuntGround(): HuntWorld {
+    if (this.valleyHuntWorld) return this.valleyHuntWorld;
+    const props = VALLEY_TERRAIN.scenery();
+    const b = VALLEY_PLAY;
+    const open = (p: Vec): boolean => p.x > b.minX + 20 && p.x < b.maxX - 20 && p.y > b.minY + 20 && p.y < b.maxY - 20;
+    this.valleyHuntWorld = {
+      treesNear: (p, reach) => withRegion(VALLEY_TERRAIN, () => {
+        const out: HuntTree[] = [];
+        for (const o of obstaclesIn(p.x - reach, p.y - reach, p.x + reach, p.y + reach)) {
+          if (o.kind !== 'tree' || o.prop < 0 || dist(o.pos, p) > reach || !open(o.pos)) continue;
+          out.push({ prop: o.prop, pos: o.pos, r: o.r, scale: props[o.prop].scale });
+        }
+        return out;
+      }),
+      open,
+      soft: (p) => wayAt(p.x, p.y).d > ROAD.shoulder,
+    };
+    return this.valleyHuntWorld;
   }
 
   /** Rocks within reach of the Lead's line that the Lead can ride up to: the ones that want a flag by them. */
@@ -3982,6 +4012,10 @@ export class HeliDropSim extends MissionSim {
     for (const e of stepSquirrels(hunt.squirrels, dog, this.huntGround(), dt, hunt.seconds, [m.pos, s.player.pos], frenzy)) {
       this.emit({ kind: 'hunt', cue: e.kind, at: e.at });
       if (e.kind !== 'treed') continue;
+      if (hd.road?.chase) {
+        this.breakTreed(e.squirrel);
+        continue;
+      }
       const under = hd.road && hd.point?.phase === 'rescue' ? hd.point.victims.filter((v) => v.status === 'buried').length : 0;
       if (hd.road && hd.point?.phase === 'rescue') {
         // Not what she is here for: it counts for nothing, and the Lead says so. One that goes up a tree as she
@@ -4009,7 +4043,8 @@ export class HeliDropSim extends MissionSim {
     if (played) {
       // Her nose is on squirrels today: the air carries them a long way, the snow only close to and nose down.
       c.clue = Math.round(hunt.scent.strength * 12) / 12;
-      c.interaction = hunt.over ? 'Time! The Lead is calling: back to the copter'
+      c.interaction = hd.road?.chase ? (hunt.scent.strength <= 0 ? 'Nothing on the air • Into the trees beside the road' : scentWords(hunt.scent, m.facing))
+        : hunt.over ? 'Time! The Lead is calling: back to the copter'
         : hunt.scent.strength <= 0 ? 'Nothing on the air • Head for the trees'
           : `${scentWords(hunt.scent, m.facing)}${hunt.scent.under ? ' • Dive in beside it: run, A, then RT' : ''}`;
       hunt.chase = null;
@@ -5060,9 +5095,13 @@ export class HeliDropSim extends MissionSim {
       input = !stopping ? pilot
         : left <= 0 || scene.t > scene.of - 2 || motion.speed > most ? { throttle: 0, brake: 1, steer: pilot.steer }
           : { ...pilot, throttle: motion.speed < most * 0.7 ? pilot.throttle : 0 };
+    } else if (road.thrown || road.chase) {
+      // Nobody drives off without her. The brake only while it is still rolling: held at a standstill it is reverse.
+      input = { throttle: 0, brake: motion.forward > 8 ? 1 : 0, steer: 0 };
     } else if (this.leadAcceptsInput() && !s.paused) {
       input = this.sledInput ?? sledAssist(p.pos, sled.facing, motion.speed, this.input, null, false);
     } else input = { throttle: 0, brake: 0.4, steer: 0 };
+    const was = motion.status;
     // Down, or wedged in the timber going nowhere: the sled is stood back on the road, and the time is what it costs.
     const here = wayAt(motion.x, motion.y);
     const stuck = motion.status === 'crashed' || motion.status === 'tipped' || motion.status === 'bogged'
@@ -5071,12 +5110,17 @@ export class HeliDropSim extends MissionSim {
       road.down += dt;
       if (road.down >= ROAD_RUN.reset || scene) this.resetRoadSled(way);
     } else road.down = 0;
+    road.throttle = input.throttle;
     const { events, moved } = stepSnowmobile(motion, input, this.roadSled(), dt);
     sled.pos = p.pos = { x: motion.x, y: motion.y };
     sled.facing = p.facing = { x: Math.cos(motion.heading), y: Math.sin(motion.heading) };
     p.moving = moved > 0.01;
-    s.moxie.aboard = true;
-    s.moxie.pos = { ...p.pos };
+    // A hard crash throws her off the back.
+    const down = motion.status === 'crashed' || motion.status === 'tipped';
+    if (down && was !== 'crashed' && was !== 'tipped' && !scene && !road.thrown && !road.chase && road.speed >= ROAD_RUN.toss.speed) this.tossMoxie(motion.heading);
+    if (road.chase) this.stepSquirrelBreak(dt);
+    else this.stepThrown(dt, scene !== null);
+    this.stepRoadSquirrels(dt, way, motion.heading);
     for (const e of events) this.roadSledEvent(e);
     const fix = wayAt(motion.x, motion.y);
     road.s = fix.s;
@@ -5092,6 +5136,235 @@ export class HeliDropSim extends MissionSim {
     else road.back += dt;
     if (way === 1 && road.s >= road.of - ROAD_RUN.arrive) this.startScene('arrive');
     else if (way === -1 && road.s <= ROAD_RUN.arrive) this.startScene('home');
+  }
+
+  /** Thrown off the back in a crash: she lands clear of the sled, in the snow beside the way it was going. */
+  private tossMoxie(heading: number): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    const T = ROAD_RUN.toss;
+    const side = road.falls % 2 ? -1 : 1;
+    const from = { ...s.player.pos };
+    const to = { x: from.x + Math.cos(heading) * T.far * 0.8 - Math.sin(heading) * T.far * 0.6 * side, y: from.y + Math.sin(heading) * T.far * 0.8 + Math.cos(heading) * T.far * 0.6 * side };
+    road.falls++;
+    road.tossed++;
+    road.thrown = { t: 0, from, to };
+    this.emit({ kind: 'moxie', cue: 'bark' });
+    const last = road.falls >= T.falls;
+    this.toast(last ? `Moxie was thrown off again: ${road.falls} times. She has had enough of the sled` : `Moxie was thrown off! Fall ${road.falls} of ${T.falls}: at ${T.falls} she is off after squirrels`, 'warn');
+    this.say('Lead', last ? 'Moxie? Come on, girl… No. She’s not having it. Squirrels, then.' : road.falls === 1 ? 'Moxie! Sorry, girl. Up you get.' : 'Again! I’m sorry, Moxie. Easy now, up you get.', 'warn');
+    this.log('crew', `Moxie thrown off the sled in a crash (${road.falls} of ${T.falls}).`);
+  }
+
+  /**
+   * Moxie and the sled, each step of a drive: on the back of it, or thrown clear and on her way back. She flies,
+   * lands, shakes it off, barks at whoever was driving and runs back to hop on once the sled is stood up. After the
+   * last fall she stays where she is.
+   */
+  private stepThrown(dt: number, scene: boolean): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    const m = s.moxie;
+    const th = road.thrown;
+    if (!th || scene) {
+      if (th) road.thrown = null;
+      m.aboard = true;
+      m.pos = { ...s.player.pos };
+      m.height = undefined;
+      return;
+    }
+    const T = ROAD_RUN.toss;
+    const before = th.t;
+    th.t += dt;
+    const fly = 0.75;
+    m.aboard = false;
+    if (th.t < fly) {
+      const k = th.t / fly;
+      m.pos = { x: th.from.x + (th.to.x - th.from.x) * k, y: th.from.y + (th.to.y - th.from.y) * k };
+      m.height = 16 * 4 * k * (1 - k) + 8 * (1 - k);
+      m.moving = true;
+    } else {
+      m.height = undefined;
+      // Sat in the snow telling the driver what she thinks, then back to the sled at a run.
+      const back = Math.max(0, Math.min(1, (th.t - (T.off - 1)) / 0.85));
+      const sled = s.player.pos;
+      m.pos = { x: th.to.x + (sled.x - th.to.x) * back, y: th.to.y + (sled.y - th.to.y) * back };
+      m.moving = back > 0 && back < 1;
+      const d = Math.hypot(sled.x - m.pos.x, sled.y - m.pos.y) || 1;
+      m.facing = { x: (sled.x - m.pos.x) / d, y: (sled.y - m.pos.y) / d };
+      if (before < 1.3 && th.t >= 1.3) {
+        this.emit({ kind: 'moxie', cue: 'bark' });
+        // The last straw: she is not coming back until she has had her squirrels.
+        if (road.falls >= T.falls) {
+          this.startSquirrelBreak();
+          return;
+        }
+      }
+    }
+    const up = s.snowmobile.motion?.status === 'riding';
+    if (th.t >= T.off && up) {
+      road.thrown = null;
+      m.aboard = true;
+      m.pos = { ...s.player.pos };
+      m.moving = false;
+      this.emit({ kind: 'vehicle', what: 'mount' });
+      this.toast('Moxie is back on. Go easy', 'info');
+    }
+  }
+
+  /**
+   * Thrown off for the last time, she will not ride until she has put squirrels up trees: the player is Moxie, in the
+   * timber beside the road, and the sled waits. The snowcat's clock does not.
+   */
+  private startSquirrelBreak(): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    const m = s.moxie;
+    const at = road.thrown?.to ?? m.pos;
+    road.thrown = null;
+    road.chase = { treed: 0, need: ROAD_RUN.toss.chase, t: 0 };
+    road.breaks++;
+    m.aboard = false;
+    m.pos = { ...at };
+    m.height = undefined;
+    m.moving = false;
+    m.state = 'heel';
+    m.cue = 'After squirrels';
+    const hunt = this.roadHunt();
+    hunt.chase = null;
+    // Whatever the sled put up a tree near here comes down: there has to be something to chase.
+    // (and one on its way up one is not hers to count.)
+    for (const q of hunt.squirrels) {
+      if (dist(q.pos, m.pos) > 1100) continue;
+      if (q.mode !== 'forage' && q.mode !== 'tunnel') comeDown(q);
+      // None of them starts with its back against a trunk or under her feet: each has to be run down.
+      const from = sub(q.pos, m.pos);
+      const gap = length(from);
+      if (gap < 150) q.pos = add(m.pos, scale(gap > 1 ? normalize(from) : { x: 1, y: 0 }, 150));
+    }
+    this.settleDog();
+    this.startAs('moxie');
+    this.moxieLast = { ...m.pos };
+    this.toast(`Moxie will not ride. Tree ${road.chase.need} squirrels and she will get back on`, 'warn');
+    this.log('crew', `Moxie off the sled after ${ROAD_RUN.toss.falls} falls: a squirrel break (${road.breaks}).`);
+  }
+
+  /** The break, each step: Moxie under the player's hands, the squirrels minding her and not the sled. */
+  private stepSquirrelBreak(dt: number): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    const chase = road.chase;
+    if (!chase) return;
+    chase.t += dt;
+    s.moxie.aboard = false;
+    this.stepMoxie(dt);
+    const hunt = this.roadHunt();
+    hunt.seconds += dt;
+    this.stepQuarry(hunt, dt, true, false);
+  }
+
+  /** One of hers is up a tree. Three, and she is ready to ride. */
+  private breakTreed(kind: Squirrel['kind']): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    const chase = road.chase;
+    if (!chase) return;
+    chase.treed++;
+    s.moxie.barkAge = 0;
+    this.emit({ kind: 'moxie', cue: 'bark' });
+    if (chase.treed < chase.need) {
+      this.toast(`Treed a ${SQUIRRELS[kind].name.toLowerCase()} · ${chase.treed} of ${chase.need}`, 'good');
+      return;
+    }
+    // Back to the sled at a run, and on.
+    const cost = chase.t;
+    road.chase = null;
+    road.falls = 0;
+    this.roadHunt().chase = null;
+    this.startAs('lead');
+    road.thrown = { t: ROAD_RUN.toss.off - 1, from: { ...s.moxie.pos }, to: { ...s.moxie.pos } };
+    s.moxie.cue = 'Back to the sled';
+    this.toast(`${chase.need} squirrels treed: Moxie will ride again · ${pointClock(cost)} lost`, 'good');
+    this.say('Lead', 'Happy now? Good girl. Up you get: we have people to find.', 'good');
+    this.log('crew', `Moxie treed ${chase.need} squirrels in ${pointClock(cost)} and got back on the sled.`);
+  }
+
+  /** The squirrels along the road, planted once and kept for the way home. */
+  private roadHunt(): HuntState {
+    const hd = this.hd;
+    if (hd.hunt?.road) return hd.hunt;
+    if (!this.roadCritters) {
+      this.roadCritters = plantSquirrels(this.scenario.seed, 300, roadLine(60), this.valleyHuntGround(), ROAD_RUN.critters.population, 0);
+      for (const q of this.roadCritters) this.critterAlong.set(q.id, wayAt(q.home.x, q.home.y).s);
+    }
+    hd.hunt = {
+      lap: 0, bonus: true, seconds: 0, left: hd.point?.left ?? 0, over: false, frenzy: false, squirrels: this.roadCritters, treed: 0, rocks: [], flags: 0,
+      scent: { strength: 0, id: null, toward: null, distance: null, under: false }, chase: null, leadAt: null, called: false, road: true,
+    };
+    return hd.hunt;
+  }
+
+  /**
+   * The squirrels and the sled. They go about their business in the timber; one that the sled is bearing down on
+   * bolts for a tree on its own side of the road and goes up it; every so often one is sat out on the road ahead,
+   * and darts off as the sled comes; and once the sled is well gone they come down again. During Moxie's break
+   * they mind her and not the sled (see stepSquirrelBreak).
+   */
+  private stepRoadSquirrels(dt: number, way: 1 | -1, heading: number): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    if (road.chase) return;
+    const hunt = this.roadHunt();
+    const C = ROAD_RUN.critters;
+    const world = this.valleyHuntGround();
+    const sled = s.player.pos;
+    hunt.seconds += dt;
+    for (const e of stepSquirrels(hunt.squirrels, null, world, dt, hunt.seconds, [sled])) {
+      if (e.kind !== 'treed') this.emit({ kind: 'hunt', cue: e.kind, at: e.at });
+    }
+    const dir = { x: Math.cos(heading), y: Math.sin(heading) };
+    const speed = road.speed;
+    const reach = C.reach + speed * C.perSpeed;
+    for (const q of hunt.squirrels) {
+      const rel = sub(q.pos, sled);
+      const far = Math.abs(rel.x) + Math.abs(rel.y);
+      if (q.mode === 'treed') {
+        if (far > C.down * 1.4 && dist(q.pos, sled) > C.down) comeDown(q);
+        continue;
+      }
+      if (speed < 30 || far > reach + C.side || (q.mode !== 'forage' && q.mode !== 'alert' && q.mode !== 'flee')) continue;
+      const along = rel.x * dir.x + rel.y * dir.y;
+      const lat = rel.y * dir.x - rel.x * dir.y;
+      if (along < -40 || along > reach || Math.abs(lat) > C.side) continue;
+      // Off to its own side of the road: away from the way the sled is going, toward the tree it lives by.
+      const home = sub(q.home, q.pos);
+      const side = length(home) > 25 ? normalize(home) : scale({ x: -dir.y, y: dir.x }, lat === 0 ? (q.id % 2 ? 1 : -1) : Math.sign(lat));
+      sendUpTree(q, sub(q.pos, scale(side, 60)), world);
+      this.emit({ kind: 'hunt', cue: 'bolt', at: { ...q.pos } });
+    }
+    // One out on the road ahead, now and then.
+    if (road.scene || speed < C.dart.least) return;
+    this.dartIn -= dt;
+    if (this.dartIn > 0) return;
+    const rng = stream(this.scenario.seed, `road-dart-${this.darts++}`);
+    this.dartIn = rng.range(C.dart.every[0], C.dart.every[1]);
+    const from = road.s + way * C.dart.ahead[0];
+    const to = road.s + way * C.dart.ahead[1];
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    const q = hunt.squirrels.find((c) => {
+      const at = this.critterAlong.get(c.id) ?? -1;
+      return c.mode === 'forage' && at >= lo && at <= hi && at > 200 && at < road.of - 200;
+    });
+    if (!q) return;
+    const spot = roadPoint(this.critterAlong.get(q.id) as number);
+    const off = rng.range(-0.55, 0.55) * ROAD.packed;
+    q.pos = { x: spot.pos.x - spot.tangent.y * off, y: spot.pos.y + spot.tangent.x * off };
+    q.goal = null;
+    q.height = 0;
+    q.t = 0;
+    q.left = 30;
+    q.moving = false;
   }
 
   private resetRoadSled(way: 1 | -1): void {
@@ -5389,8 +5662,8 @@ export class HeliDropSim extends MissionSim {
     road.leg = 'done';
     road.scene = null;
     road.speed = 0;
-    road.result = { out: road.out, back: road.back, flights: road.flights, resets: road.resets, topSpeed: road.topSpeed, distracted: road.distracted, bonus: p.result?.bonus?.treed ?? 0 };
-    this.log('crew', `Back at the resort: ${pointClock(road.out)} out, ${pointClock(road.back)} home.`);
+    road.result = { out: road.out, back: road.back, flights: road.flights, resets: road.resets, topSpeed: road.topSpeed, distracted: road.distracted, bonus: p.result?.bonus?.treed ?? 0, falls: road.tossed, breaks: road.breaks };
+    this.log('crew', `Back at the resort: ${pointClock(road.out)} out, ${pointClock(road.back)} home${road.breaks ? `; ${road.breaks} squirrel ${road.breaks === 1 ? 'break' : 'breaks'} for Moxie` : ''}.`);
     this.finishTrip();
   }
 
@@ -5481,6 +5754,7 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     if (hd.leadAboard || hd.moxieAboard) return 'Everyone is in the helicopter';
     if (hd.road?.scene) return 'Not now';
+    if (hd.road?.chase) return 'Moxie is after squirrels: three up trees and she will ride again';
     if (hd.road && hd.stage !== 'descent') return 'The Lead is driving, and Moxie is holding on';
     if (hd.point) {
       // On the debris either of them is the player's at any moment, sled or no sled.

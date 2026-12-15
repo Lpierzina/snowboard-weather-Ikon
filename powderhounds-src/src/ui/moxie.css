@@ -256,3 +256,33 @@ html[data-input='gamepad'] .mox__keys {
 .hud--touch.hud--landscape .mox--line {
   max-width: 100%;
 }
+/* On a phone on its side the ring round her says it in words already: the strip keeps to one row, clear of the ring. */
+.hud--touch.hud--landscape.hud--scent .mox--line .mox__status {
+  display: none;
+}
+/* The search map on a phone: small, down the left edge between the folded panel and the stick, the note under it left
+   off. With the panel open there is no room for it, so it waits. */
+.hud--searchmap .hud-right > .minimap.minimap--wild {
+  position: absolute;
+  top: 58px;
+  left: 2px;
+  right: auto;
+  width: 84px !important;
+  height: auto;
+  opacity: 0.92;
+}
+/* Held upright the messages take the top, so it sits at the right edge just over her status strip. */
+.hud--searchmap.hud--portrait .hud-right > .minimap.minimap--wild {
+  top: auto;
+  left: auto;
+  right: 2px;
+  bottom: 172px;
+}
+.hud--searchmap .minimap--wild .minimap__zoom,
+.hud--searchmap .minimap--wild .minimap__canvas {
+  width: 80px;
+  height: 120px;
+}
+.hud--searchmap .minimap--wild .minimap__note {
+  display: none;
+}

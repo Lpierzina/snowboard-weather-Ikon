@@ -379,6 +379,28 @@ function toTree(s: Squirrel, dog: Vec, world: HuntWorld): void {
   s.goal = tree ? { ...tree.pos } : null;
 }
 
+/** Something other than Moxie has frightened it (a sled on the road): straight for a tree away from `from`, and up it. */
+export function sendUpTree(s: Squirrel, from: Vec, world: HuntWorld): void {
+  toTree(s, from, world);
+}
+
+/** A squirrel that went up a tree with nobody after it comes down again and goes back to what it was doing. */
+export function comeDown(s: Squirrel): void {
+  const tree = s.tree;
+  if (tree) s.pos = { x: tree.pos.x + Math.cos(s.side) * (tree.r + 5), y: tree.pos.y + Math.sin(s.side) * (tree.r + 5) };
+  s.mode = 'forage';
+  s.t = 0;
+  s.tree = null;
+  s.goal = null;
+  s.climbed = 0;
+  s.up = 0;
+  s.height = 0;
+  s.left = 1;
+  s.nerve = 0;
+  s.treedAt = null;
+  s.moving = false;
+}
+
 /**
  * Ground it will run to: open, and with a tree near enough to make for. One of the snowfields will be anywhere the
  * timber is in reach.

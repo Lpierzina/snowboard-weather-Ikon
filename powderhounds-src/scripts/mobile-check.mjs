@@ -1,6 +1,6 @@
 // The picture on a phone and on a tablet: is the action in view, or are the menus on it?
 //
-//   CHROME=/opt/pw-browsers/chromium node scripts/mobile-check.mjs [--url http://127.0.0.1:5173/powderhounds/] [--out dir] [--only road,moxie,point,shift] [--sizes phone-upright,phone-side,tablet-side,tablet-upright]
+//   CHROME=/opt/pw-browsers/chromium node scripts/mobile-check.mjs [--url http://127.0.0.1:5173/powderhounds/] [--out dir] [--only road,moxie,point,tomas,tracks,shift] [--sizes phone-upright,phone-side,tablet-side,tablet-upright]
 //
 // Each episode is started by touch at a phone upright, a phone on its side and a tablet each way up, and taken to
 // the part where something is happening: the sled on the road, Moxie hunting, Moxie at the slide, the shift on the
@@ -16,7 +16,7 @@ import { chromium } from 'playwright-core';
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
 const URL = arg('url', 'http://127.0.0.1:5173/powderhounds/');
 const OUT = arg('out', '');
-const ONLY = arg('only', 'road,moxie,point,shift').split(',');
+const ONLY = arg('only', 'road,moxie,point,tomas,tracks,shift').split(',');
 const WANT = arg('sizes', '') ? arg('sizes', '').split(',') : null;
 const SIZES = [
   { key: 'phone-upright', width: 390, height: 844, layout: 'portrait', most: 0.45 },
@@ -38,7 +38,8 @@ function ok(cond, what, detail = '') {
  * What the HUD stands on. Every box in it that is drawn (a panel with a background, a button, a bar) is laid on a
  * grid of the screen: the share of the grid under one is the cover, and `middle` is the share of the middle of the
  * picture (the middle 40% across, from 35% to 70% down) that is under one.
- * A toast is on the screen for three or four seconds and is counted in the cover, but not against the middle:
+ * A toast is on the screen for three or four seconds, and the arrow that points the way moves with the view; both are
+ * counted in the cover, but not against the middle:
  * what must stay off the middle is what stays.
  */
 const cover = (page) =>
@@ -54,7 +55,7 @@ const cover = (page) =>
       const r = el.getBoundingClientRect();
       if (r.width < 4 || r.height < 4 || r.right <= 0 || r.bottom <= 0 || r.left >= W || r.top >= H) continue;
       if (r.width >= W * 0.98 && r.height >= H * 0.98) continue; // A full-screen tint is weather, not a menu.
-      boxes.push({ l: r.left, t: r.top, r: r.right, b: r.bottom, passing: el.closest('.hud-toasts') !== null, who: el.className?.toString().split(' ')[0] || el.tagName });
+      boxes.push({ l: r.left, t: r.top, r: r.right, b: r.bottom, passing: el.closest('.hud-toasts, .hud-edges') !== null, who: el.className?.toString().split(' ')[0] || el.tagName });
     }
     let all = 0, mid = 0, midOf = 0;
     const on = new Map();
@@ -111,6 +112,35 @@ async function fold(page, size, what) {
   ok(await page.locator('.heli--fold.is-open').count() === 0, `${what}: and another folds it again`);
 }
 
+/** Riding, the thumb has a Jump button and a Brake; Jump pressed at speed puts the rider in the air. */
+async function jump(ctx, page, what) {
+  const stick = await page.locator('.stick').boundingBox();
+  const cdp = await ctx.newCDPSession(page);
+  const points = [{ x: stick.x + stick.width / 2, y: stick.y + stick.height / 2, id: 1, radiusX: 9, radiusY: 9, force: 1 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points });
+  points[0] = { ...points[0], y: points[0].y - stick.height * 0.4 };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points });
+  const going = await page.waitForFunction(() => (window.__powderhoundsFixture.state.player.ride?.speed ?? 0) > 40, null, { timeout: 8000 }).then(() => true, () => false);
+  ok(going, `${what}: the stick held up and the rider goes`, await page.evaluate(() => { const st = window.__powderhoundsFixture.state; return `speed ${Math.round(st.player.ride?.speed ?? -1)}, ${st.player.mode}${st.player.hike ? ', hiking' : ''}${st.paused ? ', paused' : ''}, hint: ${document.querySelector('.hint')?.textContent?.slice(0, 50) ?? 'none'}`; }));
+  const j = await page.locator('.deck [data-act="ride-jump"]').boundingBox().catch(() => null);
+  const b = await page.locator('.deck [data-act="brake"]').boundingBox().catch(() => null);
+  ok(!!j && Math.min(j.width, j.height) >= 48, `${what}: Jump is a button a thumb can press`, j ? `${Math.round(j.width)}x${Math.round(j.height)}` : 'missing');
+  ok(!!b && Math.min(b.width, b.height) >= 48, `${what}: Brake is a button a thumb can hold`, b ? `${Math.round(b.width)}x${Math.round(b.height)}` : 'missing');
+  if (j) {
+    // What the sim made of the press is read from the sim itself: on software rendering a small pop can begin and end inside one drawn frame.
+    await page.evaluate(() => { const sim = window.__powderhoundsFixture; window.__jumped = false; for (const name of ['requestRideTrick', 'requestRideA', 'requestRidePop']) { const was = sim[name].bind(sim); sim[name] = (...a) => { const r = was(...a); if (r) window.__jumped = true; return r; }; } });
+    // The second thumb, with the first still on the stick.
+    points.push({ x: j.x + j.width / 2, y: j.y + j.height / 2, id: 2, radiusX: 9, radiusY: 9, force: 1 });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points });
+    await page.waitForTimeout(80);
+    points.pop();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: points });
+    const air = await page.waitForFunction(() => window.__jumped || !!window.__powderhoundsFixture.state.player.ride?.air, null, { timeout: 2500 }).then(() => true, () => false);
+    ok(air, `${what}: a touch on Jump with the stick held and the rider jumps`, await page.evaluate(() => { const r = window.__powderhoundsFixture.state.player.ride; return `speed ${Math.round(r?.speed ?? -1)}, ${document.querySelector('.deck [data-act="ride-jump"]')?.textContent}`; }));
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 for (const size of SIZES) {
   if (WANT && !WANT.includes(size.key)) continue;
   console.log(`\n${size.key} (${size.width} x ${size.height})`);
@@ -121,13 +151,20 @@ for (const size of SIZES) {
     await page.evaluate(() => window.__powderhoundsFixture.skipScene());
     await page.waitForTimeout(1200);
     await hints();
-    // A thumb on the stick, pushed up: the throttle.
+    // Two thumbs: the right one holds the Gas pedal, the left one is on the stick, which only steers.
     const stick = await page.locator('.stick').boundingBox();
+    const gas = await page.locator('[data-act="gas"]').boundingBox();
+    const brakeBox = await page.locator('.deck--pedals [data-act="brake"]').boundingBox();
+    ok(!!gas && !!brakeBox && Math.min(gas.width, gas.height, brakeBox.width, brakeBox.height) >= 48, 'Road: Gas and Brake are pedals a thumb can hold', gas && brakeBox ? `${Math.round(gas.width)}x${Math.round(gas.height)} and ${Math.round(brakeBox.width)}x${Math.round(brakeBox.height)}` : 'missing');
     const cdp = await ctx.newCDPSession(page);
-    const thumb = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: stick.x + stick.width / 2, y, id: 1, radiusX: 9, radiusY: 9, force: 1 }] });
-    await thumb('touchStart', stick.y + stick.height / 2);
-    for (let i = 1; i <= 6; i++) await thumb('touchMove', stick.y + stick.height / 2 - i * 9);
+    const points = { gas: { x: gas.x + gas.width / 2, y: gas.y + gas.height / 2, id: 2, radiusX: 9, radiusY: 9, force: 1 } };
+    const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: Object.values(points) });
+    await touch('touchStart');
+    // The stick pushed straight up does nothing on its own: it is the pedal that goes.
+    points.stick = { x: stick.x + stick.width / 2, y: stick.y + stick.height / 2, id: 1, radiusX: 9, radiusY: 9, force: 1 };
+    await touch('touchStart');
     await page.waitForTimeout(1300);
+    const thumb = async (type) => { if (type === 'touchEnd') { await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] }); } };
     ok(await page.evaluate(() => window.__powderhoundsFixture.hd.stage === 'road-out' && window.__powderhoundsFixture.hd.road.speed > 5), 'Road: the sled is under way');
     await shot('road');
     clear(await cover(page), size, 'Road');
@@ -147,11 +184,15 @@ for (const size of SIZES) {
     await ctx.close();
   }
 
-  for (const [key, seed, name] of [['moxie', 'HELI-DROP-MOXIE', 'Day off'], ['point', 'HELI-DROP-POINT', 'Takes Point']]) {
+  for (const [key, seed, name] of [['moxie', 'HELI-DROP-MOXIE', 'Day off'], ['point', 'HELI-DROP-POINT', 'Takes Point'], ['tomas', 'HELI-DROP-TOMAS', 'Keep Up with Tomas']]) {
     if (!ONLY.includes(key)) continue;
     const { ctx, page, errors, shot, hints } = await open(size, seed);
     await hints();
-    await page.evaluate(() => { const sim = window.__powderhoundsFixture; sim.loadUp(); for (let t = 0; t < 500 * 30 && sim.hd.stage !== 'descent'; t++) sim.step(1 / 30); for (let t = 0; t < 60; t++) sim.step(1 / 30); sim.dismissExplanation(); });
+    if (key === 'tomas') {
+      // Tomas's day has no guests to load: Moxie readied, the briefing, aboard, and the flight skipped as its button skips it.
+      await page.evaluate(() => { const sim = window.__powderhoundsFixture; const st = sim.state; const hd = sim.hd; for (let i = 0; i < 5; i++) sim.dismissExplanation(); st.player.pos = { x: st.moxie.pos.x + 10, y: st.moxie.pos.y }; sim.readyMoxie(); sim.dismissExplanation(); st.player.pos = { x: hd.heli.pos.x - 60, y: hd.heli.pos.y + 30 }; sim.takeBriefing(); sim.dismissExplanation(); sim.board(); sim.dismissExplanation(); });
+      for (let i = 0; i < 120; i++) { const stage = await page.evaluate(() => { const sim = window.__powderhoundsFixture; sim.dismissExplanation(); if (!sim.checkSkip()) sim.skipFlight(); return sim.hd.stage; }); if (stage === 'descent') break; await page.waitForTimeout(1000); }
+    } else await page.evaluate(() => { const sim = window.__powderhoundsFixture; sim.loadUp(); for (let t = 0; t < 500 * 30 && sim.hd.stage !== 'descent'; t++) sim.step(1 / 30); for (let t = 0; t < 60; t++) sim.step(1 / 30); sim.dismissExplanation(); });
     // Long enough for what was said on the way up to have gone from the screen.
     await page.waitForTimeout(5200);
     await hints();
@@ -160,6 +201,44 @@ for (const size of SIZES) {
     await shot('descent');
     clear(await cover(page), size, name);
     await fold(page, size, name);
+    if (key === 'tomas') { await jump(ctx, page, 'Keep Up with Tomas'); await shot('riding'); clear(await cover(page), size, 'Keep Up with Tomas, riding'); }
+    ok(errors.length === 0, `${name}: no page errors`, errors.join(' | '));
+    await ctx.close();
+  }
+
+  if (ONLY.includes('tracks')) {
+    const name = 'First Tracks';
+    const { ctx, page, errors, shot, hints } = await open(size, 'FIRST-TRACKS-1001');
+    await page.locator('[data-act="close-overlay"]').tap({ timeout: 3000 }).catch(() => {});
+    await hints();
+    await page.waitForTimeout(600);
+    await shot('base');
+    const stage = () => page.evaluate(() => window.__powderhoundsFixture.day.stage);
+    // The first chair: the button the game offers at the lift, pressed with a thumb.
+    const board = page.locator('.deck [data-act="interact"], .deck .action--main').first();
+    const bb = await board.boundingBox().catch(() => null);
+    ok(!!bb && Math.min(bb.width, bb.height) >= 48, `${name}: the chair is one button a thumb can press`, bb ? `${Math.round(bb.width)}x${Math.round(bb.height)}` : 'no button');
+    if (bb) await board.tap();
+    await page.waitForTimeout(800);
+    if ((await stage()) === 'base') await page.evaluate(() => window.__powderhoundsFixture.interact());
+    await page.evaluate(() => { const sim = window.__powderhoundsFixture; for (let i = 0; i < 60 * 30 && sim.day.stage !== 'choose-line'; i++) sim.step(1 / 30); });
+    await page.waitForTimeout(2500);
+    await hints();
+    ok((await stage()) === 'choose-line', `${name}: at the top, choosing a line`, await stage());
+    await shot('top');
+    const lines = await page.evaluate(() => Array.from(document.querySelectorAll('.day-off button')).map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent.trim().slice(0, 24), w: Math.round(r.width), h: Math.round(r.height) }; }).filter((b) => b.w > 0));
+    ok(lines.length > 0 && lines.every((b) => b.h >= 40), `${name}: the lines are buttons a thumb can press`, JSON.stringify(lines).slice(0, 300));
+    await page.evaluate(() => window.__powderhoundsFixture.selectLine('homeward'));
+    await page.waitForTimeout(1500);
+    await hints();
+    await page.waitForTimeout(400);
+    await shot('riding');
+    clear(await cover(page), size, name);
+    await jump(ctx, page, name);
+    await shot('riding-2');
+    const st = await page.locator('.stick').boundingBox();
+    const deckBoxes = await page.evaluate(() => Array.from(document.querySelectorAll('.deck button')).map((b) => { const r = b.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; }));
+    ok(!!st && deckBoxes.every((b) => b.l >= st.x + st.width || b.t >= st.y + st.height || b.b <= st.y), `${name}: no button reaches under the stick`);
     ok(errors.length === 0, `${name}: no page errors`, errors.join(' | '));
     await ctx.close();
   }

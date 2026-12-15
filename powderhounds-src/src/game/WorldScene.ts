@@ -31,6 +31,7 @@ import type { Surface } from '../sim/snow';
 import { SNOW } from '../sim/snow';
 import { TIMBERLINE, timberlineShut } from '../sim/timberline';
 import type { DogGait } from '../sim/control';
+import type { HeliDropState } from '../sim/heli-drop';
 import type { MissionState, Phase, RiderKind, SimEvent, TourState, ZoneStatus } from '../sim/types';
 import type { Frame } from './art/atlas';
 import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
@@ -61,6 +62,7 @@ import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { SpeedSnow } from './speed-snow';
+import { stepDogRide } from './chase/dog-ride';
 import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
 import { towStrap } from '../sim/snowmobile-recovery';
@@ -590,6 +592,10 @@ export class WorldScene extends Phaser.Scene {
   private speedCanvas: HTMLCanvasElement | null = null;
   private readonly speedSnow = new SpeedSnow();
   private speedShow = 0;
+  /** Moxie on the back of the sled: how far she is leaning with it now (dog-ride.ts), and the speed it was last seen at. */
+  private dogRide = { lean: 0, tip: 0, squat: 0 };
+  private dogRideSpeed = 0;
+  private dogRideAcc = 0;
   private flurryFlakes: { x: number; y: number; speed: number; rise: number; size: number }[] = [];
   private cloudShade: Img[] = [];
   private ropeSignature = '';
@@ -1516,6 +1522,7 @@ export class WorldScene extends Phaser.Scene {
     const solid = (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
     // Over the snow in a leap, or under it (negative) in a dive: the solid dog is drawn there, and the snow hides her.
     const jump = m.height ?? (played ? d.jumpHeight : 0);
+    const rideDt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
     if (solid) {
       chase.mesh.build({
         gait: sledDog ? 'sit' : this.chaseGait(s),
@@ -1530,6 +1537,10 @@ export class WorldScene extends Phaser.Scene {
         // The dog is drawn at the size people are against the mountain; on the sled's rack she sits as she always has.
         scale: sledDog ? 1 : FIGURE.follow * FIGURE.dog,
         trick: d.trick ? { id: d.trick.id, k: dogTrickProgress(d.trick), dir: d.trick.dir } : null,
+        ride: sledDog && motion ? (this.dogRide = stepDogRide(this.dogRide, {
+          steer: motion.steer, pace: Math.abs(motion.forward) / SNOWMOBILE_MODE[motion.mode].topSpeed, roll: clamp(motion.roll, -.68, .68), wheelie: motion.wheelie ?? 0,
+          accel: this.dogRideAccel(motion.forward, rideDt), suspension: pose?.suspension ?? 0, airborne: motion.status === 'airborne',
+        }, rideDt, reduced)) : null,
       });
     }
     // The riders' picture is repainted as they change pose: it goes across again whenever it has been.
@@ -2937,21 +2948,10 @@ export class WorldScene extends Phaser.Scene {
         map: app.view === 'ops',
       });
       app.perf.wildDrawn = this.wild?.drawn ?? 0;
-      if (hd.hunt) {
-        this.huntView ??= new HuntView({
-          sprite: (name, x, y, depth) => this.sprite(name, x, y, depth),
-          setFrame: (img, name) => this.setFrame(img, name),
-          raise: (img, height) => void (height > 0 ? this.lifted.set(img, height) : this.lifted.delete(img)),
-          place: (img, at) => void (at ? this.aloft.set(img, at) : this.aloft.delete(img)),
-          lay: (img) => void this.groundArt.add(img),
-          seen: (facing) => this.seenFacing(facing),
-        });
-        this.huntView.sync({ hunt: hd.hunt, dt: frozen ? 0 : dt, time: this.animT, centre: s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos, still: app.settings.reducedMotion, size: this.actorScale() * this.figureSize() * (this.chasing ? SQUIRREL_FOLLOW : 1) });
-        app.perf.hunt = { squirrels: this.huntView.drawn, flags: this.huntView.flagged, solid: this.chasing ? this.squirrelsMeshed.size : 0 };
-      } else if (this.huntView) {
-        this.huntView.clear();
-        app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
-      }
+      this.syncHunt(hd, s, dt, frozen);
+    } else if (this.shownRegion === 'valley' && app.heli) {
+      // The squirrels along the road.
+      this.syncHunt(app.heli.hd, s, dt, frozen);
     } else if (this.huntView) {
       this.huntView.clear();
       app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
@@ -5979,6 +5979,33 @@ export class WorldScene extends Phaser.Scene {
     const blown = point && s.heliDrop?.region === 'wild' && point.phase !== 'standby' && point.phase !== 'over' ? rescueVeil(point.storm.k) * (1 - map) : 0;
     this.drawFlurry(Math.max(this.stepFlurry(dt), blown), dt, reduced);
     this.drawSpeedSnow(dt, reduced);
+  }
+
+  /** How hard the sled Moxie is sat on is gaining speed, smoothed, from one frame's speed to the next. */
+  /** The squirrels of a hunt, on whichever mountain it is on: drawn while there is one, cleared when there is not. */
+  private syncHunt(hd: HeliDropState, s: MissionState, dt: number, frozen: boolean): void {
+    const app = this.app;
+    if (hd.hunt) {
+      this.huntView ??= new HuntView({
+        sprite: (name, x, y, depth) => this.sprite(name, x, y, depth),
+        setFrame: (img, name) => this.setFrame(img, name),
+        raise: (img, height) => void (height > 0 ? this.lifted.set(img, height) : this.lifted.delete(img)),
+        place: (img, at) => void (at ? this.aloft.set(img, at) : this.aloft.delete(img)),
+        lay: (img) => void this.groundArt.add(img),
+        seen: (facing) => this.seenFacing(facing),
+      });
+      this.huntView.sync({ hunt: hd.hunt, dt: frozen ? 0 : dt, time: this.animT, centre: s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos, still: app.settings.reducedMotion, size: this.actorScale() * this.figureSize() * (this.chasing ? SQUIRREL_FOLLOW : 1) });
+      app.perf.hunt = { squirrels: this.huntView.drawn, flags: this.huntView.flagged, solid: this.chasing ? this.squirrelsMeshed.size : 0 };
+    } else if (this.huntView) {
+      this.huntView.clear();
+      app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
+    }
+  }
+
+  private dogRideAccel(speed: number, dt: number): number {
+    if (dt > 0) this.dogRideAcc += ((speed - this.dogRideSpeed) / dt - this.dogRideAcc) * Math.min(1, dt * 6);
+    this.dogRideSpeed = speed;
+    return this.dogRideAcc;
   }
 
   /** The snow the sled drives into on the Valley Road: only from the follow camera, only while the road is being driven. */

@@ -2,6 +2,10 @@
 // short cut, the creek is painted as water, two of the four in the tree wells left something showing above the snow,
 // and Moxie's ring is a different colour for a squirrel than for a person.
 import { describe, expect, it } from 'vitest';
+import { SLED_STICK, touchSledInput } from '../src/app/touch';
+import { DogMesh } from '../src/game/chase/dog';
+import { DOG_RIDE, dogRideTarget, stepDogRide } from '../src/game/chase/dog-ride';
+import { sledAssist } from '../src/sim/snowmobile-assist';
 import type { App } from '../src/app/app';
 import { SPEED_SNOW, SpeedSnow, type SpeedSnowInput } from '../src/game/speed-snow';
 import { roadHud } from '../src/ui/road-panel';
@@ -362,4 +366,276 @@ describe('the light snow the sled drives into', () => {
     expect(html).toMatch(/data-road-gauge data-surge="up"/);
     expect(html).toMatch(/roadhud__needle" style="width:\d/);
   }, 60_000);
+});
+
+describe('Moxie on the back of the sled', () => {
+  const still = { steer: 0, pace: 0, roll: 0, wheelie: 0, accel: 0, suspension: 0, airborne: false };
+
+  it('moves with it: into a turn, back as it pulls, forward as it brakes, down into a landing and up in the air', () => {
+    expect(dogRideTarget(still)).toEqual({ lean: 0, tip: 0, squat: 0 });
+    const right = dogRideTarget({ ...still, steer: 1, pace: 1 });
+    const left = dogRideTarget({ ...still, steer: -1, pace: 1 });
+    expect(right.lean).toBeGreaterThan(0.2);
+    expect(left.lean).toBeCloseTo(-right.lean, 9);
+    // The same lock at a crawl is a smaller lean.
+    expect(dogRideTarget({ ...still, steer: 1, pace: 0.1 }).lean).toBeLessThan(right.lean * 0.5);
+    expect(dogRideTarget({ ...still, accel: DOG_RIDE.hard }).tip).toBeGreaterThan(0.15);
+    expect(dogRideTarget({ ...still, accel: -DOG_RIDE.hard }).tip).toBeLessThan(-0.15);
+    expect(dogRideTarget({ ...still, wheelie: 1 }).tip).toBeGreaterThan(0.2);
+    expect(dogRideTarget({ ...still, suspension: 0.8 }).squat).toBeCloseTo(0.8, 9);
+    expect(dogRideTarget({ ...still, airborne: true }).squat).toBeLessThan(0);
+    // Never further than a dog can lean and stay on.
+    const wild = dogRideTarget({ steer: 1, pace: 1, roll: 0.68, wheelie: 1, accel: 900, suspension: 1, airborne: false });
+    expect(Math.abs(wild.lean)).toBeLessThanOrEqual(DOG_RIDE.most);
+    expect(Math.abs(wild.tip)).toBeLessThanOrEqual(DOG_RIDE.most);
+  });
+
+  it('follows it a moment behind, takes a landing at once, and barely moves with reduced motion', () => {
+    let ride = { lean: 0, tip: 0, squat: 0 };
+    const turn = { ...still, steer: 1, pace: 1 };
+    ride = stepDogRide(ride, turn, 1 / 60);
+    expect(ride.lean).toBeGreaterThan(0);
+    expect(ride.lean).toBeLessThan(dogRideTarget(turn).lean * 0.3);
+    for (let i = 0; i < 60; i++) ride = stepDogRide(ride, turn, 1 / 60);
+    expect(ride.lean).toBeCloseTo(dogRideTarget(turn).lean, 2);
+    const landed = stepDogRide({ lean: 0, tip: 0, squat: 0 }, { ...still, suspension: 1 }, 1 / 30);
+    expect(landed.squat).toBeGreaterThan(0.5);
+    const calm = stepDogRide({ lean: 0, tip: 0, squat: 0 }, { ...turn, suspension: 1 }, 1 / 60, true);
+    expect(calm.squat).toBe(0);
+    expect(calm.lean).toBeLessThan(dogRideTarget(turn).lean * 0.5);
+  });
+
+  it('is drawn leaning: the same dog sat on the rack is somewhere else when the sled turns or lands', () => {
+    const build = (ride: { lean: number; tip: number; squat: number } | null): Float32Array => {
+      const mesh = new DogMesh();
+      mesh.build({ gait: 'sit', phase: 0, speed: 0, jump: 0, rise: 0, time: 1, heading: 0, reduced: false, ground: () => 0, scale: 1, ride });
+      return Float32Array.from(mesh.data.subarray(0, mesh.count * 9));
+    };
+    const top = (d: Float32Array): number => { let z = -Infinity; for (let i = 2; i < d.length; i += 9) z = Math.max(z, d[i]); return z; };
+    const side = (d: Float32Array): number => { let y = 0; for (let i = 1; i < d.length; i += 9) y += d[i]; return y / (d.length / 9); };
+    const rest = build({ lean: 0, tip: 0, squat: 0 });
+    expect(top(build({ lean: 0, tip: 0, squat: 1 }))).toBeLessThan(top(rest) - 1.5);
+    expect(top(build({ lean: 0, tip: 0, squat: -0.45 }))).toBeGreaterThan(top(rest) + 0.5);
+    const right = side(build({ lean: 0.3, tip: 0, squat: 0 }));
+    const left = side(build({ lean: -0.3, tip: 0, squat: 0 }));
+    expect(Math.abs(right - side(rest))).toBeGreaterThan(1);
+    expect(Math.sign(right - side(rest))).toBe(-Math.sign(left - side(rest)));
+  });
+});
+
+describe('Moxie thrown off the sled', () => {
+  /** On the road, past the opening scene, flat out toward the trees beside it: a hard crash. */
+  const crash = (sim: HeliDropSim): void => {
+    const r = sim.hd.road as RoadState;
+    const falls = r.falls;
+    // Up to speed down the road, then the bars hard over into the timber; if that comes to nothing, again.
+    let swerve = false;
+    let side = 1;
+    for (let t = 0; t < 150 && r.falls === falls && !r.chase; t += 1 / 30) {
+      const m = sim.state.snowmobile.motion;
+      if (m && !r.scene && !r.thrown) {
+        if (!swerve && m.status === 'riding' && m.speed > 240) swerve = true;
+        else if (swerve && (m.speed < 120 || m.status !== 'riding' && m.status !== 'airborne')) { swerve = false; side = -side; }
+        sim.setSnowmobileControls(swerve ? { throttle: 1, brake: 0, steer: side * 0.7 } : roadPilot(sim.state.player.pos, m.heading, m.speed, 1, 1));
+      }
+      sim.step(1 / 30);
+    }
+  };
+  const start = (): HeliDropSim => {
+    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    sim.skipScene();
+    return sim;
+  };
+
+  it('throws her clear in a hard crash, she barks, the sled waits, and she hops back on', () => {
+    const sim = start();
+    const r = sim.hd.road as RoadState;
+    const cues: string[] = [];
+    sim.drainEvents();
+    crash(sim);
+    for (const e of sim.drainEvents()) if (e.kind === 'moxie') cues.push(e.cue);
+    expect(r.falls).toBe(1);
+    expect(r.thrown).not.toBeNull();
+    expect(cues).toContain('bark');
+    expect(sim.state.moxie.aboard).toBe(false);
+    // Clear of the sled, and nobody drives off without her.
+    let far = 0;
+    let moved = 0;
+    const from = { ...sim.state.player.pos };
+    let t = 0;
+    for (; t < 8 && r.thrown; t += 1 / 30) {
+      sim.setSnowmobileControls({ throttle: 1, brake: 0, steer: 0 });
+      sim.step(1 / 30);
+      far = Math.max(far, dist(sim.state.moxie.pos, sim.state.player.pos));
+      if (sim.state.snowmobile.motion?.status === 'riding') moved = Math.max(moved, dist(sim.state.player.pos, from));
+    }
+    expect(far).toBeGreaterThan(ROAD_RUN.toss.far * 0.6);
+    expect(t).toBeGreaterThanOrEqual(ROAD_RUN.toss.off - 0.1);
+    expect(t).toBeLessThan(7);
+    expect(r.thrown).toBeNull();
+    expect(sim.state.moxie.aboard).toBe(true);
+    expect(dist(sim.state.moxie.pos, sim.state.player.pos)).toBeLessThan(1);
+    expect(r.chase).toBeNull();
+    expect(sim.state.phase).not.toBe('debrief');
+    expect(roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: HELI_ROAD_SEED, playingMoxie: false } as unknown as App)).toMatch(/data-moxie-falls="1"/);
+  }, 60_000);
+
+  it('will not ride after the third fall until she has treed three squirrels, and the clock runs meanwhile', () => {
+    const sim = start();
+    const r = sim.hd.road as RoadState;
+    const s = sim.state;
+    for (let n = 1; n <= ROAD_RUN.toss.falls; n++) {
+      crash(sim);
+      expect(r.falls).toBe(n);
+      for (let t = 0; t < 8 && r.thrown; t += 1 / 30) sim.step(1 / 30);
+    }
+    // Not the end of the day: the player is Moxie, off the sled, with squirrels to tree.
+    expect(r.chase).toMatchObject({ treed: 0, need: 3 });
+    expect(s.phase).not.toBe('debrief');
+    expect(s.control.owner).toBe('moxie');
+    expect(s.moxie.aboard).toBe(false);
+    expect(sim.characterSwitchBlock()).toMatch(/squirrels/);
+    expect(roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: HELI_ROAD_SEED, playingMoxie: true } as unknown as App)).toMatch(/data-moxie-chase="0"/);
+    const left = (sim.hd.point as PointState).left;
+    const sled = { ...s.player.pos };
+    const hunt = sim.hd.hunt!;
+    expect(hunt.road).toBe(true);
+    // As a player would: at the nearest squirrel on the snow, flat out, until it is up a tree; then the next.
+    let t = 0;
+    for (; t < 240 && r.chase; t += 1 / 60) {
+      const q = hunt.squirrels.filter((c) => c.mode !== 'treed' && c.mode !== 'climb').sort((a, b) => dist(a.pos, s.moxie.pos) - dist(b.pos, s.moxie.pos))[0];
+      const d = dist(q.pos, s.moxie.pos) || 1;
+      sim.setDogInput({ x: (q.pos.x - s.moxie.pos.x) / d, y: (q.pos.y - s.moxie.pos.y) / d, sprint: true });
+      sim.setSnowmobileControls({ throttle: 1, brake: 0, steer: 0 });
+      sim.step(1 / 60);
+    }
+    sim.setDogInput({ x: 0, y: 0 });
+    expect(r.chase).toBeNull();
+    expect(t).toBeGreaterThan(3);
+    // It cost time, the sled went nowhere, and the count of falls starts again.
+    expect((sim.hd.point as PointState).left).toBeLessThan(left - 3);
+    // (Stood back up on the road where it went down, and no further.)
+    expect(dist(s.player.pos, sled)).toBeLessThan(300);
+    expect(s.snowmobile.motion!.speed).toBeLessThan(5);
+    expect(r.falls).toBe(0);
+    expect(r.tossed).toBe(3);
+    expect(r.breaks).toBe(1);
+    expect(s.control.owner).toBe('lead');
+    // Back to the sled at a run and on, and the Lead drives away.
+    for (let k = 0; k < 6 * 30 && r.thrown; k++) sim.step(1 / 30);
+    expect(r.thrown).toBeNull();
+    expect(s.moxie.aboard).toBe(true);
+    const from = { ...s.player.pos };
+    for (let k = 0; k < 4 * 30; k++) {
+      const m = s.snowmobile.motion!;
+      sim.setSnowmobileControls(roadPilot(s.player.pos, m.heading, m.speed, 1, 0.6));
+      sim.step(1 / 30);
+    }
+    expect(dist(s.player.pos, from)).toBeGreaterThan(100);
+    expect(s.phase).not.toBe('debrief');
+  }, 180_000);
+
+  it('does not happen in a gentle spill, or to the road’s own driver more than twice in a day', () => {
+    const slow = start();
+    const r = slow.hd.road as RoadState;
+    // Off into the deep snow at a walk: bogged and stood back up, and she stays on.
+    for (let t = 0; t < 30 && r.resets === 0; t += 1 / 30) {
+      const m = slow.state.snowmobile.motion;
+      if (m) slow.setSnowmobileControls({ throttle: m.speed < 60 ? 0.5 : 0, brake: 0, steer: 1 });
+      slow.step(1 / 30);
+    }
+    expect(r.falls).toBe(0);
+    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    driveOut(sim);
+    expect((sim.hd.road as RoadState).falls).toBeLessThanOrEqual(1);
+    expect(sim.hd.stage).toBe('descent');
+  }, 120_000);
+});
+
+describe('the fast sled under two thumbs', () => {
+  it('is a handlebar and two pedals: Gas held goes, Brake wins, and the stick only steers', () => {
+    expect(touchSledInput(0, false, false)).toEqual({ throttle: 0, brake: 0, steer: 0 });
+    expect(touchSledInput(0, true, false)).toEqual({ throttle: 1, brake: 0, steer: 0 });
+    expect(touchSledInput(0, true, true)).toEqual({ throttle: 0, brake: 1, steer: 0 });
+    // A thumb resting a little off the middle does not swerve it; half over is a gentle turn; hard over is full lock.
+    expect(touchSledInput(SLED_STICK.dead * 0.9, true, false).steer).toBe(0);
+    const half = touchSledInput(0.5, true, false).steer;
+    expect(half).toBeGreaterThan(0.1);
+    expect(half).toBeLessThan(0.4);
+    expect(touchSledInput(1, true, false).steer).toBe(1);
+    expect(touchSledInput(-1, true, false).steer).toBe(-1);
+    expect(touchSledInput(-0.5, true, false).steer).toBeCloseTo(-half, 9);
+    expect(touchSledInput(Number.NaN, true, false).steer).toBe(0);
+  });
+
+  it('reaches the sled’s top speed, which pointing the stick never did', () => {
+    const top = (input: (sled: ReturnType<typeof newSnowmobile>) => { throttle: number; brake: number; steer: number }): number => {
+      const sled = newSnowmobile({ x: 0, y: 0 }, 0, 'sport');
+      seatSnowmobile(sled, flat);
+      let most = 0;
+      for (let t = 0; t < 14; t += FRAME) {
+        stepSnowmobile(sled, input(sled), flat, FRAME);
+        most = Math.max(most, sled.speed);
+      }
+      return most;
+    };
+    const pedals = top(() => touchSledInput(0, true, false));
+    const pointed = top((sled) => sledAssist({ x: sled.x, y: sled.y }, { x: Math.cos(sled.heading), y: Math.sin(sled.heading) }, sled.speed, { x: 1, y: 0 }, null, false));
+    expect(pedals).toBeGreaterThan(SNOWMOBILE_MODE.sport.topSpeed * 0.95);
+    expect(pointed).toBeLessThan(SNOWMOBILE_MODE.sport.topSpeed * 0.65);
+  });
+});
+
+describe('squirrels along the valley road', () => {
+  it('are many, live in the timber both sides of the road, and are the same every play of a seed', () => {
+    const a = new HeliDropSim(HELI_ROAD_SEED);
+    a.skipScene();
+    a.step(1 / 30);
+    const hunt = a.hd.hunt!;
+    expect(hunt.road).toBe(true);
+    expect(hunt.squirrels.length).toBeGreaterThan(120);
+    const sides = hunt.squirrels.map((q) => roadAt(q.home.x, q.home.y));
+    expect(sides.every((f) => f.d > ROAD.packed)).toBe(true);
+    const spread = new Set(sides.map((f) => Math.floor(f.s / 2000)));
+    expect(spread.size).toBeGreaterThan(5);
+    const b = new HeliDropSim(HELI_ROAD_SEED);
+    b.skipScene();
+    b.step(1 / 30);
+    expect(b.hd.hunt!.squirrels.map((q) => q.home)).toEqual(hunt.squirrels.map((q) => q.home));
+  });
+
+  it('bolt from the sled for a tree on their own side, sit out on the road now and then and dart off it, and come down once it has gone', () => {
+    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    sim.skipScene();
+    const s = sim.state;
+    const r = sim.hd.road as RoadState;
+    sim.drainEvents();
+    let bolts = 0;
+    let onRoad = 0;
+    let dartedOff = 0;
+    let treedNear = 0;
+    const sitting = new Set<number>();
+    for (let t = 0; t < 60 && sim.hd.stage === 'road-out'; t += 1 / 30) {
+      const m = s.snowmobile.motion!;
+      sim.setSnowmobileControls(roadPilot(s.player.pos, m.heading, m.speed, 1, 0.8));
+      sim.step(1 / 30);
+      for (const e of sim.drainEvents()) if (e.kind === 'hunt' && e.cue === 'bolt') bolts++;
+      for (const q of sim.hd.hunt!.squirrels) {
+        const d = roadAt(q.pos.x, q.pos.y).d;
+        if (q.mode === 'forage' && d < ROAD.packed * 0.6 && !sitting.has(q.id)) { sitting.add(q.id); onRoad++; }
+        if (sitting.has(q.id) && (q.mode === 'climb' || q.mode === 'treed') && d > ROAD.packed) { sitting.delete(q.id); dartedOff++; }
+        if (q.mode === 'treed' && dist(q.pos, s.player.pos) < 400) treedNear++;
+      }
+    }
+    expect(r.tossed).toBe(0);
+    expect(bolts).toBeGreaterThan(8);
+    expect(onRoad).toBeGreaterThan(3);
+    expect(dartedOff).toBeGreaterThan(2);
+    expect(treedNear).toBeGreaterThan(0);
+    // None of it is counted, and nothing the sled frightened stays up a tree behind it for good.
+    expect(sim.hd.hunt!.treed).toBe(0);
+    expect(r.distracted).toBe(0);
+    const behind = sim.hd.hunt!.squirrels.filter((q) => q.mode === 'treed' && dist(q.pos, s.player.pos) > ROAD_RUN.critters.down * 2.2);
+    expect(behind).toHaveLength(0);
+  }, 120_000);
 });

@@ -4906,6 +4906,33 @@ button.member:hover,
   border-color: #c98a2a;
   background: radial-gradient(circle at 50% 30%, #7a5320, #2b2416 75%);
 }
+.action--now {
+  animation: action-now 0.9s ease-in-out infinite alternate;
+}
+@keyframes action-now {
+  from { box-shadow: 0 0 0 0 rgba(255, 138, 58, 0.9); }
+  to { box-shadow: 0 0 0 9px rgba(255, 138, 58, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .action--now { animation: none; outline: 3px solid #ff8a3a; }
+}
+.action--pedal {
+  min-width: 96px;
+  min-height: 84px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.action--gas {
+  border-color: #b8f5c4;
+  background: linear-gradient(180deg, #58d67a, #1f9a47);
+  color: #06240f;
+  min-width: 128px;
+}
+.action--gas.is-held {
+  filter: brightness(1.18);
+  transform: translateY(2px);
+}
 .action--brake {
   border-color: #ffd98a;
   background: linear-gradient(180deg, #ffc24f, #e08e12);
@@ -5737,6 +5764,27 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
   font-size: 12px;
   opacity: 0.85;
 }
+.roadhud__falls {
+  flex: none !important;
+  display: inline-flex;
+  gap: 3px;
+  opacity: 1 !important;
+}
+.roadhud__falls i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f0a04a;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+.roadhud__falls i.is-gone {
+  background: transparent;
+  border-color: rgba(255, 120, 100, 0.9);
+}
+.roadhud__note--bad {
+  color: #ffb4a4;
+  font-weight: 700;
+}
 .roadhud__gauge {
   position: relative;
   height: 7px;
@@ -6048,5 +6096,53 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 }
 /* The Tools tray comes up over the left edge: the camera's buttons wait until it is put away. */
 .hud--touch.hud--narrow.hud--tray .lead-camera-strip {
+  display: none;
+}
+
+/* --- riding by thumb: the Jump button, and room for it --- */
+.action--jump.action--wait {
+  opacity: 0.62;
+}
+/* The status bar's title gives way before it runs under the clock. */
+.status__phase b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* First Tracks on an upright phone: the action over the brake, so neither reaches under the stick. */
+.hud--touch.hud--portrait .deck__main--ride > * {
+  box-sizing: border-box;
+  width: 104px;
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: normal;
+}
+/* On its side there is room for the five lines in two rows, clear of the buttons under the panel. */
+.hud--touch.hud--landscape .day-off__lines {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* Over the Wild Mountain the rider is low in the picture: sideways, the readout goes up under the folded panel. */
+.hud--touch.hud--landscape.hud--field.hud--rider.hud--heli-drop .rideline--touch .rideline__read {
+  position: fixed;
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  top: 118px;
+  max-width: 240px;
+}
+/* Upright, the readout stands at the right edge over the buttons, off the snow the rider is on. */
+.hud--touch.hud--portrait.hud--field.hud--rider .rideline--touch .rideline__read {
+  /* The bottom strip is moved with a transform, so this is placed against the strip's own box. */
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  max-width: 240px;
+}
+.hud--touch.hud--portrait.hud--field.hud--rider .hud-bottom {
+  width: calc(100vw - 20px);
+}
+.hud--touch.hud--portrait.hud--field.hud--rider .rideline--touch {
+  align-self: flex-end;
+}
+/* While the lines are being chosen on a phone on its side, the ride's two small buttons stand down: the list has that corner. */
+.hud--touch.hud--landscape:has(.day-off.is-open .day-off__lines) .rideline--touch .rideline__btn {
   display: none;
 }

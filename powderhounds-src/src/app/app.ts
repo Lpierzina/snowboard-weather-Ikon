@@ -5,6 +5,7 @@
 // touch one. It never changes mission state itself and never reads the
 // simulation's hidden truth.
 
+import { touchSledInput } from './touch';
 import { planDrive } from '../sim/autopilot';
 import type { Vec } from '../sim/geometry';
 import { clamp, closestPointOnPolyline, dist, length } from '../sim/geometry';
@@ -24,6 +25,7 @@ import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, canonicalSeed, isPointDay, isRoadDay, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
+import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
 import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
@@ -342,6 +344,8 @@ export class App {
   layout: Layout = 'wide';
   /** Direction held on the touchscreen thumbstick. Only the active device supplies movement. */
   stick: Vec = { x: 0, y: 0 };
+  /** Where the thumb is on the stick, -1..1 each way, however far out: the fast sled's handlebar reads it. */
+  stickRaw: Vec = { x: 0, y: 0 };
   readonly pad = new XboxInput();
   // The haptic output consumes exactly the snapshot the input adapter already polled.
   private readonly padForRumble: [Gamepad | null] = [null];
@@ -424,6 +428,10 @@ export class App {
   private dogAirborne = false;
   /** True while the on-screen brake is held down. */
   holdBrake = false;
+  /** A search has already put her nose down on this touchscreen: it is the player's to lift after that. */
+  private noseSet = false;
+  /** The Gas pedal on a touchscreen is held down. */
+  holdGas = false;
   /** What the scene measured last frame, for the playground's readout. View-only. */
   perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, follow: { leftOut: 0, onTop: 0 }, hunt: { squirrels: 0, flags: 0, solid: 0 }, point: { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false, solid: 0 } };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
@@ -515,6 +523,7 @@ export class App {
 
   restart(seed: string): void {
     this.sound.setChairWind(0);
+    this.sound.setSledEngine(null);
     this.seed = seed.trim() || DEFAULT_SEED;
     this.sim = createSim(this.seed, this.settings.gear);
     this.sim.setSnowmobilePreset(this.settings.sledPreset);
@@ -951,6 +960,10 @@ export class App {
       this.sound.setChairWind(chair && !s.paused && this.view === 'field' ? 0.045 + s.weather.windKmh / 1100 : 0);
       this.recordDayRuns();
     }
+    // The fast sled's engine: heard for as long as it is on the valley road, driven, in a scene or waiting for Moxie.
+    const road = this.heli?.hd.road;
+    const onRoad = !!road && (this.heli?.hd.stage === 'road-out' || this.heli?.hd.stage === 'road-back') && s.phase !== 'debrief';
+    this.sound.setSledEngine(onRoad && road && !s.paused && !this.title ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, dt: dt * this.speed } : null);
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();
@@ -1036,10 +1049,24 @@ export class App {
     }
   }
 
+  /** The thumb's Jump button while riding: a trick in the air, the scenario's own A at a jump or a log, or a pop. The stick picks the trick. */
+  rideJump(): boolean {
+    if (this.modal || this.view !== 'field') return false;
+    const stick = { x: this.stickRaw.x, y: -this.stickRaw.y };
+    return this.sim.requestRideTrick(stick) || this.sim.requestRideA(stick) || this.sim.requestRidePop();
+  }
+
+  /** The fast sled on the valley road, on a touchscreen: a Gas pedal, a Brake and the stick as its handlebar. */
+  get touchPedals(): boolean {
+    const hd = this.heli?.hd;
+    return this.inputSource === 'touch' && !!hd?.road && (hd.stage === 'road-out' || hd.stage === 'road-back') && this.sim.state.player.mode === 'snowmobile';
+  }
+
   private driveSnowmobile(manual: boolean, pad: boolean, dt: number): void {
     const raw = manual && !pad ? this.moveVector() : ZERO;
     const direct = pad
       ? { throttle: this.pad.rt, brake: this.pad.lt, steer: this.pad.left.x, pivot: this.pad.down(XB.x) }
+      : manual && this.touchPedals ? { ...touchSledInput(this.stickRaw.x, this.holdGas, this.holdBrake), pivot: false }
       : manual && this.inputSource === 'keyboard'
         ? { throttle: Math.max(0, -raw.y), brake: Math.max(0, raw.y, this.keys.has(BRAKE_KEY) ? 1 : 0), steer: raw.x, pivot: this.keys.has('KeyX') }
         : manual && this.holdBrake ? { throttle: 0, brake: 1, steer: 0 } : null;
@@ -1131,6 +1158,10 @@ export class App {
 
   private driveMoxie(manual: boolean, dt: number): void {
     const c = this.sim.state.control;
+    // On a touchscreen a search starts with her nose down: one thumb less to find someone. Nose lifts it again.
+    const search = this.inputSource === 'touch' && this.heli?.hd.point?.phase === 'rescue';
+    if (search && !this.noseSet) this.dogHold.focus = true;
+    this.noseSet = !!search;
     // The follow camera is drawn in the mountain's own relief. Where that cannot be had, the tactical camera is the camera.
     if (c.camera === 'follow' && !this.dogFollowAvailable) c.camera = 'tactical';
     const own = this.chase.update(c, dt, this.settings.reducedMotion);
@@ -1730,6 +1761,7 @@ export class App {
     this.stick = { x: 0, y: 0 };
     this.holdInteract = false;
     this.holdBrake = false;
+    this.holdGas = false;
     this.padGlide = false;
     this.padPushHeld = false;
     this.dogHold.sprint = false;

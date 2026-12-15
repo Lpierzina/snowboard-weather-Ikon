@@ -160,6 +160,11 @@ export function moxieHud(app: App, form: 'card' | 'line'): string {
  * free to work a patch of snow. No patrol tool is here, and no tray. Three across the top row and two along the
  * bottom is what clears the thumbstick on an upright phone, so sitting is left to the keys and the controller.
  */
+/** A search for people, where her nose is down from the start: Jump stays on the big button until there is something to dig at. */
+function searching(app: App): boolean {
+  return app.heli?.hd.point?.phase === 'rescue';
+}
+
 export function moxieDeck(app: App): string {
   const d = app.sim.state.control.moxie;
   const field = app.view === 'field';
@@ -171,10 +176,12 @@ export function moxieDeck(app: App): string {
     </div>`;
   }
   const nose = app.dogHold.focus;
+  // Over someone, the rules offer the dig whatever her nose is doing: the big button is that, at once.
+  const offered = /Investigate/.test(d.interaction);
   const main = d.digProgress > 0
     ? `<button type="button" class="action action--dog" data-act="dog" data-id="cancel" data-key="dog-main" aria-label="Stop pawing"><b>Stop</b><small>Pawing at the snow</small></button>`
-    : nose
-      ? `<button type="button" class="action action--dog" data-act="dog" data-id="investigate" data-key="dog-main" aria-label="Investigate: paw at the snow here"><b>Investigate</b><small>Where the scent is strong</small></button>`
+    : offered || (nose && !searching(app))
+      ? `<button type="button" class="action action--dog${offered ? ' action--now' : ''}" data-act="dog" data-id="investigate" data-key="dog-main" aria-label="Investigate: paw at the snow here"><b>Investigate</b><small>Where the scent is strong</small></button>`
       : `<button type="button" class="action action--dog" data-act="dog" data-id="jump" data-key="dog-main" aria-label="Jump"><b>Jump</b><small>Over a snowbank</small></button>`;
   return `<div class="deck deck--moxie" role="toolbar" aria-label="Moxie">
     <div class="deck__quick">

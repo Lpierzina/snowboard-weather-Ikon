@@ -24,6 +24,18 @@ export const ROAD_RUN = {
   scenes: { depart: 8, arrive: 7, snowcat: 10, home: 8 },
   /** A sled that has crashed, tipped or bogged is back on the road, stopped, after this long. */
   reset: 2.4,
+  /**
+   * Moxie on the back: a crash at `speed` or more throws her off. She is `off` seconds getting back on (the sled is
+   * stood up by then), thrown `far` from it, and after `falls` of them she will not ride it again: the day is over,
+   * `sulk` seconds after the last.
+   */
+  toss: { speed: 150, falls: 3, off: 3.2, far: 52, chase: 3 },
+  /**
+   * The squirrels that live along the road: how many, how far ahead of the sled one is frightened (and how much
+   * further for each unit of speed), how far to the side, how far behind the sled one comes down out of its tree,
+   * and the ones that sit out on the road: seconds between them, and how far ahead of the sled they are put.
+   */
+  critters: { population: 170, reach: 130, perSpeed: 0.85, side: 190, down: 700, dart: { every: [2.2, 5.5] as const, ahead: [520, 940] as const, least: 60 } },
   /** How near each end of the road counts as there. */
   arrive: 340,
   /** Pulling in: the sled is stopped this far short of the road's end, slowing no harder than this. */
@@ -105,6 +117,9 @@ export interface RoadResult {
   /** Squirrels Moxie put up trees while there were still people under the snow, and after. */
   distracted: number;
   bonus: number;
+  /** Times Moxie was thrown off the sled, and the squirrel breaks she took for it. */
+  falls: number;
+  breaks: number;
 }
 
 export interface RoadState {
@@ -131,6 +146,20 @@ export interface RoadState {
   /** Where the sled is left at the landing site. */
   parked: Vec;
   result: RoadResult | null;
+  /** Times a crash has thrown Moxie off the back of the sled. */
+  falls: number;
+  /** She is off the sled now: seconds since she was thrown, where from and where she came down. */
+  thrown: { t: number; from: Vec; to: Vec } | null;
+  /** Every time she has been thrown today; `falls` goes back to none after a squirrel break. */
+  tossed: number;
+  /**
+   * After the last fall she will not get back on until she has had her squirrels: how many she has put up a tree,
+   * how many she wants, and the seconds it has cost. Null while she is riding or on her way back.
+   */
+  chase: { treed: number; need: number; t: number } | null;
+  breaks: number;
+  /** The throttle the sled is being given, 0..1: for its sound. */
+  throttle: number;
 }
 
 export function newScene(id: RoadSceneId): RoadScene {
@@ -140,7 +169,7 @@ export function newScene(id: RoadSceneId): RoadScene {
 export function newRoadState(length: number, start: number, parked: Vec): RoadState {
   return {
     leg: 'out', scene: newScene('depart'), s: start, of: length, speed: 0, accel: 0, airborne: false, down: 0, out: 0, back: 0, flights: 0, resets: 0, topSpeed: 0, distracted: 0,
-    cat: null, parked: { ...parked }, result: null,
+    cat: null, parked: { ...parked }, result: null, falls: 0, thrown: null, tossed: 0, chase: null, breaks: 0, throttle: 0,
   };
 }
 

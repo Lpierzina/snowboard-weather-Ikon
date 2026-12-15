@@ -306,6 +306,22 @@ export function playgroundDeck(app: App): string {
   </div>`;
 }
 
+/**
+ * The thumb's Jump button while the Lead rides and nothing else is offered: Trick in the air, the scenario's own
+ * word at a jump or a log, Jump otherwise. Empty when the Lead is not riding.
+ */
+export function jumpButton(app: App): string {
+  const s = app.sim.state;
+  const ride = s.control.owner === 'lead' && s.player.mode === 'ski' && !s.player.hike ? s.player.ride : null;
+  if (!ride) return '';
+  const air = app.sim.canTrickRide();
+  const hint = air ? null : app.sim.rideAHint();
+  const ready = air || hint !== null || app.sim.canPopRide();
+  const title = air ? 'Trick' : hint && hint.length <= 14 ? hint : 'Jump';
+  const note = air ? 'Stick picks it' : hint && hint.length > 14 ? hint : ready ? 'Pop off the snow' : ride.air ? 'In the air' : 'Needs speed';
+  return `<button type="button" class="action action--jump${ready ? '' : ' action--wait'}${hint && !air ? ' action--now' : ''}" data-act="ride-jump" data-key="ride-jump" aria-label="${esc(title)}: ${esc(note)}"><b>${esc(title)}</b><small>${esc(note)}</small></button>`;
+}
+
 /** Held to brake. The pointer's version of holding B. */
 export function brakeButton(app: App): string {
   return `<button type="button" class="action action--brake${app.holdBrake ? ' is-held' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop"><b>Brake</b><small>Hold to stop</small></button>`;

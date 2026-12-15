@@ -13,7 +13,7 @@ import { SNOW } from '../sim/snow';
 import { TIMBERLINE_ID } from '../sim/timberline';
 import { esc } from './morph';
 import { button } from './panels';
-import { brakeButton, hikeDeckButton, kmh } from './playground-panels';
+import { brakeButton, hikeDeckButton, jumpButton, kmh } from './playground-panels';
 import { metres as metresWhole, toMetres } from '../sim/units';
 
 const points = (n: number): string => Math.round(n).toLocaleString();
@@ -240,7 +240,7 @@ export function dayOffDeck(app: App): string {
   const action = app.sim.currentInteraction();
   return `<div class="deck" role="toolbar" aria-label="Free riding">
     <div class="deck__quick">${switchButton(app)}${app.sim.canHike() ? hikeDeckButton(app) : ''}</div>
-    <div class="deck__main">${action ? button('interact', action.label, { primary: true, reason: action.reason }) : ''}${brakeButton(app)}</div>
+    <div class="deck__main deck__main--ride">${action ? button('interact', action.label, { primary: true, reason: action.reason }) : jumpButton(app)}${brakeButton(app)}</div>
   </div>`;
 }
 

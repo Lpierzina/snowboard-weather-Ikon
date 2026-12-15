@@ -28,6 +28,19 @@ export function layoutOf(width: number, height: number, touch: boolean): Layout 
   return 'wide';
 }
 
+/**
+ * The fast sled under two thumbs: the stick is its handlebar and nothing else, and the pedals are buttons. Left and
+ * right on the stick steer, gently near the middle so a thumb resting off-centre does not swerve it; up and down do
+ * nothing. Gas is held to go and Brake to stop; with both held the brake wins.
+ */
+export const SLED_STICK = { dead: 0.12, curve: 1.7 } as const;
+
+export function touchSledInput(stickX: number, gas: boolean, brake: boolean): { throttle: number; brake: number; steer: number } {
+  const x = Math.max(-1, Math.min(1, Number.isFinite(stickX) ? stickX : 0));
+  const past = Math.max(0, (Math.abs(x) - SLED_STICK.dead) / (1 - SLED_STICK.dead));
+  return { throttle: gas && !brake ? 1 : 0, brake: brake ? 1 : 0, steer: Math.sign(x) * past ** SLED_STICK.curve };
+}
+
 /** The thumb has to leave this fraction of the stick's radius before the patroller moves. */
 export const STICK_DEAD_ZONE = 0.24;
 
