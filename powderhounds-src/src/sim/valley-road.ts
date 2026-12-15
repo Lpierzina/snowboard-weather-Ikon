@@ -78,6 +78,46 @@ export const ROAD = {
      */
     jump: { at: 150, high: 13, ramp: 70, top: 22, half: 34, edge: 14, bench: 6 },
   },
+  /**
+   * The big hill in the middle of the valley, and the way over the top of it. The middle leg swings `swing` out to
+   * the west round its foot between `from` and `to` up the map, with its small bends eased out over `ease` either
+   * side so the whole sweep can be taken flat out. The way over leaves the road at `leave`, peels off it over `peel`
+   * to run straight up the hill's `axis`, and comes back to the road at `join`. `profile` is how high the hill stands
+   * along that line, as [height up the map, rise]: a steep climb from the south, a short level top, the launch rock
+   * at its far edge (`rock`), a steep face to land on, the field of pillows, and the run out to the road. Across the
+   * line it is level for `flat` (`fieldFlat` through the pillows) and falls away to nothing by `wide`, or sooner
+   * where the road is nearer than that: it never comes within `clear` of the road's middle.
+   */
+  hill: {
+    from: 7250,
+    to: 3850,
+    swing: 850,
+    ease: 500,
+    leave: 7080,
+    join: 4020,
+    peel: 420,
+    axis: 3230,
+    profile: [[6650, 0], [6400, 60], [5800, 300], [5560, 340], [5460, 340], [5230, 245], [4700, 65], [4450, 0]],
+    flat: 70,
+    fieldFlat: 250,
+    wide: 680,
+    clear: 130,
+    /** The way up: half its packed width, where its soft edge ends, and how far past that the trees start and a sled is turned back. */
+    packed: 58,
+    soft: 76,
+    timber: 12,
+    leash: 90,
+    /** The pillow field: between which heights up the map, and how far either side of the line it is open powder. */
+    field: { from: 5400, to: 4560, ease: 150, half: 250 },
+    /** The launch rock: where its lip is, how high, how long the ramp up it, how short its back, and how wide. */
+    rock: { at: 5460, high: 12, ramp: 64, back: 12, half: 34, edge: 14 },
+    /**
+     * The pillows: rows this far apart down the field, this far apart across it, how far each is moved, and how big
+     * they come. Each runs out level from the hill behind it, `run` times its roundness long, and drops off its
+     * downhill edge in `drop` times that: a sled is carried out onto it and falls off the end onto the next.
+     */
+    pillows: { rows: [5190, 4630], every: 92, across: 100, jitter: 24, skip: 0.18, round: [26, 33], high: [13, 19], run: 1.5, drop: 0.5 },
+  },
   /** The creek: where its two reaches run, how far they wander, its bed and the lips the road has either side of it. */
   creek: { at: [3600, 7700], wander: 260, every: 900, half: 22, bank: 42, deep: 10, lip: { at: 64, high: 7.5, wide: 21 } },
   /** The cleared ground at each end. */
@@ -130,17 +170,26 @@ function bend(y: number, from: number, to: number, phase: number): number {
   return x * ease;
 }
 
+/** The middle leg's own place across the valley at a height up the map: its bends, and the long sweep west round the foot of the hill. */
+function legTwoX(y: number): number {
+  const H = ROAD.hill;
+  const sweep = y > H.to && y < H.from ? H.swing * 0.5 * (1 - Math.cos((TAU * (y - H.to)) / (H.from - H.to))) : 0;
+  const straight = smoothstep(H.to - H.ease, H.to, y) * (1 - smoothstep(H.from, H.from + H.ease, y));
+  return ROAD.legs[1] + bend(y, ROAD.high, ROAD.low, 2.1) * (1 - straight) - sweep;
+}
+
 function layRoad(): RoadPoint[] {
   const raw: Vec[] = [];
   const [a, b, c] = ROAD.legs;
   const r = ROAD.hairpin;
+  void b;
   for (let y = ROAD.top; y < ROAD.low; y += 6) raw.push({ x: a + bend(y, ROAD.top, ROAD.low, 0.4), y });
   // Round the bottom of the valley to the second leg.
   for (let k = 0; k <= 160; k++) {
     const t = Math.PI * (1 - k / 160);
     raw.push({ x: a + r + r * Math.cos(t), y: ROAD.low + r * Math.sin(t) * 0.92 });
   }
-  for (let y = ROAD.low - 6; y > ROAD.high; y -= 6) raw.push({ x: b + bend(y, ROAD.high, ROAD.low, 2.1), y });
+  for (let y = ROAD.low - 6; y > ROAD.high; y -= 6) raw.push({ x: legTwoX(y), y });
   // Round the top of it to the third.
   for (let k = 0; k <= 160; k++) {
     const t = Math.PI * (1 - k / 160);
@@ -361,8 +410,158 @@ function layCut(index: number): ShortCut {
 
 /** The short cuts, in order down the road. */
 export const SHORT_CUTS: readonly ShortCut[] = ROAD.cut.ends.map((_, i) => layCut(i));
-/** Where along the road a short cut leaves or rejoins it. */
-const JUNCTIONS: readonly number[] = SHORT_CUTS.flatMap((c) => [c.from, c.to]);
+
+// --- the big hill, and the way over it ---------------------------------------------------
+
+/** The line over the hill at a height up the map: on the road at both ends, straight up the hill's axis between. */
+function hillLineX(y: number): number {
+  const H = ROAD.hill;
+  const e = 1 - smoothstep(0, H.peel, Math.min(H.leave - y, y - H.join));
+  return H.axis + (legTwoX(y) - H.axis) * e;
+}
+
+/** A curve through the profile's points that never overshoots them: how high the hill stands on its line at `y`. */
+const hillProfile: (y: number) => number = (() => {
+  const P = [...ROAD.hill.profile].sort((a, b) => a[0] - b[0]);
+  const n = P.length;
+  const dx: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(P[i + 1][0] - P[i][0]);
+    m.push((P[i + 1][1] - P[i][1]) / dx[i]);
+  }
+  const t: number[] = [0];
+  for (let i = 1; i < n - 1; i++) t.push(m[i - 1] * m[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / m[i - 1] + (dx[i] + 2 * dx[i - 1]) / m[i]));
+  t.push(0);
+  return (y: number): number => {
+    if (y <= P[0][0] || y >= P[n - 1][0]) return 0;
+    let i = 0;
+    while (y > P[i + 1][0]) i++;
+    const u = (y - P[i][0]) / dx[i];
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * P[i][1] + (u3 - 2 * u2 + u) * dx[i] * t[i] + (-2 * u3 + 3 * u2) * P[i + 1][1] + (u3 - u2) * dx[i] * t[i + 1];
+  };
+})();
+
+/** 0..1: how much of the pillow field a height up the map is in. */
+function fieldShare(y: number): number {
+  const F = ROAD.hill.field;
+  return smoothstep(F.to - F.ease, F.to, y) * (1 - smoothstep(F.from, F.from + F.ease, y));
+}
+
+/** How far either side of the hill's line its snow can be driven at a height up the map. */
+const hillSoft = (y: number): number => ROAD.hill.soft + (ROAD.hill.field.half - ROAD.hill.soft) * fieldShare(y);
+
+export interface Pillow {
+  x: number;
+  y: number;
+  /** How far out it is a third of its height, and how high it stands. */
+  round: number;
+  high: number;
+}
+
+/** The pillows: boulders under a winter of powder, in rows down the open field below the launch rock. */
+export const PILLOWS: readonly Pillow[] = (() => {
+  const H = ROAD.hill;
+  const P = H.pillows;
+  const rng = stream('valley-road', 'pillows');
+  const out: Pillow[] = [];
+  let row = 0;
+  for (let y = P.rows[0]; y >= P.rows[1]; y -= P.every, row++) {
+    const reach = H.field.half - 44;
+    for (let a = -reach + (row % 2 ? P.across / 2 : 0); a <= reach; a += P.across) {
+      const jx = rng.range(-P.jitter, P.jitter);
+      const jy = rng.range(-P.jitter, P.jitter);
+      const round = rng.range(P.round[0], P.round[1]);
+      const high = rng.range(P.high[0], P.high[1]);
+      if (rng.next() < P.skip) continue;
+      out.push({ x: H.axis + a + jx, y: y + jy, round, high });
+    }
+  }
+  return out;
+})();
+
+function pillowRise(x: number, y: number): number {
+  const P = ROAD.hill.pillows;
+  if (y > P.rows[0] + 150 || y < P.rows[1] - 150 || Math.abs(x - ROAD.hill.axis) > ROAD.hill.field.half + 120) return 0;
+  let h = 0;
+  for (const p of PILLOWS) {
+    const along = (y - p.y) / (p.round * (y > p.y ? P.run : P.drop));
+    const across = (x - p.x) / p.round;
+    const q = along * along + across * across;
+    if (q < 9) h = Math.max(h, p.high * Math.exp(-q));
+  }
+  return h;
+}
+
+/** How much the hill, its launch rock and its pillows add to the ground at a point: nothing away from it. */
+export function hillRise(x: number, y: number): number {
+  const H = ROAD.hill;
+  const top = hillProfile(y);
+  if (top <= 0) return 0;
+  const a = x - H.axis;
+  const west = a < 0;
+  const wide = west ? Math.max(40, Math.min(H.wide, H.axis - legTwoX(y) - H.clear)) : H.wide;
+  const flat = Math.min(H.flat + (H.fieldFlat - H.flat) * fieldShare(y), wide * 0.4);
+  const across = 1 - smoothstep(flat, wide, Math.abs(a));
+  if (across <= 0) return 0;
+  let h = top * across;
+  const R = H.rock;
+  const u = y - R.at;
+  if (u > -R.back && u < R.ramp) h += R.high * (u >= 0 ? (1 - u / R.ramp) ** 2 : 1 + u / R.back) * (1 - smoothstep(R.half, R.half + R.edge, Math.abs(a)));
+  return h + pillowRise(x, y);
+}
+
+/**
+ * 0..1: how much of a point is the hill's own ground. The valley's sides are not piled on top of the hill: where it
+ * stands, it is the only thing that rises.
+ */
+function hillShare(x: number, y: number): number {
+  const H = ROAD.hill;
+  const P = H.profile;
+  const along = smoothstep(P[P.length - 1][0] - 200, P[P.length - 1][0], y) * (1 - smoothstep(P[0][0], P[0][0] + 200, y));
+  if (along <= 0) return 0;
+  const a = x - H.axis;
+  const wide = a < 0 ? Math.max(40, Math.min(H.wide, H.axis - legTwoX(y) - H.clear)) : H.wide;
+  return along * (1 - smoothstep(Math.min(H.flat, wide * 0.4), wide, Math.abs(a)));
+}
+
+/** Where a point is against the way over the hill, or null when it is not beside it. */
+export function hillAt(x: number, y: number): WayFix | null {
+  const H = ROAD.hill;
+  if (y > H.leave || y < H.join) return null;
+  const px = hillLineX(y);
+  const lean = (hillLineX(y + 5) - hillLineX(y - 5)) / 10;
+  const len = Math.hypot(lean, 1);
+  const d = Math.abs(x - px) / len;
+  if (d >= 460) return null;
+  const k = (H.leave - y) / (H.leave - H.join);
+  return {
+    on: 'cut', cut: SHORT_CUTS.length, d, s: HILL_WAY.from + (HILL_WAY.to - HILL_WAY.from) * k, pos: { x: px, y }, tangent: { x: -lean / len, y: -1 / len },
+    t: k * (H.leave - H.join), of: H.leave - H.join, wide: hillSoft(y) / ROAD.cut.soft,
+  };
+}
+
+/** Where along the road the way over the hill leaves and rejoins it. */
+export const HILL_WAY: { from: number; to: number } = (() => {
+  const H = ROAD.hill;
+  return { from: roadAt(hillLineX(H.leave), H.leave).s, to: roadAt(hillLineX(H.join), H.join).s };
+})();
+
+/** The way over the hill from end to end, with how wide its packed and its driveable snow are, for whoever draws or drives it. */
+export function hillLine(step = 20): { x: number; y: number; packed: number; soft: number }[] {
+  const H = ROAD.hill;
+  const out: { x: number; y: number; packed: number; soft: number }[] = [];
+  for (let y = H.leave; y >= H.join; y -= step) out.push({ x: hillLineX(y), y, packed: H.packed * (1 - fieldShare(y)), soft: hillSoft(y) });
+  return out;
+}
+
+/** Where the launch rock's lip is, and the way a sled leaves it. */
+export const HILL_ROCK: { pos: Vec; tangent: Vec } = { pos: { x: ROAD.hill.axis, y: ROAD.hill.rock.at }, tangent: { x: 0, y: -1 } };
+
+/** Where along the road a short cut, or the way over the hill, leaves or rejoins it. */
+const JUNCTIONS: readonly number[] = [...SHORT_CUTS.flatMap((c) => [c.from, c.to]), HILL_WAY.from, HILL_WAY.to];
 
 const CUT_CELL = 160;
 const CUT_REACH = 240;
@@ -449,6 +648,8 @@ export function wayAt(x: number, y: number): WayFix {
   if (road.d > ROAD.shoulder) {
     const cut = cutAt(x, y);
     if (cut && cut.d < road.d) return cut;
+    const hill = hillAt(x, y);
+    if (hill && hill.d < road.d && hill.d <= ROAD.cut.soft * hill.wide + ROAD.hill.leash) return hill;
   }
   return { on: 'road', cut: -1, d: road.d, s: road.s, pos: road.pos, tangent: road.tangent, t: 0, of: 0, wide: 1 };
 }
@@ -617,9 +818,11 @@ export function jumpIns(): { pos: Vec; tangent: Vec }[] {
   return out;
 }
 
-/** The bumps of the forest floor, which the road does not have. */
+/** The bumps of the forest floor, which the road and the way over the hill do not have. */
 function roughAt(x: number, y: number, d: number): number {
-  return 9 * (valueNoise(x / 90, y / 90) - 0.5) * smoothstep(ROAD.timber, ROAD.timber + 164, d);
+  const hill = hillAt(x, y);
+  const graded = hill ? smoothstep(ROAD.cut.soft * hill.wide, ROAD.cut.soft * hill.wide + 60, hill.d) : 1;
+  return 9 * (valueNoise(x / 90, y / 90) - 0.5) * smoothstep(ROAD.timber, ROAD.timber + 164, d) * graded;
 }
 
 /** The country with no short cut through it: what a short cut takes its own height from. */
@@ -628,7 +831,7 @@ function wild(x: number, y: number): number {
   const d = fix.d;
   const off = smoothstep(ROAD.shoulder, 200, d);
   const own = d < 200 ? hills(fix.pos.x, fix.pos.y) : 0;
-  return (d < 200 ? own + (hills(x, y) - own) * off : hills(x, y)) + ROAD.wall.high * smoothstep(ROAD.wall.from, ROAD.wall.to, d) + roughAt(x, y, d);
+  return (d < 200 ? own + (hills(x, y) - own) * off : hills(x, y)) + ROAD.wall.high * smoothstep(ROAD.wall.from, ROAD.wall.to, d) * (1 - hillShare(x, y)) + roughAt(x, y, d) + hillRise(x, y);
 }
 
 /** The height of the snow at a point of the valley. */
@@ -639,8 +842,8 @@ export function valleyHeight(x: number, y: number): number {
   const off = smoothstep(ROAD.shoulder, 200, d);
   const own = d < 200 ? hills(fix.pos.x, fix.pos.y) : 0;
   let h = d < 200 ? own + (hills(x, y) - own) * off : hills(x, y);
-  h += ROAD.wall.high * smoothstep(ROAD.wall.from, ROAD.wall.to, d);
-  h += roughAt(x, y, d);
+  h += ROAD.wall.high * smoothstep(ROAD.wall.from, ROAD.wall.to, d) * (1 - hillShare(x, y));
+  h += roughAt(x, y, d) + hillRise(x, y);
   const onRoad = 1 - smoothstep(ROAD.packed + 8, ROAD.shoulder + 22, d);
   if (onRoad > 0) {
     h += crestAt(fix.s) * (1 - smoothstep(ROAD.crest.half, ROAD.crest.half + 26, d));
@@ -655,7 +858,10 @@ export function valleyHeight(x: number, y: number): number {
   if (cut) h += jumpIn(cut, d);
   // The plowed edge, with a gap in it where a short cut leaves the road.
   const b = (d - ROAD.berm.at) / ROAD.berm.wide;
-  if (b > -3 && b < 3) h += ROAD.berm.high * Math.exp(-b * b) * (cut ? smoothstep(ROAD.cut.soft * cut.wide, 60 * cut.wide, cut.d) : 1);
+  if (b > -3 && b < 3) {
+    const hill = hillAt(x, y);
+    h += ROAD.berm.high * Math.exp(-b * b) * (cut ? smoothstep(ROAD.cut.soft * cut.wide, 60 * cut.wide, cut.d) : 1) * (hill ? smoothstep(ROAD.hill.soft, ROAD.hill.soft * 1.8, hill.d) : 1);
+  }
   const gap = creekGap(x, y);
   if (gap < 140) {
     h -= ROAD.creek.deep * (1 - smoothstep(ROAD.creek.half, ROAD.creek.bank, gap));
@@ -678,12 +884,19 @@ export function valleyForest(x: number, y: number): number {
   if (d < ROAD.timber || creekGap(x, y) < ROAD.creek.bank - 6 || inYard(x, y)) return 0;
   const cut = cutAt(x, y);
   if (cut && cut.d < ROAD.cut.timber * cut.wide) return 0;
+  const hill = hillAt(x, y);
+  if (hill && hill.d < ROAD.cut.soft * hill.wide + ROAD.hill.timber) return 0;
   // Beside a short cut the trees stand as close as they grow.
   if (cut && cut.d < 160 && d > ROAD.timber + 40) return 0.92 * (1 - 0.3 * smoothstep(60, 160, cut.d));
   const clump = valueNoise(x / 260 + 7, y / 260 - 3);
   // Meadows open here and there along the way; elsewhere the trees stand close.
   const meadow = smoothstep(0.62, 0.8, valueNoise(x / 700 - 11, y / 700 + 5));
   return Math.max(0, (0.3 + 0.5 * smoothstep(ROAD.timber, 170, d)) * (0.55 + 0.6 * clump) * (1 - 0.85 * meadow));
+}
+
+function hillOpen(p: Vec, margin: number): boolean {
+  const hill = hillAt(p.x, p.y);
+  return !!hill && hill.d < ROAD.cut.soft * hill.wide + ROAD.hill.timber - margin;
 }
 
 let planted: RegionProp[] | null = null;
@@ -725,6 +938,9 @@ export function roadSnow(x: number, y: number): SnowmobileSnow {
   const cut = cutAt(x, y);
   // Where a short cut leaves the road its packed snow runs right across the shoulder: the jump in stands on it.
   if (d <= ROAD.shoulder) return cut && cut.d <= ROAD.cut.packed * cut.wide ? 'packed' : 'soft';
+  // The way over the hill is packed up the climb and over the top, and powder through the pillows.
+  const hill = hillAt(x, y);
+  if (hill && hill.d <= ROAD.cut.soft * hill.wide) return hill.d < ROAD.hill.packed * (1 - fieldShare(y)) ? 'packed' : 'soft';
   return cut && cut.d <= ROAD.cut.packed * cut.wide ? 'packed' : cut && cut.d <= ROAD.cut.soft * cut.wide ? 'soft' : 'deep';
 }
 
@@ -759,8 +975,8 @@ export const VALLEY_TERRAIN: RegionTerrain = {
   rocks: [],
   walls: () => [],
   scenery: valleyScenery,
-  openSnow: (p, margin) => roadAt(p.x, p.y).d < ROAD.timber - margin * 0.5 || inYard(p.x, p.y) || (cutAt(p.x, p.y)?.d ?? Infinity) < ROAD.cut.timber - margin * 0.5,
-  routeClearance: (p) => Math.max(ROAD.shoulder - roadAt(p.x, p.y).d, ROAD.cut.soft - (cutAt(p.x, p.y)?.d ?? Infinity)),
+  openSnow: (p, margin) => roadAt(p.x, p.y).d < ROAD.timber - margin * 0.5 || inYard(p.x, p.y) || (cutAt(p.x, p.y)?.d ?? Infinity) < ROAD.cut.timber - margin * 0.5 || hillOpen(p, margin * 0.5),
+  routeClearance: (p) => Math.max(ROAD.shoulder - roadAt(p.x, p.y).d, ROAD.cut.soft - (cutAt(p.x, p.y)?.d ?? Infinity), hillOpen(p, 0) ? 1 : -Infinity),
   baseSurface: valleySurface,
   features: [],
   steepAt: () => false,
@@ -782,7 +998,9 @@ export function valleySledWorld(solid: (from: Vec, to: Vec) => SnowmobileSolid |
       if (to.x < b.minX || to.x > b.maxX || to.y < b.minY || to.y > b.maxY) return 'The valley closes in here. Back to the road.';
       if (roadAt(to.x, to.y).d <= ROAD.leash) return null;
       const cut = cutAt(to.x, to.y);
-      return cut && cut.d <= ROAD.cut.leash ? null : 'Too far into the timber. Back to the road.';
+      if (cut && cut.d <= ROAD.cut.leash) return null;
+      const hill = hillAt(to.x, to.y);
+      return hill && hill.d <= ROAD.cut.soft * hill.wide + ROAD.hill.leash ? null : 'Too far into the timber. Back to the road.';
     },
   };
 }

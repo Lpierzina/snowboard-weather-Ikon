@@ -115,13 +115,16 @@ export function roadHud(app: App): string {
   const out = road.leg === 'out';
   const k = Math.max(0, Math.min(1, out ? road.s / road.of : 1 - road.s / road.of));
   // The gauge: how much of the sled's top speed it has, and a bright head on it that grows with how hard it is pulling.
-  const pace = Math.max(0, Math.min(1, road.speed / SNOWMOBILE_MODE.sport.topSpeed));
+  // The last sixth of it is the overboost, past the heavy mark: only a throttle held wide open gets the needle there.
+  const reach = 1 + (SNOWMOBILE_MODE.sport.overboost?.gain ?? 0);
+  const pace = Math.max(0, Math.min(1, road.speed / (SNOWMOBILE_MODE.sport.topSpeed * reach)));
+  const over = road.over > 0.05;
   const push = Math.max(0, Math.min(1, road.accel / 110));
   const surge = road.accel > 25 ? 'up' : road.accel < -40 ? 'down' : 'steady';
   const ticks = CREEK_CROSSINGS.map((s) => `<i class="roadhud__creek" style="left:${((out ? s / road.of : 1 - s / road.of) * 100).toFixed(1)}%"></i>`).join('');
   return `<div class="roadhud" role="status" aria-label="Valley road" data-road-hud>
     <div class="roadhud__row"><b class="roadhud__clock${out && p.left <= 60 ? ' is-late' : ''}">${esc(out ? pointClock(p.left) : pointClock(road.back))}</b><span>${out ? 'until the snowcat' : 'on the road home'}</span><span class="roadhud__falls" data-moxie-falls="${road.falls}" aria-label="Moxie thrown off ${road.falls} of ${ROAD_RUN.toss.falls} times">${Array.from({ length: ROAD_RUN.toss.falls }, (_, i) => `<i class="${i < road.falls ? 'is-gone' : ''}"></i>`).join('')}</span><b class="roadhud__speed">${kmh(road.speed)}<small> km/h</small></b></div>
-    <div class="roadhud__gauge" data-road-gauge data-surge="${surge}" aria-hidden="true"><i class="roadhud__needle" style="width:${(pace * 100).toFixed(1)}%"></i><i class="roadhud__push" style="left:${(pace * 100).toFixed(1)}%;width:${(push * 22).toFixed(1)}%"></i><i class="roadhud__mark" style="left:33.3%"></i><i class="roadhud__mark" style="left:66.6%"></i></div>
+    <div class="roadhud__gauge" data-road-gauge data-surge="${surge}" data-over="${over ? 'on' : 'off'}" aria-hidden="true"><i class="roadhud__needle" style="width:${(pace * 100).toFixed(1)}%"></i><i class="roadhud__push" style="left:${(pace * 100).toFixed(1)}%;width:${(push * 22).toFixed(1)}%"></i><i class="roadhud__mark" style="left:${(33.3 / reach).toFixed(1)}%"></i><i class="roadhud__mark" style="left:${(66.6 / reach).toFixed(1)}%"></i><i class="roadhud__mark roadhud__mark--top" style="left:${(100 / reach).toFixed(1)}%"></i>${over ? '<b class="roadhud__boost" data-road-boost>BOOST</b>' : ''}</div>
     <div class="roadhud__bar"><span class="roadhud__ends">${out ? 'Resort' : 'Wild Mtn'}</span><div class="roadhud__track">${ticks}<i class="roadhud__fill" style="width:${(k * 100).toFixed(1)}%"></i><i class="roadhud__sled" style="left:${(k * 100).toFixed(1)}%"></i></div><span class="roadhud__ends">${out ? 'Wild Mtn' : 'Resort'}</span></div>
     ${road.chase ? `<p class="roadhud__note roadhud__note--bad" data-moxie-chase="${road.chase.treed}">Moxie will not ride: squirrels treed <b>${road.chase.treed}</b> of ${road.chase.need} · ${pointClock(road.chase.t)} lost</p>` : road.thrown ? `<p class="roadhud__note roadhud__note--bad" data-moxie-off>Moxie was thrown off! Waiting for her… (${road.falls} of ${ROAD_RUN.toss.falls})</p>` : road.down > 0.3 ? '<p class="roadhud__note">Standing the sled back up…</p>' : road.airborne ? '<p class="roadhud__note">Airborne!</p>' : ''}
   </div>`;

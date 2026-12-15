@@ -5810,6 +5810,25 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 .roadhud__gauge[data-surge='down'] .roadhud__needle {
   background: #9fb4cf;
 }
+.roadhud__gauge[data-over='on'] .roadhud__needle {
+  background: linear-gradient(90deg, #ffe08a, #ff8a3a 55%, #ff3d6a);
+  background-size: min(460px, 62vw) 100%;
+}
+.roadhud__mark--top {
+  width: 2px;
+  background: rgba(255, 255, 255, 0.85);
+}
+.roadhud__boost {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: #fff;
+  text-shadow: 0 0 3px #a01030, 0 0 2px #a01030;
+}
 .roadhud__mark {
   position: absolute;
   top: 0;

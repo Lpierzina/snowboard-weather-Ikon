@@ -182,6 +182,9 @@ export interface SnowmobileState {
    */
   trench: number;
   buried: boolean;
+  /** Seconds the throttle has been held wide open, and 0..1 how much of the overboost that has brought in. */
+  full: number;
+  overboost: number;
   /** 1 at a bounce and fading after it, for a view; the seconds before another counts; and how many there have been. */
   bounce: number;
   bounceWait: number;
@@ -298,6 +301,11 @@ export function snowmobileSnow(surface: Surface): SnowmobileSnow {
 
 export interface SnowmobileTuning {
   label: string;
+  /**
+   * The overboost, on a sled that has one: with the throttle held past `press` for `after` seconds the top speed
+   * climbs by `gain` of itself over `rise` seconds, and falls back over `fall` once the throttle comes off.
+   */
+  overboost?: { press: number; after: number; gain: number; rise: number; fall: number };
   /** Speed on flat packed snow with the throttle open, and the most it backs up at, in world units a second. */
   topSpeed: number;
   reverseSpeed: number;
@@ -450,6 +458,7 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
   // and not a swerve. (Slowing the bars much further only makes it weave: the turn arrives after it is wanted.)
   sport: {
     label: 'High-speed',
+    overboost: { press: 0.95, after: 2, gain: 0.2, rise: 2.8, fall: 0.8 },
     topSpeed: 372,
     reverseSpeed: 80,
     accel: 330,
@@ -737,6 +746,8 @@ export function newSnowmobile(at: Vec, heading = -Math.PI / 2, mode: SnowmobileM
     rock: 0,
     rockDir: 0,
     rockBeat: 0,
+    full: 0,
+    overboost: 0,
     firm: 0,
     trench: 0,
     buried: false,
@@ -776,6 +787,7 @@ export function haltSnowmobile(s: SnowmobileState): void {
   s.shift = s.air = s.clearance = 0;
   s.z = s.ground;
   s.bog = s.rock = s.rockBeat = s.firm = s.tilt = s.down = 0;
+  s.full = s.overboost = 0;
   s.rockDir = s.tipped = 0;
   s.touching = s.fenced = s.jolted = 0;
   s.revved = s.loose = s.sinking = false;
@@ -1284,6 +1296,11 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
   const go = (s.reverse ? p.brake : p.throttle) * (1 - Math.max(s.pivot, engage));
   const stop = s.reverse ? p.throttle : p.brake;
   s.throttle = ease(s.throttle, go, go > s.throttle ? T.throttleUp : T.throttleDown, h);
+  const O = T.overboost;
+  if (O) {
+    s.full = !s.reverse && go >= O.press ? s.full + h : 0;
+    s.overboost = clamp(s.overboost + (s.full >= O.after ? h / O.rise : -h / O.fall), 0, 1);
+  }
   s.brake = ease(s.brake, stop, stop > s.brake ? T.brakeUp : R.brakeDown, h);
   s.steer = ease(s.steer, p.steer, T.steerRate, h);
   if (go >= R.revOn && !s.revved) {
@@ -1373,7 +1390,7 @@ function ride(s: SnowmobileState, p: SnowmobileInput, world: SnowmobileWorld, T:
     }
 
     // Along the heading: the hill, the engine through whatever the track can put down, and everything that slows it.
-    const top = (s.reverse ? T.reverseSpeed : T.topSpeed) * snow.top;
+    const top = (s.reverse ? T.reverseSpeed : T.topSpeed * (1 + (T.overboost?.gain ?? 0) * s.overboost)) * snow.top;
     const u = Math.max(0, (vf * dir) / top);
     const atTop = snow.drag + R.airDrag * top * top;
     const power = (s.reverse ? R.reverseShare : 1) * T.accel;

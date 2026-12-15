@@ -5126,6 +5126,7 @@ export class HeliDropSim extends MissionSim {
     road.s = fix.s;
     if (dt > 0) road.accel += ((motion.speed - road.speed) / dt - road.accel) * Math.min(1, dt * 6);
     road.speed = motion.speed;
+    road.over = motion.overboost;
     road.airborne = motion.status === 'airborne';
     road.topSpeed = Math.max(road.topSpeed, motion.speed);
     if (scene) {

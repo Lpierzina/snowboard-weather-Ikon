@@ -35,3 +35,11 @@ export function figureSize(chasing: boolean, actorScale = 1): number {
   if (chasing) return FIGURE.follow;
   return FIGURE.field + (1 - FIGURE.field) * smoothstep(FIGURE.fieldFull[0], FIGURE.fieldFull[1], actorScale);
 }
+
+/** How big Moxie is drawn off the sled: full size beside the fast sled she was thrown from, her usual size anywhere else. */
+export function roadDogScale(road: { thrown: unknown; chase: { t: number } | null } | null): number {
+  const usual = FIGURE.follow * FIGURE.dog;
+  if (road?.thrown) return 1;
+  if (road?.chase) return 1 + (usual - 1) * smoothstep(0, 1.5, road.chase.t);
+  return usual;
+}

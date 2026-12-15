@@ -79,7 +79,7 @@ import type { RiderLook, RiderMotionFit, RiderPose } from './characters/rider-ar
 import { riderJoints } from './characters/rider-art';
 import { directionAngle, directionIndex } from './characters/pose';
 import { CHAIR_ART, CHAIR_SEAT, anchorForSeat, boardBlend, chairFrame, gearPlace, chairPlace, chairRiders, chairWidth, pelvisPlace, seatedArt, unloadBlend, type SeatedArt } from './chair-seat';
-import { FIGURE, figureSize } from './figure-scale';
+import { FIGURE, figureSize, roadDogScale } from './figure-scale';
 import type { LabelSpec, PlacedLabel, Rect } from './labels';
 import { layoutLabels } from './labels';
 import type { Prop } from '../sim/scenery';
@@ -1535,7 +1535,9 @@ export class WorldScene extends Phaser.Scene {
         reduced,
         ground: (dx, dy) => sledDog ? 0 : ground(m.pos.x + dx, m.pos.y + dy) - base,
         // The dog is drawn at the size people are against the mountain; on the sled's rack she sits as she always has.
-        scale: sledDog ? 1 : FIGURE.follow * FIGURE.dog,
+        // Thrown off the fast sled she is the same dog she was on it a moment ago, not half of one; when she will
+        // not ride and goes after squirrels instead, the picture eases back to the size she hunts at.
+        scale: sledDog ? 1 : roadDogScale(app.heli?.hd.road ?? null),
         trick: d.trick ? { id: d.trick.id, k: dogTrickProgress(d.trick), dir: d.trick.dir } : null,
         ride: sledDog && motion ? (this.dogRide = stepDogRide(this.dogRide, {
           steer: motion.steer, pace: Math.abs(motion.forward) / SNOWMOBILE_MODE[motion.mode].topSpeed, roll: clamp(motion.roll, -.68, .68), wheelie: motion.wheelie ?? 0,

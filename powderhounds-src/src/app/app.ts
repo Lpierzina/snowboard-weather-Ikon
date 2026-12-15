@@ -963,7 +963,7 @@ export class App {
     // The fast sled's engine: heard for as long as it is on the valley road, driven, in a scene or waiting for Moxie.
     const road = this.heli?.hd.road;
     const onRoad = !!road && (this.heli?.hd.stage === 'road-out' || this.heli?.hd.stage === 'road-back') && s.phase !== 'debrief';
-    this.sound.setSledEngine(onRoad && road && !s.paused && !this.title ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, dt: dt * this.speed } : null);
+    this.sound.setSledEngine(onRoad && road && !s.paused && !this.title ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, over: road.over, dt: dt * this.speed } : null);
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();

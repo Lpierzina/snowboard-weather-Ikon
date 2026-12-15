@@ -1,7 +1,7 @@
 // Procedural sound. Every cue here also has a visible counterpart in the HUD
 // or the world, so the game reads the same with sound off.
 
-import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost } from './sled-sound';
+import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from './sled-sound';
 
 export type SoundName =
   | 'click'
@@ -46,6 +46,7 @@ export class Sound {
   private sled: {
     sources: OscillatorNode[]; a: OscillatorNode; b: OscillatorNode; sub: OscillatorNode; tone: BiquadFilterNode; body: GainNode; lopeDepth: GainNode;
     whistle: OscillatorNode; whistleGain: GainNode; out: GainNode; boost: number; throttle: number; crackleIn: number;
+    lope: OscillatorNode; subGain: GainNode; whine: OscillatorNode; whineGain: GainNode; chirp: number;
   } | null = null;
   /** How many shovelfuls and rakes of a paw have sounded, which is what makes each a little unlike the last. */
   private digs = 0;
@@ -119,7 +120,7 @@ export class Sound {
    * The fast sled's engine, while it is being driven: a continuous voice set each frame from its revs and throttle
    * (see sled-sound.ts), with bangs on the overrun. `null` shuts it off.
    */
-  setSledEngine(state: { rev: number; throttle: number; dt: number } | null): void {
+  setSledEngine(state: { rev: number; throttle: number; over?: number; dt: number } | null): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.noise) return;
     const now = ctx.currentTime;
@@ -159,8 +160,17 @@ export class Sound {
       whistle.type = 'sine';
       const whistleGain = ctx.createGain();
       whistleGain.gain.value = 0;
+      // The overboost's whine: a thin saw well above the engine's note, with the bottom taken off it.
+      const whine = ctx.createOscillator();
+      whine.type = 'sawtooth';
+      const whineTone = ctx.createBiquadFilter();
+      whineTone.type = 'highpass';
+      whineTone.frequency.value = 700;
+      const whineGain = ctx.createGain();
+      whineGain.gain.value = 0;
       const out = ctx.createGain();
       out.gain.value = 0;
+      whine.connect(whineTone).connect(whineGain).connect(out);
       a.connect(mix);
       b.connect(mix);
       sub.connect(subGain).connect(mix);
@@ -168,16 +178,18 @@ export class Sound {
       lope.connect(lopeDepth).connect(body.gain);
       whistle.connect(whistleGain).connect(out);
       out.connect(this.master);
-      const sources = [a, b, sub, lope, whistle];
+      const sources = [a, b, sub, lope, whistle, whine];
       for (const node of sources) node.start(now);
-      a.onended = () => { for (const n of [a, b, sub, lope, whistle, mix, subGain, tone, lopeDepth, body, whistleGain, out]) n.disconnect(); };
+      a.onended = () => { for (const n of [a, b, sub, lope, whistle, whine, whineTone, whineGain, mix, subGain, tone, lopeDepth, body, whistleGain, out]) n.disconnect(); };
       out.gain.setTargetAtTime(1, now, 0.15);
-      this.sled = { sources, a, b, sub, tone, body, lopeDepth, whistle, whistleGain, out, boost: 0, throttle: 0, crackleIn: Infinity };
+      this.sled = { sources, a, b, sub, tone, body, lopeDepth, whistle, whistleGain, out, boost: 0, throttle: 0, crackleIn: Infinity, lope, subGain, whine, whineGain, chirp: 0 };
     }
     const e = this.sled;
     const rev = Math.max(0, Math.min(1, state.rev));
+    const had = e.boost;
     e.boost = stepBoost(e.boost, rev, state.throttle, state.dt);
-    const v = sledVoice(rev, state.throttle, e.boost);
+    e.chirp = stepChirp(e.chirp, had, e.boost, state.dt);
+    const v = sledVoice(Math.max(0, state.rev), state.throttle, e.boost, e.chirp, state.over ?? 0);
     const k = 0.06;
     e.a.frequency.setTargetAtTime(v.note, now, k);
     e.b.frequency.setTargetAtTime(v.note * 1.498, now, k);
@@ -186,7 +198,11 @@ export class Sound {
     e.body.gain.setTargetAtTime(v.gain, now, 0.07);
     e.lopeDepth.gain.setTargetAtTime(v.gain * v.lope, now, 0.1);
     e.whistle.frequency.setTargetAtTime(v.whistle, now, 0.12);
-    e.whistleGain.gain.setTargetAtTime(v.whistleGain, now, 0.1);
+    e.whistleGain.gain.setTargetAtTime(v.whistleGain, now, 0.05);
+    e.lope.frequency.setTargetAtTime(v.lopeRate, now, 0.2);
+    e.subGain.gain.setTargetAtTime(v.sub, now, 0.15);
+    e.whine.frequency.setTargetAtTime(v.whine, now, k);
+    e.whineGain.gain.setTargetAtTime(v.whineGain, now, 0.12);
     // Let right off with the revs up: the blow-off valve, then it bangs; and it crackles for as long as it coasts.
     const bangs = backfires(e.throttle, state.throttle, rev, Math.random);
     if (bangs.length) {
