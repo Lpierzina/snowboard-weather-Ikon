@@ -60,11 +60,23 @@ export const ROAD = {
   cut: {
     ends: [{ leave: 9150, join: 9150, swing: 620 }, { leave: 2550, join: 2550, swing: -620 }],
     arm: 760,
-    wander: { wide: 30, every: 430 },
+    wander: { wide: 24, every: 560 },
     packed: 15,
     soft: 22,
     timber: 27,
     leash: 110,
+    /**
+     * Each end of a short cut opens out where it meets the road: `wide` times its width at the road, back to its own
+     * by `long` along it. That is where a sled comes down off the jump in.
+     */
+    apron: { long: 520, wide: 2.7 },
+    /**
+     * The jump in: a bank of snow across each end of a short cut, at the edge of the road. A ramp up from either way
+     * to a short level top, `at` along the cut, so a sled turned into it at speed is thrown over the road's ploughed
+     * edge and comes down on the short cut's apron, up among the trees. How high, how long the ramp and the top, and
+     * how far either side of the cut's middle it is full height.
+     */
+    jump: { at: 150, high: 13, ramp: 70, top: 22, half: 24, edge: 14, bench: 6 },
   },
   /** The creek: where its two reaches run, how far they wander, its bed and the lips the road has either side of it. */
   creek: { at: [3600, 7700], wander: 260, every: 900, half: 22, bank: 42, deep: 10, lip: { at: 64, high: 7.5, wide: 21 } },
@@ -93,6 +105,10 @@ export interface WayFix {
   /** The nearest point on it, and the way it runs there, toward the far end of the road. */
   pos: Vec;
   tangent: Vec;
+  /** On a short cut: how far along it from where it leaves the road, how long it is, and how many times its own width it is here. */
+  t: number;
+  of: number;
+  wide: number;
 }
 
 export interface RoadFix {
@@ -400,7 +416,23 @@ export function cutAt(x: number, y: number): WayFix | null {
   const d = Math.hypot(x - px, y - py);
   if (d >= CUT_REACH) return null;
   const k = Math.max(0, Math.min(1, (p.t + along) / cut.length));
-  return { on: 'cut', cut: ci, d, s: cut.from + (cut.to - cut.from) * k, pos: { x: px, y: py }, tangent: { x: p.tx, y: p.ty } };
+  const t = k * cut.length;
+  const wide = apronWide(ci, t, cut.length);
+  return { on: 'cut', cut: ci, d, s: cut.from + (cut.to - cut.from) * k, pos: { x: px, y: py }, tangent: { x: p.tx, y: p.ty }, t, of: cut.length, wide };
+}
+
+/** How many times its middle's width a short cut is, `t` along one `length` long: opened out at both ends, where a sled comes in off the jump. */
+function apronWide(ci: number, t: number, length: number): number {
+  const A = ROAD.cut.apron;
+  const end = t > length / 2 ? 1 : 0;
+  // Measured from the jump, so the wide part is past it wherever along the short cut it stands.
+  const past = Math.min(t, length - t) - (jumpAt(ci, end) - ROAD.cut.jump.at);
+  return 1 + (A.wide - 1) * (1 - smoothstep(A.long * 0.5, A.long, past));
+}
+
+/** Each short cut end to end with how wide it is there, for whoever draws it. */
+export function cutShapes(): { x: number; y: number; wide: number }[][] {
+  return SHORT_CUTS.map((c, ci) => c.points.filter((_, i) => i % 2 === 0 || i === c.points.length - 1).map((p) => ({ x: p.x, y: p.y, wide: apronWide(ci, p.t, c.length) })));
 }
 
 /** The middle of each short cut, end to end, for whoever draws it. */
@@ -418,7 +450,7 @@ export function wayAt(x: number, y: number): WayFix {
     const cut = cutAt(x, y);
     if (cut && cut.d < road.d) return cut;
   }
-  return { on: 'road', cut: -1, d: road.d, s: road.s, pos: road.pos, tangent: road.tangent };
+  return { on: 'road', cut: -1, d: road.d, s: road.s, pos: road.pos, tangent: road.tangent, t: 0, of: 0, wide: 1 };
 }
 
 // --- the creek ---------------------------------------------------------------------
@@ -531,6 +563,60 @@ function hills(x: number, y: number): number {
   return 300 + 70 * Math.sin(x / 1000 + 0.6) * Math.cos(y / 1500 - 0.3) + 34 * Math.sin(x / 520 + y / 700) + 16 * Math.sin(y / 330 - x / 610);
 }
 
+/** The jump in at each end of a short cut: how high the bank stands at a place on it. */
+let jumpsAt: [number, number][] | null = null;
+
+/**
+ * How far along from each of its ends a short cut's jump in stands: `ROAD.cut.jump.at` at least, and further where
+ * the short cut leaves the road at a slant, so that the jump and what a sled lands on are clear of the road's edge.
+ */
+function jumpAt(ci: number, end: 0 | 1): number {
+  if (!jumpsAt) {
+    const J = ROAD.cut.jump;
+    jumpsAt = SHORT_CUTS.map((c) => [0, 1].map((e) => {
+      for (let t = J.at; t < ROAD.cut.apron.long; t += ROAD.spacing) {
+        const p = c.points[Math.round((e ? c.length - t : t) / ROAD.spacing)];
+        if (roadAt(p.x, p.y).d >= ROAD.timber + 40 - J.top) return t;
+      }
+      return J.at;
+    }) as [number, number]);
+  }
+  return jumpsAt[ci][end];
+}
+
+function jumpIn(cut: WayFix, road: number): number {
+  const J = ROAD.cut.jump;
+  const A = ROAD.cut.apron;
+  const tt = Math.min(cut.t, cut.of - cut.t);
+  const at = jumpAt(cut.cut, cut.t > cut.of / 2 ? 1 : 0);
+  const u = Math.abs(tt - at) - J.top / 2;
+  const bump = u >= J.ramp || cut.d >= J.half + J.edge ? 0 : J.high * (u <= 0 ? 1 : (1 - u / J.ramp) ** 2) * (1 - smoothstep(J.half, J.half + J.edge, cut.d));
+  // Past the jump the short cut is a bench built up above the forest floor: what a sled lands on is higher than
+  // what it left. It runs the length of the opened-out end and eases back down to the cut's own level.
+  const bench = tt <= at ? 0 : J.bench * smoothstep(0, J.top / 2 + 20, tt - at) * (1 - smoothstep(A.long * 0.55, A.long, tt - (at - J.at)))
+    * (1 - smoothstep(ROAD.cut.soft * cut.wide, 70 * cut.wide, cut.d)) * smoothstep(ROAD.shoulder, ROAD.timber + 40, road);
+  return Math.max(bump, bench);
+}
+
+/** How much the jump in and the bench past it add to the ground at a point: nothing anywhere else. */
+export function cutLift(x: number, y: number): number {
+  const cut = cutAt(x, y);
+  return cut ? jumpIn(cut, roadAt(x, y).d) : 0;
+}
+
+/** Where the top of each jump in stands, and the way a sled crosses it going in. */
+export function jumpIns(): { pos: Vec; tangent: Vec }[] {
+  const out: { pos: Vec; tangent: Vec }[] = [];
+  for (const [ci, c] of SHORT_CUTS.entries()) {
+    for (const end of [0, 1] as const) {
+      const t = end ? c.length - jumpAt(ci, end) : jumpAt(ci, end);
+      const p = c.points[Math.round(t / ROAD.spacing)];
+      out.push({ pos: { x: p.x, y: p.y }, tangent: end ? { x: -p.tx, y: -p.ty } : { x: p.tx, y: p.ty } });
+    }
+  }
+  return out;
+}
+
 /** The bumps of the forest floor, which the road does not have. */
 function roughAt(x: number, y: number, d: number): number {
   return 9 * (valueNoise(x / 90, y / 90) - 0.5) * smoothstep(ROAD.timber, ROAD.timber + 164, d);
@@ -562,13 +648,14 @@ export function valleyHeight(x: number, y: number): number {
   }
   const cut = cutAt(x, y);
   // A short cut is cut level across, like the road, and the bumps of the forest floor are graded out of it.
-  if (cut && cut.d < 70) {
+  if (cut && cut.d < 70 * cut.wide) {
     const own = wild(cut.pos.x, cut.pos.y);
-    h += (own - wild(x, y)) * (1 - smoothstep(ROAD.cut.soft, 70, cut.d)) * smoothstep(ROAD.shoulder, ROAD.timber + 40, d);
+    h += (own - wild(x, y)) * (1 - smoothstep(ROAD.cut.soft * cut.wide, 70 * cut.wide, cut.d)) * smoothstep(ROAD.shoulder, ROAD.timber + 40, d);
   }
+  if (cut) h += jumpIn(cut, d);
   // The plowed edge, with a gap in it where a short cut leaves the road.
   const b = (d - ROAD.berm.at) / ROAD.berm.wide;
-  if (b > -3 && b < 3) h += ROAD.berm.high * Math.exp(-b * b) * (cut ? smoothstep(ROAD.cut.soft, 60, cut.d) : 1);
+  if (b > -3 && b < 3) h += ROAD.berm.high * Math.exp(-b * b) * (cut ? smoothstep(ROAD.cut.soft * cut.wide, 60 * cut.wide, cut.d) : 1);
   const gap = creekGap(x, y);
   if (gap < 140) {
     h -= ROAD.creek.deep * (1 - smoothstep(ROAD.creek.half, ROAD.creek.bank, gap));
@@ -590,7 +677,7 @@ export function valleyForest(x: number, y: number): number {
   const d = roadAt(x, y).d;
   if (d < ROAD.timber || creekGap(x, y) < ROAD.creek.bank - 6 || inYard(x, y)) return 0;
   const cut = cutAt(x, y);
-  if (cut && cut.d < ROAD.cut.timber) return 0;
+  if (cut && cut.d < ROAD.cut.timber * cut.wide) return 0;
   // Beside a short cut the trees stand as close as they grow.
   if (cut && cut.d < 160 && d > ROAD.timber + 40) return 0.92 * (1 - 0.3 * smoothstep(60, 160, cut.d));
   const clump = valueNoise(x / 260 + 7, y / 260 - 3);
@@ -635,9 +722,10 @@ export function roadSnow(x: number, y: number): SnowmobileSnow {
   const d = roadAt(x, y).d;
   if (d <= ROAD.packed || inYard(x, y)) return 'packed';
   if (creekGap(x, y) <= ROAD.creek.half && d < ROAD.leash) return 'packed';
-  if (d <= ROAD.shoulder) return 'soft';
   const cut = cutAt(x, y);
-  return cut && cut.d <= ROAD.cut.packed ? 'packed' : cut && cut.d <= ROAD.cut.soft ? 'soft' : 'deep';
+  // Where a short cut leaves the road its packed snow runs right across the shoulder: the jump in stands on it.
+  if (d <= ROAD.shoulder) return cut && cut.d <= ROAD.cut.packed * cut.wide ? 'packed' : 'soft';
+  return cut && cut.d <= ROAD.cut.packed * cut.wide ? 'packed' : cut && cut.d <= ROAD.cut.soft * cut.wide ? 'soft' : 'deep';
 }
 
 function valleySurface(p: Vec): RegionSurface {

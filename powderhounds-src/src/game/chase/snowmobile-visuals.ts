@@ -14,8 +14,8 @@ export const MAX_SLEDS = 3;
 export const SLED_RANGE = { detail: 520, far: 2600 } as const;
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
-/** How far a full landing puts the nose down, in radians, and how quickly it rocks back, in radians a second. */
-const NOD = { deep: 0.1, rate: 9 } as const;
+/** How far a full landing puts the nose down, in radians. It comes back up once and stays there. */
+const NOD = { deep: 0.06 } as const;
 
 /** Match the rendered suspension and track load to the Lead sled's simulated state. */
 export function leadSnowmobileLoad(
@@ -186,8 +186,8 @@ export class SnowmobileActor {
     const b = this.input;
     b.heading = heading;
     // Dug in, it sits down at the back: the track in its own hole, the skis still on top of the snow.
-    // A landing puts the nose down first and brings it back up through level once before it settles.
-    b.pitch = this.pitch + this.dug * 0.13 - (reduced || this.kick < 1e-3 ? 0 : NOD.deep * this.kick * Math.cos((time - this.hitAt) * NOD.rate));
+    // A landing puts the nose down and lets it come back up, once: it does not rock.
+    b.pitch = this.pitch + this.dug * 0.13 - (reduced || this.kick < 1e-3 ? 0 : NOD.deep * this.kick);
     b.roll = this.roll;
     b.compression = this.compression;
     b.steer = this.steer;

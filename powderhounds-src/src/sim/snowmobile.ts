@@ -445,7 +445,9 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     wheelieBelow: 150,
     wheelieSteer: 1,
   },
-  // The resort's new high-speed sled: the arcade sled with a bigger engine, longer legs and a tighter line at speed.
+  // The resort's new high-speed sled: the arcade sled with a bigger engine and longer legs. It swings a good deal less for
+  // the same lock at speed, and its bars come on a little more slowly, so a touch of them flat out is a correction
+  // and not a swerve. (Slowing the bars much further only makes it weave: the turn arrives after it is wanted.)
   sport: {
     label: 'High-speed',
     topSpeed: 372,
@@ -458,10 +460,10 @@ export const SNOWMOBILE_MODE: Record<SnowmobileMode, SnowmobileTuning> = {
     throttleUp: 8,
     throttleDown: 9,
     brakeUp: 12,
-    steerRate: 9,
-    yawResponse: 10,
+    steerRate: 7,
+    yawResponse: 9,
     radius: 14,
-    radiusPerSpeed: 0.4,
+    radiusPerSpeed: 0.6,
     sideGrip: 600,
     airSteer: 0.9,
     hardLanding: 270,
@@ -534,10 +536,10 @@ export const SNOWMOBILE = {
   suspensionRest: 0.3,
   suspensionAir: 0.05,
   spring: 220,
-  damping: 17,
+  damping: 27,
   joltKick: 5,
   joltScale: 120,
-  landKick: 18,
+  landKick: 25,
   /** The share of a hard landing's kick that a landing just short of hard gives, falling away to nothing with no fall at all. */
   landSoft: 0.8,
   /** Setting off flat out: the throttle from which the nose starts to come up, and how quickly it rises and settles, per second. */

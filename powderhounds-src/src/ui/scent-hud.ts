@@ -145,6 +145,8 @@ export interface ScentHudInput {
   dig: number;
   /** The rules have offered Investigate where she stands. */
   investigate: boolean;
+  /** People and squirrels are both about (the tree wells): the words say which this is. */
+  mixed?: boolean;
   /** Her day off: the squirrel her nose is on, as the rules give it. Null on any other day. */
   hunt: { strength: number; toward: Vec | null; distance: number | null; under: boolean; over: boolean } | null;
   /**
@@ -163,6 +165,8 @@ export interface ScentHudInput {
 
 export interface ScentHudModel {
   mode: 'hunt' | 'search' | 'rescue';
+  /** Whose scent it is, where the rules say: it sets the colour. A person is warm orange, a squirrel green. */
+  subject: 'human' | 'squirrel' | null;
   /** How much of itself it shows, 0..1: faint with nothing to say, full on a strong scent. 0 is not drawn at all. */
   presence: number;
   strength: number;
@@ -222,11 +226,11 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     const spot = under && toward && distance !== null && distance <= SCENT_HUD.under ? { x: pos.x + toward.x * distance, y: pos.y + toward.y * distance } : null;
     const here = strength > 0 && !toward;
     const how = strength > 0.8 ? 'Very close' : strength > 0.55 ? 'Strong scent' : strength > 0.3 ? 'Squirrel' : 'Faint scent';
-    const title = h.over ? 'Back to the copter' : strength <= 0 ? 'Nothing on the air' : here ? 'Right here!' : under ? 'Under the snow' : how;
+    const title = h.over ? 'Back to the copter' : strength <= 0 ? 'Nothing on the air' : input.mixed ? 'Squirrel, not a person' : here ? 'Right here!' : under ? 'Under the snow' : how;
     const where = [toward ? bearingWords(toward, facing) : '', distance !== null && toward ? metresWords(distance) : ''].filter(Boolean).join(' · ');
     const detail = h.over || strength <= 0 ? (h.over ? '' : 'Head for the trees') : under ? [where, 'dive in beside it'].filter(Boolean).join(' · ') : where;
     return {
-      mode: 'hunt', presence: h.over ? 0 : strength > 0 ? 0.6 + 0.4 * strength : 0.3, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
+      mode: 'hunt', subject: 'squirrel', presence: h.over ? 0 : strength > 0 ? 0.6 + 0.4 * strength : 0.3, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
       toward, sure: toward ? 1 : 0, inferred: false, distance, under, spot, here, trend: null, trail: [], best: null, dig, title, detail,
     };
   }
@@ -248,7 +252,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     // The spot is marked only where her nose has it to the stride: a sound never says how far.
     const spot = toward && distance !== null && distance <= SCENT_HUD.under ? { x: pos.x + toward.x * distance, y: pos.y + toward.y * distance } : null;
     return {
-      mode: 'rescue', presence: r.over ? 0 : quiet ? 0.3 : strength > 0 ? 0.6 + 0.4 * strength : 0.34, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
+      mode: 'rescue', subject: 'human', presence: r.over ? 0 : quiet ? 0.3 : strength > 0 ? 0.6 + 0.4 * strength : 0.34, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
       toward, sure: toward ? (r.what === 'scent' ? 1 : 0.55) : 0, inferred: toward !== null && r.what !== 'scent', distance, under, spot, here: under, trend: null,
       trail: [], best: null, dig, title, detail,
     };
@@ -275,7 +279,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
   // Nose up there is only what she remembers, and that only while some of it is still fresh.
   const remembered = trail.reduce((most, t) => Math.max(most, t.fade), 0);
   return {
-    mode: 'search', presence: noseDown ? 0.62 + 0.38 * strength : remembered > 0 ? 0.34 * Math.min(1, remembered * 3) : 0,
+    mode: 'search', subject: null, presence: noseDown ? 0.62 + 0.38 * strength : remembered > 0 ? 0.34 * Math.min(1, remembered * 3) : 0,
     strength, bars, noseDown, toward: read ? read.toward : null, sure: read ? read.sure : 0, inferred: read !== null, distance: null, under: false,
     spot: null, here, trend, trail, best, dig, title, detail,
   };
@@ -297,9 +301,13 @@ export interface ScentHudView {
   clear: { l: number; t: number; r: number; b: number };
 }
 
-/** Cold to hot: ice blue, pale gold, amber, ember. */
-export function scentColour(heat: number): [number, number, number] {
-  const stops: [number, [number, number, number]][] = [[0, [132, 214, 255]], [0.34, [255, 226, 150]], [0.68, [255, 164, 64]], [1, [255, 98, 58]]];
+const HUMAN_STOPS: [number, [number, number, number]][] = [[0, [132, 214, 255]], [0.34, [255, 226, 150]], [0.68, [255, 164, 64]], [1, [255, 98, 58]]];
+/** A squirrel: the same cold blue, warming to green and never to orange, so it cannot be taken for a person. */
+const SQUIRREL_STOPS: [number, [number, number, number]][] = [[0, [132, 214, 255]], [0.34, [168, 236, 170]], [0.68, [84, 214, 108]], [1, [26, 178, 74]]];
+
+/** Cold to hot: ice blue, pale gold, amber, ember. For a squirrel the warm end is green instead. */
+export function scentColour(heat: number, subject: 'human' | 'squirrel' | null = null): [number, number, number] {
+  const stops = subject === 'squirrel' ? SQUIRREL_STOPS : HUMAN_STOPS;
   const t = clamp01(heat);
   for (let i = 1; i < stops.length; i++) {
     const [t1, c1] = stops[i];
@@ -343,9 +351,10 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
   // From high above, a stride is a few pixels: the patches she has sampled are drawn smaller, so they stay apart.
   const dot = Math.min(1, Math.max(0.4, scentScale(view, pos) / 4.5));
   const show = model.presence;
+  const colour = (h: number): [number, number, number] => scentColour(h, model.subject);
   const t = view.still ? 0 : view.time;
   const heat = model.mode !== 'search' ? 0.3 + 0.7 * model.strength : model.strength;
-  const lit = scentColour(model.strength > 0 ? heat : 0);
+  const lit = colour(model.strength > 0 ? heat : 0);
   // On white snow a pale line is no line at all: the cold colour is a clear blue, and every line that matters has
   // a darker, softer one under it.
   const cool: [number, number, number] = [44, 148, 214];
@@ -394,7 +403,7 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
       ctx.stroke();
       continue;
     }
-    const c = scentColour(s.strength);
+    const c = colour(s.strength);
     const r = (3 + 5.5 * s.strength) * dot;
     ctx.beginPath();
     ctx.arc(p.x, p.y, r * 2.1, 0, Math.PI * 2);
@@ -408,7 +417,7 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
 
   // The strongest patch she remembers: a small ring on the snow and a pin standing in it.
   if (model.best) {
-    const c = scentColour(model.best.strength);
+    const c = colour(model.best.strength);
     if (trace(circle(9, 20, model.best.x, model.best.y), true)) {
       ctx.strokeStyle = rgba(ink, 0.3 * show);
       ctx.lineWidth = 3.8;
@@ -477,7 +486,7 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
       const arc: ({ x: number; y: number } | null)[] = [];
       for (let k = 0; k <= 5; k++) arc.push(at(a0 + ((a1 - a0) * k) / 5, radius * 0.86));
       if (!trace(arc)) continue;
-      ctx.strokeStyle = rgba(scentColour((i + 1) / n), 0.8 * show * breathe);
+      ctx.strokeStyle = rgba(colour((i + 1) / n), 0.8 * show * breathe);
       ctx.lineWidth = 4;
       ctx.stroke();
     }
@@ -582,7 +591,7 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
   if (model.here) {
     const phase = view.still ? 0.5 : (t * 1.1) % 1;
     if (trace(circle(radius * (0.25 + 0.75 * phase), 40), true)) {
-      ctx.strokeStyle = rgba(scentColour(1), (1 - phase) * 0.8 * show);
+      ctx.strokeStyle = rgba(colour(1), (1 - phase) * 0.8 * show);
       ctx.lineWidth = 3;
       ctx.stroke();
     }
@@ -623,7 +632,7 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
     ctx.beginPath();
     ctx.arc(x + 13 + i * 9, y + high / 2, 3, 0, Math.PI * 2);
     if (i < model.bars) {
-      ctx.fillStyle = rgba(scentColour((i + 1) / pips), 0.95 * Math.min(1, show + 0.2));
+      ctx.fillStyle = rgba(colour((i + 1) / pips), 0.95 * Math.min(1, show + 0.2));
       ctx.fill();
     } else {
       ctx.strokeStyle = rgba(pale, 0.55 * Math.min(1, show + 0.2));

@@ -206,6 +206,58 @@ export function flagFigure(phase: number): SolidFigure {
   return mesh;
 }
 
+/** What is left showing above a tree well, by kind: the scene asks for it by who it belongs to, so the colours are theirs. */
+export type TellKind = 'hand' | 'skis' | 'board';
+
+function buildTell(kind: TellKind, outfit: number): SolidFigure {
+  const b = new Build();
+  const jacket = pick(JACKETS, outfit);
+  const bright = pick([rgb('#ff7a1a'), rgb('#19c2d8'), rgb('#f2d21b'), rgb('#e23c8f')] as const, outfit);
+  // The snow they went in through: a hollow's rim, heaped a little round whatever stands in it.
+  b.blob(0, 0, 0.2, 7.5, 6.5, 1.6, 0, shaded(SNOW, SNOW_SHADE), 8, 4);
+  if (kind === 'skis') {
+    // Two ski tails, crossed, standing out of the snow at a lean: bright on top, dark underneath, a heel binding on one.
+    const ski = (side: number, lean: number): void => {
+      const foot: P = [side * 2.4, side * 2.2, 0];
+      const top: P = [side * 2.4 + lean * 9, side * 2.2 - side * 6.5, 25];
+      const w = 2.1;
+      b.sheet([foot[0] - w, foot[1], foot[2]], [foot[0] + w, foot[1], foot[2]], [top[0] + w, top[1], top[2]], [top[0] - w, top[1], top[2]], bright, 0.5);
+      b.blob(top[0], top[1], top[2], w, 0.5, 1.1, 0, plain(INK), 5, 3);
+      b.blob(foot[0] + (top[0] - foot[0]) * 0.3, foot[1] + (top[1] - foot[1]) * 0.3 + 0.9, 7.5, 1.7, 1.2, 1.9, 0, plain(INK), 5, 3);
+    };
+    ski(1, 0.6);
+    ski(-1, -0.3);
+  } else if (kind === 'board') {
+    // The tail of a snowboard, stood up out of the snow at a lean, with the back binding just clear of it.
+    const w = 5.2;
+    const top: P = [5, -3, 21];
+    b.sheet([-w, 0, 0], [w, 0, 0], [top[0] + w, top[1], top[2]], [top[0] - w, top[1], top[2]], bright, 0.7);
+    b.blob(top[0], top[1], top[2], w, 0.7, 2.4, 0, plain(bright), 7, 4);
+    b.blob(1.6, 0.5, 7, 4.2, 1.5, 2.4, 0, plain(INK), 6, 4);
+    b.sheet([-w, -0.5, 9], [w, -0.5, 9], [w + 1.2, -1.3, 11.5], [-w + 1.2, -1.3, 11.5], mix(bright, INK, 0.55), 0.3);
+  } else {
+    // A forearm in their own jacket, up out of the snow, with a mitt on it.
+    b.tube([0, 0, 0], [1.5, -1, 10.5], 2.5, 2.2, jacket, 7);
+    b.blob(1.5, -1, 10.6, 2.5, 2.4, 1, 0, plain(mix(jacket, INK, 0.4)), 6, 3);
+    b.blob(2.2, -1.5, 13.6, 2.9, 2.5, 3.3, 0, shaded(bright, mix(bright, INK, 0.4)), 7, 5);
+    b.blob(4.4, -0.4, 12.6, 1.2, 1.1, 1.7, 0, plain(mix(bright, INK, 0.3)), 5, 3);
+  }
+  return b.done();
+}
+
+const tells = new Map<string, SolidFigure>();
+
+/** What someone in a tree well left showing above the snow: a mitt, their ski tails, the end of their board. */
+export function tellFigure(kind: TellKind, outfit: number): SolidFigure {
+  const key = `${kind}:${outfit}`;
+  let mesh = tells.get(key);
+  if (!mesh) {
+    mesh = buildTell(kind, outfit);
+    tells.set(key, mesh);
+  }
+  return mesh;
+}
+
 /**
  * - `lying`: just out of the hole, on a mat on their back, a foil blanket over them: head at +x.
  * - `sheltered`: at the landing site in a bivvy bag, sat up with their knees out in front, looking along +x.

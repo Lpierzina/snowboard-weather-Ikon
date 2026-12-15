@@ -1134,6 +1134,7 @@ export class Hud {
     const model = scentHudModel({
       now, pos: s.moxie.pos, facing: s.moxie.facing, noseDown, clue: d.clue, dig: d.digProgress,
       investigate: /Investigate/.test(d.interaction),
+      mixed,
       hunt: hunt ? { strength: hunt.scent.strength, toward: hunt.scent.toward, distance: hunt.scent.distance, under: hunt.scent.under, over: hunt.over } : null,
       rescue: point && nose ? {
         what: nose.what, strength: nose.strength, toward: nose.toward, distance: nose.distance, under: nose.under,

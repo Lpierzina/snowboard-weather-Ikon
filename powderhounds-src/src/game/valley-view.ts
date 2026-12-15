@@ -4,7 +4,7 @@
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { clamp } from '../sim/geometry';
-import { BANKS, CREEK_CROSSINGS, ROAD, ROAD_END, ROAD_START, VALLEY, VALLEY_PLAY, creekLines, cutLines, roadLine, roadPoint, valleyForest, valleyHeight, valleyScenery } from '../sim/valley-road';
+import { BANKS, CREEK_CROSSINGS, ROAD, ROAD_END, ROAD_START, VALLEY, VALLEY_PLAY, creekLines, cutLines, cutShapes, jumpIns, roadLine, roadPoint, valleyForest, valleyHeight, valleyScenery } from '../sim/valley-road';
 import { treeFrame } from './art/species';
 
 /** World units per ground pixel. */
@@ -37,26 +37,63 @@ export function paintValleyRoad(ctx: CanvasRenderingContext2D): void {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   for (const line of creekLines()) {
+    // Water, not a way through: a shadowed cut bank, dark teal ice that no packed snow is the colour of, open black
+    // water showing in broken leads down the middle, and a ragged white rim of shelf ice along both edges.
     trace(ctx, line);
-    ctx.strokeStyle = 'rgba(120,150,186,0.55)';
+    ctx.strokeStyle = 'rgba(74,98,128,0.5)';
     ctx.lineWidth = ROAD.creek.bank * 2;
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(150,190,224,0.95)';
+    ctx.strokeStyle = 'rgba(52,118,140,0.96)';
     ctx.lineWidth = ROAD.creek.half * 2;
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(226,240,250,0.7)';
-    ctx.lineWidth = ROAD.creek.half * 0.5;
+    ctx.strokeStyle = 'rgba(92,168,186,0.8)';
+    ctx.lineWidth = ROAD.creek.half * 1.2;
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = 'rgba(14,38,58,0.9)';
+    ctx.lineWidth = ROAD.creek.half * 0.42;
+    ctx.setLineDash([54, 38, 20, 62]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineCap = 'round';
+    // Shelf ice and cracks: short white strokes off both edges, placed by where they are so they never move.
+    ctx.strokeStyle = 'rgba(240,248,253,0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let i = 1; i < line.length - 1; i++) {
+      const a = line[i - 1];
+      const b = line[i + 1];
+      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const nx = -(b.y - a.y) / l;
+      const ny = (b.x - a.x) / l;
+      const tx = (b.x - a.x) / l;
+      const ty = (b.y - a.y) / l;
+      const side = i % 2 ? 1 : -1;
+      const k = Math.abs(Math.sin(line[i].x * 0.37 + line[i].y * 0.11));
+      const out = ROAD.creek.half * (0.98 - 0.1 * k);
+      const inn = ROAD.creek.half * (0.42 + 0.3 * k);
+      const lean = (k - 0.5) * ROAD.creek.half * 0.9;
+      ctx.moveTo(line[i].x + nx * side * out, line[i].y + ny * side * out);
+      ctx.lineTo(line[i].x + nx * side * inn + tx * lean, line[i].y + ny * side * inn + ty * lean);
+    }
     ctx.stroke();
   }
   // The short cuts: a sled's width of packed snow through the timber, with a pair of poles where each leaves the road.
+  // Each opens out at both ends, where a sled comes in off the jump.
+  for (const [width, colour] of [[ROAD.cut.soft, 'rgba(214,224,236,0.9)'], [ROAD.cut.packed, 'rgba(196,208,224,1)']] as const) {
+    ctx.strokeStyle = colour;
+    for (const shape of cutShapes()) {
+      for (let i = 1; i < shape.length; i++) {
+        ctx.lineWidth = width * 2 * Math.max(shape[i - 1].wide, shape[i].wide);
+        ctx.beginPath();
+        ctx.moveTo(shape[i - 1].x, shape[i - 1].y);
+        ctx.lineTo(shape[i].x, shape[i].y);
+        ctx.stroke();
+      }
+    }
+  }
   for (const line of cutLines()) {
     trace(ctx, line);
-    ctx.strokeStyle = 'rgba(214,224,236,0.9)';
-    ctx.lineWidth = ROAD.cut.soft * 2;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(196,208,224,1)';
-    ctx.lineWidth = ROAD.cut.packed * 2;
-    ctx.stroke();
     ctx.strokeStyle = 'rgba(132,150,176,0.6)';
     ctx.lineWidth = 4;
     ctx.stroke();
@@ -111,6 +148,26 @@ export function paintValleyRoad(ctx: CanvasRenderingContext2D): void {
     ctx.beginPath();
     ctx.moveTo(cx - n.x * ROAD.bank.half, cy - n.y * ROAD.bank.half);
     ctx.lineTo(cx + n.x * ROAD.bank.half, cy + n.y * ROAD.bank.half);
+    ctx.stroke();
+  }
+  // The jump into each short cut: a mound right across it, lit on the way up, with the same orange lip.
+  for (const j of jumpIns()) {
+    const J = ROAD.cut.jump;
+    const n = { x: -j.tangent.y, y: j.tangent.x };
+    const turn = Math.atan2(j.tangent.y, j.tangent.x);
+    ctx.fillStyle = 'rgba(244,248,253,0.95)';
+    ctx.beginPath();
+    ctx.ellipse(j.pos.x, j.pos.y, J.ramp * 0.8 + J.top / 2, J.half + J.edge, turn, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(150,170,198,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(j.pos.x + j.tangent.x * J.ramp * 0.45, j.pos.y + j.tangent.y * J.ramp * 0.45, J.ramp * 0.4, J.half, turn, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240,112,40,0.95)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(j.pos.x - n.x * J.half, j.pos.y - n.y * J.half);
+    ctx.lineTo(j.pos.x + n.x * J.half, j.pos.y + n.y * J.half);
     ctx.stroke();
   }
   ctx.strokeStyle = 'rgba(240,112,40,0.95)';
