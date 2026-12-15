@@ -1,0 +1,5 @@
+{
+  "project": "snowboard-weather-ikon",
+  "static_dir": ".",
+  "routes": [{ "pattern": "/", "target": "static" }]
+}
