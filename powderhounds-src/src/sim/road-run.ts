@@ -14,7 +14,7 @@
 
 import type { Vec } from './geometry';
 import { add, dist, normalize, scale, sub } from './geometry';
-import { NO_SENSE, RIDERS, newRescuer, stormAt, type PointState, type PointWorld, type SignalKind, type SlideSite, type Victim } from './point-rescue';
+import { NO_SENSE, RIDERS, newRescuer, stormAt, type PointState, type PointWorld, type SignalKind, type SlideSite, type Victim, type VictimTell } from './point-rescue';
 import { stream } from './rng';
 
 export const ROAD_RUN = {
@@ -40,6 +40,12 @@ export const ROAD_RUN = {
     off: 19,
     /** A tree well is loose snow, not set debris: against an ordinary burial, a short dig. */
     depth: [0.78, 1],
+    /**
+     * How many of the four have something showing above the snow, and from how far off it is seen for what it is, in
+     * clear air: less as the snow comes in. Whoever sees it, the Lead or Moxie, the place is marked.
+     */
+    tells: 2,
+    see: 95,
   },
   /** How much of a ten-minute storm's worth of weather there is by the end: it snows, and no worse. */
   weather: 0.3,
@@ -109,6 +115,8 @@ export interface RoadState {
   s: number;
   of: number;
   speed: number;
+  /** How hard the sled is gaining speed (or losing it, below zero), smoothed: world units a second each second. */
+  accel: number;
   airborne: boolean;
   /** Seconds the sled has been down (crashed, tipped, bogged) this time. */
   down: number;
@@ -131,7 +139,7 @@ export function newScene(id: RoadSceneId): RoadScene {
 
 export function newRoadState(length: number, start: number, parked: Vec): RoadState {
   return {
-    leg: 'out', scene: newScene('depart'), s: start, of: length, speed: 0, airborne: false, down: 0, out: 0, back: 0, flights: 0, resets: 0, topSpeed: 0, distracted: 0,
+    leg: 'out', scene: newScene('depart'), s: start, of: length, speed: 0, accel: 0, airborne: false, down: 0, out: 0, back: 0, flights: 0, resets: 0, topSpeed: 0, distracted: 0,
     cat: null, parked: { ...parked }, result: null,
   };
 }
@@ -175,9 +183,16 @@ export function plantWells(seed: string, attempt: number, lz: Vec, trees: readon
     const j = Math.floor(rng.next() * (i + 1));
     [who[i], who[j]] = [who[j], who[i]];
   }
+  // Who left something showing, and what: drawn after everything else, so where the four lie is as it was.
+  const tells = stream(seed.trim().toUpperCase(), `road-tells-${attempt}`);
+  const order = RIDERS.map((_, i) => ({ i, roll: tells.next() })).sort((a, b) => a.roll - b.roll).slice(0, W.tells).map((o) => o.i);
+  const kinds: VictimTell[] = ['skis', 'hand', 'board'];
+  const first = Math.floor(tells.next() * kinds.length);
+  const tellOf = (id: number): VictimTell | null => (order.includes(id) ? kinds[(first + order.indexOf(id)) % kinds.length] : null);
   return RIDERS.map((r, id) => {
     const at = spots[who[id]].at;
     return {
+      tell: tellOf(id),
       id, name: r.name, signal: SIGNALS_TODAY[id], outfit: r.outfit, pos: { ...at }, hole: { ...at }, depth: rng.range(W.depth[0], W.depth[1]), status: 'buried', foundBy: null,
       foundAt: null, outAt: null, savedAt: null, dig: 0, pack: 0, dug: { people: 0, moxie: false }, by: null, helper: null, nextSignal: rng.range(1.5, 6), signals: 0, heardHer: false,
     };

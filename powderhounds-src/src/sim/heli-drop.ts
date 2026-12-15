@@ -69,7 +69,7 @@ import { newSnowmobile, seatSnowmobile, stepSnowmobile, type SnowmobileEvent, ty
 import { sledAssist } from './snowmobile-assist';
 import type { DogInput } from './control';
 import {
-  POINT, bonusLine, inHand, markFound, newPointState, nextForLift, pointClock, pointResult, pointer, radioHint, scentOf as victimScent, senseWords, stepRescuers, stepSignals, stillUnder,
+  POINT, TELL_WORDS, bonusLine, inHand, markFound, markSeen, newPointState, nextForLift, pointClock, pointResult, pointer, radioHint, scentOf as victimScent, senseWords, stepRescuers, stepSignals, stillUnder,
   stormAt, stormWords, sweepPath, takeAboard,
   type PointEvent, type PointResult, type PointState, type PointWorld, type Rescuer, type Victim,
 } from './point-rescue';
@@ -4585,6 +4585,20 @@ export class HeliDropSim extends MissionSim {
     if (!searching) p.sense.heard = null;
     else for (const e of stepSignals(p.victims, p.sense, p.seconds, dt, p.storm, m.pos, hd.guests[0] ? [s.player.pos, hd.guests[0].pos] : [s.player.pos])) this.pointEvent(e);
     if (p.leadHears && (p.leadHears.age += dt) > POINT.hear.hold) p.leadHears = null;
+    // In the tree wells some of them left something showing: whoever comes near enough to see it has found them.
+    if (searching && p.wells) {
+      const see = ROAD_RUN.wells.see * (0.55 + 0.45 * p.storm.sight);
+      for (const v of p.victims) {
+        if (v.status !== 'buried' || !v.tell) continue;
+        const by = dist(m.pos, v.hole) <= see ? 'moxie' : s.player.mode === 'foot' && dist(s.player.pos, v.hole) <= see ? 'lead' : null;
+        if (!by || !markSeen(p, v.id)) continue;
+        const n = p.victims.filter((q) => q.foundAt !== null).length;
+        this.emit({ kind: 'point', cue: 'found', at: { ...v.hole }, strength: 1 });
+        if (by === 'moxie') this.emit({ kind: 'moxie', cue: 'bark' });
+        this.toast(`${TELL_WORDS[v.tell]}: ${v.name} is under it. ${n} of ${p.victims.length} marked`, 'good');
+        this.log('crew', `${by === 'moxie' ? 'Moxie' : 'The Lead'} saw ${TELL_WORDS[v.tell].toLowerCase()}: ${v.name}, marked.`);
+      }
+    }
     // The one with the radio can say when she is close: he hears her before she is over him.
     for (const v of p.victims) {
       if (!searching || v.status !== 'buried' || v.signal !== 'radio' || v.heardHer || dist(m.pos, v.pos) > 110) continue;
@@ -5052,7 +5066,7 @@ export class HeliDropSim extends MissionSim {
     // Down, or wedged in the timber going nowhere: the sled is stood back on the road, and the time is what it costs.
     const here = wayAt(motion.x, motion.y);
     const stuck = motion.status === 'crashed' || motion.status === 'tipped' || motion.status === 'bogged'
-      || (here.d > (here.on === 'cut' ? ROAD.cut.soft : ROAD.timber) && motion.speed < 24 && !scene);
+      || (here.d > (here.on === 'cut' ? ROAD.cut.soft * here.wide : ROAD.timber) && motion.speed < 24 && !scene);
     if (stuck) {
       road.down += dt;
       if (road.down >= ROAD_RUN.reset || scene) this.resetRoadSled(way);
@@ -5066,6 +5080,7 @@ export class HeliDropSim extends MissionSim {
     for (const e of events) this.roadSledEvent(e);
     const fix = wayAt(motion.x, motion.y);
     road.s = fix.s;
+    if (dt > 0) road.accel += ((motion.speed - road.speed) / dt - road.accel) * Math.min(1, dt * 6);
     road.speed = motion.speed;
     road.airborne = motion.status === 'airborne';
     road.topSpeed = Math.max(road.topSpeed, motion.speed);

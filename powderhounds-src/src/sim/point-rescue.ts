@@ -341,6 +341,9 @@ export function pointSite(seed: string, attempt: number, world: PointWorld): Sli
  */
 export type VictimStatus = 'buried' | 'found' | 'digging' | 'out' | 'sled' | 'staged' | 'saved' | 'lost';
 export type RescuerId = 'lead' | 'tomas';
+/** What is left showing of someone head down in a tree well: a mitt, the tails of their skis, the end of a board. */
+export type VictimTell = 'hand' | 'skis' | 'board';
+export const TELL_WORDS: Record<VictimTell, string> = { hand: 'A mitt showing above the snow', skis: 'Ski tails sticking out of the snow', board: 'The end of a snowboard sticking out of the snow' };
 
 export interface Victim {
   id: number;
@@ -354,7 +357,10 @@ export interface Victim {
   /** How deep, against an ordinary burial: what a dig takes is in proportion. */
   depth: number;
   status: VictimStatus;
-  foundBy: 'moxie' | null;
+  /** Who found them: Moxie's nose, or somebody's eyes on what was left sticking out of the snow. */
+  foundBy: 'moxie' | 'sight' | null;
+  /** A tree well is not a slide: some of whoever went in one leave something showing above the snow. */
+  tell?: VictimTell | null;
   foundAt: number | null;
   outAt: number | null;
   savedAt: number | null;
@@ -678,6 +684,17 @@ export function markFound(state: PointState, id: number): boolean {
   if (!v || v.status !== 'buried') return false;
   v.status = 'found';
   v.foundBy = 'moxie';
+  v.foundAt = state.seconds;
+  if (state.sense.heard?.id === id) state.sense.heard = null;
+  return true;
+}
+
+/** Somebody has seen what is sticking out of the snow: the place is marked, the same as when she marks it. */
+export function markSeen(state: PointState, id: number): boolean {
+  const v = state.victims[id];
+  if (!v || v.status !== 'buried' || !v.tell) return false;
+  v.status = 'found';
+  v.foundBy = 'sight';
   v.foundAt = state.seconds;
   if (state.sense.heard?.id === id) state.sense.heard = null;
   return true;

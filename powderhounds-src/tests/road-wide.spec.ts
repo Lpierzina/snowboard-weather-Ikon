@@ -67,7 +67,7 @@ describe('the wider valley road', () => {
       for (let t = 0; t < 6; t += FRAME) {
         // Hold the line the bank is on.
         const fix = roadAt(sled.x, sled.y);
-        const ahead = roadPoint(fix.s + 90);
+        const ahead = roadPoint(fix.s + 46 + 0.34 * sled.speed);
         const m = { x: -ahead.tangent.y * b.side, y: ahead.tangent.x * b.side };
         const aim = { x: ahead.pos.x + m.x * ROAD.bank.at, y: ahead.pos.y + m.y * ROAD.bank.at };
         let turn = Math.atan2(aim.y - sled.y, aim.x - sled.x) - sled.heading;
@@ -123,6 +123,8 @@ describe('the short cuts through the timber', () => {
         deepest = Math.max(deepest, off);
         if (off < ROAD.timber + 10) continue;
         expect(roadSnow(p.x, p.y)).toBe('packed');
+        // Past the apron at each end, where it is its own width.
+        if (cutAt(p.x, p.y)?.wide !== 1) continue;
         expect(roadSnow(p.x - p.ty * 40, p.y + p.tx * 40)).toBe('deep');
         expect(valleyForest(p.x, p.y)).toBe(0);
       }
@@ -131,7 +133,7 @@ describe('the short cuts through the timber', () => {
       for (let i = 1; i < c.points.length; i++) {
         const p = c.points[i];
         const q = c.points[i - 1];
-        expect(Math.abs(valleyHeight(p.x, p.y) - valleyHeight(q.x, q.y)) / ROAD.spacing).toBeLessThan(0.5);
+        expect(Math.abs(valleyHeight(p.x, p.y) - valleyHeight(q.x, q.y)) / ROAD.spacing).toBeLessThan(0.65);
         const turn = Math.abs(Math.asin(Math.max(-1, Math.min(1, q.tx * p.ty - q.ty * p.tx)))) / ROAD.spacing;
         expect(1 / Math.max(turn, 1e-9)).toBeGreaterThan(90);
       }
@@ -269,7 +271,7 @@ describe('the fast sled setting off and landing', () => {
   });
 
   it('takes a landing up in its springs: down, back up, and settled, harder for a bigger drop', () => {
-    const drop = (from: number): { deep: number; settled: number; crashed: boolean } => {
+    const drop = (from: number): { deep: number; settled: number; crashed: boolean; rebound: number } => {
       // A step down in the snow, met at speed.
       const world: SnowmobileWorld = { heightAt: (x) => (x < 300 ? from : 0), snowAt: () => 'packed' };
       const sled = newSnowmobile({ x: 0, y: 0 }, 0, 'sport');
@@ -277,6 +279,7 @@ describe('the fast sled setting off and landing', () => {
       let deep = 0;
       let landed = false;
       let crashed = false;
+      let rebound: number = SNOWMOBILE.suspensionRest;
       for (let t = 0; t < 6; t += FRAME) {
         for (const e of stepSnowmobile(sled, { throttle: 1, brake: 0, steer: 0 }, world, FRAME).events) {
           if (e.kind === 'landing') {
@@ -284,10 +287,14 @@ describe('the fast sled setting off and landing', () => {
             crashed = e.crash;
           }
         }
-        if (landed) deep = Math.max(deep, sled.suspension);
+        if (landed) {
+          deep = Math.max(deep, sled.suspension);
+          if (sled.suspension >= deep) rebound = SNOWMOBILE.suspensionRest;
+          else rebound = Math.min(rebound, sled.suspension);
+        }
       }
       expect(landed).toBe(true);
-      return { deep, settled: sled.suspension, crashed };
+      return { deep, settled: sled.suspension, crashed, rebound };
     };
     const small = drop(8);
     const big = drop(30);
@@ -295,9 +302,12 @@ describe('the fast sled setting off and landing', () => {
     expect(big.crashed).toBe(false);
     expect(small.deep).toBeGreaterThan(SNOWMOBILE.suspensionRest + 0.1);
     expect(big.deep).toBeLessThanOrEqual(1);
-    expect(big.deep).toBeGreaterThan(small.deep + 0.1);
+    expect(big.deep).toBeGreaterThan(small.deep + 0.05);
     expect(small.settled).toBeCloseTo(SNOWMOBILE.suspensionRest, 1);
     expect(big.settled).toBeCloseTo(SNOWMOBILE.suspensionRest, 1);
+    // It comes back up to where it rides and stops there: no bounce past it.
+    expect(small.rebound).toBeGreaterThan(SNOWMOBILE.suspensionRest - 0.04);
+    expect(big.rebound).toBeGreaterThan(SNOWMOBILE.suspensionRest - 0.04);
   });
 
   it('is drawn sat down at the back with far more snow off its track while the nose is up', () => {

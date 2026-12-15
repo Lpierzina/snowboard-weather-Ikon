@@ -60,6 +60,8 @@ import { squirrelMesh } from './chase/squirrel-mesh';
 import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
+import { SpeedSnow } from './speed-snow';
+import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
 import { towStrap } from '../sim/snowmobile-recovery';
 import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
@@ -584,6 +586,10 @@ export class WorldScene extends Phaser.Scene {
   /** The snow flurry the helicopter flies through between the mountains: how thick it is now (0..1), its veil and its flakes. */
   private flurry = 0;
   private flurryCanvas: HTMLCanvasElement | null = null;
+  /** The light snow the sled drives into on the Valley Road, streaking with its speed: see speed-snow.ts. */
+  private speedCanvas: HTMLCanvasElement | null = null;
+  private readonly speedSnow = new SpeedSnow();
+  private speedShow = 0;
   private flurryFlakes: { x: number; y: number; speed: number; rise: number; size: number }[] = [];
   private cloudShade: Img[] = [];
   private ropeSignature = '';
@@ -2243,6 +2249,13 @@ export class WorldScene extends Phaser.Scene {
     Object.assign(veil.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', display: 'none' });
     this.game.canvas.parentElement?.appendChild(veil);
     this.flurryCanvas = veil;
+    // The snow the sled drives into on the Valley Road: the same, a canvas of its own over the picture.
+    const rush = document.createElement('canvas');
+    rush.className = 'terrain3d speedsnow';
+    Object.assign(rush.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', display: 'none' });
+    this.game.canvas.parentElement?.appendChild(rush);
+    this.speedCanvas = rush;
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { rush.remove(); this.speedCanvas = null; });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { veil.remove(); this.flurryCanvas = null; });
   }
 
@@ -5965,6 +5978,41 @@ export class WorldScene extends Phaser.Scene {
     const point = s.heliDrop?.point;
     const blown = point && s.heliDrop?.region === 'wild' && point.phase !== 'standby' && point.phase !== 'over' ? rescueVeil(point.storm.k) * (1 - map) : 0;
     this.drawFlurry(Math.max(this.stepFlurry(dt), blown), dt, reduced);
+    this.drawSpeedSnow(dt, reduced);
+  }
+
+  /** The snow the sled drives into on the Valley Road: only from the follow camera, only while the road is being driven. */
+  private drawSpeedSnow(dt: number, reduced: boolean): void {
+    const canvas = this.speedCanvas;
+    if (!canvas) return;
+    const s = this.app.sim.state;
+    const hd = this.app.heli?.hd;
+    const road = hd?.road;
+    const motion = s.snowmobile.motion;
+    const driving = !!road && !!motion && (hd?.stage === 'road-out' || hd?.stage === 'road-back') && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
+    this.speedShow += ((driving ? this.chaseMix : 0) - this.speedShow) * Math.min(1, dt * 4 + (driving ? 0 : 1));
+    const on = this.speedShow > 0.01 && !!road && !!motion;
+    if ((canvas.style.display !== 'none') !== on) canvas.style.display = on ? 'block' : 'none';
+    if (!on || !road || !motion) return;
+    const w = Math.max(240, Math.round(this.scale.width / 2));
+    const h = Math.max(150, Math.round(this.scale.height / 2));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const c = canvas.getContext('2d');
+    if (!c) return;
+    const rig = this.chase?.rig;
+    let off = rig ? motion.heading - rig.viewYaw : 0;
+    while (off > Math.PI) off -= Math.PI * 2;
+    while (off < -Math.PI) off += Math.PI * 2;
+    this.speedSnow.step(s.paused ? 0 : dt, { pace: road.speed / SNOWMOBILE_MODE.sport.topSpeed, accel: road.accel, off, show: this.speedShow, reduced });
+    this.speedSnow.draw(c, w, h);
+  }
+
+  /** What the snow over the road is showing, for a check from outside. */
+  speedSnowInfo(): { shown: number; streaks: number; longest: number } {
+    return { shown: this.speedShow, streaks: this.speedShow > 0.01 ? this.speedSnow.streaks.length : 0, longest: this.speedSnow.longest };
   }
 
   /** The flurry over the picture: a veil of white that thickens to a whiteout, and the snow streaming past in it. */

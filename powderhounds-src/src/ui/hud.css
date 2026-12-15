@@ -1799,6 +1799,29 @@ button:focus-visible {
 .heli__scent {
   margin: 2px 0;
 }
+/* In the tree wells her nose has both: the line takes the colour of the ring on the snow. */
+.heli__scent[data-nose-on='human'],
+.heli__scent[data-nose-on='squirrel'] {
+  padding: 2px 6px;
+  border-left: 5px solid #ff8a3a;
+  border-radius: 3px;
+  background: rgba(255, 138, 58, 0.16);
+}
+.heli__scent[data-nose-on='squirrel'] {
+  border-left-color: #1fb24a;
+  background: rgba(31, 178, 74, 0.16);
+}
+.heli__key {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  border-radius: 50%;
+  vertical-align: baseline;
+  background: #ff8a3a;
+}
+.heli__key--squirrel {
+  background: #1fb24a;
+}
 /* Moxie takes point: the four under the snow, one line each, and the clock going red in the last two minutes. */
 .heli__victims {
   margin: 3px 0;
@@ -5713,6 +5736,38 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 .roadhud__speed small {
   font-size: 12px;
   opacity: 0.85;
+}
+.roadhud__gauge {
+  position: relative;
+  height: 7px;
+  margin: 5px 0 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+.roadhud__needle {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #7fd4ff, #ffe08a 60%, #ff8a3a);
+  background-size: min(460px, 62vw) 100%;
+}
+.roadhud__push {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), #fff);
+}
+.roadhud__gauge[data-surge='down'] .roadhud__needle {
+  background: #9fb4cf;
+}
+.roadhud__mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(16, 26, 46, 0.55);
 }
 .roadhud__bar {
   display: flex;

@@ -11,7 +11,7 @@ import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
 import { SUPERSAMPLE } from './art/atlas';
-import { flagFigure, patientFigure, spoilFigure, type SolidFigure } from './chase/rescue-figures';
+import { flagFigure, patientFigure, spoilFigure, tellFigure, type SolidFigure } from './chase/rescue-figures';
 import { TOW, Trailer } from './vehicle-poses';
 
 type Img = Phaser.GameObjects.Image;
@@ -139,6 +139,18 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
       g.fillStyle(0x2f4168, 0.9);
       g.fillCircle(x, y + r * 0.12, r * 0.68);
     }
+    if (v.tell && v.outAt === null) {
+      // What they left showing above the snow: small, bright, and with a dark edge so it reads against the white.
+      const c = TELL_COLOURS[v.outfit % TELL_COLOURS.length];
+      g.fillStyle(0x1b2233, 0.9);
+      if (v.tell === 'hand') g.fillCircle(x + 3, y - 4, 5.2);
+      else if (v.tell === 'board') g.fillRect(x - 5.5, y - 12, 11, 15);
+      else { g.fillRect(x - 6, y - 13, 5, 16); g.fillRect(x + 1.5, y - 11, 5, 14); }
+      g.fillStyle(c, 1);
+      if (v.tell === 'hand') g.fillCircle(x + 3, y - 4, 3.8);
+      else if (v.tell === 'board') g.fillRect(x - 4, y - 10.5, 8, 12);
+      else { g.fillRect(x - 4.8, y - 11.8, 2.6, 13.6); g.fillRect(x + 2.7, y - 9.8, 2.6, 11.6); }
+    }
     if (!MARKED(v)) continue;
     // Moxie's mark: dig here. It beats until somebody is digging, and shows how far down they are.
     const digging = v.status === 'digging';
@@ -152,6 +164,9 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
     }
   }
 }
+
+/** The colours of what is left showing above a tree well, as the solid figures have them (rescue-figures.ts). */
+const TELL_COLOURS = [0xff7a1a, 0x19c2d8, 0xf2d21b, 0xe23c8f] as const;
 
 /** Which way a pennant streams: down the wind, a little south of east. */
 const FLAG_YAW = 0.45;
@@ -170,6 +185,8 @@ export class PointView {
   private blocksList: { at: Vec; r: number; shade: number }[] = [];
   /** What was drawn this frame, for the browser checks. */
   drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
+  /** How many of the things left showing above a tree well it gave the follow camera last. */
+  tells = 0;
   /** What stands and lies on the debris this frame, as the follow camera builds it: flags, patients, thrown snow. */
   readonly solids: PointSolid[] = [];
   /** How far through its wave a pennant is, and the time that was reckoned at. */
@@ -194,6 +211,7 @@ export class PointView {
     const { point, figure, machine } = view;
     const host = this.host;
     const drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
+    let tells = 0;
     const shown = view.onSnow && point.inSight;
     const solids = this.solids;
     solids.length = 0;
@@ -215,6 +233,11 @@ export class PointView {
           const phase = view.still ? 0.2 : (this.wave + v.id * 0.37) % 1;
           solids.push({ mesh: flagFigure(phase), x: flag.x, y: flag.y, lift: 0, size: figure, yaw: FLAG_YAW + (view.still ? 0 : 0.16 * Math.sin(view.time * 0.9 + v.id * 1.7)), img: flag });
         }
+      }
+      // In a tree well, what they left showing above the snow, until they are out of it.
+      if (shown && v.tell && v.outAt === null) {
+        tells++;
+        solids.push({ mesh: tellFigure(v.tell, v.outfit), x: v.hole.x, y: v.hole.y, lift: 0, size: figure, yaw: v.id * 1.9 + 0.4, img: null });
       }
       // What came out of the hole, heaped where it was thrown: higher as they go down.
       if (shown && (HOLE_OPEN(v) || v.dig > 0)) {
@@ -276,6 +299,7 @@ export class PointView {
       if (r.carrying !== null) drawn.loaded++;
     }
     this.drawn = drawn;
+    this.tells = tells;
   }
 
   clear(): void {
@@ -289,5 +313,6 @@ export class PointView {
     this.blocksOf = null;
     this.blocksList = [];
     this.drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
+    this.tells = 0;
   }
 }
