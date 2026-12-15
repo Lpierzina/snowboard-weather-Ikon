@@ -1,6 +1,7 @@
 // The fast sled's voice, as numbers: a turbocharged two-stroke that idles quietly with a little rumble, climbs and
-// opens up under the throttle with the turbo's whistle on top, and pops and bangs on the overrun when the throttle
-// is let right off at speed, the way a rally car does. audio.ts turns these into sound; a test can read them here.
+// opens up under the throttle with a short whistle as the turbo spools, rumbles low at top speed, whines its way up
+// into the overboost, and pops and bangs on the overrun when the throttle is let right off at speed, the way a rally
+// car does. audio.ts turns these into sound; a test can read them here.
 
 export const SLED_SOUND = {
   /** The engine's note in hertz at idle and flat out, and how much the throttle alone lifts it. */
@@ -17,11 +18,30 @@ export const SLED_SOUND = {
   /** How bright it is: the low-pass over it, shut and wide open. */
   dark: 420,
   bright: 3200,
-  /** The turbo's whistle: its note with no boost and full, how loud at full boost, and how fast boost builds and bleeds. */
+  /**
+   * The turbo's whistle: its note with no boost and full, how loud at its loudest, and how fast boost builds and
+   * bleeds. It is only heard while the turbo is spooling up: boost rising by `chirpRate` a second is the whole of it,
+   * and it dies away over `chirpFade` seconds once the boost has stopped rising.
+   */
   whistle: [2400, 7200] as const,
   whistleGain: 0.028,
   spool: 1.6,
   bleed: 5,
+  chirpRate: 0.9,
+  chirpFade: 0.22,
+  /** The octave under the engine's note: its share of the mix at idle and flat out. */
+  sub: [0.6, 1.25] as const,
+  /** The rumble at top speed: how fast it beats, how deep, and the revs it starts coming in at. */
+  rumble: { rate: 27, depth: 0.3, from: 0.6 },
+  /**
+   * The overboost: how far past top speed the revs run, how much higher the engine's note is at the end of it, how
+   * much of that the overboost alone brings on a climb that holds the speed down, and the whine over it all: its
+   * note against the engine's, and how loud it gets.
+   */
+  overBy: 0.2,
+  overNote: 0.3,
+  overLoad: 0.6,
+  whine: { ratio: 4.03, gain: 0.05 },
   /** A lift counts as letting right off when the throttle falls from above `open` to below `shut` with this much rev. */
   open: 0.6,
   shut: 0.12,
@@ -40,31 +60,59 @@ export interface SledVoice {
   gain: number;
   cutoff: number;
   lope: number;
+  /** How many times a second it lopes or rumbles, and the octave under the note's share of the mix. */
+  lopeRate: number;
+  sub: number;
   /** The whistle's note and loudness. */
   whistle: number;
   whistleGain: number;
+  /** The overboost's whine: its note and loudness. */
+  whine: number;
+  whineGain: number;
 }
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : Number.isFinite(v) ? v : 0);
 
-/** What the engine sounds like at `rev` (speed as a share of top speed) with the throttle at `throttle` and `boost` in the turbo. */
-export function sledVoice(rev: number, throttle: number, boost: number): SledVoice {
+/**
+ * What the engine sounds like at `rev` (speed as a share of top speed, past 1 in the overboost) with the throttle at
+ * `throttle`, `boost` in the turbo, the turbo `chirp`ing as it spools (0..1) and `over` of the overboost in (0..1).
+ */
+export function sledVoice(rev: number, throttle: number, boost: number, chirp = 0, over = 0): SledVoice {
   const S = SLED_SOUND;
   const r = clamp01(rev);
   const t = clamp01(throttle);
   const b = clamp01(boost);
+  const o = clamp01(over);
+  // How far into the overboost it is: by its speed, or on a climb by the overboost alone.
+  const past = Math.max(clamp01((rev - 1) / S.overBy), o * S.overLoad);
   // Revs follow the speed, but an open throttle at a standstill still revs it.
   const turn = Math.max(r, t * 0.22);
-  const note = (S.idle + (S.top - S.idle) * turn ** 0.85) * (1 + S.load * t);
+  const note = (S.idle + (S.top - S.idle) * turn ** 0.85) * (1 + S.load * t) * (1 + S.overNote * past);
   const full = S.quiet + (S.loud - S.quiet) * turn;
+  const rumble = S.rumble.depth * clamp01((turn - S.rumble.from) / (1 - S.rumble.from));
+  const lope = S.lopeDepth * (1 - clamp01(turn * 3));
   return {
     note,
     gain: full * (S.coast + (1 - S.coast) * t),
     cutoff: S.dark + (S.bright - S.dark) * Math.max(t * (0.35 + 0.65 * turn), turn * 0.25),
-    lope: S.lopeDepth * (1 - clamp01(turn * 3)),
+    lope: Math.max(lope, rumble),
+    lopeRate: rumble > lope ? S.rumble.rate : S.lope,
+    sub: S.sub[0] + (S.sub[1] - S.sub[0]) * turn * turn,
     whistle: S.whistle[0] + (S.whistle[1] - S.whistle[0]) * b,
-    whistleGain: S.whistleGain * b * b,
+    whistleGain: S.whistleGain * clamp01(chirp),
+    whine: note * S.whine.ratio,
+    whineGain: S.whine.gain * past * t,
   };
+}
+
+/**
+ * The turbo's chirp after `dt` seconds in which the boost went from `was` to `now`: up at once while it spools, and
+ * gone a moment after it has. A turbo already spun up makes no more of it.
+ */
+export function stepChirp(chirp: number, was: number, now: number, dt: number): number {
+  if (dt <= 0) return chirp;
+  const rising = clamp01((now - was) / dt / SLED_SOUND.chirpRate);
+  return Math.max(rising, chirp * Math.exp(-dt / SLED_SOUND.chirpFade));
 }
 
 /** Boost after `dt` seconds: it builds with throttle and revs together and bleeds off fast when either goes. */

@@ -4,7 +4,7 @@
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { clamp } from '../sim/geometry';
-import { BANKS, CREEK_CROSSINGS, ROAD, ROAD_END, ROAD_START, VALLEY, VALLEY_PLAY, creekLines, cutLines, cutShapes, jumpIns, roadLine, roadPoint, valleyForest, valleyHeight, valleyScenery } from '../sim/valley-road';
+import { BANKS, CREEK_CROSSINGS, ROAD, ROAD_END, HILL_ROCK, PILLOWS, ROAD_START, VALLEY, VALLEY_PLAY, creekLines, hillLine, cutLines, cutShapes, jumpIns, roadLine, roadPoint, valleyForest, valleyHeight, valleyScenery } from '../sim/valley-road';
 import { treeFrame } from './art/species';
 
 /** World units per ground pixel. */
@@ -96,6 +96,65 @@ export function paintValleyRoad(ctx: CanvasRenderingContext2D): void {
     trace(ctx, line);
     ctx.strokeStyle = 'rgba(132,150,176,0.6)';
     ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+  // The way over the big hill: packed up the climb and over the top, then the open powder of the pillow field.
+  const hill = hillLine();
+  for (const [key, colour] of [['soft', 'rgba(232,239,248,0.92)'], ['packed', 'rgba(196,208,224,1)']] as const) {
+    ctx.strokeStyle = colour;
+    ctx.lineCap = 'butt';
+    for (let i = 1; i < hill.length; i++) {
+      const wide = Math.max(hill[i - 1][key], hill[i][key]);
+      if (wide <= 1) continue;
+      ctx.lineWidth = wide * 2;
+      ctx.beginPath();
+      ctx.moveTo(hill[i - 1].x, hill[i - 1].y + 1);
+      ctx.lineTo(hill[i].x, hill[i].y - 1);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'round';
+  }
+  // The pillows: each a round of deep snow over a boulder, lit from the upper left with its shadow thrown down the hill.
+  for (const p of PILLOWS) {
+    // Long up the hill where it runs out level, short and steep on the downhill edge it drops off.
+    const P = ROAD.hill.pillows;
+    const r = p.round * 1.1;
+    const long = (r * (P.run + P.drop)) / 2;
+    const cy = p.y + (p.round * (P.run - P.drop)) / 2;
+    ctx.fillStyle = 'rgba(96,120,158,0.6)';
+    ctx.beginPath();
+    ctx.ellipse(p.x + r * 0.16, p.y - p.round * P.drop * 0.9, r * 0.95, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(250,252,255,1)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, cy, r, long, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(206,218,236,0.7)';
+    ctx.beginPath();
+    ctx.ellipse(p.x + r * 0.24, cy + long * 0.1, r * 0.6, long * 0.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,1)';
+    ctx.beginPath();
+    ctx.ellipse(p.x - r * 0.2, cy - long * 0.1, r * 0.55, long * 0.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // The launch rock at the top: bare granite showing under its cap of snow, and the orange lip a sled leaves from.
+  {
+    const R = ROAD.hill.rock;
+    const { pos } = HILL_ROCK;
+    ctx.fillStyle = 'rgba(86,96,112,1)';
+    ctx.beginPath();
+    ctx.ellipse(pos.x, pos.y + R.ramp * 0.3, R.half + R.edge, R.ramp * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(244,248,253,0.96)';
+    ctx.beginPath();
+    ctx.ellipse(pos.x, pos.y + R.ramp * 0.42, R.half + 2, R.ramp * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240,112,40,0.95)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(pos.x - R.half, pos.y);
+    ctx.lineTo(pos.x + R.half, pos.y);
     ctx.stroke();
   }
   const road = roadLine();
@@ -283,6 +342,8 @@ export class ValleyView {
     name('The Resort', ROAD_START.pos);
     name('Wild Mountain · Valley Pickup', ROAD_END.pos);
     for (const s of CREEK_CROSSINGS) name('Frozen creek', roadPoint(s).pos);
+    name('The Big Hill', { x: HILL_ROCK.pos.x, y: HILL_ROCK.pos.y + 60 });
+    name('Pillow field', { x: HILL_ROCK.pos.x, y: (ROAD.hill.pillows.rows[0] + ROAD.hill.pillows.rows[1]) / 2 });
     this.buildMs = performance.now() - began;
   }
 

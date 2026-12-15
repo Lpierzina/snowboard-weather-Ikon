@@ -1,7 +1,7 @@
 // The fast sled's voice: quiet at idle with a rumble in it, louder, higher and brighter under the throttle with the
 // turbo coming in, and bangs on the overrun when the throttle is let right off at speed.
 import { describe, expect, it } from 'vitest';
-import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost } from '../src/app/sled-sound';
+import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from '../src/app/sled-sound';
 
 const rolls = (...v: number[]) => { let i = 0; return () => v[i++ % v.length]; };
 
@@ -42,12 +42,77 @@ describe('the fast sled’s engine note', () => {
     expect(boost).toBeLessThan(0.6);
     for (let t = 0; t < 3; t += 1 / 60) boost = stepBoost(boost, 0.9, 1, 1 / 60);
     expect(boost).toBeGreaterThan(0.95);
-    expect(sledVoice(0.9, 1, boost).whistleGain).toBeGreaterThan(0.02);
     expect(sledVoice(0.9, 1, boost).whistle).toBeGreaterThan(sledVoice(0.9, 1, 0.3).whistle);
     for (let t = 0; t < 0.3; t += 1 / 60) boost = stepBoost(boost, 0.9, 0, 1 / 60);
     expect(boost).toBeLessThan(0.3);
     // No boost off the line, whatever the throttle.
     expect(stepBoost(0, 0, 1, 1)).toBe(0);
+  });
+});
+
+describe('the turbo’s whistle, the rumble at top speed and the overboost’s whine', () => {
+  it('whistles only while the turbo spools: a short chirp, not a drone', () => {
+    let boost = 0;
+    let chirp = 0;
+    let heard = 0;
+    let loudest = 0;
+    const dt = 1 / 60;
+    for (let t = 0; t < 8; t += dt) {
+      const was = boost;
+      boost = stepBoost(boost, 0.9, 1, dt);
+      chirp = stepChirp(chirp, was, boost, dt);
+      const g = sledVoice(0.9, 1, boost, chirp).whistleGain;
+      loudest = Math.max(loudest, g);
+      if (g > SLED_SOUND.whistleGain * 0.15) heard += dt;
+    }
+    expect(loudest).toBeGreaterThan(0.02);
+    // Heard for about a second as it comes on boost, and then not again for as long as the throttle is held.
+    expect(heard).toBeGreaterThan(0.4);
+    expect(heard).toBeLessThan(1.8);
+    expect(sledVoice(0.9, 1, boost, chirp).whistleGain).toBeLessThan(SLED_SOUND.whistleGain * 0.01);
+    // A lift and back on it: it chirps again.
+    for (let t = 0; t < 0.5; t += dt) { const was = boost; boost = stepBoost(boost, 0.9, 0, dt); chirp = stepChirp(chirp, was, boost, dt); }
+    expect(chirp).toBeLessThan(0.15);
+    const was = boost;
+    boost = stepBoost(boost, 0.9, 1, dt);
+    expect(stepChirp(chirp, was, boost, dt)).toBeGreaterThan(0.8);
+    // With no boost given it, the voice has no whistle at all.
+    expect(sledVoice(0.9, 1, 1).whistleGain).toBe(0);
+  });
+
+  it('rumbles low at top speed: more of the octave under the note, and a beat that is not the idle’s lope', () => {
+    const idle = sledVoice(0, 0, 0);
+    const mid = sledVoice(0.5, 1, 0);
+    const top = sledVoice(1, 1, 1);
+    expect(top.sub).toBeGreaterThan(idle.sub * 1.8);
+    expect(top.sub).toBeGreaterThan(mid.sub);
+    expect(mid.lope).toBe(0);
+    expect(top.lope).toBeGreaterThan(0.2);
+    expect(top.lopeRate).toBeGreaterThan(idle.lopeRate * 2);
+    expect(idle.lopeRate).toBe(SLED_SOUND.lope);
+  });
+
+  it('whines its way up through the overboost, to its highest and loudest at a fifth over top speed', () => {
+    const top = sledVoice(1, 1, 1);
+    expect(top.whineGain).toBe(0);
+    let last = top;
+    for (let r = 1.02; r <= 1.2001; r += 0.02) {
+      const v = sledVoice(r, 1, 1, 0, (r - 1) / SLED_SOUND.overBy);
+      expect(v.note).toBeGreaterThan(last.note);
+      expect(v.whineGain).toBeGreaterThanOrEqual(last.whineGain);
+      expect(v.whine).toBeGreaterThan(v.note * 3);
+      last = v;
+    }
+    expect(last.note).toBeGreaterThan(top.note * 1.25);
+    expect(last.whineGain).toBeCloseTo(SLED_SOUND.whine.gain, 5);
+    // Past that there is no more of it.
+    expect(sledVoice(1.5, 1, 1, 0, 1).note).toBeCloseTo(last.note, 5);
+    // On a climb that holds the speed down the overboost alone brings the whine on, and the note up with it.
+    const climb = sledVoice(0.8, 1, 1, 0, 1);
+    expect(climb.whineGain).toBeGreaterThan(SLED_SOUND.whine.gain * 0.4);
+    expect(climb.note).toBeGreaterThan(sledVoice(0.8, 1, 1, 0, 0).note * 1.1);
+    // Off the throttle it does not whine.
+    expect(sledVoice(1.2, 0, 0, 0, 0).whineGain).toBe(0);
   });
 });
 

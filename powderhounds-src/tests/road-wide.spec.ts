@@ -186,7 +186,7 @@ describe('the short cuts through the timber', () => {
             let turn = Math.atan2(aim.y - m.y, aim.x - m.x) - m.heading;
             while (turn > Math.PI) turn -= Math.PI * 2;
             while (turn < -Math.PI) turn += Math.PI * 2;
-            const pace = 215;
+            const pace = 225;
             input = { throttle: m.speed < pace ? 0.8 : 0, brake: m.speed > pace + 25 ? 0.8 : 0, steer: Math.max(-1, Math.min(1, turn * 3)) };
             if (wayAt(m.x, m.y).on === 'cut') deepest = Math.max(deepest, roadAt(m.x, m.y).d);
           }

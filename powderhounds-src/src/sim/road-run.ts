@@ -160,6 +160,8 @@ export interface RoadState {
   breaks: number;
   /** The throttle the sled is being given, 0..1: for its sound. */
   throttle: number;
+  /** 0..1: how much of the sled's overboost is in, after the throttle has been held wide open. */
+  over: number;
 }
 
 export function newScene(id: RoadSceneId): RoadScene {
@@ -169,7 +171,7 @@ export function newScene(id: RoadSceneId): RoadScene {
 export function newRoadState(length: number, start: number, parked: Vec): RoadState {
   return {
     leg: 'out', scene: newScene('depart'), s: start, of: length, speed: 0, accel: 0, airborne: false, down: 0, out: 0, back: 0, flights: 0, resets: 0, topSpeed: 0, distracted: 0,
-    cat: null, parked: { ...parked }, result: null, falls: 0, thrown: null, tossed: 0, chase: null, breaks: 0, throttle: 0,
+    cat: null, parked: { ...parked }, result: null, falls: 0, thrown: null, tossed: 0, chase: null, breaks: 0, throttle: 0, over: 0,
   };
 }
 
