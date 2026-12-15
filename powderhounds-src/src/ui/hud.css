@@ -6098,3 +6098,51 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 .hud--touch.hud--narrow.hud--tray .lead-camera-strip {
   display: none;
 }
+
+/* --- riding by thumb: the Jump button, and room for it --- */
+.action--jump.action--wait {
+  opacity: 0.62;
+}
+/* The status bar's title gives way before it runs under the clock. */
+.status__phase b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* First Tracks on an upright phone: the action over the brake, so neither reaches under the stick. */
+.hud--touch.hud--portrait .deck__main--ride > * {
+  box-sizing: border-box;
+  width: 104px;
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: normal;
+}
+/* On its side there is room for the five lines in two rows, clear of the buttons under the panel. */
+.hud--touch.hud--landscape .day-off__lines {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* Over the Wild Mountain the rider is low in the picture: sideways, the readout goes up under the folded panel. */
+.hud--touch.hud--landscape.hud--field.hud--rider.hud--heli-drop .rideline--touch .rideline__read {
+  position: fixed;
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  top: 118px;
+  max-width: 240px;
+}
+/* Upright, the readout stands at the right edge over the buttons, off the snow the rider is on. */
+.hud--touch.hud--portrait.hud--field.hud--rider .rideline--touch .rideline__read {
+  /* The bottom strip is moved with a transform, so this is placed against the strip's own box. */
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  max-width: 240px;
+}
+.hud--touch.hud--portrait.hud--field.hud--rider .hud-bottom {
+  width: calc(100vw - 20px);
+}
+.hud--touch.hud--portrait.hud--field.hud--rider .rideline--touch {
+  align-self: flex-end;
+}
+/* While the lines are being chosen on a phone on its side, the ride's two small buttons stand down: the list has that corner. */
+.hud--touch.hud--landscape:has(.day-off.is-open .day-off__lines) .rideline--touch .rideline__btn {
+  display: none;
+}

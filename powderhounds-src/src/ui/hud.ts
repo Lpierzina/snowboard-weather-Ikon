@@ -266,6 +266,12 @@ export class Hud {
         this.dog(el);
         return;
       }
+      // The Lead's jump too: at a lip the moment is the touch, not the lift.
+      if (el.dataset.act === 'ride-jump') {
+        app.sound.unlock();
+        app.rideJump();
+        return;
+      }
       // Fingers press on the way up, each tracked on its own, so one thumb can use a tool while the other
       // holds the stick. The browser only promises a click to the first finger down.
       if (e.pointerType !== 'mouse') this.presses.set(e.pointerId, { el, x: e.clientX, y: e.clientY });
@@ -751,6 +757,9 @@ export class Hud {
         break;
       case 'pg-traffic':
         app.toggleTraffic();
+        break;
+      case 'ride-jump':
+        // Pressed on the way down: pointerdown carries it.
         break;
       case 'brake':
       case 'dog-sprint':

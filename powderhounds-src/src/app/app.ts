@@ -1043,6 +1043,13 @@ export class App {
     }
   }
 
+  /** The thumb's Jump button while riding: a trick in the air, the scenario's own A at a jump or a log, or a pop. The stick picks the trick. */
+  rideJump(): boolean {
+    if (this.modal || this.view !== 'field') return false;
+    const stick = { x: this.stickRaw.x, y: -this.stickRaw.y };
+    return this.sim.requestRideTrick(stick) || this.sim.requestRideA(stick) || this.sim.requestRidePop();
+  }
+
   /** The fast sled on the valley road, on a touchscreen: a Gas pedal, a Brake and the stick as its handlebar. */
   get touchPedals(): boolean {
     const hd = this.heli?.hd;

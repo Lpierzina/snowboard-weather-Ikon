@@ -26,7 +26,7 @@ import { keyHint } from '../app/gamepad-ui';
 import { esc } from './morph';
 import { gamepadSettingsPanel, padGlyph } from './gamepad-panels';
 import { RIDE_RULES } from '../sim/riding';
-import { hikeDeckButton, riderOut } from './playground-panels';
+import { hikeDeckButton, jumpButton, riderOut } from './playground-panels';
 import { bonusCancelButton, bonusDebriefSection, bonusPhaseName, bonusTransit } from './bonus-panels';
 import { gatherBar, tourBoardControls, tourBoardIntro, tourClock, tourCommands, tourDebriefSection, tourDeckCommands, tourGroupCard, tourNotices, tourObjectives, tourSectorLine } from './tour-panels';
 import { moxieHelp, switchCommand, switchTool } from './moxie-panels';
@@ -604,6 +604,8 @@ export function deck(app: App, trayOpen: boolean): string {
   let main: string;
   if (channel) {
     main = `<div class="action action--busy" role="status"><b>${channel.kind === 'shovel-snowmobile' ? 'Digging out track' : channel.kind === 'recheck' ? 'Inspecting' : 'Stabilising'}</b><small>Hold still</small></div>`;
+  } else if (!action && field && jumpButton(app)) {
+    main = jumpButton(app);
   } else if (!action) {
     // The map has no stick: it is dragged with one finger. With nothing else to offer there, the button says where the stick is.
     const how = s.player.mode === 'snowmobile' || s.player.mode === 'snowcat' ? 'Steer' : s.player.mode === 'ski' ? 'Lead' : 'Walk';
@@ -619,7 +621,7 @@ export function deck(app: App, trayOpen: boolean): string {
   // Under way there is something to brake. At a standstill the same thumb gets Walk / Hike instead.
   const moving = !!ride && (ride.speed > RIDE_RULES.hikeBelow || app.holdBrake);
   const sledMoving = s.player.mode === 'snowmobile' && ((s.snowmobile.motion?.speed ?? 0) > 14 || app.holdBrake);
-  const brake = field && (sledMoving || (ride && moving && (s.phase === 'tour' || s.phase === 'incident'))) ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
+  const brake = field && (sledMoving || (ride && moving && (s.phase === 'tour' || s.phase === 'incident' || app.heli !== null))) ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
   const hike = riderOut(app) && (s.player.hike || (ride && !moving)) ? hikeDeckButton(app) : '';
   return `<div class="deck" role="toolbar" aria-label="Actions and tools">
     ${tools.length || commands || brake || hike ? `<div class="deck__quick">${brake}${hike}${commands}${tools.map(quick).join('')}</div>` : ''}
