@@ -171,7 +171,7 @@ export function statusBar(app: App): string {
     clock = `<div class="clock${low ? ' clock--warn' : ''}">${ICON.clock}<span>Storm pulse in</span><b>${clockText(s.clock.openingRemaining)}</b></div>`;
   } else if (s.phase === 'storm') {
     clock = `<div class="clock clock--warn">${ICON.wind}<span>Storm pulse</span><b>hold</b></div>`;
-  } else if (app.heli?.hd.hunt && !(app.heli.hd.point?.wells && app.heli.hd.point.phase === 'rescue')) {
+  } else if (app.heli?.hd.hunt && !app.heli.hd.hunt.road && !(app.heli.hd.point?.wells && app.heli.hd.point.phase === 'rescue')) {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
     // The bonus round after a rescue has no count to reach: what is treed, and the weather's clock.

@@ -1132,10 +1132,12 @@ export class Hud {
     // In the tree wells her nose has people and squirrels both: the ring shows whichever it is reporting.
     const mixed = !!hd?.road && hd.point?.phase === 'rescue';
     const onSquirrel = mixed && app.heli?.noseSubject() === 'squirrel';
-    const hunt = hd?.hunt && hd.region === 'wild' && (!mixed || onSquirrel) ? hd.hunt : null;
+    // On the valley road her nose is only out during her squirrel break.
+    const roadBreak = !!hd?.road?.chase;
+    const hunt = hd?.hunt && (hd.region === 'wild' || roadBreak) && (!mixed || onSquirrel) ? hd.hunt : null;
     const point = hd?.point && hd.region === 'wild' && atTheSlide(hd.point) && !onSquirrel ? hd.point : null;
     const out = app.playingMoxie && app.view === 'field' && !app.modal && !app.title && s.phase !== 'briefing' && s.phase !== 'muster' && s.phase !== 'debrief'
-      && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort'));
+      && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort' && !roadBreak));
     if (!out) {
       if (!canvas.hidden) canvas.hidden = true;
       // A switch to the Lead and back keeps what she had sampled; a new shift does not.

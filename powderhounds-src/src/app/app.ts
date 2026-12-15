@@ -25,6 +25,7 @@ import type { RideTuning } from '../sim/riding';
 import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, canonicalSeed, isPointDay, isRoadDay, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
+import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
 import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
@@ -522,6 +523,7 @@ export class App {
 
   restart(seed: string): void {
     this.sound.setChairWind(0);
+    this.sound.setSledEngine(null);
     this.seed = seed.trim() || DEFAULT_SEED;
     this.sim = createSim(this.seed, this.settings.gear);
     this.sim.setSnowmobilePreset(this.settings.sledPreset);
@@ -958,6 +960,10 @@ export class App {
       this.sound.setChairWind(chair && !s.paused && this.view === 'field' ? 0.045 + s.weather.windKmh / 1100 : 0);
       this.recordDayRuns();
     }
+    // The fast sled's engine: heard for as long as it is on the valley road, driven, in a scene or waiting for Moxie.
+    const road = this.heli?.hd.road;
+    const onRoad = !!road && (this.heli?.hd.stage === 'road-out' || this.heli?.hd.stage === 'road-back') && s.phase !== 'debrief';
+    this.sound.setSledEngine(onRoad && road && !s.paused && !this.title ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, dt: dt * this.speed } : null);
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();

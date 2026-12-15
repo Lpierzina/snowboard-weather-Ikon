@@ -1,6 +1,8 @@
 // Procedural sound. Every cue here also has a visible counterpart in the HUD
 // or the world, so the game reads the same with sound off.
 
+import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost } from './sled-sound';
+
 export type SoundName =
   | 'click'
   | 'deny'
@@ -41,6 +43,10 @@ export class Sound {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private chairWind: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
+  private sled: {
+    sources: OscillatorNode[]; a: OscillatorNode; b: OscillatorNode; sub: OscillatorNode; tone: BiquadFilterNode; body: GainNode; lopeDepth: GainNode;
+    whistle: OscillatorNode; whistleGain: GainNode; out: GainNode; boost: number; throttle: number; crackleIn: number;
+  } | null = null;
   /** How many shovelfuls and rakes of a paw have sounded, which is what makes each a little unlike the last. */
   private digs = 0;
   /** How loud whatever is being played now is, against its written level: something far off is the same sound, quieter. */
@@ -71,6 +77,7 @@ export class Sound {
   setEnabled(on: boolean): void {
     this.enabled = on;
     if (!on) this.setChairWind(0);
+    if (!on) this.setSledEngine(null);
     if (!on && this.ctx) void this.ctx.suspend();
     if (on) this.unlock();
   }
@@ -106,6 +113,103 @@ export class Sound {
     if (Math.abs(level - this.chairWind.level) < 0.01) return;
     this.chairWind.level = level;
     this.chairWind.gain.gain.setTargetAtTime(level, now, 0.3);
+  }
+
+  /**
+   * The fast sled's engine, while it is being driven: a continuous voice set each frame from its revs and throttle
+   * (see sled-sound.ts), with bangs on the overrun. `null` shuts it off.
+   */
+  setSledEngine(state: { rev: number; throttle: number; dt: number } | null): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || !state) {
+      const e = this.sled;
+      if (e) {
+        e.out.gain.setTargetAtTime(0, now, 0.08);
+        for (const node of e.sources) node.stop(now + 0.4);
+        this.sled = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.sled) {
+      // Two saws a fifth apart and a square an octave down, through one low-pass: the engine. A sine above: the turbo.
+      const a = ctx.createOscillator();
+      const b = ctx.createOscillator();
+      const sub = ctx.createOscillator();
+      a.type = 'sawtooth';
+      b.type = 'sawtooth';
+      sub.type = 'square';
+      const mix = ctx.createGain();
+      mix.gain.value = 0.5;
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.6;
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.Q.value = 1.4;
+      const lope = ctx.createOscillator();
+      lope.type = 'sine';
+      lope.frequency.value = SLED_SOUND.lope;
+      const lopeDepth = ctx.createGain();
+      lopeDepth.gain.value = 0;
+      const body = ctx.createGain();
+      body.gain.value = 0;
+      const whistle = ctx.createOscillator();
+      whistle.type = 'sine';
+      const whistleGain = ctx.createGain();
+      whistleGain.gain.value = 0;
+      const out = ctx.createGain();
+      out.gain.value = 0;
+      a.connect(mix);
+      b.connect(mix);
+      sub.connect(subGain).connect(mix);
+      mix.connect(tone).connect(body).connect(out);
+      lope.connect(lopeDepth).connect(body.gain);
+      whistle.connect(whistleGain).connect(out);
+      out.connect(this.master);
+      const sources = [a, b, sub, lope, whistle];
+      for (const node of sources) node.start(now);
+      a.onended = () => { for (const n of [a, b, sub, lope, whistle, mix, subGain, tone, lopeDepth, body, whistleGain, out]) n.disconnect(); };
+      out.gain.setTargetAtTime(1, now, 0.15);
+      this.sled = { sources, a, b, sub, tone, body, lopeDepth, whistle, whistleGain, out, boost: 0, throttle: 0, crackleIn: Infinity };
+    }
+    const e = this.sled;
+    const rev = Math.max(0, Math.min(1, state.rev));
+    e.boost = stepBoost(e.boost, rev, state.throttle, state.dt);
+    const v = sledVoice(rev, state.throttle, e.boost);
+    const k = 0.06;
+    e.a.frequency.setTargetAtTime(v.note, now, k);
+    e.b.frequency.setTargetAtTime(v.note * 1.498, now, k);
+    e.sub.frequency.setTargetAtTime(v.note / 2, now, k);
+    e.tone.frequency.setTargetAtTime(v.cutoff, now, 0.09);
+    e.body.gain.setTargetAtTime(v.gain, now, 0.07);
+    e.lopeDepth.gain.setTargetAtTime(v.gain * v.lope, now, 0.1);
+    e.whistle.frequency.setTargetAtTime(v.whistle, now, 0.12);
+    e.whistleGain.gain.setTargetAtTime(v.whistleGain, now, 0.1);
+    // Let right off with the revs up: the blow-off valve, then it bangs; and it crackles for as long as it coasts.
+    const bangs = backfires(e.throttle, state.throttle, rev, Math.random);
+    if (bangs.length) {
+      this.level = 1;
+      if (e.boost > SLED_SOUND.blowOff) this.hiss(0.26, 5200, 1500, 0.16 * e.boost, 0, 0.7);
+      for (const bang of bangs) this.backfire(bang.at, bang.hard);
+      e.crackleIn = SLED_SOUND.over + nextCrackle(rev, state.throttle, Math.random);
+    } else if (state.throttle > SLED_SOUND.shut || rev < SLED_SOUND.rev) e.crackleIn = Infinity;
+    else {
+      e.crackleIn -= state.dt;
+      if (e.crackleIn <= 0) {
+        this.level = 1;
+        this.backfire(0, 0.25 + 0.3 * Math.random());
+        e.crackleIn = nextCrackle(rev, state.throttle, Math.random);
+      }
+    }
+    e.throttle = state.throttle;
+  }
+
+  /** One bang out of the exhaust: a crack of noise and a thump under it. */
+  private backfire(delay: number, hard: number): void {
+    this.hiss(0.05 + 0.04 * hard, 1900, 260, 0.5 * hard, delay, 0.6);
+    this.tone(150, 46, 0.07 + 0.05 * hard, 'square', 0.22 * hard, delay);
   }
 
   private tone(freq: number, to: number, duration: number, type: OscillatorType, gain: number, delay = 0): void {

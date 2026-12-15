@@ -31,6 +31,7 @@ import type { Surface } from '../sim/snow';
 import { SNOW } from '../sim/snow';
 import { TIMBERLINE, timberlineShut } from '../sim/timberline';
 import type { DogGait } from '../sim/control';
+import type { HeliDropState } from '../sim/heli-drop';
 import type { MissionState, Phase, RiderKind, SimEvent, TourState, ZoneStatus } from '../sim/types';
 import type { Frame } from './art/atlas';
 import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
@@ -2947,21 +2948,10 @@ export class WorldScene extends Phaser.Scene {
         map: app.view === 'ops',
       });
       app.perf.wildDrawn = this.wild?.drawn ?? 0;
-      if (hd.hunt) {
-        this.huntView ??= new HuntView({
-          sprite: (name, x, y, depth) => this.sprite(name, x, y, depth),
-          setFrame: (img, name) => this.setFrame(img, name),
-          raise: (img, height) => void (height > 0 ? this.lifted.set(img, height) : this.lifted.delete(img)),
-          place: (img, at) => void (at ? this.aloft.set(img, at) : this.aloft.delete(img)),
-          lay: (img) => void this.groundArt.add(img),
-          seen: (facing) => this.seenFacing(facing),
-        });
-        this.huntView.sync({ hunt: hd.hunt, dt: frozen ? 0 : dt, time: this.animT, centre: s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos, still: app.settings.reducedMotion, size: this.actorScale() * this.figureSize() * (this.chasing ? SQUIRREL_FOLLOW : 1) });
-        app.perf.hunt = { squirrels: this.huntView.drawn, flags: this.huntView.flagged, solid: this.chasing ? this.squirrelsMeshed.size : 0 };
-      } else if (this.huntView) {
-        this.huntView.clear();
-        app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
-      }
+      this.syncHunt(hd, s, dt, frozen);
+    } else if (this.shownRegion === 'valley' && app.heli) {
+      // The squirrels along the road.
+      this.syncHunt(app.heli.hd, s, dt, frozen);
     } else if (this.huntView) {
       this.huntView.clear();
       app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
@@ -5992,6 +5982,26 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** How hard the sled Moxie is sat on is gaining speed, smoothed, from one frame's speed to the next. */
+  /** The squirrels of a hunt, on whichever mountain it is on: drawn while there is one, cleared when there is not. */
+  private syncHunt(hd: HeliDropState, s: MissionState, dt: number, frozen: boolean): void {
+    const app = this.app;
+    if (hd.hunt) {
+      this.huntView ??= new HuntView({
+        sprite: (name, x, y, depth) => this.sprite(name, x, y, depth),
+        setFrame: (img, name) => this.setFrame(img, name),
+        raise: (img, height) => void (height > 0 ? this.lifted.set(img, height) : this.lifted.delete(img)),
+        place: (img, at) => void (at ? this.aloft.set(img, at) : this.aloft.delete(img)),
+        lay: (img) => void this.groundArt.add(img),
+        seen: (facing) => this.seenFacing(facing),
+      });
+      this.huntView.sync({ hunt: hd.hunt, dt: frozen ? 0 : dt, time: this.animT, centre: s.control.owner === 'moxie' ? s.moxie.pos : s.player.pos, still: app.settings.reducedMotion, size: this.actorScale() * this.figureSize() * (this.chasing ? SQUIRREL_FOLLOW : 1) });
+      app.perf.hunt = { squirrels: this.huntView.drawn, flags: this.huntView.flagged, solid: this.chasing ? this.squirrelsMeshed.size : 0 };
+    } else if (this.huntView) {
+      this.huntView.clear();
+      app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
+    }
+  }
+
   private dogRideAccel(speed: number, dt: number): number {
     if (dt > 0) this.dogRideAcc += ((speed - this.dogRideSpeed) / dt - this.dogRideAcc) * Math.min(1, dt * 6);
     this.dogRideSpeed = speed;
