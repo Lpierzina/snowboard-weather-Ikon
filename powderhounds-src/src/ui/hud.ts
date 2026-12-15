@@ -127,6 +127,7 @@ export class Hud {
   private trayInfo = false;
   /** The pointer that holds the brake button. */
   private brakePointer: number | null = null;
+  private gasPointer: number | null = null;
   /** Playing as Moxie: the pointer that holds Sprint, and when one of her buttons was last pressed on its way down. */
   private sprintPointer: number | null = null;
   private dogPressedAt = -1e9;
@@ -250,6 +251,10 @@ export class Hud {
         this.brakePointer = e.pointerId;
         app.holdBrake = true;
       }
+      if (el.dataset.act === 'gas') {
+        this.gasPointer = e.pointerId;
+        app.holdGas = true;
+      }
       if (el.dataset.act === 'dog-sprint') {
         this.sprintPointer = e.pointerId;
         app.dogHold.sprint = true;
@@ -277,6 +282,10 @@ export class Hud {
       if (e.pointerId === this.brakePointer) {
         this.brakePointer = null;
         app.holdBrake = false;
+      }
+      if (e.pointerId === this.gasPointer) {
+        this.gasPointer = null;
+        app.holdGas = false;
       }
       if (e.pointerId === this.sprintPointer) {
         this.sprintPointer = null;
@@ -357,6 +366,7 @@ export class Hud {
       const radius = base.width / 2;
       const { move, knob } = stickVector(e.clientX - (base.left + radius), e.clientY - (base.top + radius), radius);
       app.stick = move;
+      app.stickRaw = { x: Math.max(-1, Math.min(1, (e.clientX - (base.left + radius)) / radius)), y: Math.max(-1, Math.min(1, (e.clientY - (base.top + radius)) / radius)) };
       this.knob.style.transform = `translate(${knob.x.toFixed(1)}px, ${knob.y.toFixed(1)}px)`;
       stick.classList.toggle('is-held', true);
     };
@@ -387,6 +397,7 @@ export class Hud {
     const id = this.stickPointer;
     this.stickPointer = null;
     this.app.stick = { x: 0, y: 0 };
+    this.app.stickRaw = { x: 0, y: 0 };
     this.knob.style.transform = '';
     this.stick.classList.remove('is-held');
     if (id !== null && this.stick.hasPointerCapture(id)) this.stick.releasePointerCapture(id);
@@ -983,7 +994,10 @@ export class Hud {
     this.root.classList.toggle('hud--roadbar', roadBar !== '');
     morph(this.slots.road, briefing ? '' : roadBar + roadScene(app));
     // Once an expedition has ended on a cliff, the panel's one remaining action needs the room more than the map.
-    const showMinimap = !ops && !narrow && !briefing && !valleyMap && !(wildMap && app.heli?.hd.freeride.fatal);
+    // A search is the one time a phone needs the map on the picture: where the Lead and the marks are, with her nose down.
+    const searchMap = touch && narrow && wildMap && app.playingMoxie && app.heli?.hd.point?.phase === 'rescue' && app.view === 'field' && !this.trackerOpen;
+    this.root.classList.toggle('hud--searchmap', !!searchMap);
+    const showMinimap = !ops && (!narrow || searchMap) && !briefing && !valleyMap && !(wildMap && app.heli?.hd.freeride.fatal);
     const head = targeting && !app.modal ? panels.targetBar(app) : dayOff && s.phase !== 'debrief' ? (panel ? '' : dayOffPanel(app, !touch || this.trackerOpen))
       : heliOn && s.phase !== 'debrief' ? heliPanel(app, !touch || this.trackerOpen)
       : showTracker ? panels.tracker(app, this.trackerOpen && !(narrow && hasPanel) && !focus) : '';
@@ -1144,6 +1158,7 @@ export class Hud {
       memory: this.nose,
     });
     report.shown = model.presence > 0;
+    this.root.classList.toggle('hud--scent', report.shown);
     report.mode = model.mode;
     report.presence = model.presence;
     report.strength = model.strength;

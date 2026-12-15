@@ -4906,6 +4906,33 @@ button.member:hover,
   border-color: #c98a2a;
   background: radial-gradient(circle at 50% 30%, #7a5320, #2b2416 75%);
 }
+.action--now {
+  animation: action-now 0.9s ease-in-out infinite alternate;
+}
+@keyframes action-now {
+  from { box-shadow: 0 0 0 0 rgba(255, 138, 58, 0.9); }
+  to { box-shadow: 0 0 0 9px rgba(255, 138, 58, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .action--now { animation: none; outline: 3px solid #ff8a3a; }
+}
+.action--pedal {
+  min-width: 96px;
+  min-height: 84px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.action--gas {
+  border-color: #b8f5c4;
+  background: linear-gradient(180deg, #58d67a, #1f9a47);
+  color: #06240f;
+  min-width: 128px;
+}
+.action--gas.is-held {
+  filter: brightness(1.18);
+  transform: translateY(2px);
+}
 .action--brake {
   border-color: #ffd98a;
   background: linear-gradient(180deg, #ffc24f, #e08e12);
@@ -5736,6 +5763,27 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 .roadhud__speed small {
   font-size: 12px;
   opacity: 0.85;
+}
+.roadhud__falls {
+  flex: none !important;
+  display: inline-flex;
+  gap: 3px;
+  opacity: 1 !important;
+}
+.roadhud__falls i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f0a04a;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+.roadhud__falls i.is-gone {
+  background: transparent;
+  border-color: rgba(255, 120, 100, 0.9);
+}
+.roadhud__note--bad {
+  color: #ffb4a4;
+  font-weight: 700;
 }
 .roadhud__gauge {
   position: relative;

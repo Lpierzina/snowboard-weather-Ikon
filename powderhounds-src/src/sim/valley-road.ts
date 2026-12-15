@@ -60,23 +60,23 @@ export const ROAD = {
   cut: {
     ends: [{ leave: 9150, join: 9150, swing: 620 }, { leave: 2550, join: 2550, swing: -620 }],
     arm: 760,
-    wander: { wide: 24, every: 560 },
-    packed: 15,
-    soft: 22,
-    timber: 27,
+    wander: { wide: 16, every: 560 },
+    packed: 25,
+    soft: 34,
+    timber: 42,
     leash: 110,
     /**
      * Each end of a short cut opens out where it meets the road: `wide` times its width at the road, back to its own
      * by `long` along it. That is where a sled comes down off the jump in.
      */
-    apron: { long: 520, wide: 2.7 },
+    apron: { long: 520, wide: 2 },
     /**
      * The jump in: a bank of snow across each end of a short cut, at the edge of the road. A ramp up from either way
      * to a short level top, `at` along the cut, so a sled turned into it at speed is thrown over the road's ploughed
      * edge and comes down on the short cut's apron, up among the trees. How high, how long the ramp and the top, and
      * how far either side of the cut's middle it is full height.
      */
-    jump: { at: 150, high: 13, ramp: 70, top: 22, half: 24, edge: 14, bench: 6 },
+    jump: { at: 150, high: 13, ramp: 70, top: 22, half: 34, edge: 14, bench: 6 },
   },
   /** The creek: where its two reaches run, how far they wander, its bed and the lips the road has either side of it. */
   creek: { at: [3600, 7700], wander: 260, every: 900, half: 22, bank: 42, deep: 10, lip: { at: 64, high: 7.5, wide: 21 } },

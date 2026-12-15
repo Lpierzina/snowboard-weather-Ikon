@@ -28,6 +28,8 @@ export interface DogPose {
    * backwards or a roll about her spine. Left out, none.
    */
   trick?: { id: 'superdog' | 'helicopter' | 'backflip' | 'roll'; k: number; dir: number } | null;
+  /** Sat on the back of a moving sled (dog-ride.ts): leaning with it, tipped back or forward, sat down into a landing. Left out, still. */
+  ride?: { lean: number; tip: number; squat: number } | null;
 }
 
 type RGB = readonly [number, number, number];
@@ -153,6 +155,16 @@ export class DogMesh {
     let wag = 0.12;
     if (gait === 'sit') {
       hip = 9.2; chest = 21.2; neck = 1.0; nod = -0.45; tail = -0.2; wag = 0.3;
+      if (pose.ride) {
+        // Down into the seat with the springs, head and ears coming down with her; up off it in the air.
+        const q = pose.ride.squat;
+        hip -= 1.3 * Math.max(0, q);
+        chest -= 3.6 * q;
+        nod -= 0.35 * Math.max(0, q);
+        neck += 0.18 * Math.min(0, q) * -1;
+        tail = -0.2 + 0.5 * Math.abs(pose.ride.lean) / 0.42;
+        wag = 0.12;
+      }
     } else if (gait === 'dig') {
       // Forequarters down in a bow and hindquarters up and braced, her nose at the hole and her tail going.
       hip = 18.9; chest = 13.8; neck = -0.42; nod = -1.0; tail = 0.5; wag = 0.85;
@@ -250,6 +262,11 @@ export class DogMesh {
     this.extent.front = this.nose.x;
     this.extent.top = Math.max(chestZ, hipZ) + 20 + this.lift;
     if (trick && (trick.id === 'backflip' || trick.id === 'roll')) this.tumble(trick.id === 'roll', trick.id === 'roll' ? turn : Math.abs(turn), (chestZ + hipZ) / 2 - 1 + this.lift);
+    if (gait === 'sit' && pose.ride) {
+      // The whole of her goes over with the machine, about where she sits on it.
+      if (Math.abs(pose.ride.lean) > 1e-3) this.tumble(true, pose.ride.lean, hipZ - 6 + this.lift);
+      if (Math.abs(pose.ride.tip) > 1e-3) this.tumble(false, pose.ride.tip, hipZ - 6 + this.lift);
+    }
     if (size !== 1) this.shrink(size);
     this.poseMs += (performance.now() - started - this.poseMs) * 0.1;
   }

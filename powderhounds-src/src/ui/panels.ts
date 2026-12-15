@@ -590,6 +590,12 @@ export function deck(app: App, trayOpen: boolean): string {
       ${a.uses !== null ? `<span class="ab__uses">${a.uses}</span>` : ''}${cooldownMarks(a)}${a.ok ? '' : `<span class="ab__lock">${ICON.lock}</span>`}
     </button>`;
   };
+  // The fast sled on the valley road: two pedals under the right thumb, and nothing else to press by mistake.
+  if (field && app.touchPedals) {
+    return `<div class="deck deck--pedals" role="toolbar" aria-label="Snowmobile pedals">
+      <div class="deck__main"><button type="button" class="action action--brake action--pedal${app.holdBrake ? ' is-held' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to slow down"><b>Brake</b><small>Hold</small></button><button type="button" class="action action--gas action--pedal${app.holdGas ? ' is-held' : ''}" data-act="gas" data-key="gas" aria-label="Gas: hold to go"><b>Gas</b><small>Hold to go</small></button></div>
+    </div>`;
+  }
   const tools = field ? quickTools(s, app.sim.controlPointZoneNear(s.player.pos) !== null) : [];
   const commands = tourDeckCommands(app);
 

@@ -121,13 +121,20 @@ for (const size of SIZES) {
     await page.evaluate(() => window.__powderhoundsFixture.skipScene());
     await page.waitForTimeout(1200);
     await hints();
-    // A thumb on the stick, pushed up: the throttle.
+    // Two thumbs: the right one holds the Gas pedal, the left one is on the stick, which only steers.
     const stick = await page.locator('.stick').boundingBox();
+    const gas = await page.locator('[data-act="gas"]').boundingBox();
+    const brakeBox = await page.locator('.deck--pedals [data-act="brake"]').boundingBox();
+    ok(!!gas && !!brakeBox && Math.min(gas.width, gas.height, brakeBox.width, brakeBox.height) >= 48, 'Road: Gas and Brake are pedals a thumb can hold', gas && brakeBox ? `${Math.round(gas.width)}x${Math.round(gas.height)} and ${Math.round(brakeBox.width)}x${Math.round(brakeBox.height)}` : 'missing');
     const cdp = await ctx.newCDPSession(page);
-    const thumb = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: stick.x + stick.width / 2, y, id: 1, radiusX: 9, radiusY: 9, force: 1 }] });
-    await thumb('touchStart', stick.y + stick.height / 2);
-    for (let i = 1; i <= 6; i++) await thumb('touchMove', stick.y + stick.height / 2 - i * 9);
+    const points = { gas: { x: gas.x + gas.width / 2, y: gas.y + gas.height / 2, id: 2, radiusX: 9, radiusY: 9, force: 1 } };
+    const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: Object.values(points) });
+    await touch('touchStart');
+    // The stick pushed straight up does nothing on its own: it is the pedal that goes.
+    points.stick = { x: stick.x + stick.width / 2, y: stick.y + stick.height / 2, id: 1, radiusX: 9, radiusY: 9, force: 1 };
+    await touch('touchStart');
     await page.waitForTimeout(1300);
+    const thumb = async (type) => { if (type === 'touchEnd') { await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] }); } };
     ok(await page.evaluate(() => window.__powderhoundsFixture.hd.stage === 'road-out' && window.__powderhoundsFixture.hd.road.speed > 5), 'Road: the sled is under way');
     await shot('road');
     clear(await cover(page), size, 'Road');

@@ -102,8 +102,9 @@ describe('the short cuts through the timber', () => {
     }
   });
 
-  it('is tight: a sled and a half of packed snow, deep snow either side, and trees right up to it', () => {
-    expect(ROAD.cut.packed * 4).toBeLessThan(ROAD.packed);
+  it('is narrow beside the road but wide enough to drive: under half the road of packed snow, deep snow either side, and trees close by', () => {
+    expect(ROAD.cut.packed * 2).toBeLessThan(ROAD.packed);
+    expect(ROAD.cut.packed).toBeGreaterThanOrEqual(24);
     const trees = valleyScenery();
     for (let ci = 0; ci < SHORT_CUTS.length; ci++) {
       const c = SHORT_CUTS[ci];

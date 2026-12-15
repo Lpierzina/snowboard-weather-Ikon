@@ -24,6 +24,12 @@ export const ROAD_RUN = {
   scenes: { depart: 8, arrive: 7, snowcat: 10, home: 8 },
   /** A sled that has crashed, tipped or bogged is back on the road, stopped, after this long. */
   reset: 2.4,
+  /**
+   * Moxie on the back: a crash at `speed` or more throws her off. She is `off` seconds getting back on (the sled is
+   * stood up by then), thrown `far` from it, and after `falls` of them she will not ride it again: the day is over,
+   * `sulk` seconds after the last.
+   */
+  toss: { speed: 150, falls: 3, off: 3.2, far: 52, sulk: 4 },
   /** How near each end of the road counts as there. */
   arrive: 340,
   /** Pulling in: the sled is stopped this far short of the road's end, slowing no harder than this. */
@@ -105,6 +111,9 @@ export interface RoadResult {
   /** Squirrels Moxie put up trees while there were still people under the snow, and after. */
   distracted: number;
   bonus: number;
+  /** Times Moxie was thrown off the sled, and whether that ended the day. */
+  falls: number;
+  quit: boolean;
 }
 
 export interface RoadState {
@@ -131,6 +140,12 @@ export interface RoadState {
   /** Where the sled is left at the landing site. */
   parked: Vec;
   result: RoadResult | null;
+  /** Times a crash has thrown Moxie off the back of the sled. */
+  falls: number;
+  /** She is off the sled now: seconds since she was thrown, where from and where she came down. */
+  thrown: { t: number; from: Vec; to: Vec } | null;
+  /** She will not get back on: seconds until the day is called. Null while she still will. */
+  quit: number | null;
 }
 
 export function newScene(id: RoadSceneId): RoadScene {
@@ -140,7 +155,7 @@ export function newScene(id: RoadSceneId): RoadScene {
 export function newRoadState(length: number, start: number, parked: Vec): RoadState {
   return {
     leg: 'out', scene: newScene('depart'), s: start, of: length, speed: 0, accel: 0, airborne: false, down: 0, out: 0, back: 0, flights: 0, resets: 0, topSpeed: 0, distracted: 0,
-    cat: null, parked: { ...parked }, result: null,
+    cat: null, parked: { ...parked }, result: null, falls: 0, thrown: null, quit: null,
   };
 }
 

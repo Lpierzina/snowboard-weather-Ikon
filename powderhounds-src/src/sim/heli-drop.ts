@@ -3752,7 +3752,8 @@ export class HeliDropSim extends MissionSim {
       const marked = r ? r.victims.filter((v) => v.status === 'saved' && v.outAt === null).length : 0;
       const missed = r ? r.of - dug - marked : 0;
       hd.results.title = 'THE VALLEY ROAD RUN — THE DAY';
-      hd.results.outcome = !r ? 'The sled never reached the Wild Mountain.'
+      hd.results.outcome = hd.road.result?.quit ? `Moxie was thrown off the sled ${hd.road.result.falls} times and would not ride it again. ${!r ? 'The sled never reached the Wild Mountain.' : 'The road home was not finished.'}`
+        : !r ? 'The sled never reached the Wild Mountain.'
         : `${dug === r.of ? 'All four were' : `${dug} of ${r.of} ${dug === 1 ? 'was' : 'were'}`} out of the snow when the snowcat pulled in${marked ? `, and ${marked} more ${marked === 1 ? 'was' : 'were'} marked for its crew to dig` : ''}${missed ? `. ${missed} ${missed === 1 ? 'was' : 'were'} still to find` : ''}. The road out took ${pointClock(hd.road.out)}, the road home ${pointClock(hd.road.back)}.`;
     } else if (hd.point) {
       const r = hd.runs[hd.runs.length - 1]?.point;
@@ -5060,9 +5061,13 @@ export class HeliDropSim extends MissionSim {
       input = !stopping ? pilot
         : left <= 0 || scene.t > scene.of - 2 || motion.speed > most ? { throttle: 0, brake: 1, steer: pilot.steer }
           : { ...pilot, throttle: motion.speed < most * 0.7 ? pilot.throttle : 0 };
+    } else if (road.thrown || road.quit !== null) {
+      // Nobody drives off without her. The brake only while it is still rolling: held at a standstill it is reverse.
+      input = { throttle: 0, brake: motion.forward > 8 ? 1 : 0, steer: 0 };
     } else if (this.leadAcceptsInput() && !s.paused) {
       input = this.sledInput ?? sledAssist(p.pos, sled.facing, motion.speed, this.input, null, false);
     } else input = { throttle: 0, brake: 0.4, steer: 0 };
+    const was = motion.status;
     // Down, or wedged in the timber going nowhere: the sled is stood back on the road, and the time is what it costs.
     const here = wayAt(motion.x, motion.y);
     const stuck = motion.status === 'crashed' || motion.status === 'tipped' || motion.status === 'bogged'
@@ -5075,9 +5080,18 @@ export class HeliDropSim extends MissionSim {
     sled.pos = p.pos = { x: motion.x, y: motion.y };
     sled.facing = p.facing = { x: Math.cos(motion.heading), y: Math.sin(motion.heading) };
     p.moving = moved > 0.01;
-    s.moxie.aboard = true;
-    s.moxie.pos = { ...p.pos };
+    // A hard crash throws her off the back.
+    const down = motion.status === 'crashed' || motion.status === 'tipped';
+    if (down && was !== 'crashed' && was !== 'tipped' && !scene && !road.thrown && road.quit === null && road.speed >= ROAD_RUN.toss.speed) this.tossMoxie(motion.heading);
+    this.stepThrown(dt, scene !== null);
     for (const e of events) this.roadSledEvent(e);
+    if (road.quit !== null && !scene) {
+      road.quit -= dt;
+      if (road.quit <= 0) {
+        this.finishRoad();
+        return;
+      }
+    }
     const fix = wayAt(motion.x, motion.y);
     road.s = fix.s;
     if (dt > 0) road.accel += ((motion.speed - road.speed) / dt - road.accel) * Math.min(1, dt * 6);
@@ -5092,6 +5106,73 @@ export class HeliDropSim extends MissionSim {
     else road.back += dt;
     if (way === 1 && road.s >= road.of - ROAD_RUN.arrive) this.startScene('arrive');
     else if (way === -1 && road.s <= ROAD_RUN.arrive) this.startScene('home');
+  }
+
+  /** Thrown off the back in a crash: she lands clear of the sled, in the snow beside the way it was going. */
+  private tossMoxie(heading: number): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    const T = ROAD_RUN.toss;
+    const side = road.falls % 2 ? -1 : 1;
+    const from = { ...s.player.pos };
+    const to = { x: from.x + Math.cos(heading) * T.far * 0.8 - Math.sin(heading) * T.far * 0.6 * side, y: from.y + Math.sin(heading) * T.far * 0.8 + Math.cos(heading) * T.far * 0.6 * side };
+    road.falls++;
+    road.thrown = { t: 0, from, to };
+    this.emit({ kind: 'moxie', cue: 'bark' });
+    const last = road.falls >= T.falls;
+    this.toast(last ? `Moxie was thrown off again: ${road.falls} times. She will not get back on` : `Moxie was thrown off! Fall ${road.falls} of ${T.falls}: at ${T.falls} she is done with the sled`, 'warn');
+    this.say('Lead', last ? 'Moxie? Come on, girl… No. She’s not having it.' : road.falls === 1 ? 'Moxie! Sorry, girl. Up you get.' : 'Again! I’m sorry, Moxie. Easy now, up you get.', 'warn');
+    this.log('crew', `Moxie thrown off the sled in a crash (${road.falls} of ${T.falls}).`);
+    if (last) road.quit = T.sulk;
+  }
+
+  /**
+   * Moxie and the sled, each step of a drive: on the back of it, or thrown clear and on her way back. She flies,
+   * lands, shakes it off, barks at whoever was driving and runs back to hop on once the sled is stood up. After the
+   * last fall she stays where she is.
+   */
+  private stepThrown(dt: number, scene: boolean): void {
+    const s = this.state;
+    const road = this.hd.road as RoadState;
+    const m = s.moxie;
+    const th = road.thrown;
+    if (!th || scene) {
+      if (th) road.thrown = null;
+      m.aboard = true;
+      m.pos = { ...s.player.pos };
+      m.height = undefined;
+      return;
+    }
+    const T = ROAD_RUN.toss;
+    const before = th.t;
+    th.t += dt;
+    const fly = 0.75;
+    m.aboard = false;
+    if (th.t < fly) {
+      const k = th.t / fly;
+      m.pos = { x: th.from.x + (th.to.x - th.from.x) * k, y: th.from.y + (th.to.y - th.from.y) * k };
+      m.height = 16 * 4 * k * (1 - k) + 8 * (1 - k);
+      m.moving = true;
+    } else {
+      m.height = undefined;
+      // Sat in the snow telling the driver what she thinks, then back to the sled at a run.
+      const back = road.quit !== null ? 0 : Math.max(0, Math.min(1, (th.t - (T.off - 1)) / 0.85));
+      const sled = s.player.pos;
+      m.pos = { x: th.to.x + (sled.x - th.to.x) * back, y: th.to.y + (sled.y - th.to.y) * back };
+      m.moving = back > 0 && back < 1;
+      const d = Math.hypot(sled.x - m.pos.x, sled.y - m.pos.y) || 1;
+      m.facing = { x: (sled.x - m.pos.x) / d, y: (sled.y - m.pos.y) / d };
+      if (before < 1.3 && th.t >= 1.3) this.emit({ kind: 'moxie', cue: 'bark' });
+    }
+    const up = s.snowmobile.motion?.status === 'riding';
+    if (road.quit === null && th.t >= T.off && up) {
+      road.thrown = null;
+      m.aboard = true;
+      m.pos = { ...s.player.pos };
+      m.moving = false;
+      this.emit({ kind: 'vehicle', what: 'mount' });
+      this.toast('Moxie is back on. Go easy', 'info');
+    }
   }
 
   private resetRoadSled(way: 1 | -1): void {
@@ -5389,8 +5470,9 @@ export class HeliDropSim extends MissionSim {
     road.leg = 'done';
     road.scene = null;
     road.speed = 0;
-    road.result = { out: road.out, back: road.back, flights: road.flights, resets: road.resets, topSpeed: road.topSpeed, distracted: road.distracted, bonus: p.result?.bonus?.treed ?? 0 };
-    this.log('crew', `Back at the resort: ${pointClock(road.out)} out, ${pointClock(road.back)} home.`);
+    const quit = road.quit !== null;
+    road.result = { out: road.out, back: road.back, flights: road.flights, resets: road.resets, topSpeed: road.topSpeed, distracted: road.distracted, bonus: p.result?.bonus?.treed ?? 0, falls: road.falls, quit };
+    this.log('crew', quit ? `Moxie would not get back on the sled after ${road.falls} falls. The day is called.` : `Back at the resort: ${pointClock(road.out)} out, ${pointClock(road.back)} home.`);
     this.finishTrip();
   }
 
