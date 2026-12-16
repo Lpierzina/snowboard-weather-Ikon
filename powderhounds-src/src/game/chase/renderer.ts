@@ -62,6 +62,8 @@ export interface ChaseFrame {
   light?: Daylight;
   /** A lamp in the dark: the point on the ground its pool is centred on, how wide the pool is there, how bright, and how far from the eye it lights. */
   lamp?: { x: number; y: number; h: number; radius: number; strength: number; reach: number } | null;
+  /** A flashing light on the ground (a buried car's hazard lights): where, how wide its glow is there, and how bright this frame. */
+  beacon?: { x: number; y: number; h: number; radius: number; strength: number } | null;
   /** How much further than usual the eye carries on this frame: 1, or more for a wide shot of a whole mountain. */
   haze?: number;
   /** Flakes to draw, and how far the air has carried them since the last frame: east, south, up. */
@@ -114,6 +116,11 @@ export interface ChaseStats {
   /** How far into the night the light is, and how bright the lamp. */
   night: number;
   lamp: number;
+  /** How bright the flashing light is this frame, and how wide on the screen, in pixels. */
+  beacon: number;
+  beaconWide: number;
+  /** Where its middle is on the picture, as shares of its width and height from the top left. */
+  beaconAt: [number, number];
   /** Height samples taken from the rules this frame for the ground round her, and the time they took. */
   samples: number;
   sampleMs: number;
@@ -388,7 +395,7 @@ export class ChaseRenderer {
   readonly vehicles = new SnowmobileVisuals();
   /** The snowcat and the rescue sleds in the picture. `machines.snowcat(id)` is the cat as drawn: its eye, hitch and axes. */
   readonly machines = new MachineVisuals();
-  readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, night: 0, lamp: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
+  readonly stats: ChaseStats = { drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, night: 0, lamp: 0, beacon: 0, beaconWide: 0, beaconAt: [0, 0], samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0 };
   lost = false;
   /** Share of full resolution the surface is drawn at; lowered while frames run long. */
   scale = 1;
@@ -1010,6 +1017,8 @@ export class ChaseRenderer {
   }
 
   private light: LightTerms = lightTerms(undefined, 0);
+  /** A flashing light on the ground as the shaders have it: its middle and half width in pixels, and how bright it is this frame. */
+  private beacon: [number, number, number, number] = [0, 0, 1, 0];
   /** The lamp as the shaders have it: its pool's middle and half width in pixels, its strength, its reach. */
   private lamp: [number, number, number, number, number] = [0, 0, 1, 0, 1];
 
@@ -1018,7 +1027,6 @@ export class ChaseRenderer {
     const l = frame.lamp;
     const rig = frame.rig;
     this.lamp = [0, 0, 1, 0, 1];
-    if (!l || l.strength <= 0) return;
     const m = rig.matrix;
     const project = (x: number, y: number, z: number): [number, number, number] => {
       const rx = x - rig.origin[0];
@@ -1027,6 +1035,14 @@ export class ChaseRenderer {
       const w = m[3] * rx + m[7] * ry + m[11] * rz + m[15];
       return [((m[0] * rx + m[4] * ry + m[8] * rz + m[12]) / w * 0.5 + 0.5) * this.canvas.width, ((m[1] * rx + m[5] * ry + m[9] * rz + m[13]) / w * 0.5 + 0.5) * this.canvas.height, w];
     };
+    const b = frame.beacon;
+    this.beacon = [0, 0, 1, 0];
+    if (b && b.strength > 0) {
+      const mid = project(b.x, b.y, b.h);
+      const edge = project(b.x + rig.right[0] * b.radius, b.y + rig.right[1] * b.radius, b.h + rig.right[2] * b.radius);
+      if (mid[2] > 1) this.beacon = [mid[0], mid[1], Math.max(6, Math.min(this.canvas.width * 0.5, Math.hypot(edge[0] - mid[0], edge[1] - mid[1]))), b.strength];
+    }
+    if (!l || l.strength <= 0) return;
     const at = project(l.x, l.y, l.h);
     if (at[2] <= 1) return;
     const side = project(l.x + rig.right[0] * l.radius, l.y + rig.right[1] * l.radius, l.h + rig.right[2] * l.radius);
@@ -1050,6 +1066,7 @@ export class ChaseRenderer {
     const lamp = this.lamp;
     gl.uniform4f(program.u('uLamp'), lamp[0], lamp[1], lamp[2], lamp[3]);
     gl.uniform2f(program.u('uLampReach'), lamp[4], light.night);
+    gl.uniform4f(program.u('uBeacon'), this.beacon[0], this.beacon[1], this.beacon[2], this.beacon[3]);
     const sun = this.assets.sun;
     gl.uniform3f(program.u('uSun'), sun.x, sun.y, sun.up);
   }
@@ -1466,6 +1483,9 @@ export class ChaseRenderer {
     stats.noon = frame.light?.noon ?? 0;
     stats.night = light.night;
     stats.lamp = this.lamp[3];
+    stats.beacon = this.beacon[3];
+    stats.beaconWide = this.beacon[2];
+    stats.beaconAt = [this.beacon[0] / this.canvas.width, 1 - this.beacon[1] / this.canvas.height];
     list.count = own;
     stats.flakes = flakes;
     stats.width = this.canvas.width;

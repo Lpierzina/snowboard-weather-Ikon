@@ -12,7 +12,7 @@ import type { Vec } from '../sim/geometry';
 import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
 import { SUPERSAMPLE } from './art/atlas';
 import { carFigure, flagFigure, patientFigure, spoilFigure, tellFigure, type SolidFigure } from './chase/rescue-figures';
-import { CARS } from '../sim/night-road';
+import { CARS, hazardBlink } from '../sim/night-road';
 import { TOW, Trailer } from './vehicle-poses';
 
 type Img = Phaser.GameObjects.Image;
@@ -208,7 +208,7 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
       const c = TELL_COLOURS[v.outfit % TELL_COLOURS.length];
       if (v.tell === 'lights') {
         // Hazard lights under the snow: two amber glows a car's width apart, on and off together.
-        const on = view.still || Math.sin(time * 6.5) > 0;
+        const on = view.still || hazardBlink(time) > 0.5;
         const turn = carYaw(v.id) + Math.PI / 2;
         for (const side of [-1, 1]) {
           const lx = x + Math.cos(turn) * side * 9;
@@ -319,7 +319,7 @@ export class PointView {
       // In a tree well, what they left showing above the snow, until they are out of it.
       if (shown && v.tell && v.outAt === null) {
         tells++;
-        const blink = v.tell === 'lights' ? (view.still || Math.sin(view.time * 6.5) > 0 ? 1 : 0) : v.outfit;
+        const blink = v.tell === 'lights' ? (view.still || hazardBlink(view.time) > 0.5 ? 1 : 0) : v.outfit;
         solids.push({ mesh: tellFigure(v.tell, blink), x: v.hole.x, y: v.hole.y, lift: 0, size: figure, yaw: v.tell === 'lights' ? carYaw(v.id) : v.id * 1.9 + 0.4, img: null });
       }
       // What came out of the hole, heaped where it was thrown: higher as they go down.

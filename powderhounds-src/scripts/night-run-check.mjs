@@ -44,7 +44,7 @@ const state = () => page.evaluate(() => {
   const sim = window.__powderhoundsFixture; const hd = sim.hd; const r = hd.road; const p = hd.point; const s = sim.state;
   const chase = window.__powderhounds.fieldPerformance.chase;
   return {
-    stage: hd.stage, region: hd.region, leg: r.leg, scene: r.scene?.id ?? null, title: r.scene?.title ?? null, s: r.s, of: r.of, resets: r.resets, out: r.out, back: r.back,
+    stage: hd.stage, region: hd.region, leg: r.leg, fell: !!r.fell, plunges: r.plunges, scene: r.scene?.id ?? null, title: r.scene?.title ?? null, s: r.s, of: r.of, resets: r.resets, out: r.out, back: r.back,
     left: p.left, seconds: p.seconds, phase: p.phase, statuses: p.victims.map((v) => v.status), people: p.victims.map((v) => v.car.people.length), owner: s.control.owner, mode: s.player.mode,
     aboard: s.moxie.aboard, squirrels: hd.hunt?.squirrels.length ?? 0, snow: s.weather.snowRate, missionPhase: s.phase, cat: !!r.cat,
     chase: chase && { active: chase.active, subject: chase.subject, night: chase.night, lamp: chase.lamp, trees: chase.trees },
@@ -62,6 +62,26 @@ const drive = (way, to) => page.evaluate(async ([way, to]) => {
     if (t % 600 === 0) await new Promise((r) => setTimeout(r, 0));
   }
 }, [way, to]);
+/** Drive a short cut from `t0` to `t1` along it, two steps of the rules to a drawn frame: on the trestle's whole half (`keep`) or down its middle. */
+const along = (index, t0, t1, keep, most) => page.evaluate(async ([index, t0, t1, keep, most]) => {
+  const { RIVER_CUTS, RIVER_ROAD, riverCutAt, trestleLine, riverCutSpot } = await import('/powderhounds/src/sim/river-road.ts');
+  const sim = window.__powderhoundsFixture; const s = sim.state; const hd = sim.hd; const c = RIVER_CUTS[index];
+  const p = c.points[Math.round(t0 / RIVER_ROAD.spacing)];
+  sim.seatRoadSled(0, 1, { pos: riverCutSpot(index, t0, keep ? trestleLine(t0) : 0), tangent: { x: p.tx, y: p.ty } });
+  for (let n = 0; n < 60 * 30; n++) {
+    const m = s.snowmobile.motion; const on = m && riverCutAt(m.x, m.y);
+    if (!on || on.t >= t1 || hd.road.fell) break;
+    const ahead = Math.min(c.length, on.t + 60 + 0.4 * m.speed);
+    const aim = c.points[Math.min(c.points.length - 1, Math.round(ahead / RIVER_ROAD.spacing))];
+    const left = keep && c.kind === 'bridge' ? trestleLine(ahead) : 0;
+    let turn = Math.atan2(aim.y - aim.tx * left - m.y, aim.x + aim.ty * left - m.x) - m.heading;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    sim.setSnowmobileControls({ throttle: m.speed > most ? 0 : 1, brake: 0, steer: Math.max(-1, Math.min(1, turn * 2.6)) });
+    sim.step(1 / 30);
+    if (n % 2 === 0) await new Promise((r) => requestAnimationFrame(r));
+  }
+}, [index, t0, t1, keep, most]);
 const onCut = (index, k) => page.evaluate(async ([index, k]) => {
   const { RIVER_CUTS, riverWayAt } = await import('/powderhounds/src/sim/river-road.ts');
   const c = RIVER_CUTS[index]; const p = c.points[Math.floor(c.points.length * k)];
@@ -99,12 +119,45 @@ assert.ok(st.snow > 0.5, 'it is snowing hard from the start');
 assert.match(await text('[data-road-hud]'), /until the snowcat/);
 assert.match(await text('.status__phase'), /NIGHT AVALANCHE/);
 
+// The trestle, driven: along the whole half of the deck past the first gap, then down the middle and through it.
+const view = () => page.evaluate(() => { const c = window.__powderhounds.fieldPerformance.chase; return { active: c.active, mix: c.mix, pitch: c.pitch, flakes: c.flakes }; });
+const heard = () => page.evaluate(() => window.__powderhounds.heard);
 let cut = await onCut(0, 0.3);
 assert.deepEqual([cut.on, cut.kind], ['cut', 'bridge']);
-await shot('n03-the-old-trestle');
-cut = await onCut(1, 0.42);
+await along(0, 150, 352, true, 70);
+await shot('n03-the-old-trestle', 400);
+st = await state();
+assert.equal(st.plunges, 0, 'the whole half of the deck carries the sled');
+await along(0, 250, 520, false, 150);
+st = await state();
+assert.ok(st.fell, 'down the middle, the sled goes through the first gap');
+assert.equal(st.plunges, 1);
+assert.ok(st.aboard, 'and Moxie is not thrown');
+await shot('n03b-through-the-planks', 500);
+await until(() => !window.__powderhoundsFixture.hd.road.fell, 20_000);
+st = await state();
+assert.ok(st.aboard, 'stood back on the deck with Moxie aboard');
+let sounds = await heard();
+assert.ok(sounds.includes('plank'), `planks knock under the track (${sounds.join(',')})`);
+assert.ok(sounds.includes('plunge'), 'and the fall is sounded');
+
+// The tunnel, driven from before one mouth to past the other: the camera is inside with the sled all the way.
+cut = await onCut(1, 0.1);
 assert.deepEqual([cut.on, cut.kind], ['cut', 'tunnel']);
-await shot('n04-the-spur-tunnel');
+await along(1, 60, 300, true, 200);
+await shot('n04-the-spur-tunnel', 300);
+let v = await view();
+assert.ok(v.active && v.mix > 0.95, `the follow camera holds at the mouth (${JSON.stringify(v)})`);
+await along(1, 300, 900, true, 200);
+v = await view();
+assert.ok(v.active && v.mix > 0.95, `and inside (${JSON.stringify(v)})`);
+assert.ok(v.pitch < 0.2, `looking along the tunnel, not down into it (${v.pitch})`);
+assert.equal(v.flakes, 0, 'no snow falls under the roof');
+await shot('n04b-inside-the-tunnel', 300);
+await along(1, 900, 1850, true, 200);
+v = await view();
+assert.ok(v.active && v.mix > 0.95, `and out of the far mouth (${JSON.stringify(v)})`);
+await shot('n04c-out-of-the-tunnel', 300);
 
 // Back on the road past the tunnel, with the dusk gone.
 await page.evaluate(() => { const sim = window.__powderhoundsFixture; sim.seatRoadSled(26000, 1); sim.hd.point.seconds = Math.max(sim.hd.point.seconds, 110); });
@@ -143,7 +196,38 @@ const lit = await page.evaluate(() => {
   return v.id;
 });
 await page.waitForFunction((id) => window.__powderhoundsFixture.hd.point.victims[id].foundAt !== null, lit, { timeout: 20_000 });
-await shot('n08-hazard-lights', 800);
+// Its lamps flash amber on the snow over it, in the follow camera too. Moxie is stood up the grade looking at it.
+const faceLit = (far) => page.evaluate((far) => {
+  const sim = window.__powderhoundsFixture; const s = sim.state; const v = sim.hd.point.victims.find((q) => q.tell === 'lights');
+  const up = { x: s.snowmobile.pos.x - v.hole.x, y: s.snowmobile.pos.y - v.hole.y }; const d = Math.hypot(up.x, up.y) || 1;
+  s.moxie.pos = { x: v.hole.x + (up.x / d) * far, y: v.hole.y + (up.y / d) * far };
+  s.moxie.facing = { x: -up.x / d, y: -up.y / d };
+  s.control.moxie.heading = Math.atan2(-up.y, -up.x);
+}, far);
+/** A picture with the lamps on: they are held lit for it, since a picture here takes longer than a flash lasts. */
+const litShot = async (name) => {
+  await page.evaluate(() => { window.__powderhounds.holdLights = true; });
+  const seen = await (await page.waitForFunction(() => { const c = window.__powderhounds.fieldPerformance.chase; return c.beacon > 0.5 ? { wide: c.beaconWide, at: c.beaconAt, lit: c.beacon } : null; }, null, { timeout: 20_000, polling: 'raf' })).jsonValue();
+  assert.ok(seen.at[0] > 0.05 && seen.at[0] < 0.95 && seen.at[1] > 0 && seen.at[1] < 0.92, `the lit car is on the screen for ${name}: ${JSON.stringify(seen)}`);
+  await page.waitForTimeout(150);
+  if (captures) await page.screenshot({ path: join(captures, `${name}.jpg`), type: 'jpeg', quality: 80 });
+  await page.evaluate(() => { window.__powderhounds.holdLights = false; });
+  return seen;
+};
+/** The brightest the lamps get over a flash and a bit: the picture may have caught them on the way up. */
+const peak = () => page.evaluate(() => new Promise((done) => {
+  let most = 0; const from = performance.now();
+  const look = () => { most = Math.max(most, window.__powderhounds.fieldPerformance.chase.beacon); if (performance.now() - from > 1300) done(most); else requestAnimationFrame(look); };
+  look();
+}));
+await faceLit(150);
+await page.waitForTimeout(2500);
+const glow = await litShot('n08-hazard-lights');
+const buriedPeak = await peak();
+assert.ok(glow.wide > 8, `the glow has some width on the screen (${JSON.stringify(glow)})`);
+await page.waitForFunction(() => window.__powderhounds.fieldPerformance.chase.beacon === 0, null, { timeout: 20_000, polling: 'raf' });
+sounds = await heard();
+assert.ok(sounds.includes('hazard-on'), `the relay ticks with the lamps (${sounds.join(',')})`);
 
 // The Lead is played, and walked to each of Moxie's marks; Moxie searches on her own.
 await page.keyboard.press('Tab');
@@ -165,6 +249,9 @@ const dig = (n) => page.evaluate(async (n) => {
 let dug = await dig(1);
 assert.equal(dug.out, 1, 'the first car is open');
 await shot('n09-first-car-open', 1500);
+sounds = await heard();
+assert.ok(sounds.includes('car-horn') || sounds.includes('car-horn-open'), `a car's horn has been sounded, not a whistle (${sounds.join(',')})`);
+assert.ok(!sounds.includes('buried-whistle'), 'nobody in a car blows a whistle');
 assert.match(await text('[data-point-phase]'), /people out [1-3] of/);
 await page.keyboard.press('c');
 await shot('n10-classic-map-at-night', 2500);
@@ -175,6 +262,16 @@ assert.equal(dug.out, 3, `all three cars are open: ${JSON.stringify(dug)}`);
 st = await state();
 assert.equal(st.phase, 'bonus', 'what is left of the ten minutes is Moxie’s');
 await shot('n11-all-out-bonus', 1500);
+// Dug out, the lamps are on the snow round the hole: wider and brighter than they were through it.
+await page.keyboard.press('Tab');
+await until(() => window.__powderhoundsFixture.state.control.owner === 'moxie');
+await faceLit(170);
+await page.waitForTimeout(2500);
+const open = await litShot('n11b-hazard-lights-dug-out');
+const openPeak = await peak();
+assert.ok(open.lit > 0.5 && openPeak > buriedPeak * 1.4, `brighter dug out (${buriedPeak} then ${openPeak})`);
+await page.keyboard.press('Tab');
+await until(() => window.__powderhoundsFixture.state.control.owner === 'lead');
 
 // --- the snowcat, and home ---------------------------------------------------------------------------------------
 await page.evaluate(async () => {

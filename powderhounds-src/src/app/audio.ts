@@ -1,6 +1,7 @@
 // Procedural sound. Every cue here also has a visible counterpart in the HUD
 // or the world, so the game reads the same with sound off.
 
+import { CAR_HORN, CAR_PHONE, HAZARD_TICK, PLANKS, PLUNGE, RIVER_SOUND, ROOF_BANG, TUNNEL_SOUND, phoneNotes, plankNote, tunnelEcho } from './night-sound';
 import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from './sled-sound';
 
 export type SoundName =
@@ -35,7 +36,14 @@ export type SoundName =
   | 'chatter'
   | 'buried-whistle'
   | 'buried-shout'
-  | 'buried-radio';
+  | 'buried-radio'
+  | 'car-horn'
+  | 'car-horn-open'
+  | 'car-phone'
+  | 'car-shout'
+  | 'hazard-on'
+  | 'hazard-off'
+  | 'plunge';
 
 export class Sound {
   enabled = true;
@@ -43,10 +51,18 @@ export class Sound {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private chairWind: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
+  private river: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
+  /** Each sound that has been played, once, most recent last: for the browser checks, which cannot hear. */
+  readonly heard: string[] = [];
+  private note(name: string): void {
+    const at = this.heard.indexOf(name);
+    if (at >= 0) this.heard.splice(at, 1);
+    this.heard.push(name);
+  }
   private sled: {
     sources: OscillatorNode[]; a: OscillatorNode; b: OscillatorNode; sub: OscillatorNode; tone: BiquadFilterNode; body: GainNode; lopeDepth: GainNode;
     whistle: OscillatorNode; whistleGain: GainNode; out: GainNode; boost: number; throttle: number; crackleIn: number;
-    lope: OscillatorNode; subGain: GainNode; whine: OscillatorNode; whineGain: GainNode; chirp: number;
+    lope: OscillatorNode; subGain: GainNode; whine: OscillatorNode; whineGain: GainNode; chirp: number; echo: GainNode;
   } | null = null;
   /** How many shovelfuls and rakes of a paw have sounded, which is what makes each a little unlike the last. */
   private digs = 0;
@@ -79,6 +95,7 @@ export class Sound {
     this.enabled = on;
     if (!on) this.setChairWind(0);
     if (!on) this.setSledEngine(null);
+    if (!on) this.setRiver(0);
     if (!on && this.ctx) void this.ctx.suspend();
     if (on) this.unlock();
   }
@@ -116,11 +133,64 @@ export class Sound {
     this.chairWind.gain.gain.setTargetAtTime(level, now, 0.3);
   }
 
+  /** The river in its gorge: a low roar and the hiss of white water over it, as loud as it is near. 0 shuts it off. */
+  setRiver(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || level <= 0.004) {
+      if (this.river) {
+        this.river.gain.gain.setTargetAtTime(0, now, 0.25);
+        this.river.source.stop(now + 1);
+        this.river = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.river) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      source.loop = true;
+      const roar = ctx.createBiquadFilter();
+      roar.type = 'lowpass';
+      roar.frequency.value = RIVER_SOUND.roar;
+      const hiss = ctx.createBiquadFilter();
+      hiss.type = 'bandpass';
+      hiss.frequency.value = RIVER_SOUND.hiss;
+      hiss.Q.value = 0.5;
+      const hissGain = ctx.createGain();
+      hissGain.gain.value = 0.45;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      source.connect(roar).connect(gain);
+      source.connect(hiss).connect(hissGain).connect(gain);
+      gain.connect(this.master);
+      source.onended = () => { for (const n of [source, roar, hiss, hissGain, gain]) n.disconnect(); };
+      source.start(now);
+      this.river = { source, gain, level: 0 };
+    }
+    const want = RIVER_SOUND.gain * Math.min(1, level);
+    if (Math.abs(want - this.river.level) < 0.002) return;
+    this.river.level = want;
+    this.river.gain.gain.setTargetAtTime(want, now, 0.4);
+  }
+
+  /** One plank of the trestle under the track, at a place along it. `level` is how hard: the speed it is crossed at. */
+  plank(t: number, level: number): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    this.note('plank');
+    this.level = Math.min(1, Math.max(0.2, level));
+    const note = plankNote(t);
+    this.tone(note, note * 0.62, PLANKS.long, 'triangle', PLANKS.gain);
+    this.hiss(PLANKS.long * 0.7, 1100, 700, PLANKS.gain * 0.5, 0, 1.2);
+    this.level = 1;
+  }
+
   /**
    * The fast sled's engine, while it is being driven: a continuous voice set each frame from its revs and throttle
    * (see sled-sound.ts), with bangs on the overrun. `null` shuts it off.
    */
-  setSledEngine(state: { rev: number; throttle: number; over?: number; dt: number } | null): void {
+  setSledEngine(state: { rev: number; throttle: number; over?: number; dt: number; tunnel?: number } | null): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.noise) return;
     const now = ctx.currentTime;
@@ -178,11 +248,23 @@ export class Sound {
       lope.connect(lopeDepth).connect(body.gain);
       whistle.connect(whistleGain).connect(out);
       out.connect(this.master);
+      // Under the tunnel's roof it comes back off the rock: a short delay fed back on itself, duller each time round.
+      const echo = ctx.createGain();
+      echo.gain.value = 0;
+      const delay = ctx.createDelay(0.5);
+      delay.delayTime.value = TUNNEL_SOUND.delay;
+      const back = ctx.createGain();
+      back.gain.value = TUNNEL_SOUND.feedback;
+      const dull = ctx.createBiquadFilter();
+      dull.type = 'lowpass';
+      dull.frequency.value = TUNNEL_SOUND.tone;
+      out.connect(echo).connect(delay).connect(dull).connect(this.master);
+      dull.connect(back).connect(delay);
       const sources = [a, b, sub, lope, whistle, whine];
       for (const node of sources) node.start(now);
-      a.onended = () => { for (const n of [a, b, sub, lope, whistle, whine, whineTone, whineGain, mix, subGain, tone, lopeDepth, body, whistleGain, out]) n.disconnect(); };
+      a.onended = () => { for (const n of [a, b, sub, lope, whistle, whine, whineTone, whineGain, mix, subGain, tone, lopeDepth, body, whistleGain, out, echo, delay, back, dull]) n.disconnect(); };
       out.gain.setTargetAtTime(1, now, 0.15);
-      this.sled = { sources, a, b, sub, tone, body, lopeDepth, whistle, whistleGain, out, boost: 0, throttle: 0, crackleIn: Infinity, lope, subGain, whine, whineGain, chirp: 0 };
+      this.sled = { sources, a, b, sub, tone, body, lopeDepth, whistle, whistleGain, out, boost: 0, throttle: 0, crackleIn: Infinity, lope, subGain, whine, whineGain, chirp: 0, echo };
     }
     const e = this.sled;
     const rev = Math.max(0, Math.min(1, state.rev));
@@ -203,6 +285,7 @@ export class Sound {
     e.subGain.gain.setTargetAtTime(v.sub, now, 0.15);
     e.whine.frequency.setTargetAtTime(v.whine, now, k);
     e.whineGain.gain.setTargetAtTime(v.whineGain, now, 0.12);
+    e.echo.gain.setTargetAtTime(tunnelEcho(state.tunnel ?? 0).wet, now, 0.12);
     // Let right off with the revs up: the blow-off valve, then it bangs; and it crackles for as long as it coasts.
     const bangs = backfires(e.throttle, state.throttle, rev, Math.random);
     if (bangs.length) {
@@ -264,10 +347,48 @@ export class Sound {
     src.stop(t + duration + 0.05);
   }
 
+  /**
+   * Notes held at a steady pitch through one low-pass, each wave given its own share: a horn, or a phone's ring
+   * heard through something. `cutoff` is what is in the way.
+   */
+  private held(notes: readonly number[], waves: readonly [OscillatorType, number][], at: number, long: number, gain: number, cutoff: number, attack: number, release: number): void {
+    if (!this.ctx || !this.master) return;
+    const t = this.ctx.currentTime + at;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoff;
+    filter.Q.value = 0.7;
+    const g = this.ctx.createGain();
+    const peak = Math.max(0.0002, gain * this.level);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + attack);
+    g.gain.setValueAtTime(peak, t + Math.max(attack, long - release));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + long);
+    filter.connect(g).connect(this.master);
+    const nodes: AudioNode[] = [filter, g];
+    let last: OscillatorNode | null = null;
+    for (const freq of notes) {
+      for (const [type, share] of waves) {
+        const osc = this.ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.value = freq;
+        const part = this.ctx.createGain();
+        part.gain.value = share / notes.length;
+        osc.connect(part).connect(filter);
+        osc.start(t);
+        osc.stop(t + long + 0.05);
+        nodes.push(osc, part);
+        last = osc;
+      }
+    }
+    if (last) last.onended = () => { for (const n of nodes) n.disconnect(); };
+  }
+
   /** `level` is how much of the sound arrives, 0..1: what is heard from far off, or from under the snow. */
   play(name: SoundName, level = 1): void {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     this.level = Math.min(1, Math.max(0.05, level));
+    this.note(name);
     try {
       this.voice(name);
     } finally {
@@ -408,6 +529,37 @@ export class Sound {
         this.tone(1250, 1250, 0.05, 'square', 0.05, 0.05);
         this.hiss(0.1, 2600, 1500, 0.11, 0.26);
         this.tone(900, 700, 0.04, 'square', 0.05, 0.37);
+        break;
+      case 'car-horn':
+      case 'car-horn-open':
+        // Both of a car's horns together, leaned on three times: under the snow only the low half of it gets out.
+        for (const blast of CAR_HORN.blasts) {
+          this.held(CAR_HORN.notes, [['sawtooth', CAR_HORN.saw], ['square', CAR_HORN.square]], blast.at, blast.long, CAR_HORN.gain, name === 'car-horn' ? CAR_HORN.muffle : CAR_HORN.open, CAR_HORN.attack, CAR_HORN.release);
+        }
+        break;
+      case 'car-phone':
+        for (const n of phoneNotes()) this.held([n.freq], [['sine', 0.7], ['triangle', 0.3]], n.at, CAR_PHONE.note, CAR_PHONE.gain, CAR_PHONE.muffle, 0.006, 0.05);
+        break;
+      case 'car-shout':
+        // Two muffled calls, and then fists on the inside of the roof.
+        this.tone(250, 190, 0.34, 'sawtooth', 0.11);
+        this.hiss(0.32, 520, 330, 0.13, 0, 1.6);
+        for (const at of ROOF_BANG.at) {
+          this.tone(ROOF_BANG.from, ROOF_BANG.to, ROOF_BANG.long, 'sine', ROOF_BANG.gain, at);
+          this.hiss(0.05, ROOF_BANG.rattle, ROOF_BANG.rattle * 0.6, ROOF_BANG.gain * 0.4, at, 1.4);
+        }
+        break;
+      case 'hazard-on':
+        this.tone(HAZARD_TICK.on, HAZARD_TICK.on * 0.8, HAZARD_TICK.long, 'square', HAZARD_TICK.gain);
+        break;
+      case 'hazard-off':
+        this.tone(HAZARD_TICK.off, HAZARD_TICK.off * 0.8, HAZARD_TICK.long, 'square', HAZARD_TICK.gain);
+        break;
+      case 'plunge':
+        this.hiss(PLUNGE.crack.long, PLUNGE.crack.from, PLUNGE.crack.to, PLUNGE.crack.gain, 0, 0.6);
+        this.tone(PLUNGE.thump.from, PLUNGE.thump.to, PLUNGE.thump.long, 'square', PLUNGE.thump.gain);
+        this.hiss(PLUNGE.splash.long, PLUNGE.splash.from, PLUNGE.splash.to, PLUNGE.splash.gain, PLUNGE.splash.at, 0.5);
+        this.tone(110, 48, 0.3, 'sine', 0.22, PLUNGE.splash.at);
         break;
       case 'alarm':
         this.tone(740, 740, 0.16, 'square', 0.16);

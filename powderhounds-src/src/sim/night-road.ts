@@ -100,6 +100,27 @@ export function darkAt(seconds: number): number {
   return k * k * (3 - 2 * k);
 }
 
+/**
+ * A buried car's hazard lights at a moment: 0 off, 1 full on. Bulbs, not LEDs: a little over one flash a second,
+ * on for half of it, coming up fast and dying away slower.
+ */
+export const HAZARD = { every: 0.86, on: 0.5, rise: 0.07, fall: 0.16 } as const;
+export function hazardBlink(time: number): number {
+  const u = (((time % HAZARD.every) + HAZARD.every) % HAZARD.every) / HAZARD.every;
+  if (u < HAZARD.on) return Math.min(1, (u * HAZARD.every) / HAZARD.rise);
+  return Math.max(0, 1 - ((u - HAZARD.on) * HAZARD.every) / HAZARD.fall);
+}
+
+/**
+ * The glow those lights make on the snow, for the follow camera: how wide and how bright, given how far the dig
+ * has gone (0 buried under all of it, 1 the car open). Under the snow it is a dim wide glow from inside it; dug
+ * out it is the lamps themselves on the snow round the hole.
+ */
+export function hazardGlow(time: number, dug: number): { radius: number; strength: number } {
+  const k = Math.max(0, Math.min(1, dug));
+  return { radius: 46 + 44 * k, strength: hazardBlink(time) * (0.75 + 0.85 * k) };
+}
+
 /** Half the slide's width at a place across the road: narrow on the mountain, spread at the river. */
 function slideHalf(across: number): number {
   const S = RIVER_ROAD.slide;

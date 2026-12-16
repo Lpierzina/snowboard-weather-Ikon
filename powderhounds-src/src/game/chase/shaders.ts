@@ -16,6 +16,16 @@ uniform vec3 uSunTint;   // and over the sun's light and the sky's fill on the s
 uniform vec3 uFillTint;
 uniform vec4 uLamp;       // a lamp in the dark: where its pool is on the screen (pixels), how wide (pixels), how bright
 uniform vec2 uLampReach;  // how far from the eye it lights anything, and how dark the night is
+uniform vec4 uBeacon;     // a flashing amber light on the ground: where it is on the screen (pixels), how wide, how bright now
+/** How much of the flashing light falls on this pixel: brightest over the lamps, and a wide faint wash round them. */
+float beacon() {
+  if (uBeacon.w <= 0.0) return 0.0;
+  vec2 q = (gl_FragCoord.xy - uBeacon.xy) / uBeacon.z;
+  q.y *= 1.5;
+  float d = dot(q, q);
+  return uBeacon.w * (exp(-d * 2.6) + 0.22 * exp(-d * 0.45));
+}
+const vec3 AMBER = vec3(1.0, 0.56, 0.10);
 /** How much of the lamp falls on this pixel, dist from the eye. */
 float lamp(float dist) {
   if (uLamp.w <= 0.0) return 0.0;
@@ -27,8 +37,15 @@ vec3 air(vec3 color, float dist) {
   float f = 1.0 - exp(-pow(dist * uFog.a, 1.35));
   float l = lamp(dist);
   // What the lamp falls on is its own colour again, warm; and the snow in the air between shows in the beam.
-  vec3 lit = color * (uGrade + vec3(1.0, 0.95, 0.82) * l);
-  vec3 fog = uFog.rgb + vec3(0.34, 0.33, 0.30) * l * 0.5;
+  float b = beacon();
+  // The night's own light has already left the snow dark and blue, so the amber is laid on by how pale the thing is
+  // and not through its blue: snow glows orange, a dark trunk barely. And what the lamps add is eased off at the
+  // top, so a white heap of snow in the torch and the flashers is bright and still has a colour.
+  vec3 added = color * vec3(1.0, 0.95, 0.82) * l + AMBER * b * 0.95 * (0.22 + max(color.r, max(color.g, color.b)));
+  added /= 1.0 + max(added - 0.6, 0.0) * 0.8;
+  vec3 lit = color * uGrade + added;
+  // The falling snow between is lit by both: white in the beam, amber over the flashers.
+  vec3 fog = uFog.rgb + vec3(0.34, 0.33, 0.30) * l * 0.5 + AMBER * b * 0.5;
   return mix(lit, fog, clamp(f, 0.0, 1.0));
 }
 float grain(vec2 p) {
@@ -545,7 +562,7 @@ void main() {
   vec3 light = mix(vec3(1.0), mix(vec3(1.0), vec3(0.76, 0.79, 0.84), uStorm), uLit);
   float f = (1.0 - exp(-pow(vDist * uFog.a, 1.35))) * uLit;
   // By day a painted figure is its own colours; at night it takes the dark and the lamp as everything else does.
-  vec3 night = mix(vec3(1.0), uGrade + vec3(1.0, 0.95, 0.82) * lamp(vDist), uLampReach.y);
+  vec3 night = mix(vec3(1.0), uGrade + vec3(1.0, 0.95, 0.82) * lamp(vDist), uLampReach.y) + AMBER * beacon();
   frag = vec4(mix(tex.rgb * light * night, uFog.rgb * tex.a, clamp(f, 0.0, 1.0)), tex.a);
 }
 `;
