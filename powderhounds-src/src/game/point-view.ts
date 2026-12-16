@@ -11,7 +11,8 @@ import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
 import { SUPERSAMPLE } from './art/atlas';
-import { flagFigure, patientFigure, spoilFigure, tellFigure, type SolidFigure } from './chase/rescue-figures';
+import { carFigure, flagFigure, patientFigure, spoilFigure, tellFigure, type SolidFigure } from './chase/rescue-figures';
+import { CARS } from '../sim/night-road';
 import { TOW, Trailer } from './vehicle-poses';
 
 type Img = Phaser.GameObjects.Image;
@@ -181,10 +182,44 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
       g.fillCircle(x, y, r);
       g.fillStyle(0x2f4168, 0.9);
       g.fillCircle(x, y + r * 0.12, r * 0.68);
+      if (v.car && k > 0.35) {
+        // What they have dug down to: the roof of a car in its own colour, glass at both ends, snow still on it.
+        const a = Math.min(1, (k - 0.35) / 0.4);
+        const turn = carYaw(v.id);
+        const cx = Math.cos(turn);
+        const cy = Math.sin(turn);
+        const box = (half: number, wide: number, colour: number, alpha: number): void => {
+          g.fillStyle(colour, alpha);
+          g.fillPoints([
+            { x: x - cx * half + cy * wide, y: y - cy * half - cx * wide }, { x: x + cx * half + cy * wide, y: y + cy * half - cx * wide },
+            { x: x + cx * half - cy * wide, y: y + cy * half + cx * wide }, { x: x - cx * half - cy * wide, y: y - cy * half + cx * wide },
+          ], true);
+        };
+        box(r * 0.95, r * 0.42, 0x1b2233, 0.9 * a);
+        box(r * 0.9, r * 0.37, CARS[v.car.kind].paint, a);
+        box(r * 0.42, r * 0.3, 0x1c2a3c, a);
+        box(r * 0.3, r * 0.31, CARS[v.car.kind].paint, a);
+        g.fillStyle(0xf4f8ff, 0.85 * a);
+        g.fillCircle(x - cx * r * 0.08, y - cy * r * 0.08, r * 0.17);
+      }
     }
     if (v.tell && v.outAt === null) {
       // What they left showing above the snow: small, bright, and with a dark edge so it reads against the white.
       const c = TELL_COLOURS[v.outfit % TELL_COLOURS.length];
+      if (v.tell === 'lights') {
+        // Hazard lights under the snow: two amber glows a car's width apart, on and off together.
+        const on = view.still || Math.sin(time * 6.5) > 0;
+        const turn = carYaw(v.id) + Math.PI / 2;
+        for (const side of [-1, 1]) {
+          const lx = x + Math.cos(turn) * side * 9;
+          const ly = y + Math.sin(turn) * side * 9;
+          g.fillStyle(0xffb02e, on ? 0.28 : 0.08);
+          g.fillCircle(lx, ly, 11);
+          g.fillStyle(on ? 0xffc85a : 0x8a6a34, on ? 1 : 0.7);
+          g.fillCircle(lx, ly, 3.6);
+        }
+        if (!MARKED(v)) continue;
+      } else {
       g.fillStyle(0x1b2233, 0.9);
       if (v.tell === 'hand') g.fillCircle(x + 3, y - 4, 5.2);
       else if (v.tell === 'board') g.fillRect(x - 5.5, y - 12, 11, 15);
@@ -193,6 +228,7 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
       if (v.tell === 'hand') g.fillCircle(x + 3, y - 4, 3.8);
       else if (v.tell === 'board') g.fillRect(x - 4, y - 10.5, 8, 12);
       else { g.fillRect(x - 4.8, y - 11.8, 2.6, 13.6); g.fillRect(x + 2.7, y - 9.8, 2.6, 11.6); }
+      }
     }
     if (!MARKED(v)) continue;
     // Moxie's mark: dig here. It beats until somebody is digging, and shows how far down they are.
@@ -207,6 +243,9 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
     }
   }
 }
+
+/** Which way a buried car lies: every which way, and the same every frame. */
+export const carYaw = (id: number): number => id * 2.3 + 0.6;
 
 /** The colours of what is left showing above a tree well, as the solid figures have them (rescue-figures.ts). */
 const TELL_COLOURS = [0xff7a1a, 0x19c2d8, 0xf2d21b, 0xe23c8f] as const;
@@ -280,7 +319,8 @@ export class PointView {
       // In a tree well, what they left showing above the snow, until they are out of it.
       if (shown && v.tell && v.outAt === null) {
         tells++;
-        solids.push({ mesh: tellFigure(v.tell, v.outfit), x: v.hole.x, y: v.hole.y, lift: 0, size: figure, yaw: v.id * 1.9 + 0.4, img: null });
+        const blink = v.tell === 'lights' ? (view.still || Math.sin(view.time * 6.5) > 0 ? 1 : 0) : v.outfit;
+        solids.push({ mesh: tellFigure(v.tell, blink), x: v.hole.x, y: v.hole.y, lift: 0, size: figure, yaw: v.tell === 'lights' ? carYaw(v.id) : v.id * 1.9 + 0.4, img: null });
       }
       // What came out of the hole, heaped where it was thrown: higher as they go down.
       if (shown && (HOLE_OPEN(v) || v.dig > 0)) {
@@ -288,6 +328,17 @@ export class PointView {
         SPOIL.forEach((heap, i) => {
           solids.push({ mesh: spoilFigure(v.id * 2 + i), x: v.hole.x + r * heap.x, y: v.hole.y + r * heap.y, lift: -0.4, size: r * heap.r * 2.1, yaw: v.id * 1.3 + i, img: null });
         });
+      }
+      // A car comes up out of the hole as they get down to it, and the others who were in it sit by it once it is open.
+      if (shown && v.car && (HOLE_OPEN(v) || v.dig > 0.35)) {
+        const k = HOLE_OPEN(v) ? 1 : (v.dig - 0.35) / 0.65;
+        solids.push({ mesh: carFigure(CARS[v.car.kind].paint), x: v.hole.x, y: v.hole.y, lift: -0.62 + 0.3 * k, size: figure * 0.82, yaw: carYaw(v.id), img: null });
+        if (HOLE_OPEN(v)) {
+          for (let i = 1; i < v.car.people.length; i++) {
+            const at = { x: v.hole.x + (i === 1 ? 34 : -38), y: v.hole.y + 34 + i * 5 };
+            solids.push({ mesh: patientFigure('sheltered', v.outfit + i * 3), x: at.x, y: at.y, lift: -0.3, size: figure, yaw: Math.atan2(point.site.lz.y - at.y, point.site.lz.x - at.x), img: null });
+          }
+        }
       }
       // Out of the snow they lie by the hole while they are wrapped; at the landing site they wait in a bivvy bag.
       const frame = !shown ? null : v.status === 'out' ? 'patient' : v.status === 'staged' ? 'sheltered' : null;

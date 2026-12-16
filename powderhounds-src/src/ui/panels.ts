@@ -133,6 +133,7 @@ export function statusChip(app: App, id: ZoneId): string {
 export function whereAmI(s: MissionState, p = s.player.pos): string {
   if (s.heliDrop?.region === 'wild') return wildWhere(p);
   if (s.heliDrop?.region === 'valley') return 'On the valley road';
+  if (s.heliDrop?.region === 'river') return s.heliDrop.stage === 'descent' ? 'At the slide, below the River Road' : 'On the River Road';
   const zone = zoneAt(p);
   if (zone) return zone.name;
   if (s.dayOff) {
@@ -175,14 +176,14 @@ export function statusBar(app: App): string {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
     // The bonus round after a rescue has no count to reach: what is treed, and the weather's clock.
-    const label = hunt.bonus ? (hunt.over ? `All four out · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${HUNT.goal}`;
+    const label = hunt.bonus ? (hunt.over ? `${app.heli.hd.point?.cars ? 'All out' : 'All four out'} · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${HUNT.goal}`;
     clock = `<div class="clock${hunt.over ? '' : hunt.frenzy || (hunt.bonus && hunt.left <= POINT.bonus.warn) ? ' clock--warn is-running' : ' is-running'}" role="timer" aria-label="Squirrel clock">${ICON.clock}<span>${label}</span><b id="hunt-clock">${hunt.over ? (hunt.bonus ? 'go' : 'up') : huntClock(hunt.left)}</b></div>`;
   } else if (app.heli?.hd.point) {
     // A call-out: ten minutes from over the mountain, and nothing else is counted.
     const point = app.heli.hd.point;
     const done = point.calledOff || point.saved >= point.victims.length || point.phase === 'over';
     const running = !done && point.phase !== 'standby';
-    clock = `<div class="clock${running ? (point.left <= 120 ? ' clock--warn is-running' : ' is-running') : ''}" role="timer" aria-label="Rescue clock">${ICON.clock}<span>${point.calledOff ? 'Search called off' : point.saved >= point.victims.length ? 'All four out' : point.wells && point.saved < point.victims.length ? (point.bonus ? 'All four out · snowcat in' : 'Snowcat in') : point.phase === 'standby' ? 'Rescue clock' : point.phase === 'air-search' ? 'Find the slide' : `Flown out ${point.saved} of ${point.victims.length}`}</span><b id="point-clock">${pointClock(done ? Math.max(0, POINT.seconds - (point.allOutAt ?? point.seconds)) : point.left)}</b></div>`;
+    clock = `<div class="clock${running ? (point.left <= 120 ? ' clock--warn is-running' : ' is-running') : ''}" role="timer" aria-label="Rescue clock">${ICON.clock}<span>${point.calledOff ? 'Search called off' : point.saved >= point.victims.length ? (point.cars ? 'All away in the snowcat' : 'All four out') : point.wells && point.saved < point.victims.length ? (point.bonus ? (point.cars ? 'All three cars open · snowcat in' : 'All four out · snowcat in') : 'Snowcat in') : point.phase === 'standby' ? 'Rescue clock' : point.phase === 'air-search' ? 'Find the slide' : `Flown out ${point.saved} of ${point.victims.length}`}</span><b id="point-clock">${pointClock(done ? Math.max(0, POINT.seconds - (point.allOutAt ?? point.seconds)) : point.left)}</b></div>`;
   } else {
     clock = `<div class="clock clock--incident${s.clock.incidentRunning ? ' is-running' : ''}" role="timer" aria-label="Incident clock">${ICON.clock}<span>Incident clock</span><b id="incident-clock">${clockText(s.clock.incident ?? 0)}</b></div>`;
   }
@@ -194,7 +195,7 @@ export function statusBar(app: App): string {
     ? transit.passenger.returning ? 'Returning to loading terminal' : `Uphill · ${Math.round(transit.passenger.elapsed / lift.duration * 100)}%`
     : app.controllerActive ? 'In lift queue · B to cancel' : 'In lift queue · Esc to cancel';
   return `<div class="status">
-    <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? (app.heli?.hd.road ? 'VALLEY ROAD RUN' : PHASE_NAME[s.phase]))}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s, app.playingMoxie ? s.moxie.pos : s.player.pos))}</span></div>
+    <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? (app.heli?.hd.road ? (app.heli.hd.point?.cars ? 'NIGHT AVALANCHE' : 'VALLEY ROAD RUN') : PHASE_NAME[s.phase]))}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s, app.playingMoxie ? s.moxie.pos : s.player.pos))}</span></div>
     ${clock}
     <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground || s.dayOff ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
   </div>`;

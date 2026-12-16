@@ -39,7 +39,9 @@ import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, pain
 import { treeFrame } from './art/species';
 import { WildView } from './wild-view';
 import { ValleyView } from './valley-view';
-import { VALLEY, VALLEY_PLAY } from '../sim/valley-road';
+import { RIVER_VIEW } from './river-view';
+import { courseOf, isRoadRegion, onRescueGround } from '../sim/road-course';
+import { VALLEY } from '../sim/valley-road';
 import type { RegionId } from '../sim/region';
 import { HuntView, SOLID_SQUIRRELS, SQUIRREL_FOLLOW } from './hunt-view';
 import { PointView, drawPointGround } from './point-view';
@@ -54,7 +56,8 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
-import { rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
+import { lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
+import { darkAt } from '../sim/night-road';
 import { FlightEase } from './chase/flight-ease';
 import { FigureBatch } from './chase/rider-mesh';
 import { squirrelMesh } from './chase/squirrel-mesh';
@@ -473,7 +476,7 @@ const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor
 const CAT_SHOT = { ...SNOWCAT.bound, frame: 104 } as const;
 
 const EMPTY_CHASE = {
-  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
+  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, night: 0, lamp: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
   active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, tip: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
 };
 /** Height of a closure rope above the snow. */
@@ -587,6 +590,9 @@ export class WorldScene extends Phaser.Scene {
   private fog!: Phaser.GameObjects.Rectangle;
   /** The snow flurry the helicopter flies through between the mountains: how thick it is now (0..1), its veil and its flakes. */
   private flurry = 0;
+  /** Night over the Classic map on the Night Avalanche: dark everywhere but the pool of the sled's headlight or a head-torch. */
+  private nightShade: Phaser.GameObjects.Image | null = null;
+  nightShown = 0;
   private flurryCanvas: HTMLCanvasElement | null = null;
   /** The light snow the sled drives into on the Valley Road, streaking with its speed: see speed-snow.ts. */
   private speedCanvas: HTMLCanvasElement | null = null;
@@ -1584,6 +1590,7 @@ export class WorldScene extends Phaser.Scene {
       cloud: s.weather.cloudCover ?? 0,
       dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
       light: this.daylightNow(dt),
+      lamp: this.lampNow(at, ground, lead, heading),
       haze: craft ? this.heliShot.haze : 1,
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count,
       flakeSize: blizzard.size,
@@ -1605,12 +1612,39 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /**
+   * The lamp this frame on the Night Avalanche: the sled's headlight down the road while it is being driven, and on
+   * foot the Lead's head-torch or the light on Moxie's collar, a pool round whoever the camera is behind.
+   */
+  private lampNow(at: Vec, ground: (x: number, y: number) => number, lead: boolean, dogHeading: number): { x: number; y: number; h: number; radius: number; strength: number; reach: number } | null {
+    const hd = this.app.heli?.hd;
+    if (!hd?.point?.cars) return null;
+    const s = this.app.sim.state;
+    const dark = this.daylight?.night ?? darkAt(hd.point.seconds);
+    const motion = s.snowmobile.motion;
+    const driving = (hd.stage === 'road-out' || hd.stage === 'road-back') && !!motion;
+    const lamp = lampFor(driving ? 'headlight' : 'torch', dark);
+    const heading = driving && motion ? motion.heading : lead ? Math.atan2(s.player.facing.y, s.player.facing.x) : dogHeading;
+    const x = at.x + Math.cos(heading) * lamp.ahead;
+    const y = at.y + Math.sin(heading) * lamp.ahead;
+    return { x, y, h: ground(x, y) + 8, radius: lamp.radius, strength: lamp.strength, reach: lamp.reach };
+  }
+
+  /**
    * The light this frame: morning for the first run of a Keep Up with Tomas day and a bright clear midday for the
    * runs after it, turning over some seconds on the flight back up. Any other day is lit as it always was.
    */
   private daylightNow(dt: number): Daylight | undefined {
     const hd = this.app.heli?.hd;
     // A rescue late in the afternoon: the light going all the way through, wherever the aircraft is.
+    if (hd?.point?.cars) {
+      // Dusk when the sled leaves and night by the time it is there: it follows the rescue's own clock.
+      const want = nightDaylight(darkAt(hd.point.seconds));
+      this.daylight = this.daylight ? { ...this.daylight } : { ...want };
+      const k = 1 - Math.exp(-dt / 2);
+      this.daylight.dusk = (this.daylight.dusk ?? 0) + ((want.dusk ?? 0) - (this.daylight.dusk ?? 0)) * k;
+      this.daylight.night = (this.daylight.night ?? 0) + ((want.night ?? 0) - (this.daylight.night ?? 0)) * k;
+      return this.daylight;
+    }
     if (hd?.point) {
       const want = rescueDaylight(hd.point.storm.k);
       if (!this.daylight) this.daylight = { ...want };
@@ -1686,7 +1720,7 @@ export class WorldScene extends Phaser.Scene {
       if (figures.addMesh(flag.data, flag.count, img.x, img.y, ground(img.x, img.y), ROCK_FLAG.size, ROCK_FLAG.yaw + (still ? 0 : 0.16 * Math.sin(this.animT * 0.9 + id * 1.7)))) stood.add(img);
     }
     // The Wild Mountain's painted trees and rocks: this camera has stood every one of them up solid already.
-    const standing = chase.region === 'wild' ? this.wild?.standing : chase.region === 'valley' ? this.valley?.standing : undefined;
+    const standing = chase.region === 'wild' ? this.wild?.standing : isRoadRegion(chase.region) ? this.valley?.standing : undefined;
     let leftOut = 0;
     let onTop = 0;
     for (const child of this.children.list) {
@@ -1938,13 +1972,14 @@ export class WorldScene extends Phaser.Scene {
 
   private mapResort(): Box {
     if (this.shownRegion === 'wild') return WILD_PLAY;
-    if (this.shownRegion === 'valley') return VALLEY_PLAY;
+    const course = courseOf(this.shownRegion);
+    if (course) return course.play;
     return this.tilt > 0 && this.terrain ? this.terrain.projection.resortBoxAt(this.tilt) : RESORT_BOUNDS;
   }
 
   /** The size of the mountain being drawn, for the field camera's edges. */
   private worldSize(): { width: number; height: number } {
-    return this.shownRegion === 'wild' ? WILD : this.shownRegion === 'valley' ? VALLEY : WORLD;
+    return this.shownRegion === 'wild' ? WILD : isRoadRegion(this.shownRegion) ? VALLEY : WORLD;
   }
 
   /** What may be skipped as off screen. On the tilted map the screen is not a rectangle of the world, so nothing is. */
@@ -2290,7 +2325,7 @@ export class WorldScene extends Phaser.Scene {
     if (this.app.heli?.hd.heli.region === 'transit' && !this.wild?.built) this.buildWild().setVisible(false);
     // On a road run it is built while the opening scene plays, clear of the drive itself.
     const road = this.app.heli?.hd.road;
-    if (road && road.leg === 'out' && road.scene && road.scene.t > 2.5 && !this.wild?.built) this.buildWild().setVisible(false);
+    if (road && this.app.heli?.hd.region === 'valley' && road.leg === 'out' && road.scene && road.scene.t > 2.5 && !this.wild?.built) this.buildWild().setVisible(false);
     const want = this.app.heli?.hd.region ?? 'resort';
     if (want === this.shownRegion) return;
     this.shownRegion = want;
@@ -2298,7 +2333,7 @@ export class WorldScene extends Phaser.Scene {
     if (want !== 'resort') {
       if (want === 'wild') this.buildWild().setVisible(true);
       else this.wild?.setVisible(false);
-      if (want === 'valley') this.buildValley().setVisible(true);
+      if (isRoadRegion(want)) this.buildValley().setVisible(true);
       else this.valley?.setVisible(false);
       const resort: Phaser.GameObjects.Components.Visible[] = [
         ...this.painted, this.overview, ...this.terrainArt, ...this.fine, ...this.props, ...this.chunks.map((c) => c.img),
@@ -2325,7 +2360,7 @@ export class WorldScene extends Phaser.Scene {
     // Staged a piece a frame through the whole flight out, not only the moment between the mountains.
     const hd = this.app.heli?.hd;
     // A road run stages it on the way out, once the valley's own camera is standing.
-    const transit = !!hd && (hd.heli.region === 'transit' || (hd.leadAboard && hd.stage !== 'return-flight') || (hd.stage === 'road-out' && (!!this.chases.valley || this.chaseFailed)));
+    const transit = !!hd && (hd.heli.region === 'transit' || (hd.leadAboard && hd.stage !== 'return-flight') || (hd.stage === 'road-out' && hd.region === 'valley' && (!!this.chases.valley || this.chaseFailed)));
     if (!transit && this.wildPrebuild === null) return;
     this.wildPrebuild ??= new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild');
     const built = this.wildPrebuild.step();
@@ -2370,8 +2405,10 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private buildValley(): ValleyView {
-    this.valley ??= new ValleyView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, labelDepth: DEPTH.label });
+    this.valley ??= new ValleyView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, labelDepth: DEPTH.label }, this.app.heli?.hd.region === 'river' ? RIVER_VIEW : undefined);
     if (!this.valley.built) this.valley.build();
+    // At the slide the minimap is this ground: the Night Avalanche never leaves the gorge.
+    if (this.valley.spec === RIVER_VIEW) this.app.wildGround = this.valley.art;
     return this.valley;
   }
 
@@ -2401,9 +2438,11 @@ export class WorldScene extends Phaser.Scene {
     this.wild = null;
     this.valley?.destroy();
     this.valley = null;
-    if (this.chases.valley) {
-      this.chases.valley.renderer.dispose();
-      delete this.chases.valley;
+    for (const id of ['valley', 'river'] as const) {
+      const chase = this.chases[id];
+      if (!chase) continue;
+      chase.renderer.dispose();
+      delete this.chases[id];
     }
     this.huntView?.clear();
     this.pointView?.clear();
@@ -2953,14 +2992,14 @@ export class WorldScene extends Phaser.Scene {
       });
       app.perf.wildDrawn = this.wild?.drawn ?? 0;
       this.syncHunt(hd, s, dt, frozen);
-    } else if (this.shownRegion === 'valley' && app.heli) {
+    } else if (isRoadRegion(this.shownRegion) && app.heli) {
       // The squirrels along the road.
       this.syncHunt(app.heli.hd, s, dt, frozen);
     } else if (this.huntView) {
       this.huntView.clear();
       app.perf.hunt = { squirrels: 0, flags: 0, solid: 0 };
     }
-    if (this.shownRegion === 'valley') {
+    if (isRoadRegion(this.shownRegion)) {
       this.hideResortActors();
       this.valley?.sync({ zoom: this.cameras.main.zoom, seen: this.cameras.main.worldView });
     }
@@ -3109,7 +3148,7 @@ export class WorldScene extends Phaser.Scene {
     const base = clamp(Math.min(this.scale.width, this.scale.height * 1.3) / 780, 0.62, 1.3);
     // Seen from above, the valley road at speed needs the road ahead in the picture: the faster, the higher.
     const road = this.app.heli?.hd.road;
-    if (road && this.shownRegion === 'valley') {
+    if (road && isRoadRegion(this.shownRegion) && this.app.heli?.hd.stage !== 'descent') {
       const want = 1 / (1 + Math.max(0, road.speed) / 190);
       this.roadZoom += (want - this.roadZoom) * 0.04;
       return base * this.roadZoom;
@@ -4978,7 +5017,7 @@ export class WorldScene extends Phaser.Scene {
 
     // Moxie Takes Point: the slide above the trees, the landing site beside it, her marks and the holes dug at them.
     const point = s.heliDrop?.point;
-    if (point && point.inSight && this.shownRegion === 'wild' && this.pointView) {
+    if (point && point.inSight && (this.shownRegion === 'wild' || this.shownRegion === 'river') && this.pointView) {
       drawPointGround(g, point, { time: this.animT, px, still: this.app.settings.reducedMotion, blocks: this.pointView.blocks(point.site) });
     }
 
@@ -5980,9 +6019,10 @@ export class WorldScene extends Phaser.Scene {
     // it changes inside that, and it clears over the other one.
     // On the rescue the storm itself is across the picture, thicker by the minute; the map is left readable.
     const point = s.heliDrop?.point;
-    const blown = point && s.heliDrop?.region === 'wild' && point.phase !== 'standby' && point.phase !== 'over' ? rescueVeil(point.storm.k) * (1 - map) : 0;
+    const blown = point && s.heliDrop && onRescueGround(s.heliDrop) && point.phase !== 'standby' && point.phase !== 'over' ? rescueVeil(point.storm.k) * (1 - map) : 0;
     this.drawFlurry(Math.max(this.stepFlurry(dt), blown), dt, reduced);
     this.drawSpeedSnow(dt, reduced);
+    this.drawNight(map);
   }
 
   /** How hard the sled Moxie is sat on is gaining speed, smoothed, from one frame's speed to the next. */
@@ -6010,6 +6050,56 @@ export class WorldScene extends Phaser.Scene {
     if (dt > 0) this.dogRideAcc += ((speed - this.dogRideSpeed) / dt - this.dogRideAcc) * Math.min(1, dt * 6);
     this.dogRideSpeed = speed;
     return this.dogRideAcc;
+  }
+
+  /**
+   * Night on the Classic map: one picture, dark with a soft hole in it, laid over the scene with the hole on the
+   * sled's headlight (thrown ahead of it) or on whoever is on foot with a torch. The Ops map is left readable.
+   */
+  private drawNight(map: number): void {
+    const hd = this.app.heli?.hd;
+    const s = this.app.sim.state;
+    const dark = hd?.point?.cars && hd.region === 'river' && s.phase !== 'debrief' ? darkAt(hd.point.seconds) : 0;
+    this.nightShown = dark * (1 - map * 0.75);
+    if (dark <= 0.01) {
+      this.nightShade?.setVisible(false);
+      return;
+    }
+    if (!this.nightShade) {
+      const size = 512;
+      if (!this.textures.exists('night-shade')) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        const c = canvas.getContext('2d') as CanvasRenderingContext2D;
+        const g = c.createRadialGradient(size / 2, size / 2, size * 0.02, size / 2, size / 2, size * 0.115);
+        g.addColorStop(0, 'rgba(6,10,24,0)');
+        g.addColorStop(0.55, 'rgba(6,10,24,0.5)');
+        g.addColorStop(1, 'rgba(6,10,24,1)');
+        c.fillStyle = g;
+        c.fillRect(0, 0, size, size);
+        this.textures.addCanvas('night-shade', canvas);
+      }
+      this.nightShade = this.add.image(0, 0, 'night-shade').setScrollFactor(0).setDepth(DEPTH.weather - 0.5);
+    }
+    const cam = this.cameras.main;
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const inv = 1 / cam.zoom;
+    const motion = s.snowmobile.motion;
+    const driving = !!motion && (hd?.stage === 'road-out' || hd?.stage === 'road-back');
+    const who = driving || s.control.owner !== 'moxie' ? s.player.pos : s.moxie.pos;
+    const ahead = driving && motion ? 150 : 0;
+    const wx = who.x + (motion ? Math.cos(motion.heading) : 0) * ahead;
+    const wy = who.y + (motion ? Math.sin(motion.heading) : 0) * ahead;
+    const sx = (wx - cam.worldView.x) * cam.zoom;
+    const sy = (wy - cam.worldView.y) * cam.zoom;
+    // Big enough to cover the screen wherever the hole is; the hole is a share of the screen, wider for a headlight.
+    const cover = Math.max(w, h) * (driving ? 2.5 : 2.1);
+    this.nightShade
+      .setVisible(true)
+      .setPosition((sx - w / 2) * inv + w / 2, (sy - h / 2) * inv + h / 2)
+      .setDisplaySize(cover * inv, cover * inv)
+      .setAlpha(0.86 * this.nightShown);
   }
 
   /** The snow the sled drives into on the Valley Road: only from the follow camera, only while the road is being driven. */

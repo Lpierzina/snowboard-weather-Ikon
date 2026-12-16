@@ -11,6 +11,8 @@ export interface Daylight {
   noon: number;
   /** 0..1: the end of the afternoon, the light going. Unlike the other two, a storm does not take it away. */
   dusk?: number;
+  /** 0..1: night. No sun at all, a little blue from the sky, and whatever lamp there is. A storm does not take it away either. */
+  night?: number;
 }
 
 export interface LightTerms {
@@ -28,6 +30,8 @@ export interface LightTerms {
   dawn: number;
   /** The deep blue overhead at midday, 0..1. */
   noon: number;
+  /** How far into the night it is, 0..1: the sky goes black and lamps show. */
+  night: number;
 }
 
 const MORNING = { grade: [1.0, 0.95, 0.88], sun: [1.1, 0.88, 0.66], fill: [0.86, 0.91, 1.05], fog: [0.05, -0.005, -0.07], dawn: 0.38 } as const;
@@ -35,9 +39,12 @@ const NOON = { grade: [1.05, 1.05, 1.04], sun: [1.12, 1.19, 1.28], fill: [1.05, 
 
 const DUSK = { grade: [0.74, 0.8, 0.94], sun: [0.62, 0.6, 0.68], fill: [0.8, 0.86, 1.02], fog: [-0.2, -0.165, -0.085] } as const;
 
+/** Night: what is left is a dim blue, and the air beyond the lamp is nearly black. */
+const NIGHT = { grade: [0.2, 0.25, 0.4], sun: [0.22, 0.25, 0.36], fill: [0.5, 0.56, 0.76], fog: [-0.7, -0.74, -0.71] } as const;
+
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
-const blend = (m: readonly number[], n: readonly number[], d: readonly number[], a: number, b: number, c: number): [number, number, number] =>
-  [1 + (m[0] - 1) * a + (n[0] - 1) * b + (d[0] - 1) * c, 1 + (m[1] - 1) * a + (n[1] - 1) * b + (d[1] - 1) * c, 1 + (m[2] - 1) * a + (n[2] - 1) * b + (d[2] - 1) * c];
+const blend = (m: readonly number[], n: readonly number[], d: readonly number[], x: readonly number[], a: number, b: number, c: number, e: number): [number, number, number] =>
+  [0, 1, 2].map((i) => Math.max(0.02, 1 + (m[i] - 1) * a + (n[i] - 1) * b + (d[i] - 1) * c + (x[i] - 1) * e)) as [number, number, number];
 
 /** The light for a time of day under `storm` (0 clear, 1 whiteout). With neither morning nor noon, nothing changes. */
 export function lightTerms(light: Daylight | undefined, storm: number): LightTerms {
@@ -45,14 +52,16 @@ export function lightTerms(light: Daylight | undefined, storm: number): LightTer
   const a = clamp01(light?.morning ?? 0) * clear;
   const b = clamp01(light?.noon ?? 0) * clear;
   const c = clamp01(light?.dusk ?? 0);
+  const e = clamp01(light?.night ?? 0);
   return {
-    grade: blend(MORNING.grade, NOON.grade, DUSK.grade, a, b, c),
-    sun: blend(MORNING.sun, NOON.sun, DUSK.sun, a, b, c),
-    fill: blend(MORNING.fill, NOON.fill, DUSK.fill, a, b, c),
-    fog: [MORNING.fog[0] * a + NOON.fog[0] * b + DUSK.fog[0] * c, MORNING.fog[1] * a + NOON.fog[1] * b + DUSK.fog[1] * c, MORNING.fog[2] * a + NOON.fog[2] * b + DUSK.fog[2] * c],
+    grade: blend(MORNING.grade, NOON.grade, DUSK.grade, NIGHT.grade, a, b, c, e),
+    sun: blend(MORNING.sun, NOON.sun, DUSK.sun, NIGHT.sun, a, b, c, e),
+    fill: blend(MORNING.fill, NOON.fill, DUSK.fill, NIGHT.fill, a, b, c, e),
+    fog: [MORNING.fog[0] * a + NOON.fog[0] * b + DUSK.fog[0] * c + NIGHT.fog[0] * e, MORNING.fog[1] * a + NOON.fog[1] * b + DUSK.fog[1] * c + NIGHT.fog[1] * e, MORNING.fog[2] * a + NOON.fog[2] * b + DUSK.fog[2] * c + NIGHT.fog[2] * e],
     clarity: 1 + (NOON.clarity - 1) * b,
     dawn: MORNING.dawn * a,
     noon: b,
+    night: e,
   };
 }
 
@@ -71,6 +80,26 @@ export function tomasDaylight(drops: number, firstRunDone: boolean): Daylight {
  */
 export function rescueDaylight(k: number): Daylight {
   return { morning: 0, noon: 0, dusk: 0.3 + 0.62 * clamp01(k) };
+}
+
+/**
+ * The Night Avalanche: the last of the dusk when the sled leaves, and `dark` (0..1) of the way to night. The dusk
+ * goes as the night comes, so the picture darkens steadily and does not dip twice.
+ */
+export function nightDaylight(dark: number): Daylight {
+  const k = clamp01(dark);
+  return { morning: 0, noon: 0, dusk: 0.62 * (1 - k), night: k };
+}
+
+/**
+ * A lamp in the dark, for the follow camera: how bright (0 by day, so nothing is lit twice), how wide its pool is
+ * on the snow in world units, and how far from the eye it still lights anything. A sled's headlight throws a long
+ * way down the road; a head-torch is a pool round whoever wears it.
+ */
+export function lampFor(kind: 'headlight' | 'torch', dark: number): { strength: number; radius: number; reach: number; ahead: number } {
+  const k = clamp01(dark);
+  const strength = 0.25 + 1.75 * k;
+  return kind === 'headlight' ? { strength, radius: 210, reach: 1500, ahead: 260 } : { strength: strength * 0.85, radius: 150, reach: 620, ahead: 46 };
 }
 
 /**

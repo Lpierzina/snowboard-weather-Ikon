@@ -207,9 +207,62 @@ export function flagFigure(phase: number): SolidFigure {
 }
 
 /** What is left showing above a tree well, by kind: the scene asks for it by who it belongs to, so the colours are theirs. */
-export type TellKind = 'hand' | 'skis' | 'board';
+export type TellKind = 'hand' | 'skis' | 'board' | 'lights';
+
+const AMBER = rgb('#ffb02e');
+const AMBER_OFF = rgb('#7a5a2a');
+const GLASS = rgb('#1c2a3c');
+const TYRE = rgb('#15171c');
+
+/** A car's hazard lights, showing through the snow over it: two amber lamps a car's width apart, on or off. */
+function buildLights(on: boolean): SolidFigure {
+  const b = new Build();
+  b.blob(0, 0, 0.4, 16, 22, 3.2, 0, shaded(SNOW, SNOW_SHADE), 10, 4);
+  for (const side of [-1, 1]) {
+    b.blob(9, side * 15, 3.4, 3.2, 2.6, 1.9, 0, plain(on ? AMBER : AMBER_OFF), 7, 4);
+    if (on) b.blob(9, side * 15, 3.6, 5.6, 4.8, 1.2, 0, plain(mix(AMBER, SNOW, 0.55)), 7, 3);
+  }
+  return b.done();
+}
+
+const cars = new Map<number, SolidFigure>();
+
+/**
+ * A car in the hole that was dug down to it, nose along +x: the roof, the glass and the top of the bonnet clear of
+ * the snow, a door stood open, and snow still on it. `paint` is its colour.
+ */
+export function carFigure(paint: number): SolidFigure {
+  let mesh = cars.get(paint);
+  if (mesh) return mesh;
+  const b = new Build();
+  const body = rgbOf(paint);
+  const deep = mix(body, INK, 0.4);
+  // The body to the sills, sunk in what is left of the snow round it.
+  b.slab(-56, 56, -23, 23, -4, 15, body, deep);
+  // Glass all round, and the roof on it.
+  b.slab(-34, 22, -20, 20, 15, 29, GLASS, GLASS);
+  b.slab(-36, 24, -21.5, 21.5, 29, 32, body, deep);
+  // Snow the slide left on the roof and the bonnet.
+  b.blob(-8, 2, 33, 22, 16, 3.2, 0, shaded(SNOW, SNOW_SHADE), 9, 4);
+  b.blob(40, -3, 16, 13, 17, 2.6, 0, shaded(SNOW, SNOW_SHADE), 8, 4);
+  // The driver's door, open against the side of the hole.
+  b.sheet([6, 23, -2], [6, 50, -2], [6, 50, 27], [6, 23, 27], body, 2.2);
+  b.sheet([5, 27, 15], [5, 47, 15], [5, 47, 26], [5, 27, 26], GLASS, 0.8);
+  // Lamps: head and tail, and the hazards still going.
+  for (const side of [-1, 1]) {
+    b.blob(56, side * 16, 9, 1.6, 4.2, 2.6, 0, plain(rgb('#fff3c4')), 6, 4);
+    b.blob(-56, side * 16, 10, 1.6, 4, 2.4, 0, plain(RED), 6, 4);
+    b.blob(52, side * 22.5, 8, 2.4, 1.4, 1.8, 0, plain(AMBER), 5, 3);
+    b.blob(34, side * 23, 0, 9, 3, 9, 0, plain(TYRE), 8, 5);
+    b.blob(-36, side * 23, 0, 9, 3, 9, 0, plain(TYRE), 8, 5);
+  }
+  mesh = b.done();
+  cars.set(paint, mesh);
+  return mesh;
+}
 
 function buildTell(kind: TellKind, outfit: number): SolidFigure {
+  if (kind === 'lights') return buildLights(outfit % 2 === 1);
   const b = new Build();
   const jacket = pick(JACKETS, outfit);
   const bright = pick([rgb('#ff7a1a'), rgb('#19c2d8'), rgb('#f2d21b'), rgb('#e23c8f')] as const, outfit);

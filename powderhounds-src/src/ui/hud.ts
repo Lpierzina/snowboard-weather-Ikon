@@ -1,6 +1,7 @@
 // The HTML HUD. It reads the shared simulation state through the App, renders
 // markup every frame and patches it in, and turns clicks into App calls.
 
+import { isRoadRegion, onRescueGround } from '../sim/road-course';
 import type { App } from '../app/app';
 import type { CameraFrame, CameraPreview, CameraSubject, PhotoSubject } from '../app/camera';
 import { ABILITY_SUBJECT, CAMERA_TIMING, CameraDirector, LEAD_CAMERAS, SUBJECT_ORDER, shotFor } from '../app/camera';
@@ -996,9 +997,9 @@ export class Hud {
 
     const showTracker = !briefing && !playground && s.phase !== 'debrief';
     // The resort's minimap is its trails and zones; over the Wild Mountain the minimap is the Wild Mountain's own.
-    const wildMap = app.heli?.hd.region === 'wild';
+    const wildMap = !!app.heli && onRescueGround(app.heli.hd);
     // The valley road is one road: it has a bar over the picture, not a map.
-    const valleyMap = app.heli?.hd.region === 'valley';
+    const valleyMap = !!app.heli && isRoadRegion(app.heli.hd.region) && !wildMap;
     const roadBar = briefing ? '' : roadHud(app);
     this.root.classList.toggle('hud--roadbar', roadBar !== '');
     morph(this.slots.road, briefing ? '' : roadBar + roadScene(app));
@@ -1134,10 +1135,10 @@ export class Hud {
     const onSquirrel = mixed && app.heli?.noseSubject() === 'squirrel';
     // On the valley road her nose is only out during her squirrel break.
     const roadBreak = !!hd?.road?.chase;
-    const hunt = hd?.hunt && (hd.region === 'wild' || roadBreak) && (!mixed || onSquirrel) ? hd.hunt : null;
-    const point = hd?.point && hd.region === 'wild' && atTheSlide(hd.point) && !onSquirrel ? hd.point : null;
+    const hunt = hd?.hunt && (onRescueGround(hd) || roadBreak) && (!mixed || onSquirrel) ? hd.hunt : null;
+    const point = hd?.point && onRescueGround(hd) && atTheSlide(hd.point) && !onSquirrel ? hd.point : null;
     const out = app.playingMoxie && app.view === 'field' && !app.modal && !app.title && s.phase !== 'briefing' && s.phase !== 'muster' && s.phase !== 'debrief'
-      && !s.moxie.aboard && !(hd && (hd.moxieAboard || hd.region !== 'wild' && hd.region !== 'resort' && !roadBreak));
+      && !s.moxie.aboard && !(hd && (hd.moxieAboard || !onRescueGround(hd) && hd.region !== 'resort' && !roadBreak));
     if (!out) {
       if (!canvas.hidden) canvas.hidden = true;
       // A switch to the Lead and back keeps what she had sampled; a new shift does not.
@@ -1162,7 +1163,7 @@ export class Hud {
       mixed,
       hunt: hunt ? { strength: hunt.scent.strength, toward: hunt.scent.toward, distance: hunt.scent.distance, under: hunt.scent.under, over: hunt.over } : null,
       rescue: point && nose ? {
-        what: nose.what, strength: nose.strength, toward: nose.toward, distance: nose.distance, under: nose.under,
+        cars: !!point.cars, what: nose.what, strength: nose.strength, toward: nose.toward, distance: nose.distance, under: nose.under,
         left: point.victims.filter((v) => v.status === 'buried').length, over: point.phase !== 'rescue' && !/Digging for/.test(d.interaction),
         helping: /Digging for/.test(d.interaction),
       } : null,

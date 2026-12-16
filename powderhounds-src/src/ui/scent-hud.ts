@@ -154,6 +154,7 @@ export interface ScentHudInput {
    * it is; a whistle or a shout gives a bearing and no distance. Left out on any other day.
    */
   rescue?: {
+    cars?: boolean;
     what: 'scent' | 'whistle' | 'voice' | 'radio' | null; strength: number; toward: Vec | null; distance: number | null; under: boolean;
     /** How many are still to find, and whether the search is over. */
     left: number; over: boolean;
@@ -248,7 +249,8 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     const under = !quiet && r.under;
     const toward = !quiet && !under && strength > 0 && r.toward ? { x: r.toward.x, y: r.toward.y } : null;
     const distance = toward && r.what === 'scent' && r.distance !== null && Number.isFinite(r.distance) ? r.distance : null;
-    const heard = r.what === 'whistle' ? 'Whistle' : r.what === 'voice' ? 'A shout' : r.what === 'radio' ? 'Radio crackle' : '';
+    const heard = r.cars ? (r.what === 'whistle' ? 'A car horn' : r.what === 'voice' ? 'Shouting' : r.what === 'radio' ? 'A phone ringing' : '')
+      : r.what === 'whistle' ? 'Whistle' : r.what === 'voice' ? 'A shout' : r.what === 'radio' ? 'Radio crackle' : '';
     const how = strength > 0.75 ? 'Very strong scent' : strength > 0.5 ? 'Strong scent' : 'Human scent';
     const title = r.helping ? 'Digging' : quiet ? (r.over ? 'Search over' : 'All found') : under ? 'Right under you!'
       : toward ? (heard || how) : strength > 0 ? 'Faint scent' : 'Nothing yet';
