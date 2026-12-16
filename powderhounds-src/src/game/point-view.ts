@@ -126,6 +126,49 @@ function drawSlide(g: Gfx, point: PointState, view: { time: number; px: number; 
 function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boolean }, line: (w: number) => number): void {
   const { time } = view;
   const pulse = view.still ? 0.5 : 0.5 + 0.5 * Math.sin(time * 4.5);
+  // Where somebody who is out of the snow last saw a friend riding: a broken ring round the area, and an arrow on the
+  // snow from the one who is pointing toward it.
+  for (const h of point.hints ?? []) {
+    const from = point.victims[h.from];
+    const turn = view.still ? 0 : time * 0.12;
+    const n = 18;
+    g.lineStyle(line(4.5), 0x14564c, 0.55);
+    for (let i = 0; i < n; i++) {
+      const a0 = turn + (i / n) * Math.PI * 2;
+      const a1 = a0 + (Math.PI * 2 / n) * 0.58;
+      g.beginPath();
+      g.arc(h.area.x, h.area.y, h.radius, a0, a1, false);
+      g.strokePath();
+    }
+    g.lineStyle(line(2.4), 0x4fe0c6, 0.8 + 0.2 * pulse);
+    for (let i = 0; i < n; i++) {
+      const a0 = turn + (i / n) * Math.PI * 2;
+      const a1 = a0 + (Math.PI * 2 / n) * 0.58;
+      g.beginPath();
+      g.arc(h.area.x, h.area.y, h.radius, a0, a1, false);
+      g.strokePath();
+    }
+    g.fillStyle(0x4fe0c6, 0.1);
+    g.fillCircle(h.area.x, h.area.y, h.radius);
+    const dx = h.area.x - from.hole.x;
+    const dy = h.area.y - from.hole.y;
+    const far = Math.hypot(dx, dy);
+    if (far < 1) continue;
+    const ux = dx / far;
+    const uy = dy / far;
+    const start = 34;
+    const end = Math.min(start + 62, Math.max(start + 8, far - h.radius - 6));
+    const ax = from.hole.x + ux * start;
+    const ay = from.hole.y + uy * start;
+    const bx = from.hole.x + ux * end;
+    const by = from.hole.y + uy * end;
+    for (const [w, c, a] of [[7, 0x14564c, 0.6], [3.4, 0x4fe0c6, 1]] as const) {
+      g.lineStyle(line(w), c, a);
+      g.lineBetween(ax, ay, bx, by);
+      g.lineBetween(bx, by, bx - ux * 14 - uy * 9, by - uy * 14 + ux * 9);
+      g.lineBetween(bx, by, bx - ux * 14 + uy * 9, by - uy * 14 - ux * 9);
+    }
+  }
   for (const v of point.victims) {
     const { x, y } = v.hole;
     if (HOLE_OPEN(v) || v.dig > 0) {

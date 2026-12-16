@@ -160,6 +160,8 @@ export interface ScentHudInput {
     /** She is pawing at a hole already marked, beside the ones digging. */
     helping: boolean;
   } | null;
+  /** What her ears are turned to (HeliDropSim.moxieEars): someone calling from under the snow, or a squirrel. Left out, nothing. */
+  ears?: { toward: Vec; on: 'human' | 'squirrel' } | null;
   memory: ScentMemory;
 }
 
@@ -191,9 +193,13 @@ export interface ScentHudModel {
   /** The strongest patch she remembers that she is not standing on. */
   best: { x: number; y: number; strength: number } | null;
   dig: number;
+  /** Which way her ears are turned and to what: a pair of ears on the rim, on that side. Null with nothing to listen to. */
+  ears: { toward: Vec; on: 'human' | 'squirrel' } | null;
   title: string;
   detail: string;
 }
+
+const earsOf = (input: ScentHudInput): ScentHudModel['ears'] => (input.ears ? { toward: { x: input.ears.toward.x, y: input.ears.toward.y }, on: input.ears.on } : null);
 
 const clamp01 = (v: number): number => (v > 0 ? (v < 1 ? v : 1) : 0);
 
@@ -231,7 +237,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     const detail = h.over || strength <= 0 ? (h.over ? '' : 'Head for the trees') : under ? [where, 'dive in beside it'].filter(Boolean).join(' · ') : where;
     return {
       mode: 'hunt', subject: 'squirrel', presence: h.over ? 0 : strength > 0 ? 0.6 + 0.4 * strength : 0.3, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
-      toward, sure: toward ? 1 : 0, inferred: false, distance, under, spot, here, trend: null, trail: [], best: null, dig, title, detail,
+      toward, sure: toward ? 1 : 0, inferred: false, distance, under, spot, here, trend: null, trail: [], best: null, dig, ears: h.over ? null : earsOf(input), title, detail,
     };
   }
 
@@ -254,7 +260,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     return {
       mode: 'rescue', subject: 'human', presence: r.over ? 0 : quiet ? 0.3 : strength > 0 ? 0.6 + 0.4 * strength : 0.34, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
       toward, sure: toward ? (r.what === 'scent' ? 1 : 0.55) : 0, inferred: toward !== null && r.what !== 'scent', distance, under, spot, here: under, trend: null,
-      trail: [], best: null, dig, title, detail,
+      trail: [], best: null, dig, ears: r.over ? null : earsOf(input), title, detail,
     };
   }
 
@@ -281,7 +287,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
   return {
     mode: 'search', subject: null, presence: noseDown ? 0.62 + 0.38 * strength : remembered > 0 ? 0.34 * Math.min(1, remembered * 3) : 0,
     strength, bars, noseDown, toward: read ? read.toward : null, sure: read ? read.sure : 0, inferred: read !== null, distance: null, under: false,
-    spot: null, here, trend, trail, best, dig, title, detail,
+    spot: null, here, trend, trail, best, dig, ears: earsOf(input), title, detail,
   };
 }
 
@@ -475,6 +481,29 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
   ctx.strokeStyle = rgba(ink, 0.5 * show);
   ctx.lineWidth = 1.5;
   ctx.stroke();
+
+  // Her ears: a pair of pricked ears standing on the outer ring on the side the sound is, orange for a person calling
+  // and green for a squirrel. The 2-D map cannot turn the ears on her head, so this is where it shows there.
+  if (model.ears) {
+    const angle = Math.atan2(model.ears.toward.y, model.ears.toward.x);
+    const tint = scentColour(0.85, model.ears.on);
+    const flick = view.still ? 0 : Math.sin(t * 6) * 0.02;
+    for (const side of [-1, 1]) {
+      const a = angle + side * (0.17 + flick);
+      const ear = [at(a - 0.1, radius * 1.3), at(a + side * 0.03, radius * 1.74), at(a + 0.1, radius * 1.3)];
+      if (!trace(ear, true)) continue;
+      ctx.fillStyle = rgba(tint, 0.92 * show);
+      ctx.fill();
+      ctx.strokeStyle = rgba(ink, 0.75 * show);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      const inner = [at(a - 0.045, radius * 1.36), at(a + side * 0.02, radius * 1.6), at(a + 0.045, radius * 1.36)];
+      if (trace(inner, true)) {
+        ctx.fillStyle = rgba([255, 236, 214], 0.85 * show);
+        ctx.fill();
+      }
+    }
+  }
 
   // With a strength and no direction, the rim itself is the meter: lit round from the front as the scent grows.
   if (model.mode === 'search' && model.strength > 0) {

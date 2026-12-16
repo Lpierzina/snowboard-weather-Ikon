@@ -28,7 +28,7 @@ import type { Drape } from '../terrain3d/masks';
 
 export { ChaseRig, BOOM, BOOM_SCALE, DOG_BOUND, wrap } from './rig';
 export type { RigInput } from './rig';
-export { DogMesh } from './dog';
+export { DogMesh, EAR_SWING, earTurn } from './dog';
 export type { DogPose } from './dog';
 export { GroundOverlay, strokes } from './overlay';
 export type { DrawnLayer } from './overlay';
