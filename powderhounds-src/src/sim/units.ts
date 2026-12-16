@@ -28,6 +28,18 @@ export function kmh(speed: number): number {
   return Math.round(speed * KMH_PER_UNIT);
 }
 
+/**
+ * The fast sled's speedometer. The valley is drawn at a larger scale than the mountain, so the mountain's own
+ * conversion read a real sled's speed nearly twice over. This one is set so the sled's top speed reads 161 km/h
+ * (100 mph) and its overboost 193 km/h (120 mph): the top of what a real snowmobile does.
+ */
+export const SLED_KMH_PER_UNIT = 193 / 446.4;
+
+/** The fast sled's world-unit speed in whole kilometres an hour, as its speedometer reads it. */
+export function sledKmh(speed: number): number {
+  return Math.round(speed * SLED_KMH_PER_UNIT);
+}
+
 /** A world-unit distance in metres, written for a reader, to the nearest `step`: "350 m". */
 export function metresText(units: number, step = 1): string {
   return `${metres(units, step)} m`;
