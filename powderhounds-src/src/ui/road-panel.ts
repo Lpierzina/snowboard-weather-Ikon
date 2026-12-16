@@ -8,7 +8,7 @@ import { pointClock, senseWords, stormWords, type PointState, type Victim } from
 import { ROAD_RUN, type RoadState } from '../sim/road-run';
 import { scentWords, treedCount } from '../sim/squirrels';
 import { CREEK_CROSSINGS } from '../sim/valley-road';
-import { kmh } from '../sim/units';
+import { sledKmh } from '../sim/units';
 import { esc } from './morph';
 
 export const ROAD_HEAD: Record<string, string> = {
@@ -39,7 +39,7 @@ function drive(app: App, sim: HeliDropSim): string {
   const creeks = creeksAhead(road);
   return `<div class="heli__keepup road" role="status" data-road-leg="${road.leg}" data-road-s="${Math.round(road.s)}">
     <p class="heli__gap"><b data-road-clock${out && p.left <= 480 ? ' class="heli__late"' : ''}>${esc(out ? `${pointClock(p.left)} until the snowcat` : `On the road ${pointClock(road.back)}`)}</b> · ${esc(stormWords(p.storm))}</p>
-    <p><b data-road-progress>${Math.round(done * 100)}%</b> of the way ${out ? 'to the Wild Mountain' : 'home'} · <b data-road-speed>${kmh(road.speed)}</b> km/h${road.airborne ? ' · <span class="chip chip--open">Airborne</span>' : ''}</p>
+    <p><b data-road-progress>${Math.round(done * 100)}%</b> of the way ${out ? 'to the Wild Mountain' : 'home'} · <b data-road-speed>${sledKmh(road.speed)}</b> km/h${road.airborne ? ' · <span class="chip chip--open">Airborne</span>' : ''}</p>
     <p class="panel__note">${creeks ? `${creeks} creek ${creeks === 1 ? 'crossing' : 'crossings'} ahead: the orange line is the take-off. ` : ''}Jumps <b>${road.flights}</b> · spills <b data-road-resets>${road.resets}</b></p>
     <p class="panel__note">${esc(how)}. The road is wide and packed: the banks of snow along its sides are the big jumps, and a tight track through the timber cuts across the inside of each hairpin, with a jump across the way in that puts you up onto it. Moxie rides on the back: a hard crash throws her off, and after three she will not ride until you have treed three squirrels as her. Squirrels live along the road and bolt from the sled. Off the packed snow it is deep, and a tree at this speed costs you the time it takes to stand the sled back up.</p>
   </div>`;
@@ -123,7 +123,7 @@ export function roadHud(app: App): string {
   const surge = road.accel > 25 ? 'up' : road.accel < -40 ? 'down' : 'steady';
   const ticks = CREEK_CROSSINGS.map((s) => `<i class="roadhud__creek" style="left:${((out ? s / road.of : 1 - s / road.of) * 100).toFixed(1)}%"></i>`).join('');
   return `<div class="roadhud" role="status" aria-label="Valley road" data-road-hud>
-    <div class="roadhud__row"><b class="roadhud__clock${out && p.left <= 60 ? ' is-late' : ''}">${esc(out ? pointClock(p.left) : pointClock(road.back))}</b><span>${out ? 'until the snowcat' : 'on the road home'}</span><span class="roadhud__falls" data-moxie-falls="${road.falls}" aria-label="Moxie thrown off ${road.falls} of ${ROAD_RUN.toss.falls} times">${Array.from({ length: ROAD_RUN.toss.falls }, (_, i) => `<i class="${i < road.falls ? 'is-gone' : ''}"></i>`).join('')}</span><b class="roadhud__speed">${kmh(road.speed)}<small> km/h</small></b></div>
+    <div class="roadhud__row"><b class="roadhud__clock${out && p.left <= 60 ? ' is-late' : ''}">${esc(out ? pointClock(p.left) : pointClock(road.back))}</b><span>${out ? 'until the snowcat' : 'on the road home'}</span><span class="roadhud__falls" data-moxie-falls="${road.falls}" aria-label="Moxie thrown off ${road.falls} of ${ROAD_RUN.toss.falls} times">${Array.from({ length: ROAD_RUN.toss.falls }, (_, i) => `<i class="${i < road.falls ? 'is-gone' : ''}"></i>`).join('')}</span><b class="roadhud__speed">${sledKmh(road.speed)}<small> km/h</small></b></div>
     <div class="roadhud__gauge" data-road-gauge data-surge="${surge}" data-over="${over ? 'on' : 'off'}" aria-hidden="true"><i class="roadhud__needle" style="width:${(pace * 100).toFixed(1)}%"></i><i class="roadhud__push" style="left:${(pace * 100).toFixed(1)}%;width:${(push * 22).toFixed(1)}%"></i><i class="roadhud__mark" style="left:${(33.3 / reach).toFixed(1)}%"></i><i class="roadhud__mark" style="left:${(66.6 / reach).toFixed(1)}%"></i><i class="roadhud__mark roadhud__mark--top" style="left:${(100 / reach).toFixed(1)}%"></i>${over ? '<b class="roadhud__boost" data-road-boost>BOOST</b>' : ''}</div>
     <div class="roadhud__bar"><span class="roadhud__ends">${out ? 'Resort' : 'Wild Mtn'}</span><div class="roadhud__track">${ticks}<i class="roadhud__fill" style="width:${(k * 100).toFixed(1)}%"></i><i class="roadhud__sled" style="left:${(k * 100).toFixed(1)}%"></i></div><span class="roadhud__ends">${out ? 'Wild Mtn' : 'Resort'}</span></div>
     ${road.chase ? `<p class="roadhud__note roadhud__note--bad" data-moxie-chase="${road.chase.treed}">Moxie will not ride: squirrels treed <b>${road.chase.treed}</b> of ${road.chase.need} · ${pointClock(road.chase.t)} lost</p>` : road.thrown ? `<p class="roadhud__note roadhud__note--bad" data-moxie-off>Moxie was thrown off! Waiting for her… (${road.falls} of ${ROAD_RUN.toss.falls})</p>` : road.down > 0.3 ? '<p class="roadhud__note">Standing the sled back up…</p>' : road.airborne ? '<p class="roadhud__note">Airborne!</p>' : ''}
@@ -153,7 +153,7 @@ export function roadDebrief(sim: HeliDropSim): string {
   return `<section><h2>The road run</h2><dl class="stats">
       <div><dt>Road out</dt><dd>${pointClock(road.out)}</dd></div>
       <div><dt>Road home</dt><dd>${pointClock(road.back)}</dd></div>
-      <div><dt>Top speed</dt><dd>${kmh(road.topSpeed)} km/h</dd></div>
+      <div><dt>Top speed</dt><dd>${sledKmh(road.topSpeed)} km/h</dd></div>
       <div><dt>Jumps</dt><dd>${road.flights}</dd></div>
       <div><dt>Spills</dt><dd>${road.resets}</dd></div>
       <div data-moxie-falls-result><dt>Moxie thrown off</dt><dd>${road.tossed}${road.breaks ? ` · ${road.breaks} squirrel ${road.breaks === 1 ? 'break' : 'breaks'} before she would ride again` : ''}</dd></div>

@@ -2,6 +2,7 @@
 // top of it, up a steep climb to a launch rock and down through a field of pillows; and the fast sled's overboost.
 import { describe, expect, it } from 'vitest';
 import { FIGURE, roadDogScale } from '../src/game/figure-scale';
+import { kmh, sledKmh } from '../src/sim/units';
 import { SNOWMOBILE_MODE, newSnowmobile, seatSnowmobile, stepSnowmobile } from '../src/sim/snowmobile';
 import type { SnowmobileInput, SnowmobileState, SnowmobileWorld } from '../src/sim/snowmobile';
 import {
@@ -255,5 +256,15 @@ describe('Moxie, thrown off the fast sled', () => {
     expect(mid).toBeLessThan(1);
     expect(mid).toBeGreaterThan(usual);
     expect(roadDogScale({ thrown: null, chase: { t: 4 } })).toBeCloseTo(usual, 6);
+  });
+});
+
+describe('the fast sled’s speedometer', () => {
+  it('reads what a real snowmobile does: 100 mph at its top speed and 120 mph in the overboost', () => {
+    expect(sledKmh(0)).toBe(0);
+    expect(sledKmh(T.topSpeed)).toBe(161);
+    expect(sledKmh(T.topSpeed * (1 + (T.overboost?.gain ?? 0)))).toBe(193);
+    // The mountain's own scale read the same speeds far too high, and is left as it was for everything else.
+    expect(kmh(T.topSpeed)).toBeGreaterThan(250);
   });
 });
