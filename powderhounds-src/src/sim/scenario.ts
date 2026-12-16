@@ -64,11 +64,23 @@ export const HELI_POINT_SEED = 'HELI-DROP-POINT';
  * four among the squirrels, the snowcat arrives at ten minutes, and the two of them ride the road home.
  */
 export const HELI_ROAD_SEED = 'HELI-DROP-ROAD';
+/**
+ * THE NIGHT AVALANCHE: a slide across the River Road has taken three cars down toward the river, with one to three
+ * people in each. The Lead and Moxie take the high-speed sled up the road at dusk; it is night when they get there.
+ * The rest is the Valley Road Run's rules.
+ */
+export const HELI_NIGHT_SEED = 'HELI-DROP-NIGHT';
 const HELI_DROP_PREFIX = 'HELI-DROP';
 
-/** A Valley Road Run: the named seed, or any seed of its own made from it. */
+/** A Night Avalanche: the named seed, or any seed of its own made from it. */
+export function isNightDay(seed: string): boolean {
+  return seed.trim().toUpperCase().startsWith(HELI_NIGHT_SEED);
+}
+
+/** A call-out by road on the fast sled: a Valley Road Run or a Night Avalanche, the named seed or any seed of its own made from one. */
 export function isRoadDay(seed: string): boolean {
-  return seed.trim().toUpperCase().startsWith(HELI_ROAD_SEED);
+  const key = seed.trim().toUpperCase();
+  return key.startsWith(HELI_ROAD_SEED) || key.startsWith(HELI_NIGHT_SEED);
 }
 
 /** A Moxie Takes Point rescue: the named seed, or any seed of its own made from it. */
@@ -149,6 +161,13 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     title: 'THE VALLEY ROAD RUN — SLED TO THE WILD MOUNTAIN',
     label: 'Valley Road Run',
     blurb: 'The helicopter is grounded and four riders are down in tree wells at the foot of the Wild Mountain, with no avalanche gear. Take the resort’s new high-speed snowmobile, Moxie on the back: over the hills and through the woods on the half-plowed valley road, jumping the frozen creek, about 2 minutes flat out. The snowcat is 10 minutes behind, and the clock starts when you leave. At the landing site you are Moxie: one rider has a radio, all four have whistles, and the timber is full of squirrels. Her nose has both, so stay on the people. Get all four out early and the squirrels are hers until the snowcat pulls in. Then ride the road home.',
+  },
+  {
+    seed: HELI_NIGHT_SEED,
+    kind: 'heli-drop',
+    title: 'THE NIGHT AVALANCHE — SLED UP THE RIVER ROAD',
+    label: 'Night Avalanche',
+    blurb: 'An emergency. A slide has come down across the River Road, the only road to the resort, and swept three cars off it and down the grade toward the river, with one to three people in each. Take the high-speed sled, Moxie on the back, headlight on: it is dusk when you leave, night when you get there, and snowing harder than on the valley road. The mountain is on one side and the drop to the icy river on the other, about 2 minutes flat out. There are two short cuts: a narrow old trestle across the river’s bend, and a tunnel through the mountain’s spur. The snowcat is 10 minutes behind, and the clock starts when you leave. At the slide you are Moxie: find the three cars under the snow below the road, by nose, by a horn, by shouting, or by hazard lights blinking up through the snow, and leave the squirrels alone. The Lead digs where she marks, and a car dug down to gives up everyone in it. When the snowcat pulls in, time is up, and the two of you ride home. The cars lie somewhere new every play.',
   },
 ];
 

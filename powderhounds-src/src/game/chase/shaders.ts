@@ -14,9 +14,22 @@ uniform float uStorm;
 uniform vec3 uGrade;     // the time of day over every lit colour
 uniform vec3 uSunTint;   // and over the sun's light and the sky's fill on the snow
 uniform vec3 uFillTint;
+uniform vec4 uLamp;       // a lamp in the dark: where its pool is on the screen (pixels), how wide (pixels), how bright
+uniform vec2 uLampReach;  // how far from the eye it lights anything, and how dark the night is
+/** How much of the lamp falls on this pixel, dist from the eye. */
+float lamp(float dist) {
+  if (uLamp.w <= 0.0) return 0.0;
+  vec2 q = (gl_FragCoord.xy - uLamp.xy) / uLamp.z;
+  q.y *= 1.25;
+  return uLamp.w * exp(-dot(q, q)) * (1.0 - smoothstep(uLampReach.x * 0.3, uLampReach.x, dist));
+}
 vec3 air(vec3 color, float dist) {
   float f = 1.0 - exp(-pow(dist * uFog.a, 1.35));
-  return mix(color * uGrade, uFog.rgb, clamp(f, 0.0, 1.0));
+  float l = lamp(dist);
+  // What the lamp falls on is its own colour again, warm; and the snow in the air between shows in the beam.
+  vec3 lit = color * (uGrade + vec3(1.0, 0.95, 0.82) * l);
+  vec3 fog = uFog.rgb + vec3(0.34, 0.33, 0.30) * l * 0.5;
+  return mix(lit, fog, clamp(f, 0.0, 1.0));
 }
 float grain(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -218,7 +231,10 @@ void main() {
   vec3 sun = mix(vec3(0.81, 0.70, 0.56), vec3(0.22, 0.25, 0.30), uStorm);
   vec3 lit = vMaterial.rgb * (sky + sun * face);
   lit = mix(lit, vMaterial.rgb, vMaterial.a);
-  frag = vec4(air(lit, vDist), 1.0);
+  vec3 seen = air(lit, vDist);
+  // A lit window or a lamp is its own light: at night it shows for what it is, through whatever air is between.
+  seen = max(seen, vMaterial.rgb * vMaterial.a * uLampReach.y * exp(-vDist * uFog.a * 0.6));
+  frag = vec4(seen, 1.0);
 }
 `;
 
@@ -528,7 +544,9 @@ void main() {
   if (tex.a < 0.004) discard;
   vec3 light = mix(vec3(1.0), mix(vec3(1.0), vec3(0.76, 0.79, 0.84), uStorm), uLit);
   float f = (1.0 - exp(-pow(vDist * uFog.a, 1.35))) * uLit;
-  frag = vec4(mix(tex.rgb * light, uFog.rgb * tex.a, clamp(f, 0.0, 1.0)), tex.a);
+  // By day a painted figure is its own colours; at night it takes the dark and the lamp as everything else does.
+  vec3 night = mix(vec3(1.0), uGrade + vec3(1.0, 0.95, 0.82) * lamp(vDist), uLampReach.y);
+  frag = vec4(mix(tex.rgb * light * night, uFog.rgb * tex.a, clamp(f, 0.0, 1.0)), tex.a);
 }
 `;
 
@@ -583,6 +601,7 @@ uniform vec4 uFog;
 uniform float uStorm;
 uniform float uDawn;
 uniform float uNoon;
+uniform float uNight;
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
@@ -598,15 +617,17 @@ void main() {
   vec3 zenith = mix(vec3(0.27, 0.47, 0.78), vec3(0.50, 0.54, 0.60), uStorm);
   zenith = mix(zenith, vec3(0.31, 0.37, 0.59), uDawn);
   zenith = mix(zenith, vec3(0.13, 0.38, 0.84), uNoon);
+  zenith = mix(zenith, vec3(0.015, 0.02, 0.045), uNight);
   vec3 color = mix(uFog.rgb, zenith, pow(clamp(up, 0.0, 1.0), 0.55));
   vec2 plane = dir.xy / max(up, 0.04);
   float bank = texture(uNoise, plane * 0.035 + uCloud.yz).r * 0.62 + texture(uNoise, plane * 0.11 - uCloud.yz * 1.7).r * 0.38;
   float cloud = smoothstep(0.78 - uCloud.x * 0.62, 0.98 - uCloud.x * 0.5, bank) * smoothstep(0.0, 0.16, up);
   vec3 cloudColor = mix(vec3(0.97, 0.98, 1.0), vec3(0.62, 0.65, 0.70), uStorm);
   cloudColor = mix(cloudColor, vec3(1.0, 0.79, 0.71), uDawn);
+  cloudColor = mix(cloudColor, vec3(0.07, 0.08, 0.12), uNight);
   color = mix(color, cloudColor, cloud * 0.85);
   float glow = pow(max(0.0, dot(dir, uSun)), 90.0) + 0.25 * pow(max(0.0, dot(dir, uSun)), 9.0);
-  color += vec3(1.0, 0.93, 0.80) * glow * (1.0 - uStorm) * (1.0 - cloud * 0.8) * (0.55 + 0.25 * uNoon);
+  color += vec3(1.0, 0.93, 0.80) * glow * (1.0 - uStorm) * (1.0 - cloud * 0.8) * (0.55 + 0.25 * uNoon) * (1.0 - uNight);
   frag = vec4(color, 1.0);
 }
 `;

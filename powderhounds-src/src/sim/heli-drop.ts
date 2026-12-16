@@ -62,9 +62,12 @@ import { TRICKS, TRICK_SET, canStartTrick, pickTrick, scoreTrick, startTrick, ty
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
-import { isMoxieDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
+import { isMoxieDay, isNightDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
+import { CARS, CAR_SOUNDS, NIGHT_PARKED, NIGHT_RUN, NIGHT_SCENES, carsLine, namesOf, newCarsState, nightCatPath, nightWeather, peopleIn, peopleOut } from './night-road';
+import { RIVER_COURSE, VALLEY_COURSE, courseOf, isRoadRegion, type RoadCourse } from './road-course';
+import { RIVER_LENGTH, RIVER_ROAD, RIVER_TERRAIN, inRiver, riverSpot, riverWalkable } from './river-road';
 import { ROAD_RUN, catAt, catPath, newRoadState, newScene, newWellsState, roadWeather, wellsLine, type RoadSceneId, type RoadState } from './road-run';
-import { ROAD, ROAD_END, ROAD_LENGTH, ROAD_START, VALLEY_PLAY, VALLEY_TERRAIN, roadLine, roadPilot, roadPoint, valleySledWorld, wayAt } from './valley-road';
+
 import { newSnowmobile, seatSnowmobile, stepSnowmobile, type SnowmobileEvent, type SnowmobileInput, type SnowmobileMode, type SnowmobileWorld } from './snowmobile';
 import { sledAssist } from './snowmobile-assist';
 import type { DogInput } from './control';
@@ -507,6 +510,32 @@ export function wildPointWorld(): PointWorld {
   return pointWorld;
 }
 
+/** The River Road as the same rules ask about it: the cars are down the grade from it, and the river is nobody's to stand in. */
+let riverWorld: PointWorld | null = null;
+export function riverPointWorld(): PointWorld {
+  if (riverWorld) return riverWorld;
+  const river = <T>(fn: () => T): T => withRegion(RIVER_TERRAIN, fn);
+  const open = (p: Vec): boolean => riverWalkable(p) && !inRiver(p.x, p.y) && clearAt(p, OBSTACLE.rider, false);
+  riverWorld = {
+    bounds: RIVER_TERRAIN.playBounds,
+    treeline: () => 0,
+    slope: (p) => RIVER_TERRAIN.slopeAt(p),
+    open: (p) => river(() => open(p)),
+    clear: (p, margin) => river(() => open(p) && !nearestObstacle(p, margin)),
+    walk: (from, to, far) => river(() => {
+      const gap = dist(from, to);
+      if (gap < 0.01 || far <= 0) return { ...from };
+      const aim = wayAround(from, to, OBSTACLE.rider);
+      const reach = dist(from, aim);
+      const next = reach < 0.01 ? to : add(from, scale(sub(aim, from), Math.min(far, gap) / reach));
+      const at = moveThrough(from, next, OBSTACLE.rider, false).pos;
+      return inRiver(at.x, at.y) ? { ...from } : at;
+    }),
+    where: () => 'the slide below the River Road',
+  };
+  return riverWorld;
+}
+
 /** Where the aircraft sets down, by name: a landing zone of the mountain's, the resort pad, or the site beside a slide. */
 type PadId = LandingZoneId | 'helipad' | 'slide-lz';
 
@@ -517,7 +546,7 @@ const RESORT_ONLY = 'Stays at the resort on a heli trip';
 const HELI_TOOLS: ReadonlySet<AbilityId> = new Set<AbilityId>(['moxie-search', 'moxie-recall', 'probe']);
 
 function regionTerrain(id: RegionId): RegionTerrain | null {
-  return id === 'wild' ? WILD_TERRAIN : id === 'valley' ? VALLEY_TERRAIN : null;
+  return id === 'wild' ? WILD_TERRAIN : courseOf(id)?.terrain ?? null;
 }
 
 function groundUnder(region: RegionId | 'transit', p: Vec): number {
@@ -708,6 +737,10 @@ export class HeliDropSim extends MissionSim {
   /** Moxie takes point: which play of the seed this is, and the small things the rescue keeps between ticks. */
   private readonly pointDay: boolean;
   private readonly roadDay: boolean;
+  /** A road run after dark, up the River Road to three buried cars (night-road.ts). Set together with `roadDay`. */
+  private readonly nightDay: boolean;
+  /** The road a road run is driven along. */
+  readonly course: RoadCourse;
   private barkHeld = false;
   private barkedAt = -Infinity;
   private moxieDug = 0;
@@ -757,6 +790,8 @@ export class HeliDropSim extends MissionSim {
     this.tomasDay = isTomasDay(seed);
     this.moxieDay = isMoxieDay(seed);
     this.roadDay = isRoadDay(seed);
+    this.nightDay = isNightDay(seed);
+    this.course = this.nightDay ? RIVER_COURSE : VALLEY_COURSE;
     // A road run is a rescue with Moxie on point as well: what differs is how they get there and who digs.
     this.pointDay = isPointDay(seed) || this.roadDay;
     this.riders = this.defs.map(() => ({ ride: null, arc: 0, stuck: 0, alone: 0, strain: 0, walkTo: null, hereAtStop: false, call: null, waiting: 0, riding: 0, hard: 0, tweaked: false, called: new Set<string>() }));
@@ -826,7 +861,7 @@ export class HeliDropSim extends MissionSim {
       hunt: null,
       pointDay: this.pointDay,
       road: null,
-      point: this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
+      point: this.nightDay ? newCarsState(seed, opts.attempt ?? 0) : this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
         : this.pointDay ? newPointState(seed, opts.attempt ?? 0, wildPointWorld(), HELIPAD.pos) : null,
     };
     // The checklist reads the same objects the guests carry, so a fix shows everywhere at once.
@@ -867,13 +902,27 @@ export class HeliDropSim extends MissionSim {
       hd.heli.doorOpen = false;
       this.syncGuests();
       hd.stage = 'road-out';
-      hd.region = 'valley';
-      hd.road = newRoadState(ROAD_LENGTH, ROAD_START.s, add(LANDING_ZONES['valley-lz'].pos, { x: -44, y: 26 }));
-      this.seatRoadSled(ROAD_START.s, 1);
-      this.say('Ines', 'Call-out! Four riders overdue at the foot of the Wild Mountain. Rafe got through on a radio: all four are down in tree wells in the timber round the Valley Pickup. No transceivers, no shovels. They have whistles.', 'warn');
-      this.say('Kai', 'I can’t lift in this. The ceiling is on the deck.', 'warn');
-      this.say('Tomas', `I’m rolling in the snowcat now, but it’s ${Math.round(ROAD_RUN.seconds / 60)} minutes down the valley road. Take the new sled: flat out it’s two.`, 'warn');
-      this.say('Lead', 'Up you get, Moxie. Hold on.', 'info');
+      hd.region = this.course.id;
+      hd.road = newRoadState(this.course.length, this.course.start.s, this.nightDay ? NIGHT_PARKED : add(LANDING_ZONES['valley-lz'].pos, { x: -44, y: 26 }));
+      if (this.nightDay) {
+        if (hd.road.scene) Object.assign(hd.road.scene, { title: NIGHT_SCENES.depart.title, lines: [...NIGHT_SCENES.depart.lines] });
+        s.tomas.status = 'Bringing the snowcat up the River Road';
+        s.cat.status = 'On the River Road, ten minutes out';
+        hd.heli.status = 'Grounded: dark, and snowing hard';
+      }
+      this.seatRoadSled(this.course.start.s, 1);
+      if (this.nightDay) {
+        const p = hd.point as PointState;
+        this.say('Ines', `Emergency! A slide has come down across the River Road and taken three cars off it, down toward the river. One driver got a call out before the line went: ${peopleIn(p.victims)} people in the three of them, all alive under the snow. The road is the only way in.`, 'warn');
+        this.say('Kai', 'I can’t lift in this, and not in the dark.', 'warn');
+        this.say('Tomas', `I’m rolling in the snowcat now, but it’s ${Math.round(ROAD_RUN.seconds / 60)} minutes up that road. Take the fast sled, and put the headlight on: it will be night before you are there.`, 'warn');
+        this.say('Lead', 'Up you get, Moxie. Hold on.', 'info');
+      } else {
+        this.say('Ines', 'Call-out! Four riders overdue at the foot of the Wild Mountain. Rafe got through on a radio: all four are down in tree wells in the timber round the Valley Pickup. No transceivers, no shovels. They have whistles.', 'warn');
+        this.say('Kai', 'I can’t lift in this. The ceiling is on the deck.', 'warn');
+        this.say('Tomas', `I’m rolling in the snowcat now, but it’s ${Math.round(ROAD_RUN.seconds / 60)} minutes down the valley road. Take the new sled: flat out it’s two.`, 'warn');
+        this.say('Lead', 'Up you get, Moxie. Hold on.', 'info');
+      }
     } else if (this.pointDay) {
       // A call-out. Tomas is crew and at the aircraft already, the kit is on the sleds, and there is nothing to brief
       // that Kai has not said on the run across the pad.
@@ -3762,8 +3811,10 @@ export class HeliDropSim extends MissionSim {
       const dug = r ? r.victims.filter((v) => v.outAt !== null).length : 0;
       const marked = r ? r.victims.filter((v) => v.status === 'saved' && v.outAt === null).length : 0;
       const missed = r ? r.of - dug - marked : 0;
-      hd.results.title = 'THE VALLEY ROAD RUN — THE DAY';
-      hd.results.outcome = !r ? 'The sled never reached the Wild Mountain.'
+      hd.results.title = this.nightDay ? 'THE NIGHT AVALANCHE — THE NIGHT' : 'THE VALLEY ROAD RUN — THE DAY';
+      const cars = hd.point?.victims ?? [];
+      hd.results.outcome = !r ? (this.nightDay ? 'The sled never reached the slide.' : 'The sled never reached the Wild Mountain.')
+        : this.nightDay ? `${dug === r.of ? `All three cars were open, and all ${peopleIn(cars)} people` : `${dug} of ${r.of} cars ${dug === 1 ? 'was' : 'were'} open, and ${peopleOut(cars)} of ${peopleIn(cars)} people`} out of the snow when the snowcat pulled in${marked ? `, and ${marked} more ${marked === 1 ? 'car was' : 'cars were'} marked for its crew to dig` : ''}${missed ? `. ${missed} ${missed === 1 ? 'car was' : 'cars were'} still to find` : ''}. The road out took ${pointClock(hd.road.out)}, the road home ${pointClock(hd.road.back)}.`
         : `${dug === r.of ? 'All four were' : `${dug} of ${r.of} ${dug === 1 ? 'was' : 'were'}`} out of the snow when the snowcat pulled in${marked ? `, and ${marked} more ${marked === 1 ? 'was' : 'were'} marked for its crew to dig` : ''}${missed ? `. ${missed} ${missed === 1 ? 'was' : 'were'} still to find` : ''}. The road out took ${pointClock(hd.road.out)}, the road home ${pointClock(hd.road.back)}.`;
     } else if (hd.point) {
       const r = hd.runs[hd.runs.length - 1]?.point;
@@ -3782,7 +3833,7 @@ export class HeliDropSim extends MissionSim {
 
   /** The mountain as the squirrels know it: its trees, the ground they can be on, the snow they can dive into. */
   private huntGround(): HuntWorld {
-    if (this.hd.region === 'valley') return this.valleyHuntGround();
+    if (isRoadRegion(this.hd.region)) return this.valleyHuntGround();
     if (this.huntWorld) return this.huntWorld;
     const props = WILD_TERRAIN.scenery();
     const b = WILD_TERRAIN.playBounds;
@@ -3811,11 +3862,13 @@ export class HeliDropSim extends MissionSim {
   /** The valley as its squirrels know it: timber both sides of the road, all of it ground they can be on. */
   private valleyHuntGround(): HuntWorld {
     if (this.valleyHuntWorld) return this.valleyHuntWorld;
-    const props = VALLEY_TERRAIN.scenery();
-    const b = VALLEY_PLAY;
-    const open = (p: Vec): boolean => p.x > b.minX + 20 && p.x < b.maxX - 20 && p.y > b.minY + 20 && p.y < b.maxY - 20;
+    const course = this.course;
+    const props = course.terrain.scenery();
+    const b = course.play;
+    // On the River Road nothing lives in the river, on a cliff or up the mountain's wall: nowhere Moxie could not follow.
+    const open = (p: Vec): boolean => p.x > b.minX + 20 && p.x < b.maxX - 20 && p.y > b.minY + 20 && p.y < b.maxY - 20 && (course.id !== 'river' || riverWalkable(p));
     this.valleyHuntWorld = {
-      treesNear: (p, reach) => withRegion(VALLEY_TERRAIN, () => {
+      treesNear: (p, reach) => withRegion(course.terrain, () => {
         const out: HuntTree[] = [];
         for (const o of obstaclesIn(p.x - reach, p.y - reach, p.x + reach, p.y + reach)) {
           if (o.kind !== 'tree' || o.prop < 0 || dist(o.pos, p) > reach || !open(o.pos)) continue;
@@ -3824,7 +3877,7 @@ export class HeliDropSim extends MissionSim {
         return out;
       }),
       open,
-      soft: (p) => wayAt(p.x, p.y).d > ROAD.shoulder,
+      soft: (p) => course.wayAt(p.x, p.y).d > course.shoulder,
     };
     return this.valleyHuntWorld;
   }
@@ -4469,13 +4522,13 @@ export class HeliDropSim extends MissionSim {
       // Under the player's hands the Lead walks as on any call-out: on foot, or hauling a loaded sled.
       s.player.mode = lead.carrying !== null ? 'towing' : 'foot';
       this.movePlayer(dt);
-      if (lethalCliffAt(s.player.pos)) s.player.pos = before;
+      if (this.offLimits(s.player.pos)) s.player.pos = before;
       lead.pos = { ...s.player.pos };
       lead.facing = { ...s.player.facing };
       lead.moving = s.player.moving;
     }
     tm.pos = { ...tomas.pos };
-    const events = stepRescuers(p, wildPointWorld(), dt, { played: leadPlayed ? 'lead' : null, moxie: s.moxie.pos, moxieDigs: this.moxieHelp, digBeat: (v) => this.digBeat(v) });
+    const events = stepRescuers(p, this.rescueWorld(), dt, { played: leadPlayed ? 'lead' : null, moxie: s.moxie.pos, moxieDigs: this.moxieHelp, digBeat: (v) => this.digBeat(v) });
     if (!leadPlayed) {
       s.player.pos = { ...lead.pos };
       s.player.facing = { ...lead.facing };
@@ -4530,6 +4583,13 @@ export class HeliDropSim extends MissionSim {
         const state = p.seconds < 300 ? 'cold, awake and talking' : p.seconds < 480 ? 'very cold and drowsy' : 'barely awake';
         this.emit({ kind: 'point', cue: 'out', at: { ...v.hole }, strength: 1 });
         this.emit({ kind: 'found' });
+        if (v.car) {
+          const n = v.car.people.length;
+          this.toast(`${v.name} is open: ${namesOf(v.car.people)} ${n === 1 ? 'is' : 'are'} out`, 'good');
+          this.say(who(e.by), `${v.name}: the door’s open! ${namesOf(v.car.people)} ${n === 1 ? 'is' : 'are'} out. ${state[0].toUpperCase()}${state.slice(1)}. Wrapped up by the road for the snowcat.`, 'good');
+          this.log('rescue', `${v.name} dug down to ${pointClock(p.seconds)} in: ${namesOf(v.car.people)} out, ${state}. ${peopleOut(p.victims)} of ${peopleIn(p.victims)} people out.`);
+          break;
+        }
         this.toast(`${v.name} is out of the snow`, 'good');
         this.say(who(e.by), `${v.name} is out! ${state[0].toUpperCase()}${state.slice(1)}. ${p.wells ? 'Wrapped up at the tree for the snowcat.' : 'Into the sled.'}`, 'good');
         this.log('rescue', `${v.name} dug out ${pointClock(p.seconds)} in: ${state}.`);
@@ -4585,7 +4645,7 @@ export class HeliDropSim extends MissionSim {
       const casts = p.site.casts;
       if (dist(m.pos, casts[this.castAt % casts.length]) < 40) this.castAt++;
       way = normalize(sub(casts[this.castAt % casts.length], m.pos));
-      cue = p.wells ? 'Casting through the timber' : 'Casting across the debris';
+      cue = p.wells && !p.cars ? 'Casting through the timber' : 'Casting across the debris';
     }
     return heel(add(m.pos, scale(way, POINT.moxie.reach)), cue);
   }
@@ -4644,18 +4704,18 @@ export class HeliDropSim extends MissionSim {
       onInterest: () => {},
     });
     // Moxie is never hurt and never falls: the lip of a lethal cliff is as far as she goes.
-    if (lethalCliffAt(m.pos)) m.pos = before;
+    if (this.offLimits(m.pos)) m.pos = before;
     if (!played) m.height = 0;
     this.stepMoxieHelp(played);
 
     const nose = played ? c.gait === 'sniff' || c.gait === 'dig' : true;
-    Object.assign(p.sense, searching ? victimScent(p.victims, m.pos, nose, p.storm, wildPointWorld()) : { scent: 0, id: null, toward: null, distance: null, under: false });
+    Object.assign(p.sense, searching ? victimScent(p.victims, m.pos, nose, p.storm, this.rescueWorld()) : { scent: 0, id: null, toward: null, distance: null, under: false });
     if (!searching) p.sense.heard = null;
     else for (const e of stepSignals(p.victims, p.sense, p.seconds, dt, p.storm, m.pos, hd.guests[0] ? [s.player.pos, hd.guests[0].pos] : [s.player.pos], !nose)) this.pointEvent(e);
     if (p.leadHears && (p.leadHears.age += dt) > POINT.hear.hold) p.leadHears = null;
     // In the tree wells some of them left something showing: whoever comes near enough to see it has found them.
     if (searching && p.wells) {
-      const see = ROAD_RUN.wells.see * (0.55 + 0.45 * p.storm.sight);
+      const see = (p.cars ? NIGHT_RUN.see : ROAD_RUN.wells.see) * (0.55 + 0.45 * p.storm.sight);
       for (const v of p.victims) {
         if (v.status !== 'buried' || !v.tell) continue;
         const by = dist(m.pos, v.hole) <= see ? 'moxie' : s.player.mode === 'foot' && dist(s.player.pos, v.hole) <= see ? 'lead' : null;
@@ -4677,6 +4737,11 @@ export class HeliDropSim extends MissionSim {
         const about = p.victims[h.about];
         const way = sub(h.area, from.hole);
         const where = `${compassWords(way)} of here, ${Math.max(10, Math.round(toMetres(Math.hypot(way.x, way.y)) / 10) * 10)} m or so`;
+        if (from.car) {
+          this.say(from.car.people[0], `${about.name} was right behind us. It went down ${where}. Look there, Moxie!`, 'info');
+          this.log('crew', `${from.car.people[0]} saw ${about.name.toLowerCase()} go down ${where}: the area is marked.`);
+          continue;
+        }
         this.say(from.name, `I last saw ${about.name} riding ${where}. Look there, Moxie!`, 'info');
         this.log('crew', `${from.name} last saw ${about.name} riding ${where}: the area is marked.`);
       }
@@ -4686,7 +4751,7 @@ export class HeliDropSim extends MissionSim {
     for (const v of p.victims) {
       if (!searching || v.status !== 'buried' || v.signal !== 'radio' || v.heardHer || dist(m.pos, v.pos) > 110) continue;
       v.heardHer = true;
-      this.say(v.name, '…something’s scratching up there. Is that a dog? I’m here! I’m right here!', 'warn');
+      this.say(v.car ? v.car.people[0] : v.name, v.car ? '…something’s scratching on the roof. Is that a dog? We’re here! We’re in here!' : '…something’s scratching up there. Is that a dog? I’m here! I’m right here!', 'warn');
     }
 
     if (played) {
@@ -4701,14 +4766,14 @@ export class HeliDropSim extends MissionSim {
       if (helping) c.interaction = `Digging for ${helping.name}: ${Math.round(helping.dig * 100)}% • Move to stop`;
       else if (searching) {
         const left = p.victims.filter((v) => v.status === 'buried').length;
-        c.interaction = c.digProgress > 0 ? 'Digging: someone is under here!'
+        c.interaction = c.digProgress > 0 ? p.cars ? 'Digging: there is a car under here!' : 'Digging: someone is under here!'
           : p.sense.under ? 'Right under you • Dig: Investigate'
             : hole ? `${hole.name} is marked here • Dig to help: Investigate`
-              : !left ? 'All four are found • Help dig, or switch to the Lead'
-                : `${senseWords(p.sense, m.facing)}${at.toward ? '' : nose ? ' • Head up hears further' : ' • Nose down (Focus) smells further'}`;
+              : !left ? `${this.everyone} are found • Help dig, or switch to the Lead`
+                : `${senseWords(p.sense, m.facing, p.cars ? CAR_SOUNDS : undefined)}${at.toward ? '' : nose ? ' • Head up hears further' : ' • Nose down (Focus) smells further'}`;
       } else if (p.phase === 'wrap-up') {
         c.interaction = hole ? `${hole.name} is still under • Dig to help: Investigate`
-          : p.wells ? 'All four are out • The snowcat is nearly here'
+          : p.wells ? `${this.everyone} are out • The snowcat is nearly here`
             : p.calledOff ? 'Search called off • Back to the helicopter' : 'All four are out • Back to the helicopter';
       }
       // In the timber a squirrel that is nearer than anyone under the snow is what her nose is full of.
@@ -4757,7 +4822,7 @@ export class HeliDropSim extends MissionSim {
     this.emit({ kind: 'point', cue: 'found', at: { ...v.hole }, strength: 1 });
     this.emit({ kind: 'moxie', cue: 'bark' });
     this.toast(`${s.control.owner === 'moxie' ? 'Found one!' : 'Moxie has found one!'} ${n} of ${p.victims.length} marked`, 'good');
-    this.say('Lead', left ? `Moxie’s marked one! ${p.wells ? 'I’ve' : 'We’ve'} got this one, girl: go and find the ${left === 1 ? 'last one' : `other ${left}`}.` : 'That’s the fourth mark! Good dog, Moxie. Good dog!', 'good');
+    this.say('Lead', left ? `Moxie’s marked one! ${p.wells ? 'I’ve' : 'We’ve'} got this one, girl: go and find the ${left === 1 ? 'last one' : `other ${left}`}.` : p.cars ? 'That’s all three cars marked! Good dog, Moxie. Good dog!' : 'That’s the fourth mark! Good dog, Moxie. Good dog!', 'good');
     this.log('search', `Moxie marked a burial ${pointClock(p.seconds)} in: ${n} of ${p.victims.length}.`);
   }
 
@@ -5025,7 +5090,7 @@ export class HeliDropSim extends MissionSim {
 
   /** The valley as the sled meets it: its snow, its edges, and whatever stands in the timber. */
   private roadSled(): SnowmobileWorld {
-    return this.roadWorld ??= valleySledWorld((from, to) => withRegion(VALLEY_TERRAIN, () => {
+    return this.roadWorld ??= this.course.sledWorld((from, to) => withRegion(this.course.terrain, () => {
       const hit = moveThrough(from, to, 8, false).hit;
       if (!hit) return null;
       const step = sub(to, from);
@@ -5037,7 +5102,7 @@ export class HeliDropSim extends MissionSim {
   /** The Lead at the bars and Moxie on the back, stopped on the road `at` along it, facing up it (`way` 1) or home. */
   private seatRoadSled(at: number, way: 1 | -1, place?: { pos: Vec; tangent: Vec }): void {
     const s = this.state;
-    const here = place ?? roadPoint(at);
+    const here = place ?? this.course.roadPoint(at);
     const heading = Math.atan2(here.tangent.y * way, here.tangent.x * way);
     const facing = { x: Math.cos(heading), y: Math.sin(heading) };
     const p = s.player;
@@ -5070,9 +5135,30 @@ export class HeliDropSim extends MissionSim {
     return super.recoverSnowmobile();
   }
 
+  /** The ground the rescue is on, as its rules ask about it. */
+  private rescueWorld(): PointWorld {
+    return this.nightDay ? riverPointWorld() : wildPointWorld();
+  }
+
+  /** Ground nobody on foot goes onto: the lip of a lethal cliff on the Wild Mountain, the river beside the River Road. */
+  private offLimits(p: Vec): boolean {
+    return this.nightDay ? inRiver(p.x, p.y) || !riverWalkable(p) : !!lethalCliffAt(p);
+  }
+
+  /** "All four" in the tree wells; "All three cars" on the River Road. */
+  private get everyone(): string {
+    return this.nightDay ? 'All three cars' : 'All four';
+  }
+
+  /** Where the rescue is, as the radio calls it. */
+  private get scene(): string {
+    return this.nightDay ? 'the slide' : 'the Valley Pickup';
+  }
+
   private startScene(id: RoadSceneId): void {
     const road = this.hd.road as RoadState;
     road.scene = newScene(id);
+    if (this.nightDay) Object.assign(road.scene, { title: NIGHT_SCENES[id].title, lines: [...NIGHT_SCENES[id].lines] });
     this.sledInput = null;
   }
 
@@ -5097,8 +5183,13 @@ export class HeliDropSim extends MissionSim {
       const p = hd.point as PointState;
       this.emit({ kind: 'point', cue: 'minute', at: { ...this.state.player.pos }, strength: 1 });
       this.toast(`Full throttle! ${pointClock(p.left)} until the snowcat is there`, 'info');
-      this.say('Ines', 'Clock’s running. Mind the creek: the road jumps it more than once.', 'info');
-      this.log('crew', 'The Lead and Moxie away down the valley road on the high-speed sled.');
+      if (this.nightDay) {
+        this.say('Ines', 'Clock’s running. Mountain on your right, river on your left, and nothing between you and it. The old trestle and the spur tunnel cut the hairpins, if you dare.', 'info');
+        this.log('crew', 'The Lead and Moxie away up the River Road on the high-speed sled, headlight on.');
+      } else {
+        this.say('Ines', 'Clock’s running. Mind the creek: the road jumps it more than once.', 'info');
+        this.log('crew', 'The Lead and Moxie away down the valley road on the high-speed sled.');
+      }
     } else if (id === 'arrive') this.arriveAtWells();
     else if (id === 'snowcat') this.loadSnowcat();
     else if (id === 'home') this.finishRoad();
@@ -5138,7 +5229,7 @@ export class HeliDropSim extends MissionSim {
     if (scene) {
       scene.t += dt;
       const stopping = scene.id === 'arrive' || scene.id === 'home';
-      const pilot = roadPilot(p.pos, motion.heading, motion.speed, way, stopping ? 0.3 : 0.62);
+      const pilot = this.course.pilot(p.pos, motion.heading, motion.speed, way, stopping ? 0.3 : 0.62);
       // Pulling in: no faster than the road that is left can stop, and stopped before the end of it.
       const left = Math.max(0, (way === 1 ? road.of - road.s : road.s) - ROAD_RUN.stop);
       const most = Math.sqrt(2 * ROAD_RUN.slowing * left);
@@ -5153,9 +5244,9 @@ export class HeliDropSim extends MissionSim {
     } else input = { throttle: 0, brake: 0.4, steer: 0 };
     const was = motion.status;
     // Down, or wedged in the timber going nowhere: the sled is stood back on the road, and the time is what it costs.
-    const here = wayAt(motion.x, motion.y);
+    const here = this.course.wayAt(motion.x, motion.y);
     const stuck = motion.status === 'crashed' || motion.status === 'tipped' || motion.status === 'bogged'
-      || (here.d > (here.on === 'cut' ? ROAD.cut.soft * here.wide : ROAD.timber) && motion.speed < 24 && !scene);
+      || (here.d > (here.on === 'cut' ? this.course.cutSoft(here.cut) * here.wide : this.course.timber) && motion.speed < 24 && !scene);
     if (stuck) {
       road.down += dt;
       if (road.down >= ROAD_RUN.reset || scene) this.resetRoadSled(way);
@@ -5172,7 +5263,7 @@ export class HeliDropSim extends MissionSim {
     else this.stepThrown(dt, scene !== null);
     this.stepRoadSquirrels(dt, way, motion.heading);
     for (const e of events) this.roadSledEvent(e);
-    const fix = wayAt(motion.x, motion.y);
+    const fix = this.course.wayAt(motion.x, motion.y);
     road.s = fix.s;
     if (dt > 0) road.accel += ((motion.speed - road.speed) / dt - road.accel) * Math.min(1, dt * 6);
     road.speed = motion.speed;
@@ -5345,8 +5436,8 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     if (hd.hunt?.road) return hd.hunt;
     if (!this.roadCritters) {
-      this.roadCritters = plantSquirrels(this.scenario.seed, 300, roadLine(60), this.valleyHuntGround(), ROAD_RUN.critters.population, 0);
-      for (const q of this.roadCritters) this.critterAlong.set(q.id, wayAt(q.home.x, q.home.y).s);
+      this.roadCritters = plantSquirrels(this.scenario.seed, 300, this.course.roadLine(60), this.valleyHuntGround(), ROAD_RUN.critters.population, 0);
+      for (const q of this.roadCritters) this.critterAlong.set(q.id, this.course.wayAt(q.home.x, q.home.y).s);
     }
     hd.hunt = {
       lap: 0, bonus: true, seconds: 0, left: hd.point?.left ?? 0, over: false, frenzy: false, squirrels: this.roadCritters, treed: 0, rocks: [], flags: 0,
@@ -5408,8 +5499,8 @@ export class HeliDropSim extends MissionSim {
       return c.mode === 'forage' && at >= lo && at <= hi && at > 200 && at < road.of - 200;
     });
     if (!q) return;
-    const spot = roadPoint(this.critterAlong.get(q.id) as number);
-    const off = rng.range(-0.55, 0.55) * ROAD.packed;
+    const spot = this.course.roadPoint(this.critterAlong.get(q.id) as number);
+    const off = rng.range(-0.55, 0.55) * this.course.packed;
     q.pos = { x: spot.pos.x - spot.tangent.y * off, y: spot.pos.y + spot.tangent.x * off };
     q.goal = null;
     q.height = 0;
@@ -5421,7 +5512,7 @@ export class HeliDropSim extends MissionSim {
   private resetRoadSled(way: 1 | -1): void {
     const road = this.hd.road as RoadState;
     // Back on whichever it left: the road, or the short cut it was on.
-    const fix = wayAt(this.state.player.pos.x, this.state.player.pos.y);
+    const fix = this.course.wayAt(this.state.player.pos.x, this.state.player.pos.y);
     this.seatRoadSled(fix.s, way, fix);
     road.resets++;
     this.emit({ kind: 'snowmobile', cue: 'recovered', at: { ...this.state.player.pos }, strength: 0.6 });
@@ -5438,7 +5529,7 @@ export class HeliDropSim extends MissionSim {
     const before = p.left;
     p.seconds += dt;
     p.left = Math.max(0, ROAD_RUN.seconds - p.seconds);
-    p.storm = roadWeather(p.seconds);
+    p.storm = this.nightDay ? nightWeather(p.seconds) : roadWeather(p.seconds);
     if (hd.hunt) hd.hunt.left = p.left;
     for (const mark of [300, 120, 60] as const) {
       if (before <= mark || p.left > mark) continue;
@@ -5446,8 +5537,8 @@ export class HeliDropSim extends MissionSim {
       this.emit({ kind: 'point', cue: 'minute', at: { ...this.state.player.pos }, strength: 1 });
       this.toast(`${pointClock(mark)} until the snowcat`, 'warn');
       this.say('Tomas', road.leg === 'out' ? `Snowcat. ${pointClock(mark)} out, and you are not there yet. Go!`
-        : mark === 300 ? `Snowcat. Halfway down the valley: five minutes. ${under ? `${under} still to find?` : 'Good work.'}`
-          : mark === 120 ? 'Snowcat. Two minutes out. I can see the Wild Mountain.' : 'Snowcat. One minute. Have them ready for me.', 'warn');
+        : mark === 300 ? `Snowcat. Halfway ${this.nightDay ? 'up the gorge' : 'down the valley'}: five minutes. ${under ? `${under} still to find?` : 'Good work.'}`
+          : mark === 120 ? (this.nightDay ? 'Snowcat. Two minutes out. I can see your headlight.' : 'Snowcat. Two minutes out. I can see the Wild Mountain.') : 'Snowcat. One minute. Have them ready for me.', 'warn');
     }
     if (p.left <= 0 && road.leg === 'rescue') this.snowcatArrives('time');
   }
@@ -5458,8 +5549,10 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     const road = hd.road as RoadState;
     const p = hd.point as PointState;
-    hd.region = 'wild';
-    enterRegion(WILD_TERRAIN);
+    if (!this.nightDay) {
+      hd.region = 'wild';
+      enterRegion(WILD_TERRAIN);
+    }
     hd.stage = 'descent';
     hd.drops++;
     hd.order = 'follow';
@@ -5468,15 +5561,16 @@ export class HeliDropSim extends MissionSim {
     road.scene = null;
     road.speed = 0;
     road.airborne = false;
-    s.snowmobile = { pos: { ...road.parked }, facing: { x: 0, y: -1 } };
+    s.snowmobile = { pos: { ...road.parked }, facing: this.nightDay ? normalize(sub(riverSpot(RIVER_LENGTH, 0), road.parked)) : { x: 0, y: -1 } };
     s.player.mode = 'foot';
     s.player.ride = null;
     s.player.hike = null;
     s.player.moving = false;
-    s.player.pos = nearestClear(add(road.parked, { x: -24, y: 8 }));
-    s.player.facing = { x: 0, y: -1 };
+    const ahead = RIVER_LENGTH - RIVER_ROAD.slide.from;
+    s.player.pos = this.nightDay ? riverSpot(ahead - 20, -40) : nearestClear(add(road.parked, { x: -24, y: 8 }));
+    s.player.facing = this.nightDay ? normalize(sub(p.site.centre, s.player.pos)) : { x: 0, y: -1 };
     s.moxie.aboard = false;
-    s.moxie.pos = nearestClear(add(s.player.pos, { x: -20, y: -16 }));
+    s.moxie.pos = this.nightDay ? riverSpot(ahead, -62) : nearestClear(add(s.player.pos, { x: -20, y: -16 }));
     s.moxie.state = 'heel';
     s.moxie.cue = 'Off the sled, nose up';
     p.phase = 'rescue';
@@ -5484,7 +5578,7 @@ export class HeliDropSim extends MissionSim {
     p.rescuers.lead.pos = { ...s.player.pos };
     const h = elevation(s.player.pos.x, s.player.pos.y);
     hd.current = {
-      drop: hd.drops, route: 'timber-ghost', name: 'Tree wells · the Valley Pickup', vertical: 0, distance: 0, seconds: 0, topSpeed: 0, regroups: 0, regroupsMissed: 0,
+      drop: hd.drops, route: 'timber-ghost', name: this.nightDay ? 'Three cars · the River Road' : 'Tree wells · the Valley Pickup', vertical: 0, distance: 0, seconds: 0, topSpeed: 0, regroups: 0, regroupsMissed: 0,
       guestsStarted: 0, guestsDown: 0, incidents: 0, moxieDistance: 0, highest: h, lowest: h,
     };
     this.runStart = s.clock.shift;
@@ -5496,10 +5590,15 @@ export class HeliDropSim extends MissionSim {
     this.startAs('moxie');
     const radio = p.victims.find((v) => v.signal === 'radio');
     this.emit({ kind: 'vehicle', what: 'dismount' });
-    if (radio) this.say('Ines', `Base. ${radio.name} is still on the radio: he can hear your engine. He says they all went into the trees, not far from the landing site, and not together.`, 'info');
-    this.say('Lead', `Find them, Moxie! Never mind the squirrels. ${pointClock(p.left)} until the snowcat.`, 'info');
+    if (this.nightDay) {
+      if (radio) this.say('Ines', `Base. The phone in ${CARS[radio.car?.kind ?? 0].short} is still ringing through: they can hear your engine. All three went off the road and down toward the river, and not together.`, 'info');
+      this.say('Lead', `Torch on. Find them, Moxie! Never mind the squirrels, and stay out of that river. ${pointClock(p.left)} until the snowcat.`, 'info');
+    } else {
+      if (radio) this.say('Ines', `Base. ${radio.name} is still on the radio: he can hear your engine. He says they all went into the trees, not far from the landing site, and not together.`, 'info');
+      this.say('Lead', `Find them, Moxie! Never mind the squirrels. ${pointClock(p.left)} until the snowcat.`, 'info');
+    }
     this.toast(`Moxie takes point · ${pointClock(road.out)} on the road`, 'info');
-    this.log('tour', `At the Valley Pickup ${pointClock(p.seconds)} after leaving the resort: ${road.flights} ${road.flights === 1 ? 'jump' : 'jumps'}, ${road.resets} ${road.resets === 1 ? 'spill' : 'spills'}. Four to find.`);
+    this.log('tour', `At ${this.scene} ${pointClock(p.seconds)} after leaving the resort: ${road.flights} ${road.flights === 1 ? 'jump' : 'jumps'}, ${road.resets} ${road.resets === 1 ? 'spill' : 'spills'}. ${this.nightDay ? `Three cars to find, ${peopleIn(p.victims)} people in them` : 'Four to find'}.`);
     if (p.left <= 0) this.snowcatArrives('time');
   }
 
@@ -5507,7 +5606,7 @@ export class HeliDropSim extends MissionSim {
   private plantWellSquirrels(lap: number): void {
     const hd = this.hd;
     const p = hd.point as PointState;
-    const squirrels = plantSquirrels(this.scenario.seed, 200 + lap * 10 + p.attempt, wellsLine(p), this.huntGround(), ROAD_RUN.squirrels, 0);
+    const squirrels = plantSquirrels(this.scenario.seed, 200 + lap * 10 + p.attempt, this.nightDay ? carsLine() : wellsLine(p), this.huntGround(), this.nightDay ? NIGHT_RUN.squirrels : ROAD_RUN.squirrels, 0);
     hd.hunt = {
       lap, bonus: true, seconds: 0, left: p.left, over: false, frenzy: false, squirrels, treed: 0, rocks: [], flags: 0,
       scent: { strength: 0, id: null, toward: null, distance: null, under: false }, chase: null, leadAt: null, called: false,
@@ -5530,12 +5629,12 @@ export class HeliDropSim extends MissionSim {
     if (leadPlayed) {
       s.player.mode = 'foot';
       this.movePlayer(dt);
-      if (lethalCliffAt(s.player.pos)) s.player.pos = before;
+      if (this.offLimits(s.player.pos)) s.player.pos = before;
       lead.pos = { ...s.player.pos };
       lead.facing = { ...s.player.facing };
       lead.moving = s.player.moving;
     }
-    const events = stepRescuers(p, wildPointWorld(), dt, { played: leadPlayed ? 'lead' : null, moxie: s.moxie.pos, moxieDigs: this.moxieHelp, digBeat: (v) => this.digBeat(v) });
+    const events = stepRescuers(p, this.rescueWorld(), dt, { played: leadPlayed ? 'lead' : null, moxie: s.moxie.pos, moxieDigs: this.moxieHelp, digBeat: (v) => this.digBeat(v) });
     if (!leadPlayed) {
       s.player.pos = { ...lead.pos };
       s.player.facing = { ...lead.facing };
@@ -5577,19 +5676,19 @@ export class HeliDropSim extends MissionSim {
     this.moxieHelp = null;
     this.emit({ kind: 'point', cue: 'all-out', at: { ...p.site.lz }, strength: 1 });
     this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.8 });
-    this.log('rescue', `All four out of the snow ${pointClock(p.seconds)} after leaving the resort${road.distracted ? `, ${road.distracted} ${road.distracted === 1 ? 'squirrel' : 'squirrels'} on the way` : ''}.`);
+    this.log('rescue', `${this.everyone} dug out, ${this.nightDay ? `${peopleOut(p.victims)} people` : 'all'} out of the snow ${pointClock(p.seconds)} after leaving the resort${road.distracted ? `, ${road.distracted} ${road.distracted === 1 ? 'squirrel' : 'squirrels'} on the way` : ''}.`);
     if (p.left < ROAD_RUN.bonusLeast) {
       p.phase = 'wrap-up';
-      this.toast('All four out · the snowcat is nearly here', 'good');
-      this.say('Lead', 'All four, Moxie! Good dog. Here comes Tomas.', 'good');
+      this.toast(`${this.everyone} out · the snowcat is nearly here`, 'good');
+      this.say('Lead', `${this.everyone}, Moxie! Good dog. Here comes Tomas.`, 'good');
       return;
     }
     p.phase = 'bonus';
     this.plantWellSquirrels(1);
     const played = this.state.control.owner === 'moxie';
-    this.toast(`All four out · ${pointClock(p.left)} until the snowcat · Bonus: squirrels!`, 'good');
-    this.say('Tomas', `Snowcat. All four out? Then keep them warm: I’m ${pointClock(p.left)} away.`, 'good');
-    this.say('Lead', played ? 'All four, Moxie. You found every one of them. Good dog! Now you can have the squirrels: go on!' : 'All four, Moxie. Good dog! Now you can have the squirrels.', 'good');
+    this.toast(`${this.everyone} out · ${pointClock(p.left)} until the snowcat · Bonus: squirrels!`, 'good');
+    this.say('Tomas', `Snowcat. ${this.everyone} out? Then keep them warm: I’m ${pointClock(p.left)} away.`, 'good');
+    this.say('Lead', played ? `${this.everyone}, Moxie. You found every one of them. Good dog! Now you can have the squirrels: go on!` : `${this.everyone}, Moxie. Good dog! Now you can have the squirrels.`, 'good');
     this.log('tour', `Bonus: ${hd.hunt?.squirrels.length ?? 0} squirrels in the timber, and ${pointClock(p.left)} before the snowcat is in.`);
   }
 
@@ -5614,7 +5713,7 @@ export class HeliDropSim extends MissionSim {
     p.phase = 'wrap-up';
     p.wrapping = 0;
     this.moxieHelp = null;
-    this.catRoute = catPath(p.site.lz, WILD_TERRAIN.playBounds.maxY - 30);
+    this.catRoute = this.nightDay ? nightCatPath() : catPath(p.site.lz, WILD_TERRAIN.playBounds.maxY - 30);
     road.cat = catAt(this.catRoute, 0);
     this.state.cat.pos = { ...road.cat.pos };
     this.state.cat.facing = { ...road.cat.facing };
@@ -5623,9 +5722,10 @@ export class HeliDropSim extends MissionSim {
     const s = this.state;
     const meet = this.catRoute.to;
     // Below where it stops, looking up at it: it comes past them and pulls up ahead.
-    s.player.pos = { x: meet.x - 64, y: meet.y + 66 };
-    s.moxie.pos = { x: meet.x - 34, y: meet.y + 84 };
-    s.tomas.status = 'At the Valley Pickup with the snowcat';
+    const by = RIVER_LENGTH - RIVER_ROAD.slide.from;
+    s.player.pos = this.nightDay ? riverSpot(by - 120, -34) : { x: meet.x - 64, y: meet.y + 66 };
+    s.moxie.pos = this.nightDay ? riverSpot(by - 100, -50) : { x: meet.x - 34, y: meet.y + 84 };
+    s.tomas.status = `At ${this.scene} with the snowcat`;
     s.player.facing = normalize(sub(meet, s.player.pos));
     s.moxie.facing = normalize(sub(meet, s.moxie.pos));
     s.moxie.state = 'heel';
@@ -5636,14 +5736,14 @@ export class HeliDropSim extends MissionSim {
     const scene = road.scene;
     if (scene) {
       scene.lines = [
-        out === p.victims.length ? 'All four are out of the snow and wrapped up, waiting.' : `${out} of ${p.victims.length} ${out === 1 ? 'is' : 'are'} out of the snow${marked ? `, and ${marked} more ${marked === 1 ? 'is' : 'are'} marked for the snowcat’s crew` : ''}.`,
+        out === p.victims.length ? (this.nightDay ? `All three cars are open, and all ${peopleIn(p.victims)} people are wrapped up by the road, waiting.` : 'All four are out of the snow and wrapped up, waiting.') : `${out} of ${p.victims.length} ${out === 1 ? 'is' : 'are'} out of the snow${marked ? `, and ${marked} more ${marked === 1 ? 'is' : 'are'} marked for the snowcat’s crew` : ''}.`,
         p.bonus ? `And ${p.bonus.treed} ${p.bonus.treed === 1 ? 'squirrel is up a tree' : 'squirrels are up trees'}.` : 'The snowcat takes it from here.',
       ];
     }
     this.emit({ kind: 'vehicle', what: 'cat-arrived' });
     this.emit({ kind: 'point', cue: 'time', at: { ...p.site.lz }, strength: 1 });
-    this.say('Tomas', out === p.victims.length ? 'Snowcat’s in. Four for the warm! Good dog, Moxie.' : `Snowcat’s in. ${out ? `I’ll take the ${out === 1 ? 'one' : out} you have` : 'Nobody out yet'}${marked ? ', and we’ll dig where she’s marked' : ''}. My crew has it from here.`, out === p.victims.length ? 'good' : 'warn');
-    this.log('crew', `The snowcat at the Valley Pickup ${pointClock(p.seconds)} after the call: ${out} out of the snow, ${marked} marked.`);
+    this.say('Tomas', out === p.victims.length ? (this.nightDay ? `Snowcat’s in. ${peopleIn(p.victims)} for the warm! Good dog, Moxie.` : 'Snowcat’s in. Four for the warm! Good dog, Moxie.') : `Snowcat’s in. ${out ? `I’ll take the ${out === 1 ? 'one' : out} you have` : 'Nobody out yet'}${marked ? ', and we’ll dig where she’s marked' : ''}. My crew has it from here.`, out === p.victims.length ? 'good' : 'warn');
+    this.log('crew', `The snowcat at ${this.scene} ${pointClock(p.seconds)} after the call: ${out} out of the snow, ${marked} marked.`);
   }
 
   private stepCatScene(dt: number): void {
@@ -5658,7 +5758,7 @@ export class HeliDropSim extends MissionSim {
       s.cat.pos = { ...road.cat.pos };
       s.cat.facing = { ...road.cat.facing };
       s.cat.state = 'waiting';
-      s.cat.status = road.cat.k < 1 ? 'Pulling in at the Valley Pickup' : 'Loading at the Valley Pickup';
+      s.cat.status = road.cat.k < 1 ? `Pulling in at ${this.scene}` : `Loading at ${this.scene}`;
     }
     s.player.moving = false;
     if (scene.t >= scene.of) this.endScene();
@@ -5675,12 +5775,12 @@ export class HeliDropSim extends MissionSim {
       else if (v.status === 'found' || v.status === 'digging') {
         // Her mark is where the crew dig: found by her, out by them.
         takeAboard(p, v.id);
-        this.log('evac', `${v.name} dug out by the snowcat’s crew at Moxie’s mark.`);
+        this.log('evac', `${v.car ? `${v.name} (${namesOf(v.car.people)})` : v.name} dug out by the snowcat’s crew at Moxie’s mark.`);
       }
     }
     p.phase = 'over';
     s.tomas.status = 'Driving the snowcat home';
-    s.cat.status = 'On the valley road, heading home';
+    s.cat.status = this.nightDay ? 'On the River Road, heading home' : 'On the valley road, heading home';
     const result = pointResult(p);
     p.result = result;
     hd.hunt = null;
@@ -5691,17 +5791,17 @@ export class HeliDropSim extends MissionSim {
     run.point = result;
     hd.runs.push(run);
     hd.current = null;
-    this.log('tour', `The rescue: ${result.dugOut} dug out, ${result.found} found, ${result.saved} of ${result.of} away in the snowcat${road.distracted ? `; ${road.distracted} squirrels chased while people were under` : ''}${result.bonus ? `; ${result.bonus.treed} squirrels treed after` : ''}.`);
+    this.log('tour', `The rescue: ${result.dugOut} dug out, ${result.found} found, ${result.saved} of ${result.of}${this.nightDay ? ` cars’ people (${peopleIn(p.victims)} in all)` : ''} away in the snowcat${road.distracted ? `; ${road.distracted} squirrels chased while people were under` : ''}${result.bonus ? `; ${result.bonus.treed} squirrels treed after` : ''}.`);
     road.cat = null;
-    hd.region = 'valley';
-    enterRegion(VALLEY_TERRAIN);
+    hd.region = this.course.id;
+    enterRegion(this.course.terrain);
     hd.stage = 'road-back';
     road.leg = 'back';
     road.scene = null;
     this.startAs('lead');
-    this.seatRoadSled(ROAD_END.s, -1);
+    this.seatRoadSled(this.nightDay ? this.course.length - 200 : this.course.end.s, -1);
     this.emit({ kind: 'vehicle', what: 'mount' });
-    this.toast('Home along the valley road', 'info');
+    this.toast(this.nightDay ? 'Home along the River Road' : 'Home along the valley road', 'info');
     this.say('Tomas', 'I’ve got them. See you back at the resort: don’t wait for me.', 'good');
     this.say('Lead', 'Up you get, Moxie. Let’s go home.', 'info');
   }
@@ -5923,7 +6023,7 @@ export class HeliDropSim extends MissionSim {
     else this.stepPointClock(dt);
     hd.skies = { resort: this.skyNow('resort'), wild: this.skyNow('wild') };
     hd.lzs = landingZoneStatus(hd.skies.wild);
-    const sky = hd.region === 'wild' ? hd.skies.wild : hd.skies.resort;
+    const sky = hd.region === 'wild' || hd.region === 'river' ? hd.skies.wild : hd.skies.resort;
     s.weather = { label: sky.label, windKmh: sky.windKmh, ceiling: !this.roadDay && sky.visibility >= HELI_LIMITS.visibility ? 'flyable' : 'grounded', snowRate: sky.snowRate, visibility: sky.visibility, cloudCover: sky.cloudCover };
     this.snow.setWind(sky.windKmh);
 

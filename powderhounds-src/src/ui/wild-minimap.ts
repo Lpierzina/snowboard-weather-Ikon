@@ -8,6 +8,8 @@
 // seconds after, fading, where it was last seen), and one under the snow not at all. On a rescue the slide is on the
 // map only once it has been seen from the air, and each of the four only once Moxie has marked where they lie.
 
+import { onRescueGround } from '../sim/road-course';
+import { RIVER } from '../sim/river-road';
 import type { Vec } from '../sim/geometry';
 import { closestPointOnPolyline, dist, polylineLength } from '../sim/geometry';
 import type { HeliDropState } from '../sim/heli-drop';
@@ -46,6 +48,10 @@ export interface WildMinimapModel {
   tomas: { distance: number } | null;
   /** Moxie's day off: the run's clock and counts, the squirrels that are known, the rocks and the flags. */
   hunt: WildMinimapHunt | null;
+  /** How wide the country the ground picture covers is: the Wild Mountain, or the River Road's gorge. */
+  world: number;
+  /** The Night Avalanche: what is under the snow is cars, the sled stands on the road, and nobody is flown anywhere. */
+  cars: boolean;
   /** Moxie Takes Point: the clock, the slide once it is found, and each of the four once Moxie has marked them. */
   rescue: WildMinimapRescue | null;
 }
@@ -141,10 +147,11 @@ export function wildMinimapModel(
       vertical: Math.max(0, WILD_TERRAIN.elevation(at.lead.x, at.lead.y) - WILD_TERRAIN.elevation(end.x, end.y)),
     };
   }
-  const landings = LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
+  const river = hd.region === 'river';
+  const landings = river ? [] : LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
   const run = hd.hunt;
   // In the tree wells the squirrels are not what she is after, and nothing of them is on her map until the four are out.
-  const hunt: WildMinimapHunt | null = run && hd.region === 'wild' && !(hd.point?.wells && hd.point.phase === 'rescue') ? {
+  const hunt: WildMinimapHunt | null = run && onRescueGround(hd) && !(hd.point?.wells && hd.point.phase === 'rescue') ? {
     clock: huntClock(run.left),
     over: run.over,
     bonus: run.bonus,
@@ -162,7 +169,7 @@ export function wildMinimapModel(
     partner: dist(at.lead, at.moxie),
     copter: dist(centre, run.bonus && hd.point ? hd.point.site.lz : LANDING_ZONES['valley-lz'].pos),
   } : null;
-  const pt = hd.point && hd.region === 'wild' ? hd.point : null;
+  const pt = hd.point && onRescueGround(hd) ? hd.point : null;
   const lead = pt ? pointer(pt.sense) : null;
   const rescue: WildMinimapRescue | null = pt ? {
     clock: pointClock(pt.left),
@@ -172,7 +179,7 @@ export function wildMinimapModel(
     victims: pt.victims.filter((v) => v.foundAt !== null && v.status !== 'saved').map((v) => ({ id: v.id, name: v.name, pos: { ...(v.outAt === null ? v.hole : v.pos) }, status: v.status })),
     hints: (pt.hints ?? []).map((h) => ({ from: { ...pt.victims[h.from].hole }, area: { ...h.area }, radius: h.radius })),
     found: pt.victims.filter((v) => v.foundAt !== null).length,
-    saved: pt.saved,
+    saved: pt.cars ? pt.victims.filter((v) => v.outAt !== null).length : pt.saved,
     of: pt.victims.length,
     copter: hd.heli.region === 'wild' ? { pos: { ...hd.heli.pos }, landed: hd.heli.phase === 'landed' } : null,
     scent: at.playing === 'moxie' && pt.phase === 'rescue' && lead && lead.toward && lead.strength > 0 ? { toward: { ...lead.toward }, strength: lead.strength, under: lead.under } : null,
@@ -181,6 +188,8 @@ export function wildMinimapModel(
   } : null;
   return {
     window,
+    world: river ? RIVER.width : WILD.width,
+    cars: !!hd.point?.cars,
     centre: { ...centre },
     heading: Math.atan2(facing.y, facing.x),
     lead: { ...at.lead },
@@ -189,11 +198,11 @@ export function wildMinimapModel(
     guests,
     incident: incident ? { ...incident } : null,
     route,
-    others,
+    others: river ? [] : others,
     nextStop,
     landings,
-    cliffs: LETHAL_CLIFFS.map((c) => ({ id: c.id, edge: c.edge, toward: c.toward })),
-    drops: WILD_DROPS.map((d) => ({ id: d.id, lip: d.lip })),
+    cliffs: river ? [] : LETHAL_CLIFFS.map((c) => ({ id: c.id, edge: c.edge, toward: c.toward })),
+    drops: river ? [] : WILD_DROPS.map((d) => ({ id: d.id, lip: d.lip })),
     remaining,
     tomas,
     hunt,
@@ -220,9 +229,9 @@ export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number
   ctx.fillStyle = '#7d8ea6';
   ctx.fillRect(0, 0, size.w, size.h);
   if (ground) {
-    const gk = ground.width / WILD.width;
+    const gk = ground.width / m.world;
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(ground, 0, 0, ground.width, ground.height, -m.window.x * k, -m.window.y * k, WILD.width * k, ground.height / gk * k);
+    ctx.drawImage(ground, 0, 0, ground.width, ground.height, -m.window.x * k, -m.window.y * k, m.world * k, ground.height / gk * k);
   }
   ctx.save();
   ctx.scale(k, k);
@@ -488,16 +497,16 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
   if (m.tomas) out.push(`Tomas · ${Math.round(metres(m.tomas.distance))} m away`);
   if (m.hunt) {
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
-    if (m.hunt.bonus) out.push(`${m.hunt.over ? 'Time to go' : `Bonus · ${m.hunt.clock}`} · treed ${m.hunt.treed} · all four out`);
+    if (m.hunt.bonus) out.push(`${m.hunt.over ? 'Time to go' : `Bonus · ${m.hunt.clock}`} · treed ${m.hunt.treed} · ${m.cars ? 'all three cars open' : 'all four out'}`);
     else out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
-    out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · ${m.hunt.bonus ? 'Landing site' : 'Copter'} · ${far(m.hunt.copter)}`);
+    out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · ${m.cars ? 'Sled' : m.hunt.bonus ? 'Landing site' : 'Copter'} · ${far(m.hunt.copter)}`);
     return out;
   }
   if (m.rescue) {
     const r = m.rescue;
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
-    out.push(`${r.calledOff ? 'Called off' : r.over ? 'All aboard' : r.clock} · found ${r.found}/${r.of} · saved ${r.saved}/${r.of}`);
-    out.push(r.slide ? `${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(r.partner)}${r.site !== null ? ` · Landing site · ${far(r.site)}` : ''}` : 'Slide not found yet');
+    out.push(m.cars ? `${r.clock} · cars found ${r.found}/${r.of} · dug out ${r.saved}/${r.of}` : `${r.calledOff ? 'Called off' : r.over ? 'All aboard' : r.clock} · found ${r.found}/${r.of} · saved ${r.saved}/${r.of}`);
+    out.push(r.slide ? `${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(r.partner)}${r.site !== null ? ` · ${m.cars ? 'Sled' : 'Landing site'} · ${far(r.site)}` : ''}` : 'Slide not found yet');
     return out;
   }
   if (m.nextStop) out.push(`${m.nextStop.name} · ${Math.round(metres(m.nextStop.distance))} m`);

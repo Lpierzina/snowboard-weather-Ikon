@@ -30,7 +30,7 @@ import { HeliDropSim } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
 import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
 import { WILD_TERRAIN } from '../sim/wild-mountain';
-import { VALLEY_TERRAIN } from '../sim/valley-road';
+import { courseOf } from '../sim/road-course';
 import type { WildRouteId } from '../sim/wild-mountain';
 import { enterRegion } from '../sim/region';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
@@ -916,7 +916,7 @@ export class App {
    */
   enterPartyRegion(): void {
     const region = this.heli?.hd.region;
-    enterRegion(region === 'wild' ? WILD_TERRAIN : region === 'valley' ? VALLEY_TERRAIN : null);
+    enterRegion(region === 'wild' ? WILD_TERRAIN : region ? courseOf(region)?.terrain ?? null : null);
   }
 
   frame(dt: number): void {

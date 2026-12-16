@@ -253,13 +253,45 @@ function blank(width: number, height: number): { canvas: HTMLCanvasElement; ctx:
   return { canvas: c, ctx };
 }
 
-/** The whole ground of the valley, one canvas, at VALLEY_TEXEL world units a pixel. */
-export function paintValleyGround(): HTMLCanvasElement {
+/** What a road's country brings to the Classic map: its size, its ground, its trees, its road and its names. */
+export interface RoadViewSpec {
+  key: string;
+  size: { width: number; height: number };
+  play: { minX: number; maxX: number; minY: number; maxY: number };
+  height(x: number, y: number): number;
+  forest(x: number, y: number): number;
+  scenery(): readonly { kind: string; variant: number; pos: Vec; scale: number }[];
+  paint(ctx: CanvasRenderingContext2D): void;
+  names(): { text: string; at: Vec }[];
+}
+
+export const VALLEY_VIEW: RoadViewSpec = {
+  key: KEY,
+  size: VALLEY,
+  play: VALLEY_PLAY,
+  height: valleyHeight,
+  forest: valleyForest,
+  scenery: valleyScenery,
+  paint: paintValleyRoad,
+  names: () => [
+    { text: 'The Resort', at: ROAD_START.pos },
+    { text: 'Wild Mountain · Valley Pickup', at: ROAD_END.pos },
+    ...CREEK_CROSSINGS.map((s) => ({ text: 'Frozen creek', at: roadPoint(s).pos })),
+    { text: 'The Big Hill', at: { x: HILL_ROCK.pos.x, y: HILL_ROCK.pos.y + 60 } },
+    { text: 'Pillow field', at: { x: HILL_ROCK.pos.x, y: (ROAD.hill.pillows.rows[0] + ROAD.hill.pillows.rows[1]) / 2 } },
+  ],
+};
+
+/** The whole ground of a road's country, one canvas, at VALLEY_TEXEL world units a pixel. */
+export function paintValleyGround(spec: RoadViewSpec = VALLEY_VIEW): HTMLCanvasElement {
+  const VALLEY = spec.size;
+  const valleyHeight = spec.height;
+  const valleyForest = spec.forest;
   const cols = Math.ceil(VALLEY.width / SAMPLE);
   const rows = Math.ceil(VALLEY.height / SAMPLE);
   const small = blank(cols, rows);
   const data = small.ctx.createImageData(cols, rows);
-  const b = VALLEY_PLAY;
+  const b = spec.play;
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
       const x = (i + 0.5) * SAMPLE;
@@ -288,7 +320,7 @@ export function paintValleyGround(): HTMLCanvasElement {
   big.ctx.drawImage(small.canvas, 0, 0, big.canvas.width, big.canvas.height);
   big.ctx.save();
   big.ctx.scale(1 / k, 1 / k);
-  paintValleyRoad(big.ctx);
+  spec.paint(big.ctx);
   big.ctx.restore();
   return big.canvas;
 }
@@ -310,8 +342,10 @@ export class ValleyView {
   private shown = false;
   drawn = 0;
   buildMs = 0;
+  /** The painted ground, for whoever wants a small map of it. */
+  art: HTMLCanvasElement | null = null;
 
-  constructor(private readonly host: ValleyViewHost) {}
+  constructor(private readonly host: ValleyViewHost, readonly spec: RoadViewSpec = VALLEY_VIEW) {}
 
   get built(): boolean {
     return this.ground !== null;
@@ -321,11 +355,13 @@ export class ValleyView {
     if (this.ground) return;
     const began = performance.now();
     const { scene } = this.host;
-    const art = paintValleyGround();
+    const KEY = this.spec.key;
+    const art = paintValleyGround(this.spec);
+    this.art = art;
     if (scene.textures.exists(KEY)) scene.textures.remove(KEY);
     scene.textures.addCanvas(KEY, art);
     this.ground = scene.add.image(0, 0, KEY).setOrigin(0, 0).setScale(VALLEY_TEXEL).setDepth(this.host.groundDepth);
-    for (const p of valleyScenery()) {
+    for (const p of this.spec.scenery()) {
       const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant % 2}`;
       const img = this.host.sprite(name, p.pos.x, p.pos.y);
       img.setScale(img.scaleX * p.scale);
@@ -339,11 +375,7 @@ export class ValleyView {
         .setOrigin(0.5, -0.9)
         .setDepth(this.host.labelDepth));
     };
-    name('The Resort', ROAD_START.pos);
-    name('Wild Mountain · Valley Pickup', ROAD_END.pos);
-    for (const s of CREEK_CROSSINGS) name('Frozen creek', roadPoint(s).pos);
-    name('The Big Hill', { x: HILL_ROCK.pos.x, y: HILL_ROCK.pos.y + 60 });
-    name('Pillow field', { x: HILL_ROCK.pos.x, y: (ROAD.hill.pillows.rows[0] + ROAD.hill.pillows.rows[1]) / 2 });
+    for (const n of this.spec.names()) name(n.text, n.at);
     this.buildMs = performance.now() - began;
   }
 
@@ -378,6 +410,6 @@ export class ValleyView {
     for (const n of this.names) n.destroy();
     this.names = [];
     this.ground = null;
-    if (this.host.scene.textures.exists(KEY)) this.host.scene.textures.remove(KEY);
+    if (this.host.scene.textures.exists(this.spec.key)) this.host.scene.textures.remove(this.spec.key);
   }
 }

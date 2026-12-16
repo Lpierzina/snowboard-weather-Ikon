@@ -349,8 +349,8 @@ export function pointSite(seed: string, attempt: number, world: PointWorld): Sli
 export type VictimStatus = 'buried' | 'found' | 'digging' | 'out' | 'sled' | 'staged' | 'saved' | 'lost';
 export type RescuerId = 'lead' | 'tomas';
 /** What is left showing of someone head down in a tree well: a mitt, the tails of their skis, the end of a board. */
-export type VictimTell = 'hand' | 'skis' | 'board';
-export const TELL_WORDS: Record<VictimTell, string> = { hand: 'A mitt showing above the snow', skis: 'Ski tails sticking out of the snow', board: 'The end of a snowboard sticking out of the snow' };
+export type VictimTell = 'hand' | 'skis' | 'board' | 'lights';
+export const TELL_WORDS: Record<VictimTell, string> = { hand: 'A mitt showing above the snow', skis: 'Ski tails sticking out of the snow', board: 'The end of a snowboard sticking out of the snow', lights: 'Hazard lights blinking up through the snow' };
 
 export interface Victim {
   id: number;
@@ -368,6 +368,8 @@ export interface Victim {
   foundBy: 'moxie' | 'sight' | null;
   /** A tree well is not a slide: some of whoever went in one leave something showing above the snow. */
   tell?: VictimTell | null;
+  /** A car under the snow (night-road.ts), not a person: which one, and who is in it. Dug down to, they are all out at once. */
+  car?: { kind: number; people: string[] };
   foundAt: number | null;
   outAt: number | null;
   savedAt: number | null;
@@ -552,11 +554,11 @@ function bearing(toward: Vec, facing: Vec): string {
 }
 
 /** What she has, in the words a dog would use if she had any. */
-export function senseWords(sense: PointSense, facing: Vec): string {
+export function senseWords(sense: PointSense, facing: Vec, sounds: Record<SignalKind, { heard: string }> = SIGNALS): string {
   const p = pointer(sense);
   if (p.under) return 'Right under you!';
   if (p.what === 'scent' && p.toward) return `${p.strength > 0.75 ? 'Very strong' : p.strength > 0.5 ? 'Strong' : 'Human'} scent, ${bearing(p.toward, facing)}`;
-  if (p.what && p.what !== 'scent' && p.toward) return `${SIGNALS[p.what].heard}, ${bearing(p.toward, facing)}${sense.scent > 0 ? ' · faint scent' : ''}`;
+  if (p.what && p.what !== 'scent' && p.toward) return `${sounds[p.what].heard}, ${bearing(p.toward, facing)}${sense.scent > 0 ? ' · faint scent' : ''}`;
   if (p.what === 'scent') return 'Faint scent: cast about, nose down';
   return 'Nothing yet: work across the debris';
 }
@@ -674,6 +676,8 @@ export interface PointState {
    * the snow waits at their tree, wrapped up, for the snowcat.
    */
   wells?: boolean;
+  /** The night avalanche: what is under the snow is three cars, below a road, in the dark. Set together with `wells`. */
+  cars?: boolean;
   /** In the tree wells: who is out of the snow and pointing the way to which friend (see `friendHints`). */
   hints?: FriendHint[];
 }

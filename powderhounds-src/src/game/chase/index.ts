@@ -2,6 +2,8 @@
 // structures and scene objects as the field view and the Dimensional Map. This file puts it together, a step
 // a frame so the first switch to her does not hold the game up for the whole build.
 
+import { RIVER, riverHeight } from '../../sim/river-road';
+import { RIVER_DRAPE, buildRiverField, buildRiverStanding, buildRiverStructures, paintRiverSurface } from './river-site';
 import { WORLD } from '../../sim/resort';
 import type { Prop } from '../../sim/scenery';
 import { terrainHeight } from '../../sim/terrain-height';
@@ -66,7 +68,7 @@ export interface Chase {
   buildMs: number;
 }
 
-export type ChaseRegion = 'resort' | 'wild' | 'valley';
+export type ChaseRegion = 'resort' | 'wild' | 'valley' | 'river';
 
 /** What a mountain brings to its follow camera: its ground, its trees, its solids and its painted snow. */
 interface ChaseSite {
@@ -113,6 +115,15 @@ const SITES: Record<ChaseRegion, ChaseSite> = {
     drape: VALLEY_DRAPE,
     world: VALLEY,
     ground: valleyHeight,
+  },
+  river: {
+    field: buildRiverField,
+    standing: () => buildRiverStanding(),
+    structures: (field) => buildRiverStructures(field),
+    decal: paintRiverSurface,
+    drape: RIVER_DRAPE,
+    world: RIVER,
+    ground: riverHeight,
   },
 };
 
