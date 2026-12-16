@@ -30,6 +30,11 @@ export interface DogPose {
   trick?: { id: 'superdog' | 'helicopter' | 'backflip' | 'roll'; k: number; dir: number } | null;
   /** Sat on the back of a moving sled (dog-ride.ts): leaning with it, tipped back or forward, sat down into a landing. Left out, still. */
   ride?: { lean: number; tip: number; squat: number } | null;
+  /**
+   * What her ears are turned to: the angle of the sound from the way she faces, in radians, positive toward +y of
+   * the mesh (see `earTurn`). Her ears swivel as far as a dog's do and no further. Left out, forward.
+   */
+  ears?: number | null;
 }
 
 type RGB = readonly [number, number, number];
@@ -48,6 +53,20 @@ const EYE_BROWN = rgb('#5b3517');
 const GLINT = rgb('#fdfbf5');
 const PINK = rgb('#e58a8f');
 const EAR_INNER = rgb('#a9705a');
+/** How far round her ears turn to a sound, in radians either side of straight ahead. */
+export const EAR_SWING = 1.25;
+
+/**
+ * The turn of her ears for a sound that lies `toward` on the map while she faces along `heading`: the angle `DogPose.ears`
+ * takes. A sound behind her is as far round as they go, on the side it is nearer.
+ */
+export function earTurn(toward: { x: number; y: number } | null, heading: number): number {
+  if (!toward) return 0;
+  const fx = Math.cos(heading);
+  const fy = Math.sin(heading);
+  const angle = -Math.atan2(fx * toward.y - fy * toward.x, fx * toward.x + fy * toward.y);
+  return Math.max(-EAR_SWING, Math.min(EAR_SWING, angle));
+}
 
 /**
  * Where an eye sits in her head's own frame (along her muzzle, out from the middle, up), and the way it looks out of
@@ -112,6 +131,8 @@ export class DogMesh {
   private chestZ: number = CHEST.z;
   private neck = 0.75;
   private nod = -0.25;
+  /** Which way her ears are turned, eased: radians from straight ahead, toward +y of the mesh. */
+  private ears = 0;
   private tail = -0.9;
   private amp = 0;
   private air = 0;
@@ -188,6 +209,8 @@ export class DogMesh {
     this.chestZ += (chest - this.chestZ) * ease(9);
     this.neck += (neck - this.neck) * ease(8);
     this.nod += (nod - this.nod) * ease(8);
+    const ears = clamp(pose.ears ?? 0, -EAR_SWING, EAR_SWING);
+    this.ears = pose.reduced ? ears : this.ears + (ears - this.ears) * ease(7);
     this.tail += (tail - this.tail) * ease(6);
 
     // She stands on the ground she is on: forequarters and hindquarters each at the height of the snow under them.
@@ -416,12 +439,21 @@ export class DogMesh {
 
     for (const side of [1, -1]) {
       // Ear, and the lighter inside of it facing forward.
+      // Turned to a sound, each ear swings about its own root: the open inside of it faces the sound, and the tip
+      // leans that way. The ear on the far side turns across her head, so it shows less of its inside.
+      const turn = this.ears;
+      const cosT = Math.cos(turn);
+      const sinT = Math.sin(turn);
+      const leanY = sinT * 1.7;
+      const leanX = (cosT - 1) * 1.5;
       const [bx, bz] = at(-1.6, 3.3);
-      const [tx, tz] = at(-2.3, 9.6);
-      this.tube([bx, side * 2.5, bz, mix(bx, tx, 0.55), side * 3.0, mix(bz, tz, 0.55), tx, side * 3.3, tz], [2.1, 1.5, 0.2], 5, [SABLE, SABLE, MASK]);
-      const [ibx, ibz] = at(-0.55, 4.0);
-      const [itx, itz] = at(-1.45, 8.3);
-      this.tube([ibx, side * 2.6, ibz, mix(ibx, itx, 0.5), side * 3.0, mix(ibz, itz, 0.5), itx, side * 3.2, itz], [1.25, 0.95, 0.1], 5, [EAR_INNER, EAR_INNER, EAR_INNER]);
+      const [tx, tz] = at(-2.3 + leanX, 9.6 - Math.abs(sinT) * 0.5);
+      this.tube([bx, side * 2.5, bz, mix(bx, tx, 0.55), side * 3.0 + leanY * 0.45, mix(bz, tz, 0.55), tx, side * 3.3 + leanY, tz], [2.1, 1.5, 0.2], 5, [SABLE, SABLE, MASK]);
+      // The inside of the ear sits a little off the back of it, toward whatever she is listening to.
+      const [ibx, ibz] = at(-1.6 + 1.05 * cosT, 4.0);
+      const [itx, itz] = at(-2.3 + leanX + 0.85 * cosT, 8.3 - Math.abs(sinT) * 0.5);
+      const iy = sinT * 1.05;
+      this.tube([ibx, side * 2.6 + iy, ibz, mix(ibx, itx, 0.5), side * 3.0 + iy + leanY * 0.45, mix(ibz, itz, 0.5), itx, side * 3.2 + iy * 0.8 + leanY, itz], [1.25, 0.95, 0.1], 5, [EAR_INNER, EAR_INNER, EAR_INNER]);
       // Eye: dark and soft, set in the face where her skull runs down to her muzzle, looking forward and a little
       // out. It lies in the fur, a dark rim round a deep brown iris, and does not stand out of her head; a point of
       // light on it is what makes it an eye from across the slope.

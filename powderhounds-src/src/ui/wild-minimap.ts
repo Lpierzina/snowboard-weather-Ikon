@@ -59,6 +59,8 @@ export interface WildMinimapRescue {
   slide: { outline: readonly Vec[]; deposit: readonly Vec[]; lz: Vec } | null;
   /** Those Moxie has marked, where they are now. One nobody has found is not on the map. */
   victims: { id: number; name: string; pos: Vec; status: VictimStatus }[];
+  /** In the tree wells: where the ones who are out last saw a friend riding, and where the one pointing is. */
+  hints: { from: Vec; area: Vec; radius: number }[];
   found: number;
   saved: number;
   of: number;
@@ -168,6 +170,7 @@ export function wildMinimapModel(
     calledOff: pt.calledOff,
     slide: pt.inSight ? { outline: pt.site.outline, deposit: pt.site.deposit, lz: pt.site.lz } : null,
     victims: pt.victims.filter((v) => v.foundAt !== null && v.status !== 'saved').map((v) => ({ id: v.id, name: v.name, pos: { ...(v.outAt === null ? v.hole : v.pos) }, status: v.status })),
+    hints: (pt.hints ?? []).map((h) => ({ from: { ...pt.victims[h.from].hole }, area: { ...h.area }, radius: h.radius })),
     found: pt.victims.filter((v) => v.foundAt !== null).length,
     saved: pt.saved,
     of: pt.victims.length,
@@ -332,6 +335,22 @@ export function drawWildMinimap(ctx: CanvasRenderingContext2D, size: { w: number
       ctx.lineWidth = 1.4 * px;
       ctx.strokeStyle = INK;
       ctx.stroke();
+    }
+    for (const h of r.hints) {
+      ctx.beginPath();
+      ctx.arc(h.area.x, h.area.y, h.radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(79, 224, 198, 0.2)';
+      ctx.fill();
+      ctx.setLineDash([5 * px, 4 * px]);
+      ctx.strokeStyle = TEAL;
+      ctx.lineWidth = 1.8 * px;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(h.from.x, h.from.y);
+      ctx.lineTo(h.area.x, h.area.y);
+      ctx.lineWidth = 1.1 * px;
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     for (const v of r.victims) {
       const under = v.status === 'found' || v.status === 'digging' || v.status === 'lost';

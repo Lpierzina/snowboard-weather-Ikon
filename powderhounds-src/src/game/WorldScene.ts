@@ -11,7 +11,7 @@ import { SurfaceGestures } from '../app/gestures';
 import type { Vec } from '../sim/geometry';
 import { AID_UNLOAD, EVAC } from '../sim/evacuation';
 import { CAT_HULL } from '../sim/snowcat-ground';
-import { clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
+import { approach, clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
 import { leanWithLook, LookRig, TACTICAL_ZOOM, tourAlerting, type SnowcatCameraMode } from '../app/camera';
 import { catMotion } from '../app/cat-drive';
 import { droneAirborne } from '../sim/drone';
@@ -51,7 +51,7 @@ import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
-import { ChaseBuilder, SHEET, chaseCamera, strokes, wrap } from './chase';
+import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
 import { rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
@@ -1539,6 +1539,8 @@ export class WorldScene extends Phaser.Scene {
         // not ride and goes after squirrels instead, the picture eases back to the size she hunts at.
         scale: sledDog ? 1 : roadDogScale(app.heli?.hd.road ?? null),
         trick: d.trick ? { id: d.trick.id, k: dogTrickProgress(d.trick), dir: d.trick.dir } : null,
+        // Her ears turn to whoever is calling from under the snow, and to squirrels once the job is done.
+        ears: sledDog ? 0 : earTurn(app.heli?.moxieEars()?.toward ?? null, heading),
         ride: sledDog && motion ? (this.dogRide = stepDogRide(this.dogRide, {
           steer: motion.steer, pace: Math.abs(motion.forward) / SNOWMOBILE_MODE[motion.mode].topSpeed, roll: clamp(motion.roll, -.68, .68), wheelie: motion.wheelie ?? 0,
           accel: this.dogRideAccel(motion.forward, rideDt), suspension: pose?.suspension ?? 0, airborne: motion.status === 'airborne',
@@ -3287,7 +3289,7 @@ export class WorldScene extends Phaser.Scene {
     const halfH = cam.height / 2 / fz;
     // Whoever is being played is who the field view frames: the Lead, exactly as ever, or Moxie from above.
     const dogward = s.control.owner === 'moxie' || this.chaseForced ? 1 : 0;
-    this.dogFocus = app.settings.reducedMotion ? dogward : dogward > this.dogFocus ? Math.min(1, this.dogFocus + dt * 1.9) : Math.max(0, this.dogFocus - dt * 1.9);
+    this.dogFocus = app.settings.reducedMotion ? dogward : approach(this.dogFocus, dogward, dt * 1.9);
     const toDog = smoothstep(0, 1, this.dogFocus);
     const lead = s.player.pos;
     let p = toDog <= 0 ? lead : { x: lead.x + (s.moxie.pos.x - lead.x) * toDog, y: lead.y + (s.moxie.pos.y - lead.y) * toDog };

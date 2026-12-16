@@ -69,7 +69,7 @@ import { newSnowmobile, seatSnowmobile, stepSnowmobile, type SnowmobileEvent, ty
 import { sledAssist } from './snowmobile-assist';
 import type { DogInput } from './control';
 import {
-  POINT, TELL_WORDS, bonusLine, inHand, markFound, markSeen, newPointState, nextForLift, pointClock, pointResult, pointer, radioHint, scentOf as victimScent, senseWords, stepRescuers, stepSignals, stillUnder,
+  POINT, TELL_WORDS, bonusLine, compassWords, friendHints, inHand, markFound, markSeen, newPointState, nextForLift, pointClock, pointResult, pointer, radioHint, scentOf as victimScent, senseWords, stepRescuers, stepSignals, stillUnder,
   stormAt, stormWords, sweepPath, takeAboard,
   type PointEvent, type PointResult, type PointState, type PointWorld, type Rescuer, type Victim,
 } from './point-rescue';
@@ -350,6 +350,9 @@ export interface HeliIncident {
   lz: LandingZoneId | null;
   outcome: string | null;
 }
+
+/** How far off Moxie's ears pick up a squirrel that is chirping, running or climbing. */
+export const SQUIRREL_EARSHOT = 340;
 
 export interface HeliDropState {
   stage: HeliStage;
@@ -4417,6 +4420,29 @@ export class HeliDropSim extends MissionSim {
   /** On a road run, with both on the air: which of the two her nose is reporting. */
   private noseOn: 'human' | 'squirrel' | null = null;
 
+  /**
+   * What Moxie's ears are turned to, for the views: on a search, the last whistle, shout or radio crackle from someone
+   * under the snow; with nobody left to find, or on her day off, the squirrel her nose has or the nearest one chirping
+   * or on the move within earshot. Null when there is nothing to listen to: her ears sit forward.
+   */
+  moxieEars(): { toward: Vec; on: 'human' | 'squirrel' } | null {
+    const hd = this.hd;
+    const m = this.state.moxie;
+    const p = hd.point;
+    if (p?.phase === 'rescue') return p.sense.heard ? { toward: { ...p.sense.heard.toward }, on: 'human' } : null;
+    const hunt = hd.hunt;
+    if (!hunt || hunt.over || hd.moxieAboard || m.aboard) return null;
+    if (hunt.scent.strength > 0 && hunt.scent.toward) return { toward: { ...hunt.scent.toward }, on: 'squirrel' };
+    let best: Vec | null = null;
+    let gap = SQUIRREL_EARSHOT;
+    for (const q of hunt.squirrels) {
+      if (q.mode === 'treed' || q.mode === 'tunnel' || (q.mode === 'forage' && q.chirp <= 0)) continue;
+      const far = dist(m.pos, q.pos);
+      if (far < gap && far > 1) { gap = far; best = q.pos; }
+    }
+    return best ? { toward: normalize(sub(best, m.pos)), on: 'squirrel' } : null;
+  }
+
   /** What Moxie's nose is on, for the HUD: people, or a squirrel that is in the way of them. */
   noseSubject(): 'human' | 'squirrel' | null {
     return this.noseOn;
@@ -4548,6 +4574,13 @@ export class HeliDropSim extends MissionSim {
     if (at.toward) {
       way = at.toward;
       cue = at.what === 'scent' ? 'On a scent' : `Going to a ${at.what === 'whistle' ? 'whistle' : at.what === 'voice' ? 'voice' : 'radio crackle'}`;
+    } else if (p.hints?.length) {
+      // Nothing on the air: she works the ground somebody has pointed her at, the nearest of it first.
+      const near = p.hints.reduce((best, h) => (dist(m.pos, h.area) < dist(m.pos, best.area) ? h : best));
+      const turn = Math.floor(p.seconds / 6) * 2.4 + near.about;
+      const spot = add(near.area, { x: Math.cos(turn) * near.radius * 0.55, y: Math.sin(turn) * near.radius * 0.55 });
+      way = normalize(sub(spot, m.pos));
+      cue = `Working where ${p.victims[near.from].name} pointed`;
     } else {
       const casts = p.site.casts;
       if (dist(m.pos, casts[this.castAt % casts.length]) < 40) this.castAt++;
@@ -4618,7 +4651,7 @@ export class HeliDropSim extends MissionSim {
     const nose = played ? c.gait === 'sniff' || c.gait === 'dig' : true;
     Object.assign(p.sense, searching ? victimScent(p.victims, m.pos, nose, p.storm, wildPointWorld()) : { scent: 0, id: null, toward: null, distance: null, under: false });
     if (!searching) p.sense.heard = null;
-    else for (const e of stepSignals(p.victims, p.sense, p.seconds, dt, p.storm, m.pos, hd.guests[0] ? [s.player.pos, hd.guests[0].pos] : [s.player.pos])) this.pointEvent(e);
+    else for (const e of stepSignals(p.victims, p.sense, p.seconds, dt, p.storm, m.pos, hd.guests[0] ? [s.player.pos, hd.guests[0].pos] : [s.player.pos], !nose)) this.pointEvent(e);
     if (p.leadHears && (p.leadHears.age += dt) > POINT.hear.hold) p.leadHears = null;
     // In the tree wells some of them left something showing: whoever comes near enough to see it has found them.
     if (searching && p.wells) {
@@ -4633,6 +4666,21 @@ export class HeliDropSim extends MissionSim {
         this.toast(`${TELL_WORDS[v.tell]}: ${v.name} is under it. ${n} of ${p.victims.length} marked`, 'good');
         this.log('crew', `${by === 'moxie' ? 'Moxie' : 'The Lead'} saw ${TELL_WORDS[v.tell].toLowerCase()}: ${v.name}, marked.`);
       }
+    }
+    // Whoever is out of a tree well says where they last saw a friend riding, and points that way.
+    if (p.wells) {
+      const hints = searching ? friendHints(p.victims) : [];
+      const had = p.hints ?? [];
+      for (const h of hints) {
+        if (had.some((q) => q.from === h.from && q.about === h.about)) continue;
+        const from = p.victims[h.from];
+        const about = p.victims[h.about];
+        const way = sub(h.area, from.hole);
+        const where = `${compassWords(way)} of here, ${Math.max(10, Math.round(toMetres(Math.hypot(way.x, way.y)) / 10) * 10)} m or so`;
+        this.say(from.name, `I last saw ${about.name} riding ${where}. Look there, Moxie!`, 'info');
+        this.log('crew', `${from.name} last saw ${about.name} riding ${where}: the area is marked.`);
+      }
+      p.hints = hints;
     }
     // The one with the radio can say when she is close: he hears her before she is over him.
     for (const v of p.victims) {
@@ -4657,7 +4705,7 @@ export class HeliDropSim extends MissionSim {
           : p.sense.under ? 'Right under you • Dig: Investigate'
             : hole ? `${hole.name} is marked here • Dig to help: Investigate`
               : !left ? 'All four are found • Help dig, or switch to the Lead'
-                : `${senseWords(p.sense, m.facing)}${nose || at.toward ? '' : ' • Nose down (Focus) smells further'}`;
+                : `${senseWords(p.sense, m.facing)}${at.toward ? '' : nose ? ' • Head up hears further' : ' • Nose down (Focus) smells further'}`;
       } else if (p.phase === 'wrap-up') {
         c.interaction = hole ? `${hole.name} is still under • Dig to help: Investigate`
           : p.wells ? 'All four are out • The snowcat is nearly here'
@@ -4695,6 +4743,8 @@ export class HeliDropSim extends MissionSim {
     const s = this.state;
     const p = this.hd.point as PointState;
     if (!markFound(p, id)) return;
+    // Nobody goes on pointing at someone who has just been found.
+    if (p.hints) p.hints = p.hints.filter((h) => h.about !== id);
     const v = p.victims[id];
     const m = s.moxie;
     m.state = 'heel';

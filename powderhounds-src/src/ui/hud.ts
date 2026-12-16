@@ -1166,6 +1166,7 @@ export class Hud {
         left: point.victims.filter((v) => v.status === 'buried').length, over: point.phase !== 'rescue' && !/Digging for/.test(d.interaction),
         helping: /Digging for/.test(d.interaction),
       } : null,
+      ears: app.heli?.moxieEars() ?? null,
       memory: this.nose,
     });
     report.shown = model.presence > 0;
@@ -1176,6 +1177,7 @@ export class Hud {
     report.pointing = model.toward !== null;
     report.inferred = model.inferred;
     report.trail = model.trail.length;
+    report.ears = model.ears ? model.ears.on : null;
     report.title = model.title;
     report.detail = model.detail;
     if (!(model.presence > 0)) {

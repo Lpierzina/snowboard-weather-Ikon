@@ -51,7 +51,7 @@ export const POINT = {
   scent: {
     /** How far a buried person carries on the air to a dog with her head up, and with her nose down. */
     air: 60,
-    nose: 115,
+    nose: 165,
     /** A scent this strong has a direction to it; fainter, it is only there. */
     point: 0.45,
     /** Right over them: this close, nose down, she can dig. */
@@ -64,13 +64,20 @@ export const POINT = {
     whistle: 300,
     voice: 150,
     radio: 110,
+    /** Head up, ears pricked, she hears this much further than with her nose in the snow. */
+    up: 1.45,
     /** The share of that a person's ears are good for. */
     people: 0.2,
     /** Seconds between one and the next, from and to. */
     every: { whistle: [4.5, 7.5], voice: [7, 11], radio: [6, 9] },
-    /** How long a sound she heard still points the way. */
+      /** How long a sound she heard still points the way. */
     hold: 5,
   },
+  /**
+   * In the tree wells, whoever is out of the snow says where they last saw a friend riding: a circle this wide with
+   * the friend somewhere in it, no further from its middle than `off` of its radius.
+   */
+  hint: { radius: 110, off: [0.25, 0.65] },
   /** From the air: how far off Moxie can pick the debris out, and how near the crew have to be to see it for themselves. */
   spot: { bark: 620, crew: 240, behind: 1.7 },
   /** The air search: how far along the tree line from the slide the aircraft comes in, from and to, and how high above the trees it flies. */
@@ -500,9 +507,9 @@ const jitter = (a: number, b: number): number => {
 
 /**
  * The buried call for help, each in the way they have: a whistle carries furthest, a voice least, and all of it less
- * far as the storm builds. What Moxie hears gives her a direction for a few seconds; a person hears only what is close.
+ * far as the storm builds, and further to Moxie with her head up than with her nose down. What Moxie hears gives her a direction for a few seconds; a person hears only what is close.
  */
-export function stepSignals(victims: Victim[], sense: PointSense, seconds: number, dt: number, storm: Storm, moxie: Vec | null, people: readonly Vec[]): PointEvent[] {
+export function stepSignals(victims: Victim[], sense: PointSense, seconds: number, dt: number, storm: Storm, moxie: Vec | null, people: readonly Vec[], headUp = false): PointEvent[] {
   const out: PointEvent[] = [];
   if (sense.heard) {
     sense.heard.age += dt;
@@ -516,7 +523,8 @@ export function stepSignals(victims: Victim[], sense: PointSense, seconds: numbe
     v.nextSignal = seconds + every[0] + (every[1] - every[0]) * jitter(v.id + 1, v.signals);
     const reach = POINT.hear[v.signal] * storm.sense * signalLeft(v.signal, seconds);
     const far = moxie ? dist(moxie, v.pos) : Infinity;
-    const loud = far < reach ? 1 - far / reach : 0;
+    const ears = reach * (headUp ? POINT.hear.up : 1);
+    const loud = far < ears ? 1 - far / ears : 0;
     const near = people.reduce((best, p) => Math.min(best, dist(p, v.pos)), Infinity);
     const reachPeople = reach * POINT.hear.people;
     if (moxie && loud > 0 && far > 1 && (!sense.heard || sense.heard.id === v.id || loud >= sense.heard.loud * (1 - sense.heard.age / POINT.hear.hold))) {
@@ -666,6 +674,48 @@ export interface PointState {
    * the snow waits at their tree, wrapped up, for the snowcat.
    */
   wells?: boolean;
+  /** In the tree wells: who is out of the snow and pointing the way to which friend (see `friendHints`). */
+  hints?: FriendHint[];
+}
+
+export interface FriendHint {
+  /** Who is pointing, and at whom. */
+  from: number;
+  about: number;
+  /** Roughly where they last saw them riding: the friend is somewhere inside it. */
+  area: Vec;
+  radius: number;
+}
+
+/**
+ * Whoever is out of the snow helps find the rest: each points at one friend nobody has found yet, a different one each
+ * while there are enough to go round, and says roughly where they last saw them riding. It is an area, not a spot:
+ * the friend is inside it, off its middle. The same pair always gives the same area, so it does not wander.
+ */
+export function friendHints(victims: readonly Victim[]): FriendHint[] {
+  const helpers = victims.filter((v) => v.outAt !== null && v.status !== 'lost').sort((a, b) => (a.outAt as number) - (b.outAt as number) || a.id - b.id);
+  const under = victims.filter((v) => v.status === 'buried');
+  if (!helpers.length || !under.length) return [];
+  const taken = new Set<number>();
+  const out: FriendHint[] = [];
+  const n = victims.length;
+  for (const h of helpers) {
+    // The one they were riding nearest behind in the line, if still missing and nobody else has them.
+    const order = under.slice().sort((a, b) => ((a.id - h.id + n) % n) - ((b.id - h.id + n) % n));
+    const about = order.find((v) => !taken.has(v.id)) ?? order[0];
+    taken.add(about.id);
+    const H = POINT.hint;
+    const angle = jitter(h.id * 7 + 3, about.id * 5 + 1) * Math.PI * 2;
+    const off = H.radius * (H.off[0] + (H.off[1] - H.off[0]) * jitter(about.id * 3 + 2, h.id * 11 + 5));
+    out.push({ from: h.id, about: about.id, area: { x: about.pos.x + Math.cos(angle) * off, y: about.pos.y + Math.sin(angle) * off }, radius: H.radius });
+  }
+  return out;
+}
+
+/** North, north-east and so on, for a direction on the map (north is up the screen). */
+export function compassWords(toward: Vec): string {
+  const names = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+  return names[((Math.round(Math.atan2(toward.y, toward.x) / (Math.PI / 4)) % 8) + 8) % 8];
 }
 
 export function newPointState(seed: string, attempt: number, world: PointWorld, start: Vec): PointState {

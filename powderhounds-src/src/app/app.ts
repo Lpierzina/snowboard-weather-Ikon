@@ -306,7 +306,7 @@ export class App {
    */
   sight: (world: Vec) => { x: number; y: number; ahead: boolean } = (world) => ({ x: world.x, y: world.y, ahead: true });
   /** What Moxie's scent ring is showing, for the browser check and nobody else. */
-  scentHud: { shown: boolean; mode: 'hunt' | 'search' | 'rescue' | null; presence: number; strength: number; pointing: boolean; inferred: boolean; trail: number; title: string; detail: string } =
+  scentHud: { shown: boolean; mode: 'hunt' | 'search' | 'rescue' | null; presence: number; strength: number; pointing: boolean; inferred: boolean; trail: number; ears?: 'human' | 'squirrel' | null; title: string; detail: string } =
     { shown: false, mode: null, presence: 0, strength: 0, pointing: false, inferred: false, trail: 0, title: '', detail: '' };
   /** The scene's camera: zoom, the map point at the middle of the screen, how far it has moved from the field view to the map, and how far the map has tilted. */
   camera = { zoom: 1, x: 0, y: 0, blend: 1, tilt: 0 };

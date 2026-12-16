@@ -173,3 +173,9 @@ export function samplePath(points: readonly Vec[], spacing: number, start = 0): 
   }
   return out;
 }
+
+/** `value` moved toward `target` by at most `step`, and left on it once there: it never steps past or back off it. */
+export function approach(value: number, target: number, step: number): number {
+  const gap = target - value;
+  return Math.abs(gap) <= step ? target : value + Math.sign(gap) * step;
+}
