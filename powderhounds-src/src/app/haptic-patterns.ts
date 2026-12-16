@@ -28,6 +28,7 @@ export type HapticPatternId =
   | 'sled-bounce'
   | 'sled-pivot'
   | 'sled-deep-stuck'
+  | 'sled-plunge'
   | 'sled-shovel'
   | 'sled-tomas-arrived'
   | 'sled-tow-attached'
@@ -106,6 +107,8 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
   'sled-bounce': pattern('sled-bounce', 27, { segments: [{ ms: 45, strong: .37 }, { ms: 38 }, { ms: 62, weak: .29 }], cooldownMs: 260 }),
   'sled-pivot': pattern('sled-pivot', 18, { segments: [{ ms: 140, weak: .19, to: { weak: .08 } }], cooldownMs: 420 }),
   'sled-deep-stuck': pattern('sled-deep-stuck', 34, { segments: [{ ms: 68, strong: .48 }, { ms: 55 }, { ms: 68, strong: .38 }], cooldownMs: 850 }),
+  // Through the trestle: one short drop and it is over.
+  'sled-plunge': pattern('sled-plunge', 36, { segments: [{ ms: 90, strong: .62 }], cooldownMs: 1200 }),
   'sled-shovel': pattern('sled-shovel', 19, { segments: [{ ms: 65, weak: .23, to: { weak: .06 } }], cooldownMs: 300 }),
   'sled-tomas-arrived': pattern('sled-tomas-arrived', 25, { segments: [{ ms: 55, weak: .29 }, { ms: 45 }, { ms: 70, weak: .36 }], cooldownMs: 500 }),
   'sled-tow-attached': pattern('sled-tow-attached', 31, { segments: [{ ms: 43, strong: .42, weak: .44 }, { ms: 75, weak: .13 }], cooldownMs: 650 }),

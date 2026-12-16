@@ -4,7 +4,7 @@
 import type { Vec } from './geometry';
 import type { RegionId, RegionTerrain } from './region';
 import {
-  RIVER_END, RIVER_LENGTH, RIVER_PLAY, RIVER_ROAD, RIVER_START, RIVER_TERRAIN, riverPilot, riverRoadLine, riverRoadPoint, riverSledWorld, riverWayAt,
+  RIVER_END, RIVER_LENGTH, RIVER_PLAY, RIVER_ROAD, RIVER_START, RIVER_TERRAIN, riverCutMouth, riverPilot, riverPlankGap, riverRoadLine, riverRoadPoint, riverSledWorld, riverWayAt,
 } from './river-road';
 import type { SnowmobileInput, SnowmobileSolid, SnowmobileWorld } from './snowmobile';
 import { ROAD, ROAD_END, ROAD_LENGTH, ROAD_START, VALLEY_PLAY, VALLEY_TERRAIN, roadLine, roadPilot, roadPoint, valleySledWorld, wayAt, type WayFix } from './valley-road';
@@ -28,6 +28,11 @@ export interface RoadCourse {
   wayAt(x: number, y: number): WayFix;
   pilot(pos: Vec, heading: number, speed: number, way: 1 | -1, pace?: number): SnowmobileInput;
   sledWorld(solid: (from: Vec, to: Vec) => SnowmobileSolid | null): SnowmobileWorld;
+  /** A hole in the way a sled on its runners goes through, where the road has one; and where it is stood again afterwards. */
+  gapAt?(x: number, y: number): boolean;
+  cutMouth?(cut: number, way: 1 | -1): { pos: Vec; tangent: Vec };
+  /** Seconds a sled that went through a hole is gone for. */
+  readonly fall?: number;
 }
 
 export const VALLEY_COURSE: RoadCourse = {
@@ -40,6 +45,7 @@ export const RIVER_COURSE: RoadCourse = {
   id: 'river', terrain: RIVER_TERRAIN, play: RIVER_PLAY, length: RIVER_LENGTH, start: RIVER_START, end: RIVER_END,
   packed: RIVER_ROAD.packed, shoulder: RIVER_ROAD.shoulder, timber: RIVER_ROAD.timber, cutSoft: (cut) => RIVER_ROAD.cuts[cut]?.soft ?? RIVER_ROAD.cuts[0].soft,
   roadPoint: riverRoadPoint, roadLine: riverRoadLine, wayAt: riverWayAt, pilot: riverPilot, sledWorld: riverSledWorld,
+  gapAt: riverPlankGap, cutMouth: riverCutMouth, fall: RIVER_ROAD.planks.fall,
 };
 
 /** The road a region is, or null for a mountain. */

@@ -4,7 +4,7 @@
 
 import type { Vec } from '../sim/geometry';
 import { carSite } from '../sim/night-road';
-import { RIVER, RIVER_CUTS, RIVER_END, RIVER_LENGTH, RIVER_PLAY, RIVER_ROAD, RIVER_START, riverForest, riverHeight, riverLine, riverRoadLine, riverRoadPoint, riverScenery, riverSpot } from '../sim/river-road';
+import { RIVER, RIVER_CUTS, RIVER_END, RIVER_LENGTH, RIVER_PLAY, RIVER_ROAD, RIVER_START, riverForest, riverHeight, riverLine, riverPlankGaps, riverRoadLine, riverRoof, riverRoadPoint, riverScenery, riverSpot } from '../sim/river-road';
 import type { RoadViewSpec } from './valley-view';
 
 const R = RIVER_ROAD;
@@ -39,7 +39,7 @@ export function cutSpans(index: number): { from: number; to: number } {
 }
 
 /** The road, the river and the short cuts, in world units, onto whatever the caller has set up. */
-export function paintRiverRoad(ctx: CanvasRenderingContext2D): void {
+export function paintRiverRoad(ctx: CanvasRenderingContext2D, roofed = false): void {
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -144,6 +144,32 @@ export function paintRiverRoad(ctx: CanvasRenderingContext2D): void {
       ctx.setLineDash([40, 22, 14, 30]);
       ctx.stroke();
       ctx.setLineDash([]);
+      // Where the planks are gone: the black of the water under the deck, a splintered edge, and the stringers across it.
+      for (const g of riverPlankGaps()) {
+        trace(ctx, g.corners);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(8,18,30,1)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(232,206,160,0.9)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        const [a, b, c, d] = g.corners;
+        // The orange rags on the rail either side of it.
+        ctx.fillStyle = 'rgba(244,112,36,1)';
+        for (const k of [-1.05, 2.05]) {
+          ctx.beginPath();
+          ctx.arc(d.x + (c.x - d.x) * k, d.y + (c.y - d.y) * k, 3.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(58,40,28,1)';
+        ctx.lineWidth = 2.6;
+        for (const k of [0.32, 0.8]) {
+          ctx.beginPath();
+          ctx.moveTo(a.x + (d.x - a.x) * k, a.y + (d.y - a.y) * k);
+          ctx.lineTo(b.x + (c.x - b.x) * k, b.y + (c.y - b.y) * k);
+          ctx.stroke();
+        }
+      }
     } else {
       trace(ctx, run);
       ctx.strokeStyle = 'rgba(30,34,44,1)';
@@ -155,6 +181,41 @@ export function paintRiverRoad(ctx: CanvasRenderingContext2D): void {
       ctx.strokeStyle = 'rgba(110,118,134,1)';
       ctx.lineWidth = C.packed * 1.4;
       ctx.stroke();
+      // Under the roof no daylight reaches the floor.
+      const roof = riverRoof();
+      const under = line.slice(roof.from, roof.to + 1);
+      trace(ctx, under);
+      ctx.strokeStyle = 'rgba(16,18,26,0.62)';
+      ctx.lineWidth = C.wall * 2;
+      ctx.stroke();
+      if (roofed) {
+        // The Classic map looks down on the mountain over it: the roof, seen through, and a dark mouth at each end.
+        ctx.strokeStyle = 'rgba(226,232,244,0.6)';
+        ctx.lineWidth = C.wall * 2 + 16;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(92,100,120,0.5)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([18, 14]);
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          under.forEach((p, i) => {
+            const x = p.x - p.ty * side * C.soft;
+            const y = p.y + p.tx * side * C.soft;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.strokeStyle = 'rgba(20,22,30,0.95)';
+        ctx.lineWidth = 9;
+        for (const p of [under[0], under[under.length - 1]]) {
+          ctx.beginPath();
+          ctx.moveTo(p.x - p.ty * (C.wall + 6), p.y + p.tx * (C.wall + 6));
+          ctx.lineTo(p.x + p.ty * (C.wall + 6), p.y - p.tx * (C.wall + 6));
+          ctx.stroke();
+        }
+      }
     }
     ctx.lineCap = 'round';
   });
@@ -224,7 +285,7 @@ export const RIVER_VIEW: RoadViewSpec = {
   height: riverHeight,
   forest: riverForest,
   scenery: riverScenery,
-  paint: paintRiverRoad,
+  paint: (ctx) => paintRiverRoad(ctx, true),
   names: () => [
     { text: 'The Resort', at: RIVER_START.pos },
     { text: 'The Slide', at: RIVER_END.pos },

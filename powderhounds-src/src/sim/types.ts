@@ -503,7 +503,7 @@ export type SimEvent =
   | { kind: 'vehicle'; what: 'mount' | 'dismount' | 'cat-called' | 'cat-arrived' | 'cat-loaded' | 'heli-called' | 'heli-landed' | 'heli-departed' | 'drone-launch' | 'drone-scan' | 'drone-back' }
   | { kind: 'snowcat'; cue: 'secured' | 'engine' | 'tracks' | 'brake' | 'impact' | 'blocked' | 'recovered' | 'parked'; at: Vec; strength: number }
   | { kind: 'snowmobile'; cue: 'engine' | 'rough' | 'traction' | 'landing' | 'impact' | 'tip' | 'bog' | 'recovered'
-    | 'bounce' | 'pivot' | 'deep-stuck' | 'shovel' | 'tomas-arrived' | 'tow-attached' | 'tow-complete'; at: Vec; strength: number }
+    | 'bounce' | 'pivot' | 'deep-stuck' | 'plunge' | 'shovel' | 'tomas-arrived' | 'tow-attached' | 'tow-complete'; at: Vec; strength: number }
   | LiftEvent
   | { kind: 'weather'; weather: Weather }
   /** The player's own ride: a brush with something solid, or a hit hard enough to put them on the snow. */

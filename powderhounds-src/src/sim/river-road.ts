@@ -67,8 +67,19 @@ export const RIVER_ROAD = {
     { kind: 'bridge', name: 'The old trestle', leave: 9250, join: 9250, swing: 220, arm: 520, packed: 21, soft: 27, wall: 36, leash: 150 },
     { kind: 'tunnel', name: 'The spur tunnel', leave: 2700, join: 2700, swing: -520, arm: 700, packed: 36, soft: 46, wall: 66, leash: 70 },
   ],
-  /** The trestle's deck: it is not level. How far it rises and falls, and over what length. */
-  planks: { high: 0.4, every: 34 },
+  /**
+   * The trestle's deck: it is not level. How far it rises and falls, and over what length. And where planks are
+   * gone: `at` is how far along the short cut, `side` which half of the deck (1 the left going out). A gap is
+   * `long` along the deck and runs from that side's edge to `past` beyond the middle, so the other half is always
+   * whole. `drop` is how far below the deck the hole is drawn open, and `fall` the seconds a sled that went
+   * through one is gone for before it is stood back at the end of the trestle it came on by.
+   */
+  planks: {
+    high: 0.4, every: 34, long: 44, past: 2, drop: 70, fall: 2.4,
+    gaps: [{ at: 400, side: 1 }, { at: 700, side: -1 }, { at: 1150, side: 1 }, { at: 1450, side: -1 }],
+  },
+  /** The tunnel's roof: how high over the floor its underside is, and how much higher than that the rock either side has to stand for the roof to be on. */
+  roof: { high: 86, over: 24 },
   /** The cleared ground at the resort end. */
   yard: 150,
   /**
@@ -518,8 +529,122 @@ function cutLevel(cut: WayFix): number {
   return riverRoadLevel(c.from) + (riverRoadLevel(c.to) - riverRoadLevel(c.from)) * k;
 }
 
-/** The height of the snow at a point of the gorge. */
-export function riverHeight(x: number, y: number): number {
+/** How far to the left of a short cut's middle a point is, going out along it (below zero: to the right). */
+function leftOf(cut: WayFix, x: number, y: number): number {
+  return (x - cut.pos.x) * cut.tangent.y - (y - cut.pos.y) * cut.tangent.x;
+}
+
+function gapIn(cut: WayFix, x: number, y: number): boolean {
+  const P = R.planks;
+  for (const g of P.gaps) {
+    if (Math.abs(cut.t - g.at) > P.long / 2) continue;
+    const across = leftOf(cut, x, y) * g.side;
+    if (across > -P.past && across <= R.cuts[cut.cut].soft + 2) return true;
+  }
+  return false;
+}
+
+/** Over a hole in the trestle's deck, where the planks are gone. */
+export function riverPlankGap(x: number, y: number): boolean {
+  const cut = riverCutAt(x, y);
+  return !!cut && R.cuts[cut.cut].kind === 'bridge' && gapIn(cut, x, y);
+}
+
+/** A place on a short cut: `t` along it from where it leaves the road, `left` of its middle going out. */
+export function riverCutSpot(index: number, t: number, left: number): Vec {
+  const cut = RIVER_CUTS[index];
+  const p = cut.points[Math.max(0, Math.min(cut.points.length - 1, Math.round(t / R.spacing)))];
+  const along = t - p.t;
+  return { x: p.x + p.tx * along + p.ty * left, y: p.y + p.ty * along - p.tx * left };
+}
+
+/** The holes in the trestle's deck, for whoever draws them: each one's four corners. */
+export function riverPlankGaps(): { at: number; side: number; corners: Vec[] }[] {
+  const index = R.cuts.findIndex((c) => c.kind === 'bridge');
+  const P = R.planks;
+  const edge = R.cuts[index].soft + 2;
+  const spot = (t: number, left: number): Vec => riverCutSpot(index, t, left);
+  return P.gaps.map((g) => ({
+    at: g.at, side: g.side,
+    corners: [spot(g.at - P.long / 2, -P.past * g.side), spot(g.at + P.long / 2, -P.past * g.side), spot(g.at + P.long / 2, edge * g.side), spot(g.at - P.long / 2, edge * g.side)],
+  }));
+}
+
+/**
+ * How far left of the trestle's middle to be at a place along it to keep planks under the sled: the whole half,
+ * well before each gap and until it is passed. Nothing on the rest of it.
+ */
+export function trestleLine(t: number): number {
+  const P = R.planks;
+  let best = 0;
+  let near = Infinity;
+  for (const g of P.gaps) {
+    const off = Math.abs(t - g.at);
+    if (off < near) {
+      near = off;
+      best = -g.side * 10 * (1 - smoothstep(P.long / 2 + 20, P.long / 2 + 130, off));
+    }
+  }
+  return best;
+}
+
+let roofed: { cut: number; from: number; to: number } | null = null;
+/** The stretch of the tunnel the mountain stands over: which short cut, and from which of its points to which. */
+export function riverRoof(): { cut: number; from: number; to: number } {
+  if (roofed) return roofed;
+  const index = R.cuts.findIndex((c) => c.kind === 'tunnel');
+  const cut = RIVER_CUTS[index];
+  const C = R.cuts[index];
+  let from = -1;
+  let to = -1;
+  for (let i = 0; i < cut.points.length; i++) {
+    const p = cut.points[i];
+    const floor = riverHeight(p.x, p.y);
+    const side = (k: number): number => riverHeight(p.x - p.ty * k * (C.wall + 30), p.y + p.tx * k * (C.wall + 30)) - floor;
+    if (side(1) < R.roof.high + R.roof.over || side(-1) < R.roof.high + R.roof.over) continue;
+    if (from < 0) from = i;
+    to = i;
+  }
+  roofed = { cut: index, from: Math.max(0, from), to: Math.max(0, to) };
+  return roofed;
+}
+
+/** 0..1: under the tunnel's roof, easing in over the first and last few lengths of it. */
+export function underRoof(x: number, y: number): number {
+  const cut = riverCutAt(x, y);
+  if (!cut) return 0;
+  const roof = riverRoof();
+  if (cut.cut !== roof.cut || cut.d > R.cuts[cut.cut].wall) return 0;
+  const a = RIVER_CUTS[roof.cut].points[roof.from].t;
+  const b = RIVER_CUTS[roof.cut].points[roof.to].t;
+  return smoothstep(a - 20, a + 60, cut.t) * (1 - smoothstep(b - 60, b + 20, cut.t));
+}
+
+/**
+ * 0..1: under the roof or coming up to it, from either end. A camera that has to be down inside the tunnel with
+ * the sled has this much warning: `lead` before the mouth it starts down, and it is down `set` before it.
+ * The same on the way out: a camera a boom's length behind the sled is still under the roof when the sled is not.
+ */
+export const ROOF_NEAR = { lead: 540, set: 270 } as const;
+export function nearRoof(x: number, y: number): number {
+  const cut = riverCutAt(x, y);
+  if (!cut) return 0;
+  const roof = riverRoof();
+  if (cut.cut !== roof.cut || cut.d > R.cuts[cut.cut].wall + 30) return 0;
+  const a = RIVER_CUTS[roof.cut].points[roof.from].t;
+  const b = RIVER_CUTS[roof.cut].points[roof.to].t;
+  return smoothstep(a - ROOF_NEAR.lead, a - ROOF_NEAR.set, cut.t) * (1 - smoothstep(b + ROOF_NEAR.set, b + ROOF_NEAR.lead, cut.t));
+}
+
+/** Where a sled that left a short cut the hard way is stood again: the end of it that it came on by. */
+export function riverCutMouth(index: number, way: 1 | -1): { pos: Vec; tangent: Vec } {
+  const pts = RIVER_CUTS[index].points;
+  const p = pts[way === 1 ? 12 : pts.length - 13];
+  return { pos: { x: p.x, y: p.y }, tangent: { x: p.tx, y: p.ty } };
+}
+
+/** The height of the snow at a point of the gorge. With `holes` false the trestle's deck is whole: what a sled's runners are on until it is through one. */
+export function riverHeight(x: number, y: number, holes = true): number {
   const fix = riverRoadAt(x, y);
   const d = fix.d;
   let h = country(x, y, fix);
@@ -534,6 +659,8 @@ export function riverHeight(x: number, y: number): number {
       const k = (1 - smoothstep(C.soft, C.wall, cut.d)) * smoothstep(R.shoulder - 6, R.timber + 30, d);
       let level = cutLevel(cut);
       if (C.kind === 'bridge') level += R.planks.high * Math.sin((TAU * cut.t) / R.planks.every) * smoothstep(120, 200, Math.min(cut.t, cut.of - cut.t));
+      // Where the planks are gone there is no deck: the drop under it, as far as the gorge is open there.
+      if (holes && C.kind === 'bridge' && gapIn(cut, x, y)) level = Math.min(level, Math.max(h, level - R.planks.drop));
       h += (level - h) * k;
     }
     open = smoothstep(C.soft, C.wall + 20, cut.d);
@@ -669,7 +796,7 @@ export const RIVER_TERRAIN: RegionTerrain = {
 
 export function riverSledWorld(solid: (from: Vec, to: Vec) => SnowmobileSolid | null): SnowmobileWorld {
   return {
-    heightAt: riverHeight,
+    heightAt: (x, y) => riverHeight(x, y, false),
     snowAt: riverSnow,
     solid,
     blocked: (_from, to) => {

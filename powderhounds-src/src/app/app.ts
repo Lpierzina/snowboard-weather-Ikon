@@ -36,6 +36,9 @@ import { enterRegion } from '../sim/region';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
+import { HAZARD_TICK, PLANKS, planksCrossed, riverLevel, tunnelEcho } from './night-sound';
+import { hazardBlink } from '../sim/night-road';
+import { RIVER_ROAD, riverCutAt, riverGap, underRoof } from '../sim/river-road';
 import { Sound } from './audio';
 import type { CameraSubject, HeliShotStage, LeadCameraMode, SnowcatCameraMode } from './camera';
 import {
@@ -272,6 +275,8 @@ export class App {
    * a shift, pausing or changing view never brings it back.
    */
   title = true;
+  /** For the browser checks: the hazard lights held on and not flashing, so a picture can be taken of them lit. */
+  holdLights = false;
   view: View = 'ops';
   selection: { zone: ZoneId | null; landmark: LandmarkId | null } = { zone: null, landmark: null };
   targeting: Targeting = null;
@@ -792,6 +797,43 @@ export class App {
     if (this.dayOff && this.attempt(this.dayOff.replayRun())) this.padHud = false;
   }
 
+  private trestleAt: number | null = null;
+  private plankAt = 0;
+  private hazardWas = false;
+
+  /**
+   * The Night Avalanche's own sounds, each frame: the river as near as it is, the trestle's planks as the sled
+   * crosses them, and the click of the buried car's hazard lights when whoever is played is close enough to hear it.
+   */
+  private nightSounds(night: boolean, onRoad: boolean, under: number): void {
+    if (!night) {
+      this.sound.setRiver(0);
+      this.trestleAt = null;
+      return;
+    }
+    const s = this.sim.state;
+    const hd = this.heli?.hd;
+    const ear = onRoad || !this.playingMoxie ? s.player.pos : s.moxie.pos;
+    this.sound.setRiver(riverLevel(riverGap(ear.x, ear.y)) * tunnelEcho(under).river);
+    // Planks: one knock for each crossed, harder the faster.
+    const cut = onRoad && !hd?.road?.fell ? riverCutAt(ear.x, ear.y) : null;
+    const span = RIVER_ROAD.cuts[cut?.cut ?? 0];
+    const deck = cut && span.kind === 'bridge' && cut.d <= span.soft && riverGap(ear.x, ear.y) < RIVER_ROAD.river.at ? cut.t : null;
+    if (deck !== null && this.trestleAt !== null && planksCrossed(this.trestleAt, deck) > 0 && this.now - this.plankAt >= 1 / PLANKS.most && s.snowmobile.motion?.status !== 'airborne') {
+      this.plankAt = this.now;
+      this.sound.plank(deck, (hd?.road?.speed ?? 0) / 220);
+    }
+    this.trestleAt = deck;
+    // The relay under the dash: heard close to, quieter still through the snow.
+    const lit = hd?.stage === 'descent' ? hd.point?.victims.find((v) => v.tell === 'lights') : undefined;
+    const on = hazardBlink(this.now) > 0.5;
+    if (lit && on !== this.hazardWas) {
+      const far = dist(ear, lit.hole);
+      if (far < HAZARD_TICK.earshot) this.sound.play(on ? 'hazard-on' : 'hazard-off', (1 - far / HAZARD_TICK.earshot) * (lit.outAt !== null ? 1 : 0.45));
+    }
+    this.hazardWas = on;
+  }
+
   private recordDayRuns(): void {
     const day = this.sim.state.dayOff;
     if (!day) return;
@@ -963,7 +1005,10 @@ export class App {
     // The fast sled's engine: heard for as long as it is on the valley road, driven, in a scene or waiting for Moxie.
     const road = this.heli?.hd.road;
     const onRoad = !!road && (this.heli?.hd.stage === 'road-out' || this.heli?.hd.stage === 'road-back') && s.phase !== 'debrief';
-    this.sound.setSledEngine(onRoad && road && !s.paused && !this.title ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, over: road.over, dt: dt * this.speed } : null);
+    const night = this.heli?.hd.region === 'river' && s.phase !== 'debrief' && !s.paused && !this.title;
+    const under = night && onRoad ? underRoof(s.player.pos.x, s.player.pos.y) : 0;
+    this.sound.setSledEngine(onRoad && road && !s.paused && !this.title && !road.fell ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, over: road.over, dt: dt * this.speed, tunnel: under } : null);
+    this.nightSounds(night, onRoad, under);
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();
@@ -1900,6 +1945,7 @@ export class App {
         break;
       case 'snowmobile':
         if (event.cue === 'shovel') this.sound.play('dig');
+        else if (event.cue === 'plunge') this.sound.play('plunge');
         else if (event.cue === 'tow-attached') this.sound.play('click');
         else if (event.cue === 'tow-complete') this.sound.play('good');
         break;
@@ -1921,7 +1967,9 @@ export class App {
         // A whistle, a shout or a crackle from under the snow is as loud as whoever is played hears it: the sim has
         // already worked that out, Moxie's ears or a person's. The rest is the rescue's own news.
         if (event.cue === 'whistle' || event.cue === 'voice' || event.cue === 'radio') {
-          this.sound.play(event.cue === 'whistle' ? 'buried-whistle' : event.cue === 'voice' ? 'buried-shout' : 'buried-radio', 0.25 + 0.75 * event.strength);
+          // From a buried car it is the car's own: its horn, a phone ringing in it, shouting and fists on the roof.
+          const cars = !!this.heli?.hd.point?.cars;
+          this.sound.play(event.cue === 'whistle' ? (cars ? 'car-horn' : 'buried-whistle') : event.cue === 'voice' ? (cars ? 'car-shout' : 'buried-shout') : cars ? 'car-phone' : 'buried-radio', 0.25 + 0.75 * event.strength);
         } else if (event.cue === 'dig') {
           // One shovelful sounds at a time, however many shovels are going.
           if (this.now - this.lastDigSound > 0.55) {

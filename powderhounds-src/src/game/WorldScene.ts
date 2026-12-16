@@ -57,7 +57,8 @@ import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chas
 import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
 import { lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
-import { darkAt } from '../sim/night-road';
+import { darkAt, hazardGlow } from '../sim/night-road';
+import { RIVER_ROAD, nearRoof, riverCutAt, riverHeight, underRoof } from '../sim/river-road';
 import { FlightEase } from './chase/flight-ease';
 import { FigureBatch } from './chase/rider-mesh';
 import { squirrelMesh } from './chase/squirrel-mesh';
@@ -468,6 +469,8 @@ const EVERYWHERE = { x: -1e6, y: -1e6, right: 1e6, bottom: 1e6 } as const;
  * (`maxLow` and `rangeLow` on low detail), with their stitching and patches when nearer the camera than `trim`.
  */
 const FIGURES = { range: 700, rangeLow: 320, max: 10, maxLow: 5, trim: 300 } as const;
+/** Under the tunnel's roof: how far the Lead's camera is brought down from its usual pitch, to be inside with the sled. */
+const TUNNEL_SHOT = { pitch: 0.36, closer: 0.4 } as const;
 const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor: 1.2, clearFor: 0.35, reopen: 8, dim: 1.6 } as const;
 /**
  * The snowcat as the camera outside it needs it: the sphere that holds all of it, which the camera stays out of, and
@@ -476,7 +479,7 @@ const CHASE = { swoop: 0.9, handover: 0.34, flakes: 9, sprites: 1700, blockedFor
 const CAT_SHOT = { ...SNOWCAT.bound, frame: 104 } as const;
 
 const EMPTY_CHASE = {
-  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, night: 0, lamp: 0, samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
+  drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, night: 0, lamp: 0, beacon: 0, beaconWide: 0, beaconAt: [0, 0] as [number, number], samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
   active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, tip: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
 };
 /** Height of a closure rope above the snow. */
@@ -593,6 +596,10 @@ export class WorldScene extends Phaser.Scene {
   /** Night over the Classic map on the Night Avalanche: dark everywhere but the pool of the sled's headlight or a head-torch. */
   private nightShade: Phaser.GameObjects.Image | null = null;
   nightShown = 0;
+  /** 0..1: how far the sled is under the tunnel's roof, eased, for the camera, the snow in the air and the engine's echo. */
+  underRoof = 0;
+  /** The same with warning of it: what the camera goes by, so it is down before the mouth is. */
+  nearRoof = 0;
   private flurryCanvas: HTMLCanvasElement | null = null;
   /** The light snow the sled drives into on the Valley Road, streaking with its speed: see speed-snow.ts. */
   private speedCanvas: HTMLCanvasElement | null = null;
@@ -1367,6 +1374,10 @@ export class WorldScene extends Phaser.Scene {
         // A glance behind is a look, not a reframing: the group is framed for the way the camera will be looking again.
         group = groupFrame(p.pos, heading + (view.glancing ? 0 : view.orbit) + chase.rig.swing, this.nearbyRiders);
       }
+      // Under the tunnel's roof the camera comes down behind the sled, inside with it.
+      const onRiver = driving && s.heliDrop?.region === 'river';
+      this.underRoof = onRiver ? underRoof(p.pos.x, p.pos.y) : 0;
+      this.nearRoof += ((onRiver ? nearRoof(p.pos.x, p.pos.y) : 0) - this.nearRoof) * (1 - Math.exp(-dt * 9));
       chase.rig.step({
         dt,
         width: this.scale.width,
@@ -1375,7 +1386,8 @@ export class WorldScene extends Phaser.Scene {
         pos: outside ? s.cat.pos : lead ? seatAt ?? p.pos : m.pos,
         heading: follow ? heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
         speed,
-        jump: outside ? 0 : lead ? chairClearance ?? motion?.clearance ?? riding?.air?.height ?? 0 : jump,
+        // Beside a hole in the trestle, and down one, the camera stays with the deck: the drawn snow dips there and the sled's runners do not.
+        jump: outside ? 0 : lead ? chairClearance ?? (motion ? motion.clearance + this.deckOver(p.pos, chase.ground) : null) ?? riding?.air?.height ?? 0 : jump,
         orbit: follow ? view.orbit : played ? d.cameraYaw : 0,
         distance: !follow && played ? d.cameraDistance : undefined,
         tilt: !follow && played ? d.cameraPitch : undefined,
@@ -1383,9 +1395,9 @@ export class WorldScene extends Phaser.Scene {
           groupRoom: 0, groupSide: 0, groupAhead: 0, pitch: view.pitch, bank: 0, direct: true, vehicle: 1, machine: CAT_SHOT,
           distance: app.settings.gamepad.followDistance,
         } : lead ? {
-          groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: view.pitch,
+          groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: view.pitch - TUNNEL_SHOT.pitch * this.nearRoof,
           bank: driving ? 0 : (p.ride?.lean ?? 0) * 0.028, direct: true, vehicle: driving ? 1 : 0,
-          distance: app.settings.gamepad.followDistance,
+          distance: app.settings.gamepad.followDistance * (1 - TUNNEL_SHOT.closer * this.nearRoof),
           ...(riding && p.ride ? { ride: { travel: p.ride.heading, tuck: riding.tuck, compression: riding.compression } } : {}),
         } : undefined,
         reduced,
@@ -1505,16 +1517,18 @@ export class WorldScene extends Phaser.Scene {
     const recoveryTow = s.snowmobile.recovery?.rope.hitched;
     const dig = s.player.channel?.kind === 'shovel-snowmobile' ? s.player.channel : null;
     const sledInView = (mounted || this.snowmobile.visible) && dist(at, sled.pos) < CHASE.sprites;
+    // Through the trestle: nose down into the hole it went through.
+    const fell = s.heliDrop?.road?.fell ? clamp(s.heliDrop.road.fell.t * 4, 0, 1) : 0;
     const pose: SnowmobilePose | null = sledInView ? {
       id: parked ? 'tomas-parked' : 'lead',
       x: sled.pos.x, y: sled.pos.y,
       heading: parked ? 0 : Math.atan2(s.snowmobile.facing.y, s.snowmobile.facing.x),
       speed: mounted || recoveryTow ? motion?.forward ?? 0 : 0, rider: mounted ? 'lead' : null,
-      roll: parked || !motion ? undefined : motion.status === 'tipped' ? motion.tipped * 1.48 : clamp(motion.roll, -.68, .68),
-      pitch: parked || !motion ? undefined : clamp(motion.pitch, -.66, .66),
+      roll: parked || !motion ? undefined : fell ? 0.5 * fell : motion.status === 'tipped' ? motion.tipped * 1.48 : clamp(motion.roll, -.68, .68),
+      pitch: parked || !motion ? undefined : fell ? -0.66 * fell : clamp(motion.pitch, -.66, .66),
       ...leadSnowmobileLoad(parked ? undefined : motion, mounted, dig ? dig.elapsed / dig.duration : 0),
       wheelie: mounted && !parked ? motion?.wheelie ?? 0 : 0,
-      steering: mounted ? motion?.steer : 0, airHeight: mounted ? motion?.clearance : 0,
+      steering: mounted ? motion?.steer : 0, airHeight: mounted ? (motion?.clearance ?? 0) + (fell ? 0 : this.deckOver(sled.pos, ground)) : 0,
       throttle: mounted ? motion?.throttle : 0, brake: mounted ? motion?.brake : 0,
       powder: motion?.snow === 'deep' ? 1 : motion?.snow === 'soft' ? .5 : 0,
       impact: mounted && app.now - this.sledImpactAt < .16 ? this.sledImpact : 0,
@@ -1591,8 +1605,10 @@ export class WorldScene extends Phaser.Scene {
       dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
       light: this.daylightNow(dt),
       lamp: this.lampNow(at, ground, lead, heading),
+      beacon: this.beaconNow(at, ground),
       haze: craft ? this.heliShot.haze : 1,
-      flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count,
+      // No snow falls in the tunnel.
+      flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count * (1 - this.underRoof),
       flakeSize: blizzard.size,
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
       subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow, through: !craft && !cat && !lead },
@@ -1627,6 +1643,27 @@ export class WorldScene extends Phaser.Scene {
     const x = at.x + Math.cos(heading) * lamp.ahead;
     const y = at.y + Math.sin(heading) * lamp.ahead;
     return { x, y, h: ground(x, y) + 8, radius: lamp.radius, strength: lamp.strength, reach: lamp.reach };
+  }
+
+  /** On the trestle: how far the deck a sled's runners are on stands over the snow as it is drawn there, which dips at the holes. Nothing anywhere else. */
+  private deckOver(at: Vec, ground: (x: number, y: number) => number): number {
+    if (this.app.sim.state.heliDrop?.region !== 'river') return 0;
+    const cut = riverCutAt(at.x, at.y);
+    if (!cut || RIVER_ROAD.cuts[cut.cut].kind !== 'bridge' || cut.d > RIVER_ROAD.cuts[cut.cut].wall) return 0;
+    return Math.max(0, riverHeight(at.x, at.y, false) - ground(at.x, at.y));
+  }
+
+  /** The buried car with its hazard lights going: their glow on the snow this frame, dim from under it and bright once it is dug out. */
+  private beaconNow(at: Vec, ground: (x: number, y: number) => number): { x: number; y: number; h: number; radius: number; strength: number } | null {
+    const hd = this.app.heli?.hd;
+    const p = hd?.point;
+    if (!p?.cars || hd?.region !== 'river') return null;
+    const v = p.victims.find((q) => q.tell === 'lights');
+    if (!v || dist(at, v.hole) > 1400) return null;
+    // Still, for anybody who has asked for less motion: lit and not flashing.
+    const glow = hazardGlow(this.app.settings.reducedMotion || this.app.holdLights ? 0.2 : this.animT, v.outAt !== null ? 1 : v.dig);
+    const dark = this.daylight?.night ?? darkAt(p.seconds);
+    return { x: v.hole.x, y: v.hole.y, h: ground(v.hole.x, v.hole.y) + 3, radius: glow.radius, strength: glow.strength * (0.35 + 0.65 * dark) };
   }
 
   /**
@@ -3011,7 +3048,7 @@ export class WorldScene extends Phaser.Scene {
         setFrame: (img, name) => this.setFrame(img, name),
         seen: (facing) => this.seenFacing(facing),
       });
-      this.pointView.sync({ point, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion });
+      this.pointView.sync({ point, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion || app.holdLights });
       app.perf.point = { ...this.pointView.drawn, ground: wild && point.inSight, solid: this.chasing ? this.rescueSolids : 0 };
     } else if (this.pointView) {
       this.pointView.clear();
@@ -5996,7 +6033,8 @@ export class WorldScene extends Phaser.Scene {
         .setAlpha(cloud * 0.16 * (1 - map * 0.66));
     });
 
-    const active = snowParticleCount(FLAKES, s.weather, this.quality, this.app.settings.terrain === 'low', reduced, map);
+    // In the follow camera under the tunnel's roof nothing falls across the picture either.
+    const active = snowParticleCount(FLAKES, s.weather, this.quality, this.app.settings.terrain === 'low', reduced, map) * (this.chasing ? 1 - this.underRoof : 1);
     const wind = (30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     this.flakes.forEach((flake, i) => {
@@ -6111,7 +6149,7 @@ export class WorldScene extends Phaser.Scene {
     const road = hd?.road;
     const motion = s.snowmobile.motion;
     const driving = !!road && !!motion && (hd?.stage === 'road-out' || hd?.stage === 'road-back') && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
-    this.speedShow += ((driving ? this.chaseMix : 0) - this.speedShow) * Math.min(1, dt * 4 + (driving ? 0 : 1));
+    this.speedShow += ((driving ? this.chaseMix * (1 - this.underRoof) : 0) - this.speedShow) * Math.min(1, dt * 4 + (driving ? 0 : 1));
     const on = this.speedShow > 0.01 && !!road && !!motion;
     if ((canvas.style.display !== 'none') !== on) canvas.style.display = on ? 'block' : 'none';
     if (!on || !road || !motion) return;

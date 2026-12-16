@@ -184,6 +184,14 @@ try {
     get seed() {
       return app.seed;
     },
+    /** The sounds that have been played, most recent last: the checks cannot hear, but they can read this. */
+    get heard() {
+      return [...app.sound.heard];
+    },
+    /** Hold the hazard lights on, for a picture of them lit. */
+    set holdLights(on: boolean) {
+      app.holdLights = on;
+    },
     /** True while the opening screen is up. */
     get title() {
       return app.title;

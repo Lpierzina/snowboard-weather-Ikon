@@ -5242,6 +5242,23 @@ export class HeliDropSim extends MissionSim {
     } else if (this.leadAcceptsInput() && !s.paused) {
       input = this.sledInput ?? sledAssist(p.pos, sled.facing, motion.speed, this.input, null, false);
     } else input = { throttle: 0, brake: 0.4, steer: 0 };
+    if (road.fell) {
+      // Through the trestle: nothing to drive until it is stood at the end of the planks again. The clock does not wait.
+      road.fell.t += dt;
+      road.speed = road.throttle = road.over = road.accel = 0;
+      road.airborne = false;
+      if (way === 1) road.out += dt;
+      else road.back += dt;
+      if (road.fell.t >= (this.course.fall ?? 2)) {
+        const mouth = this.course.cutMouth?.(road.fell.cut, way);
+        road.fell = null;
+        this.seatRoadSled(road.s, way, mouth);
+        road.s = this.course.wayAt(this.state.player.pos.x, this.state.player.pos.y).s;
+        this.emit({ kind: 'snowmobile', cue: 'recovered', at: { ...this.state.player.pos }, strength: 0.6 });
+        this.toast('Hauled out. Back at the end of the trestle', 'info');
+      }
+      return;
+    }
     const was = motion.status;
     // Down, or wedged in the timber going nowhere: the sled is stood back on the road, and the time is what it costs.
     const here = this.course.wayAt(motion.x, motion.y);
@@ -5265,6 +5282,17 @@ export class HeliDropSim extends MissionSim {
     for (const e of events) this.roadSledEvent(e);
     const fix = this.course.wayAt(motion.x, motion.y);
     road.s = fix.s;
+    // Planks gone under the runners: only a sled in the air crosses a hole in the trestle.
+    if (!scene && fix.on === 'cut' && motion.status !== 'airborne' && motion.clearance < 2 && this.course.gapAt?.(motion.x, motion.y)) {
+      road.fell = { t: 0, cut: fix.cut, at: { x: motion.x, y: motion.y } };
+      road.plunges++;
+      road.resets++;
+      this.emit({ kind: 'snowmobile', cue: 'plunge', at: { x: motion.x, y: motion.y }, strength: Math.min(1, 0.5 + motion.speed / 300) });
+      this.toast('Through the trestle! The planks are gone on that side', 'warn');
+      this.say('Lead', road.plunges === 1 ? 'Planks! Hold on, Moxie!' : 'The gap again. Other side of the deck, other side!', 'warn');
+      this.log('crew', `The sled went through a gap in the old trestle (${road.plunges}).`);
+      return;
+    }
     if (dt > 0) road.accel += ((motion.speed - road.speed) / dt - road.accel) * Math.min(1, dt * 6);
     road.speed = motion.speed;
     road.over = motion.overboost;

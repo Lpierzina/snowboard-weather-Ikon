@@ -9,6 +9,7 @@ import type { App } from '../src/app/app';
 import { lampFor, lightTerms, nightDaylight } from '../src/game/chase/daylight';
 import { carFigure, tellFigure } from '../src/game/chase/rescue-figures';
 import { cutSpans } from '../src/game/river-view';
+import { RIVER_ROOF, buildRiverField, buildRiverStructures } from '../src/game/chase/river-site';
 import { dist } from '../src/sim/geometry';
 import { HeliDropSim, riverPointWorld } from '../src/sim/heli-drop';
 import { heliGuests } from '../src/sim/heli-drop-plan';
@@ -17,8 +18,8 @@ import type { PointState } from '../src/sim/point-rescue';
 import { courseOf, isRoadRegion, onRescueGround, RIVER_COURSE } from '../src/sim/road-course';
 import { ROAD_RUN, roadWeather, type RoadState } from '../src/sim/road-run';
 import {
-  RIVER_CUTS, RIVER_END, RIVER_LENGTH, RIVER_ROAD, RIVER_START, RIVER_TERRAIN, cliffShare, inRiver, riverCutAt, riverHeight, riverPilot, riverRoadAt, riverRoadPoint, riverSnow, riverSpot,
-  riverWalkable, riverWayAt,
+  RIVER_CUTS, RIVER_END, RIVER_LENGTH, RIVER_ROAD, RIVER_START, RIVER_TERRAIN, cliffShare, inRiver, riverCutAt, riverCutMouth, riverHeight, riverPilot, riverPlankGap, riverPlankGaps, riverRoadAt, riverRoadPoint, riverRoof, riverSnow, riverSpot,
+  riverWalkable, riverWayAt, trestleLine, nearRoof, underRoof, ROOF_NEAR,
 } from '../src/sim/river-road';
 import { HELI_NIGHT_SEED, HELI_ROAD_SEED, SCENARIOS, isNightDay, isPointDay, isRoadDay } from '../src/sim/scenario';
 import { SNOWMOBILE_MODE, type SnowmobileInput } from '../src/sim/snowmobile';
@@ -366,35 +367,159 @@ describe('the night avalanche', () => {
     expect(hd.region).toBe('river');
   }, 60_000);
 
+  /** A hand that takes both short cuts. `keep` is whether it moves over for the trestle's missing planks. */
+  const dare = (sim: HeliDropSim, taken: Set<number>, keep: boolean) => (auto: SnowmobileInput): SnowmobileInput => {
+    const m = sim.state.snowmobile.motion!;
+    const fix = riverWayAt(m.x, m.y);
+    const cut = RIVER_CUTS.find((c) => fix.s > c.from - 200 && fix.s < c.to + 60);
+    const on = riverCutAt(m.x, m.y);
+    // The road's own hand again once the short cut has put the sled back on the road.
+    if (!cut || (fix.on === 'road' && fix.s > cut.to - 120)) return auto;
+    if (on && fix.on === 'cut') taken.add(on.cut);
+    const now = on && fix.s >= cut.from - 5 ? on.t : 0;
+    const ahead = Math.min(cut.length, now + (cut.kind === 'bridge' ? 60 + 0.4 * m.speed : 40 + 0.25 * m.speed));
+    const aim = cut.points[Math.min(cut.points.length - 1, Math.round(ahead / RIVER_ROAD.spacing))];
+    const left = keep && cut.kind === 'bridge' ? trestleLine(ahead) : 0;
+    let turn = Math.atan2(aim.y - aim.tx * left - m.y, aim.x + aim.ty * left - m.x) - m.heading;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    const most = cut.kind === 'bridge' ? 210 : 230;
+    return { throttle: m.speed > most ? 0 : 1, brake: m.speed > most + 30 ? 0.6 : 0, steer: Math.max(-1, Math.min(1, turn * 2.6)) };
+  };
+
   it('lets a sled that dares take the trestle and the tunnel, and get there sooner for it', () => {
     const plain = new HeliDropSim(HELI_NIGHT_SEED);
     skip(plain);
     drive(plain, 1);
     const sim = new HeliDropSim(HELI_NIGHT_SEED);
-    const s = sim.state;
     skip(sim);
     const taken = new Set<number>();
-    drive(sim, 1, (auto) => {
-      const m = s.snowmobile.motion!;
-      const fix = riverWayAt(m.x, m.y);
-      const cut = RIVER_CUTS.find((c) => fix.s > c.from - 200 && fix.s < c.to + 60);
-      const on = riverCutAt(m.x, m.y);
-      // The road's own hand again once the short cut has put the sled back on the road.
-      if (!cut || (fix.on === 'road' && fix.s > cut.to - 120)) return auto;
-      if (on && fix.on === 'cut') taken.add(on.cut);
-      const now = on && fix.s >= cut.from - 5 ? on.t : 0;
-      const ahead = Math.min(cut.length, now + 40 + 0.25 * m.speed);
-      const aim = cut.points[Math.min(cut.points.length - 1, Math.round(ahead / RIVER_ROAD.spacing))];
-      let turn = Math.atan2(aim.y - m.y, aim.x - m.x) - m.heading;
-      while (turn > Math.PI) turn -= Math.PI * 2;
-      while (turn < -Math.PI) turn += Math.PI * 2;
-      return { throttle: m.speed > 230 ? 0 : 1, brake: m.speed > 260 ? 0.6 : 0, steer: Math.max(-1, Math.min(1, turn * 2.6)) };
-    });
+    drive(sim, 1, dare(sim, taken, true));
     expect(sim.hd.stage).toBe('descent');
     expect([...taken].sort()).toEqual([0, 1]);
     expect(road(sim).resets).toBe(0);
+    expect(road(sim).plunges).toBe(0);
     expect(road(sim).out).toBeLessThan(road(plain).out - 4);
   }, 60_000);
+
+  it('drops a sled that holds the middle of the trestle through the first gap, and stands it back at the end it came on by', () => {
+    const sim = new HeliDropSim(HELI_NIGHT_SEED);
+    const s = sim.state;
+    skip(sim);
+    const events: string[] = [];
+    sim.drainEvents();
+    const hand = dare(sim, new Set(), false);
+    const r = road(sim);
+    for (let t = 0; t < 200 && !r.fell; t += FRAME) {
+      const m = s.snowmobile.motion!;
+      sim.setSnowmobileControls(hand(riverPilot(s.player.pos, m.heading, m.speed, 1, 1)));
+      sim.step(FRAME);
+    }
+    for (const e of sim.drainEvents()) if (e.kind === 'snowmobile') events.push(e.cue);
+    expect(r.fell).not.toBeNull();
+    expect(r.fell!.cut).toBe(0);
+    expect(riverPlankGap(r.fell!.at.x, r.fell!.at.y)).toBe(true);
+    expect(events).toContain('plunge');
+    expect(r.plunges).toBe(1);
+    expect(r.resets).toBe(1);
+    // Nobody is thrown and nobody is hurt: Moxie is on the back when it is stood up again.
+    expect(r.tossed).toBe(0);
+    const before = r.out;
+    for (let t = 0; t < 10 && r.fell; t += FRAME) sim.step(FRAME);
+    expect(r.fell).toBeNull();
+    expect(r.out - before).toBeGreaterThan(RIVER_ROAD.planks.fall - 0.1);
+    expect(s.moxie.aboard).toBe(true);
+    const mouth = riverCutMouth(0, 1);
+    expect(dist(s.player.pos, mouth.pos)).toBeLessThan(2);
+    expect(riverPlankGap(s.player.pos.x, s.player.pos.y)).toBe(false);
+    expect(sim.hd.stage).toBe('road-out');
+  }, 60_000);
+
+  it('has every gap leave the other half of the deck whole, and the road itself none', () => {
+    const gaps = riverPlankGaps();
+    expect(gaps.length).toBe(RIVER_ROAD.planks.gaps.length);
+    const bridge = RIVER_CUTS[0];
+    for (const g of RIVER_ROAD.planks.gaps) {
+      const p = bridge.points[Math.round(g.at / RIVER_ROAD.spacing)];
+      const at = (left: number) => ({ x: p.x + p.ty * left, y: p.y - p.tx * left });
+      expect(riverPlankGap(at(12 * g.side).x, at(12 * g.side).y)).toBe(true);
+      expect(riverPlankGap(at(0).x, at(0).y)).toBe(true);
+      for (const left of [-6, -10, -20]) expect(riverPlankGap(at(left * g.side).x, at(left * g.side).y)).toBe(false);
+      // Drawn open, and whole to a sled's runners until it is through.
+      expect(riverHeight(at(12 * g.side).x, at(12 * g.side).y)).toBeLessThan(riverHeight(at(-10 * g.side).x, at(-10 * g.side).y) - 30);
+      expect(Math.abs(riverHeight(at(12 * g.side).x, at(12 * g.side).y, false) - riverHeight(at(-10 * g.side).x, at(-10 * g.side).y))).toBeLessThan(3);
+      expect(trestleLine(g.at) * g.side).toBeLessThan(-8);
+    }
+    for (let k = 0; k < 400; k++) {
+      const at = riverRoadPoint((RIVER_LENGTH * k) / 400).pos;
+      expect(riverPlankGap(at.x, at.y)).toBe(false);
+    }
+  });
+
+  it('has a roof on the tunnel: rock overhead from one mouth to the other, and none over the trestle or the road', () => {
+    const roof = riverRoof();
+    const cut = RIVER_CUTS[roof.cut];
+    expect(cut.kind).toBe('tunnel');
+    const a = cut.points[roof.from].t;
+    const b = cut.points[roof.to].t;
+    // Most of the cut is under it: a tunnel, and not a porch at each end.
+    expect(b - a).toBeGreaterThan(cut.length * 0.5);
+    const mid = cut.points[Math.round((roof.from + roof.to) / 2)];
+    expect(underRoof(mid.x, mid.y)).toBe(1);
+    for (let i = roof.from + 3; i <= roof.to - 3; i++) {
+      const p = cut.points[i];
+      expect(underRoof(p.x, p.y)).toBeGreaterThan(0.5);
+      // And the mountain really is over it there: higher than the roof on both sides of the slot.
+      const wall = RIVER_ROAD.cuts[roof.cut].wall + 30;
+      const floor = riverHeight(p.x, p.y);
+      for (const k of [-1, 1]) expect(riverHeight(p.x - p.ty * k * wall, p.y + p.tx * k * wall) - floor).toBeGreaterThanOrEqual(RIVER_ROAD.roof.high + RIVER_ROAD.roof.over);
+    }
+    expect(underRoof(cut.points[2].x, cut.points[2].y)).toBe(0);
+    expect(underRoof(cut.points[cut.points.length - 3].x, cut.points[cut.points.length - 3].y)).toBe(0);
+    for (const p of RIVER_CUTS[0].points) expect(underRoof(p.x, p.y)).toBe(0);
+    for (let k = 0; k <= 300; k++) {
+      const at = riverRoadPoint((RIVER_LENGTH * k) / 300).pos;
+      if (!riverCutAt(at.x, at.y)) expect(underRoof(at.x, at.y)).toBe(0);
+    }
+  });
+
+  it('warns the follow camera before the roof and holds it down a boom’s length after', () => {
+    const roof = riverRoof();
+    const cut = RIVER_CUTS[roof.cut];
+    const a = cut.points[roof.from].t;
+    const b = cut.points[roof.to].t;
+    const at = (t: number) => cut.points[Math.max(0, Math.min(cut.points.length - 1, Math.round(t / RIVER_ROAD.spacing)))];
+    for (const p of cut.points) expect(nearRoof(p.x, p.y)).toBeGreaterThanOrEqual(underRoof(p.x, p.y) - 1e-9);
+    // Down before the mouth, and still down with the sled 250 past the far one: the camera is behind it.
+    for (const t of [a - ROOF_NEAR.set + 14, a, (a + b) / 2, b, b + ROOF_NEAR.set - 14]) {
+      if (t < 0 || t > cut.length) continue;
+      expect(nearRoof(at(t).x, at(t).y)).toBeGreaterThan(0.97);
+    }
+    expect(ROOF_NEAR.set).toBeGreaterThan(240);
+    if (b + ROOF_NEAR.lead + 30 < cut.length) expect(nearRoof(at(b + ROOF_NEAR.lead + 30).x, at(b + ROOF_NEAR.lead + 30).y)).toBe(0);
+    for (const p of RIVER_CUTS[0].points) expect(nearRoof(p.x, p.y)).toBe(0);
+  });
+
+  it('builds the roof as something the follow camera cannot be inside: a solid over every length of the tunnel', () => {
+    const built = buildRiverStructures(buildRiverField());
+    const roof = riverRoof();
+    const cut = RIVER_CUTS[roof.cut];
+    let covered = 0;
+    let asked = 0;
+    for (let i = roof.from + 2; i <= roof.to - 2; i++) {
+      const p = cut.points[i];
+      const floor = riverHeight(p.x, p.y);
+      asked++;
+      const over = built.cameraSolids.some((s) => p.x >= s.x0 && p.x <= s.x1 && p.y >= s.y0 && p.y <= s.y1 && s.lo >= floor + RIVER_ROAD.roof.high - 12 && s.hi > s.lo);
+      if (over) covered++;
+      // Nothing solid in the way of the sled itself: the roof starts well over a rider's head.
+      for (const s of built.cameraSolids) {
+        if (p.x >= s.x0 && p.x <= s.x1 && p.y >= s.y0 && p.y <= s.y1 && s.hi > floor + 4) expect(s.lo).toBeGreaterThan(floor + 50);
+      }
+    }
+    expect(covered).toBe(asked);
+    expect(RIVER_ROOF.lid).toBeGreaterThan(0);
+  });
 
   it('leaves the valley road run as it was', () => {
     const sim = new HeliDropSim(HELI_ROAD_SEED);
