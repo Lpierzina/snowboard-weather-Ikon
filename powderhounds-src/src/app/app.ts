@@ -5,7 +5,7 @@
 // touch one. It never changes mission state itself and never reads the
 // simulation's hidden truth.
 
-import { touchSledInput } from './touch';
+import { assistedSled, touchSledInput } from './touch';
 import { planDrive } from '../sim/autopilot';
 import type { Vec } from '../sim/geometry';
 import { clamp, closestPointOnPolyline, dist, length } from '../sim/geometry';
@@ -437,6 +437,8 @@ export class App {
   private noseSet = false;
   /** The Gas pedal on a touchscreen is held down. */
   holdGas = false;
+  /** On a touchscreen the fast sled's gas holds itself open and the sled leans into the road's bends: on until it is turned off. */
+  autoGas = true;
   /** What the scene measured last frame, for the playground's readout. View-only. */
   perf = { frameMs: 0, updateMs: 0, quality: 1, spray: 0, trackPoints: 0, wildBuildMs: 0, wildProps: 0, wildDrawn: 0, wildChaseMs: 0, follow: { leftOut: 0, onTop: 0 }, hunt: { squirrels: 0, flags: 0, solid: 0 }, point: { flags: 0, bodies: 0, sleds: 0, loaded: 0, ground: false, solid: 0 } };
   /** The part of the screen where the world shows with no HUD over it, in screen pixels. Set by the HUD. */
@@ -1107,11 +1109,25 @@ export class App {
     return this.inputSource === 'touch' && !!hd?.road && (hd.stage === 'road-out' || hd.stage === 'road-back') && this.sim.state.player.mode === 'snowmobile';
   }
 
+  /** The fast sled under a thumb: the stick and the pedals, and with Auto on the gas held and a lean into the bends. */
+  private touchSled(): { throttle: number; brake: number; steer: number } {
+    const hand = touchSledInput(this.stickRaw.x, this.holdGas, this.holdBrake);
+    if (!this.autoGas) return hand;
+    const hd = this.heli?.hd;
+    const m = this.sim.state.snowmobile.motion;
+    const road = hd?.road;
+    const course = hd ? courseOf(hd.region) : null;
+    if (!hd || !road || !m || !course || road.scene || road.fell) return assistedSled(hand, null, false);
+    const way = hd.stage === 'road-back' ? -1 : 1;
+    const onRoad = course.wayAt(m.x, m.y).on === 'road';
+    return assistedSled(hand, onRoad ? course.pilot({ x: m.x, y: m.y }, m.heading, m.speed, way, 1) : null, true);
+  }
+
   private driveSnowmobile(manual: boolean, pad: boolean, dt: number): void {
     const raw = manual && !pad ? this.moveVector() : ZERO;
     const direct = pad
       ? { throttle: this.pad.rt, brake: this.pad.lt, steer: this.pad.left.x, pivot: this.pad.down(XB.x) }
-      : manual && this.touchPedals ? { ...touchSledInput(this.stickRaw.x, this.holdGas, this.holdBrake), pivot: false }
+      : manual && this.touchPedals ? { ...this.touchSled(), pivot: false }
       : manual && this.inputSource === 'keyboard'
         ? { throttle: Math.max(0, -raw.y), brake: Math.max(0, raw.y, this.keys.has(BRAKE_KEY) ? 1 : 0), steer: raw.x, pivot: this.keys.has('KeyX') }
         : manual && this.holdBrake ? { throttle: 0, brake: 1, steer: 0 } : null;

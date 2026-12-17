@@ -178,7 +178,14 @@ export function moxieDeck(app: App): string {
   const nose = app.dogHold.focus;
   // Over someone, the rules offer the dig whatever her nose is doing: the big button is that, at once.
   const offered = /Investigate/.test(d.interaction);
-  const main = d.digProgress > 0
+  // At a place already marked she digs beside whoever is there: the button says so, and says when she is.
+  const marked = /is marked here|is still under/.test(d.interaction);
+  const helping = /^Digging for /.test(d.interaction);
+  const main = helping
+    ? `<button type="button" class="action action--dog is-held" data-act="dog" data-id="investigate" data-key="dog-main" aria-label="Moxie is digging. Move to stop"><b>Digging</b><small>Move to stop</small></button>`
+    : marked && d.digProgress <= 0
+      ? `<button type="button" class="action action--dog action--now" data-act="dog" data-id="investigate" data-key="dog-main" aria-label="Dig: help dig here"><b>Dig</b><small>Help dig here</small></button>`
+    : d.digProgress > 0
     ? `<button type="button" class="action action--dog" data-act="dog" data-id="cancel" data-key="dog-main" aria-label="Stop pawing"><b>Stop</b><small>Pawing at the snow</small></button>`
     : offered || (nose && !searching(app))
       ? `<button type="button" class="action action--dog${offered ? ' action--now' : ''}" data-act="dog" data-id="investigate" data-key="dog-main" aria-label="Investigate: paw at the snow here"><b>Investigate</b><small>Where the scent is strong</small></button>`

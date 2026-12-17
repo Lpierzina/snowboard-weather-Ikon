@@ -108,6 +108,8 @@ export const POINT = {
     /** Working on her own: how near she noses in before she digs, and how long she digs before it is a find. */
     pin: 15,
     dig: 3,
+    /** Played, stood still at a place already marked: this long and she starts digging it without being asked. */
+    settle: 0.7,
     /** How far ahead of herself she is sent while she searches: it sets her pace. */
     reach: 38,
   },

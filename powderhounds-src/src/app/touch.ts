@@ -41,6 +41,29 @@ export function touchSledInput(stickX: number, gas: boolean, brake: boolean): { 
   return { throttle: gas && !brake ? 1 : 0, brake: brake ? 1 : 0, steer: Math.sign(x) * past ** SLED_STICK.curve };
 }
 
+/**
+ * What a phone adds to the two thumbs, since a thumb on glass is not a handlebar. With Auto on the gas holds itself
+ * open, lifts for a bend the road's own driver would lift for and touches the brake where that driver would; the
+ * Brake pedal still brakes. And the sled leans into the road's bends by itself: `steer` of what the road's driver
+ * would do, never more than `most` of full lock, and less the further the thumb is over, so a thumb hard over is
+ * all the player's. Left alone it will follow an easy road and run wide where the road is hard. On a short cut
+ * there is no help at all (`pilot` null): the trestle and the tunnel are the player's to drive.
+ */
+export const SLED_ASSIST = { steer: 1, most: 0.7 } as const;
+
+export function assistedSled(
+  hand: { throttle: number; brake: number; steer: number },
+  pilot: { throttle: number; brake?: number; steer: number } | null,
+  autoGas: boolean,
+): { throttle: number; brake: number; steer: number } {
+  const lean = pilot ? Math.max(-SLED_ASSIST.most, Math.min(SLED_ASSIST.most, pilot.steer * SLED_ASSIST.steer)) * (1 - Math.min(1, Math.abs(hand.steer))) : 0;
+  const steer = Math.max(-1, Math.min(1, hand.steer + lean));
+  const throttle = hand.brake > 0 ? 0 : autoGas ? (pilot && pilot.throttle <= 0 ? 0 : 1) : hand.throttle;
+  // Coming too fast into a bend with the gas held for you, the brake is touched for you too.
+  const brake = Math.max(hand.brake, autoGas && pilot ? pilot.brake ?? 0 : 0);
+  return { throttle: brake > 0 ? 0 : throttle, brake, steer };
+}
+
 /** The thumb has to leave this fraction of the stick's radius before the patroller moves. */
 export const STICK_DEAD_ZONE = 0.24;
 
