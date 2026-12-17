@@ -594,7 +594,8 @@ export function deck(app: App, trayOpen: boolean): string {
   // The fast sled on the valley road: two pedals under the right thumb, and nothing else to press by mistake.
   if (field && app.touchPedals) {
     return `<div class="deck deck--pedals" role="toolbar" aria-label="Snowmobile pedals">
-      <div class="deck__main"><button type="button" class="action action--brake action--pedal${app.holdBrake ? ' is-held' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to slow down"><b>Brake</b><small>Hold</small></button><button type="button" class="action action--gas action--pedal${app.holdGas ? ' is-held' : ''}" data-act="gas" data-key="gas" aria-label="Gas: hold to go"><b>Gas</b><small>Hold to go</small></button></div>
+      <div class="deck__quick"><button type="button" class="qt${app.autoGas ? ' is-on' : ''}" data-act="auto-gas" data-key="auto-gas" aria-pressed="${app.autoGas}" aria-label="Auto: the gas holds itself and the sled leans into the bends. ${app.autoGas ? 'On' : 'Off'}">${ICON.snowmobile ?? ''}<span class="qt__name">Auto ${app.autoGas ? 'on' : 'off'}</span></button></div>
+      <div class="deck__main"><button type="button" class="action action--brake action--pedal${app.holdBrake ? ' is-held' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to slow down"><b>Brake</b><small>Hold</small></button><button type="button" class="action action--gas action--pedal${app.holdGas || app.autoGas ? ' is-held' : ''}" data-act="gas" data-key="gas" aria-label="${app.autoGas ? 'Gas: held for you. Brake to slow down' : 'Gas: hold to go'}"><b>Gas</b><small>${app.autoGas ? 'Auto' : 'Hold to go'}</small></button></div>
     </div>`;
   }
   const tools = field ? quickTools(s, app.sim.controlPointZoneNear(s.player.pos) !== null) : [];
@@ -1349,7 +1350,10 @@ export function hintCard(app: App): string {
     if (app.sim.state.player.ride) {
       return `<div class="hint hint--touch" role="note"><b>Riding</b><span>Left thumb on the stick to steer: point down the hill for speed, across it to slow. Let go to glide to a stop, or hold <em>Brake</em>.</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
     }
-    return `<div class="hint hint--touch" role="note"><b>Touch controls</b><span>Left thumb on the stick to move. The big button is named for what it does. <em>Tools</em> has every ability, <em>Map</em> has the route.</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
+    const words = app.touchPedals
+      ? 'Left thumb on the bar steers: left and right. The gas holds itself and the sled leans into the bends. <em>Brake</em> slows it. Tap <em>Auto</em> off to work the Gas yourself.'
+      : 'Left thumb on the stick to move. The big button is named for what it does. <em>Tools</em> has every ability, <em>Map</em> has the route.';
+    return `<div class="hint hint--touch" role="note"><b>Touch controls</b><span>${words}</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
   }
   if (app.sim.state.player.ride) {
     return `<div class="hint" role="note"><b>Riding</b><span><kbd>WASD</kbd> steer · <kbd>B</kbd> brake · let go to glide to a stop · <kbd>M</kbd> map · <kbd>Space</kbd> pause · <kbd>H</kbd> every control</span><button type="button" class="link" data-act="hint-ok">Got it</button></div>`;

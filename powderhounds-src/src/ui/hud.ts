@@ -374,7 +374,10 @@ export class Hud {
       const { move, knob } = stickVector(e.clientX - (base.left + radius), e.clientY - (base.top + radius), radius);
       app.stick = move;
       app.stickRaw = { x: Math.max(-1, Math.min(1, (e.clientX - (base.left + radius)) / radius)), y: Math.max(-1, Math.min(1, (e.clientY - (base.top + radius)) / radius)) };
-      this.knob.style.transform = `translate(${knob.x.toFixed(1)}px, ${knob.y.toFixed(1)}px)`;
+      // On the fast sled the stick is a handlebar: the knob goes left and right and nowhere else.
+      const bar = app.touchPedals;
+      const side = Math.max(-radius, Math.min(radius, e.clientX - (base.left + radius)));
+      this.knob.style.transform = bar ? `translate(${side.toFixed(1)}px, 0px)` : `translate(${knob.x.toFixed(1)}px, ${knob.y.toFixed(1)}px)`;
       stick.classList.toggle('is-held', true);
     };
     stick.addEventListener('pointerdown', (e) => {
@@ -782,6 +785,9 @@ export class Hud {
       case 'dog-nose':
         app.toggleDogFocus();
         break;
+      case 'auto-gas':
+        app.autoGas = !app.autoGas;
+        break;
       case 'select-zone':
         app.selectZone(d.zone as ZoneId);
         break;
@@ -897,6 +903,7 @@ export class Hud {
     if (!deckOn || targeting || dog) this.trayOpen = false;
     if (!this.trayOpen) this.trayInfo = false;
     const stickOn = deckOn && !ops;
+    this.stick.classList.toggle('stick--bar', stickOn && app.touchPedals);
     if (this.stick.hidden === stickOn) {
       this.stick.hidden = !stickOn;
       if (!stickOn) this.releaseStick();

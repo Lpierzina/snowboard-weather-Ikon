@@ -156,8 +156,21 @@ for (const size of SIZES) {
     const gas = await page.locator('[data-act="gas"]').boundingBox();
     const brakeBox = await page.locator('.deck--pedals [data-act="brake"]').boundingBox();
     ok(!!gas && !!brakeBox && Math.min(gas.width, gas.height, brakeBox.width, brakeBox.height) >= 48, 'Road: Gas and Brake are pedals a thumb can hold', gas && brakeBox ? `${Math.round(gas.width)}x${Math.round(gas.height)} and ${Math.round(brakeBox.width)}x${Math.round(brakeBox.height)}` : 'missing');
+    // Auto is on from the start and the stick is a bar that goes left and right. One tap turns Auto off, and the
+    // pedals are tried first as they always were; Auto is tried after.
+    ok(await page.evaluate(() => document.querySelector('.stick').classList.contains('stick--bar')), 'Road: the stick is a left-and-right bar');
+    const auto = page.locator('[data-act="auto-gas"]');
+    const autoBox = await auto.boundingBox();
+    ok(!!autoBox && Math.min(autoBox.width, autoBox.height) >= 44, 'Road: the Auto button is big enough for a thumb', autoBox ? `${Math.round(autoBox.width)}x${Math.round(autoBox.height)}` : 'missing');
+    ok(await page.evaluate(() => /Auto on/.test(document.querySelector('.deck--pedals').textContent)), 'Road: Auto is on to begin with');
+    await auto.tap();
+    await page.waitForTimeout(300);
+    ok(await page.evaluate(() => /Auto off/.test(document.querySelector('.deck--pedals').textContent) && /Hold to go/.test(document.querySelector('[data-act="gas"]').textContent)), 'Road: Auto off, and the Gas is held to go again');
+    // It has been under way on Auto since the scene ended: stood at the start again for the pedals' own turn.
+    await page.evaluate(() => { window.__powderhoundsFixture.seatRoadSled(120, 1); });
     const cdp = await ctx.newCDPSession(page);
-    const points = { gas: { x: gas.x + gas.width / 2, y: gas.y + gas.height / 2, id: 2, radiusX: 9, radiusY: 9, force: 1 } };
+    const pedal = (await page.locator('[data-act="gas"]').boundingBox()) ?? gas;
+    const points = { gas: { x: pedal.x + pedal.width / 2, y: pedal.y + pedal.height / 2, id: 2, radiusX: 9, radiusY: 9, force: 1 } };
     const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: Object.values(points) });
     await touch('touchStart');
     // The stick pushed straight up does nothing on its own: it is the pedal that goes.
@@ -171,6 +184,12 @@ for (const size of SIZES) {
     ok(await page.locator('section.heli').count() === 0, 'Road: the mission panel is put away; the road bar says it all');
     ok(await page.locator('.roadhud').count() === 1, 'Road: the road bar is up');
     await thumb('touchEnd', 0);
+    // Auto back on, the sled stood on the road again, and nothing pressed: it goes, and it is still on the road after.
+    await page.evaluate(() => { const sim = window.__powderhoundsFixture; sim.seatRoadSled(1200, 1); });
+    await auto.tap();
+    await page.waitForTimeout(6000);
+    const went = await page.evaluate(() => { const r = window.__powderhoundsFixture.hd.road; return { speed: r.speed, s: r.s, resets: r.resets }; });
+    ok(went.speed > 60 && went.s > 1500 && went.resets === 0, 'Road: with Auto on the sled goes and keeps the road with nothing pressed', JSON.stringify(went));
     // On to the tree wells, where the game hands you Moxie.
     await page.evaluate(() => { const sim = window.__powderhoundsFixture; for (let i = 0; i < 30 * 400 && sim.hd.stage === 'road-out'; i++) { if (sim.hd.road.scene) sim.skipScene(); else { if (i === 5) sim.seatRoadSled(sim.hd.road.of - 500, 1); sim.setSnowmobileControls({ throttle: 1, brake: 0, steer: 0 }); } sim.step(1 / 30); } if (sim.hd.road.scene) sim.skipScene(); sim.dismissExplanation(); });
     await page.waitForTimeout(3000);

@@ -751,6 +751,9 @@ export class HeliDropSim extends MissionSim {
   private sweepTurned = false;
   /** Whose hole Moxie has her paws in, the press that started it, and how hard the stick is over. */
   private moxieHelp: number | null = null;
+  /** How long she has stood still at a marked place under the player's hands: long enough and she starts digging unasked. */
+  private helpSettle = 0;
+  private helpTold = false;
   /** In the bonus round after a rescue: whoever is played has been off down to the timber. */
   private bonusAway = false;
   private digPress = false;
@@ -4651,7 +4654,7 @@ export class HeliDropSim extends MissionSim {
   }
 
   /** Her paws in a hole that is already marked: she digs beside whoever is there, or makes a start on her own. */
-  private stepMoxieHelp(played: boolean): void {
+  private stepMoxieHelp(played: boolean, dt: number): void {
     const s = this.state;
     const p = this.hd.point as PointState;
     const m = s.moxie;
@@ -4667,9 +4670,17 @@ export class HeliDropSim extends MissionSim {
     if (played) {
       const cur = this.moxieHelp !== null ? p.victims[this.moxieHelp] : null;
       if (cur && (!open(cur) || !near(cur) || this.dogStick > 0.25)) this.moxieHelp = null;
-      if (this.moxieHelp === null && pressed && c.speed < 38 && c.jumpHeight === 0) {
-        const at = p.victims.find((v) => open(v) && near(v));
-        if (at) this.moxieHelp = at.id;
+      // Standing at a mark is digging it, for her as for the Lead: the press starts it at once, and stood still a
+      // moment she starts on her own. A thumb on a phone has nothing to find.
+      const at = this.moxieHelp === null && c.speed < 38 && c.jumpHeight === 0 && c.digProgress <= 0 ? p.victims.find((v) => open(v) && near(v)) : undefined;
+      this.helpSettle = at && this.dogStick <= 0.25 && c.speed < 6 ? this.helpSettle + dt : 0;
+      if (at && (pressed || this.helpSettle >= POINT.moxie.settle)) {
+        this.moxieHelp = at.id;
+        this.helpSettle = 0;
+        if (!this.helpTold) {
+          this.helpTold = true;
+          this.toast(`Moxie is digging for ${at.name} too · move off to stop`, 'good');
+        }
       }
     } else {
       const at = p.victims.find((v) => open(v) && dist(m.pos, v.hole) <= 26 && !m.moving);
@@ -4706,7 +4717,7 @@ export class HeliDropSim extends MissionSim {
     // Moxie is never hurt and never falls: the lip of a lethal cliff is as far as she goes.
     if (this.offLimits(m.pos)) m.pos = before;
     if (!played) m.height = 0;
-    this.stepMoxieHelp(played);
+    this.stepMoxieHelp(played, dt);
 
     const nose = played ? c.gait === 'sniff' || c.gait === 'dig' : true;
     Object.assign(p.sense, searching ? victimScent(p.victims, m.pos, nose, p.storm, this.rescueWorld()) : { scent: 0, id: null, toward: null, distance: null, under: false });
@@ -4768,11 +4779,11 @@ export class HeliDropSim extends MissionSim {
         const left = p.victims.filter((v) => v.status === 'buried').length;
         c.interaction = c.digProgress > 0 ? p.cars ? 'Digging: there is a car under here!' : 'Digging: someone is under here!'
           : p.sense.under ? 'Right under you • Dig: Investigate'
-            : hole ? `${hole.name} is marked here • Dig to help: Investigate`
+            : hole ? `${hole.name} is marked here • Stay to dig, or Investigate`
               : !left ? `${this.everyone} are found • Help dig, or switch to the Lead`
                 : `${senseWords(p.sense, m.facing, p.cars ? CAR_SOUNDS : undefined)}${at.toward ? '' : nose ? ' • Head up hears further' : ' • Nose down (Focus) smells further'}`;
       } else if (p.phase === 'wrap-up') {
-        c.interaction = hole ? `${hole.name} is still under • Dig to help: Investigate`
+        c.interaction = hole ? `${hole.name} is still under • Stay to dig, or Investigate`
           : p.wells ? `${this.everyone} are out • The snowcat is nearly here`
             : p.calledOff ? 'Search called off • Back to the helicopter' : 'All four are out • Back to the helicopter';
       }

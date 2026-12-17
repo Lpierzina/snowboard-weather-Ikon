@@ -255,7 +255,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     const title = r.helping ? 'Digging' : quiet ? (r.over ? 'Search over' : 'All found') : under ? 'Right under you!'
       : toward ? (heard || how) : strength > 0 ? 'Faint scent' : 'Nothing yet';
     const where = [toward ? bearingWords(toward, facing) : '', distance !== null ? metresWords(distance) : ''].filter(Boolean).join(' · ');
-    const detail = r.helping ? 'move to stop' : quiet ? (r.over ? '' : 'help dig, or switch to the Lead') : dig > 0 ? 'someone is under here' : under ? 'dig: Investigate'
+    const detail = r.helping ? 'move to stop' : quiet ? (r.over ? '' : 'stand at a mark to dig, or switch to the Lead') : dig > 0 ? 'someone is under here' : under ? 'dig: Investigate'
       : toward ? where : strength > 0 ? (input.noseDown ? 'cast about' : 'nose down to place it') : input.noseDown ? 'work across the debris' : 'nose down smells further';
     // The spot is marked only where her nose has it to the stride: a sound never says how far.
     const spot = toward && distance !== null && distance <= SCENT_HUD.under ? { x: pos.x + toward.x * distance, y: pos.y + toward.y * distance } : null;

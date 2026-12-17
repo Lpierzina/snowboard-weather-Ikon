@@ -2690,6 +2690,30 @@ button:focus-visible {
 .stick.is-held .stick__base {
   border-color: var(--amber);
 }
+/* The fast sled: the stick is a handlebar. A bar and not a ring, with an arrow at each end. */
+.stick--bar .stick__base {
+  height: 66px;
+  border-radius: 33px;
+  position: relative;
+  background: linear-gradient(180deg, rgba(31, 49, 80, 0.62), rgba(15, 26, 44, 0.8));
+}
+.stick--bar .stick__base::before,
+.stick--bar .stick__base::after {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 20px;
+  font-weight: 800;
+  color: rgba(226, 238, 255, 0.85);
+}
+.stick--bar .stick__base::before {
+  content: '◀';
+  left: 8px;
+}
+.stick--bar .stick__base::after {
+  content: '▶';
+  right: 8px;
+}
 
 .hud-deck {
   position: absolute;
