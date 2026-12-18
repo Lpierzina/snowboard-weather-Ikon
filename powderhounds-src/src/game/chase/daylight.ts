@@ -133,3 +133,26 @@ export function rescueVeil(k: number): number {
   const t = Math.min(1, Math.max(0, k));
   return 0.08 + 0.34 * t ** 1.5;
 }
+
+/**
+ * The Snowcat Night: it is snowing hard from the valley road on and only gets worse. How many more flakes than the
+ * weather's own figure draws and how much bigger, `k` (0..1) of the way into the storm.
+ */
+export function catSnow(k: number): { count: number; size: number } {
+  const t = Math.min(1, Math.max(0, k));
+  return { count: 2.8 + 1.8 * t, size: 1.3 + 0.55 * t };
+}
+
+/**
+ * The snow the wind carries across the picture on the Snowcat Night (as rescueVeil counts it): streaming past from
+ * the first minute for anyone outside, and less of it through the windscreen from the driver's seat.
+ */
+export function catVeil(k: number, seated: boolean): number {
+  const t = Math.min(1, Math.max(0, k));
+  return seated ? 0.12 + 0.2 * t : 0.22 + 0.22 * t;
+}
+
+/** How fast the flakes go sideways on the Snowcat Night, against a wind in km/h: it is blowing, not falling. */
+export function catBlow(windKmh: number): number {
+  return 60 + Math.max(0, windKmh) * 7.5;
+}

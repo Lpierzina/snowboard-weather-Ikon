@@ -60,6 +60,8 @@ export interface SnowcatPose {
   blade?: number;
   /** 0..1: snow lying on it, from a dusting on the roof to a machine that has stood out a night of storm. */
   snow?: number;
+  /** The windscreen wipers: null or left out, parked; 0..1, where they are in their sweep (see wiperSweep). */
+  wiper?: number | null;
   /** The cab door on the left: 0 shut to 1 open, for someone boarding. */
   door?: number;
   /** The rear cabin's door: 0 shut to 1 open, for loading. */
@@ -149,6 +151,10 @@ const TAIL_DARK: RGB = [0.42, 0.07, 0.06];
 const BEACON_LIT = rgb('#ffc24a');
 const BEACON_DIM = rgb('#b9741c');
 const SCREEN: RGB = [0.35, 0.86, 0.78];
+const DIAL: RGB = [1, 0.66, 0.22];
+const TELL_GREEN: RGB = [0.3, 0.95, 0.4];
+const TELL_BLUE: RGB = [0.35, 0.6, 1];
+const RADIO_GLOW: RGB = [0.45, 1, 0.6];
 const RED = rgb('#d8452e');
 const BAG = rgb('#1f9d8b');
 const SKIN = rgb('#d9a488');
@@ -200,6 +206,8 @@ export interface SnowcatBuild {
   blade: number;
   /** 0..1: the snow lying on it. Left out, none. */
   snow?: number;
+  /** The wipers: null or left out, parked; 0..1 across their sweep. */
+  wiper?: number | null;
   /** 0 shut to 1 open. */
   door: number;
   rearDoor: number;
@@ -675,7 +683,7 @@ export class SnowcatMesh extends MachineMesh {
       this.tube([6, wide(52) + 0.2, 50, 6, wide(54) + 2.4, 52.4, 6, wide(74) + 2.4, 74, 6, wide(76) + 0.2, 76.4], [0.65, 0.65, 0.65, 0.65], 4);
     }
 
-    // Inside: the cowl with its screen, the two sticks on their rests, the wiper at rest, the seat.
+    // Inside: the cowl with its screen and instruments, the two sticks on their rests, the wipers, the seat.
     this.paint(CHARCOAL, FINISH.plastic);
     this.box(46, -23, 30.4, 58.5, 23, 57.4);
     this.quad(46, -23, 57.4, 46, 23, 57.4, 61.6, 26.4, 56.2, 61.6, -26.4, 56.2);
@@ -683,8 +691,42 @@ export class SnowcatMesh extends MachineMesh {
     this.box(42, -6.5, 51, 46, 6.5, 60);
     this.paint(b.lights ? SCREEN : STEEL_DEEP, b.lights ? FINISH.lamp : FINISH.plastic);
     this.quad(41.8, -5.4, 52.4, 41.8, 5.4, 52.4, 41.8, 5.4, 58.8, 41.8, -5.4, 58.8);
+    // The instruments, in a strip along the cowl under the windscreen: dials lit amber and a row of tell-tales
+    // either side, and the radio between them.
+    this.paint(TRIM, FINISH.plastic);
+    for (const side of [1, -1]) this.box(53.6, side * 7.5, 56.6, 56.8, side * 21.5, 62.8);
+    this.box(53.6, -7.5, 56.6, 56.8, 7.5, 60.8);
+    const lit = !!b.lights;
+    const face = (y0: number, y1: number, z0: number, z1: number, colour: RGB): void => {
+      this.paint(lit ? colour : STEEL_DEEP, lit ? FINISH.lamp : FINISH.plastic);
+      this.quad(53.5, y0, z0, 53.5, y1, z0, 53.5, y1, z1, 53.5, y0, z1);
+    };
+    for (const side of [1, -1]) {
+      // Two dials, each with its needle across it.
+      for (const [k, turn] of [[0, 0.5], [1, -0.4]] as const) {
+        const y = side * (10.2 + k * 4.6);
+        face(y - 1.6, y + 1.6, 58.6, 61.8, DIAL);
+        this.paint(INK, FINISH.rubber);
+        this.quad(53.4, y - 0.22, 59, 53.4, y + 0.22, 59, 53.4, y + 0.22 + turn * side, 61.4, 53.4, y - 0.22 + turn * side, 61.4);
+      }
+      // Tell-tales, one over the other at the end of the strip.
+      const tells: readonly RGB[] = side > 0 ? [TELL_GREEN, DIAL, TELL_BLUE] : [TELL_GREEN, TAIL_LIT, DIAL];
+      for (let i = 0; i < tells.length; i++) face(side * 19 - 0.7, side * 19 + 0.7, 58.4 + i * 1.3, 59.3 + i * 1.3, tells[i]);
+    }
+    // The radio: its display, and a knob either side of it.
+    face(-4.4, 4.4, 58.2, 59.9, RADIO_GLOW);
+    this.paint(STEEL, FINISH.plastic);
+    this.box(53, -6.6, 58.4, 53.6, -5.4, 59.6);
+    this.box(53, 5.4, 58.4, 53.6, 6.6, 59.6);
+    // The wipers: parked along the foot of the screen, or part of the way through their sweep up it.
     this.paint(INK, FINISH.rubber);
-    this.tube([62.4, -12, 57.6, 61.4, 11, 58.8], [0.55, 0.55], 3);
+    const sweep = b.wiper === null || b.wiper === undefined ? 0.1 : 0.1 + clamp(b.wiper, 0, 1) * 1.55;
+    for (const pivot of [-17, 5]) {
+      // Up the glass is back and up: the screen leans in to the roof.
+      const out = Math.cos(sweep) * 21;
+      const up = Math.sin(sweep) * 21;
+      this.tube([62.2, pivot, 57.8, 62.2 - up * 0.353 - 0.5, pivot + out, 57.8 + up * 0.936], [0.6, 0.5], 3);
+    }
     for (const side of [1, -1]) {
       this.paint(TRIM, FINISH.plastic);
       this.box(17, side * 8 - 2.4, 50, 32, side * 8 + 2.4, 56);
@@ -818,4 +860,9 @@ export class SnowcatMesh extends MachineMesh {
       this.limb([fx - 0.4, fy, fz + 0.4, fx - 0.4, fy, 31.6, fx + 4.6, fy, 31.4], [1.9, 2.1, 1.4], limbSides, [BOOT, BOOT, BOOT], FINISH.cloth);
     }
   }
+}
+
+/** Where the wipers are in their sweep `time` seconds in, 0 parked to 1 right over and back: once every 1.3 seconds. */
+export function wiperSweep(time: number): number {
+  return 0.5 - 0.5 * Math.cos((time / 1.3) * Math.PI * 2);
 }

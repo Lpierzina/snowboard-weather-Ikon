@@ -15,6 +15,8 @@ import type { LiftId } from '../sim/lifts';
 import { MissionSim } from '../sim/mission';
 import type { SnowmobileMode } from '../sim/snowmobile';
 import { catBayFor } from '../sim/snowcat-ground';
+import { SNOWCAT_DRIVE } from '../sim/snowcat-drive';
+import { CAT_NIGHT } from '../sim/snowcat-night';
 import { AID_UNLOAD } from '../sim/evacuation';
 import type { LandmarkId, ManagedZoneId, TravelMode, ZoneId } from '../sim/resort';
 import { LANDMARKS, ZONES, controlPointOf, nearestOnNetwork } from '../sim/resort';
@@ -531,6 +533,9 @@ export class App {
   restart(seed: string): void {
     this.sound.setChairWind(0);
     this.sound.setSledEngine(null);
+    this.sound.setCatEngine(null);
+    this.sound.setStormWind(0);
+    this.sound.setCabRadio(false);
     this.seed = seed.trim() || DEFAULT_SEED;
     this.sim = createSim(this.seed, this.settings.gear);
     this.sim.setSnowmobilePreset(this.settings.sledPreset);
@@ -807,6 +812,33 @@ export class App {
    * The Night Avalanche's own sounds, each frame: the river as near as it is, the trestle's planks as the sled
    * crosses them, and the click of the buried car's hazard lights when whoever is played is close enough to hear it.
    */
+  /**
+   * The Snowcat Night: the diesel for as long as the machine is running, the storm for as long as it blows, and the
+   * radio on the dash from the driver's seat. Outside, the engine is as loud as it is near and the wind is all of it.
+   */
+  private catSounds(): void {
+    const s = this.sim.state;
+    const hd = this.heli?.hd;
+    const c = hd?.cat;
+    if (!hd || !c || s.phase === 'debrief' || s.phase === 'briefing' || s.paused || this.title || c.leg === 'done' && !c.scene) {
+      this.sound.setCatEngine(null);
+      this.sound.setStormWind(0);
+      this.sound.setCabRadio(false);
+      return;
+    }
+    const m = s.cat.motion;
+    // In the seat while it is driven from there, and for the night spent in it.
+    const cab = this.catViewShown === 'cab' || c.scene?.id === 'hunker';
+    const ear = this.playingMoxie ? s.moxie.pos : s.player.pos;
+    const driving = c.leg === 'up' || c.leg === 'down';
+    this.sound.setCatEngine({
+      pace: driving && m ? m.speed / SNOWCAT_DRIVE.topSpeed : 0, throttle: driving && m && !c.scene ? m.throttle : 0, inDrift: c.inDrift !== null && !c.scene,
+      turbo: c.turbo / CAT_NIGHT.turbo.seconds, cab, far: cab || s.player.mode === 'snowcat' ? 0 : dist(ear, s.cat.pos),
+    });
+    this.sound.setStormWind(hd.point?.storm.windKmh ?? 0, cab);
+    this.sound.setCabRadio(this.catViewShown === 'cab' && !c.scene);
+  }
+
   private nightSounds(night: boolean, onRoad: boolean, under: number): void {
     if (!night) {
       this.sound.setRiver(0);
@@ -1011,6 +1043,7 @@ export class App {
     const under = night && onRoad ? underRoof(s.player.pos.x, s.player.pos.y) : 0;
     this.sound.setSledEngine(onRoad && road && !s.paused && !this.title && !road.fell ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, over: road.over, dt: dt * this.speed, tunnel: under } : null);
     this.nightSounds(night, onRoad, under);
+    this.catSounds();
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();

@@ -78,6 +78,19 @@ export const CAT_NIGHT = {
     anchor: 44,
     bite: 130,
   },
+  turbo: {
+    /** Seconds the turbo is in for, pulling away from a stand and on driving into a drift. */
+    seconds: 2,
+    /** The share over its pace it gives while it is in, easing off over the last `fade` seconds, and how hard it picks up. */
+    gain: 0.3,
+    drift: 0.7,
+    fade: 0.5,
+    kick: 60,
+    /** Pulling away: slower than `still` with the throttle let up to `idle` arms it, and `open` on the throttle fires it. */
+    still: 4,
+    idle: 0.2,
+    open: 0.5,
+  },
   /** Soft snow off the road, on the groomed road, and on the open snow above the trees. */
   depth: { timber: 0.45, road: 0.08, alpine: 0.2 },
   /** The machine as the rules take it: a circle about its middle. */
@@ -198,6 +211,10 @@ export interface CatNightState {
   slide: number;
   runaways: number;
   running: boolean;
+  /** Seconds of turbo left, whether a stand has armed it for pulling away, and how many times it has come in. */
+  turbo: number;
+  turboArmed: boolean;
+  boosts: number;
   topSpeed: number;
   up: number;
   down: number;
@@ -290,7 +307,7 @@ export function driftAt(drifts: readonly CatDrift[], p: Vec): CatDrift | null {
 /** The weather `seconds` after leaving the valley road: it only ever gets worse. */
 export function catStorm(seconds: number): Storm {
   const k = Math.max(0, Math.min(1, seconds / CAT_NIGHT.seconds));
-  return { k, snow: 0.62 + 0.38 * k ** 1.1, sense: 1 - 0.66 * k ** 1.25, sight: 0.78 - 0.4 * k, windKmh: 34 + 44 * k };
+  return { k, snow: 0.62 + 0.38 * k ** 1.1, sense: 1.5 - 0.5 * k ** 1.25, sight: 0.78 - 0.4 * k, windKmh: 34 + 44 * k };
 }
 
 export function catCold(seconds: number): number {
@@ -306,7 +323,7 @@ export function newCatNight(seed: string, attempt: number, site: SlideSite): Cat
   const last = road[road.length - 2];
   return {
     leg: 'up', scene: newCatScene('depart'), blade: true, drifts: plantDrifts(seed, attempt), groomed: 0, corduroy: [], driftsCut: 0, wallowed: 0, inDrift: null,
-    slide: 0, runaways: 0, running: false, topSpeed: 0, up: 0, down: 0, road, park, parkHeading: Math.atan2(park.y - last.y, park.x - last.x),
+    slide: 0, runaways: 0, running: false, turbo: 0, turboArmed: true, boosts: 0, topSpeed: 0, up: 0, down: 0, road, park, parkHeading: Math.atan2(park.y - last.y, park.x - last.x),
     dark: 1, morning: 0, cold: CAT_NIGHT.cold.from, snowed: 0.15, aboard: [], loading: 0, reached: false, result: null,
   };
 }
@@ -399,7 +416,7 @@ export function catNightWorld(deposit: () => readonly Vec[] | null, drift: (p: V
 
 // --- driving it ------------------------------------------------------------------------
 
-export type CatNote = { kind: 'wallow' | 'cut' | 'runaway' | 'held'; at: Vec };
+export type CatNote = { kind: 'wallow' | 'cut' | 'runaway' | 'held' | 'turbo'; at: Vec; why?: 'away' | 'drift' };
 
 const approach = (v: number, to: number, by: number): number => (v < to ? Math.min(to, v + by) : Math.max(to, v - by));
 
@@ -418,13 +435,29 @@ export function stepCatNight(c: CatNightState, m: SnowcatMotion, input: SnowcatD
   const open = drift && !drift.cut ? drift : null;
   let cap = c.blade ? top * B.pace : top;
   if (open) cap = c.blade ? D.cut : D.wallow;
-  const hand: SnowcatDriveInput = { steer: input.steer, throttle: Math.min(input.throttle, cap / top), brake: input.brake };
+  // The turbo: in for two seconds as it pulls away from a stand, and again as it drives into a drift.
+  const T = CAT_NIGHT.turbo;
+  const forward = !m.reverse && m.status !== 'blocked';
+  if (Math.abs(m.speed) < T.still && input.throttle < T.idle) c.turboArmed = true;
+  const away = c.turboArmed && forward && input.throttle >= T.open && Math.abs(m.speed) < T.still + 6;
+  const into = !!open && c.inDrift !== open.id && forward && m.speed > 1;
+  if (away || into) {
+    c.turbo = T.seconds;
+    c.turboArmed = false;
+    c.boosts++;
+    notes.push({ kind: 'turbo', at, why: into ? 'drift' : 'away' });
+  }
+  const lift = c.turbo > 0 ? 1 + (open ? T.drift : T.gain) * Math.min(1, c.turbo / T.fade) : 1;
+  const boosted = c.turbo > 0 && forward && input.throttle > 0.3;
+  c.turbo = Math.max(0, c.turbo - dt);
+  const hand: SnowcatDriveInput = { steer: input.steer, throttle: Math.min(input.throttle, (cap * lift) / top), brake: input.brake };
   // Sliding fast down a hill the belts have less to say about where it goes.
   if (m.speed > H.runaway) hand.steer *= H.steer;
   const step = stepSnowcatDrive(m, hand, world, dt);
 
+  if (boosted && m.status !== 'blocked' && m.speed > 0 && m.speed < cap * lift) m.speed = Math.min(cap * lift, m.speed + T.kick * dt);
   if (open) {
-    if (m.speed > cap) m.speed = approach(m.speed, cap, D.grab * dt);
+    if (m.speed > cap * lift) m.speed = approach(m.speed, cap * lift, D.grab * dt);
     if (c.blade) {
       // The blade is in it: by the time the machine is through, the drift is a cut with a wall either side.
       if (c.inDrift !== open.id) notes.push({ kind: 'cut', at });
@@ -443,7 +476,8 @@ export function stepCatNight(c: CatNightState, m: SnowcatMotion, input: SnowcatD
     c.inDrift = null;
   }
   // A drift driven half through with the blade up and then cut the rest of the way is cut.
-  if (open && c.blade && Math.abs(alongCatRoad(at) - open.s) > open.half - 6) {
+  // (Its far end, that is: at the near end the blade has only just met it.)
+  if (open && c.blade && alongCatRoad(at) - open.s > open.half - 6) {
     open.cut = true;
     c.driftsCut++;
     c.inDrift = null;

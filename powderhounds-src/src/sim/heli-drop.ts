@@ -4144,7 +4144,11 @@ export class HeliDropSim extends MissionSim {
     watchSquirrels(hunt.squirrels, hd.moxieAboard ? null : m.pos, hd.leadAboard ? null : s.player.pos, dt);
     hunt.scent = hunting ? scentOf(hunt.squirrels, m.pos, nose) : { strength: 0, id: null, toward: null, distance: null, under: false };
     if (!onSnow) return;
-    if (played) {
+    if (played && hd.cat) {
+      // On the snowcat night her nose has people and squirrels both, and what it has is the rescue's to say
+      // (see stepPointMoxie): this only keeps the squirrels' scent for it.
+      hunt.chase = null;
+    } else if (played) {
       // Her nose is on squirrels today: the air carries them a long way, the snow only close to and nose down.
       c.clue = Math.round(hunt.scent.strength * 12) / 12;
       c.interaction = hd.road?.chase ? (hunt.scent.strength <= 0 ? 'Nothing on the air • Into the trees beside the road' : scentWords(hunt.scent, m.facing))
@@ -4741,6 +4745,15 @@ export class HeliDropSim extends MissionSim {
     if (this.digBeat(v)) this.emit({ kind: 'moxie', cue: 'dig' });
   }
 
+  /** With nothing on the air on the snowcat night: where the debris is from her, so the dark does not hide it. */
+  private slideWords(): string {
+    const p = this.hd.point as PointState;
+    const m = this.state.moxie;
+    if (pointInPolygon(m.pos, p.site.deposit)) return 'On the debris, nothing yet: work across it';
+    const way = sub(p.site.centre, m.pos);
+    return `The debris is ${compassWords(way)} of here, ${Math.max(10, Math.round(toMetres(Math.hypot(way.x, way.y)) / 10) * 10)} m`;
+  }
+
   private stepPointMoxie(dt: number): void {
     const s = this.state;
     const hd = this.hd;
@@ -4829,14 +4842,15 @@ export class HeliDropSim extends MissionSim {
           : p.sense.under ? 'Right under you • Dig: Investigate'
             : hole ? `${hole.name} is marked here • Stay to dig, or Investigate`
               : !left ? `${this.everyone} are found • Help dig, or switch to the Lead`
-                : `${senseWords(p.sense, m.facing, p.cars ? CAR_SOUNDS : undefined)}${at.toward ? '' : nose ? ' • Head up hears further' : ' • Nose down (Focus) smells further'}`;
+                : `${at.what || !hd.cat ? senseWords(p.sense, m.facing, p.cars ? CAR_SOUNDS : undefined) : this.slideWords()}${at.toward ? '' : nose ? ' • Head up hears further' : ' • Nose down (Focus) smells further'}`;
       } else if (p.phase === 'wrap-up') {
         c.interaction = hole ? `${hole.name} is still under • Stay to dig, or Investigate`
+          : hd.cat ? 'All four are in the snowcat • In you get'
           : p.wells ? `${this.everyone} are out • The snowcat is nearly here`
             : p.calledOff ? 'Search called off • Back to the helicopter' : 'All four are out • Back to the helicopter';
       }
       // In the timber a squirrel that is nearer than anyone under the snow is what her nose is full of.
-      const squirrel = p.wells && searching && !helping && !p.sense.under && c.digProgress <= 0 ? hd.hunt?.scent : null;
+      const squirrel = (p.wells || hd.cat) && searching && !helping && !p.sense.under && c.digProgress <= 0 ? hd.hunt?.scent : null;
       if (squirrel && squirrel.strength > 0 && squirrel.strength > at.strength * ROAD_RUN.mask) {
         c.clue = Math.round(squirrel.strength * 12) / 12;
         c.interaction = `Squirrel! ${scentWords(squirrel, m.facing)} • ${at.strength > 0 ? 'There is a person under it: stay on the people' : 'Not who you are after: cast on'}`;
@@ -6145,6 +6159,10 @@ export class HeliDropSim extends MissionSim {
         break;
       case 'held':
         if (first) this.say('Tomas', 'There. The blade has her. Easy down the steep.', 'good');
+        break;
+      case 'turbo':
+        this.emit({ kind: 'snowcat', cue: 'turbo', at: note.at, strength: note.why === 'drift' ? 1 : 0.7 });
+        if (first) this.say('Tomas', 'Hear that? The turbo: two seconds of it every time she pulls away, and when she bites into a drift. Use it.', 'info');
         break;
     }
     void c;

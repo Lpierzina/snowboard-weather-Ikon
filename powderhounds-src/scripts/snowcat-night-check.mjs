@@ -50,6 +50,8 @@ const state = () => page.evaluate(() => {
     moxieAboard: s.moxie.aboard, squirrels: hd.hunt?.squirrels.length ?? 0, snow: s.weather.snowRate, missionPhase: s.phase, speed: s.cat.motion?.speed ?? 0, grade: s.cat.motion?.grade ?? 0,
     at: { x: Math.round(s.cat.pos.x), y: Math.round(s.cat.pos.y) },
     seat: window.__powderhounds.catCamera?.shown ?? null,
+    turbo: c.turbo, boosts: c.boosts, heard: window.__powderhounds.heard, flakes: chase?.flakes ?? 0, sense: p.storm.sense, wind: p.storm.windKmh,
+    nose: { said: s.control.moxie.interaction, clue: s.control.moxie.clue, subject: sim.noseSubject(), hud: window.__powderhounds.scentHud },
     chase: chase && { active: chase.active, subject: chase.subject, seat: chase.seat, night: chase.night, lamp: chase.lamp, beacon: chase.beacon },
   };
 });
@@ -109,6 +111,21 @@ await page.keyboard.press('Enter');
 
 // --- the East Road, blade down ------------------------------------------------------------------------------------
 await until(() => !window.__powderhoundsFixture.hd.cat.scene);
+// A hand on the throttle from a stand: the turbo comes in for its two seconds, and the bar over the road says so.
+await page.waitForTimeout(600);
+await page.keyboard.down('KeyW');
+await until(() => window.__powderhoundsFixture.hd.cat.turbo > 0, 20_000);
+await page.waitForTimeout(500);
+assert.match(await text('[data-cat-hud]'), /TURBO/);
+st = await state();
+assert.equal(st.boosts, 1, 'pulling away brings the turbo in once');
+assert.ok(st.heard.includes('cat-turbo'), `the turbo's whistle was played (${st.heard.join(', ')})`);
+if (captures) await page.screenshot({ path: join(captures, 's01a-turbo-pulling-away.jpg'), type: 'jpeg', quality: 80 });
+await until(() => window.__powderhoundsFixture.hd.cat.turbo === 0, 60_000);
+await page.keyboard.up('KeyW');
+st = await state();
+assert.ok(st.up < 4, `and it is out again two seconds on (${st.up} s into the drive)`);
+assert.doesNotMatch(await text('[data-cat-hud]'), /TURBO/);
 await drive('c.up > 16', true);
 // The driver's seat is the camera the machine starts with: the road through the windscreen, in its own lamps.
 await shot('s02a-drivers-seat-night');
@@ -117,12 +134,19 @@ assert.equal(st.seat, 'cab', 'the drive starts in the driver’s seat');
 assert.equal(st.chase.seat, 'cab');
 assert.ok(st.chase.night > 0.9 && st.chase.lamp > 0, 'night through the glass, and the lamps on the road');
 assert.match(await text('.panel__note'), /driver’s seat/);
+assert.match(await text('.panel__note'), /turbo/i);
+// What was played in the seat: the diesel behind the cab, the storm through the seals, the radio on the dash.
+for (const name of ['cat-engine', 'cat-engine-cab', 'storm-wind-cab', 'cab-radio']) assert.ok(st.heard.includes(name), `${name} was played (${st.heard.join(', ')})`);
+assert.ok(st.flakes > 600, `it is snowing hard from the start (${st.flakes} flakes)`);
+if (captures) for (const k of [1, 2]) { await page.waitForTimeout(330); await page.screenshot({ path: join(captures, `s02b-wipers-${k}.jpg`), type: 'jpeg', quality: 80 }); }
 // C is the view from outside, which the rest of the pictures are taken from.
 await page.keyboard.press('KeyC');
 await until(() => window.__powderhounds.catCamera?.shown === 'exterior');
 await shot('s02-east-road-blade-down');
 st = await state();
 assert.equal(st.chase.seat, 'exterior');
+for (const name of ['cat-engine-out', 'storm-wind']) assert.ok(st.heard.includes(name), `${name} was played (${st.heard.join(', ')})`);
+assert.ok(st.heard.indexOf('storm-wind') > st.heard.indexOf('storm-wind-cab'), 'outside, the wind is the open one');
 assert.ok(st.chase.active && st.chase.subject === 'cat', 'the camera is behind the snowcat');
 assert.ok(st.chase.lamp > 0, 'its lamps light the road');
 assert.ok(st.snow > 0.55, 'it is snowing hard from the start');
@@ -143,10 +167,12 @@ assert.equal((await state()).blade, true, 'and drops it');
 // --- a drift: blade up it wallows, blade down it cuts ----------------------------------------------------------------
 await drive('c.drifts.some((d) => Math.hypot(d.pos.x - s.cat.pos.x, d.pos.y - s.cat.pos.y) < d.half + 150)', true);
 await shot('s03-drift-across-the-road', 1500);
-await drive('c.wallowed > 0', false, 30);
+const boostsBefore = (await state()).boosts;
+await drive('c.wallowed > 0 && c.turbo > 0', false, 30);
 st = await state();
+assert.ok(st.boosts > boostsBefore && st.turbo > 1.5, `driving into the drift brought the turbo in again (${boostsBefore} → ${st.boosts}, ${st.turbo} s left)`);
 assert.equal(st.wallowed, 1, 'blade up, the machine wallows in the drift');
-await drive('c.up > 1e9', false, 2);
+await drive('c.up > 1e9', false, 2.4);
 st = await state();
 assert.ok(st.speed < 20, `it is down to a crawl (${st.speed})`);
 assert.match(await text('[data-cat-hud]'), /Wallowing/);
@@ -176,6 +202,47 @@ st = await state();
 assert.equal(st.chase.subject, 'moxie');
 assert.ok(st.chase.night > 0.9 && st.chase.lamp > 0, 'dark, and a light on her collar');
 assert.match(await text('.heli__point'), /in the snowcat/);
+
+// A hand on Moxie first: her nose is on people, the ring on the snow says so, and she finds the first of them.
+assert.ok(st.sense >= 1, `the storm has not taken her nose (${st.sense})`);
+assert.doesNotMatch(st.nose.said, /trees|Nothing on the air/);
+const hunt = await page.evaluate(async () => {
+  const { pointer } = await import('/powderhounds/src/sim/point-rescue.ts');
+  const sim = window.__powderhoundsFixture; const s = sim.state; const p = sim.hd.point;
+  const said = new Set(); const huds = new Set(); const subjects = new Set();
+  let cast = 0;
+  for (let t = 0; t < 240 * 30 && !p.victims.some((v) => v.foundAt !== null); t++) {
+    const m = s.moxie; const at = pointer(p.sense);
+    if (Math.hypot(m.pos.x - p.site.casts[cast % p.site.casts.length].x, m.pos.y - p.site.casts[cast % p.site.casts.length].y) < 34) cast++;
+    let to = p.site.casts[cast % p.site.casts.length];
+    if (at.toward) to = { x: m.pos.x + at.toward.x * 80, y: m.pos.y + at.toward.y * 80 };
+    const over = p.sense.under && p.sense.id !== null;
+    const dx = to.x - m.pos.x; const dy = to.y - m.pos.y; const l = Math.hypot(dx, dy) || 1;
+    sim.setDogInput(over ? { x: 0, y: 0, focus: true, investigate: t % 4 === 0 } : { x: dx / l, y: dy / l, focus: !!at.toward && at.what === 'scent', sprint: !at.toward });
+    sim.step(1 / 30);
+    said.add(s.control.moxie.interaction.replace(/\d+/g, 'N'));
+    subjects.add(sim.noseSubject());
+    if (t % 3 === 0) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const hud = window.__powderhounds.scentHud;
+      if (hud.shown) huds.add(`${hud.mode}: ${hud.title} / ${hud.detail}`);
+    }
+    if (window.__snap !== true && at.what === 'scent' && at.toward && at.strength > 0.6) { window.__snap = true; break; }
+  }
+  sim.setDogInput({ x: 0, y: 0, focus: true });
+  return { said: [...said], huds: [...huds], subjects: [...subjects], found: p.victims.filter((v) => v.foundAt !== null).length, heard: window.__powderhounds.heard };
+});
+await shot('s07a-moxie-has-a-person', 900);
+st = await state();
+assert.doesNotMatch(hunt.said.join(' | '), /Head for the trees|Nothing on the air|copter/i, hunt.said.join(' | '));
+assert.match(hunt.said.join(' | '), /scent, (ahead|behind|to the)/, hunt.said.join(' | '));
+assert.ok(hunt.subjects.includes('human'), 'her nose is on a person');
+assert.ok(hunt.huds.length > 0, 'the ring is on the snow round her');
+assert.doesNotMatch(hunt.huds.join(' | '), /Head for the trees|^hunt: Nothing on the air/, hunt.huds.join(' | '));
+assert.match(hunt.huds.join(' | '), /rescue: /, hunt.huds.join(' | '));
+for (const name of ['cat-engine-out', 'storm-wind']) assert.ok(hunt.heard.includes(name), `${name} was played on foot (${hunt.heard.join(', ')})`);
+console.log('  her nose said:', hunt.said.slice(0, 12).join(' | '));
+console.log('  the ring said:', hunt.huds.slice(0, 10).join(' | '));
 
 // The game's own Lead, Tomas and Moxie run the rescue.
 await page.evaluate(() => window.__powderhoundsFixture.switchCharacter());
