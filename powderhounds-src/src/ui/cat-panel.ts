@@ -62,11 +62,12 @@ export function catPanel(app: App, sim: HeliDropSim): string {
   if (c.scene) return `<p class="heli__step" data-heli-step>${esc(c.scene.title)}</p><p class="panel__note">${esc(c.scene.lines.join(' '))}</p>`;
   const key = bladeKey(app);
   const sticks = app.controllerActive ? 'Left stick steers, RT is the throttle, LT the brake and reverse.' : app.touch ? 'The stick steers and drives; hold Brake to stop and to back up.' : 'W drives, A and D steer, S is the brake and reverse.';
+  const seat = app.controllerActive ? 'A click of the right stick swaps the driver’s seat for the view from outside.' : app.touch ? 'Camera swaps the driver’s seat for the view from outside.' : 'C swaps the driver’s seat for the view from outside.';
   if (c.leg === 'up') {
     return `<p class="heli__step" data-heli-step>Drive the East Road up the far right of the mountain to the slide.</p>
       <p class="heli__gap"><b data-point-clock>${esc(pointClock(p.left))}</b> · ${esc(stormWords(p.storm))} · ${c.cold}°C</p>
       <p>Road groomed <b data-cat-groomed>${Math.round((c.groomed / ROAD) * 100)}%</b> · drifts cut <b data-cat-cut>${c.driftsCut}</b> of ${c.drifts.length}</p>
-      <p class="panel__note">${esc(sticks)} <b>${esc(key)}</b> drops and lifts the blade. Down, it grooms the road and cuts the drifts the wind has laid across it, and the machine is slower. Up, it is quick, and wallows in the first drift. The belts turn it on the spot.</p>`;
+      <p class="panel__note">${esc(sticks)} ${esc(seat)} <b>${esc(key)}</b> drops and lifts the blade. Down, it grooms the road and cuts the drifts the wind has laid across it, and the machine is slower. Up, it is quick, and wallows in the first drift. The belts turn it on the spot.</p>`;
   }
   return `<p class="heli__step" data-heli-step>Drive home: up to the East Col, along under the summit, and down the Glacier Bowl to the valley road.</p>
     <p>Aboard <b data-cat-aboard>${c.aboard.length}</b> of the lift crew · on the way <b>${esc(pointClock(c.down))}</b></p>

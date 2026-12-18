@@ -56,7 +56,7 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
-import { lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
+import { CAB_LAMP_REACH, lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { darkAt, hazardGlow } from '../sim/night-road';
 import { catShot } from './chase/cat-shot';
 import { drawCatGround } from './point-view';
@@ -1671,7 +1671,10 @@ export class WorldScene extends Phaser.Scene {
       const heading = driving ? Math.atan2(st.cat.facing.y, st.cat.facing.x) : lead ? Math.atan2(st.player.facing.y, st.player.facing.x) : dogHeading;
       const x = at.x + Math.cos(heading) * lamp.ahead;
       const y = at.y + Math.sin(heading) * lamp.ahead;
-      return { x, y, h: ground(x, y) + 8, radius: lamp.radius * (driving ? 1.25 : 1), strength: lamp.strength, reach: lamp.reach };
+      // From the driver's seat the pool is the whole windscreen, so what tells night from day is how far the lamps
+      // carry: the road and the trees beside it, and the dark standing behind them.
+      const seat = driving && this.catSeated;
+      return { x, y, h: ground(x, y) + 8, radius: lamp.radius * (driving ? 1.25 : 1), strength: lamp.strength * (seat ? 0.85 : 1), reach: seat ? CAB_LAMP_REACH : lamp.reach };
     }
     if (!hd?.point?.cars) return null;
     const s = this.app.sim.state;
