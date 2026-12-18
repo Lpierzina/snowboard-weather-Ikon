@@ -18,13 +18,22 @@ import { catShot, CAT_SHOTS } from '../src/game/chase/cat-shot';
 import { CAB_LAMP_REACH, lampFor } from '../src/game/chase/daylight';
 import { catPanel } from '../src/ui/cat-panel';
 import { SNOWCAT_CAMERAS } from '../src/app/camera';
+import { catHands } from './cat-hands';
 
 const DT = 1 / 30;
+
+/** Past the night's opening scenes (the valley road, then the back of the machine) to the sticks. */
+const openNight = (sim: HeliDropSim): void => {
+  for (let i = 0; i < 4 && sim.hd.cat?.scene; i++) {
+    sim.skipScene();
+    sim.step(DT);
+  }
+};
 
 function worldFor(sim: HeliDropSim) {
   const hd = sim.hd;
   const c = hd.cat as CatNightState;
-  return catNightWorld(() => hd.point?.site.deposit ?? null, (q) => { const d = driftAt(c.drifts, q); return c.leg === 'up' && !!d && !d.cut; });
+  return catNightWorld(() => hd.point?.site.deposit ?? null, (q) => { const d = driftAt(c.drifts, q); return c.leg === 'up' && !!d && !d.cut; }, () => c.windfalls);
 }
 
 /** Play the night through on the scenario's own pilot. `rescue`: whether the game's Lead and Tomas work the slide, or nobody does. */
@@ -39,12 +48,7 @@ function play(attempt: number, rescue: boolean, until: (sim: HeliDropSim) => boo
   let lowestMoxie = Infinity;
   while (t < 2600 && hd.stage !== 'results' && !until(sim)) {
     if (c.scene && c.scene.t > 0.5) sim.skipScene();
-    if (s.player.mode === 'snowcat' && !c.scene && s.cat.motion && (c.leg === 'up' || c.leg === 'down')) {
-      const p = catPilot(c, s.cat.motion, world);
-      if (c.blade !== p.blade) sim.toggleCatBlade();
-      sim.setSnowcatInput(p.input);
-      if (s.cat.motion.status === 'blocked') { blocked++; sim.interact(); }
-    }
+    if (catHands(sim, world).blocked) blocked++;
     if (rescue && hd.stage === 'descent' && s.control.owner === 'moxie') sim.switchCharacter();
     sim.step(DT);
     t += DT;
@@ -140,8 +144,7 @@ describe('the Snowcat Night: the East Road', () => {
 describe('the Snowcat Night: driving the machine', () => {
   const fresh = () => {
     const sim = new HeliDropSim(HELI_CAT_SEED);
-    sim.skipScene();
-    sim.step(DT);
+    openNight(sim);
     return sim;
   };
   const run = (sim: HeliDropSim, seconds: number, blade: boolean, stop: (c: CatNightState) => boolean = () => false) => {
@@ -267,7 +270,7 @@ describe('the Snowcat Night: the whole night', () => {
     expect(s.moxie.state).not.toBe('recovering');
   }, 120_000);
 
-  it('the scenes come in order: the road, the slide, the night, the morning, the valley', () => {
+  it('the scenes come in order: the road, the back of the machine, the slide, the night, waking in the back, the morning, the valley', () => {
     const sim = new HeliDropSim(HELI_CAT_SEED);
     const seen: string[] = [];
     const c = sim.hd.cat as CatNightState;
@@ -275,16 +278,11 @@ describe('the Snowcat Night: the whole night', () => {
     for (let t = 0; t < 2600 && sim.hd.stage !== 'results'; t += DT) {
       if (c.scene && seen[seen.length - 1] !== c.scene.id) seen.push(c.scene.id);
       if (c.scene && c.scene.t > 0.3) sim.skipScene();
-      const m = sim.state.cat.motion;
-      if (sim.state.player.mode === 'snowcat' && !c.scene && m && (c.leg === 'up' || c.leg === 'down')) {
-        const p = catPilot(c, m, world);
-        if (c.blade !== p.blade) sim.toggleCatBlade();
-        sim.setSnowcatInput(p.input);
-      }
+      catHands(sim, world);
       if (sim.hd.stage === 'descent' && sim.state.control.owner === 'moxie') sim.switchCharacter();
       sim.step(DT);
     }
-    expect(seen).toEqual(['depart', 'arrive', 'hunker', 'dawn', 'home']);
+    expect(seen).toEqual(['depart', 'aboard', 'arrive', 'hunker', 'wake', 'dawn', 'home']);
     for (const id of seen) expect(CAT_SCENES[id as keyof typeof CAT_SCENES].lines.length).toBeGreaterThan(0);
   }, 120_000);
 
@@ -303,8 +301,7 @@ describe('the Snowcat Night: the whole night', () => {
   it('a machine still on the road when the storm shuts the mountain stops where it is, and goes back down the road in the morning', () => {
     const sim = new HeliDropSim(HELI_CAT_SEED);
     const c = sim.hd.cat as CatNightState;
-    sim.skipScene();
-    sim.step(DT);
+    openNight(sim);
     for (let t = 0; t < CAT_NIGHT.seconds + 5 && c.leg === 'up'; t += DT) sim.step(DT);
     expect(c.leg).toBe('night');
     expect(c.scene?.id).toBe('hunker');
@@ -313,12 +310,7 @@ describe('the Snowcat Night: the whole night', () => {
     const world = worldFor(sim);
     for (let t = 0; t < 900 && hd.stage !== 'results'; t += DT) {
       if (c.scene && c.scene.t > 0.3) sim.skipScene();
-      const m = sim.state.cat.motion;
-      if (!c.scene && m && c.leg === 'down') {
-        const p = catPilot(c, m, world);
-        if (c.blade !== p.blade) sim.toggleCatBlade();
-        sim.setSnowcatInput(p.input);
-      }
+      if (c.leg === 'down') catHands(sim, world);
       sim.step(DT);
     }
     expect(hd.stage).toBe('results');
@@ -366,8 +358,7 @@ describe('the Snowcat Night: the driver\u2019s seat', () => {
   it('is the camera the machine starts with, and the panel says how to swap it for the view from outside', () => {
     expect(SNOWCAT_CAMERAS[0]).toBe('cab');
     const sim = new HeliDropSim(HELI_CAT_SEED);
-    sim.skipScene();
-    sim.step(DT);
+    openNight(sim);
     const words = (over: object) => catPanel({ heli: sim, sim, layout: 'wide', ...over } as never, sim);
     expect(words({})).toMatch(/C swaps the driver\u2019s seat for the view from outside/);
     expect(words({ controllerActive: true })).toMatch(/right stick swaps the driver\u2019s seat/);

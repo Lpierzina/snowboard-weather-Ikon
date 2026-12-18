@@ -824,11 +824,13 @@ export class App {
       this.sound.setCatEngine(null);
       this.sound.setStormWind(0);
       this.sound.setCabRadio(false);
+      this.sound.setChainsaw(null);
       return;
     }
     const m = s.cat.motion;
-    // In the seat while it is driven from there, and for the night spent in it.
-    const cab = this.catViewShown === 'cab' || c.scene?.id === 'hunker';
+    // In the seat while it is driven from there, and for the scenes in the back and the night spent in it.
+    const inside = c.scene?.id === 'hunker' || c.scene?.id === 'aboard' || c.scene?.id === 'wake';
+    const cab = this.catViewShown === 'cab' || inside;
     const ear = this.playingMoxie ? s.moxie.pos : s.player.pos;
     const driving = c.leg === 'up' || c.leg === 'down';
     this.sound.setCatEngine({
@@ -836,7 +838,11 @@ export class App {
       turbo: c.turbo / CAT_NIGHT.turbo.seconds, cab, far: cab || s.player.mode === 'snowcat' ? 0 : dist(ear, s.cat.pos),
     });
     this.sound.setStormWind(hd.point?.storm.windKmh ?? 0, cab);
-    this.sound.setCabRadio(this.catViewShown === 'cab' && !c.scene);
+    this.sound.setCabRadio(this.catViewShown === 'cab' && !c.scene || c.scene?.id === 'aboard');
+    // Tomas's saw, running while he is out with it and in the trunk while he stands at a cut.
+    const saw = c.saw;
+    const w = saw ? c.windfalls[saw.windfall] : null;
+    this.sound.setChainsaw(saw && w ? { cutting: saw.at !== null ? Math.min(1, 0.4 + saw.t / CAT_NIGHT.windfall.cut) : 0, far: dist(ear, s.player.pos) } : null);
   }
 
   private nightSounds(night: boolean, onRoad: boolean, under: number): void {

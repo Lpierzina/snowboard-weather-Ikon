@@ -13,11 +13,16 @@
 // - the hill. Pointed down a steep pitch the machine's weight takes it: it gathers pace past what its drive gives,
 //   steers less the faster it slides, and on the steepest ground locked belts only slide. The blade, dropped, is
 //   the anchor that holds it.
+// - the sidehill. Across a steep slope the belts lose their grip and the machine slips sideways down it while it
+//   moves; the blade, dropped, digs in and holds most of that.
+// - the windfalls. The storm brings trees down across the way: one across the East Road with the blowdown either
+//   side of it, which Tomas has to get out and cut with the chainsaw, and in the morning a pine blown across the
+//   ridge track, which can be cut or driven round its tip, on the sidehill over the Black Fang couloir.
 //
 // Nothing here can hurt anyone. The machine cannot roll, cannot go over an edge and is never stuck for good.
 
 import { CAT_ROAD, CAT_ROAD_LINE, catRoadGap } from './cat-road';
-import { closestPointOnPolyline, dist, pointInPolygon, polylineLength } from './geometry';
+import { clamp, closestPointOnPolyline, dist, pointAlong, pointInPolygon, polylineLength } from './geometry';
 import type { Vec } from './geometry';
 import type { SlideSite, Storm } from './point-rescue';
 import { stream } from './rng';
@@ -91,14 +96,47 @@ export const CAT_NIGHT = {
     idle: 0.2,
     open: 0.5,
   },
+  windfall: {
+    /** How far up the East Road the blowdown lies, as a share of it, and the point on the ridge the morning's pine is across. */
+    up: [0.42, 0.5] as readonly [number, number],
+    ridge: { x: 2177, y: 913 },
+    /** The trunk's radius, and where the saw goes in, across the way from its middle: two rounds come out between. */
+    r: 10,
+    cuts: [-108, 0, 108] as readonly number[],
+    /** The ridge pine's tip toward the couloir is this far off the middle of the track; its root plate is up on the crest. */
+    open: 62,
+    far: 700,
+    /** The East Road's blowdown runs into the timber either side as far as the lamps reach, and further. */
+    wide: 900,
+    /** No drift this near it on the road. */
+    clear: 260,
+    /** Stopped this near the trunk the machine can send Tomas out; this near a mark he can cut it, this near the door get in. */
+    reach: 150,
+    mark: 30,
+    door: 44,
+    /** He never goes further than this from the machine, and he stands this far off the trunk to cut. */
+    leash: 260,
+    stand: 22,
+    /** Seconds the saw takes through the trunk. */
+    cut: 2.6,
+  },
+  sidehill: {
+    /** Across a slope steeper than this, the belts let go downhill while the machine moves: so fast for each unit past it. */
+    from: 0.42,
+    pull: 170,
+    /** The share of the slip that is left with the blade dug in. */
+    blade: 0.3,
+  },
   /** Soft snow off the road, on the groomed road, and on the open snow above the trees. */
   depth: { timber: 0.45, road: 0.08, alpine: 0.2 },
   /** The machine as the rules take it: a circle about its middle. */
   hull: 44,
   /** The air outside at the foot of the mountain and at the end of the storm, in Celsius, wind and all. */
   cold: { from: -14, to: -36 },
+  /** How light it is outside by the end of the morning scene in the back: grey at the windows. */
+  wakeLight: 0.4,
   /** Seconds each scene runs when it is not skipped. */
-  scenes: { depart: 9, arrive: 6, hunker: 13, dawn: 13, home: 9 },
+  scenes: { depart: 9, aboard: 9, arrive: 6, hunker: 13, wake: 10, dawn: 13, home: 9 },
   /** Squirrels in the timber under the slide: in the way while anyone is under the snow. */
   squirrels: 10,
 } as const;
@@ -122,6 +160,14 @@ export const CAT_SCENES: Record<CatSceneId, { title: string; lines: readonly str
       'Nothing can fly. Tomas and Moxie are in the back. The East Road goes up the far side: blade down, and groom it as you climb.',
     ],
   },
+  aboard: {
+    title: 'In the back of the snowcat',
+    lines: [
+      'Tomas is geared up for the storm: helmet, goggles, lamp lit, radio on his chest, his shovel and probe on the bench beside him.',
+      'Moxie lies at his boots, booties on, chin up and ears up, watching the Lead through the window to the cab.',
+      'Up front the Lead takes the sticks. The wipers go, the diesel pulls, and the lamps light up the snow coming at the glass.',
+    ],
+  },
   arrive: {
     title: 'The East Col slide',
     lines: [
@@ -135,6 +181,15 @@ export const CAT_SCENES: Record<CatSceneId, { title: string; lines: readonly str
       'The storm has the mountain. The road they groomed is drifted shut behind them and nobody could find it now.',
       'So they stay. Everyone who came out of the snow, the Lead, Tomas and Moxie, shoulder to shoulder in the back of the snowcat with the heater ticking.',
       'Moxie lies across as many laps as she can reach. Outside, the wind goes on all night.',
+    ],
+  },
+  wake: {
+    title: 'First light, in the back of the snowcat',
+    lines: [
+      'Grey light at the windows, and the heater still ticking.',
+      'Everyone who came out of the snow is asleep under the blankets along the benches.',
+      'Tomas is asleep sitting up, his helmet in his lap. Moxie is curled at his boots, nose under her tail, sound asleep.',
+      'Up front the Lead is awake first: wiping the glass, checking the gauges, getting the snowcat ready to go down.',
     ],
   },
   dawn: {
@@ -173,6 +228,42 @@ export interface CatDrift {
   hit: boolean;
 }
 
+/** A tree the storm has brought down across the way. */
+export interface CatWindfall {
+  id: number;
+  leg: 'up' | 'down';
+  /** Where it lies across the middle of the way, and how far along the way that is. */
+  pos: Vec;
+  s: number;
+  /** Along the way, and across it toward the end that runs into the blowdown or up onto the crest. */
+  along: Vec;
+  across: Vec;
+  /** How far the trunk runs across the way from `pos`: the open tip one way, the far end the other. */
+  open: number;
+  far: number;
+  /** Where the saw goes in, across from `pos`, and whether each cut is through. */
+  cuts: number[];
+  done: boolean[];
+  /** Cut through and the rounds rolled off the way. */
+  cleared: boolean;
+  /** Driven round its tip instead, and which side of it the machine was last on. */
+  round: boolean;
+  side: number;
+  seen: boolean;
+}
+
+/** Tomas out of the snowcat with the chainsaw, the Lead at the sticks and Moxie in the back. */
+export interface CatSaw {
+  windfall: number;
+  /** Where he got out, and which side of the trunk the machine is on. */
+  door: Vec;
+  side: number;
+  /** The cut he has the saw in, and how far through it he is. */
+  at: number | null;
+  t: number;
+  out: number;
+}
+
 export interface CatNightResult {
   /** Seconds from the valley road to the slide, and from the high camp down to the valley road. Null if never driven. */
   up: number | null;
@@ -184,6 +275,10 @@ export interface CatNightResult {
   wallowed: number;
   runaways: number;
   topSpeed: number;
+  /** Fallen trees cut out of the way, driven round, and the times the sidehill put the machine against the couloir or a cliff. */
+  windfallsCut: number;
+  windfallsRound: number;
+  brinks: number;
 }
 
 export interface CatNightState {
@@ -211,6 +306,12 @@ export interface CatNightState {
   slide: number;
   runaways: number;
   running: boolean;
+  /** The trees down across the way, Tomas out with the saw, and the sidehill: how hard it is slipping, and the brinks. */
+  windfalls: CatWindfall[];
+  saw: CatSaw | null;
+  slip: number;
+  brinks: number;
+  brinkAt: number;
   /** Seconds of turbo left, whether a stand has armed it for pulling away, and how many times it has come in. */
   turbo: number;
   turboArmed: boolean;
@@ -290,6 +391,82 @@ export function plantDrifts(seed: string, attempt: number): CatDrift[] {
   return out;
 }
 
+/** A tree down across `road` at `at`, its far end `far` across the way, its tip toward the open side `open`. */
+function fallen(id: number, leg: 'up' | 'down', road: readonly Vec[], at: Vec, open: number, far: number, toward: number): CatWindfall {
+  const hit = closestPointOnPolyline(at, road);
+  const length = polylineLength(road);
+  const a = pointAlong(road, Math.max(0, hit.along - 30));
+  const b = pointAlong(road, Math.min(length, hit.along + 30));
+  const gap = dist(a, b) || 1;
+  const along = { x: (b.x - a.x) / gap, y: (b.y - a.y) / gap };
+  // Across the way: to its left (`toward` 1) or its right (-1).
+  const across = { x: along.y * toward, y: -along.x * toward };
+  const W = CAT_NIGHT.windfall;
+  return {
+    id, leg, pos: { ...hit.point }, s: hit.along, along, across, open, far, cuts: [...W.cuts], done: W.cuts.map(() => false),
+    cleared: false, round: false, side: -1, seen: false,
+  };
+}
+
+/** The blowdown across the East Road for this play of the seed: the same every time it is played. */
+export function plantRoadWindfall(seed: string, attempt: number): CatWindfall {
+  const rng = stream(seed.trim().toUpperCase(), `cat-windfall-${attempt}`);
+  const W = CAT_NIGHT.windfall;
+  return fallen(0, 'up', CAT_ROAD_LINE, roadPoint(ROAD_LENGTH * rng.range(W.up[0], W.up[1])), W.wide, W.wide, 1);
+}
+
+/** The pine blown across the ridge track in the night, its tip toward the Black Fang, its roots up on the crest. */
+export function plantRidgeWindfall(road: readonly Vec[]): CatWindfall {
+  const W = CAT_NIGHT.windfall;
+  // Away from the couloir, which is downhill of the track to the south.
+  const w = fallen(1, 'down', road, W.ridge, W.open, W.far, 1);
+  if (w.across.y > 0) w.across = { x: -w.across.x, y: -w.across.y };
+  return w;
+}
+
+/** Where `p` is to a windfall: along the way from it, and across the way from its middle. */
+export function windfallFrame(w: CatWindfall, p: Vec): { u: number; c: number } {
+  const dx = p.x - w.pos.x;
+  const dy = p.y - w.pos.y;
+  return { u: dx * w.along.x + dy * w.along.y, c: dx * w.across.x + dy * w.across.y };
+}
+
+/** The lengths of trunk still lying across the way, as spans across it: all of it, or what is left either side of the cuts. */
+export function windfallPieces(w: CatWindfall): [number, number][] {
+  if (!w.cleared) return [[-w.open, w.far]];
+  // A tip shorter than the outermost cut is all off the way with the rounds.
+  const left: [number, number][] = [[-w.open, w.cuts[0]], [w.cuts[w.cuts.length - 1], w.far]];
+  return left.filter(([a, b]) => b > a);
+}
+
+/** How far `p` is from the trunk's surface: negative inside it. */
+export function windfallGap(w: CatWindfall, p: Vec): number {
+  const { u, c } = windfallFrame(w, p);
+  let best = Infinity;
+  for (const [a, b] of windfallPieces(w)) best = Math.min(best, Math.hypot(u, c - clamp(c, a, b)));
+  return best - CAT_NIGHT.windfall.r;
+}
+
+/** A point on the trunk, `c` across the way from its middle. */
+export function windfallPoint(w: CatWindfall, c: number): Vec {
+  return { x: w.pos.x + w.across.x * c, y: w.pos.y + w.across.y * c };
+}
+
+/** The windfall the machine at `p` is up against, near enough to send Tomas out to, if any. */
+export function windfallNear(fallen: readonly CatWindfall[], p: Vec, reach: number = CAT_NIGHT.windfall.reach): CatWindfall | null {
+  let best: CatWindfall | null = null;
+  let gap = reach;
+  for (const w of fallen) {
+    if (w.cleared) continue;
+    const { c } = windfallFrame(w, p);
+    // Only the stretch of it that is across the way, where cutting it opens the way.
+    if (c < w.cuts[0] - 60 || c > w.cuts[w.cuts.length - 1] + 60) continue;
+    const g = windfallGap(w, p);
+    if (g < gap) { gap = g; best = w; }
+  }
+  return best;
+}
+
 /** The drift the machine is in at `p`, if any. */
 export function driftAt(drifts: readonly CatDrift[], p: Vec): CatDrift | null {
   if (catRoadGap(p) > CAT_ROAD.half + 30) return null;
@@ -321,9 +498,12 @@ export function newCatNight(seed: string, attempt: number, site: SlideSite): Cat
   const park = { x: site.lz.x - ((site.lz.x - CAT_ROAD.top.x) / gap) * CAT_NIGHT.park.short, y: site.lz.y - ((site.lz.y - CAT_ROAD.top.y) / gap) * CAT_NIGHT.park.short };
   const road = catRoadUp(park);
   const last = road[road.length - 2];
+  const blowdown = plantRoadWindfall(seed, attempt);
+  // The wind has had no run at the road under the blowdown: no drift right at it.
+  const drifts = plantDrifts(seed, attempt).filter((d) => Math.abs(d.s - blowdown.s) > CAT_NIGHT.windfall.clear).map((d, id) => ({ ...d, id }));
   return {
-    leg: 'up', scene: newCatScene('depart'), blade: true, drifts: plantDrifts(seed, attempt), groomed: 0, corduroy: [], driftsCut: 0, wallowed: 0, inDrift: null,
-    slide: 0, runaways: 0, running: false, turbo: 0, turboArmed: true, boosts: 0, topSpeed: 0, up: 0, down: 0, road, park, parkHeading: Math.atan2(park.y - last.y, park.x - last.x),
+    leg: 'up', scene: newCatScene('depart'), blade: true, drifts, groomed: 0, corduroy: [], driftsCut: 0, wallowed: 0, inDrift: null,
+    slide: 0, runaways: 0, running: false, windfalls: [blowdown], saw: null, slip: 0, brinks: 0, brinkAt: -Infinity, turbo: 0, turboArmed: true, boosts: 0, topSpeed: 0, up: 0, down: 0, road, park, parkHeading: Math.atan2(park.y - last.y, park.x - last.x),
     dark: 1, morning: 0, cold: CAT_NIGHT.cold.from, snowed: 0.15, aboard: [], loading: 0, reached: false, result: null,
   };
 }
@@ -332,6 +512,7 @@ export function catNightResult(c: CatNightState): CatNightResult {
   return {
     up: c.reached ? c.up : null, down: c.leg === 'done' ? c.down : null, groomed: Math.max(0, Math.min(1, c.groomed / ROAD_LENGTH)),
     driftsCut: c.driftsCut, drifts: c.drifts.length, wallowed: c.wallowed, runaways: c.runaways, topSpeed: c.topSpeed,
+    windfallsCut: c.windfalls.filter((w) => w.cleared).length, windfallsRound: c.windfalls.filter((w) => w.round).length, brinks: c.brinks,
   };
 }
 
@@ -384,7 +565,7 @@ export function catGroundShut(p: Vec): string | null {
  * The Wild Mountain as the snowcat's rules ask about it. `deposit` is the debris nobody drives onto while people are
  * under it; `groomed` says whether the blade has been along here.
  */
-export function catNightWorld(deposit: () => readonly Vec[] | null, drift: (p: Vec) => boolean): SnowcatWorld {
+export function catNightWorld(deposit: () => readonly Vec[] | null, drift: (p: Vec) => boolean, fallen: () => readonly CatWindfall[] = () => []): SnowcatWorld {
   const b = WILD_TERRAIN.playBounds;
   const D = CAT_NIGHT.depth;
   return {
@@ -404,6 +585,13 @@ export function catNightWorld(deposit: () => readonly Vec[] | null, drift: (p: V
       if (from.x === to.x && from.y === to.y) return null;
       const tree = standingAt(to, CAT_NIGHT.hull);
       if (tree) return { kind: tree.kind, normal: { x: to.x - tree.x, y: to.y - tree.y } };
+      for (const w of fallen()) {
+        const reach = CAT_NIGHT.hull;
+        if (windfallGap(w, to) < reach && windfallGap(w, from) >= reach) {
+          const { u } = windfallFrame(w, from);
+          return { kind: 'a fallen tree', normal: { x: w.along.x * Math.sign(u || -1), y: w.along.y * Math.sign(u || -1) } };
+        }
+      }
       const shut = catGroundShut(to);
       // Ground it is already on is never a wall: it can always drive off it again.
       if (shut && !catGroundShut(from)) return { kind: shut, normal: { x: from.x - to.x, y: from.y - to.y } };
@@ -416,7 +604,7 @@ export function catNightWorld(deposit: () => readonly Vec[] | null, drift: (p: V
 
 // --- driving it ------------------------------------------------------------------------
 
-export type CatNote = { kind: 'wallow' | 'cut' | 'runaway' | 'held' | 'turbo'; at: Vec; why?: 'away' | 'drift' };
+export type CatNote = { kind: 'wallow' | 'cut' | 'runaway' | 'held' | 'turbo' | 'windfall' | 'round' | 'slip' | 'brink'; at: Vec; why?: 'away' | 'drift'; what?: string };
 
 const approach = (v: number, to: number, by: number): number => (v < to ? Math.min(to, v + by) : Math.max(to, v - by));
 
@@ -505,6 +693,47 @@ export function stepCatNight(c: CatNightState, m: SnowcatMotion, input: SnowcatD
   c.running = running;
   c.topSpeed = Math.max(c.topSpeed, Math.abs(m.speed));
 
+  // The sidehill: across a steep slope the belts let go downhill while they turn. The blade dug in holds most of it.
+  const SH = CAT_NIGHT.sidehill;
+  const lean = Math.abs(m.sideGrade) - SH.from;
+  c.slip = 0;
+  if (lean > 0 && Math.abs(m.speed) > 2 && m.status !== 'blocked') {
+    const rate = SH.pull * lean * (c.blade ? SH.blade : 1);
+    const fall = Math.sign(m.sideGrade);
+    const from = { x: m.x, y: m.y };
+    const to = { x: m.x - Math.sin(m.heading) * fall * rate * dt, y: m.y + Math.cos(m.heading) * fall * rate * dt };
+    const wall = world.confine?.(from, to) ? { kind: 'the edge of the mountain' } : world.solid?.(from, to);
+    if (wall) {
+      const brink = wall.kind === 'the couloir' || wall.kind === 'a cliff edge' || wall.kind === 'the rim cliffs' || wall.kind === 'rock';
+      if (brink && c.up + c.down - c.brinkAt > 3) {
+        c.brinks++;
+        c.brinkAt = c.up + c.down;
+        notes.push({ kind: 'brink', at: from, what: wall.kind });
+      }
+    } else {
+      if (rate > 8 && c.slip === 0) notes.push({ kind: 'slip', at: from });
+      m.x = to.x;
+      m.y = to.y;
+      c.slip = Math.min(1, rate / 40);
+    }
+  }
+  // The windfalls: seen in the lamps, and driven round the tip of one rather than cut out.
+  for (const w of c.windfalls) {
+    if (w.cleared || w.round) continue;
+    const { u, c: across } = windfallFrame(w, { x: m.x, y: m.y });
+    if (Math.abs(u) > 500 || Math.abs(across) > 600) continue;
+    if (!w.seen && u < 0 && u > -260 && Math.abs(across) < 140) {
+      w.seen = true;
+      notes.push({ kind: 'windfall', at: { ...w.pos } });
+    }
+    const side = Math.sign(u) || w.side;
+    if (side > 0 && w.side < 0) {
+      w.round = true;
+      notes.push({ kind: 'round', at: { x: m.x, y: m.y } });
+    }
+    w.side = side;
+  }
+
   // The blade down on the East Road lays corduroy.
   if (c.leg === 'up' && c.blade && m.speed > 2 && step.moved > 0 && catRoadGap(at) <= B.reach) {
     c.groomed += step.moved;
@@ -522,19 +751,27 @@ export function stepCatNight(c: CatNightState, m: SnowcatMotion, input: SnowcatD
  * the tests. It follows `road`, takes the blade down for a drift or a steep pitch and up for clear going, and
  * never lets the hill have the machine.
  */
-export function catPilot(c: CatNightState, m: SnowcatMotion, world: SnowcatWorld): { input: SnowcatDriveInput; blade: boolean } {
+export function catPilot(c: CatNightState, m: SnowcatMotion, world: SnowcatWorld, how: { round?: boolean } = {}): { input: SnowcatDriveInput; blade: boolean; stop: boolean } {
   const at = { x: m.x, y: m.y };
   const hit = closestPointOnPolyline(at, c.road);
   const length = polylineLength(c.road);
   const aimAt = Math.min(length, hit.along + 110 + Math.abs(m.speed) * 0.4);
-  let left = aimAt;
-  let aim = c.road[c.road.length - 1];
-  for (let i = 0; i < c.road.length - 1; i++) {
-    const a = c.road[i];
-    const b = c.road[i + 1];
-    const d = dist(a, b);
-    if (left <= d) { aim = { x: a.x + ((b.x - a.x) * left) / d, y: a.y + ((b.y - a.y) * left) / d }; break; }
-    left -= d;
+  let aim = pointAlong(c.road, aimAt);
+  // A tree down across the way ahead: stop short of it for the saw, or, asked to and where there is a tip to get
+  // round, go round it on the open side, uphill of the line it is pulled down to.
+  const W = CAT_NIGHT.windfall;
+  let ahead: CatWindfall | null = null;
+  for (const w of c.windfalls) {
+    if (w.cleared || w.round) continue;
+    const f = windfallFrame(w, at);
+    if (f.u > -420 && f.u < 40 && Math.abs(f.c) < 320) ahead = w;
+  }
+  const round = !!ahead && !!how.round && ahead.open < W.wide;
+  if (ahead && round) {
+    const f = windfallFrame(ahead, at);
+    const wide = -(ahead.open + W.r + CAT_NIGHT.hull + 34);
+    const by = f.u < -200 ? windfallPoint(ahead, wide * Math.min(1, (420 + f.u) / 220)) : windfallPoint(ahead, wide);
+    aim = { x: by.x + ahead.along.x * Math.max(f.u + 130, -60), y: by.y + ahead.along.y * Math.max(f.u + 130, -60) };
   }
   const want = Math.atan2(aim.y - m.y, aim.x - m.x);
   let turn = want - m.heading;
@@ -545,18 +782,53 @@ export function catPilot(c: CatNightState, m: SnowcatMotion, world: SnowcatWorld
   const fx = Math.cos(m.heading);
   const fy = Math.sin(m.heading);
   const look = { x: m.x + fx * 150, y: m.y + fy * 150 };
-  const ahead = c.leg === 'up' && c.drifts.some((d) => !d.cut && dist(d.pos, look) < d.half + 110);
   const fall = (world.heightAt(m.x, m.y) - world.heightAt(look.x, look.y)) / 150;
   const blade = c.leg === 'up' ? true : fall > 0.5 || m.grade > 0.5 || m.speed > 105;
-  void ahead;
   const end = dist(at, c.road[c.road.length - 1]);
-  const throttle = Math.abs(turn) > 1.1 ? 0.25 : end < 160 ? 0.35 : 1;
-  return { input: { steer, throttle, brake: 0 }, blade };
+  let throttle = Math.abs(turn) > 1.1 ? 0.25 : end < 160 ? 0.35 : 1;
+  if (ahead && !round) {
+    const gap = windfallGap(ahead, at) - CAT_NIGHT.hull;
+    if (gap < 46) return { input: { steer, throttle: 0, brake: 1 }, blade, stop: true };
+    throttle = Math.min(throttle, 0.25 + gap / 300);
+  }
+  // Round the tip on the sidehill it goes slowly, the blade dug in.
+  if (round) return { input: { steer, throttle: Math.min(throttle, 0.55), brake: 0 }, blade: true, stop: false };
+  return { input: { steer, throttle, brake: 0 }, blade, stop: false };
+}
+
+/** Where Tomas stands to make cut `i`: on the machine's side of the trunk, just off it. */
+export function sawStand(w: CatWindfall, i: number, side: number): Vec {
+  const on = windfallPoint(w, w.cuts[i]);
+  const off = (CAT_NIGHT.windfall.r + CAT_NIGHT.windfall.stand) * (side || -1);
+  return { x: on.x + w.along.x * off, y: on.y + w.along.y * off };
+}
+
+/** The first cut Tomas is near enough to make from where he is, if any. */
+export function sawMarkNear(w: CatWindfall, side: number, at: Vec): number | null {
+  for (let i = 0; i < w.cuts.length; i++) if (!w.done[i] && dist(sawStand(w, i, side), at) <= CAT_NIGHT.windfall.mark) return i;
+  return null;
+}
+
+/** What Tomas does with the saw, for the tests and for a hand that asks: to each cut in turn, then back to the door. */
+export function catSawPilot(c: CatNightState, at: Vec): { move: Vec; act: boolean } {
+  const saw = c.saw;
+  const still = { x: 0, y: 0 };
+  if (!saw || saw.at !== null) return { move: still, act: false };
+  const w = c.windfalls[saw.windfall];
+  const next = w.done.findIndex((d) => !d);
+  const target = next >= 0 ? sawStand(w, next, saw.side) : saw.door;
+  const reach = (next >= 0 ? CAT_NIGHT.windfall.mark : CAT_NIGHT.windfall.door) * 0.5;
+  const gap = dist(at, target);
+  if (gap <= reach) return { move: still, act: true };
+  return { move: { x: (target.x - at.x) / gap, y: (target.y - at.y) / gap }, act: false };
 }
 
 /** In words, for the panel: what the hill and the snow are doing to the machine. */
 export function catWords(c: CatNightState, m: SnowcatMotion | null): string {
   if (!m) return 'Parked, engine running';
+  if (c.saw) return c.saw.at !== null ? 'Tomas has the saw in the trunk' : 'Stopped: Tomas is out with the saw';
+  if (windfallNear(c.windfalls, { x: m.x, y: m.y }, 120)) return Math.abs(m.speed) < 4 ? 'A tree across the way: send Tomas out (E)' : 'A tree across the way: stop';
+  if (c.slip > 0.15) return c.blade ? 'Slipping off the sidehill: steer up it' : 'Slipping off the sidehill: blade down, steer up it';
   if (c.inDrift !== null) return c.blade ? 'Cutting through a drift' : 'Wallowing in a drift: drop the blade';
   if (c.running) return 'Running away! Drop the blade';
   if (c.slide > 0.05) return 'The hill has it: blade or brake';

@@ -1,6 +1,7 @@
 // What the Snowcat Night sounds like, as numbers: a big diesel that idles low and slow, comes up under load and revs
 // hard when the machine is digging through a drift; the turbo's whistle for the two seconds it is in; the same engine
-// heard from the driver's seat, with the cab in the way; the radio on the dash; and the storm outside. Pure:
+// heard from the driver's seat, with the cab in the way; the radio on the dash; the storm outside; and Tomas's
+// chainsaw at a fallen tree. Pure:
 // audio.ts turns these into oscillators and filtered noise, and the tests read them here.
 
 export const CAT_SOUND = {
@@ -183,4 +184,50 @@ export function radioStep(i: number): { tune: number | null; bass: number | null
   const note = R.tune[at];
   const hz = (semi: number): number => R.root * 2 ** (semi / 12);
   return { tune: note === null ? null : hz(note), bass: at % 16 === 0 ? hz(R.bass[at / 16]) : at % 16 === 8 ? hz(R.bass[(at - 8) / 16] + 7) : null };
+}
+
+/**
+ * Tomas's chainsaw: a small two-stroke that idles with a burble, screams when the trigger is in, and bogs down a
+ * little under the screaming once the chain is in the wood, with the chain's rasp over all of it.
+ */
+export const SAW_SOUND = {
+  /** The engine's note at idle, flat out in the air, and pulled down in the cut, in hertz. */
+  idle: 48,
+  scream: 196,
+  cut: 168,
+  /** Loudness idling and with the trigger in. */
+  quiet: 0.05,
+  loud: 0.17,
+  /** The chain on the wood: a band of noise, its middle and loudness, only while it is in the trunk. */
+  rasp: 2600,
+  raspGain: 0.11,
+  q: 1.6,
+  /** The low-pass over the engine, idling and working. */
+  dark: 700,
+  bright: 3400,
+  /** Quieter the further off: all of it this near, none of it this far. */
+  near: 60,
+  far: 900,
+} as const;
+
+export interface SawVoice {
+  note: number;
+  gain: number;
+  cutoff: number;
+  rasp: number;
+  raspGain: number;
+}
+
+/** The saw idling (`cutting` 0) or in the trunk (1), `far` world units from the ear. */
+export function sawVoice(cutting: number, far = 0): SawVoice {
+  const S = SAW_SOUND;
+  const k = clamp01(cutting);
+  const near = 1 - clamp01((far - S.near) / (S.far - S.near));
+  return {
+    note: k > 0 ? mix(S.scream, S.cut, k) : S.idle,
+    gain: mix(S.quiet, S.loud, k > 0 ? 1 : 0) * near,
+    cutoff: mix(S.dark, S.bright, k > 0 ? 1 : 0),
+    rasp: S.rasp,
+    raspGain: k > 0 ? S.raspGain * Math.min(1, k * 3) * near : 0,
+  };
 }

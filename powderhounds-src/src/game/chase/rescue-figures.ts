@@ -451,3 +451,153 @@ export function driftFigure(kind: number, dark = 0): SolidFigure {
   }
   return mesh;
 }
+
+// --- the Snowcat Night's fallen trees, and Tomas's chainsaw ---------------------------------------------------------
+// Unlike the figures above these are in world units, the snowcat's own: a fallen trunk is as long as it lies.
+
+const BARK = rgb('#5d4130');
+const BARK_DEEP = rgb('#3a281c');
+const WOOD = rgb('#e6c994');
+const NEEDLE = rgb('#2f5b40');
+const NEEDLE_DEEP = rgb('#1d3c2b');
+const EARTH = rgb('#4b3a2d');
+const SAWDUST = rgb('#ecd29c');
+const SAW_ORANGE = rgb('#f07a1c');
+const SAW_GREY = rgb('#9aa2ac');
+const SAW_DARK = rgb('#25282e');
+const TREE_SHADES = 4;
+
+/** The colour `c` as the night has it, `level` of TREE_SHADES dark. */
+function night(c: RGB, level: number): RGB {
+  const d = level / TREE_SHADES;
+  return [c[0] * (1 + (DRIFT_NIGHT[0] - 1) * d), c[1] * (1 + (DRIFT_NIGHT[1] - 1) * d), c[2] * (1 + (DRIFT_NIGHT[2] - 1) * d)];
+}
+const shadeLevel = (dark: number): number => Math.round(Math.max(0, Math.min(1, dark)) * TREE_SHADES);
+
+const trees = new Map<string, SolidFigure>();
+function kept(key: string, build: () => SolidFigure): SolidFigure {
+  let mesh = trees.get(key);
+  if (!mesh) {
+    mesh = build();
+    trees.set(key, mesh);
+  }
+  return mesh;
+}
+
+/**
+ * A length of fallen trunk lying along +x about its middle, `length` long, `ra` thick at its -x end and `rb` at its
+ * +x end, half sunk in the snow it fell into, a line of snow along its top, broken branch stubs, and the pale face
+ * of a saw cut at either end that has one.
+ */
+export function logFigure(length: number, ra: number, rb: number, dark = 0, cut: { a?: boolean; b?: boolean } = {}): SolidFigure {
+  const L = Math.round(length / 4) * 4;
+  const A = Math.round(ra);
+  const B = Math.round(rb);
+  const level = shadeLevel(dark);
+  return kept(`log:${L}:${A}:${B}:${level}:${cut.a ? 1 : 0}${cut.b ? 1 : 0}`, () => {
+    const b = new Build();
+    const bark = night(BARK, level);
+    const deep = night(BARK_DEEP, level);
+    const snow = night(SNOW, level);
+    const shade = night(SNOW_SHADE, level);
+    const z = (A + B) * 0.5 * 0.62;
+    const x0 = -L / 2;
+    const x1 = L / 2;
+    b.tube([x0, 0, z], [x1, 0, z], A, B, bark, 9);
+    // Snow along the top of it, and drifted against its windward side.
+    b.blob(0, 0, z + (A + B) * 0.42, L * 0.48, (A + B) * 0.34, (A + B) * 0.16, 0, shaded(snow, shade), 10, 4);
+    b.blob(0, -(A + B) * 0.5, 0.5, L * 0.46, (A + B) * 0.45, (A + B) * 0.3, 0, shaded(snow, shade), 10, 4);
+    // Branch stubs, snapped off in the fall.
+    for (let x = x0 + 22, i = 0; x < x1 - 14; x += 31, i++) {
+      const r = A + ((B - A) * (x - x0)) / L;
+      const side = i % 2 ? 1 : -1;
+      const up = i % 3 === 0 ? 0.9 : 0.35;
+      b.tube([x, side * r * 0.6, z + r * up * 0.5], [x + 6, side * (r + 9), z + r * up + 7], 1.6, 0.8, deep, 5);
+    }
+    const face = (x: number, r: number, dir: number): void => {
+      b.tube([x, 0, z], [x + dir * 0.6, 0, z], r * 0.96, r * 0.96, night(WOOD, level), 9);
+    };
+    if (cut.a) face(x0 - 0.2, A, -1);
+    if (cut.b) face(x1 + 0.2, B, 1);
+    return b.done();
+  });
+}
+
+/** The crown of a fallen conifer, crushed onto the snow: its tip at x 0, the boughs back along +x for `length`. */
+export function crownFigure(length: number, dark = 0): SolidFigure {
+  const L = Math.round(length / 10) * 10;
+  const level = shadeLevel(dark);
+  return kept(`crown:${L}:${level}`, () => {
+    const b = new Build();
+    const needle = night(NEEDLE, level);
+    const deep = night(NEEDLE_DEEP, level);
+    const snow = night(SNOW, level);
+    const shade = night(SNOW_SHADE, level);
+    const wood = night(BARK, level);
+    b.tube([0, 0, 3], [L, 0, 7], 1.2, 5, wood, 6);
+    const tiers = Math.max(4, Math.round(L / 22));
+    for (let i = 0; i < tiers; i++) {
+      const x = (L * (i + 0.6)) / (tiers + 0.4);
+      const reach = 12 + (x / L) * 46;
+      for (const [dy, dz] of [[1, 0.15], [-1, 0.1], [0.35, 0.9], [-0.4, 0.75]] as const) {
+        const tip: P = [x - reach * 0.35, dy * reach, 4 + dz * reach * 0.8];
+        b.tube([x, 0, 5], tip, 1.6, 0.6, wood, 4);
+        b.blob((x + tip[0]) / 2, tip[1] * 0.6, tip[2] * 0.6 + 2, reach * 0.42, reach * 0.3, 4 + reach * 0.12, 0, (_x, _y, nz) => (nz > 0.55 ? snow : nz > -0.1 ? needle : deep), 7, 4);
+      }
+    }
+    b.blob(L * 0.5, 0, 1, L * 0.55, 34, 6, 0, shaded(snow, shade), 9, 3);
+    return b.done();
+  });
+}
+
+/** A root plate torn out of the ground and standing on its edge, facing along -x: earth and roots, snow on top. */
+export function rootFigure(dark = 0): SolidFigure {
+  const level = shadeLevel(dark);
+  return kept(`root:${level}`, () => {
+    const b = new Build();
+    const earth = night(EARTH, level);
+    const wood = night(BARK_DEEP, level);
+    const snow = night(SNOW, level);
+    b.blob(0, 0, 34, 7, 50, 40, 0, (_x, _y, nz) => (nz > 0.6 ? snow : earth), 12, 7);
+    for (let i = 0; i < 9; i++) {
+      const t = (TAU * i) / 9;
+      const r = 38 + (i % 3) * 7;
+      b.tube([-2, Math.cos(t) * 20, 34 + Math.sin(t) * 16], [-10 - (i % 2) * 6, Math.cos(t) * r, 34 + Math.sin(t) * r * 0.8], 2.4, 0.7, wood, 4);
+    }
+    b.blob(-4, 0, 1, 18, 46, 6, 0, plain(snow), 8, 3);
+    return b.done();
+  });
+}
+
+/** Sawdust on the snow where a cut went through. */
+export function sawdustFigure(dark = 0): SolidFigure {
+  const level = shadeLevel(dark);
+  return kept(`dust:${level}`, () => {
+    const b = new Build();
+    b.blob(0, 0, 0, 13, 9, 1.6, 0, plain(night(SAWDUST, level)), 8, 3);
+    return b.done();
+  });
+}
+
+/** A chip thrown off the chain. */
+export function chipFigure(): SolidFigure {
+  return kept('chip', () => {
+    const b = new Build();
+    b.blob(0, 0, 0, 1.4, 0.9, 0.5, 0.4, plain(SAWDUST), 5, 3);
+    return b.done();
+  });
+}
+
+/** Tomas's chainsaw, in the painted figures' units: the body and its handles, the bar out along +x, the chain round it. */
+export function sawFigure(): SolidFigure {
+  return kept('saw', () => {
+    const b = new Build();
+    b.blob(0, 0, 0, 5, 3, 3.4, 0, shaded(SAW_ORANGE, SAW_DARK), 8, 5);
+    b.tube([-4, 0, 3.2], [3, 0, 4.2], 0.7, 0.7, SAW_DARK, 5);
+    b.tube([2.5, -3, 0.5], [2.5, 3, 0.5], 0.6, 0.6, SAW_DARK, 5);
+    b.tube([4, 0, -0.4], [21, 0, -0.4], 1.5, 1.1, SAW_GREY, 6);
+    b.tube([4, 0, 1.1], [21.4, 0, 0.6], 0.45, 0.45, SAW_DARK, 4);
+    b.tube([4, 0, -1.9], [21.4, 0, -1.4], 0.45, 0.45, SAW_DARK, 4);
+    return b.done();
+  });
+}
