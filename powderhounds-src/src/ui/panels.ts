@@ -172,7 +172,7 @@ export function statusBar(app: App): string {
     clock = `<div class="clock${low ? ' clock--warn' : ''}">${ICON.clock}<span>Storm pulse in</span><b>${clockText(s.clock.openingRemaining)}</b></div>`;
   } else if (s.phase === 'storm') {
     clock = `<div class="clock clock--warn">${ICON.wind}<span>Storm pulse</span><b>hold</b></div>`;
-  } else if (app.heli?.hd.hunt && !app.heli.hd.hunt.road && !(app.heli.hd.point?.wells && app.heli.hd.point.phase === 'rescue')) {
+  } else if (app.heli?.hd.hunt && !app.heli.hd.hunt.road && !((app.heli.hd.point?.wells || app.heli.hd.cat) && app.heli.hd.point?.phase === 'rescue')) {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
     // The bonus round after a rescue has no count to reach: what is treed, and the weather's clock.
@@ -183,7 +183,7 @@ export function statusBar(app: App): string {
     const point = app.heli.hd.point;
     const done = point.calledOff || point.saved >= point.victims.length || point.phase === 'over';
     const running = !done && point.phase !== 'standby';
-    clock = `<div class="clock${running ? (point.left <= 120 ? ' clock--warn is-running' : ' is-running') : ''}" role="timer" aria-label="Rescue clock">${ICON.clock}<span>${point.calledOff ? 'Search called off' : point.saved >= point.victims.length ? (point.cars ? 'All away in the snowcat' : 'All four out') : point.wells && point.saved < point.victims.length ? (point.bonus ? (point.cars ? 'All three cars open · snowcat in' : 'All four out · snowcat in') : 'Snowcat in') : point.phase === 'standby' ? 'Rescue clock' : point.phase === 'air-search' ? 'Find the slide' : `Flown out ${point.saved} of ${point.victims.length}`}</span><b id="point-clock">${pointClock(done ? Math.max(0, POINT.seconds - (point.allOutAt ?? point.seconds)) : point.left)}</b></div>`;
+    clock = `<div class="clock${running ? (point.left <= 120 ? ' clock--warn is-running' : ' is-running') : ''}" role="timer" aria-label="Rescue clock">${ICON.clock}<span>${point.calledOff ? 'Search called off' : point.saved >= point.victims.length ? (point.cars ? 'All away in the snowcat' : 'All four out') : point.wells && point.saved < point.victims.length ? (point.bonus ? (point.cars ? 'All three cars open · snowcat in' : 'All four out · snowcat in') : 'Snowcat in') : point.phase === 'standby' ? 'Rescue clock' : point.phase === 'air-search' ? 'Find the slide' : `${app.heli.hd.cat ? 'In the snowcat' : 'Flown out'} ${point.saved} of ${point.victims.length}`}</span><b id="point-clock">${pointClock(done ? Math.max(0, POINT.seconds - (point.allOutAt ?? point.seconds)) : point.left)}</b></div>`;
   } else {
     clock = `<div class="clock clock--incident${s.clock.incidentRunning ? ' is-running' : ''}" role="timer" aria-label="Incident clock">${ICON.clock}<span>Incident clock</span><b id="incident-clock">${clockText(s.clock.incident ?? 0)}</b></div>`;
   }
@@ -195,7 +195,7 @@ export function statusBar(app: App): string {
     ? transit.passenger.returning ? 'Returning to loading terminal' : `Uphill · ${Math.round(transit.passenger.elapsed / lift.duration * 100)}%`
     : app.controllerActive ? 'In lift queue · B to cancel' : 'In lift queue · Esc to cancel';
   return `<div class="status">
-    <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? (app.heli?.hd.road ? (app.heli.hd.point?.cars ? 'NIGHT AVALANCHE' : 'VALLEY ROAD RUN') : PHASE_NAME[s.phase]))}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s, app.playingMoxie ? s.moxie.pos : s.player.pos))}</span></div>
+    <div class="status__phase"><b>${lift ? esc(lift.name) : esc(bonusPhaseName(app) ?? (app.heli?.hd.cat ? 'THE SNOWCAT NIGHT' : app.heli?.hd.road ? (app.heli.hd.point?.cars ? 'NIGHT AVALANCHE' : 'VALLEY ROAD RUN') : PHASE_NAME[s.phase]))}</b><span id="where">${lift ? liftStatus : esc(whereAmI(s, app.playingMoxie ? s.moxie.pos : s.player.pos))}</span></div>
     ${clock}
     <div class="status__wx"><span>${ICON.wind}${esc(s.weather.label)} · ${Math.round(s.weather.windKmh)} km/h</span>${s.playground || s.dayOff ? `<span>${esc(SNOW[s.player.ride?.surface ?? 'groomed'].label)} underfoot</span>` : s.tour ? tourSectorLine(app) : `<span class="heli heli--${ceiling}">${ICON[ceiling === 'grounded' ? 'cross' : ceiling === 'flyable' ? 'check' : 'query']}${heli}</span>`}</div>
   </div>`;
@@ -319,7 +319,7 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
   const moxieClass = m.state === 'alert' ? 'member--alert' : m.state === 'clue' || m.state === 'interest' ? 'member--clue' : m.state === 'recovering' ? 'member--rest' : '';
   const stateIcon = m.state === 'alert' ? '<span class="badge badge--alert">!</span>' : m.state === 'clue' || m.state === 'interest' ? '<span class="badge badge--clue">?</span>' : m.state === 'recovering' ? '<span class="badge badge--rest">z</span>' : '';
   // In the patrol shuttle she is aboard with her handler, not with a patient, and her cue says where she is.
-  const cue = dog ? (m.state === 'alert' ? m.cue : GAIT_WORD[s.control.moxie.gait]) : m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard && s.player.mode !== 'snowmobile' ? 'Riding with the patient' : m.cue;
+  const cue = dog ? (m.state === 'alert' ? m.cue : GAIT_WORD[s.control.moxie.gait]) : m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard && s.heliDrop?.cat ? 'In the back of the snowcat' : m.aboard && s.player.mode !== 'snowmobile' ? 'Riding with the patient' : m.cue;
   const moxie = member('moxie', 'moxie', dog ? 'Moxie (you)' : 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
 
   const tomas = member('tomas', 'tomas', 'Tomas', s.tomas.status);
@@ -591,6 +591,16 @@ export function deck(app: App, trayOpen: boolean): string {
       ${a.uses !== null ? `<span class="ab__uses">${a.uses}</span>` : ''}${cooldownMarks(a)}${a.ok ? '' : `<span class="ab__lock">${ICON.lock}</span>`}
     </button>`;
   };
+  // The Snowcat Night, at the sticks: the brake under the thumb and the blade beside it. Stuck, the one button is the way out.
+  const night = app.heli?.hd.cat;
+  if (field && night && !night.scene && s.player.mode === 'snowcat' && s.control.owner === 'lead') {
+    const stuck = app.sim.currentInteraction();
+    return `<div class="deck deck--pedals deck--cat" role="toolbar" aria-label="Snowcat controls">
+      <div class="deck__main"><button type="button" class="action action--brake action--pedal${app.holdBrake ? ' is-held' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop, and held at a standstill to back up"><b>Brake</b><small>Hold</small></button>${stuck
+        ? `<button type="button" class="action" data-act="interact" data-id="${stuck.id}" aria-label="${esc(stuck.label)}"><b>Recover</b><small>Snowcat</small></button>`
+        : `<button type="button" class="action action--jump action--now" data-act="ride-jump" data-key="cat-blade" data-blade="${night.blade ? 'down' : 'up'}" aria-label="Blade: ${night.blade ? 'down. Press to lift it' : 'up. Press to drop it'}"><b>Blade</b><small>${night.blade ? 'Down · press to lift' : 'Up · press to drop'}</small></button>`}</div>
+    </div>`;
+  }
   // The fast sled on the valley road: two pedals under the right thumb, and nothing else to press by mistake.
   if (field && app.touchPedals) {
     return `<div class="deck deck--pedals" role="toolbar" aria-label="Snowmobile pedals">
@@ -823,7 +833,7 @@ export function toasts(app: App): string {
   const tour = app.sim.state.tour;
   const said = new Set(tour && (app.sim.state.phase === 'tour' || app.sim.state.phase === 'incident') ? tour.warnings.slice(0, 2).map((w) => w.text) : []);
   // A scene has the screen to itself.
-  const all = app.heli?.hd.road?.scene ? [] : app.toasts.filter((t) => !said.has(t.text));
+  const all = app.heli?.hd.road?.scene || app.heli?.hd.cat?.scene ? [] : app.toasts.filter((t) => !said.has(t.text));
   // Under a finger the screen is small and the picture is the point: the two newest, not a column of four down it.
   const shown = app.touch ? all.slice(-TOUCH_TOASTS) : all;
   return `${banner}<div class="toasts" role="status" aria-live="polite">${shown.map((t) => `<div class="toast toast--${t.tone}" data-key="t${t.id}">${t.tone === 'warn' ? ICON.lock : t.tone === 'good' ? ICON.check : ''}${esc(t.text)}</div>`).join('')}</div>`;

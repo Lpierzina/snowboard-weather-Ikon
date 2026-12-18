@@ -149,7 +149,7 @@ export function roadHud(app: App): string {
 
 /** A scene: bars top and bottom, its title and lines, and how to get on with it. */
 export function roadScene(app: App): string {
-  const scene = app.heli?.hd.road?.scene;
+  const scene = app.heli?.hd.road?.scene ?? app.heli?.hd.cat?.scene;
   if (!scene || app.sim.state.phase === 'debrief') return '';
   const skip = app.controllerActive ? 'A to skip' : app.touch ? 'Skip' : 'Enter to skip';
   const n = Math.min(scene.lines.length, 1 + Math.floor((scene.t / scene.of) * scene.lines.length));

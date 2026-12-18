@@ -113,15 +113,15 @@ export class SnowcatActor implements SolidMachine {
   private plough = 0;
   private flip = 1;
   private seed = 0x2c1b3c6d;
-  private readonly built = new Float64Array(26).fill(NaN);
-  private readonly now = new Float64Array(26);
+  private readonly built = new Float64Array(27).fill(NaN);
+  private readonly now = new Float64Array(27);
   private readonly sources: readonly [FxSource, FxSource] = [
     { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false, shape: CAT_SHAPE },
     { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false, shape: CAT_SHAPE },
   ];
   private readonly input: SnowcatBuild = {
     heading: 0, pitch: 0, roll: 0, compression: 0, bob: 0, trackLeft: 0, trackRight: 0, sink: 0, operator: null, stickLeft: 0, stickRight: 0, sway: 0,
-    blade: 0, door: 0, rearDoor: 0, brake: 0, lights: false, beacon: false, spin: 0, patient: false, towing: false, view: 'outside', low: false, ground: () => 0,
+    blade: 0, snow: 0, door: 0, rearDoor: 0, brake: 0, lights: false, beacon: false, spin: 0, patient: false, towing: false, view: 'outside', low: false, ground: () => 0,
   };
 
   take(id: string): void {
@@ -245,6 +245,8 @@ export class SnowcatActor implements SolidMachine {
     b.stickRight = this.stickRight;
     b.sway = this.sway;
     b.blade = this.blade;
+    // In twenty steps: snow that builds over minutes does not rebuild the machine every frame.
+    b.snow = Math.round(clamp(pose.snow ?? 0, 0, 1) * 20) / 20;
     b.door = this.door;
     b.rearDoor = this.rearDoor;
     b.brake = brake;
@@ -263,7 +265,7 @@ export class SnowcatActor implements SolidMachine {
     now[8] = b.trackRight; now[9] = b.sink; now[10] = b.operator === 'ines' ? 1 : b.operator === 'lead' ? 2 : 0; now[11] = b.stickLeft; now[12] = b.stickRight;
     now[13] = b.sway; now[14] = b.blade; now[15] = b.door; now[16] = b.rearDoor; now[17] = b.brake; now[18] = b.lights ? 1 : 0; now[19] = b.beacon ? 1 : 0;
     now[20] = b.spin; now[21] = b.patient ? 1 : 0; now[22] = b.towing ? 1 : 0; now[23] = b.view === 'outside' ? 0 : b.view === 'cab' ? 1 : 2; now[24] = b.low ? 1 : 0;
-    now[25] = base;
+    now[25] = base; now[26] = b.snow ?? 0;
     let same = true;
     for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
     if (!same) {

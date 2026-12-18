@@ -156,6 +156,8 @@ export interface HuntTree {
 /** What the rules ask of the mountain. */
 export interface HuntWorld {
   treesNear(p: Vec, reach: number): readonly HuntTree[];
+  /** Open ground that is no snowfield: a road cut through the timber. Nothing white lives on it. */
+  noField?(p: Vec): boolean;
   /** Ground a squirrel can be on: inside the mountain, off bare rock and away from a cliff's edge. */
   open(p: Vec): boolean;
   /** Snow soft enough to dive into. */
@@ -299,7 +301,7 @@ export function plantSquirrels(seed: string, lap: number, line: readonly Vec[], 
     const across = { x: -dir.y, y: dir.x };
     for (const off of HUNT.field.offsets) {
       const pos = add(p, scale(across, off));
-      if (!world.open(pos) || world.treesNear(pos, HUNT.field.clear).length || !world.treesNear(pos, HUNT.field.far).length) continue;
+      if (!world.open(pos) || world.noField?.(pos) || world.treesNear(pos, HUNT.field.clear).length || !world.treesNear(pos, HUNT.field.far).length) continue;
       spots.push({ pos, along });
     }
   }

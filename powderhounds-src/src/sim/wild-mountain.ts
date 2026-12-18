@@ -10,6 +10,7 @@
 // rectangle. A point here is never a point on the resort. `enterRegion(WILD_TERRAIN)` points every terrain
 // query at this file while a party is on it.
 
+import { CAT_ROAD, catRoadGap, inCatYard } from './cat-road';
 import type { Vec } from './geometry';
 import { closestPointOnPolyline, dist, distanceToPolygonEdge, lerp, pointAlong, pointInPolygon, polygonBounds, polylineLength } from './geometry';
 import type { NaturalFeature } from './natural-features';
@@ -634,8 +635,9 @@ export function wildScenery(): readonly RegionProp[] {
       }
     }
   }
-  planted = out;
-  return out;
+  // The East Road is a cut through the timber: what stood in it was felled when it was made.
+  planted = out.filter((q) => catRoadGap(q.pos) > CAT_ROAD.half && !inCatYard(q.pos));
+  return planted;
 }
 
 /** On or close round a small drop: its shelf, lip and landing stay open snow. */
@@ -719,8 +721,8 @@ export function wildDebris(): readonly RegionDebris[] {
       out.push({ id: out.length, kind, a, b, r, height });
     }
   }
-  debris = out;
-  return out;
+  debris = out.filter((q) => Math.min(catRoadGap(q.a), catRoadGap(q.b), catRoadGap({ x: (q.a.x + q.b.x) / 2, y: (q.a.y + q.b.y) / 2 })) > CAT_ROAD.timber);
+  return debris;
 }
 
 /** The guide's own lane through the glades: the line they have skied for years, where no trunk stands in it. */

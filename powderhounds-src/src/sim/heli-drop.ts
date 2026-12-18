@@ -38,6 +38,10 @@ import {
   wildConditions,
 } from './heli-drop-plan';
 import { MissionSim, TUNING, type LeadRideStyle } from './mission';
+import { CAT_ROAD, CAT_ROAD_LINE, catRoadGap } from './cat-road';
+import { CAT_NIGHT, catCold, catNightResult, catNightWorld, catRoadDown, catStorm, driftAt, newCatNight, newCatScene, stepCatNight, type CatNightState, type CatNote } from './snowcat-night';
+import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, snowcatHeading, type SnowcatDriveEvent, type SnowcatWorld } from './snowcat-drive';
+import { plantVictims, slideSiteAt } from './point-rescue';
 import { OBSTACLE, allObstacles, clearAt, moveThrough, nearestClear, nearestObstacle, obstaclesIn } from './obstacles';
 import type { RegionId, RegionTerrain } from './region';
 import { activeTerrain, enterRegion, withRegion } from './region';
@@ -62,7 +66,7 @@ import { TRICKS, TRICK_SET, canStartTrick, pickTrick, scoreTrick, startTrick, ty
 import { stream } from './rng';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
-import { isMoxieDay, isNightDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
+import { isCatDay, isMoxieDay, isNightDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
 import { CARS, CAR_SOUNDS, NIGHT_PARKED, NIGHT_RUN, NIGHT_SCENES, carsLine, namesOf, newCarsState, nightCatPath, nightWeather, peopleIn, peopleOut } from './night-road';
 import { RIVER_COURSE, VALLEY_COURSE, courseOf, isRoadRegion, type RoadCourse } from './road-course';
 import { RIVER_LENGTH, RIVER_ROAD, RIVER_TERRAIN, inRiver, riverSpot, riverWalkable } from './river-road';
@@ -191,7 +195,7 @@ export const HAZARD = {
 
 // --- state ----------------------------------------------------------------------------
 
-export type HeliStage = 'helipad' | 'flight-out' | 'route-plan' | 'drop' | 'descent' | 'pickup' | 'complete' | 'bonus-offer' | 'return-flight' | 'results' | 'road-out' | 'road-back';
+export type HeliStage = 'helipad' | 'flight-out' | 'route-plan' | 'drop' | 'descent' | 'pickup' | 'complete' | 'bonus-offer' | 'return-flight' | 'results' | 'road-out' | 'road-back' | 'cat-up' | 'cat-down';
 export type HeliGuestMode = 'arriving' | 'waiting' | 'boarding' | 'seated' | 'unloading' | 'ready' | 'riding' | 'held' | 'walking' | 'buried' | 'patient' | 'evacuated';
 export type FlightCamera = 'cabin' | 'exterior' | 'tactical';
 export type GroupOrder = 'follow' | 'hold' | 'slow';
@@ -411,6 +415,8 @@ export interface HeliDropState {
   /** The valley road run (see road-run.ts): a rescue reached by sled, with `point` its tree wells. Null on any other day. */
   road: RoadState | null;
   point: PointState | null;
+  /** The Snowcat Night (see snowcat-night.ts): the drive, the blade and the night in the machine, with `point` its slide. Null on any other day. */
+  cat: CatNightState | null;
 }
 
 export interface HeliFreeride {
@@ -487,6 +493,25 @@ const HUNT_PACE = { open: 78, light: 60, tight: 46, rock: 46 } as const;
 
 /** The Wild Mountain as the rescue's rules ask about it (point-rescue.ts). One for everybody: it holds no state. */
 let pointWorld: PointWorld | null = null;
+/** The slide off the East Col and the lift crew under it, for a play of a Snowcat Night. */
+export function catPointState(seed: string, attempt: number): PointState {
+  return withRegion(WILD_TERRAIN, () => {
+    const world = wildPointWorld();
+    const n = CAT_NIGHT.toes.length;
+    const i = ((Math.floor(attempt) % n) + n) % n;
+    const toe = CAT_NIGHT.toes[i];
+    const site = slideSiteAt(world, 500 + i, { x: toe.x, y: world.treeline(toe.x) - toe.up });
+    if (!site) throw new Error('No slide path under the East Col');
+    site.where = 'under the East Col';
+    const state = newPointState(seed, attempt, world, CAT_ROAD.base);
+    state.site = site;
+    state.victims = plantVictims(seed, attempt, site, world).map((v, k) => ({ ...v, name: CAT_NIGHT.crew[k] ?? v.name }));
+    state.left = CAT_NIGHT.seconds;
+    state.storm = catStorm(0);
+    return state;
+  });
+}
+
 export function wildPointWorld(): PointWorld {
   if (pointWorld) return pointWorld;
   const wild = <T>(fn: () => T): T => withRegion(WILD_TERRAIN, fn);
@@ -739,6 +764,11 @@ export class HeliDropSim extends MissionSim {
   private readonly roadDay: boolean;
   /** A road run after dark, up the River Road to three buried cars (night-road.ts). Set together with `roadDay`. */
   private readonly nightDay: boolean;
+  /** The Snowcat Night: up the East Road in the machine, a rescue on the slide, a night in it and the drive down. */
+  private readonly catDay: boolean;
+  private catWorld: SnowcatWorld | null = null;
+  private catWarnedAt = -Infinity;
+  private catTold = new Set<string>();
   /** The road a road run is driven along. */
   readonly course: RoadCourse;
   private barkHeld = false;
@@ -796,7 +826,8 @@ export class HeliDropSim extends MissionSim {
     this.nightDay = isNightDay(seed);
     this.course = this.nightDay ? RIVER_COURSE : VALLEY_COURSE;
     // A road run is a rescue with Moxie on point as well: what differs is how they get there and who digs.
-    this.pointDay = isPointDay(seed) || this.roadDay;
+    this.catDay = isCatDay(seed);
+    this.pointDay = isPointDay(seed) || this.roadDay || this.catDay;
     this.riders = this.defs.map(() => ({ ride: null, arc: 0, stuck: 0, alone: 0, strain: 0, walkTo: null, hereAtStop: false, call: null, waiting: 0, riding: 0, hard: 0, tweaked: false, called: new Set<string>() }));
     s.guests = [];
     s.liftRunning = false;
@@ -864,7 +895,8 @@ export class HeliDropSim extends MissionSim {
       hunt: null,
       pointDay: this.pointDay,
       road: null,
-      point: this.nightDay ? newCarsState(seed, opts.attempt ?? 0) : this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
+      cat: null,
+      point: this.catDay ? catPointState(seed, opts.attempt ?? 0) : this.nightDay ? newCarsState(seed, opts.attempt ?? 0) : this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
         : this.pointDay ? newPointState(seed, opts.attempt ?? 0, wildPointWorld(), HELIPAD.pos) : null,
     };
     // The checklist reads the same objects the guests carry, so a fix shows everywhere at once.
@@ -892,6 +924,8 @@ export class HeliDropSim extends MissionSim {
       this.startAs('moxie');
       this.say('Lead', `Day off, Moxie. Just you and me on the Wild Mountain. I’ve ${HUNT.flags} rocks to flag on the way down; the squirrels are all yours.`, 'info');
       this.say('Kai', 'Doors are open. Run on over and load up, Moxie.', 'info');
+    } else if (this.catDay) {
+      withRegion(WILD_TERRAIN, () => this.startCatNight(seed, opts.attempt ?? 0));
     } else if (this.roadDay) {
       // A call-out by road: nobody to check in and nothing to brief. The sled is running at the top of the valley road.
       const hd = this.hd;
@@ -2519,6 +2553,7 @@ export class HeliDropSim extends MissionSim {
   }
 
   override rideAHint(): string | null {
+    if (this.hd.cat && this.state.player.mode === 'snowcat') return this.hd.cat.scene ? null : this.hd.cat.blade ? 'Raise the blade' : 'Drop the blade';
     const c = this.rideAChoice();
     if (this.trickQueued && !this.trickQueued.launched && c && c.kind !== 'log') return 'Trick ready';
     return !c ? null : c.kind === 'log' ? 'Hop the log' : c.kind === 'lip' || c.kind === 'jump' ? `Jump + trick: ${c.feature.name}` : 'Skate-hop';
@@ -2529,6 +2564,7 @@ export class HeliDropSim extends MissionSim {
    * picked by `stick` as a trick in the air is. The trick goes as soon as the flight has room for it.
    */
   override requestRideA(stick?: Vec): boolean {
+    if (this.hd.cat && this.state.player.mode === 'snowcat') return this.toggleCatBlade().ok;
     const c = this.rideAChoice();
     const ride = this.state.player.ride;
     if (!c || !ride) return false;
@@ -3809,7 +3845,15 @@ export class HeliDropSim extends MissionSim {
         : `Moxie treed ${treed} ${treed === 1 ? 'squirrel' : 'squirrels'} and the Lead flagged ${flags} ${flags === 1 ? 'rock' : 'rocks'} in ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}; ${done} of ${runs.length} done in the time.`;
       hd.hunt = null;
     }
-    if (hd.road) {
+    if (hd.cat) {
+      const r = hd.runs[hd.runs.length - 1]?.point;
+      const c = hd.cat.result ?? catNightResult(hd.cat);
+      hd.results.title = 'THE SNOWCAT NIGHT — THE MORNING AFTER';
+      const drive = `${c.up !== null ? `The East Road took ${pointClock(c.up)}, ${Math.round(c.groomed * 100)}% of it groomed and ${c.driftsCut} of ${c.drifts} drifts cut` : 'The storm stopped the snowcat on the East Road'}${c.down !== null ? `; the way down ${c.up !== null ? 'the Glacier Bowl' : 'the road'} took ${pointClock(c.down)}${c.runaways ? `, with ${c.runaways} ${c.runaways === 1 ? 'runaway' : 'runaways'}` : ', and the hill never had the machine'}` : ''}.`;
+      hd.results.outcome = !r ? `Nobody was reached. ${drive}`
+        : r.saved === 0 ? `None of the lift crew was in the snowcat when the storm shut the mountain. ${drive}`
+        : `${r.allSaved ? 'All four of the lift crew were' : `${r.saved} of ${r.of} of the lift crew ${r.saved === 1 ? 'was' : 'were'}`} in the snowcat when the storm shut the mountain${r.allSaved ? '' : `; the search for ${r.of - r.saved === 1 ? 'the last one' : `the other ${r.of - r.saved}`} was called off`}. ${drive}`;
+    } else if (hd.road) {
       const r = hd.runs[hd.runs.length - 1]?.point;
       const dug = r ? r.victims.filter((v) => v.outAt !== null).length : 0;
       const marked = r ? r.victims.filter((v) => v.status === 'saved' && v.outAt === null).length : 0;
@@ -3853,6 +3897,7 @@ export class HeliDropSim extends MissionSim {
         }
         return out;
       },
+      noField: (p) => catRoadGap(p) < CAT_ROAD.half + 30,
       open,
       soft: (p) => {
         const k = this.snow.surfaceAt(p);
@@ -4549,9 +4594,12 @@ export class HeliDropSim extends MissionSim {
     s.tomas.status = tm.status || 'On the debris, with the rescue sled';
     for (const e of events) this.pointEvent(e);
     this.stepPointMoxie(dt);
-    this.stepLift(dt);
-    if (p.phase === 'bonus') this.stepBonus(dt);
-    if (p.phase === 'wrap-up') this.stepWrapUp(dt);
+    if (hd.cat) this.stepCatCamp(dt);
+    else {
+      this.stepLift(dt);
+      if (p.phase === 'bonus') this.stepBonus(dt);
+      if (p.phase === 'wrap-up') this.stepWrapUp(dt);
+    }
     const run = hd.current;
     if (run) {
       run.distance += dist(before, s.player.pos);
@@ -4603,8 +4651,8 @@ export class HeliDropSim extends MissionSim {
         break;
       case 'staged':
         this.emit({ kind: 'point', cue: 'staged', at: { ...v.pos }, strength: 1 });
-        this.toast(`${v.name} is at the landing site`, 'good');
-        this.log('rescue', `${v.name} at the landing site ${pointClock(p.seconds)} in.`);
+        this.toast(this.catDay ? `${v.name} is at the snowcat` : `${v.name} is at the landing site`, 'good');
+        this.log('rescue', `${v.name} at the ${this.catDay ? 'snowcat' : 'landing site'} ${pointClock(p.seconds)} in.`);
         break;
     }
   }
@@ -5174,12 +5222,12 @@ export class HeliDropSim extends MissionSim {
   }
 
   checkSkipScene(): string | null {
-    return this.hd.road?.scene ? null : 'Nothing to skip';
+    return this.hd.road?.scene || this.hd.cat?.scene ? null : 'Nothing to skip';
   }
 
   /** On with it: the scene that is playing ends where it was going to end. */
   skipScene(): Result {
-    const scene = this.hd.road?.scene;
+    const scene = this.hd.road?.scene ?? this.hd.cat?.scene;
     if (!scene) return no('Nothing to skip');
     scene.t = scene.of;
     return OK;
@@ -5858,6 +5906,512 @@ export class HeliDropSim extends MissionSim {
   }
 
   // =====================================================================================
+  // The Snowcat Night (snowcat-night.ts)
+  // =====================================================================================
+
+  /** The valley road at the foot of the Wild Mountain, in the dark: the Lead at the sticks, Tomas and Moxie in the back. */
+  private startCatNight(seed: string, attempt: number): void {
+    const s = this.state;
+    const hd = this.hd;
+    const p = hd.point as PointState;
+    const tomas = hd.guests[0];
+    tomas.met = true;
+    tomas.checks.present = true;
+    for (const item of GEAR_CHECKS) {
+      tomas.checks[item] = 'ready';
+      tomas.checks.findings[item] = 'Checked by Tomas himself';
+    }
+    hd.checklist.moxieReady = true;
+    hd.checklist.briefing = true;
+    hd.base = 'Ines on base radio at the resort';
+    hd.heli.status = 'Grounded: dark, and a blizzard';
+    hd.heli.doorOpen = false;
+    hd.stage = 'cat-up';
+    hd.region = 'wild';
+    hd.cat = newCatNight(seed, attempt, p.site);
+    hd.hour = CAT_NIGHT.hour;
+    p.inSight = false;
+    this.syncGuests();
+    const first = CAT_ROAD_LINE[1];
+    this.seatCat(CAT_ROAD.base, Math.atan2(first.y - CAT_ROAD.base.y, first.x - CAT_ROAD.base.x));
+    s.tomas.status = 'In the back of the snowcat with Moxie';
+    s.cat.status = 'On the valley road, engine running';
+    const radio = p.victims.find((v) => v.signal === 'radio');
+    this.say('Ines', `Emergency! The slope above the East Col top station has let go, a big one, and the four of the lift crew who were closing it for the storm are under it. ${radio ? `${radio.name} got a call out on the radio from under the snow.` : ''} No transceivers on any of them.`, 'warn');
+    this.say('Kai', 'I can’t lift in this, and not in the dark.', 'warn');
+    this.say('Tomas', `Then it’s the snowcat, up the old East Road. Moxie and I are in the back. This storm gives us ${Math.round(CAT_NIGHT.seconds / 60)} minutes before nothing moves up there: drive!`, 'warn');
+  }
+
+  private catGroundNow(): SnowcatWorld {
+    if (!this.catWorld) {
+      this.catWorld = catNightWorld(
+        () => this.hd.point?.site.deposit ?? null,
+        (q) => {
+          const c = this.hd.cat;
+          if (!c || c.leg !== 'up') return false;
+          const d = driftAt(c.drifts, q);
+          return !!d && !d.cut;
+        },
+      );
+    }
+    return this.catWorld;
+  }
+
+  /** Everyone in the machine at `at`, pointed along `heading`, the Lead at the sticks. */
+  private seatCat(at: Vec, heading: number): void {
+    const s = this.state;
+    const tomas = this.hd.guests[0];
+    s.cat.pos = { ...at };
+    s.cat.facing = { x: Math.cos(heading), y: Math.sin(heading) };
+    s.cat.state = 'driven';
+    s.cat.motion = newSnowcatMotion(at, heading);
+    s.player.mode = 'snowcat';
+    s.player.ride = null;
+    s.player.hike = null;
+    s.player.moving = false;
+    s.player.moveTarget = null;
+    s.player.pos = { ...at };
+    s.player.facing = { ...s.cat.facing };
+    s.moxie.aboard = true;
+    s.moxie.pos = { ...at };
+    s.moxie.state = 'heel';
+    s.moxie.cue = 'In the back of the snowcat';
+    if (tomas) {
+      tomas.mode = 'seated';
+      tomas.region = 'wild';
+      tomas.pos = { ...at };
+      tomas.speed = 0;
+    }
+  }
+
+  private syncCat(): void {
+    const s = this.state;
+    const m = s.cat.motion;
+    if (!m) return;
+    s.cat.pos = { x: m.x, y: m.y };
+    s.cat.facing = { x: Math.cos(m.heading), y: Math.sin(m.heading) };
+    s.player.pos = { ...s.cat.pos };
+    s.player.facing = { ...s.cat.facing };
+    s.player.moving = Math.abs(m.speed) > 1;
+    s.moxie.pos = { ...s.cat.pos };
+    const tomas = this.hd.guests[0];
+    if (tomas) tomas.pos = { ...s.cat.pos };
+  }
+
+  /** The blade, down onto the snow or up off it. A at the sticks. */
+  toggleCatBlade(): Result {
+    const c = this.hd.cat;
+    const s = this.state;
+    if (!c || s.player.mode !== 'snowcat' || c.scene || !this.leadAcceptsInput()) return no('Not at the snowcat’s sticks');
+    c.blade = !c.blade;
+    this.emit({ kind: 'snowcat', cue: 'secured', at: { ...s.cat.pos }, strength: c.blade ? 0.8 : 0.5 });
+    this.leadStatus(c.blade ? 'Blade down' : 'Blade up');
+    return OK;
+  }
+
+  /** The storm's own clock, the weather and the cold: from the valley road until nothing moves. */
+  private stepCatClock(dt: number): void {
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    const p = hd.point as PointState;
+    if (c.morning > 0) {
+      p.storm = { k: 0, snow: 0, sense: 1, sight: 1, windKmh: 6 };
+      return;
+    }
+    if (c.scene || (c.leg !== 'up' && c.leg !== 'rescue')) return;
+    const before = p.left;
+    if (!p.calledOff && p.phase !== 'wrap-up' && p.phase !== 'over') {
+      p.seconds += dt;
+      p.left = Math.max(0, CAT_NIGHT.seconds - p.seconds);
+    }
+    p.storm = catStorm(p.seconds);
+    c.cold = catCold(p.seconds);
+    c.snowed = Math.min(0.75, 0.15 + 0.6 * p.storm.k);
+    if (hd.hunt) hd.hunt.left = p.left;
+    for (const mark of [600, 300, 120, 60] as const) {
+      if (before <= mark || p.left > mark) continue;
+      const under = p.victims.filter((v) => v.status === 'buried').length;
+      this.emit({ kind: 'point', cue: 'minute', at: { ...this.state.player.pos }, strength: 1 });
+      this.toast(`${pointClock(mark)} until the storm shuts the mountain · ${c.cold}°C`, 'warn');
+      this.say(c.leg === 'up' ? 'Tomas' : 'Ines', c.leg === 'up' ? `${pointClock(mark)} of weather left and we are not there yet. Keep her moving!`
+        : mark === 600 ? `Base. Ten minutes of this before it shuts you in. ${c.cold} degrees with the wind, and dropping.`
+          : mark === 300 ? `Base. Five minutes. ${under ? `${under} still to find.` : 'Get them into the warm.'}`
+            : mark === 120 ? 'Base. Two minutes. I can’t hear you over the wind any more.' : 'Base. One minute. Whoever is out, get them in the snowcat.', 'warn');
+    }
+    if (p.left > 0) return;
+    if (c.leg === 'up') this.catStormStops();
+    else if (p.phase === 'rescue') {
+      p.calledOff = true;
+      p.phase = 'wrap-up';
+      p.wrapping = 0;
+      const under = stillUnder(p);
+      const digging = under.filter((v) => v.status === 'digging').length;
+      this.emit({ kind: 'point', cue: 'time', at: { ...p.site.lz }, strength: 1 });
+      this.toast('Time! The storm has shut the mountain: everyone into the snowcat', 'warn');
+      this.say('Tomas', digging ? 'That’s the storm. Finish the hole we’re in and nothing else, then everybody in the snowcat!' : 'That’s the storm. I can’t see my own hands. Everybody in the snowcat, now!', 'warn');
+      this.say('Lead', under.length - digging > 0 ? 'Search is off, Moxie. Come in, girl. We can’t reach the rest tonight.' : 'Time, Moxie. Come in, girl.', 'warn');
+      this.log('search', `Search called off at ${pointClock(CAT_NIGHT.seconds)}: ${p.saved} in the snowcat, ${inHand(p).length} in hand, ${under.length - digging} not reached.`);
+    }
+  }
+
+  /** The machine each step of a drive: under the player's hands, or standing while a scene plays. */
+  private stepCatDrive(dt: number): void {
+    const s = this.state;
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    let m = s.cat.motion;
+    if (!m) m = s.cat.motion = newSnowcatMotion(s.cat.pos, snowcatHeading(s.cat.facing));
+    if (c.scene) {
+      haltSnowcat(m);
+      this.syncCat();
+      this.stepNightScene(dt);
+      return;
+    }
+    if (c.leg !== 'up' && c.leg !== 'down') return;
+    const hands = s.control.owner === 'lead' && this.leadAcceptsInput() && m.status !== 'blocked' ? this.catInput : null;
+    const before = { ...s.cat.pos };
+    const step = stepCatNight(c, m, hands ?? { steer: 0, throttle: 0, brake: 0 }, this.catGroundNow(), dt);
+    this.syncCat();
+    for (const e of step.events) this.catEvent(e);
+    for (const n of step.notes) this.catNote(n);
+    const run = hd.current;
+    if (run) {
+      run.distance += dist(before, s.cat.pos);
+      run.topSpeed = Math.max(run.topSpeed, Math.abs(m.speed));
+    }
+    if (c.leg === 'up') {
+      c.up += dt;
+      s.cat.status = c.blade ? 'Climbing the East Road, blade down' : 'Climbing the East Road, blade up';
+      if (dist(s.cat.pos, c.park) <= CAT_NIGHT.park.reach) {
+        haltSnowcat(m);
+        c.scene = newCatScene('arrive');
+        this.emit({ kind: 'snowcat', cue: 'parked', at: { ...s.cat.pos }, strength: 1 });
+      }
+    } else {
+      c.down += dt;
+      // The night's snow comes off it as it goes.
+      if (Math.abs(m.speed) > 8) c.snowed = Math.max(0.12, c.snowed - dt * 0.012);
+      s.cat.status = 'Coming down off the Wild Mountain';
+      if (dist(s.cat.pos, CAT_ROAD.base) <= 120) {
+        haltSnowcat(m);
+        c.scene = newCatScene('home');
+        this.emit({ kind: 'snowcat', cue: 'parked', at: { ...s.cat.pos }, strength: 1 });
+      }
+    }
+  }
+
+  private catEvent(event: SnowcatDriveEvent): void {
+    const at = { ...event.at };
+    switch (event.kind) {
+      case 'tracks':
+      case 'brake':
+        this.emit({ kind: 'snowcat', cue: event.kind, at, strength: event.strength });
+        break;
+      case 'impact':
+        if (this.state.clock.shift >= this.catWarnedAt) {
+          this.toast(`The snowcat is against ${event.what}. Back off and steer round.`, 'warn');
+          this.catWarnedAt = this.state.clock.shift + 4;
+        }
+        this.emit({ kind: 'snowcat', cue: 'impact', at, strength: event.strength });
+        break;
+      case 'blocked':
+        this.toast(`${event.reason}. Back out, or recover the snowcat.`, 'warn');
+        this.emit({ kind: 'snowcat', cue: 'blocked', at, strength: event.strength });
+        break;
+      case 'recovered':
+        this.emit({ kind: 'snowcat', cue: 'recovered', at, strength: event.strength });
+        break;
+      default:
+        break;
+    }
+  }
+
+  private catNote(note: CatNote): void {
+    const c = this.hd.cat as CatNightState;
+    const first = !this.catTold.has(note.kind);
+    this.catTold.add(note.kind);
+    switch (note.kind) {
+      case 'wallow':
+        if (first) this.say('Tomas', 'She’s swimming! Blade down for the drifts, Lead: cut through them.', 'warn');
+        this.emit({ kind: 'snowcat', cue: 'impact', at: note.at, strength: 0.5 });
+        break;
+      case 'cut':
+        this.emit({ kind: 'snowcat', cue: 'tracks', at: note.at, strength: 1 });
+        if (first) this.say('Tomas', 'That’s it: straight through the drift. You can lift the blade between them to make time.', 'good');
+        break;
+      case 'runaway':
+        if (first) this.say('Tomas', 'She’s running away with us! Blade down, Lead: let the blade hold her!', 'warn');
+        this.emit({ kind: 'snowcat', cue: 'brake', at: note.at, strength: 1 });
+        break;
+      case 'held':
+        if (first) this.say('Tomas', 'There. The blade has her. Easy down the steep.', 'good');
+        break;
+    }
+    void c;
+  }
+
+  /** Back on the middle of the way it was going, standing, pointed along it. */
+  override recoverSnowcat(): Result {
+    const c = this.hd.cat;
+    if (!c) return super.recoverSnowcat();
+    const s = this.state;
+    const m = s.cat.motion;
+    if (s.player.mode !== 'snowcat' || !m) return no('You are not driving the snowcat');
+    if (m.status !== 'blocked') return no('The snowcat does not need recovery');
+    const hit = closestPointOnPolyline({ x: m.x, y: m.y }, c.road);
+    const next = pointAlong(c.road, Math.min(polylineLength(c.road), hit.along + 60));
+    this.catEvent(recoverSnowcatMotion(m, hit.point, Math.atan2(next.y - hit.point.y, next.x - hit.point.x)));
+    this.syncCat();
+    this.toast('Snowcat back on the road', 'good');
+    return OK;
+  }
+
+  private stepNightScene(dt: number): void {
+    const c = this.hd.cat as CatNightState;
+    const scene = c.scene;
+    if (!scene) return;
+    scene.t += dt;
+    // The night goes by while the second scene comes up: dark to first light, and a night's snow on the machine.
+    if (scene.id === 'hunker') c.snowed = Math.min(1, c.snowed + dt / scene.of);
+    if (scene.id === 'dawn') {
+      c.morning = Math.min(1, c.morning + dt / 6);
+      c.dark = 1 - c.morning;
+      c.snowed = 1;
+    }
+    this.state.player.moving = false;
+    if (scene.t < scene.of) return;
+    const id = scene.id;
+    c.scene = null;
+    if (id === 'depart') {
+      const p = this.hd.point as PointState;
+      this.emit({ kind: 'snowcat', cue: 'engine', at: { ...this.state.cat.pos }, strength: 1 });
+      this.toast(`Up the East Road! ${pointClock(p.left)} until the storm shuts the mountain`, 'info');
+      this.say('Ines', 'Clock’s running. The East Road is the cut through the timber on the far right: follow it up. The wind is laying drifts across it.', 'info');
+      this.say('Tomas', 'Blade’s down: you’re grooming, and it will cut a drift. Lift it between them if you want speed, and get it down again before the next one.', 'info');
+      this.log('crew', 'The Lead away up the East Road in the snowcat, Tomas and Moxie in the back.');
+    } else if (id === 'arrive') this.startCatRescue();
+    else if (id === 'hunker') {
+      c.scene = newCatScene('dawn');
+      this.emit({ kind: 'snowcat', cue: 'engine', at: { ...this.state.cat.pos }, strength: 0.6 });
+    } else if (id === 'dawn') this.startCatDescent();
+    else if (id === 'home') this.finishCat();
+  }
+
+  /** Beside the slide: the machine is parked with its engine running, and it is Moxie's rescue from here. */
+  private startCatRescue(): void {
+    const s = this.state;
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    const p = hd.point as PointState;
+    const tomas = hd.guests[0];
+    const m = s.cat.motion;
+    if (m) haltSnowcat(m);
+    hd.stage = 'descent';
+    hd.drops++;
+    hd.order = 'follow';
+    hd.decision = null;
+    c.leg = 'rescue';
+    p.phase = 'rescue';
+    p.inSight = true;
+    p.spotted = true;
+    s.cat.state = 'waiting';
+    s.cat.status = 'Parked beside the slide, engine running';
+    // Out of the doors on the side the debris is on.
+    const toward = normalize(sub(p.site.lz, s.cat.pos));
+    const side = { x: -s.cat.facing.y, y: s.cat.facing.x };
+    const out = (along: number, across: number): Vec => nearestClear(add(add(s.cat.pos, scale(toward, along)), scale(side, across)));
+    s.player.mode = 'foot';
+    s.player.ride = null;
+    s.player.hike = null;
+    s.player.moving = false;
+    s.player.pos = out(150, -30);
+    s.player.facing = normalize(sub(p.site.centre, s.player.pos));
+    s.moxie.aboard = false;
+    s.moxie.pos = out(185, 10);
+    s.moxie.state = 'heel';
+    s.moxie.cue = 'Out of the snowcat, nose up';
+    tomas.mode = 'ready';
+    tomas.region = 'wild';
+    tomas.pos = out(150, 40);
+    p.rescuers.lead.pos = { ...s.player.pos };
+    p.rescuers.tomas.pos = { ...tomas.pos };
+    const h = elevation(s.player.pos.x, s.player.pos.y);
+    hd.current = {
+      drop: hd.drops, route: 'timber-ghost', name: 'The East Col slide', vertical: 0, distance: 0, seconds: 0, topSpeed: 0, regroups: 0, regroupsMissed: 0,
+      guestsStarted: 0, guestsDown: 0, incidents: 0, moxieDistance: 0, highest: h, lowest: h,
+    };
+    this.runStart = s.clock.shift;
+    this.moxieLast = { ...s.moxie.pos };
+    this.moxieDug = 0;
+    this.castAt = 0;
+    this.moxieHelp = null;
+    // Squirrels in the timber under the slide: on the air with the people, and in the way.
+    const squirrels = plantSquirrels(this.scenario.seed, 300 + p.attempt, bonusLine(p.site, wildPointWorld()), this.huntGround(), CAT_NIGHT.squirrels, 0);
+    hd.hunt = {
+      lap: 0, bonus: true, seconds: 0, left: p.left, over: false, frenzy: false, squirrels, treed: 0, rocks: [], flags: 0,
+      scent: { strength: 0, id: null, toward: null, distance: null, under: false }, chase: null, leadAt: null, called: false,
+    };
+    this.startAs('moxie');
+    this.emit({ kind: 'vehicle', what: 'dismount' });
+    const hint = radioHint(p);
+    if (hint) this.say('Ines', `Base. I still have ${hint.name} on the radio from under the snow. He says: “${hint.words}”`, 'info');
+    this.say('Tomas', 'Sleds off the back. Lead and I dig where she marks, and everyone we get out goes straight into the snowcat: the heater’s on.', 'info');
+    this.say('Lead', `Find them, Moxie! Never mind the squirrels. ${pointClock(p.left)} before this storm shuts us in.`, 'info');
+    this.toast(`Moxie takes point · ${pointClock(c.up)} up the East Road`, 'info');
+    this.log('tour', `At the East Col slide ${pointClock(p.seconds)} after leaving the valley road: ${Math.round((c.groomed / Math.max(1, polylineLength(CAT_ROAD_LINE))) * 100)}% of the East Road groomed, ${c.driftsCut} of ${c.drifts.length} drifts cut. Four to find.`);
+    if (p.left <= 0) this.stepCatClock(0);
+  }
+
+  /** On the debris, each step: whoever is at the snowcat goes into the warm, the squirrels, and the end of it. */
+  private stepCatCamp(dt: number): void {
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    const p = hd.point as PointState;
+    const hunt = hd.hunt;
+    if (hunt) {
+      hunt.seconds += dt;
+      hunt.left = p.left;
+      this.stepQuarry(hunt, dt, true, false);
+    }
+    const staged = p.victims.find((v) => v.status === 'staged');
+    if (staged) {
+      c.loading += dt;
+      if (c.loading >= POINT.load) {
+        c.loading = 0;
+        takeAboard(p, staged.id);
+        c.aboard.push(staged.id);
+        this.emit({ kind: 'point', cue: 'saved', at: { ...this.state.cat.pos }, strength: 1 });
+        this.toast(`${staged.name} is in the snowcat, in the warm · ${p.saved} of ${p.victims.length}`, 'good');
+        this.log('evac', `${staged.name} into the snowcat ${pointClock(p.seconds)} in: ${p.saved} of ${p.victims.length}.`);
+      }
+    } else c.loading = 0;
+    if (p.phase === 'rescue' && p.saved >= p.victims.length) {
+      p.phase = 'wrap-up';
+      p.wrapping = 0;
+      p.allOutAt = p.seconds;
+      this.moxieHelp = null;
+      this.emit({ kind: 'point', cue: 'all-out', at: { ...p.site.lz }, strength: 1 });
+      this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.8 });
+      this.toast(`All four are in the snowcat · ${pointClock(p.left)} to spare`, 'good');
+      this.say('Tomas', 'That’s all four in the warm! And that’s as far as anybody goes tonight: look at it out there.', 'good');
+      this.say('Lead', 'All four, Moxie. You found every one of them. Good dog! In you get.', 'good');
+      this.log('rescue', `All four in the snowcat ${pointClock(p.seconds)} in.`);
+    }
+    if (p.phase !== 'wrap-up') return;
+    p.wrapping += dt;
+    if (p.calledOff && p.wrapping > POINT.overtime) {
+      for (const v of p.victims) {
+        if (v.status !== 'digging') continue;
+        v.status = 'lost';
+        v.by = null;
+        v.helper = null;
+      }
+    }
+    const pending = p.victims.some((v) => v.status === 'out' || v.status === 'sled' || v.status === 'digging' || v.status === 'staged');
+    if (!pending && p.wrapping > 3) this.hunkerDown();
+  }
+
+  /** The storm has shut the mountain with the machine still on the road: they stop where they are. */
+  private catStormStops(): void {
+    const c = this.hd.cat as CatNightState;
+    c.park = { ...this.state.cat.pos };
+    this.toast('The storm has shut the mountain: the snowcat can go no further', 'warn');
+    this.say('Tomas', 'That’s it. I can’t see the road and neither can you. Stop her here: we sit it out.', 'warn');
+    this.log('search', `The storm stopped the snowcat on the East Road ${pointClock(CAT_NIGHT.seconds)} after it left the valley.`);
+    this.hunkerDown();
+  }
+
+  /** Nothing moves until morning: everyone into the back of the machine, and the two scenes. */
+  private hunkerDown(): void {
+    const s = this.state;
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    const p = hd.point as PointState;
+    const reached = c.leg === 'rescue';
+    c.reached = reached;
+    p.phase = 'over';
+    const result = pointResult(p);
+    p.result = result;
+    hd.hunt = null;
+    this.noseOn = null;
+    this.moxieHelp = null;
+    if (hd.current) {
+      const run = hd.current;
+      run.seconds = s.clock.shift - this.runStart;
+      run.vertical = run.highest - run.lowest;
+      run.point = result;
+      hd.runs.push(run);
+      hd.current = null;
+    }
+    this.log('tour', `The night: ${result.dugOut} dug out, ${result.found} found, ${result.saved} of ${result.of} of the lift crew in the snowcat at ${c.cold}°C.`);
+    // The way home in the morning: over the ridge and down the bowl from the slide, or back down the road it never finished.
+    c.park = { ...s.cat.pos };
+    if (reached) c.road = catRoadDown(c.park);
+    else {
+      const along = closestPointOnPolyline(c.park, CAT_ROAD_LINE).along;
+      const back: Vec[] = [{ ...c.park }];
+      let run = 0;
+      const kept: Vec[] = [];
+      for (let i = 0; i < CAT_ROAD_LINE.length; i++) {
+        if (i > 0) run += dist(CAT_ROAD_LINE[i - 1], CAT_ROAD_LINE[i]);
+        if (run < along - 40) kept.push({ ...CAT_ROAD_LINE[i] });
+      }
+      c.road = [...back, ...kept.reverse()];
+      if (c.road.length < 2) c.road.push({ ...CAT_ROAD.base });
+    }
+    c.leg = 'night';
+    c.scene = newCatScene('hunker');
+    c.blade = true;
+    hd.stage = 'cat-down';
+    this.startAs('lead');
+    const next = c.road[1];
+    this.seatCat(c.park, reached ? snowcatHeading(s.cat.facing) : Math.atan2(next.y - c.park.y, next.x - c.park.x));
+    s.cat.status = 'Shut in for the night, heater on';
+    s.tomas.status = 'In the back of the snowcat';
+  }
+
+  /** Early morning, the storm gone: the Lead takes the machine home a different way. */
+  private startCatDescent(): void {
+    const s = this.state;
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    const reached = (hd.point as PointState).result !== null && hd.runs.length > 0;
+    c.leg = 'down';
+    hd.heli.status = 'Iced in on the pad at the resort: thawing out';
+    c.morning = 1;
+    c.dark = 0;
+    c.blade = false;
+    c.topSpeed = 0;
+    c.running = false;
+    this.catTold.delete('runaway');
+    this.catTold.delete('held');
+    this.emit({ kind: 'vehicle', what: 'mount' });
+    this.toast(reached ? 'Home over the ridge and down the Glacier Bowl' : 'Home down the East Road', 'info');
+    if (reached) {
+      this.say('Ines', 'Morning, snowcat! Good to hear that engine. The East Road is gone under the drifts: come up to the East Col, along under the summit, and down the Glacier Bowl. I’ll have the valley road ploughed to meet you.', 'good');
+      this.say('Tomas', 'It’s steep off the rim, Lead. She’ll want to run. Blade down on the steep and let the blade hold her; lift it on the apron.', 'info');
+    } else this.say('Ines', 'Morning, snowcat! The storm’s gone through. Bring her back down the road.', 'good');
+    this.say('Lead', 'Everybody hold on. Moxie, lie down.', 'info');
+    this.log('crew', `First light, ${c.cold}°C and clear: the snowcat starts down with ${c.aboard.length} of the lift crew aboard.`);
+    hd.current = {
+      drop: hd.drops, route: 'glacier-bowl', name: reached ? 'Home by the Glacier Bowl' : 'Home down the East Road', vertical: 0, distance: 0, seconds: 0, topSpeed: 0, regroups: 0, regroupsMissed: 0,
+      guestsStarted: 0, guestsDown: 0, incidents: 0, moxieDistance: 0, highest: elevation(s.cat.pos.x, s.cat.pos.y), lowest: elevation(s.cat.pos.x, s.cat.pos.y),
+    };
+    hd.current = null;
+  }
+
+  private finishCat(): void {
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    c.leg = 'done';
+    c.scene = null;
+    c.result = catNightResult(c);
+    this.state.cat.status = 'On the valley road';
+    this.log('crew', `On the valley road: ${c.result.up !== null ? `${pointClock(c.result.up)} up the East Road` : 'the storm stopped them on the East Road'}, ${pointClock(c.down)} home${c.runaways ? `, ${c.runaways} ${c.runaways === 1 ? 'runaway' : 'runaways'} on the steep` : ''}.`);
+    this.finishTrip();
+  }
+
+  // =====================================================================================
   // Interactions, abilities, switching
   // =====================================================================================
 
@@ -5886,6 +6440,7 @@ export class HeliDropSim extends MissionSim {
       // The resort's snowcat and its helicopter pad are not out here: the tow ends at the landing zone.
       return null;
     }
+    if (hd.cat && s.player.mode === 'snowcat') return s.cat.motion?.status === 'blocked' && !hd.cat.scene ? good('recover-snowcat', 'Recover Snowcat') : null;
     // On a rescue the Lead's hands are full already: standing at Moxie's mark is digging it.
     if (hd.point) return null;
     if (hd.stage === 'pickup' && this.nearAircraft()) {
@@ -5897,7 +6452,7 @@ export class HeliDropSim extends MissionSim {
   }
 
   override interact(): Result {
-    if (this.hd.road?.scene) return this.skipScene();
+    if (this.hd.road?.scene || this.hd.cat?.scene) return this.skipScene();
     const action = this.currentInteraction();
     if (!action) return no('Nothing to do here');
     if (!action.ok) return no(action.reason);
@@ -5943,7 +6498,8 @@ export class HeliDropSim extends MissionSim {
   override characterSwitchBlock(): string | null {
     const hd = this.hd;
     if (hd.leadAboard || hd.moxieAboard) return 'Everyone is in the helicopter';
-    if (hd.road?.scene) return 'Not now';
+    if (hd.road?.scene || hd.cat?.scene) return 'Not now';
+    if (hd.cat && hd.stage !== 'descent') return 'The Lead is driving, and Moxie is in the back';
     if (hd.road?.chase) return 'Moxie is after squirrels: three up trees and she will ride again';
     if (hd.road && hd.stage !== 'descent') return 'The Lead is driving, and Moxie is holding on';
     if (hd.point) {
@@ -6018,6 +6574,9 @@ export class HeliDropSim extends MissionSim {
     const base = heliSky(this.scenario.seed, region, this.hd.tripSeconds);
     const point = this.hd.point;
     if (!point) return base;
+    const cat = this.hd.cat;
+    // The morning after: the storm has blown itself out.
+    if (cat && cat.morning > 0) return { label: 'Clear and very cold', windKmh: 6, visibility: 1, ceiling: base.ceiling, snowRate: 0, cloudCover: 0.12 };
     // The last of the afternoon with a storm coming in: over the Wild Mountain it is the rescue's own weather.
     if (region === 'resort') return { ...base, label: 'Snow coming in', visibility: 0.8, snowRate: 0.3, cloudCover: 0.9, windKmh: Math.min(base.windKmh, 24) };
     const st = point.storm;
@@ -6057,13 +6616,15 @@ export class HeliDropSim extends MissionSim {
     s.search.pingCooldown = Math.max(0, s.search.pingCooldown - dt);
     s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
     hd.tripSeconds += dt;
-    hd.hour = hd.point ? POINT.hour + hd.tripSeconds * POINT.hoursPerSecond : tripHour(hd.tripSeconds);
-    if (hd.road) this.stepRoadClock(dt);
+    hd.hour = hd.cat ? (hd.cat.morning > 0 ? CAT_NIGHT.dawn + hd.cat.down * CAT_NIGHT.hoursPerSecond : CAT_NIGHT.hour + (hd.point?.seconds ?? 0) * CAT_NIGHT.hoursPerSecond)
+      : hd.point ? POINT.hour + hd.tripSeconds * POINT.hoursPerSecond : tripHour(hd.tripSeconds);
+    if (hd.cat) this.stepCatClock(dt);
+    else if (hd.road) this.stepRoadClock(dt);
     else this.stepPointClock(dt);
     hd.skies = { resort: this.skyNow('resort'), wild: this.skyNow('wild') };
     hd.lzs = landingZoneStatus(hd.skies.wild);
     const sky = hd.region === 'wild' || hd.region === 'river' ? hd.skies.wild : hd.skies.resort;
-    s.weather = { label: sky.label, windKmh: sky.windKmh, ceiling: !this.roadDay && sky.visibility >= HELI_LIMITS.visibility ? 'flyable' : 'grounded', snowRate: sky.snowRate, visibility: sky.visibility, cloudCover: sky.cloudCover };
+    s.weather = { label: sky.label, windKmh: sky.windKmh, ceiling: !this.roadDay && !this.catDay && sky.visibility >= HELI_LIMITS.visibility ? 'flyable' : 'grounded', snowRate: sky.snowRate, visibility: sky.visibility, cloudCover: sky.cloudCover };
     this.snow.setWind(sky.windKmh);
 
     this.stepCraft(dt);
@@ -6099,6 +6660,10 @@ export class HeliDropSim extends MissionSim {
       case 'road-out':
       case 'road-back':
         this.stepRoad(dt);
+        break;
+      case 'cat-up':
+      case 'cat-down':
+        this.stepCatDrive(dt);
         break;
       case 'pickup':
         this.stepOnFoot(dt);

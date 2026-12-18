@@ -7,6 +7,7 @@
 // What stands up out of it is a sprite, stood on the snow by both. In the follow camera the sleds are solid
 // (chase/rescue-sled.ts, posed in vehicle-poses.ts) and their painted figures are left out.
 
+import type { CatNightState } from '../sim/snowcat-night';
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
@@ -67,14 +68,14 @@ export interface PointSolid {
  * The slide and everything on it that lies flat, drawn into `g` over whatever is there. `px` is a screen pixel in
  * world units, so lines keep a readable weight on the map.
  */
-export function drawPointGround(g: Gfx, point: PointState, view: { time: number; px: number; still: boolean; blocks: readonly { at: Vec; r: number; shade: number }[] }): void {
+export function drawPointGround(g: Gfx, point: PointState, view: { time: number; px: number; still: boolean; blocks: readonly { at: Vec; r: number; shade: number }[]; noPad?: boolean }): void {
   const { px } = view;
   const line = (w: number): number => Math.max(w, w * 0.45 * px);
   if (!point.wells) drawSlide(g, point, view, line);
   drawMarks(g, point, view, line);
 }
 
-function drawSlide(g: Gfx, point: PointState, view: { time: number; px: number; still: boolean; blocks: readonly { at: Vec; r: number; shade: number }[] }, line: (w: number) => number): void {
+function drawSlide(g: Gfx, point: PointState, view: { time: number; px: number; still: boolean; blocks: readonly { at: Vec; r: number; shade: number }[]; noPad?: boolean }, line: (w: number) => number): void {
   const { site } = point;
   // The path it ran: scoured, a shade bluer than the snow beside it, with the lines the flow left down it.
   // It has to read from the aircraft in falling snow, so it is a good deal greyer than fresh snow ever is.
@@ -108,7 +109,7 @@ function drawSlide(g: Gfx, point: PointState, view: { time: number; px: number; 
   g.strokePoints(site.crownLine.map((p) => ({ x: p.x, y: p.y - line(5) })) as Phaser.Types.Math.Vector2Like[], false);
 
   // The landing site beside the toe, once there is somebody to put down on it.
-  if (point.spotted) {
+  if (point.spotted && !view.noPad) {
     const lz = site.lz;
     g.lineStyle(line(5), 0xffb02e, 0.92);
     g.strokeCircle(lz.x, lz.y, 58);
@@ -245,6 +246,37 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
 }
 
 /** Which way a buried car lies: every which way, and the same every frame. */
+/** The heaps a drift is built of: along it (in half-lengths), across the road (-1..1), and how big across. */
+const DRIFT_HEAPS: readonly (readonly [number, number, number])[] = [
+  [-0.5, -1, 92], [-0.45, -0.5, 104], [-0.5, 0, 112], [-0.4, 0.5, 100], [-0.5, 1, 94],
+  [0.5, -1, 96], [0.45, -0.45, 108], [0.5, 0.05, 110], [0.4, 0.55, 102], [0.5, 1, 90],
+  [0, -0.75, 100], [0, 0.25, 118], [0.05, 0.8, 98],
+];
+
+/** The East Road on the map: its line, the corduroy the blade has laid along it, and the drifts across it. */
+export function drawCatGround(g: Gfx, cat: CatNightState, px: number): void {
+  if (cat.leg === 'up' || cat.leg === 'rescue') {
+    g.lineStyle(Math.max(2, 1.4 * px), 0xffd27a, 0.5);
+    g.strokePoints(cat.road as Vec[], false);
+    if (cat.corduroy.length > 1) {
+      g.lineStyle(Math.max(4, 22), 0xdfeaf6, 0.75);
+      g.strokePoints(cat.corduroy, false);
+      g.lineStyle(Math.max(1, 0.6 * px), 0x8fa6bd, 0.8);
+      g.strokePoints(cat.corduroy, false);
+    }
+    for (const d of cat.drifts) {
+      if (d.cut) continue;
+      g.fillStyle(0xffffff, 0.92);
+      g.fillEllipse(d.pos.x, d.pos.y, 190, Math.max(60, d.half * 2));
+      g.lineStyle(Math.max(1.5, px), 0x4a6a8c, 0.9);
+      g.strokeEllipse(d.pos.x, d.pos.y, 190, Math.max(60, d.half * 2));
+    }
+  } else if (cat.leg === 'down' || cat.leg === 'night') {
+    g.lineStyle(Math.max(2, 1.4 * px), 0xffd27a, 0.55);
+    g.strokePoints(cat.road as Vec[], false);
+  }
+}
+
 export const carYaw = (id: number): number => id * 2.3 + 0.6;
 
 /** The colours of what is left showing above a tree well, as the solid figures have them (rescue-figures.ts). */
@@ -289,7 +321,7 @@ export class PointView {
    * `figure` is the scale people are drawn at and `machine` the scale a sled is. `solidSleds`: the follow camera
    * has built the sleds as solid figures, so their painted ones are left out.
    */
-  sync(view: { point: PointState; figure: number; machine: number; solidSleds: boolean; onSnow: boolean; time: number; still: boolean }): void {
+  sync(view: { point: PointState; cat?: CatNightState | null; figure: number; machine: number; solidSleds: boolean; onSnow: boolean; time: number; still: boolean }): void {
     const { point, figure, machine } = view;
     const host = this.host;
     const drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
@@ -300,6 +332,17 @@ export class PointView {
     // The wind takes every pennant the same way, and harder as the storm comes in.
     this.wave = (this.wave + Math.min(0.1, Math.max(0, view.time - this.waveAt)) * (0.9 + 0.9 * point.storm.k)) % 1;
     this.waveAt = view.time;
+    // The Snowcat Night: the drifts across the East Road, until the blade has been through them; then what it left either side.
+    for (const d of view.cat?.leg === 'up' || view.cat?.leg === 'rescue' ? view.cat.drifts : []) {
+      const across = { x: -d.dir.y, y: d.dir.x };
+      for (let i = 0; i < DRIFT_HEAPS.length; i++) {
+        const [u, w, size] = DRIFT_HEAPS[i];
+        if (d.cut && Math.abs(w) < 0.6) continue;
+        const along = u * d.half;
+        const out = w * (d.cut ? 118 : 92);
+        solids.push({ mesh: spoilFigure(d.id + i), x: d.pos.x + d.dir.x * along + across.x * out, y: d.pos.y + d.dir.y * along + across.y * out, lift: -0.3, size: size * (d.cut ? 0.8 : 1), yaw: d.id * 1.7 + i * 0.9, img: null });
+      }
+    }
     for (const v of point.victims) {
       // Her mark is a red pennant on a wand, from the moment she makes it until they are out of the hole.
       let flag = this.flags.get(v.id);

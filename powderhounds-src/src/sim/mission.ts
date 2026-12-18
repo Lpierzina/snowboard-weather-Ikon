@@ -263,7 +263,7 @@ export class MissionSim {
   private sledNextPivotAt = 0;
   private towReturn: 'resume' | 'hold' | null = null;
   private readonly sledRestricted = (id: ZoneId): boolean => this.isRestricted(id);
-  private catInput: SnowcatDriveInput | null = null;
+  protected catInput: SnowcatDriveInput | null = null;
   private catNextToastAt = 0;
   /** Seconds the snowcat is let roll on after the last point of a route it was passing through, for the next to arrive. */
   private catCoast = 0;

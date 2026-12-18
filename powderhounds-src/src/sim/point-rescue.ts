@@ -234,8 +234,13 @@ export function slidePoint(site: SlideSite, t: number, u: number): Vec {
 }
 
 function buildSite(world: PointWorld, index: number, x: number): SlideSite | null {
+  return slideSiteAt(world, index, { x, y: world.treeline(x) - POINT.slide.toeAbove });
+}
+
+/** The slide path that stops at `toe`, if the ground above it can carry one: the same rules as every path on the mountain. */
+export function slideSiteAt(world: PointWorld, index: number, toe: Vec): SlideSite | null {
   const rng = stream('wild-slide-paths', `path-${index}`);
-  const toe = { x, y: world.treeline(x) - POINT.slide.toeAbove };
+  const x = toe.x;
   if (!inside(world, toe, 220) || !world.open(toe)) return null;
   const line = tracePath(world, toe, rng.range(POINT.slide.length[0], POINT.slide.length[1]));
   if (!line) return null;

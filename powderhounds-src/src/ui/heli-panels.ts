@@ -3,6 +3,7 @@
 // trip results. Every button carries the sim's own reason when it is refused, and every choice is a real button, so
 // the controller reaches them all by browsing the HUD (D-pad Up) or when a question takes the controller itself.
 
+import { CAT_NIGHT } from '../sim/snowcat-night';
 import type { App } from '../app/app';
 import type { HeliDropSim, HeliDropState, HeliRunStats } from '../sim/heli-drop';
 import { routeRemaining } from '../sim/heli-drop';
@@ -17,6 +18,7 @@ import { clockText } from '../sim/scoring';
 import { kmh, metresText } from '../sim/units';
 import { esc } from './morph';
 import { NIGHT_HEAD, ROAD_HEAD, roadDebrief, roadPanel, roadStatus } from './road-panel';
+import { CAT_HEAD, catDebrief, catLine, catPanel, catStatus } from './cat-panel';
 import { button } from './panels';
 
 const STAGE_HEAD: Record<HeliDropState['stage'], string> = {
@@ -32,6 +34,8 @@ const STAGE_HEAD: Record<HeliDropState['stage'], string> = {
   results: 'Trip over',
   'road-out': 'Valley Road Run · to the Wild Mountain',
   'road-back': 'Valley Road Run · home',
+  'cat-up': 'Snowcat Night · up the East Road',
+  'cat-down': 'Snowcat Night · the morning after',
 };
 
 /** Moxie's day off reads as its own day at the top of the panel. */
@@ -69,6 +73,7 @@ export function heliStatus(app: App): string {
   const hd = sim.hd;
   const sky = hd.region === 'wild' ? hd.skies.wild : hd.skies.resort;
   const open = LANDING_ZONE_IDS.filter((id) => hd.lzs[id] === null).length;
+  if (hd.cat) return catStatus(sim);
   if (hd.road) return roadStatus(sim);
   if (hd.point) {
     // A call-out: no landing zones to choose between. The weather is the rescue's own, and it only gets worse.
@@ -180,7 +185,9 @@ function pointRescue(app: App, sim: HeliDropSim): string {
     const chip = v.status === 'saved' ? 'open' : v.status === 'lost' ? 'closed' : v.status === 'buried' ? 'unknown' : 'warn';
     return `<li class="heli__victim" data-victim="${v.id}" data-status="${v.status}"><b>${esc(v.name)}</b> <span>${esc(SIGNALS[v.signal].has)}</span> <span class="chip chip--${chip}">${esc(victimWords(v, p.rescuers))}</span></li>`;
   }).join('');
-  const lift = p.lift.phase === 'pad' ? (hd.heli.at === 'slide-lz' && hd.heli.phase === 'landed' ? 'On the pad, rotor turning' : 'Coming in to the pad')
+  const cat = hd.cat;
+  const home = cat ? 'snowcat' : 'helicopter';
+  const lift = cat ? `Engine running, heater on${cat.loading > 0 ? ' · loading' : ''}` : p.lift.phase === 'pad' ? (hd.heli.at === 'slide-lz' && hd.heli.phase === 'landed' ? 'On the pad, rotor turning' : 'Coming in to the pad')
     : p.lift.phase === 'loading' ? `Loading ${p.victims[p.lift.carrying as number]?.name ?? ''}`
       : p.lift.phase === 'outbound' ? `Flying ${p.victims[p.lift.carrying as number]?.name ?? ''} to the valley`
         : p.lift.phase === 'aid' ? 'At the aid tent in the valley' : p.saved >= p.victims.length ? 'On its way back for the three of you' : 'On its way back for the next one';
@@ -205,19 +212,19 @@ function pointRescue(app: App, sim: HeliDropSim): string {
           <p class="panel__note">The rescue is done. Walk down into the timber below the slide: Moxie chases what she sees near you. ${esc(back)}: walk back to it to finish early.</p>`;
     who = `<p data-point-bonus="${h.over ? 'over' : 'on'}"><span class="chip chip--open">Bonus</span> Squirrels treed <b data-bonus-treed>${h.treed}</b> ${kinds}</p>${tip}`;
   } else if (moxie) {
-    const nose = searching ? (stillUnder(p).some((v) => v.status === 'buried') ? senseWords(p.sense, s.moxie.facing) : 'All four are found: help them dig') : p.calledOff ? 'The Lead is calling: back to the helicopter' : 'Back to the helicopter';
+    const nose = searching ? (stillUnder(p).some((v) => v.status === 'buried') ? senseWords(p.sense, s.moxie.facing) : 'All four are found: help them dig') : p.calledOff ? `The Lead is calling: back to the ${home}` : `Back to the ${home}`;
     who = `<p class="heli__scent" data-scent="${p.sense.scent.toFixed(2)}"><b>Nose &amp; ears:</b> ${esc(nose)}</p>
       <p class="panel__note">${esc(pad ? 'Hold RT to put her nose down: slower, and she smells much further.' : 'Hold the nose key (Focus) to put her nose down: slower, and she smells much further.')} A whistle or a shout gives a bearing, never a distance. Right over someone, ${esc(pad ? 'press X' : 'press Investigate')} to dig and mark them; press it again at a marked hole to help dig. The snow is burying the scent as it falls: the longer it takes, the closer she has to be.</p>`;
   } else {
     const ears = p.leadHears ? `${SIGNALS[p.leadHears.kind].heard}, close by` : 'Nothing over the wind';
     who = `<p class="panel__note"><b>Moxie:</b> ${esc(s.moxie.cue || 'Working the debris')} · <b>Your ears:</b> ${esc(ears)}</p>
-      <p class="panel__note">You cannot find them: she can. Stand still at a place she has marked to dig, stay to pack the sled, then walk it to the landing site (H on the minimap). Tomas takes whatever you leave.</p>`;
+      <p class="panel__note">You cannot find them: she can. Stand still at a place she has marked to dig, stay to pack the sled, then walk it to the ${cat ? 'snowcat' : 'landing site (H on the minimap)'}. Tomas takes whatever you leave.</p>`;
   }
   return `<div class="heli__keepup heli__point" role="status" data-point-phase="${p.phase}" data-keep-up="${!p.calledOff}">
     ${pointHead(p)}
-    <p>Found <b data-point-found>${found}</b> of ${p.victims.length} · flown out <b data-point-saved>${p.saved}</b> of ${p.victims.length}${inHand(p).length ? ` · ${inHand(p).length} in hand` : ''}</p>
+    <p>Found <b data-point-found>${found}</b> of ${p.victims.length} · ${cat ? 'in the snowcat' : 'flown out'} <b data-point-saved>${p.saved}</b> of ${p.victims.length}${inHand(p).length ? ` · ${inHand(p).length} in hand` : ''}${cat ? ` · ${cat.cold}°C` : ''}</p>
     <ol class="heli__victims">${rows}</ol>
-    <p class="panel__note" data-point-lift="${p.lift.phase}"><b>Kai:</b> ${esc(lift)} · one at a time, ${p.lift.flown} flown</p>
+    <p class="panel__note" data-point-lift="${p.lift.phase}">${cat ? `<b>Snowcat:</b> ${esc(lift)} · ${cat.aboard.length} in the warm` : `<b>Kai:</b> ${esc(lift)} · one at a time, ${p.lift.flown} flown`}</p>
     ${crew}${radio}${who}
   </div>`;
 }
@@ -405,22 +412,27 @@ function leadershipFacts(run: HeliRunStats): string {
     ${l.lines.map((line) => `<div><dt>${esc(line.label)}</dt><dd>${esc(line.value)}</dd></div>`).join('')}</dl>`;
 }
 
+const CAT_SLIDE = 'The East Col slide';
 const mmss = (seconds: number | null): string => (seconds === null ? '—' : pointClock(seconds));
 
 /** The rescue as it went: each of the four, and when she found them, when they were out and when they flew. */
 function pointFacts(run: HeliRunStats, r: PointResult): string {
-  const end: Record<string, string> = { saved: 'Flown out', staged: 'At the landing site', sled: 'On a sled', out: 'Dug out', lost: 'Not reached', buried: 'Not found', found: 'Found, not dug out', digging: 'Found, not dug out' };
+  // The Snowcat Night's rescue ends in the back of the machine, not in the air, and its storm gives longer.
+  const cat = run.name === CAT_SLIDE;
+  const away = cat ? 'In the snowcat' : 'Flown out';
+  const clock = cat ? CAT_NIGHT.seconds : POINT.seconds;
+  const end: Record<string, string> = { saved: away, staged: cat ? 'At the snowcat' : 'At the landing site', sled: 'On a sled', out: 'Dug out', lost: 'Not reached', buried: 'Not found', found: 'Found, not dug out', digging: 'Found, not dug out' };
   // Who came out and who did not is the news: the four of them first, then the figures.
-  return `<table class="heli__rescued"><thead><tr><th>Rider</th><th>Had</th><th>Found</th><th>Out</th><th>Flown out</th></tr></thead><tbody>
+  return `<table class="heli__rescued"><thead><tr><th>Rider</th><th>Had</th><th>Found</th><th>Out</th><th>${away}</th></tr></thead><tbody>
     ${r.victims.map((v) => `<tr data-status="${v.status}"><th>${esc(v.name)}</th><td>${esc(SIGNALS[v.signal].name)}</td><td>${mmss(v.foundAt)}</td><td>${mmss(v.outAt)}</td><td>${v.savedAt !== null ? mmss(v.savedAt) : esc(end[v.status] ?? v.status)}</td></tr>`).join('')}
   </tbody></table>
   <dl class="stats">
-    <div><dt>Flown out</dt><dd><b>${r.saved}</b> of ${r.of}${r.allSaved ? '' : ` · ${r.inTime} inside the ${pointClock(POINT.seconds)}`}</dd></div>
+    <div><dt>${away}</dt><dd><b>${r.saved}</b> of ${r.of}${r.allSaved || cat ? '' : ` · ${r.inTime} inside the ${pointClock(POINT.seconds)}`}</dd></div>
     <div><dt>Found by Moxie</dt><dd>${r.found} of ${r.of}</dd></div>
     <div><dt>Dug out</dt><dd>${r.dugOut} of ${r.of}</dd></div>
     <div><dt>The slide</dt><dd>${esc(r.where)}</dd></div>
-    <div><dt>Seen from the air</dt><dd>${r.spottedAt === null ? 'Never' : `${mmss(r.spottedAt)} in, by ${r.spottedBy === 'moxie' ? 'Moxie' : 'the crew'}`}</dd></div>
-    <div><dt>${r.allSaved ? 'All aboard at' : 'Search'}</dt><dd>${r.allSaved ? `${mmss(r.seconds)} · ${pointClock(POINT.seconds - r.seconds)} to spare` : r.calledOff ? `Called off at ${pointClock(POINT.seconds)}` : mmss(r.seconds)}</dd></div>
+    ${cat ? '' : `<div><dt>Seen from the air</dt><dd>${r.spottedAt === null ? 'Never' : `${mmss(r.spottedAt)} in, by ${r.spottedBy === 'moxie' ? 'Moxie' : 'the crew'}`}</dd></div>`}
+    <div><dt>${r.allSaved ? 'All aboard at' : 'Search'}</dt><dd>${r.allSaved ? `${mmss(r.seconds)} · ${pointClock(Math.max(0, clock - (cat ? run.point?.victims.reduce((t, v) => Math.max(t, v.savedAt ?? 0), 0) ?? 0 : r.seconds)))} to spare` : r.calledOff ? `Called off at ${pointClock(clock)}` : mmss(r.seconds)}</dd></div>
     ${r.bonus ? `<div data-point-bonus-result><dt>Bonus: squirrels treed</dt><dd><b>${r.bonus.treed}</b> in ${pointClock(r.bonus.seconds)}${r.bonus.treed ? ` · ${SQUIRREL_KINDS.map((k) => `${r.bonus![k]} ${k}`).join(' · ')}` : ''} · ${r.bonus.ended === 'storm' ? 'until the storm shut the mountain' : r.bonus.ended === 'all' ? 'every one on the hill' : 'back to the helicopter early'}</dd></div>` : ''}
     <div><dt>Moxie ran</dt><dd>${metresText(run.moxieDistance)}</dd></div>
   </dl>`;
@@ -473,12 +485,14 @@ export function runFacts(run: HeliRunStats): string {
  */
 export function heliPanelNeeded(sim: HeliDropSim): boolean {
   const hd = sim.hd;
-  if (hd.road?.scene) return false;
+  if (hd.road?.scene || hd.cat?.scene) return false;
   if (hd.decision || hd.freeride.fatal) return true;
   switch (hd.stage) {
     case 'descent':
     case 'road-out':
     case 'road-back':
+    case 'cat-up':
+    case 'cat-down':
       return false;
     case 'flight-out':
     case 'return-flight':
@@ -496,6 +510,7 @@ export function heliLine(app: App): string {
   const hd = sim.hd;
   const road = hd.road;
   if (road?.scene) return road.scene.title;
+  if (hd.cat && (hd.cat.scene || hd.stage !== 'descent')) return catLine(sim);
   // Something to read once is waiting in the panel: it says so, and does not open over the picture to say it.
   if (hd.explanation) return `Note: ${hd.explanation.title} · tap to read`;
   if (road && hd.stage !== 'descent') {
@@ -525,11 +540,13 @@ export function heliPanel(app: App, open = true): string {
   if (!sim) return '';
   const hd = sim.hd;
   // A scene has the screen to itself on a touchscreen: its words are in the bars.
-  if (app.touch && hd.road?.scene) return '';
+  if (app.touch && (hd.road?.scene || hd.cat?.scene)) return '';
+  if (app.touch && !open && hd.cat && hd.stage !== 'descent') return '';
   // On the road the bar over the picture has the clock, the road and the speed: folded, the panel would only repeat it.
   if (app.touch && !open && hd.road && hd.stage !== 'descent') return '';
   let body = '';
   if (hd.road) body = roadPanel(app, sim);
+  else if (hd.cat && (hd.cat.scene || hd.stage === 'cat-up' || hd.stage === 'cat-down')) body = catPanel(app, sim);
   else switch (hd.stage) {
     case 'helipad':
       body = hd.point ? pointPad(app, sim) : hd.moxieDay ? moxiePad(app, sim) : checklist(app, sim);
@@ -575,7 +592,7 @@ export function heliPanel(app: App, open = true): string {
       body = '<p>Trip over. Results on the debrief.</p>';
       break;
   }
-  const title = (hd.road ? (hd.point?.cars ? NIGHT_HEAD : ROAD_HEAD)[hd.stage] : hd.point ? POINT_HEAD[hd.stage] : hd.moxieDay ? MOXIE_HEAD[hd.stage] : undefined) ?? STAGE_HEAD[hd.stage];
+  const title = (hd.cat ? CAT_HEAD[hd.stage] : hd.road ? (hd.point?.cars ? NIGHT_HEAD : ROAD_HEAD)[hd.stage] : hd.point ? POINT_HEAD[hd.stage] : hd.moxieDay ? MOXIE_HEAD[hd.stage] : undefined) ?? STAGE_HEAD[hd.stage];
   // Under a finger the heading is the fold: a tap opens the panel and another puts it away.
   const fold = app.touch;
   const head = `<b aria-live="polite">${esc(title)}</b><span class="tracker__now">${esc(fold && !open ? heliLine(app) : hd.base)}</span>`;
@@ -597,6 +614,7 @@ export function heliDebrief(app: App): string {
   const treed = hunts.reduce((n, run) => n + (run.hunt?.treed ?? 0), 0);
   const huntsDone = hunts.filter((run) => run.hunt?.done).length;
   const road = !!hd.road;
+  const cat = !!hd.cat;
   const rescue = hd.pointDay && !road;
   const saved = hd.runs.reduce((n, run) => n + (run.point?.saved ?? 0), 0);
   // A Tomas day is two friends' laps, not a guided trip: the day is laps kept up, with no guests and no leadership score.
@@ -613,7 +631,7 @@ export function heliDebrief(app: App): string {
       <div><dt>Fuel left</dt><dd>${r?.fuelLeft ?? 0} min</dd></div>
       <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
       <div><dt>One more run</dt><dd>${esc(hd.bonus === 'unavailable' ? `Not offered: ${hd.bonusReason ?? ''}` : hd.bonus)}</dd></div>
-    </dl></section>` : rescue ? `<section><h2>The call-out</h2><dl class="stats">
+    </dl></section>` : cat ? catDebrief(app.heli!) : rescue ? `<section><h2>The call-out</h2><dl class="stats">
       <div><dt>Flown out</dt><dd>${saved} of ${RIDERS.length}</dd></div>
       <div><dt>Lifts flown</dt><dd>${hd.point?.lift.flown ?? 0}</dd></div>
       ${hd.runs.some((run) => run.point?.bonus) ? `<div><dt>Bonus: squirrels treed</dt><dd>${hd.runs.reduce((n, run) => n + (run.point?.bonus?.treed ?? 0), 0)}</dd></div>` : ''}
@@ -621,9 +639,9 @@ export function heliDebrief(app: App): string {
       <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
     </dl><p class="panel__note">The slide comes down somewhere else along the tree line every time this is played, and the four lie in different places under it.</p></section>` : '';
   return `<div class="overlay overlay--debrief" role="dialog" aria-modal="true" aria-labelledby="debrief-title"><div class="debrief debrief--heli">
-    <header class="debrief__head"><div><p class="board__kicker">${road ? (hd.point?.cars ? 'THE NIGHT AVALANCHE' : 'THE VALLEY ROAD RUN') : tomas ? 'KEEP UP WITH TOMAS' : day ? 'MOXIE’S DAY OFF' : rescue ? 'MOXIE TAKES POINT' : 'HELI-DROP'} — ${road && hd.point?.cars ? 'The River Road' : 'The Wild Mountain'} · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
-      <div class="debrief__total"><b>${road ? `${hd.runs.reduce((n, run) => n + (run.point?.dugOut ?? 0), 0)}/${hd.point?.cars ? hd.point.victims.length : RIDERS.length}` : tomas ? `${kept}/${hd.runs.length}` : day ? treed : rescue ? `${saved}/${RIDERS.length}` : hd.runs.length}</b><span>${road ? (hd.point?.cars ? 'Cars open before the snowcat' : 'Out before the snowcat') : tomas ? 'Laps kept up' : day ? 'Squirrels treed' : rescue ? 'Flown out' : hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
-    <div class="debrief__again">${button('restart', road ? 'Ride again' : 'Fly again', { primary: true, data: { seed: app.seed }, hint: road ? (hd.point?.cars ? 'The cars are somewhere else under the slide every time' : 'The four are in different trees every time') : rescue ? 'A new slide, somewhere else on the tree line' : 'Same seed, same day' })}${button('heli', 'Show explanations again', { data: { cmd: 'explain-reset' } })}</div>
+    <header class="debrief__head"><div><p class="board__kicker">${cat ? 'THE SNOWCAT NIGHT' : road ? (hd.point?.cars ? 'THE NIGHT AVALANCHE' : 'THE VALLEY ROAD RUN') : tomas ? 'KEEP UP WITH TOMAS' : day ? 'MOXIE’S DAY OFF' : rescue ? 'MOXIE TAKES POINT' : 'HELI-DROP'} — ${road && hd.point?.cars ? 'The River Road' : 'The Wild Mountain'} · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
+      <div class="debrief__total"><b>${road ? `${hd.runs.reduce((n, run) => n + (run.point?.dugOut ?? 0), 0)}/${hd.point?.cars ? hd.point.victims.length : RIDERS.length}` : tomas ? `${kept}/${hd.runs.length}` : day ? treed : rescue ? `${saved}/${RIDERS.length}` : hd.runs.length}</b><span>${road ? (hd.point?.cars ? 'Cars open before the snowcat' : 'Out before the snowcat') : tomas ? 'Laps kept up' : day ? 'Squirrels treed' : rescue ? (cat ? 'In the snowcat' : 'Flown out') : hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
+    <div class="debrief__again">${button('restart', cat ? 'Drive again' : road ? 'Ride again' : 'Fly again', { primary: true, data: { seed: app.seed }, hint: road ? (hd.point?.cars ? 'The cars are somewhere else under the slide every time' : 'The four are in different trees every time') : rescue ? 'A new slide, somewhere else on the tree line' : 'Same seed, same day' })}${button('heli', 'Show explanations again', { data: { cmd: 'explain-reset' } })}</div>
     ${road ? roadDebrief(app.heli!) : trip}${tomas || day || rescue || road ? '' : `<section><h2>The trip</h2><dl class="stats">
       <div><dt>Guests flown home</dt><dd>${r?.guestsHome ?? 0}</dd></div>
       <div><dt>Flown out to the aid team</dt><dd>${r?.evacuated.length ? r.evacuated.map(esc).join(', ') : 'Nobody'}</dd></div>
