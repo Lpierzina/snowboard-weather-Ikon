@@ -8,7 +8,7 @@
 import type { Vec } from './geometry';
 import type { RegionId } from './region';
 import { stream } from './rng';
-import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isMoxieDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
+import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isCatDay, isMoxieDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
 import type { RiderKind } from './types';
 import type { LandingZone, LandingZoneId, WildRouteId } from './wild-mountain';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_ROUTE_IDS, wildElevation } from './wild-mountain';
@@ -127,7 +127,7 @@ function tomasRider(rescue = false): HeliGuestDef {
 export function heliGuests(seed: string): HeliGuestDef[] {
   const key = seed.trim().toUpperCase();
   // Tomas rides with the Lead and Moxie on a rescue as he does on his day off: crew, his own kit seen to.
-  if (isTomasDay(key) || isPointDay(key)) return [tomasRider(isPointDay(key))];
+  if (isTomasDay(key) || isPointDay(key) || isCatDay(key)) return [tomasRider(isPointDay(key) || isCatDay(key))];
   // Moxie's day off: the Lead and Moxie, and nobody to look after.
   // The valley road run is the Lead and Moxie on one sled.
   if (isMoxieDay(key) || isRoadDay(key)) return [];

@@ -52,6 +52,8 @@ export interface WildMinimapModel {
   world: number;
   /** The Night Avalanche: what is under the snow is cars, the sled stands on the road, and nobody is flown anywhere. */
   cars: boolean;
+  /** The Snowcat Night: whoever is dug out goes to the machine, which is where the landing site would be. */
+  cat?: boolean;
   /** Moxie Takes Point: the clock, the slide once it is found, and each of the four once Moxie has marked them. */
   rescue: WildMinimapRescue | null;
 }
@@ -151,7 +153,7 @@ export function wildMinimapModel(
   const landings = river ? [] : LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
   const run = hd.hunt;
   // In the tree wells the squirrels are not what she is after, and nothing of them is on her map until the four are out.
-  const hunt: WildMinimapHunt | null = run && onRescueGround(hd) && !(hd.point?.wells && hd.point.phase === 'rescue') ? {
+  const hunt: WildMinimapHunt | null = run && onRescueGround(hd) && !((hd.point?.wells || hd.cat) && hd.point?.phase === 'rescue') ? {
     clock: huntClock(run.left),
     over: run.over,
     bonus: run.bonus,
@@ -190,6 +192,7 @@ export function wildMinimapModel(
     window,
     world: river ? RIVER.width : WILD.width,
     cars: !!hd.point?.cars,
+    cat: !!hd.cat,
     centre: { ...centre },
     heading: Math.atan2(facing.y, facing.x),
     lead: { ...at.lead },
@@ -505,8 +508,8 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
   if (m.rescue) {
     const r = m.rescue;
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
-    out.push(m.cars ? `${r.clock} · cars found ${r.found}/${r.of} · dug out ${r.saved}/${r.of}` : `${r.calledOff ? 'Called off' : r.over ? 'All aboard' : r.clock} · found ${r.found}/${r.of} · saved ${r.saved}/${r.of}`);
-    out.push(r.slide ? `${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(r.partner)}${r.site !== null ? ` · ${m.cars ? 'Sled' : 'Landing site'} · ${far(r.site)}` : ''}` : 'Slide not found yet');
+    out.push(m.cars ? `${r.clock} · cars found ${r.found}/${r.of} · dug out ${r.saved}/${r.of}` : `${r.calledOff ? 'Called off' : r.over ? 'All aboard' : r.clock} · found ${r.found}/${r.of} · ${m.cat ? 'in the snowcat' : 'saved'} ${r.saved}/${r.of}`);
+    out.push(r.slide ? `${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(r.partner)}${r.site !== null ? ` · ${m.cars ? 'Sled' : m.cat ? 'Snowcat' : 'Landing site'} · ${far(r.site)}` : ''}` : 'Slide not found yet');
     return out;
   }
   if (m.nextStop) out.push(`${m.nextStop.name} · ${Math.round(metres(m.nextStop.distance))} m`);

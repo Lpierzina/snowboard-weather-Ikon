@@ -58,6 +58,8 @@ export interface SnowcatPose {
   beacon?: boolean;
   /** The blade: -1 down on the snow, 0 carried, 1 raised. */
   blade?: number;
+  /** 0..1: snow lying on it, from a dusting on the roof to a machine that has stood out a night of storm. */
+  snow?: number;
   /** The cab door on the left: 0 shut to 1 open, for someone boarding. */
   door?: number;
   /** The rear cabin's door: 0 shut to 1 open, for loading. */
@@ -130,6 +132,7 @@ const ORANGE = rgb('#ef7d22');
 const ORANGE_DEEP = rgb('#b9530f');
 const AMBER = rgb('#f0a52e');
 const CREAM = rgb('#f6f9ff');
+const SNOW = rgb('#f4f8ff');
 const INK = rgb('#0f1a2c');
 const CHARCOAL = rgb('#273142');
 const TRIM = rgb('#1b2433');
@@ -195,6 +198,8 @@ export interface SnowcatBuild {
   sway: number;
   /** -1 down, 0 carried, 1 raised. */
   blade: number;
+  /** 0..1: the snow lying on it. Left out, none. */
+  snow?: number;
   /** 0 shut to 1 open. */
   door: number;
   rearDoor: number;
@@ -273,6 +278,7 @@ export class SnowcatMesh extends MachineMesh {
       this.mark(this.marks.handLeft, 0, 0, 0);
       this.mark(this.marks.handRight, 0, 0, 0);
     }
+    if (cab && b.view === 'outside' && (b.snow ?? 0) > 0.02) this.snowLoad(b);
     this.mark(this.marks.eye, SNOWCAT.eye.x, SNOWCAT.eye.y, SNOWCAT.eye.z);
     this.mark(this.marks.hitch, SNOWCAT.hitch.x, SNOWCAT.hitch.y, SNOWCAT.hitch.z);
     this.mark(this.marks.door, SNOWCAT.door.x, SNOWCAT.door.y, SNOWCAT.door.z);
@@ -287,6 +293,32 @@ export class SnowcatMesh extends MachineMesh {
     this.glass(b, cab && b.view === 'outside');
     this.pop();
     this.measure();
+  }
+
+  /**
+   * Snow lying on the machine as it is seen from outside: a cap on both roofs, on the bonnet and the blade and along
+   * the tops of the belts, deeper as `snow` goes to 1, and by then banked up its sides and over its lamps' brows.
+   */
+  private snowLoad(b: SnowcatBuild): void {
+    const k = clamp(b.snow ?? 0, 0, 1);
+    const deep = 1.5 + 12 * k;
+    this.paint(SNOW, FINISH.paint);
+    // The cab roof and the cabin roof behind it, each with a softer, narrower crown on top.
+    this.box(3, -24.5, 90, 51, 24.5, 90 + deep);
+    this.box(9, -19, 90 + deep, 45, 19, 90 + deep * 1.55);
+    this.box(-76, -25, 68, 2, 25, 68 + deep * 1.15);
+    this.box(-68, -19, 68 + deep * 1.15, -6, 19, 68 + deep * 1.75);
+    // The nose under the windscreen.
+    this.box(52, -26, 56, 63.5, 26, 56 + deep * 0.6);
+    // Along the top of each belt.
+    for (const side of [1, -1]) this.box(-60, side * (SNOWCAT.gauge - 11), 27, 56, side * (SNOWCAT.gauge + 11), 27 + deep * 0.7);
+    if (k > 0.45) {
+      // A night's worth: banked against the sides to the sills, and a drift across the back step.
+      const bank = (k - 0.45) / 0.55;
+      for (const side of [1, -1]) this.box(-70, side * 27, 8, 50, side * (30 + 12 * bank), 16 + 26 * bank);
+      this.box(-92, -24, 8, -76, 24, 14 + 22 * bank);
+      this.box(63, -30, 4, 76, 30, 10 + 14 * bank);
+    }
   }
 
   // --- the belts -------------------------------------------------------------

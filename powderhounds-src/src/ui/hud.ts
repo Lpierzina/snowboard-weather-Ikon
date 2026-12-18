@@ -23,6 +23,7 @@ import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
 import { dayOffDebrief, dayOffDeck, dayOffPanel, dayOffPanelNeeded } from './day-off-panels';
 import { heliDebrief, heliPanel, heliPanelNeeded } from './heli-panels';
 import { roadHud, roadScene } from './road-panel';
+import { catHud, catNav } from './cat-panel';
 import type { DayOffLine } from '../sim/day-off';
 import './bonus.css';
 import './moxie.css';
@@ -1007,7 +1008,7 @@ export class Hud {
     const wildMap = !!app.heli && onRescueGround(app.heli.hd);
     // The valley road is one road: it has a bar over the picture, not a map.
     const valleyMap = !!app.heli && isRoadRegion(app.heli.hd.region) && !wildMap;
-    const roadBar = briefing ? '' : roadHud(app);
+    const roadBar = briefing ? '' : roadHud(app) + catHud(app);
     this.root.classList.toggle('hud--roadbar', roadBar !== '');
     morph(this.slots.road, briefing ? '' : roadBar + roadScene(app));
     // Once an expedition has ended on a cliff, the panel's one remaining action needs the room more than the map.
@@ -1021,7 +1022,7 @@ export class Hud {
     // On a phone the riding controls card takes the passing-message strip under the objective: clear of the rider and the thumbs.
     const strip = compactTouch && tutorialOpen ? rideTutorial(app) : playground ? '' : compactTouch ? (fresh ? panels.radioFresh(app) : '') : narrow && !briefing && !hasPanel ? panels.radio(app, this.radioOpen) : '';
     // The snowcat driver's navigation: beside the minimap on a wide screen, a single row under the objective on a narrow one.
-    const nav = briefing ? '' : navCard(navView(app), { form: narrow ? 'compact' : showMinimap ? 'side' : 'full' });
+    const nav = briefing ? '' : app.heli?.hd.cat ? catNav(app, narrow) : navCard(navView(app), { form: narrow ? 'compact' : showMinimap ? 'side' : 'full' });
     morph(
       this.slots.right,
       `${head}${narrow ? nav : ''}${strip}${navRow(narrow ? '' : nav, showMinimap ? (wildMap ? this.wildMinimapSlot() : `<button type="button" class="minimap" data-act="minimap" data-static aria-label="Open the operations map${touch ? '' : ' (M)'}"></button>`) : '')}${panel}`,

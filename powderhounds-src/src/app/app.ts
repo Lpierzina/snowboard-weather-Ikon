@@ -1597,7 +1597,7 @@ export class App {
     }
     if (!this.controllerActive) return;
     // A scene is playing: A gets on with it, and does nothing else.
-    if (this.heli?.hd.road?.scene && !this.modal && !this.overlay && !this.sim.state.paused && !this.padHud && p.hit(XB.a)) {
+    if ((this.heli?.hd.road?.scene || this.heli?.hd.cat?.scene) && !this.modal && !this.overlay && !this.sim.state.paused && !this.padHud && p.hit(XB.a)) {
       this.heliCommand('skip-scene');
       p.suppress();
       return;
@@ -2889,7 +2889,7 @@ export class App {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
     this.sound.unlock();
 
-    if (this.heli?.hd.road?.scene && !this.modal && !this.overlay && (e.code === 'Enter' || e.code === 'KeyE')) {
+    if ((this.heli?.hd.road?.scene || this.heli?.hd.cat?.scene) && !this.modal && !this.overlay && (e.code === 'Enter' || e.code === 'KeyE')) {
       e.preventDefault();
       if (!e.repeat) this.heliCommand('skip-scene');
       return;

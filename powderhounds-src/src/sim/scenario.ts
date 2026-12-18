@@ -70,7 +70,19 @@ export const HELI_ROAD_SEED = 'HELI-DROP-ROAD';
  * The rest is the Valley Road Run's rules.
  */
 export const HELI_NIGHT_SEED = 'HELI-DROP-NIGHT';
+/**
+ * THE SNOWCAT NIGHT: a slide off the East Col has buried the lift crew at the top station. The Lead drives the
+ * snowcat, Tomas and Moxie in the back, up the old East Road in the dark and a blizzard; Moxie takes point on the
+ * debris; the storm shuts the mountain at fifteen minutes and they sit the night out in the machine, then drive it
+ * down the Glacier Bowl in the early morning. See snowcat-night.ts.
+ */
+export const HELI_CAT_SEED = 'HELI-DROP-SNOWCAT';
 const HELI_DROP_PREFIX = 'HELI-DROP';
+
+/** A Snowcat Night: the named seed, or any seed of its own made from it. */
+export function isCatDay(seed: string): boolean {
+  return seed.trim().toUpperCase().startsWith(HELI_CAT_SEED);
+}
 
 /** A Night Avalanche: the named seed, or any seed of its own made from it. */
 export function isNightDay(seed: string): boolean {
@@ -154,6 +166,13 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     title: 'MOXIE TAKES POINT — THE WILD MOUNTAIN',
     label: 'Moxie Takes Point',
     blurb: 'A rescue. Late afternoon, snow falling hard: four snowboarders with no guide and no avalanche gear are buried by a slide just above the tree line. Find the slide from the helicopter, then you are Moxie: only her nose and ears can find them. One has a radio, two have whistles, one can only shout. The Lead and Tomas dig where she marks, sled each one to the landing site, and the helicopter lifts them out one at a time. 10 minutes before the storm shuts the mountain, and the slide is somewhere new every time. Switch to the Lead at any time to dig and haul.',
+  },
+  {
+    seed: HELI_CAT_SEED,
+    kind: 'heli-drop',
+    title: 'THE SNOWCAT NIGHT — UP THE EAST ROAD',
+    label: 'Snowcat Night',
+    blurb: 'Dark, and a blizzard. A big slide off the East Col has buried the four of the lift crew who were closing the top station. Nothing can fly: you drive the snowcat, Tomas and Moxie in the back, from the valley road up the old East Road on the far right of the Wild Mountain. Blade down to groom the road and cut the drifts, blade up to make time. On the debris you are Moxie, with her nose and ears, and squirrels in the way. The storm, the wind and the cold only get worse for 15 minutes; then everyone sits the night out in the snowcat, and in the early morning you drive it down the other side, over the ridge and down the Glacier Bowl, with the blade to hold it on the steep.',
   },
   {
     seed: HELI_ROAD_SEED,
