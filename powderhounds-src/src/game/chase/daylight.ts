@@ -103,6 +103,12 @@ export function lampFor(kind: 'headlight' | 'torch', dark: number): { strength: 
 }
 
 /**
+ * How far the snowcat's lamps light anything for a camera in the driver's seat, in world units. From the seat the
+ * pool is the whole windscreen, so it is this that leaves the timber behind the road dark.
+ */
+export const CAB_LAMP_REACH = 640;
+
+/**
  * How much of the air's reach is left on that rescue, over what the weather itself gives: by the end the far side
  * of the debris is gone into the snow.
  */

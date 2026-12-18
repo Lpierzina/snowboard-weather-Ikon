@@ -15,6 +15,9 @@ import { WILD_TERRAIN } from '../src/sim/wild-mountain';
 import { wildDebris } from '../src/sim/wild-mountain';
 import { catHud, catNav } from '../src/ui/cat-panel';
 import { catShot, CAT_SHOTS } from '../src/game/chase/cat-shot';
+import { CAB_LAMP_REACH, lampFor } from '../src/game/chase/daylight';
+import { catPanel } from '../src/ui/cat-panel';
+import { SNOWCAT_CAMERAS } from '../src/app/camera';
 
 const DT = 1 / 30;
 
@@ -351,5 +354,24 @@ describe('the Snowcat Night: the scene camera', () => {
     expect(d(far)).toBeGreaterThan(1000);
     expect(d(near)).toBeLessThan(260);
     expect(catShot('dawn', 0, { x: 3700, y: 2800 }, -1.4, hill, true).eye).toEqual(near.eye);
+  });
+});
+
+describe('the Snowcat Night: the driver\u2019s seat', () => {
+  it('is the camera the machine starts with, and the panel says how to swap it for the view from outside', () => {
+    expect(SNOWCAT_CAMERAS[0]).toBe('cab');
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    sim.skipScene();
+    sim.step(DT);
+    const words = (over: object) => catPanel({ heli: sim, sim, layout: 'wide', ...over } as never, sim);
+    expect(words({})).toMatch(/C swaps the driver\u2019s seat for the view from outside/);
+    expect(words({ controllerActive: true })).toMatch(/right stick swaps the driver\u2019s seat/);
+    expect(words({ touch: true })).toMatch(/Camera swaps the driver\u2019s seat/);
+  });
+
+  it('from the seat the lamps carry far enough for the road and not so far that the night is lit', () => {
+    const lamp = lampFor('headlight', 1);
+    expect(CAB_LAMP_REACH).toBeLessThan(lamp.reach / 2);
+    expect(CAB_LAMP_REACH).toBeGreaterThan(lamp.ahead + lamp.radius);
   });
 });

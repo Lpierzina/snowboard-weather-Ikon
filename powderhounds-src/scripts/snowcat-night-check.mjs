@@ -29,7 +29,6 @@ const url = new URL(devUrl);
 url.searchParams.set('fixture', 'moxie');
 url.searchParams.set('speed', '1');
 url.searchParams.set('camera', 'follow');
-url.searchParams.set('cat-camera', 'exterior');
 await page.goto(url.href);
 if (captures) await mkdir(captures, { recursive: true });
 
@@ -50,7 +49,8 @@ const state = () => page.evaluate(() => {
     left: p.left, phase: p.phase, saved: p.saved, statuses: p.victims.map((v) => v.status), names: p.victims.map((v) => v.name), owner: s.control.owner, mode: s.player.mode,
     moxieAboard: s.moxie.aboard, squirrels: hd.hunt?.squirrels.length ?? 0, snow: s.weather.snowRate, missionPhase: s.phase, speed: s.cat.motion?.speed ?? 0, grade: s.cat.motion?.grade ?? 0,
     at: { x: Math.round(s.cat.pos.x), y: Math.round(s.cat.pos.y) },
-    chase: chase && { active: chase.active, subject: chase.subject, night: chase.night, lamp: chase.lamp, beacon: chase.beacon },
+    seat: window.__powderhounds.catCamera?.shown ?? null,
+    chase: chase && { active: chase.active, subject: chase.subject, seat: chase.seat, night: chase.night, lamp: chase.lamp, beacon: chase.beacon },
   };
 });
 /**
@@ -110,8 +110,19 @@ await page.keyboard.press('Enter');
 // --- the East Road, blade down ------------------------------------------------------------------------------------
 await until(() => !window.__powderhoundsFixture.hd.cat.scene);
 await drive('c.up > 16', true);
+// The driver's seat is the camera the machine starts with: the road through the windscreen, in its own lamps.
+await shot('s02a-drivers-seat-night');
+st = await state();
+assert.equal(st.seat, 'cab', 'the drive starts in the driver’s seat');
+assert.equal(st.chase.seat, 'cab');
+assert.ok(st.chase.night > 0.9 && st.chase.lamp > 0, 'night through the glass, and the lamps on the road');
+assert.match(await text('.panel__note'), /driver’s seat/);
+// C is the view from outside, which the rest of the pictures are taken from.
+await page.keyboard.press('KeyC');
+await until(() => window.__powderhounds.catCamera?.shown === 'exterior');
 await shot('s02-east-road-blade-down');
 st = await state();
+assert.equal(st.chase.seat, 'exterior');
 assert.ok(st.chase.active && st.chase.subject === 'cat', 'the camera is behind the snowcat');
 assert.ok(st.chase.lamp > 0, 'its lamps light the road');
 assert.ok(st.snow > 0.55, 'it is snowing hard from the start');
@@ -197,6 +208,13 @@ await until(() => window.__powderhoundsFixture.hd.cat.leg === 'down');
 // Over the ridge on the pilot, then the steep with the blade up, and with it down.
 await drive('s.cat.pos.x < 2500', 'pilot');
 await shot('s13-under-the-summit', 1500);
+// The seat again in the morning, and back out.
+await page.keyboard.press('KeyC');
+await until(() => window.__powderhounds.catCamera?.shown === 'cab');
+await shot('s13a-drivers-seat-morning', 1800);
+assert.equal((await state()).chase.seat, 'cab');
+await page.keyboard.press('KeyC');
+await until(() => window.__powderhounds.catCamera?.shown === 'exterior');
 await drive('s.cat.motion.grade > 0.6', 'pilot');
 await drive('c.runaways > 0', false, 40);
 st = await state();
