@@ -113,13 +113,14 @@ export class SnowcatActor implements SolidMachine {
   private plough = 0;
   private flip = 1;
   private seed = 0x2c1b3c6d;
-  private readonly built = new Float64Array(28).fill(NaN);
-  private readonly now = new Float64Array(28);
+  private readonly built = new Float64Array(36).fill(NaN);
+  private readonly now = new Float64Array(36);
   private readonly sources: readonly [FxSource, FxSource] = [
     { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false, shape: CAT_SHAPE },
     { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false, shape: CAT_SHAPE },
   ];
-  private readonly input: SnowcatBuild = {
+  /** What the mesh was last built from: read it, never write it. */
+  readonly input: SnowcatBuild = {
     heading: 0, pitch: 0, roll: 0, compression: 0, bob: 0, trackLeft: 0, trackRight: 0, sink: 0, operator: null, stickLeft: 0, stickRight: 0, sway: 0,
     blade: 0, snow: 0, door: 0, rearDoor: 0, brake: 0, lights: false, beacon: false, spin: 0, patient: false, towing: false, view: 'outside', low: false, ground: () => 0,
   };
@@ -218,7 +219,10 @@ export class SnowcatActor implements SolidMachine {
     this.beacon = beacon;
     this.view = pose.view ?? 'outside';
     this.sink = toward(this.sink, powder * 2.4, ease(5));
-    this.blade = toward(this.blade, clamp(pose.blade ?? 0, -1, 1), ease(3.2));
+    // The rams take the blade down or up over most of a second, slow enough to be seen working.
+    const bladeTo = clamp(pose.blade ?? 0, -1, 1);
+    this.blade = toward(this.blade, bladeTo, ease(1.9));
+    if (Math.abs(this.blade - bladeTo) < 0.004) this.blade = bladeTo;
     this.door = toward(this.door, clamp(pose.door ?? 0, 0, 1), ease(5));
     this.rearDoor = toward(this.rearDoor, clamp(pose.rearDoor ?? 0, 0, 1), ease(4));
     this.sway = toward(this.sway, pose.operator ? clamp(this.yawRate * fast * 0.2 - this.roll * 0.5, -0.35, 0.35) : 0, ease(5));
@@ -249,6 +253,14 @@ export class SnowcatActor implements SolidMachine {
     b.snow = Math.round(clamp(pose.snow ?? 0, 0, 1) * 20) / 20;
     // The wipers in twenty-four steps of their sweep, and parked with reduced motion.
     b.wiper = pose.wiper === null || pose.wiper === undefined || reduced ? null : Math.round(clamp(pose.wiper, 0, 1) * 24) / 24;
+    // The dash: the speedometer in forty steps over its sweep, the rev counter in twenty-four, and the blade lamp,
+    // green up and amber down, flashing four times a second while the blade is on its way.
+    b.gauge = Math.round(clamp(pace / 150, 0, 1) * 40) / 40;
+    b.rev = Math.round(clamp(0.12 + throttle * 0.55 + fast * 0.33, 0, 1) * 24) / 24;
+    const travelling = Math.abs(this.blade - bladeTo) > 0.03;
+    b.bladeLamp = !lights ? 0 : travelling && !reduced && Math.floor(time * 8) % 2 === 1 ? 0 : bladeTo < -0.5 ? 2 : 1;
+    b.frost = Math.round(clamp(pose.frost ?? 0, 0, 1) * 10) / 10;
+    b.cabin = pose.cabin ?? null;
     b.door = this.door;
     b.rearDoor = this.rearDoor;
     b.brake = brake;
@@ -266,8 +278,11 @@ export class SnowcatActor implements SolidMachine {
     now[0] = x; now[1] = y; now[2] = b.heading; now[3] = b.pitch; now[4] = b.roll; now[5] = b.compression; now[6] = b.bob; now[7] = b.trackLeft;
     now[8] = b.trackRight; now[9] = b.sink; now[10] = b.operator === 'ines' ? 1 : b.operator === 'lead' ? 2 : 0; now[11] = b.stickLeft; now[12] = b.stickRight;
     now[13] = b.sway; now[14] = b.blade; now[15] = b.door; now[16] = b.rearDoor; now[17] = b.brake; now[18] = b.lights ? 1 : 0; now[19] = b.beacon ? 1 : 0;
-    now[20] = b.spin; now[21] = b.patient ? 1 : 0; now[22] = b.towing ? 1 : 0; now[23] = b.view === 'outside' ? 0 : b.view === 'cab' ? 1 : 2; now[24] = b.low ? 1 : 0;
-    now[25] = base; now[26] = b.snow ?? 0; now[27] = b.wiper ?? -1;
+    now[20] = b.spin; now[21] = b.patient ? 1 : 0; now[22] = b.towing ? 1 : 0; now[23] = b.view === 'outside' ? 0 : b.view === 'cab' ? 1 : b.view === 'cabin' ? 3 : 2; now[24] = b.low ? 1 : 0;
+    now[25] = base; now[26] = b.snow ?? 0; now[27] = b.wiper ?? -1; now[28] = b.gauge; now[29] = b.rev; now[30] = b.bladeLamp; now[31] = b.frost;
+    const cabin = b.cabin;
+    now[32] = cabin ? (cabin.lead === 'readying' ? 2 : 1) : 0; now[33] = cabin?.tomas ?? 0; now[34] = cabin?.moxie ?? 0;
+    now[35] = cabin ? cabin.crew.reduce((sum, k, i) => sum + (k + 1) * 6 ** i, 0) : 0;
     let same = true;
     for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
     if (!same) {

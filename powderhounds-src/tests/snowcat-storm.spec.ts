@@ -13,29 +13,33 @@ import { HELI_CAT_SEED } from '../src/sim/scenario';
 import { CAT_NIGHT, catNightWorld, catPilot, catStorm, driftAt, type CatNightState } from '../src/sim/snowcat-night';
 import { SNOWCAT_DRIVE } from '../src/sim/snowcat-drive';
 import { catHud } from '../src/ui/cat-panel';
+import { catHands } from './cat-hands';
 
 const DT = 1 / 30;
+
+/** Past the night's opening scenes (the valley road, then the back of the machine) to the sticks. */
+const openNight = (sim: HeliDropSim): void => {
+  for (let i = 0; i < 4 && sim.hd.cat?.scene; i++) {
+    sim.skipScene();
+    sim.step(DT);
+  }
+};
 
 function worldFor(sim: HeliDropSim) {
   const hd = sim.hd;
   const c = hd.cat as CatNightState;
-  return catNightWorld(() => hd.point?.site.deposit ?? null, (q) => { const d = driftAt(c.drifts, q); return c.leg === 'up' && !!d && !d.cut; });
+  return catNightWorld(() => hd.point?.site.deposit ?? null, (q) => { const d = driftAt(c.drifts, q); return c.leg === 'up' && !!d && !d.cut; }, () => c.windfalls);
 }
 
 /** Up the road on the scenario's own pilot, at a share of its pace, until Moxie is out on the snow. */
 function toTheSlide(attempt: number, pace = 1): HeliDropSim {
   const sim = new HeliDropSim(HELI_CAT_SEED, { attempt });
   const hd = sim.hd;
-  const s = sim.state;
   const c = hd.cat as CatNightState;
   const world = worldFor(sim);
   for (let t = 0; t < 1000 && hd.stage !== 'descent'; t += DT) {
     if (c.scene && c.scene.t > 0.5) sim.skipScene();
-    if (s.player.mode === 'snowcat' && !c.scene && s.cat.motion) {
-      const p = catPilot(c, s.cat.motion, world);
-      if (c.blade !== p.blade) sim.toggleCatBlade();
-      sim.setSnowcatInput({ ...p.input, throttle: p.input.throttle * pace });
-    }
+    catHands(sim, world, { pace });
     sim.step(DT);
   }
   return sim;
@@ -122,8 +126,7 @@ describe('the Snowcat Night: Moxie’s nose on the debris', () => {
 describe('the Snowcat Night: the turbo', () => {
   const fresh = () => {
     const sim = new HeliDropSim(HELI_CAT_SEED);
-    sim.skipScene();
-    sim.step(DT);
+    openNight(sim);
     return sim;
   };
   const drive = (sim: HeliDropSim, seconds: number, blade: boolean, stop: (c: CatNightState) => boolean = () => false, throttle?: number) => {

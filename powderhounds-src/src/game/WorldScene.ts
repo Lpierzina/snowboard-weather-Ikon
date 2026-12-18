@@ -58,7 +58,7 @@ import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
 import { CAB_LAMP_REACH, lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, catBlow, catSnow, catVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { darkAt, hazardGlow } from '../sim/night-road';
-import { catShot } from './chase/cat-shot';
+import { cabinShot, catShot, isCabinScene, type CatShot } from './chase/cat-shot';
 import { drawCatGround } from './point-view';
 import { RIVER_ROAD, nearRoof, riverCutAt, riverHeight, underRoof } from '../sim/river-road';
 import { FlightEase } from './chase/flight-ease';
@@ -754,6 +754,8 @@ export class WorldScene extends Phaser.Scene {
    * `blade`, `door`, `suspension`, `impact`. Null leaves the pose as the shared state alone gives it.
    */
   catPose: Partial<SnowcatPose> | null = null;
+  /** Where the dome lamp's light is laid in a scene in the back of the snowcat, or null outside one. */
+  private cabinLamp: { x: number; y: number; h: number } | null = null;
   private chaseSheet = -1;
   private chaseRopes: number[] = [];
   private chaseRopeKey = '';
@@ -1237,19 +1239,39 @@ export class WorldScene extends Phaser.Scene {
       catPose = {
         ...(catPose ?? {}), lights: night.morning < 1 || !!moving, beacon: true, blade: night.blade ? -1 : 1, snow: night.snowed, patient: night.aboard.length > 0,
         wiper: night.morning <= 0 && night.leg !== 'done' ? wiperSweep(this.animT) : null,
-        operator: s.player.mode === 'snowcat' ? 'lead' : null, rearDoor: s.player.mode === 'snowcat' ? 0 : 1,
+        // The ice on the screen comes with the storm's snow, and the heater has most of it off by morning.
+        frost: night.leg === 'done' ? 0 : night.morning > 0 ? Math.max(0, night.snowed - 0.1) : Math.min(1, 0.2 + night.snowed),
+        // Tomas out with the saw: the Lead is still at the sticks.
+        operator: s.player.mode === 'snowcat' || night.saw ? 'lead' : null, rearDoor: s.player.mode === 'snowcat' || night.saw ? 0 : 1,
       };
     }
     this.catPose = catPose;
     this.catSeated = false;
     const rodeLift = this.liftShown;
     this.liftShown = false;
-    if (chase && catScene && (ready || this.chaseMix > 0)) {
-      // A scene: the camera is the scene's own, outside the machine, and nothing is asked of the follow rig.
+    if (chase && catScene && night && (ready || this.chaseMix > 0)) {
+      // A scene: the camera is the scene's own, and nothing is asked of the follow rig. Most are outside the
+      // machine; two are in the back of it, with the machine posed first so the camera sits in it as it lies.
       const rigStart = performance.now();
       chase.renderer.setDetail(detail);
       chase.renderer.adapt(this.frameMs);
-      const shot = catShot(catScene.id, catScene.t / catScene.of, s.cat.pos, Math.atan2(s.cat.facing.y, s.cat.facing.x), chase.ground, reduced);
+      const id = catScene.id;
+      const k = catScene.t / catScene.of;
+      let shot: CatShot | null = null;
+      if (isCabinScene(id)) {
+        const morning = id === 'wake';
+        this.catPose = {
+          ...catPose, view: 'cabin', operator: 'lead', rearDoor: 0,
+          cabin: { tomas: morning ? 1 : 0, moxie: morning ? 1 : 0, crew: morning ? [...night.aboard] : [], lead: morning ? 'readying' : 'driving' },
+        };
+        const poses = this.machinePoses(chase.ground);
+        chase.renderer.poseMachines(poses.snowcats, poses.rescueSleds, this.animT, [s.cat.pos.x, s.cat.pos.y, 0], poses.aircraft);
+        const actor = chase.renderer.machines.snowcat('cat');
+        if (actor) shot = cabinShot(id, k, actor, reduced);
+      }
+      // The dome lamp in the back: its light is laid a little ahead of the camera, over whoever is in the shot.
+      this.cabinLamp = shot && isCabinScene(id) ? { x: shot.eye[0] + shot.forward[0] * 30, y: shot.eye[1] + shot.forward[1] * 30, h: shot.eye[2] + shot.forward[2] * 30 } : null;
+      shot ??= catShot(isCabinScene(id) ? 'depart' : id, k, s.cat.pos, Math.atan2(s.cat.facing.y, s.cat.facing.x), chase.ground, reduced);
       chase.rig.seat({
         width: this.scale.width, height: this.scale.height, clear: app.clear,
         eye: shot.eye, forward: shot.forward, up: [0, 0, 1], yaw: 0, pitch: 0,
@@ -1625,6 +1647,7 @@ export class WorldScene extends Phaser.Scene {
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     const dt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
     // On the rescue the air fills as the ten minutes go: more flakes, and bigger, until there is little else to see.
+    const cabinScene = !!s.heliDrop?.cat?.scene && isCabinScene(s.heliDrop.cat.scene.id);
     const blizzard = catStorm ? catSnow(catStorm.k) : rescueSnow(s.heliDrop?.point && !resort ? s.heliDrop.point.storm.k : 0);
     return {
       rig: chase.rig,
@@ -1638,8 +1661,8 @@ export class WorldScene extends Phaser.Scene {
       lamp: this.lampNow(at, ground, lead, heading),
       beacon: this.beaconNow(at, ground),
       haze: craft ? this.heliShot.haze : 1,
-      // No snow falls in the tunnel.
-      flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count * (1 - this.underRoof),
+      // No snow falls in the tunnel, nor in the back of the snowcat.
+      flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count * (1 - this.underRoof) * (cabinScene ? 0 : 1),
       // From the snowcat's cameras the eye is well back from what it looks at, and a flake drawn to scale is lost.
       flakeSize: blizzard.size * (catStorm && cat ? 2.3 : 1),
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
@@ -1666,6 +1689,9 @@ export class WorldScene extends Phaser.Scene {
   private lampNow(at: Vec, ground: (x: number, y: number) => number, lead: boolean, dogHeading: number): { x: number; y: number; h: number; radius: number; strength: number; reach: number } | null {
     const hd = this.app.heli?.hd;
     if (hd?.cat) {
+      // In the back of the machine, the dome lamp: warm, close, over everyone in it, and the brighter the darker it is.
+      const dome = hd.cat.scene && isCabinScene(hd.cat.scene.id) ? this.cabinLamp : null;
+      if (dome) return { ...dome, radius: 36, strength: 0.5 + 0.9 * hd.cat.dark, reach: 260 };
       // The machine's own lamps down the road while it is driven; on the snow a head-torch, or the light on her collar.
       const dark = this.daylight?.night ?? hd.cat.dark;
       if (dark <= 0.02) return null;
@@ -3115,7 +3141,8 @@ export class WorldScene extends Phaser.Scene {
         setFrame: (img, name) => this.setFrame(img, name),
         seen: (facing) => this.seenFacing(facing),
       });
-      this.pointView.sync({ point, cat: wild ? app.heli?.hd.cat ?? null : null, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion || app.holdLights });
+      const cat = wild ? app.heli?.hd.cat ?? null : null;
+      this.pointView.sync({ point, cat, saw: cat?.saw ? { pos: app.sim.state.player.pos, facing: app.sim.state.player.facing } : null, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion || app.holdLights });
       app.perf.point = { ...this.pointView.drawn, ground: wild && point.inSight, solid: this.chasing ? this.rescueSolids : 0 };
     } else if (this.pointView) {
       this.pointView.clear();
@@ -3712,7 +3739,10 @@ export class WorldScene extends Phaser.Scene {
       // Digging or packing, the Lead is turned to the hole whichever way they walked up to it.
       const hole = crew === 'dig' || crew === 'pack' ? s.heliDrop?.point?.victims[s.heliDrop.point.rescuers.lead.victim ?? -1]?.hole : undefined;
       const look = hole && dist(p.pos, hole) > 1 ? normalize(sub(hole, p.pos)) : p.facing;
-      if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, look), pose);
+      // Out of the snowcat with the chainsaw at a fallen tree, the figure on the snow is Tomas: the Lead is at the sticks.
+      const saw = this.app.heli?.hd.cat?.saw;
+      if (saw) this.characters.rider(this.player, 'tomas', 'foot', this.actorHeading(p.pos, look), saw.at !== null ? 'assist' : p.moving ? 'walk' : 'stand');
+      else if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, look), pose);
       this.place(this.player, p.pos, fk);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
@@ -6101,8 +6131,9 @@ export class WorldScene extends Phaser.Scene {
         .setAlpha(cloud * 0.16 * (1 - map * 0.66));
     });
 
-    // In the follow camera under the tunnel's roof nothing falls across the picture either.
-    const active = snowParticleCount(FLAKES, s.weather, this.quality, this.app.settings.terrain === 'low', reduced, map) * (this.chasing ? 1 - this.underRoof : 1);
+    // In the follow camera under the tunnel's roof, or in the back of the snowcat, nothing falls across the picture either.
+    const indoors = this.chasing && !!s.heliDrop?.cat?.scene && isCabinScene(s.heliDrop.cat.scene.id);
+    const active = snowParticleCount(FLAKES, s.weather, this.quality, this.app.settings.terrain === 'low', reduced, map) * (this.chasing ? 1 - this.underRoof : 1) * (indoors ? 0 : 1);
     const wind = (30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     this.flakes.forEach((flake, i) => {
@@ -6127,7 +6158,8 @@ export class WorldScene extends Phaser.Scene {
     const point = s.heliDrop?.point;
     // On the Snowcat Night it blows from the valley road on, the drive up included, until the morning.
     const catNight = s.heliDrop?.cat && s.heliDrop.cat.morning <= 0 && s.heliDrop.cat.leg !== 'done' ? s.heliDrop.cat : null;
-    const blown = point && s.heliDrop && onRescueGround(s.heliDrop) && (catNight ? point.phase !== 'over' || catNight.leg === 'night' : point.phase !== 'standby' && point.phase !== 'over')
+    // Not in the back of the snowcat, where the scenes inside it are shot.
+    const blown = point && s.heliDrop && onRescueGround(s.heliDrop) && !indoors && (catNight ? point.phase !== 'over' || catNight.leg === 'night' : point.phase !== 'standby' && point.phase !== 'over')
       ? (catNight ? catVeil(point.storm.k, this.catSeated) : rescueVeil(point.storm.k)) * (1 - map) : 0;
     this.drawFlurry(Math.max(this.stepFlurry(dt), blown), dt, reduced);
     this.drawSpeedSnow(dt, reduced);

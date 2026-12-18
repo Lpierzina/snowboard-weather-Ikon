@@ -3,6 +3,9 @@
 // down and corduroy behind it, a drift met with the blade up (it wallows) and then cut with it down, the slide with
 // Moxie out in front and the machine's beacon on the snow, the rescue run to its end by the game's own Lead and
 // Tomas, the night scene and the morning's wide shot of the machine under a night of snow, the drive over the ridge,
+// the two scenes in the back of the machine (Tomas geared up with Moxie lying alert at his boots and the Lead driving,
+// and everyone asleep in the morning while the Lead gets ready), the pine down across the East Road and Tomas out with
+// the chainsaw while Moxie stays in, the second pine on the ridge in the morning,
 // the steep of the Glacier Bowl with the blade up (it runs away) and down (it is held), the valley road and the
 // results. The machine is driven by the scenario's own pilot through the fixture: no hand is on a controller here.
 // `--captures DIR` saves a picture of each step.
@@ -44,6 +47,7 @@ const state = () => page.evaluate(() => {
   const sim = window.__powderhoundsFixture; const hd = sim.hd; const c = hd.cat; const p = hd.point; const s = sim.state;
   const chase = window.__powderhounds.fieldPerformance.chase;
   return {
+    windfalls: c.windfalls.map((w) => ({ cleared: w.cleared, round: w.round })),
     stage: hd.stage, region: hd.region, leg: c.leg, scene: c.scene?.id ?? null, blade: c.blade, groomed: c.groomed, cut: c.driftsCut, drifts: c.drifts.length, wallowed: c.wallowed,
     runaways: c.runaways, running: c.running, snowed: c.snowed, morning: c.morning, cold: c.cold, aboard: c.aboard.length, up: c.up, down: c.down,
     left: p.left, phase: p.phase, saved: p.saved, statuses: p.victims.map((v) => v.status), names: p.victims.map((v) => v.name), owner: s.control.owner, mode: s.player.mode,
@@ -60,15 +64,26 @@ const state = () => page.evaluate(() => {
  * `blade`: 'pilot' leaves it to the pilot, true and false hold it down and up.
  */
 const drive = (stop, blade = 'pilot', most = 400) => page.evaluate(async ([stop, blade, most]) => {
-  const { catPilot, catNightWorld, driftAt } = await import('/powderhounds/src/sim/snowcat-night.ts');
+  const { catPilot, catNightWorld, catSawPilot, driftAt } = await import('/powderhounds/src/sim/snowcat-night.ts');
   const sim = window.__powderhoundsFixture; const s = sim.state; const hd = sim.hd; const c = hd.cat; const stage = hd.stage;
-  const world = catNightWorld(() => hd.point.site.deposit, (q) => { const d = driftAt(c.drifts, q); return c.leg === 'up' && !!d && !d.cut; });
+  const world = catNightWorld(() => hd.point.site.deposit, (q) => { const d = driftAt(c.drifts, q); return c.leg === 'up' && !!d && !d.cut; }, () => c.windfalls);
   // eslint-disable-next-line no-new-func
-  const done = new Function('c', 's', 'hd', `return (${stop});`);
+  const done = new Function('c', 's', 'hd', 'sim', `return (${stop});`);
   for (let t = 0; t < most * 30 && hd.stage === stage && !c.scene; t++) {
+    if (done(c, s, hd, sim)) break;
+    // A tree down across the way: Tomas out to each cut in turn, and back in at the door.
+    if (c.saw) {
+      const hand = catSawPilot(c, s.player.pos);
+      sim.setMoveInput(hand.move);
+      if (hand.act) sim.interact();
+      sim.step(1 / 30);
+      if (t % 4 === 0) await new Promise((r) => requestAnimationFrame(r));
+      continue;
+    }
     const m = s.cat.motion;
-    if (!m || done(c, s, hd)) break;
+    if (!m) break;
     const p = catPilot(c, m, world);
+    if (p.stop && Math.abs(m.speed) < 4) sim.interact();
     const want = blade === 'pilot' ? p.blade : blade;
     if (c.blade !== want) sim.toggleCatBlade();
     if (m.status === 'blocked') sim.interact();
@@ -107,6 +122,17 @@ await shot('s01-depart-scene', 3500);
 st = await state();
 assert.equal(st.chase.subject, 'cat', 'the scene is shot from outside the machine');
 assert.ok(st.chase.night > 0.9, `it is night (${st.chase.night})`);
+await page.keyboard.press('Enter');
+
+// --- in the back of the machine: Tomas geared up, Moxie lying at his boots watching the Lead, the Lead driving ---------
+await until(() => window.__powderhoundsFixture.hd.cat.scene?.id === 'aboard');
+assert.match(await text('.scene'), /In the back of the snowcat/i);
+await shot('s01b-aboard-tomas-and-moxie', 1800);
+st = await state();
+assert.equal(st.chase.subject, 'cat', 'shot from inside the machine');
+assert.equal(st.flakes, 0, 'no snow falls in the back of the machine');
+for (const name of ['cat-engine-cab', 'cab-radio']) assert.ok(st.heard.includes(name), `${name} was played in the back (${st.heard.join(', ')})`);
+await shot('s01c-aboard-the-lead-driving', 5200);
 await page.keyboard.press('Enter');
 
 // --- the East Road, blade down ------------------------------------------------------------------------------------
@@ -181,6 +207,36 @@ await drive('c.driftsCut > 0', true, 40);
 st = await state();
 assert.equal(st.cut, 1, 'blade down, it cuts through');
 await shot('s05-cut-through', 800);
+
+// --- a pine down across the East Road: Tomas out with the chainsaw, Moxie stays in ---------------------------------
+await drive('(() => { const i = sim.currentInteraction(); return i && i.id === "cat-saw" && i.ok; })()', 'pilot');
+await shot('s05a-pine-across-the-road', 1500);
+assert.match(await text('[data-cat-hud]'), /tree|pine/i);
+await page.keyboard.press('KeyE');
+await until(() => !!window.__powderhoundsFixture.hd.cat.saw);
+st = await state();
+assert.equal(st.mode, 'foot', 'Tomas is out on foot');
+assert.ok(st.moxieAboard, 'Moxie stays in the snowcat');
+assert.match(await text('[data-cat-hud]'), /CHAINSAW/);
+await page.evaluate(async () => {
+  const { catSawPilot } = await import('/powderhounds/src/sim/snowcat-night.ts');
+  const sim = window.__powderhoundsFixture; const c = sim.hd.cat; const s = sim.state;
+  for (let t = 0; t < 90 * 30 && c.saw && !(c.saw.at !== null && c.saw.t > 1.2); t++) {
+    const hand = catSawPilot(c, s.player.pos);
+    sim.setMoveInput(hand.move);
+    if (hand.act) sim.interact();
+    sim.step(1 / 30);
+    if (t % 4 === 0) await new Promise((r) => requestAnimationFrame(r));
+  }
+  sim.setMoveInput({ x: 0, y: 0 });
+});
+await shot('s05b-tomas-cutting', 300);
+st = await state();
+assert.ok(st.heard.includes('chainsaw-cut'), `the saw in the trunk was played (${st.heard.join(', ')})`);
+await drive('!c.saw && c.windfalls[0].cleared', 'pilot', 120);
+st = await state();
+assert.equal(st.mode, 'snowcat', 'and back at the sticks');
+await shot('s05c-pine-cut-out', 1500);
 
 // --- the top of the road, and the slide ---------------------------------------------------------------------------------
 await drive('false', 'pilot');
@@ -259,6 +315,13 @@ await shot('s09-hunker-scene', 4500);
 assert.match(await text('.scene'), /Nothing moves tonight/i);
 await page.keyboard.press('Enter');
 
+// --- first light, in the back: everyone asleep, and the Lead up first getting it ready -------------------------------
+await until(() => window.__powderhoundsFixture.hd.cat.scene?.id === 'wake');
+assert.match(await text('.scene'), /First light, in the back of the snowcat/i);
+await shot('s09a-wake-everyone-asleep', 1800);
+await shot('s09b-wake-the-lead-readying', 6200);
+await page.keyboard.press('Enter');
+
 // --- the morning ------------------------------------------------------------------------------------------------------
 await until(() => window.__powderhoundsFixture.hd.cat.scene?.id === 'dawn');
 await shot('s10-dawn-wide', 2600);
@@ -304,6 +367,7 @@ await shot('s17-results', 1500);
 const debrief = await text('.debrief');
 assert.match(debrief, /SNOWCAT NIGHT/);
 assert.match(debrief, /Drifts cut/);
+assert.match(debrief, /Fallen trees/);
 assert.match(debrief, /In the snowcat/);
 assert.doesNotMatch(debrief, /Flown out/);
 st = await state();

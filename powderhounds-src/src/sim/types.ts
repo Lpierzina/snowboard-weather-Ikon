@@ -479,7 +479,10 @@ export interface Interaction {
     | 'heli-board'
     | 'heli-handoff'
     | 'heli-board-pickup'
-    | 'heli-flag';
+    | 'heli-flag'
+    | 'cat-saw'
+    | 'cat-cut'
+    | 'cat-board';
   label: string;
   ok: boolean;
   reason: string;

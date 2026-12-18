@@ -3,7 +3,7 @@
 
 import { CAR_HORN, CAR_PHONE, HAZARD_TICK, PLANKS, PLUNGE, RIVER_SOUND, ROOF_BANG, TUNNEL_SOUND, phoneNotes, plankNote, tunnelEcho } from './night-sound';
 import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from './sled-sound';
-import { CAT_RADIO, STORM_SOUND, catRev, catVoice, radioStep, stormVoice, type CatEngineState } from './cat-sound';
+import { CAT_RADIO, SAW_SOUND, STORM_SOUND, catRev, catVoice, radioStep, sawVoice, stormVoice, type CatEngineState } from './cat-sound';
 
 export type SoundName =
   | 'click'
@@ -100,6 +100,7 @@ export class Sound {
     if (!on) this.setCatEngine(null);
     if (!on) this.setStormWind(0);
     if (!on) this.setCabRadio(false);
+    if (!on) this.setChainsaw(null);
     if (!on && this.ctx) void this.ctx.suspend();
     if (on) this.unlock();
   }
@@ -189,6 +190,70 @@ export class Sound {
     sweep: GainNode; gust: GainNode; muffle: BiquadFilterNode; out: GainNode;
   } | null = null;
   private radio: { bus: GainNode; speaker: BiquadFilterNode; next: number; step: number } | null = null;
+  private saw: { sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; a: OscillatorNode; b: OscillatorNode; tone: BiquadFilterNode; body: GainNode; rasp: BiquadFilterNode; raspGain: GainNode; out: GainNode } | null = null;
+
+  /**
+   * Tomas's chainsaw at a fallen tree on the Snowcat Night, set each frame (see cat-sound.ts): idling while he walks,
+   * screaming and rasping while it is in the trunk. `null` shuts it off.
+   */
+  setChainsaw(state: { cutting: number; far: number } | null): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || !state) {
+      const w = this.saw;
+      if (w) {
+        w.out.gain.setTargetAtTime(0, now, 0.08);
+        for (const node of w.sources) node.stop(now + 0.4);
+        this.saw = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.saw) {
+      // A square and a saw a fifth apart through a low-pass: the two-stroke. Band-passed noise: the chain on the wood.
+      const a = ctx.createOscillator();
+      const b = ctx.createOscillator();
+      a.type = 'square';
+      b.type = 'sawtooth';
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.Q.value = 3;
+      const body = ctx.createGain();
+      body.gain.value = 0;
+      const chain = ctx.createBufferSource();
+      chain.buffer = this.noise;
+      chain.loop = true;
+      const rasp = ctx.createBiquadFilter();
+      rasp.type = 'bandpass';
+      rasp.Q.value = SAW_SOUND.q;
+      const raspGain = ctx.createGain();
+      raspGain.gain.value = 0;
+      const out = ctx.createGain();
+      out.gain.value = 0;
+      a.connect(tone);
+      b.connect(tone);
+      tone.connect(body).connect(out);
+      chain.connect(rasp).connect(raspGain).connect(out);
+      out.connect(this.master);
+      const sources = [a, b, chain];
+      const nodes = [...sources, tone, body, rasp, raspGain, out];
+      for (const node of sources) node.start(now);
+      a.onended = () => { for (const n of nodes) n.disconnect(); };
+      out.gain.setTargetAtTime(1, now, 0.1);
+      this.saw = { sources, nodes, a, b, tone, body, rasp, raspGain, out };
+      this.note('chainsaw');
+    }
+    const w = this.saw;
+    const v = sawVoice(state.cutting, state.far);
+    if (state.cutting > 0) this.note('chainsaw-cut');
+    w.a.frequency.setTargetAtTime(v.note, now, 0.06);
+    w.b.frequency.setTargetAtTime(v.note * 1.5, now, 0.06);
+    w.tone.frequency.setTargetAtTime(v.cutoff, now, 0.08);
+    w.body.gain.setTargetAtTime(v.gain, now, 0.06);
+    w.rasp.frequency.setTargetAtTime(v.rasp, now, 0.1);
+    w.raspGain.gain.setTargetAtTime(v.raspGain, now, 0.05);
+  }
 
   /**
    * The snowcat's diesel on the Snowcat Night, set each frame (see cat-sound.ts): a low knocking idle, up under

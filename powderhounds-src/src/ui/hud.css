@@ -5894,6 +5894,12 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
   margin-left: -1px;
   background: #9cc8ec;
 }
+/* A tree down across the snowcat's way: wider and bark brown. */
+.cathud__tree {
+  width: 6px;
+  margin-left: -3px;
+  background: #b07a45;
+}
 .roadhud__sled {
   position: absolute;
   top: 50%;

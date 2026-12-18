@@ -13,7 +13,21 @@ export type SnowcatOperator = 'ines' | 'lead';
  * glass, no operator and no seat, and the cab's own panels in their inside trim. `cab-open` leaves the cab out
  * altogether, for a picture that brings an interior of its own.
  */
-export type SnowcatView = 'outside' | 'cab' | 'cab-open';
+export type SnowcatView = 'outside' | 'cab' | 'cab-open' | 'cabin';
+
+/**
+ * Who is in the back, for a scene inside it (`view` 'cabin'): the night going up, or the morning after. The camera
+ * is in the back with them, looking forward through the window in the bulkhead to the Lead at the sticks.
+ */
+export interface SnowcatCabin {
+  /** 0 awake and watching to 1 asleep. */
+  tomas: number;
+  moxie: number;
+  /** The lift crew aboard, each by the jacket they came up the mountain in; all asleep under blankets. */
+  crew: readonly number[];
+  /** At the sticks driving, or reaching for the dash to get it going. */
+  lead: 'driving' | 'readying';
+}
 
 /**
  * The snowcat for one frame, as a view is asked to draw it. Angles are radians; lengths are world units. Only
@@ -62,6 +76,10 @@ export interface SnowcatPose {
   snow?: number;
   /** The windscreen wipers: null or left out, parked; 0..1, where they are in their sweep (see wiperSweep). */
   wiper?: number | null;
+  /** 0..1: ice on the windscreen, everywhere but where the wipers keep it clear. Seen from the seat. */
+  frost?: number;
+  /** Who is in the back, for a scene inside it. */
+  cabin?: SnowcatCabin | null;
   /** The cab door on the left: 0 shut to 1 open, for someone boarding. */
   door?: number;
   /** The rear cabin's door: 0 shut to 1 open, for loading. */
@@ -120,6 +138,21 @@ export function snowcatPoint(pose: Pick<SnowcatPose, 'x' | 'y' | 'heading' | 'pi
   const sh = Math.sin(pose.heading);
   return { x: pose.x + ch * along + sh * y1, y: pose.y + sh * along - ch * y1, z: ground + up };
 }
+/**
+ * Whether a point of the windscreen (across it, and its height) is in a wiper's path: within an arm's length of its
+ * pivot and inside the fan it goes over. Kept clear of ice.
+ */
+export function wiperSwept(y: number, z: number): boolean {
+  for (const pivot of [-17, 5]) {
+    const dy = y - pivot;
+    const up = (z - 57.8) / 0.936;
+    const r = Math.hypot(dy, up);
+    const a = Math.atan2(up, dy);
+    if (r > 2.5 && r < 22 && a > 0.02 && a < 1.72) return true;
+  }
+  return false;
+}
+
 type Posed = Pick<SnowcatPose, 'x' | 'y' | 'heading' | 'pitch' | 'roll'>;
 export const snowcatEye = (pose: Posed, ground: number): { x: number; y: number; z: number } => snowcatPoint(pose, ground, SNOWCAT.eye);
 export const snowcatHitch = (pose: Posed, ground: number): { x: number; y: number; z: number } => snowcatPoint(pose, ground, SNOWCAT.hitch);
@@ -155,6 +188,11 @@ const DIAL: RGB = [1, 0.66, 0.22];
 const TELL_GREEN: RGB = [0.3, 0.95, 0.4];
 const TELL_BLUE: RGB = [0.35, 0.6, 1];
 const RADIO_GLOW: RGB = [0.45, 1, 0.6];
+/** The blade lamp on the dash: green with the blade up, amber with it down. And the ice on the windscreen. */
+const BLADE_UP: RGB = [0.25, 1, 0.42];
+const BLADE_DOWN: RGB = [1, 0.62, 0.12];
+const FROST: RGB = [0.86, 0.93, 1];
+const FROST_THICK: RGB = [0.95, 0.98, 1];
 const RED = rgb('#d8452e');
 const BAG = rgb('#1f9d8b');
 const SKIN = rgb('#d9a488');
@@ -163,6 +201,19 @@ const GLOVE = rgb('#172535');
 
 interface Outfit { shell: RGB; dark: RGB; pants: RGB; helmet: RGB; lens: RGB; trim: RGB; skin: RGB }
 // The operators, in the colours of their own rigs (characters/rider-art.ts).
+/** Tomas, geared up for the storm (characters/rider-art.ts), and the lift crew under their blankets. */
+const TOMAS: Outfit = { shell: rgb('#347cbe'), dark: rgb('#1e4476'), pants: rgb('#202e42'), helmet: rgb('#e5a84b'), lens: rgb('#eac06d'), trim: rgb('#89c9e6'), skin: rgb('#e2ad8c') };
+const CREW_JACKETS: readonly RGB[] = [rgb('#8d5bd6'), rgb('#2f7fd0'), rgb('#d6475b'), rgb('#3aa66a'), rgb('#e58a2e')];
+const CREW_HATS: readonly RGB[] = [rgb('#f2c14e'), rgb('#e8eef6'), rgb('#5b6f96'), rgb('#e58fb1')];
+const CREW_SKIN: readonly RGB[] = [rgb('#e9b48f'), rgb('#c98f6b'), rgb('#f0c4a4'), rgb('#a8724f')];
+const BLANKETS: readonly RGB[] = [rgb('#f2c94e'), rgb('#7a4b4b'), rgb('#5d6b80'), rgb('#f2c94e')];
+/** Moxie, in her own colours (dog.ts), and her orange booties. */
+const DOG_TAN = rgb('#d9984f');
+const DOG_TAN_DEEP = rgb('#b96e3e');
+const DOG_CREAM = rgb('#f1d9ae');
+const DOG_SABLE = rgb('#3b3431');
+const DOG_MASK = rgb('#2a2325');
+const DOG_BOOT = rgb('#f87424');
 const OUTFITS: Record<SnowcatOperator, Outfit> = {
   ines: { shell: rgb('#efa833'), dark: rgb('#a35b22'), pants: rgb('#26303c'), helmet: rgb('#273f51'), lens: rgb('#dc8a47'), trim: rgb('#ffe2a1'), skin: rgb('#d29578') },
   lead: { shell: rgb('#e94539'), dark: rgb('#8f252b'), pants: rgb('#212b3c'), helmet: rgb('#e9eef3'), lens: rgb('#eca148'), trim: rgb('#fff3de'), skin: rgb('#e9b48f') },
@@ -208,6 +259,15 @@ export interface SnowcatBuild {
   snow?: number;
   /** The wipers: null or left out, parked; 0..1 across their sweep. */
   wiper?: number | null;
+  /** The dash: the speedometer's and the rev counter's needles, 0..1 of their sweep. Left out, at rest. */
+  gauge?: number;
+  rev?: number;
+  /** The blade lamp: 0 dark (flashing off while the blade moves), 1 green for up, 2 amber for down. */
+  bladeLamp?: number;
+  /** 0..1: ice on the windscreen, drawn from the seat. */
+  frost?: number;
+  /** Who is in the back, with the view 'cabin'. */
+  cabin?: SnowcatCabin | null;
   /** 0 shut to 1 open. */
   door: number;
   rearDoor: number;
@@ -270,8 +330,11 @@ export class SnowcatMesh extends MachineMesh {
     lift -= b.sink;
     this.raise(lift);
 
-    this.track(b, 1, belt, b.trackLeft);
-    this.track(b, -1, belt, b.trackRight);
+    // From a seat in the back the belts are under the floor: a scene in there leaves them out.
+    if (b.view !== 'cabin') {
+      this.track(b, 1, belt, b.trackLeft);
+      this.track(b, -1, belt, b.trackRight);
+    }
 
     this.push();
     this.translate(0, 0, b.bob);
@@ -280,13 +343,14 @@ export class SnowcatMesh extends MachineMesh {
     this.blade(b);
     const cab = b.view !== 'cab-open';
     if (cab) this.cab(b);
-    if (cab && b.view === 'outside' && b.operator) this.operator(b, OUTFITS[b.operator]);
+    if (cab && (b.view === 'outside' || b.view === 'cabin') && b.operator) this.operator(b, OUTFITS[b.operator]);
     else {
       this.mark(this.marks.helmet, SNOWCAT.eye.x - 5, 0, SNOWCAT.eye.z + 4);
       this.mark(this.marks.handLeft, 0, 0, 0);
       this.mark(this.marks.handRight, 0, 0, 0);
     }
     if (cab && b.view === 'outside' && (b.snow ?? 0) > 0.02) this.snowLoad(b);
+    if (b.view === 'cabin') this.cabin(b);
     this.mark(this.marks.eye, SNOWCAT.eye.x, SNOWCAT.eye.y, SNOWCAT.eye.z);
     this.mark(this.marks.hitch, SNOWCAT.hitch.x, SNOWCAT.hitch.y, SNOWCAT.hitch.z);
     this.mark(this.marks.door, SNOWCAT.door.x, SNOWCAT.door.y, SNOWCAT.door.z);
@@ -298,7 +362,7 @@ export class SnowcatMesh extends MachineMesh {
     this.aim(this.up, 0, 0, 1);
 
     this.opaque = this.count;
-    this.glass(b, cab && b.view === 'outside');
+    this.glass(b, cab && (b.view === 'outside' || b.view === 'cabin'));
     this.pop();
     this.measure();
   }
@@ -520,7 +584,7 @@ export class SnowcatMesh extends MachineMesh {
     if (b.patient) {
       this.paint(LAMP_LIT, FINISH.lamp);
       this.box(-46, -5, 66.6, -30, 5, 67.6);
-      if (!b.low) {
+      if (!b.low && b.view !== 'cabin') {
         this.paint(STEEL, FINISH.metal);
         this.box(-70, -8.5, 40, -8, 8.5, 41.2);
         this.paint(BAG, FINISH.cloth);
@@ -568,6 +632,11 @@ export class SnowcatMesh extends MachineMesh {
     if (!b.low) {
       for (const side of [1, -1]) this.box(-1.5, side * 12 - 2, 21, 2.2, side * 12 + 2, 29);
     }
+    // The marker lamps on the blade's wings: lit in the blade lamp's colour, so whoever is out on the snow sees which
+    // way it is, and flashing with it while it moves.
+    const lamp = b.bladeLamp ?? 0;
+    this.paint(lamp === 0 ? STEEL_DEEP : lamp === 1 ? BLADE_UP : BLADE_DOWN, lamp === 0 ? FINISH.plastic : FINISH.lamp);
+    for (const side of [1, -1]) this.box(6.4, side * 44 - 2, 33, 9.6, side * 44 + 2, 36);
     this.mark(this.marks.blade, 7, 0, 0);
     this.pop();
   }
@@ -575,7 +644,7 @@ export class SnowcatMesh extends MachineMesh {
   /** The cab: its panels, pillars and roof, the lamps, the beacon, the door, and what is inside it. */
   private cab(b: SnowcatBuild): void {
     const inside = b.view === 'cab';
-    const shell = inside ? TRIM : ORANGE;
+    const shell = inside || b.view === 'cabin' ? TRIM : ORANGE;
     const finish = inside ? FINISH.plastic : FINISH.paint;
     const wide = (z: number): number => (z <= 56 ? mix(27, 28, (z - 30) / 26) : mix(28, 24, (z - 56) / 34));
     const front = (z: number): number => (z <= 56 ? mix(62, 63, (z - 30) / 26) : mix(63, 51, (z - 56) / 34));
@@ -611,7 +680,12 @@ export class SnowcatMesh extends MachineMesh {
     }
     // The back of it, over the rear cabin's roof, and the header over the windscreen.
     this.paint(shell, finish);
-    this.quad(2, -wide(30), 30, 2, wide(30), 30, 2, wide(72), 72, 2, -wide(72), 72);
+    if (b.view === 'cabin') {
+      // From the back: a window slid open in the bulkhead, the Lead's back and the windscreen through it.
+      this.quad(2, -wide(30), 30, 2, wide(30), 30, 2, wide(44), 44, 2, -wide(44), 44);
+      this.quad(2, -wide(67), 67, 2, wide(67), 67, 2, wide(72), 72, 2, -wide(72), 72);
+      for (const side of [1, -1]) this.quad(2, side * 16, 44, 2, side * wide(44), 44, 2, side * wide(67), 67, 2, side * 16, 67);
+    } else this.quad(2, -wide(30), 30, 2, wide(30), 30, 2, wide(72), 72, 2, -wide(72), 72);
     this.quad(2, -wide(86), 86, 2, wide(86), 86, 2, wide(90), 90, 2, -wide(90), 90);
     for (const side of [1, -1]) this.quad(2, side * wide(72), 72, 2, side * (wide(72) - 3), 72, 2, side * (wide(86) - 3), 86, 2, side * wide(86), 86);
 
@@ -702,12 +776,21 @@ export class SnowcatMesh extends MachineMesh {
       this.quad(53.5, y0, z0, 53.5, y1, z0, 53.5, y1, z1, 53.5, y0, z1);
     };
     for (const side of [1, -1]) {
-      // Two dials, each with its needle across it.
+      // Two dials, each with its needle across it. On the left the speedometer and the rev counter, working: each
+      // needle swings from its stop low on the left, over the top, to low on the right as the driver sees it.
       for (const [k, turn] of [[0, 0.5], [1, -0.4]] as const) {
         const y = side * (10.2 + k * 4.6);
         face(y - 1.6, y + 1.6, 58.6, 61.8, DIAL);
         this.paint(INK, FINISH.rubber);
-        this.quad(53.4, y - 0.22, 59, 53.4, y + 0.22, 59, 53.4, y + 0.22 + turn * side, 61.4, 53.4, y - 0.22 + turn * side, 61.4);
+        if (side > 0) {
+          const share = clamp((k === 0 ? b.gauge : b.rev) ?? 0, 0, 1);
+          const a = -2.1 + 4.2 * share;
+          const ty = y - Math.sin(a) * 1.4;
+          const tz = 60.2 + Math.cos(a) * 1.4;
+          const ny = Math.cos(a) * 0.2;
+          const nz = Math.sin(a) * 0.2;
+          this.quad(53.4, y - ny, 60.2 - nz, 53.4, y + ny, 60.2 + nz, 53.4, ty + ny * 0.5, tz + nz * 0.5, 53.4, ty - ny * 0.5, tz - nz * 0.5);
+        } else this.quad(53.4, y - 0.22, 59, 53.4, y + 0.22, 59, 53.4, y + 0.22 + turn * side, 61.4, 53.4, y - 0.22 + turn * side, 61.4);
       }
       // Tell-tales, one over the other at the end of the strip.
       const tells: readonly RGB[] = side > 0 ? [TELL_GREEN, DIAL, TELL_BLUE] : [TELL_GREEN, TAIL_LIT, DIAL];
@@ -715,6 +798,11 @@ export class SnowcatMesh extends MachineMesh {
     }
     // The radio: its display, and a knob either side of it.
     face(-4.4, 4.4, 58.2, 59.9, RADIO_GLOW);
+    // The blade lamp, on top of the radio's housing where the driver cannot miss it: green up, amber down, and
+    // flashing while the rams are moving it.
+    const lamp = b.bladeLamp ?? 0;
+    this.paint(lamp === 0 ? STEEL_DEEP : lamp === 1 ? BLADE_UP : BLADE_DOWN, lamp === 0 ? FINISH.plastic : FINISH.lamp);
+    this.box(53.4, -2.8, 60.8, 55.4, 2.8, 62.6);
     this.paint(STEEL, FINISH.plastic);
     this.box(53, -6.6, 58.4, 53.6, -5.4, 59.6);
     this.box(53, 5.4, 58.4, 53.6, 6.6, 59.6);
@@ -741,8 +829,15 @@ export class SnowcatMesh extends MachineMesh {
     if (!inside) {
       this.paint(SEAT, FINISH.cloth);
       this.box(5.6, -9, 45, 21.6, 9, 52);
-      this.box(4, -9, 52, 8.4, 9, 75);
-      if (!b.low) this.box(4.6, -4.6, 75, 7.8, 4.6, 82);
+      if (b.view === 'cabin') {
+        // Seen from the back through the bulkhead: the seat's frame, and the Lead's back in it.
+        this.paint(STEEL, FINISH.metal);
+        for (const side of [1, -1]) this.tube([6.2, side * 8.4, 52, 6.2, side * 8.4, 74], [0.7, 0.7], 4);
+        this.tube([6.2, -8.4, 74, 6.2, 8.4, 74], [0.7, 0.7], 4);
+      } else {
+        this.box(4, -9, 52, 8.4, 9, 75);
+        if (!b.low) this.box(4.6, -4.6, 75, 7.8, 4.6, 82);
+      }
       this.paint(TRIM, FINISH.plastic);
       this.box(9, -5, 30.4, 19, 5, 45);
     }
@@ -760,7 +855,10 @@ export class SnowcatMesh extends MachineMesh {
     this.rotZ(-clamp(b.rearDoor, 0, 1) * CAT.swing.rear);
     this.quad(0, 5, 49, 0, 23, 49, 0, 23, 62, 0, 5, 62);
     this.pop();
-    if (!cab) return;
+    if (!cab) {
+      if (b.view === 'cab' && (b.frost ?? 0) > 0.02) this.frost(b);
+      return;
+    }
     const wide = (z: number): number => (z <= 56 ? mix(27, 28, (z - 30) / 26) : mix(28, 24, (z - 56) / 34));
     const front = (z: number): number => mix(63, 51, (z - 56) / 34);
     // The windscreen, the back light, and down each side ahead of the door.
@@ -776,6 +874,251 @@ export class SnowcatMesh extends MachineMesh {
     this.rotZ(clamp(b.door, 0, 1) * CAT.swing.door);
     const lean = (z: number): number => wide(z) - wide(43);
     this.quad(-27.6, lean(56), 56, -1.6, lean(56), 56, -3.4, lean(86.5), 86.5, -27.6, lean(86.5), 86.5);
+    this.pop();
+  }
+
+  /**
+   * Ice on the windscreen as the driver sees it: a crust over the glass that thickens with `frost`, thickest along
+   * the frame and up under the roof, and clear only in the two fans the wipers sweep.
+   */
+  private frost(b: SnowcatBuild): void {
+    const k = clamp(b.frost ?? 0, 0, 1);
+    const cols = b.low ? 9 : 16;
+    const rows = b.low ? 6 : 10;
+    const wide = (z: number): number => (z <= 56 ? 28 : mix(28, 24, (z - 56) / 34));
+    const at = (u: number, v: number): [number, number, number] => {
+      const z = mix(56.4, 89.6, v);
+      const x = mix(63, 51, (z - 56) / 34) + 0.35;
+      return [x, mix(-wide(z), wide(z), u) * 0.985, z];
+    };
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const u = (i + 0.5) / cols;
+        const v = (j + 0.5) / rows;
+        const [, y, z] = at(u, v);
+        if (wiperSwept(y, z)) continue;
+        // The ice grows in from the frame and down from the roof as the night goes on.
+        const edge = Math.min(u, 1 - u, 1 - v) * 2;
+        const grain = ((Math.imul(i * 73 + j * 151, 2654435761) >>> 0) % 1000) / 1000;
+        if (grain * 0.55 + edge * 0.7 > k * 1.1 + 0.15) continue;
+        this.paint(edge < 0.2 || grain < k * 0.4 ? FROST_THICK : FROST, FINISH.glass);
+        const [x0, y0, z0] = at(i / cols, j / rows);
+        const [x1, y1, z1] = at((i + 1) / cols, (j + 1) / rows);
+        const [, y2] = at((i + 1) / cols, j / rows);
+        const [, y3] = at(i / cols, (j + 1) / rows);
+        this.quad(x0, y0, z0, x0, y2, z0, x1, y1, z1, x1, y3, z1);
+      }
+    }
+  }
+
+  // --- the back, for a scene in it -------------------------------------------
+
+  /**
+   * The rear cabin as its own people see it: a bench down each side, the dome lamp, the packs, and whoever is in it.
+   * Going up in the night Tomas sits geared up for the storm with Moxie lying at his boots, head up, watching the
+   * Lead; the morning after, the lift crew who came out of the snow sleep under their blankets, and so do the two of them.
+   */
+  private cabin(b: SnowcatBuild): void {
+    const c = b.cabin;
+    if (!c) return;
+    for (const side of [1, -1]) {
+      this.paint(SEAT, FINISH.cloth);
+      this.box(-70, side * 14, 30.2, -4, side * 23.6, 39.6);
+      this.paint(TRIM, FINISH.plastic);
+      this.box(-70, side * 23, 39.6, -4, side * 24.6, 60);
+    }
+    this.paint(LAMP_LIT, FINISH.lamp);
+    this.box(-46, -5, 66.6, -30, 5, 67.6);
+    // Tomas's pack on the bench beside him, the shovel's handle out of it, and the probe.
+    this.paint(BAG, FINISH.cloth);
+    this.box(-50, -22.6, 39.6, -40, -15, 52);
+    this.paint(STEEL, FINISH.metal);
+    this.tube([-45, -18.6, 50, -45.6, -18.2, 61], [0.7, 0.7], 4);
+    this.paint(AMBER, FINISH.paint);
+    this.tube([-42.4, -16, 50, -41.4, -15.4, 63], [0.4, 0.4], 3);
+    const awake = 1 - clamp(c.tomas, 0, 1);
+    // Tomas: on the right-hand bench, his right hand down on Moxie's back while she is awake.
+    this.passenger(b, -30, -1, TOMAS, c.tomas, null, true, 1, awake > 0.5 ? [13, -12, -1] : null);
+    // The crew: three along the left bench and one at the back of the right.
+    const seats: readonly (readonly [number, number])[] = [[-21, 1], [-38, 1], [-55, 1], [-55, -1]];
+    for (let i = 0; i < Math.min(c.crew.length, seats.length); i++) {
+      const k = c.crew[i];
+      const o: Outfit = { shell: CREW_JACKETS[k % CREW_JACKETS.length], dark: CREW_JACKETS[(k + 2) % CREW_JACKETS.length], pants: rgb('#2c3a55'), helmet: CREW_HATS[k % CREW_HATS.length], lens: CREW_SKIN[k % CREW_SKIN.length], trim: CREW_HATS[(k + 1) % CREW_HATS.length], skin: CREW_SKIN[k % CREW_SKIN.length] };
+      this.passenger(b, seats[i][0], seats[i][1], o, 1, BLANKETS[i % BLANKETS.length], false, i % 2 ? 1 : -1, null);
+    }
+    this.dog(b, -21, -2.4, 0.18, c.moxie);
+  }
+
+  /**
+   * Someone sitting on a bench in the back, facing across it: `x` along the machine, `side` the bench (1 the left),
+   * `sleep` 0 sitting up to 1 asleep against the wall, wrapped in `wrap` if they have a blanket, `gear` the storm kit
+   * (goggles down, a lamp on the helmet, the radio on the chest), and a hand out to `reach` in their own frame.
+   */
+  private passenger(b: SnowcatBuild, x: number, side: number, o: Outfit, sleep: number, wrap: RGB | null, gear: boolean, loll: number, reach: readonly number[] | null): void {
+    const k = clamp(sleep, 0, 1);
+    const sides = b.low ? 5 : 7;
+    this.push();
+    this.translate(x, side * 18.6, 40.8);
+    this.rotZ(-side * Math.PI / 2);
+    // Up the spine, across the shoulders, out of the chest: sitting up, or slumped back against the wall asleep.
+    const forward = mix(0.08, -0.2, k);
+    const sway = k * 0.22 * loll;
+    const tx = Math.sin(forward) * Math.cos(sway);
+    const ty = -Math.sin(sway);
+    const tz = Math.cos(forward) * Math.cos(sway);
+    let ax = 0;
+    let ay = Math.cos(sway);
+    let az = Math.sin(sway);
+    const along = ax * tx + ay * ty + az * tz;
+    ax -= tx * along; ay -= ty * along; az -= tz * along;
+    const al = Math.hypot(ax, ay, az) || 1;
+    ax /= al; ay /= al; az /= al;
+    const dx = ay * tz - az * ty;
+    const dy = az * tx - ax * tz;
+    const dz = ax * ty - ay * tx;
+    this.push();
+    this.basis(0, 0, 0, dx, dy, dz, ax, ay, az, tx, ty, tz);
+    const torso: readonly (readonly [number, number, number, RGB])[] = [
+      [-1.5, 5.6, 4.2, o.pants], [4.4, 5.2, 3.8, o.dark], [10.4, 6.2, 4.3, o.shell], [14.6, 6.6, 3.7, o.shell], [16.8, 2.8, 2.6, o.trim],
+    ];
+    for (let i = 0; i < torso.length; i++) {
+      const [z, hw, hd] = torso[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, i === 3 ? 0.4 : 0, 0, z, 0, hw, 0, hd, 0, 0);
+      if (i > 0) {
+        this.paint(torso[i][3], FINISH.cloth);
+        this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, sides);
+      }
+    }
+    if (wrap) {
+      // The blanket round the shoulders and down over the lap.
+      const cloak: readonly (readonly [number, number, number])[] = [[0.5, 6.8, 5.2], [8, 7, 5], [15.4, 7.4, 4.6], [17.4, 3.6, 3.4]];
+      for (let i = 0; i < cloak.length; i++) {
+        const [z, hw, hd] = cloak[i];
+        this.ring(i % 2 ? this.ringB : this.ringA, 0.3, 0, z, 0, hw, 0, hd, 0, 0);
+        if (i > 0) {
+          this.paint(wrap, FINISH.cloth);
+          this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, sides);
+        }
+      }
+    }
+    if (gear) {
+      // The radio on his chest harness.
+      this.paint(INK, FINISH.plastic);
+      this.box(4.2, -2.2, 9, 6.4, 2.2, 13.4);
+      this.paint(AMBER, FINISH.paint);
+      this.box(4.1, -2.4, 12.6, 6.5, 2.4, 13.2);
+    }
+    // The head: asleep it drops forward and over.
+    this.translate(0.6 + k * 2.2, 0, 21.4 - k * 1.4);
+    const skull: readonly (readonly [number, number, RGB])[] = [[-4.4, 2.3, o.skin], [-1.7, 4.1, o.skin], [1.1, 4.4, o.helmet], [3.4, 3.2, o.helmet], [4.6, 0.5, o.helmet]];
+    for (let i = 0; i < skull.length; i++) {
+      const [z, r] = skull[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, 0.3, 0, z, 0, r * 0.95, 0, r * 1.06, 0, 0);
+      if (i > 0) {
+        this.paint(skull[i][2], i > 1 ? FINISH.paint : FINISH.cloth);
+        this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, b.low ? 5 : 7);
+      }
+    }
+    if (gear) {
+      // Goggles down over his eyes, and his helmet lamp lit while he is awake.
+      this.paint(o.lens, FINISH.glass);
+      this.box(3.3, -3.3, -0.6, 5, 3.3, 1.8);
+      this.paint(k < 0.5 ? LAMP_LIT : STEEL_DEEP, k < 0.5 ? FINISH.lamp : FINISH.plastic);
+      this.box(4.4, -1, 2.6, 5.4, 1, 3.8);
+    } else if (!b.low) {
+      // Eyes: shut, asleep.
+      this.paint(INK, FINISH.rubber);
+      for (const e of [1, -1]) this.box(4.1, e * 1.6 - 0.7, -1.2, 4.5, e * 1.6 + 0.7, -0.9);
+    }
+    this.pop();
+
+    const limbSides = b.low ? 4 : 5;
+    // Arms: from the shoulders to the lap, or one of them out to `reach`.
+    for (const arm of [1, -1]) {
+      const sx = tx * 14 + ax * arm * 6;
+      const sy = ty * 14 + ay * arm * 6;
+      const sz = tz * 14 + az * arm * 6;
+      const out = reach && arm < 0;
+      const gx = out ? reach[0] : 9.5;
+      const gy = out ? reach[1] : arm * 3.4;
+      const gz = out ? reach[2] : 1.6;
+      const e = this.bend(sx, sy, sz, gx, gy, gz, 10, 10.4, ax * arm * 0.7, ay * arm * 0.7, az * arm * 0.7 - 0.8);
+      this.limb([sx, sy, sz, e[0], e[1], e[2], mix(e[0], gx, 0.82), mix(e[1], gy, 0.82), mix(e[2], gz, 0.82), gx, gy, gz], [2.2, 1.9, 1.6, 1.7], limbSides,
+        [wrap ?? o.shell, wrap ?? o.shell, o.dark, GLOVE], FINISH.cloth);
+    }
+    // Legs: forward off the bench and down to the floor.
+    for (const leg of [1, -1]) {
+      const hy = leg * 3.3;
+      const ky = leg * 4;
+      this.limb([1, hy, -0.4, 12, ky, 0.6, 14.2, ky + leg * 0.5, -8.6], [2.9, 2.5, 1.9], limbSides, [o.pants, o.pants, o.pants], FINISH.cloth);
+      this.limb([14.2, ky + leg * 0.5, -8.4, 14.4, ky + leg * 0.5, -10.3, 18.6, ky + leg * 0.5, -10.4], [1.8, 2, 1.3], limbSides, [BOOT, BOOT, BOOT], FINISH.cloth);
+    }
+    if (wrap) {
+      this.paint(wrap, FINISH.cloth);
+      this.box(-0.5, -7.4, 0.4, 14.8, 7.4, 3.4);
+    }
+    this.pop();
+  }
+
+  /** Moxie lying on the floor of the back, her nose toward the cab: head up and ears up, or her chin on her paws asleep. */
+  private dog(b: SnowcatBuild, x: number, y: number, yaw: number, sleep: number): void {
+    const k = clamp(sleep, 0, 1);
+    const sides = b.low ? 5 : 8;
+    this.push();
+    this.translate(x, y, 30.4);
+    this.rotZ(yaw);
+    // The body along +x, rump to chest, a ring at each and the coat between: the sable saddle over the back.
+    const body: readonly (readonly [number, number, number, number, RGB])[] = [
+      [-13.6, 4, 0.8, 0.8, DOG_TAN], [-12, 4.2, 2.8, 2.6, DOG_TAN], [-8, 4.8, 4.6, 4.2, DOG_TAN], [-2.5, 5.1, 5, 4.6, DOG_SABLE], [3, 5.5, 4.8, 4.8, DOG_TAN], [7.2, 5.9, 4, 4.8, DOG_CREAM], [9, 6.1, 1.6, 1.8, DOG_CREAM],
+    ];
+    for (let i = 0; i < body.length; i++) {
+      const [bx, bz, hw, hz] = body[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, bx, 0, bz, 0, hw, 0, 0, 0, hz);
+      if (i > 0) {
+        this.paint(body[i][4], FINISH.cloth);
+        this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, sides);
+      }
+    }
+    const limbSides = b.low ? 4 : 5;
+    // Haunches folded under her, forelegs out in front, booties on.
+    for (const side of [1, -1]) {
+      this.paint(DOG_TAN_DEEP, FINISH.cloth);
+      this.box(-12, side * 2.6, 0.2, -4.4, side * 6, 5.4);
+      this.limb([5.4, side * 2.7, 3, 10.6, side * 2.9, 1.6, 15, side * 3, 1.4], [1.7, 1.4, 1.3], limbSides, [DOG_CREAM, DOG_CREAM, DOG_CREAM], FINISH.cloth);
+      this.limb([14.6, side * 3, 1.4, 17.6, side * 3, 1.3], [1.55, 1.5], limbSides, [DOG_BOOT, DOG_BOOT], FINISH.cloth);
+      this.limb([-9, side * 5, 1.2, -5.2, side * 5.4, 0.9], [1.4, 1.4], limbSides, [DOG_BOOT, DOG_BOOT], FINISH.cloth);
+    }
+    // The tail, laid round on the floor.
+    this.limb([-13, 0, 3.6, -16, 2.6, 1.6, -13.4, 7, 0.9], [1.5, 1.2, 0.8], limbSides, [DOG_TAN, DOG_TAN, DOG_CREAM], FINISH.cloth);
+    // Neck and head: up and watching, or down on her paws.
+    const hx = mix(12.4, 15.4, k);
+    const hz = mix(15.4, 4.4, k);
+    this.limb([6.6, 0, 7.6, mix(10, 12.4, k), 0, mix(12, 5.6, k)], [3.4, 2.9], limbSides, [DOG_CREAM, DOG_TAN], FINISH.cloth);
+    this.push();
+    this.translate(hx, 0, hz);
+    this.rotY(mix(0.12, -0.05, k));
+    const skull: readonly (readonly [number, number, number, RGB])[] = [[-2.6, 1.6, 1.6, DOG_TAN], [-1, 3.1, 3, DOG_TAN], [1.4, 3.1, 2.8, DOG_TAN], [3.4, 2.1, 1.9, DOG_MASK], [5.6, 1.3, 1.2, DOG_MASK], [6.5, 0.6, 0.6, INK]];
+    // The back of her skull, closed.
+    this.paint(DOG_TAN, FINISH.cloth);
+    this.box(-3.4, -1.7, -1.7, -1.4, 1.7, 1.7);
+    for (let i = 0; i < skull.length; i++) {
+      const [sx, hw, h2] = skull[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, sx, 0, i >= 3 ? -0.9 : 0, 0, hw, 0, 0, 0, h2);
+      if (i > 0) {
+        this.paint(skull[i][3], FINISH.cloth);
+        this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, b.low ? 5 : 7);
+      }
+    }
+    // Ears pricked up while she watches, laid back asleep; eyes open and bright, or shut.
+    for (const side of [1, -1]) {
+      this.paint(DOG_SABLE, FINISH.cloth);
+      if (k < 0.5) this.tri(-0.4, side * 1.4, 2.2, 0.9, side * 2.8, 1.8, -0.2, side * 2.4, 7);
+      else this.tri(-0.4, side * 1.6, 2, 0.8, side * 2.8, 1.6, -3.6, side * 3, 2.6);
+      this.paint(INK, k < 0.5 ? FINISH.glass : FINISH.rubber);
+      if (k < 0.5) this.box(2.4, side * 1.7 - 0.55, 0.6, 3.2, side * 1.7 + 0.55, 1.6);
+      else this.box(2.4, side * 1.7 - 0.6, 0.7, 3, side * 1.7 + 0.6, 0.95);
+    }
+    this.pop();
     this.pop();
   }
 
@@ -837,9 +1180,11 @@ export class SnowcatMesh extends MachineMesh {
     const limbSides = b.low ? 4 : 5;
     for (const side of [1, -1]) {
       const g = side > 0 ? 0 : 3;
-      const gx = this.sticks[g];
-      const gy = this.sticks[g + 1];
-      const gz = this.sticks[g + 2];
+      // Getting it going in the morning, the left hand is up at the dash.
+      const dash = side > 0 && b.cabin?.lead === 'readying';
+      const gx = dash ? 49 : this.sticks[g];
+      const gy = dash ? 9.5 : this.sticks[g + 1];
+      const gz = dash ? 60.4 : this.sticks[g + 2];
       const sx = px + tx * 14.8 + ax * side * 6.4;
       const sy = py + ty * 14.8 + ay * side * 6.4;
       const sz = pz + tz * 14.8 + az * side * 6.4;
