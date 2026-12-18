@@ -56,7 +56,7 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
-import { CAB_LAMP_REACH, lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, tomasDaylight, type Daylight } from './chase/daylight';
+import { CAB_LAMP_REACH, lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, catBlow, catSnow, catVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { darkAt, hazardGlow } from '../sim/night-road';
 import { catShot } from './chase/cat-shot';
 import { drawCatGround } from './point-view';
@@ -73,7 +73,7 @@ import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
 import { towStrap } from '../sim/snowmobile-recovery';
 import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
-import { SNOWCAT, type SnowcatPose } from './chase/snowcat';
+import { SNOWCAT, wiperSweep, type SnowcatPose } from './chase/snowcat';
 import type { MapMachines } from './terrain3d/vehicles';
 import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses';
 import { CharacterAtlas } from './characters/atlas';
@@ -1236,6 +1236,7 @@ export class WorldScene extends Phaser.Scene {
     if (night) {
       catPose = {
         ...(catPose ?? {}), lights: night.morning < 1 || !!moving, beacon: true, blade: night.blade ? -1 : 1, snow: night.snowed, patient: night.aboard.length > 0,
+        wiper: night.morning <= 0 && night.leg !== 'done' ? wiperSweep(this.animT) : null,
         operator: s.player.mode === 'snowcat' ? 'lead' : null, rearDoor: s.player.mode === 'snowcat' ? 0 : 1,
       };
     }
@@ -1618,11 +1619,13 @@ export class WorldScene extends Phaser.Scene {
     const cos = Math.cos(heading);
     const sin = Math.sin(heading);
     const nose = chase.mesh.nose.x;
-    const wind = (30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
+    // On the Snowcat Night, until the morning, the storm is the weather: harder snow, and blown flat.
+    const catStorm = s.heliDrop?.cat && s.heliDrop.cat.morning <= 0 && s.heliDrop.point && !resort ? s.heliDrop.point.storm : null;
+    const wind = (catStorm ? catBlow(catStorm.windKmh) : 30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     const dt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
     // On the rescue the air fills as the ten minutes go: more flakes, and bigger, until there is little else to see.
-    const blizzard = rescueSnow(s.heliDrop?.point && !resort ? s.heliDrop.point.storm.k : 0);
+    const blizzard = catStorm ? catSnow(catStorm.k) : rescueSnow(s.heliDrop?.point && !resort ? s.heliDrop.point.storm.k : 0);
     return {
       rig: chase.rig,
       time: this.animT,
@@ -1637,7 +1640,8 @@ export class WorldScene extends Phaser.Scene {
       haze: craft ? this.heliShot.haze : 1,
       // No snow falls in the tunnel.
       flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count * (1 - this.underRoof),
-      flakeSize: blizzard.size,
+      // From the snowcat's cameras the eye is well back from what it looks at, and a flake drawn to scale is lost.
+      flakeSize: blizzard.size * (catStorm && cat ? 2.3 : 1),
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
       subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow, through: !craft && !cat && !lead },
       dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
@@ -6121,7 +6125,10 @@ export class WorldScene extends Phaser.Scene {
     // it changes inside that, and it clears over the other one.
     // On the rescue the storm itself is across the picture, thicker by the minute; the map is left readable.
     const point = s.heliDrop?.point;
-    const blown = point && s.heliDrop && onRescueGround(s.heliDrop) && point.phase !== 'standby' && point.phase !== 'over' ? rescueVeil(point.storm.k) * (1 - map) : 0;
+    // On the Snowcat Night it blows from the valley road on, the drive up included, until the morning.
+    const catNight = s.heliDrop?.cat && s.heliDrop.cat.morning <= 0 && s.heliDrop.cat.leg !== 'done' ? s.heliDrop.cat : null;
+    const blown = point && s.heliDrop && onRescueGround(s.heliDrop) && (catNight ? point.phase !== 'over' || catNight.leg === 'night' : point.phase !== 'standby' && point.phase !== 'over')
+      ? (catNight ? catVeil(point.storm.k, this.catSeated) : rescueVeil(point.storm.k)) * (1 - map) : 0;
     this.drawFlurry(Math.max(this.stepFlurry(dt), blown), dt, reduced);
     this.drawSpeedSnow(dt, reduced);
     this.drawNight(map);

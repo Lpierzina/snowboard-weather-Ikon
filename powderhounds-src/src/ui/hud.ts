@@ -1139,7 +1139,7 @@ export class Hud {
     const report = app.scentHud;
     const hd = app.heli?.hd ?? null;
     // In the tree wells her nose has people and squirrels both: the ring shows whichever it is reporting.
-    const mixed = !!hd?.road && hd.point?.phase === 'rescue';
+    const mixed = !!hd?.road && hd.point?.phase === 'rescue' || !!hd?.cat && !!hd.point && atTheSlide(hd.point);
     const onSquirrel = mixed && app.heli?.noseSubject() === 'squirrel';
     // On the valley road her nose is only out during her squirrel break.
     const roadBreak = !!hd?.road?.chase;

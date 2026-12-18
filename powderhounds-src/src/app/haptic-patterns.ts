@@ -35,6 +35,7 @@ export type HapticPatternId =
   | 'sled-tow-complete'
   | 'cat-secured'
   | 'cat-engine'
+  | 'cat-turbo'
   | 'cat-tracks'
   | 'cat-brake'
   | 'cat-impact'
@@ -127,6 +128,8 @@ export const HAPTIC_PATTERNS: Record<HapticPatternId, HapticPattern> = {
     retrigger: 'ignore',
     cooldownMs: 1500,
   }),
+  /** The turbo comes in: a short swell under the hands as it pulls away or bites into a drift. */
+  'cat-turbo': pattern('cat-turbo', 17, { segments: [{ ms: 120, strong: .12, weak: .1, to: { strong: .3, weak: .22 } }, { ms: 260, strong: .3, weak: .22, to: { strong: .08, weak: 0 } }], retrigger: 'ignore', cooldownMs: 900 }),
   /** The belts working: soft snow, a steep pitch, or scrubbing round on the spot. */
   'cat-tracks': pattern('cat-tracks', 17, { segments: [{ ms: 45, strong: .16, weak: .1 }, { ms: 40 }, { ms: 55, strong: .2 }], retrigger: 'ignore', cooldownMs: 700 }),
   /**

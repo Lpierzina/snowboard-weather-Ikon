@@ -3,6 +3,7 @@
 
 import { CAR_HORN, CAR_PHONE, HAZARD_TICK, PLANKS, PLUNGE, RIVER_SOUND, ROOF_BANG, TUNNEL_SOUND, phoneNotes, plankNote, tunnelEcho } from './night-sound';
 import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from './sled-sound';
+import { CAT_RADIO, STORM_SOUND, catRev, catVoice, radioStep, stormVoice, type CatEngineState } from './cat-sound';
 
 export type SoundName =
   | 'click'
@@ -96,6 +97,9 @@ export class Sound {
     if (!on) this.setChairWind(0);
     if (!on) this.setSledEngine(null);
     if (!on) this.setRiver(0);
+    if (!on) this.setCatEngine(null);
+    if (!on) this.setStormWind(0);
+    if (!on) this.setCabRadio(false);
     if (!on && this.ctx) void this.ctx.suspend();
     if (on) this.unlock();
   }
@@ -173,6 +177,228 @@ export class Sound {
     if (Math.abs(want - this.river.level) < 0.002) return;
     this.river.level = want;
     this.river.gain.gain.setTargetAtTime(want, now, 0.4);
+  }
+
+  private cat: {
+    sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; a: OscillatorNode; b: OscillatorNode; sub: OscillatorNode; tone: BiquadFilterNode; body: GainNode;
+    knock: OscillatorNode; knockDepth: GainNode; rumble: GainNode; rumbleTone: BiquadFilterNode; whistle: OscillatorNode; whistleGain: GainNode;
+    muffle: BiquadFilterNode; out: GainNode;
+  } | null = null;
+  private storm: {
+    sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; roar: GainNode; roarTone: BiquadFilterNode; howl: BiquadFilterNode; howlGain: GainNode;
+    sweep: GainNode; gust: GainNode; muffle: BiquadFilterNode; out: GainNode;
+  } | null = null;
+  private radio: { bus: GainNode; speaker: BiquadFilterNode; next: number; step: number } | null = null;
+
+  /**
+   * The snowcat's diesel on the Snowcat Night, set each frame (see cat-sound.ts): a low knocking idle, up under
+   * load and in a drift, the turbo's whistle over it, and all of it behind the cab from the seat. `null` shuts it off.
+   */
+  setCatEngine(state: (CatEngineState & { cab: boolean; far?: number }) | null): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || !state) {
+      const e = this.cat;
+      if (e) {
+        e.out.gain.setTargetAtTime(0, now, 0.1);
+        for (const node of e.sources) node.stop(now + 0.5);
+        this.cat = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.cat) {
+      // Two saws an octave apart and a square an octave under, knocked by a slow saw: the diesel. Noise under it: the exhaust.
+      const a = ctx.createOscillator();
+      const b = ctx.createOscillator();
+      const sub = ctx.createOscillator();
+      a.type = 'sawtooth';
+      b.type = 'sawtooth';
+      sub.type = 'square';
+      const mix = ctx.createGain();
+      mix.gain.value = 0.5;
+      const upper = ctx.createGain();
+      upper.gain.value = 0.5;
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.Q.value = 2;
+      const body = ctx.createGain();
+      body.gain.value = 0;
+      const knock = ctx.createOscillator();
+      knock.type = 'sawtooth';
+      const knockDepth = ctx.createGain();
+      knockDepth.gain.value = 0;
+      const exhaust = ctx.createBufferSource();
+      exhaust.buffer = this.noise;
+      exhaust.loop = true;
+      const rumbleTone = ctx.createBiquadFilter();
+      rumbleTone.type = 'lowpass';
+      const rumble = ctx.createGain();
+      rumble.gain.value = 0;
+      const whistle = ctx.createOscillator();
+      whistle.type = 'sine';
+      const whistleGain = ctx.createGain();
+      whistleGain.gain.value = 0;
+      const muffle = ctx.createBiquadFilter();
+      muffle.type = 'lowpass';
+      muffle.frequency.value = 18000;
+      const out = ctx.createGain();
+      out.gain.value = 0;
+      a.connect(mix);
+      b.connect(upper).connect(mix);
+      sub.connect(mix);
+      mix.connect(tone).connect(body).connect(muffle);
+      knock.connect(knockDepth).connect(body.gain);
+      exhaust.connect(rumbleTone).connect(rumble).connect(muffle);
+      whistle.connect(whistleGain).connect(muffle);
+      muffle.connect(out).connect(this.master);
+      const sources = [a, b, sub, knock, exhaust, whistle];
+      const nodes = [...sources, mix, upper, tone, body, knockDepth, rumbleTone, rumble, whistleGain, muffle, out];
+      for (const node of sources) node.start(now);
+      a.onended = () => { for (const n of nodes) n.disconnect(); };
+      out.gain.setTargetAtTime(1, now, 0.2);
+      this.cat = { sources, nodes, a, b, sub, tone, body, knock, knockDepth, rumble, rumbleTone, whistle, whistleGain, muffle, out };
+      this.note('cat-engine');
+    }
+    const e = this.cat;
+    const r = catRev(state);
+    const v = catVoice(r.rev, r.load, state.turbo, state.cab, state.far ?? 0);
+    if (state.turbo > 0) this.note('cat-turbo');
+    this.note(state.cab ? 'cat-engine-cab' : 'cat-engine-out');
+    const k = 0.12;
+    e.a.frequency.setTargetAtTime(v.note, now, k);
+    e.b.frequency.setTargetAtTime(v.note * 2.01, now, k);
+    e.sub.frequency.setTargetAtTime(v.note / 2, now, k);
+    e.tone.frequency.setTargetAtTime(v.cutoff, now, 0.15);
+    e.body.gain.setTargetAtTime(v.gain, now, 0.1);
+    e.knock.frequency.setTargetAtTime(v.knock, now, 0.2);
+    e.knockDepth.gain.setTargetAtTime(v.gain * v.knockDepth, now, 0.15);
+    e.rumble.gain.setTargetAtTime(v.rumble, now, 0.12);
+    e.rumbleTone.frequency.setTargetAtTime(v.rumbleTone, now, 0.15);
+    e.whistle.frequency.setTargetAtTime(v.whistle, now, 0.25);
+    e.whistleGain.gain.setTargetAtTime(v.whistleGain, now, 0.08);
+    e.muffle.frequency.setTargetAtTime(v.muffle, now, 0.12);
+  }
+
+  /** The storm's wind on the Snowcat Night: a roar with a howl in it, and gusts; a moan from inside the cab. 0 shuts it off. */
+  setStormWind(windKmh: number, cab = false): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || windKmh <= 0) {
+      const w = this.storm;
+      if (w) {
+        w.out.gain.setTargetAtTime(0, now, 0.3);
+        for (const node of w.sources) node.stop(now + 1.2);
+        this.storm = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.storm) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      source.loop = true;
+      const roarTone = ctx.createBiquadFilter();
+      roarTone.type = 'lowpass';
+      const roar = ctx.createGain();
+      roar.gain.value = 0;
+      const howl = ctx.createBiquadFilter();
+      howl.type = 'bandpass';
+      howl.Q.value = STORM_SOUND.q;
+      const howlGain = ctx.createGain();
+      howlGain.gain.value = 0;
+      // The howl's rise and fall, and the gusts: two slow sines.
+      const sweeper = ctx.createOscillator();
+      sweeper.frequency.value = STORM_SOUND.sweepRate;
+      const sweep = ctx.createGain();
+      sweep.gain.value = 0;
+      const guster = ctx.createOscillator();
+      guster.frequency.value = STORM_SOUND.gustRate;
+      const gust = ctx.createGain();
+      gust.gain.value = 0;
+      const blow = ctx.createGain();
+      blow.gain.value = 1;
+      const muffle = ctx.createBiquadFilter();
+      muffle.type = 'lowpass';
+      muffle.frequency.value = 18000;
+      const out = ctx.createGain();
+      out.gain.value = 0;
+      source.connect(roarTone).connect(roar).connect(blow);
+      source.connect(howl).connect(howlGain).connect(blow);
+      sweeper.connect(sweep).connect(howl.frequency);
+      guster.connect(gust).connect(blow.gain);
+      blow.connect(muffle).connect(out).connect(this.master);
+      const sources = [source, sweeper, guster];
+      const nodes = [...sources, roarTone, roar, howl, howlGain, sweep, gust, blow, muffle, out];
+      for (const node of sources) node.start(now);
+      source.onended = () => { for (const n of nodes) n.disconnect(); };
+      out.gain.setTargetAtTime(1, now, 0.6);
+      this.storm = { sources, nodes, roar, roarTone, howl, howlGain, sweep, gust, muffle, out };
+    }
+    this.note(cab ? 'storm-wind-cab' : 'storm-wind');
+    const w = this.storm;
+    const v = stormVoice(windKmh, cab);
+    w.roar.gain.setTargetAtTime(v.roar, now, 0.5);
+    w.roarTone.frequency.setTargetAtTime(v.roarTone, now, 0.5);
+    w.howl.frequency.setTargetAtTime(v.howl, now, 0.5);
+    w.howlGain.gain.setTargetAtTime(v.howlGain, now, 0.5);
+    w.sweep.gain.setTargetAtTime(v.sweep, now, 0.5);
+    w.gust.gain.setTargetAtTime(v.gust, now, 0.5);
+    w.muffle.frequency.setTargetAtTime(v.muffle, now, 0.15);
+  }
+
+  /** The radio on the snowcat's dash: its small tune on a loop while it is on (see cat-sound.ts). Call each frame. */
+  setCabRadio(on: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || !on) {
+      if (this.radio) {
+        const r = this.radio;
+        r.bus.gain.setTargetAtTime(0, now, 0.08);
+        setTimeout(() => { r.bus.disconnect(); r.speaker.disconnect(); }, 1500);
+        this.radio = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.radio) {
+      const speaker = ctx.createBiquadFilter();
+      speaker.type = 'bandpass';
+      speaker.frequency.value = CAT_RADIO.speaker;
+      speaker.Q.value = CAT_RADIO.q;
+      const bus = ctx.createGain();
+      bus.gain.value = 0;
+      bus.gain.setTargetAtTime(1, now, 0.3);
+      speaker.connect(bus).connect(this.master);
+      this.radio = { bus, speaker, next: now + 0.1, step: 0 };
+      this.note('cab-radio');
+    }
+    const r = this.radio;
+    // A page that was in the background does not play the bars it missed all at once.
+    if (r.next < now - 1) r.next = now + 0.05;
+    while (r.next < now + 0.25) {
+      const at = radioStep(r.step);
+      const ring = CAT_RADIO.step * CAT_RADIO.ring;
+      for (const [freq, gain, type] of [[at.tune, CAT_RADIO.gain, 'triangle'], [at.bass, CAT_RADIO.bassGain, 'sawtooth']] as const) {
+        if (freq === null) continue;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, r.next);
+        g.gain.exponentialRampToValueAtTime(gain, r.next + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, r.next + ring);
+        osc.connect(g).connect(r.speaker);
+        osc.onended = () => { osc.disconnect(); g.disconnect(); };
+        osc.start(r.next);
+        osc.stop(r.next + ring + 0.05);
+      }
+      r.next += CAT_RADIO.step;
+      r.step++;
+    }
   }
 
   /** One plank of the trestle under the track, at a place along it. `level` is how hard: the speed it is crossed at. */

@@ -414,3 +414,40 @@ export function spoilFigure(kind: number): SolidFigure {
   }
   return mesh;
 }
+
+const DRIFT_KINDS = 3;
+const drift = new Map<number, SolidFigure>();
+/**
+ * What the night does to the snow on the ground against a figure standing on it: the ground has lost its sun and
+ * most of its sky, a figure only the colour of the hour. A drift is ground, so it is taken down by this at night.
+ */
+const DRIFT_NIGHT: RGB = [0.3, 0.33, 0.45];
+export const DRIFT_SHADES = 4;
+
+/**
+ * One swell of a drift the wind has laid across a road: one across, low and smooth, half of it under the snow it
+ * lies on so that its edge runs out into the road and does not stand on it, and the colour of that snow all over
+ * but for the steepest of its lee side. A drift is a row of these run together.
+ */
+export function driftFigure(kind: number, dark = 0): SolidFigure {
+  const k = ((Math.round(kind) % DRIFT_KINDS) + DRIFT_KINDS) % DRIFT_KINDS;
+  const level = Math.round(Math.max(0, Math.min(1, dark)) * DRIFT_SHADES);
+  const key = k + level * DRIFT_KINDS;
+  let mesh = drift.get(key);
+  if (!mesh) {
+    const b = new Build();
+    const d = level / DRIFT_SHADES;
+    const soft: Paint = (_x, _y, nz) => {
+      const t = Math.max(0, Math.min(1, (nz - 0.1) / 0.5));
+      return [0, 1, 2].map((i) => (SNOW_SHADE[i] + (SNOW[i] - SNOW_SHADE[i]) * t) * (1 + (DRIFT_NIGHT[i] - 1) * d)) as unknown as RGB;
+    };
+    const turn = k * 2.1;
+    b.blob(0, 0, -0.11, 0.5, 0.46, 0.22, 0, soft, 14, 7);
+    // The crest the wind has pulled to one side of it, and the tail it has drawn out down wind.
+    b.blob(0.1 * Math.cos(turn), 0.1 * Math.sin(turn), -0.1, 0.33, 0.3, 0.235, 0, soft, 12, 6);
+    b.blob(-0.2 * Math.cos(turn), -0.2 * Math.sin(turn), -0.09, 0.3, 0.26, 0.15, 0, soft, 10, 5);
+    mesh = b.done();
+    drift.set(key, mesh);
+  }
+  return mesh;
+}

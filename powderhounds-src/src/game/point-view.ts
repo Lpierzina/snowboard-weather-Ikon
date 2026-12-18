@@ -12,7 +12,7 @@ import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
 import { SUPERSAMPLE } from './art/atlas';
-import { carFigure, flagFigure, patientFigure, spoilFigure, tellFigure, type SolidFigure } from './chase/rescue-figures';
+import { carFigure, flagFigure, patientFigure, driftFigure, spoilFigure, tellFigure, type SolidFigure } from './chase/rescue-figures';
 import { CARS, hazardBlink } from '../sim/night-road';
 import { TOW, Trailer } from './vehicle-poses';
 
@@ -246,11 +246,16 @@ function drawMarks(g: Gfx, point: PointState, view: { time: number; still: boole
 }
 
 /** Which way a buried car lies: every which way, and the same every frame. */
-/** The heaps a drift is built of: along it (in half-lengths), across the road (-1..1), and how big across. */
-const DRIFT_HEAPS: readonly (readonly [number, number, number])[] = [
-  [-0.5, -1, 92], [-0.45, -0.5, 104], [-0.5, 0, 112], [-0.4, 0.5, 100], [-0.5, 1, 94],
-  [0.5, -1, 96], [0.45, -0.45, 108], [0.5, 0.05, 110], [0.4, 0.55, 102], [0.5, 1, 90],
-  [0, -0.75, 100], [0, 0.25, 118], [0.05, 0.8, 98],
+/**
+ * The swells a drift is built of: along it (in half-lengths), across the road (-1..1), how big across, and how far
+ * it is let down into the snow. A high row across the middle, lower ones before and behind it, and tails that
+ * hardly stand above the road at all: it rises out of the road and goes back into it.
+ */
+const DRIFT_HEAPS: readonly (readonly [number, number, number, number])[] = [
+  [0, -1.05, 170, 0], [0, -0.52, 190, 0], [0, 0, 200, 0], [0, 0.52, 190, 0], [0, 1.05, 170, 0],
+  [-0.6, -0.8, 150, 5], [-0.6, -0.27, 160, 4], [-0.6, 0.27, 160, 4], [-0.6, 0.8, 150, 5],
+  [0.6, -0.8, 150, 5], [0.6, -0.27, 160, 4], [0.6, 0.27, 160, 4], [0.6, 0.8, 150, 5],
+  [-1.25, -0.45, 130, 8], [-1.25, 0.4, 130, 8], [1.25, -0.4, 130, 8], [1.25, 0.45, 130, 8],
 ];
 
 /** The East Road on the map: its line, the corduroy the blade has laid along it, and the drifts across it. */
@@ -266,10 +271,16 @@ export function drawCatGround(g: Gfx, cat: CatNightState, px: number): void {
     }
     for (const d of cat.drifts) {
       if (d.cut) continue;
-      g.fillStyle(0xffffff, 0.92);
-      g.fillEllipse(d.pos.x, d.pos.y, 190, Math.max(60, d.half * 2));
-      g.lineStyle(Math.max(1.5, px), 0x4a6a8c, 0.9);
-      g.strokeEllipse(d.pos.x, d.pos.y, 190, Math.max(60, d.half * 2));
+      // Soft-edged on the map as on the snow: three rings of white, the outer ones fainter, and a thin shadow line.
+      const long = Math.max(60, d.half * 2);
+      g.fillStyle(0xffffff, 0.3);
+      g.fillEllipse(d.pos.x, d.pos.y, 230, long + 50);
+      g.fillStyle(0xffffff, 0.5);
+      g.fillEllipse(d.pos.x, d.pos.y, 205, long + 20);
+      g.fillStyle(0xffffff, 0.9);
+      g.fillEllipse(d.pos.x, d.pos.y, 176, long - 12);
+      g.lineStyle(Math.max(1, 0.7 * px), 0x6d88a6, 0.55);
+      g.strokeEllipse(d.pos.x, d.pos.y, 205, long + 20);
     }
   } else if (cat.leg === 'down' || cat.leg === 'night') {
     g.lineStyle(Math.max(2, 1.4 * px), 0xffd27a, 0.55);
@@ -336,11 +347,11 @@ export class PointView {
     for (const d of view.cat?.leg === 'up' || view.cat?.leg === 'rescue' ? view.cat.drifts : []) {
       const across = { x: -d.dir.y, y: d.dir.x };
       for (let i = 0; i < DRIFT_HEAPS.length; i++) {
-        const [u, w, size] = DRIFT_HEAPS[i];
+        const [u, w, size, sunk] = DRIFT_HEAPS[i];
         if (d.cut && Math.abs(w) < 0.6) continue;
         const along = u * d.half;
-        const out = w * (d.cut ? 118 : 92);
-        solids.push({ mesh: spoilFigure(d.id + i), x: d.pos.x + d.dir.x * along + across.x * out, y: d.pos.y + d.dir.y * along + across.y * out, lift: -0.3, size: size * (d.cut ? 0.8 : 1), yaw: d.id * 1.7 + i * 0.9, img: null });
+        const out = w * (d.cut ? 124 : 92);
+        solids.push({ mesh: driftFigure(d.id + i, view.cat?.dark ?? 0), x: d.pos.x + d.dir.x * along + across.x * out, y: d.pos.y + d.dir.y * along + across.y * out, lift: -sunk * (d.cut ? 0.6 : 1), size: size * (d.cut ? 0.72 : 1), yaw: d.id * 1.7 + i * 0.9, img: null });
       }
     }
     for (const v of point.victims) {

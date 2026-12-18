@@ -50,7 +50,7 @@ export function catHud(app: App): string {
     <div class="roadhud__row"><b class="roadhud__clock${up && p.left <= 120 ? ' is-late' : ''}">${esc(up ? pointClock(p.left) : pointClock(c.down))}</b><span>${up ? `until the storm shuts the mountain · ${c.cold}°C` : 'on the way home · clear and cold'}</span><span class="roadhud__speed" data-cat-speed="${speed.toFixed(0)}">${kmh(speed)}<small> km/h</small></span></div>
     <div class="roadhud__gauge" data-road-gauge data-surge="steady" data-over="${c.running ? 'on' : 'off'}" aria-hidden="true"><i class="roadhud__needle" style="width:${(pace * 100).toFixed(1)}%"></i><i class="roadhud__mark" style="left:${((CAT_NIGHT.hill.runaway / CAT_NIGHT.hill.top) * 100).toFixed(1)}%"></i></div>
     <div class="roadhud__bar"><span class="roadhud__ends">${up ? 'Valley' : 'High camp'}</span><div class="roadhud__track">${ticks}<i class="roadhud__fill" style="width:${(k * 100).toFixed(1)}%"></i><i class="roadhud__sled" style="left:${(k * 100).toFixed(1)}%"></i></div><span class="roadhud__ends">${up ? 'The slide' : 'Valley'}</span></div>
-    <p class="roadhud__note${bad ? ' roadhud__note--bad' : ''}" data-cat-blade="${c.blade ? 'down' : 'up'}" data-cat-drift="${c.inDrift === null ? 'none' : 'in'}" data-cat-running="${c.running ? 'on' : 'off'}"><b>${c.blade ? 'BLADE DOWN' : 'BLADE UP'}</b> · ${esc(words)} · ${m && m.grade > 0.02 ? 'down' : 'up'} ${grade}% · ${esc(bladeKey(app))}: blade${up ? ` · drifts cut <b>${c.driftsCut}</b> of ${c.drifts.length}` : ''}</p>
+    <p class="roadhud__note${bad ? ' roadhud__note--bad' : ''}" data-cat-blade="${c.blade ? 'down' : 'up'}" data-cat-drift="${c.inDrift === null ? 'none' : 'in'}" data-cat-running="${c.running ? 'on' : 'off'}" data-cat-turbo="${c.turbo > 0 ? 'on' : 'off'}"><b>${c.blade ? 'BLADE DOWN' : 'BLADE UP'}</b>${c.turbo > 0 ? ' · <b class="cathud__turbo">TURBO</b>' : ''} · ${esc(words)} · ${m && m.grade > 0.02 ? 'down' : 'up'} ${grade}% · ${esc(bladeKey(app))}: blade${up ? ` · drifts cut <b>${c.driftsCut}</b> of ${c.drifts.length}` : ''}</p>
   </div>`;
 }
 
@@ -67,7 +67,7 @@ export function catPanel(app: App, sim: HeliDropSim): string {
     return `<p class="heli__step" data-heli-step>Drive the East Road up the far right of the mountain to the slide.</p>
       <p class="heli__gap"><b data-point-clock>${esc(pointClock(p.left))}</b> · ${esc(stormWords(p.storm))} · ${c.cold}°C</p>
       <p>Road groomed <b data-cat-groomed>${Math.round((c.groomed / ROAD) * 100)}%</b> · drifts cut <b data-cat-cut>${c.driftsCut}</b> of ${c.drifts.length}</p>
-      <p class="panel__note">${esc(sticks)} ${esc(seat)} <b>${esc(key)}</b> drops and lifts the blade. Down, it grooms the road and cuts the drifts the wind has laid across it, and the machine is slower. Up, it is quick, and wallows in the first drift. The belts turn it on the spot.</p>`;
+      <p class="panel__note">${esc(sticks)} ${esc(seat)} <b>${esc(key)}</b> drops and lifts the blade. Down, it grooms the road and cuts the drifts the wind has laid across it, and the machine is slower. Up, it is quick, and wallows in the first drift. The turbo comes in for two seconds each time it pulls away from a stand and each time it drives into a drift. The belts turn it on the spot.</p>`;
   }
   return `<p class="heli__step" data-heli-step>Drive home: up to the East Col, along under the summit, and down the Glacier Bowl to the valley road.</p>
     <p>Aboard <b data-cat-aboard>${c.aboard.length}</b> of the lift crew · on the way <b>${esc(pointClock(c.down))}</b></p>

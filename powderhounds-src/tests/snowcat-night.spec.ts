@@ -165,8 +165,13 @@ describe('the Snowcat Night: driving the machine', () => {
     const cu = up.hd.cat as CatNightState;
     expect(cd.groomed).toBeGreaterThan(200);
     expect(cu.groomed).toBe(0);
-    expect(cu.topSpeed).toBeGreaterThan(cd.topSpeed * 1.15);
-    expect(cd.topSpeed).toBeLessThanOrEqual(SNOWCAT_DRIVE.topSpeed * CAT_NIGHT.blade.pace + 2);
+    // Once the turbo's two seconds off the line are behind both, the blade is what sets the pace.
+    expect(cu.turbo).toBe(0);
+    expect(Math.abs(up.state.cat.motion?.speed ?? 0)).toBeGreaterThan(Math.abs(down.state.cat.motion?.speed ?? 99) * 1.15);
+    // The turbo's two seconds off the line are over the blade's pace by its share and no more; with it out, the blade's pace holds.
+    expect(cd.topSpeed).toBeLessThanOrEqual(SNOWCAT_DRIVE.topSpeed * CAT_NIGHT.blade.pace * (1 + CAT_NIGHT.turbo.gain) + 2);
+    expect(cd.turbo).toBe(0);
+    expect(Math.abs(down.state.cat.motion?.speed ?? 99)).toBeLessThanOrEqual(SNOWCAT_DRIVE.topSpeed * CAT_NIGHT.blade.pace + 2);
   });
 
   it('wallows in a drift with the blade up, and cuts it with the blade down', () => {
