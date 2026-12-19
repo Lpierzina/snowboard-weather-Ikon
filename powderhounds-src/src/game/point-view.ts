@@ -7,14 +7,14 @@
 // What stands up out of it is a sprite, stood on the snow by both. In the follow camera the sleds are solid
 // (chase/rescue-sled.ts, posed in vehicle-poses.ts) and their painted figures are left out.
 
-import { CAT_NIGHT, WINDFALL_BLOWDOWN, bladeSpray, windfallFrame, windfallPieces, windfallPoint, type CatNightState, type CatWindfall } from '../sim/snowcat-night';
+import { CAT_NIGHT, WINDFALL_BLOWDOWN, bladeSpray, guideLine, roundAt, windfallFrame, windfallPieces, windfallPoint, type CatNightState, type CatWindfall } from '../sim/snowcat-night';
 import { CAT_HULL } from '../sim/snowcat-ground';
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
 import { SUPERSAMPLE } from './art/atlas';
 import {
-  BOUGH_LIMBED, boughsFigure, boulderFigure, carFigure, chipFigure, cliffFigure, crownFigure, doorBeaconFigure, dustPuffFigure, snowClodFigure, kerfFigure, flagFigure, logFigure, patientFigure, driftFigure, rootFigure, sawdustFigure, sawFigure, spoilFigure, tellFigure, type SolidFigure,
+  BOUGH_LIMBED, boughsFigure, boulderFigure, pineFigure, carFigure, chipFigure, cliffFigure, crownFigure, doorBeaconFigure, dustPuffFigure, snowClodFigure, kerfFigure, flagFigure, logFigure, patientFigure, driftFigure, rootFigure, sawdustFigure, sawFigure, spoilFigure, tellFigure, type SolidFigure,
 } from './chase/rescue-figures';
 import { CARS, hazardBlink } from '../sim/night-road';
 import { TOW, Trailer } from './vehicle-poses';
@@ -286,8 +286,9 @@ export function drawCatGround(g: Gfx, cat: CatNightState, px: number): void {
       g.strokeEllipse(d.pos.x, d.pos.y, 205, long + 20);
     }
   } else if (cat.leg === 'down' || cat.leg === 'night') {
+    // The way to drive: round each band across it, through the gap off its open end, never through the rock.
     g.lineStyle(Math.max(2, 1.4 * px), 0xffd27a, 0.55);
-    g.strokePoints(cat.road as Vec[], false);
+    g.strokePoints(guideLine(cat), false);
   }
   // The trees down across the way: the trunk as it lies, its crown, and the rounds rolled off once it is cut.
   for (const w of cat.windfalls) {
@@ -315,6 +316,9 @@ export function drawCatGround(g: Gfx, cat: CatNightState, px: number): void {
         const t = windfallPoint(w, c);
         g.lineBetween(t.x + w.along.x * 10, t.y + w.along.y * 10, t.x + w.along.x * 30, t.y + w.along.y * 30);
       }
+      // Its timber, as the map marks a stand of trees.
+      g.fillStyle(0x2f5b40, 0.85);
+      for (const t of w.trees ?? []) g.fillCircle(t.x, t.y, 13);
       continue;
     }
     for (const [a, b] of windfallPieces(w)) {
@@ -392,14 +396,16 @@ function cliffSegments(w: CatWindfall): { x: number; y: number; length: number; 
     const f = h - Math.floor(h);
     const length = Math.min(56 + f * 16, end - c + 4);
     const p = windfallPoint(w, c + length / 2);
-    out.push({ x: p.x, y: p.y, length: length + 4, height: 44 + f * 22, kind: i + w.id });
+    // Lower toward its open end, so it reads as a band dying out into the snow there, not a wall stopped short.
+    const taper = Math.min(1, 0.55 + 0.45 * ((c + w.open) / 140));
+    out.push({ x: p.x, y: p.y, length: length + 4, height: (40 + f * 16) * taper, kind: i + w.id });
     c += length;
   }
   return out;
 }
 
 /** How far along a cliff band into the trees it is drawn. */
-const CLIFF_DRAWN = 420;
+const CLIFF_DRAWN = 600;
 
 /** More trees down either side of the East Road's blowdown, in the trunk's own frame: across, along, turn, length. */
 const BLOWDOWN = WINDFALL_BLOWDOWN;
@@ -437,7 +443,7 @@ export class PointView {
   constructor(private readonly host: PointViewHost) {}
 
   /** The Snowcat Night's fallen trees as they lie, the rounds and the sawdust once cut, and Tomas's saw in his hands. */
-  private windfalls(cat: CatNightState, saw: { pos: Vec; facing: Vec } | null, figure: number, time: number, still: boolean): void {
+  private windfalls(cat: CatNightState, saw: { pos: Vec; facing: Vec; lift?: number } | null, figure: number, time: number, still: boolean): void {
     const solids = this.solids;
     const dark = cat.dark;
     for (const w of cat.windfalls) {
@@ -449,6 +455,8 @@ export class PointView {
         // The band in stretches along its line, its drop facing down the fall line, from its open end into the trees.
         const face = Math.atan2(w.along.y, w.along.x) - Math.PI / 2;
         for (const seg of cliffSegments(w)) solids.push({ mesh: cliffFigure(seg.length, seg.height, dark, seg.kind), x: seg.x, y: seg.y, lift: 0, size: 1, yaw: face, img: null });
+        // The timber round it: at its closed end, along it past the way, and beyond the gap off its open end.
+        for (const [i, t] of (w.trees ?? []).entries()) solids.push({ mesh: pineFigure(i * 7 + w.id, dark), x: t.x, y: t.y, lift: 0, size: 0.92 + ((i * 37) % 17) / 60, yaw: i * 1.7, img: null });
         continue;
       }
       const yaw = Math.atan2(w.across.y, w.across.x);
@@ -491,9 +499,11 @@ export class PointView {
       }
       // The rounds where they lie: on the way where they fell off the saw, until the blade shoves them aside.
       // As thick as the trunk was where each was cut from.
+      // Just cut, each snaps off its stumps and shifts as it settles.
       for (const [i, r] of w.rounds.entries()) {
         const g = Math.max(r.r + 1, trunkGirth(w, ((w.cuts[i] ?? 0) + (w.cuts[i + 1] ?? 0)) / 2));
-        solids.push({ mesh: logFigure(r.len, g, g, dark, { a: true, b: true }), x: r.pos.x, y: r.pos.y, lift: 0, size: 1, yaw: r.yaw, img: null });
+        const at = roundAt(r);
+        solids.push({ mesh: logFigure(r.len, g, g, dark, { a: true, b: true }), x: at.x, y: at.y, lift: at.drop, size: 1, yaw: at.yaw, img: null });
       }
       for (const [i, done] of w.done.entries()) {
         if (!done) continue;
@@ -511,7 +521,8 @@ export class PointView {
     const sawYaw = Math.atan2(saw.facing.y, saw.facing.x);
     if (!cutting) {
       // Carried, low at his side in both hands, the bar pointing back past his hip.
-      solids.push({ mesh: sawFigure(0.3), x: saw.pos.x + saw.facing.x * 6 * figure, y: saw.pos.y + saw.facing.y * 6 * figure, lift: 15 * figure, size: figure * 0.9, yaw: sawYaw, img: null });
+      // Held up at his waist, not swinging at his knees.
+      solids.push({ mesh: sawFigure(0.18), x: saw.pos.x + saw.facing.x * 8 * figure, y: saw.pos.y + saw.facing.y * 8 * figure, lift: 23 * figure + (saw.lift ?? 0), size: figure * 0.9, yaw: sawYaw, img: null });
       return;
     }
     // The cut itself: the kerf going down through the trunk as the chain works, the dust heaping under it on his side.
@@ -572,7 +583,7 @@ export class PointView {
    * `figure` is the scale people are drawn at and `machine` the scale a sled is. `solidSleds`: the follow camera
    * has built the sleds as solid figures, so their painted ones are left out.
    */
-  sync(view: { point: PointState; cat?: CatNightState | null; saw?: { pos: Vec; facing: Vec } | null; snowcat?: { x: number; y: number; heading: number; speed: number } | null; figure: number; machine: number; solidSleds: boolean; onSnow: boolean; time: number; still: boolean }): void {
+  sync(view: { point: PointState; cat?: CatNightState | null; saw?: { pos: Vec; facing: Vec; lift?: number } | null; snowcat?: { x: number; y: number; heading: number; speed: number } | null; figure: number; machine: number; solidSleds: boolean; onSnow: boolean; time: number; still: boolean }): void {
     const { point, figure, machine } = view;
     const host = this.host;
     const drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };

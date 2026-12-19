@@ -19,7 +19,7 @@ import { kmh, metresText } from '../sim/units';
 import { esc } from './morph';
 import { NIGHT_HEAD, ROAD_HEAD, roadDebrief, roadPanel, roadStatus } from './road-panel';
 import { CAT_HEAD, catDebrief, catLine, catPanel, catStatus } from './cat-panel';
-import { button } from './panels';
+import { button, otherScenarios } from './panels';
 
 const STAGE_HEAD: Record<HeliDropState['stage'], string> = {
   helipad: 'Heli-Drop · Resort helipad',
@@ -642,6 +642,7 @@ export function heliDebrief(app: App): string {
     <header class="debrief__head"><div><p class="board__kicker">${cat ? 'THE SNOWCAT NIGHT' : road ? (hd.point?.cars ? 'THE NIGHT AVALANCHE' : 'THE VALLEY ROAD RUN') : tomas ? 'KEEP UP WITH TOMAS' : day ? 'MOXIE’S DAY OFF' : rescue ? 'MOXIE TAKES POINT' : 'HELI-DROP'} — ${road && hd.point?.cars ? 'The River Road' : 'The Wild Mountain'} · ${esc(app.seed)}</p><h1 id="debrief-title">${esc(r?.title ?? 'HELI-DROP — TRIP RESULTS')}</h1><p>${esc(r?.outcome ?? '')}</p></div>
       <div class="debrief__total"><b>${road ? `${hd.runs.reduce((n, run) => n + (run.point?.dugOut ?? 0), 0)}/${hd.point?.cars ? hd.point.victims.length : RIDERS.length}` : tomas ? `${kept}/${hd.runs.length}` : day ? treed : rescue ? `${saved}/${RIDERS.length}` : hd.runs.length}</b><span>${road ? (hd.point?.cars ? 'Cars open before the snowcat' : 'Out before the snowcat') : tomas ? 'Laps kept up' : day ? 'Squirrels treed' : rescue ? (cat ? 'In the snowcat' : 'Flown out') : hd.runs.length === 1 ? 'Drop flown' : 'Drops flown'}</span></div></header>
     <div class="debrief__again">${button('restart', cat ? 'Drive again' : road ? 'Ride again' : 'Fly again', { primary: true, data: { seed: app.seed }, hint: road ? (hd.point?.cars ? 'The cars are somewhere else under the slide every time' : 'The four are in different trees every time') : rescue ? 'A new slide, somewhere else on the tree line' : 'Same seed, same day' })}${button('heli', 'Show explanations again', { data: { cmd: 'explain-reset' } })}</div>
+    ${otherScenarios(app)}
     ${road ? roadDebrief(app.heli!) : trip}${tomas || day || rescue || road ? '' : `<section><h2>The trip</h2><dl class="stats">
       <div><dt>Guests flown home</dt><dd>${r?.guestsHome ?? 0}</dd></div>
       <div><dt>Flown out to the aid team</dt><dd>${r?.evacuated.length ? r.evacuated.map(esc).join(', ') : 'Nobody'}</dd></div>

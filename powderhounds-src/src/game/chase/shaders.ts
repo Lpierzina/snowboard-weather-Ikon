@@ -377,8 +377,15 @@ void main() {
   float rim = pow(1.0 - max(0.0, dot(n, v)), 3.0);
   vec3 lit = paint * (sky + bounce + sun * direct) + vec3(1.0, 0.95, 0.86) * shine * 0.6 + sky * rim * gloss * 0.22;
   lit = mix(lit, vPaint.rgb, lamp);
+  // The glass gives back a little of the sky: brighter toward its top, and a soft streak slanting across each pane.
+  float pane = uPack.z * (1.0 - rime) * (1.0 - lamp);
+  float slant = fract((vLocal.x * 0.55 + vLocal.z * 0.9 + vLocal.y * 0.25) * 0.034);
+  float streak = smoothstep(0.30, 0.44, slant) * (1.0 - smoothstep(0.44, 0.62, slant));
+  float above = clamp((vLocal.z - 56.0) / 34.0, 0.0, 1.0);
+  float glint = pane * (streak * 0.55 + above * 0.18) * (1.0 - 0.5 * uStorm);
+  lit += sky * glint * 0.5;
   lit = mix(lit, lit * 0.55 + vPaint.rgb * 0.42, rime);
-  float alpha = mix(1.0, mix(clamp(0.30 + rim * 0.4 + shine, 0.0, 0.92), 0.8, rime), uPack.z);
+  float alpha = mix(1.0, mix(clamp(0.34 + rim * 0.4 + shine + glint * 0.25, 0.0, 0.92), 0.8, rime), uPack.z);
   frag = vec4(air(lit, vDist) * alpha, alpha);
 }
 `;

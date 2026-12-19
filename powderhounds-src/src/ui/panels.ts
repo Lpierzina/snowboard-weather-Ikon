@@ -1036,6 +1036,18 @@ export function mapTools(app: App): string {
 
 // --- briefing ----------------------------------------------------------------
 
+/**
+ * Every results screen ends with the way into any other scenario, so a finished run never has to go back
+ * through the title or the address bar. Each card starts that scenario fresh, as the briefing's own cards do.
+ */
+export function otherScenarios(app: App): string {
+  const others = SCENARIOS.filter((x) => x.seed !== app.seed);
+  return `<section class="debrief__others" aria-labelledby="debrief-others"><h2 id="debrief-others">Play another scenario</h2>
+    <div class="board__seeds" role="group" aria-label="Another scenario">${others
+      .map((x) => `<button type="button" class="seed" data-act="restart" data-seed="${x.seed}"><b>${esc(x.label)}</b><small>${esc(x.title)}</small></button>`)
+      .join('')}</div></section>`;
+}
+
 export function stormBoard(app: App): string {
   const sc = app.sim.scenario;
   const seedButton = (seed: string, title: string, note: string): string =>
@@ -1397,6 +1409,7 @@ export function debriefOverlay(app: App): string {
       ${button('restart', `Try ${otherName}`, { data: { seed: other }, hint: other })}
       ${tour ? '' : button('restart', 'Try the guided tour', { data: { seed: TOUR_SEED }, hint: TOUR_SEED })}
     </div>
+    ${otherScenarios(app)}
     ${tourDebriefSection(app)}
     <section class="debrief__try"><h2>Try this next time</h2><h3>${esc(d.suggestion.title)}</h3><p>${esc(d.suggestion.text)}</p></section>
     <section><h2>What your morning decisions changed</h2><ul class="links">${d.connections.map((c) => `<li><span class="links__cause">${esc(c.cause)}</span><span class="links__arrow" aria-hidden="true">→</span><span class="links__effect">${esc(c.effect)}</span></li>`).join('')}</ul></section>

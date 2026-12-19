@@ -12,7 +12,7 @@ import { clockText } from '../sim/scoring';
 import { SNOW } from '../sim/snow';
 import { TIMBERLINE_ID } from '../sim/timberline';
 import { esc } from './morph';
-import { button } from './panels';
+import { button, otherScenarios } from './panels';
 import { brakeButton, hikeDeckButton, jumpButton, kmh } from './playground-panels';
 import { metres as metresWhole, toMetres } from '../sim/units';
 
@@ -277,6 +277,7 @@ export function dayOffDebrief(app: App): string {
     <header class="debrief__head"><div><p class="board__kicker">Day Off &amp; First Tracks · ${esc(app.seed)}</p><h1 id="debrief-title">${rescue ? 'Rescue complete' : 'That’s a day on the mountain'}</h1><p>${esc(day.endReason)}</p></div>
       <div class="debrief__total"><b>${day.results.length}/${DAY_OFF_LIMIT}</b><span>Runs complete</span></div></header>
     <div class="debrief__again">${button('restart', 'Replay', { primary: true, data: { seed: app.seed, day: 'replay' }, hint: 'Take first chair again' })}${button('restart', 'Finish', { data: { seed: DEFAULT_SEED, day: 'finish' }, hint: 'Back to the scenario board' })}</div>
+    ${otherScenarios(app)}
     ${rescue ? `<section><h2>Base Aid Station</h2><p>${esc(rescue.condition)} at handoff · ${metres(rescue.distance.hauled + rescue.distance.sledded)} transported by rescue sled</p></section>` : ''}
     ${daySummary(day)}
     ${day.results.map((run, i) => `<section class="day-off__run"><h2>Run ${i + 1} · ${esc(DAY_OFF_LINES[run.line].name)}</h2><p>${esc(run.weather)} · ${dayClock(run.hour)}</p>${runScore(run, app.dayRecords.note(i))}${runFacts(run, true)}${runPoints(run)}</section>`).join('')}

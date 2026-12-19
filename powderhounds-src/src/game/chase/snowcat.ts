@@ -205,7 +205,7 @@ export const snowcatDoor = (pose: Posed, ground: number): { x: number; y: number
 export const snowcatRearDoor = (pose: Posed, ground: number): { x: number; y: number; z: number } => snowcatPoint(pose, ground, SNOWCAT.rearDoor);
 
 export const CAT_VERTEX = MACHINE_VERTEX;
-export const CAT_MAX_VERTICES = 13200;
+export const CAT_MAX_VERTICES = 15600;
 
 // The machine, in the colours of its sprite (art/atlas.ts) and of Ines's own jacket.
 const ORANGE = rgb('#ef7d22');
@@ -236,7 +236,13 @@ const STEEL_DEEP = rgb('#566178');
 const BELT = rgb('#161c27');
 const GROUSER = rgb('#a9b4c4');
 const SEAT = rgb('#1d2638');
-const GLASS: RGB = [0.74, 0.88, 1];
+/** Lightly tinted, a smoked blue-green: the cab reads as glass from outside, and whoever is in it still shows. */
+const GLASS: RGB = [0.44, 0.58, 0.66];
+const MIRROR: RGB = [0.62, 0.72, 0.84];
+const PRIMER = rgb('#6b6f72');
+const SEAM = rgb('#3a2416');
+const OIL = rgb('#2a2622');
+const RUBBER_EDGE = rgb('#2b323d');
 const LAMP_LIT = rgb('#fff0b8');
 const LAMP_DARK = rgb('#b9b6a2');
 const TAIL_LIT: RGB = [1, 0.2, 0.14];
@@ -420,6 +426,7 @@ export class SnowcatMesh extends MachineMesh {
       this.mark(this.marks.handRight, 0, 0, 0);
     }
     if (cab && b.view === 'outside' && !b.low) this.patina(b);
+    if (cab && b.view === 'outside' && !b.low) this.workDetail(b);
     if (cab && b.view === 'outside' && (b.snow ?? 0) > 0.02) this.snowLoad(b);
     if (b.view === 'cabin') this.cabin(b);
     this.mark(this.marks.eye, SNOWCAT.eye.x, SNOWCAT.eye.y, SNOWCAT.eye.z);
@@ -540,6 +547,116 @@ export class SnowcatMesh extends MachineMesh {
     this.box(-36, -8, 70.6, -20, 2, 76.6);
     this.paint(AMBER, FINISH.cloth);
     this.box(-50.4, -19.4, 73.4, -49, 19.4, 81.6);
+  }
+
+  /**
+   * What makes it a working machine looked after every day, seen from outside: panel seams and hinges, latches on the
+   * bonnet, a filler cap; housings round the work lamps with their visors and brackets, bezels round the headlamps;
+   * glass in the mirrors; tread on the steps; and the honest wear of the job, paint chipped to primer on the corners
+   * boots and branches find, oil grime round the engine bay, dirt streaked down the back from the rack, and snow
+   * packed hard into the corners of the steps and fenders.
+   */
+  private workDetail(b: SnowcatBuild): void {
+    const hash = (n: number): number => ((Math.imul(n * 2654435761 + 1013904223, 2246822519) >>> 0) % 10007) / 10007;
+    const buried = (b.snow ?? 0) > 0.5;
+    const wide = (z: number): number => (z <= 56 ? mix(27, 28, (z - 30) / 26) : mix(28, 24, (z - 56) / 34));
+    const rear = (z: number): number => mix(26, 24, (z - 30) / 38);
+
+    // Work-lamp housings along the cab roof: a box behind each lamp, a visor over it and a bracket down to the roof.
+    for (const y of [-19, -8, 8, 19]) {
+      this.paint(CHARCOAL, FINISH.metal);
+      this.box(51.8, y - 3.6, 90.1, 54.5, y + 3.6, 93.6);
+      this.paint(SOOT, FINISH.plastic);
+      this.quad(53.2, y - 3.8, 94, 57.6, y - 3.8, 93.6, 57.6, y + 3.8, 93.6, 53.2, y + 3.8, 94);
+    }
+    // Bezels round the headlamps and the rear work lamp.
+    this.paint(SOOT, FINISH.plastic);
+    for (const side of [1, -1]) this.box(62.1, side * 18 - 5.4, 39.2, 62.7, side * 18 + 5.4, 48.8);
+    this.box(-76.1, -3.8, 64.4, -75.7, 3.8, 68);
+    this.box(-77.6, -3.4, 67.4, -75.9, 3.4, 68);
+    // Glass in the mirrors, facing the driver.
+    this.paint(MIRROR, FINISH.glass);
+    for (const side of [1, -1]) this.quad(65.3, side * 36 - 2.7, 62.5, 65.3, side * 36 + 2.7, 62.5, 65.3, side * 36 + 2.7, 71, 65.3, side * 36 - 2.7, 71);
+
+    // Seams: where the panels meet on the cab and the cabin, a dark line pressed into the paint.
+    this.paint(SEAM, FINISH.paint);
+    for (const side of [1, -1]) {
+      const cy = (z: number): number => side * (wide(z) + 0.2);
+      const ry = (z: number): number => side * (rear(z) + 0.18);
+      // Cab: under the glass, and up the panel behind the door.
+      this.quad(41.6, cy(55.4), 55.4, 61.6, cy(55.4), 55.4, 61.6, cy(56), 56, 41.6, cy(56), 56);
+      this.quad(9.4, cy(30.5), 30.5, 10, cy(30.5), 30.5, 10, cy(89), 89, 9.4, cy(89), 89);
+      // Cabin: two panel joints down the lower side, and the rain gutter over the windows.
+      for (const x of [-58, -20]) this.quad(x - 0.3, ry(30.5), 30.5, x + 0.3, ry(30.5), 30.5, x + 0.3, ry(44.6), 44.6, x - 0.3, ry(44.6), 44.6);
+      this.paint(CHARCOAL, FINISH.metal);
+      this.quad(-76, ry(62.4) + side * 0.6, 62.4, 2, ry(62.4) + side * 0.6, 62.4, 2, ry(63.4) + side * 0.6, 63.4, -76, ry(63.4) + side * 0.6, 63.4);
+      this.paint(SEAM, FINISH.paint);
+    }
+    // The nose: the bonnet's line across it, its two latches, and the hinges of both doors.
+    this.quad(62.4, -26, 50.4, 62.4, 26, 50.4, 62.5, 26, 51, 62.5, -26, 51);
+    this.paint(SOOT, FINISH.rubber);
+    for (const side of [1, -1]) this.box(62.4, side * 24 - 1.2, 49, 63.6, side * 24 + 1.2, 52.4);
+    this.paint(STEEL_DEEP, FINISH.metal);
+    for (const z of [36, 58]) this.box(-77, -15.2, z, -76, -12.8, z + 3.2);
+    for (const z of [34, 50]) this.box(39.2, wide(z) + 0.2, z, 41.4, wide(z) + 1.2, z + 3);
+    // The rear door's handle, a bar the gloves can find, and the cabin's side grab handles.
+    this.paint(CHROME_DIM, FINISH.metal);
+    this.tube([-77, 7, 44, -77.8, 7, 45, -77.8, 11, 45, -77, 11, 44], [0.45, 0.45, 0.45, 0.45], 4);
+    for (const side of [1, -1]) {
+      const ry = side * (rear(40) + 0.5);
+      this.tube([-6, ry, 38, -6, ry + side * 1.2, 39, -6, ry + side * 1.2, 46, -6, ry, 47], [0.45, 0.45, 0.45, 0.45], 4);
+    }
+    // The fuel filler on the tub's right side, its cap on a chain.
+    this.paint(SOOT, FINISH.rubber);
+    this.drum(-50, -17.2, 24, 25.8, 2.2, 6, () => this.paint(SOOT, FINISH.rubber));
+    // Tread on the cab step and the rear step: raised bars across them.
+    this.paint(STEEL, FINISH.metal);
+    for (let x = 15; x < 34; x += 4) this.quad(x, 46.4, 20.5, x + 1.4, 46.4, 20.5, x + 1.4, 51.2, 20.5, x, 51.2, 20.5);
+    for (let y = -19; y < 20; y += 5) this.quad(-82.6, y, 21.8, -76.4, y, 21.8, -76.4, y + 1.4, 21.8, -82.6, y + 1.4, 21.8);
+
+    // Wear: paint chipped through to grey primer and bare metal on the corners, worst where it is knocked most.
+    const chip = (x: number, y: number, z: number, nx: number, ny: number, size: number, k: number): void => {
+      const w = size * (0.6 + 0.6 * hash(k));
+      const h = size * (0.4 + 0.5 * hash(k + 1));
+      this.paint(hash(k + 2) > 0.55 ? PRIMER : STEEL_DEEP, FINISH.metal);
+      const ox = ny !== 0 ? w : 0;
+      const oy = nx !== 0 ? w : 0;
+      this.quad(x - ox, y - oy, z - h, x + ox, y + oy, z - h * 0.6, x + ox * 0.7, y + oy * 0.7, z + h, x - ox * 0.8, y - oy * 0.8, z + h * 0.7);
+    };
+    for (const side of [1, -1]) {
+      const cy = side * (wide(34) + 0.3);
+      const ry = side * (rear(34) + 0.3);
+      // Along the bottom edges, where the belts throw ice and the boots kick.
+      for (let i = 0; i < 6; i++) chip(-72 + i * 12.5 + 5 * hash(i + side * 30), ry, 31.4 + 1.6 * hash(i + 90), 0, side, 1.1, i * 7 + (side > 0 ? 1 : 3));
+      for (let i = 0; i < 3; i++) chip(44 + i * 6 + 3 * hash(i + 120), cy, 31.6 + 2 * hash(i + 121), 0, side, 1, i * 11 + (side > 0 ? 5 : 9));
+      // The rear corners, and the cabin's front corner where it meets the cab.
+      for (let i = 0; i < 3; i++) chip(-75.4, side * (rear(40 + i * 8) + 0.3), 40 + i * 8 + 3 * hash(i + 140), 0, side, 0.8, i * 13 + (side > 0 ? 2 : 6));
+    }
+    if (!buried) {
+      // Oil grime round the engine bay, under the bonnet's line and down the nose's lower corners.
+      this.paint(OIL, FINISH.plastic);
+      for (const side of [1, -1]) {
+        this.quad(62.7, side * 9.5, 30.4, 62.7, side * 26.5, 30.4, 62.7, side * 26.5, 33 + 1.5 * hash(side + 200), 62.7, side * 9.5, 31.6);
+      }
+      // Road dirt streaked down the back from the rack and the door, in runs where the melt has carried it.
+      this.paint(GRIME_LIGHT, FINISH.paint);
+      for (let i = 0; i < 6; i++) {
+        const y = (i < 3 ? -24 : 15) + (i % 3) * 3 + 2 * hash(i + 210);
+        const top = 66 - 6 * hash(i + 211);
+        const len = 8 + 14 * hash(i + 212);
+        const w = 0.35 + 0.35 * hash(i + 213);
+        this.quad(-76.15, y - w, top, -76.15, y + w, top, -76.15, y + w * 0.5, top - len, -76.15, y - w * 0.5, top - len);
+      }
+      // Snow packed hard into the corners of the steps and the fender ends, where nothing reaches to brush it out.
+      this.paint(SNOW_SHADE, FINISH.cloth);
+      this.box(13.2, 46.2, 20.6, 15, 51.4, 21.6);
+      this.box(33, 46.2, 20.6, 34.8, 51.4, 22.2);
+      for (const side of [1, -1]) {
+        this.box(-82, side * 19 - side * 3, 21.9, -79.6, side * 21, 23);
+        this.box(66, side * 40, 30.5, 70, side * 46, 31.8 + hash(side + 230));
+        this.box(-82, side * 38, 30.5, -76, side * 46, 31.4 + hash(side + 231));
+      }
+    }
   }
 
   /**
@@ -710,6 +827,16 @@ export class SnowcatMesh extends MachineMesh {
 
   // --- the belts -------------------------------------------------------------
 
+  /** A flat round face at `cy`, square to y and facing `face`: a rim or a cap laid over a wheel's own face. */
+  private disc(cx: number, cy: number, cz: number, radius: number, sides: number, face: number): void {
+    for (let k = 0; k < sides; k++) {
+      const a = (k / sides) * Math.PI * 2;
+      const c = ((k + 1) / sides) * Math.PI * 2;
+      if (face > 0) this.tri(cx, cy, cz, cx + Math.cos(c) * radius, cy, cz + Math.sin(c) * radius, cx + Math.cos(a) * radius, cy, cz + Math.sin(a) * radius);
+      else this.tri(cx, cy, cz, cx + Math.cos(a) * radius, cy, cz + Math.sin(a) * radius, cx + Math.cos(c) * radius, cy, cz + Math.sin(c) * radius);
+    }
+  }
+
   /** One belt: round its wheels, its bars moving with the ground it has covered, each road wheel on the snow under it. */
   private track(b: SnowcatBuild, side: number, belt: number, travel: number): void {
     const y = side * SNOWCAT.gauge;
@@ -740,6 +867,19 @@ export class SnowcatMesh extends MachineMesh {
       this.spans[i] = length;
       round += length;
       this.quad(loop[i * 2], y + half, loop[i * 2 + 1], loop[i * 2], y - half, loop[i * 2 + 1], loop[k * 2], y - half, loop[k * 2 + 1], loop[k * 2], y + half, loop[k * 2 + 1]);
+    }
+    if (!b.low) {
+      // The belt's outer edge has a thickness to it: a wall of rubber round the loop, in toward the wheels.
+      const edge = y + side * half;
+      this.paint(RUBBER_EDGE, FINISH.rubber);
+      for (let i = 0; i < LOOP; i++) {
+        const k = (i + 1) % LOOP;
+        const span = this.spans[i] || 1;
+        const nx = (loop[k * 2 + 1] - loop[i * 2 + 1]) / span;
+        const nz = -(loop[k * 2] - loop[i * 2]) / span;
+        const t = -1.6;
+        this.quad(loop[i * 2], edge, loop[i * 2 + 1], loop[k * 2], edge, loop[k * 2 + 1], loop[k * 2] + nx * t, edge, loop[k * 2 + 1] + nz * t, loop[i * 2] + nx * t, edge, loop[i * 2 + 1] + nz * t);
+      }
     }
 
     // The bars stay where they are on the snow, so on the machine the bottom run goes backwards as it goes forwards.
@@ -775,6 +915,9 @@ export class SnowcatMesh extends MachineMesh {
       if (b.low) continue;
       this.quad(ax, y + half, az, ax, y - half, az, ax + ox, y - half, az + oz, ax + ox, y + half, az + oz);
       this.quad(bx, y + half, bz, bx, y - half, bz, bx + ox, y - half, bz + oz, bx + ox, y + half, bz + oz);
+      // The bar's end, on the outside: its profile, so the tread reads from the side.
+      const e = y + side * (half + 0.05);
+      this.quad(ax, e, az, bx, e, bz, bx + ox, e, bz + oz, ax + ox, e, az + oz);
     }
 
     // What the belt runs on: the wheels are seen from outside, between the bars.
@@ -785,10 +928,39 @@ export class SnowcatMesh extends MachineMesh {
     this.paint(ORANGE_DEEP, FINISH.paint);
     this.wheel(-68, out, belt + 14, 10.6, 2.4, sides, side);
     if (!b.low) {
-      this.paint(STEEL_DEEP, FINISH.metal);
+      // The road wheels: a rubber tyre, a pressed steel rim and the hub's cap.
+      this.paint(SOOT, FINISH.rubber);
       for (let i = 0; i < W.length; i++) this.wheel(W[i], out, wheels[at + i] + 7.4, 6.6, 2.2, 6, side);
+      this.paint(STEEL, FINISH.metal);
+      for (let i = 0; i < W.length; i++) this.disc(W[i], out + side * 2.45, wheels[at + i] + 7.4, 4.8, 6, side);
       this.paint(INK, FINISH.metal);
-      for (let i = 0; i < W.length; i++) this.wheel(W[i], out + side * 0.5, wheels[at + i] + 7.4, 2.2, 2.2, 4, side);
+      for (let i = 0; i < W.length; i++) this.disc(W[i], out + side * 2.6, wheels[at + i] + 7.4, 1.9, 5, side);
+      // Each wheel's damper, from its hub up to the frame: the suspension the belt rides on.
+      const arm = out + side * 2.9;
+      this.paint(ORANGE_DEEP, FINISH.paint);
+      for (let i = 0; i < W.length; i++) {
+        const hub = wheels[at + i] + 7.4;
+        this.tube([W[i] + 1.6, arm, hub + 1.2, W[i] + 5.4, arm, hub + 5.2, W[i] + 8.6, arm, belt + 19.2], [1.2, 1.1, 0.55], 3);
+      }
+      // Two return rollers under the top run, carrying it clear of the wheels.
+      this.paint(STEEL_DEEP, FINISH.metal);
+      for (const x of [-18, 32]) this.disc(x, out + side * 2.2, belt + 20.6, 3.1, 6, side);
+      // The drive sprocket at the back: teeth round its rim into the belt.
+      this.paint(STEEL, FINISH.metal);
+      const face = out + side * 2.5;
+      for (let k = 0; k < 9; k++) {
+        const a = (k / 9) * Math.PI * 2 + travel / 12;
+        const c = Math.cos(a);
+        const s2 = Math.sin(a);
+        const w = 1.5;
+        const cx = -68;
+        const cz = belt + 14;
+        this.quad(cx + c * 8.8 - s2 * w, face, cz + s2 * 8.8 + c * w, cx + c * 8.8 + s2 * w, face, cz + s2 * 8.8 - c * w, cx + c * 11.6 + s2 * w * 0.6, face, cz + s2 * 11.6 - c * w * 0.6, cx + c * 11.6 - s2 * w * 0.6, face, cz + s2 * 11.6 + c * w * 0.6);
+      }
+      this.paint(SOOT, FINISH.metal);
+      this.disc(-68, out + side * 2.7, belt + 14, 4.2, 6, side);
+      this.paint(INK, FINISH.metal);
+      this.disc(64, out + side * 2.7, belt + 13, 3.4, 6, side);
     }
     // The beam the wheels hang from, and the fender over the top run with its lip.
     this.paint(CHARCOAL, FINISH.metal);

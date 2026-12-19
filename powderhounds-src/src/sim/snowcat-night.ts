@@ -176,7 +176,7 @@ export const CAT_NIGHT = {
    * Squirrels in the timber along the way up at night and the way down in the morning: so many, and the machine this
    * near and coming at them sends one up its tree; once it has gone by this far they come down again.
    */
-  critters: { population: 16, reach: 260, side: 150, down: 520 },
+  critters: { population: 26, reach: 260, side: 150, down: 520 },
 } as const;
 
 export type CatSceneId = keyof typeof CAT_NIGHT.scenes;
@@ -277,6 +277,9 @@ export interface CatRound {
   r: number;
   /** The blade has met it. */
   hit: boolean;
+  /** Where it lay, and which way, as the last cut went through, and seconds since: it snaps off the stump and shifts as it settles. */
+  from?: { x: number; y: number; yaw: number };
+  settle?: number;
 }
 
 /** A tree the storm has brought down across the way. */
@@ -305,6 +308,8 @@ export interface CatWindfall {
   rounds: CatRound[];
   /** A tree down across the way round a cliff band's end: which band. */
   lane?: number;
+  /** A cliff band's timber: trees standing at its closed end, along it past the way, and beyond the gap round it. */
+  trees?: Vec[];
   /** Driven round its tip instead, and which side of it the machine was last on. */
   round: boolean;
   side: number;
@@ -324,7 +329,23 @@ export interface CatSaw {
   /** Where the machine stands while he is out, and the way it points: he walks round it, not through it. */
   cat: Vec;
   heading: number;
+  /** The side of the trunk he is on (he may climb over it), and which side he is cutting from. */
+  from?: number;
+  /** Climbing over the trunk: from where to where, and how far through the climb. */
+  hop?: { from: Vec; to: Vec; t: number } | null;
+  /** How long he has leaned into the trunk, and pushed the stick while the saw is in it. */
+  lean?: number;
+  pull?: number;
+  /** The mark he is walking to, to cut when he gets there. */
+  goto?: number | null;
 }
+
+/**
+ * Tomas on foot at a fallen trunk. He keeps `pad` off its wood; leaning into it for `lean` seconds he climbs over,
+ * taking `hop` seconds and going `height` up, and lands `land` beyond its far side. Pushing the stick for `pull`
+ * seconds takes the saw out of a cut. At a mark the saw goes in where he stands.
+ */
+export const SAW_FOOT = { pad: 6, lean: 0.3, hop: 0.7, height: 24, land: 8, pull: 0.35, arrive: 9 } as const;
 
 export interface CatNightResult {
   /** Seconds from the valley road to the slide, and from the high camp down to the valley road. Null if never driven. */
@@ -495,6 +516,79 @@ export function plantRidgeWindfall(road: readonly Vec[]): CatWindfall {
 }
 
 /** Where the machine goes round a band's open end: this far across the way from its middle (negative, the open side). */
+/** A band's trees: how far off the way and off the gap they keep, how far apart they stand, and how thick a trunk is. */
+export const BAND_TREES = { road: 130, lane: 150, apart: 56, r: 9 } as const;
+
+/**
+ * The trees round a cliff band, the same every time: in rows at its closed end and along it on the far side of the
+ * way, and beyond the gap off its open end. None on the way itself, in the gap, on rock, or on top of a tree that
+ * already stands there.
+ */
+export function bandTrees(w: CatWindfall, road: readonly Vec[]): Vec[] {
+  const T = BAND_TREES;
+  const out: Vec[] = [];
+  const lane = windfallLane(w);
+  const B = WILD_TERRAIN.playBounds;
+  const take = (c: number, u: number, i: number): void => {
+    const h = Math.sin(i * 12.9898 + w.id * 78.233) * 43758.5453;
+    const f = h - Math.floor(h);
+    const g = Math.sin(i * 4.1414 + w.id * 9.17) * 43758.5453;
+    const e = g - Math.floor(g);
+    const at = windfallPoint(w, c + (f - 0.5) * 22);
+    const p = { x: at.x + w.along.x * (u + (e - 0.5) * 22), y: at.y + w.along.y * (u + (e - 0.5) * 22) };
+    if (p.x < B.minX + 40 || p.x > B.maxX - 40 || p.y < B.minY + 40 || p.y > B.maxY - 40) return;
+    if (WILD_TERRAIN.inRock(p) || closestPointOnPolyline(p, road).distance < T.road) return;
+    if (standingAt(p, 14)) return;
+    out.push(p);
+  };
+  let i = 0;
+  // Along the band past the way, and at its closed end: the timber the band runs into.
+  for (let c = 150; c <= w.far + 140; c += T.apart) for (const u of [-150, -95, 95, 150]) take(c, u, i++);
+  for (let c = w.far + 30; c <= w.far + 140; c += T.apart) for (const u of [-40, 30]) take(c, u, i++);
+  // Beyond the gap: the far side of the way round, thick enough that nobody tries it.
+  for (let c = lane - T.lane; c >= lane - T.lane - 3 * T.apart; c -= T.apart) for (let u = -280; u <= 280; u += T.apart) if (Math.abs(u) > 30) take(c, u, i++);
+  return out;
+}
+
+/**
+ * The way the machine is driven, as its line is drawn for the driver: the road, bent off it round each band across it
+ * on the way down, out to the gap off the band's open end and back.
+ */
+export function guideLine(c: CatNightState): Vec[] {
+  const road = c.road;
+  if (c.leg !== 'down') return [...road];
+  const bands = c.windfalls.filter((w) => w.leg === 'down' && (w.kind === 'cliff' || w.kind === 'rocks')).sort((a, b) => a.s - b.s);
+  if (!bands.length) return [...road];
+  const length = polylineLength(road);
+  const out: Vec[] = [];
+  let s = 0;
+  const along = (from: number, to: number): void => {
+    // The road's own bends between `from` and `to`, then its point at `to`.
+    let run = 0;
+    for (let i = 1; i < road.length; i++) {
+      const seg = dist(road[i - 1], road[i]);
+      if (run + seg > from && run + seg < to) out.push(road[i]);
+      run += seg;
+    }
+    out.push(pointAlong(road, to));
+  };
+  out.push(pointAlong(road, 0));
+  for (const w of bands) {
+    const before = Math.max(s, w.s - 200);
+    const after = Math.min(length, w.s + 200);
+    along(s, before);
+    const round = w.kind === 'cliff' ? windfallLane(w) : -(w.open + windfallThick(w) + CAT_HULL.width / 2 + 40);
+    const side = Math.sign(windfallFrame(w, pointAlong(road, before)).u) || -1;
+    for (const u of [side * 130, 0, -side * 130]) {
+      const p = windfallPoint(w, round);
+      out.push({ x: p.x + w.along.x * u, y: p.y + w.along.y * u });
+    }
+    s = after;
+  }
+  along(s, length);
+  return out;
+}
+
 export function windfallLane(w: CatWindfall): number {
   return -(w.open + windfallThick(w) + CAT_HULL.width / 2 + 46);
 }
@@ -533,6 +627,8 @@ export function plantCliffBands(road: readonly Vec[], firstId: number): CatWindf
     }
     out.push(best as CatWindfall);
   }
+  // Timber round each band, so the gap off its open end reads as the only way round it, as it is.
+  for (const w of out) w.trees = bandTrees(w, road);
   // A pine down across the way round the second band, roots in the trees and its top on the band.
   const band = out[out.length - 1];
   const pos = windfallPoint(band, windfallLane(band));
@@ -555,14 +651,72 @@ export function inLane(w: CatWindfall, p: Vec): boolean {
 }
 
 /** The rounds a trunk is in once every cut is through: the lengths between the cuts, lying where they were cut. */
-export function cutRounds(w: CatWindfall): CatRound[] {
+export function cutRounds(w: CatWindfall, side = -1): CatRound[] {
   const yaw = Math.atan2(w.across.y, w.across.x);
   const out: CatRound[] = [];
   for (let i = 0; i + 1 < w.cuts.length; i++) {
     const mid = windfallPoint(w, (w.cuts[i] + w.cuts[i + 1]) / 2);
-    out.push({ pos: mid, yaw, len: w.cuts[i + 1] - w.cuts[i], r: CAT_NIGHT.windfall.round, hit: false });
+    // As the last cut goes through the trunk snaps: each round drops off its stumps and shifts a little, away
+    // from the machine's side, one end swinging more than the other.
+    const shift = ROUND_SNAP.shift[i % ROUND_SNAP.shift.length] * -(side || -1);
+    const turn = ROUND_SNAP.turn * (i % 2 === 0 ? 1 : -1);
+    const pos = { x: mid.x + w.along.x * shift, y: mid.y + w.along.y * shift };
+    out.push({ pos, yaw: yaw + turn, len: w.cuts[i + 1] - w.cuts[i], r: CAT_NIGHT.windfall.round, hit: false, from: { ...mid, yaw }, settle: 0 });
   }
   return out;
+}
+
+/** How far each round shifts off the line as the trunk snaps, how far it turns, and how long it takes to settle. */
+export const ROUND_SNAP = { shift: [6, 9, 5] as readonly number[], turn: 0.14, settle: 0.55 } as const;
+
+/** Where a round lies `t` seconds after the trunk snapped: dropping off the stumps, then rolling to where it settles. */
+export function roundAt(r: CatRound): { x: number; y: number; yaw: number; drop: number } {
+  const from = r.from;
+  const t = r.settle ?? Infinity;
+  if (!from || t >= ROUND_SNAP.settle) return { x: r.pos.x, y: r.pos.y, yaw: r.yaw, drop: 0 };
+  const k = t / ROUND_SNAP.settle;
+  // Eased out, with a little rock back at the end, and a short drop off the stumps first.
+  const e = 1 - (1 - k) * (1 - k) + Math.sin(k * Math.PI) * 0.08;
+  return { x: from.x + (r.pos.x - from.x) * e, y: from.y + (r.pos.y - from.y) * e, yaw: from.yaw + (r.yaw - from.yaw) * e, drop: Math.max(0, 1 - k * 3) * 2.5 };
+}
+
+/** The rounds of the trunks cut out of the way settling, `dt` seconds on. */
+export function settleRounds(windfalls: readonly CatWindfall[], dt: number): void {
+  for (const w of windfalls) for (const r of w.rounds) if (r.settle !== undefined && r.settle < ROUND_SNAP.settle) r.settle += dt;
+}
+
+/**
+ * Where a man on foot at `p`, having come from `from`, ends up against a fallen trunk: kept `pad` off its wood, on the
+ * side he came from. `pushing` is whether his step was into the wood.
+ */
+export function offTheTrunk(w: CatWindfall, p: Vec, from: Vec): { pos: Vec; blocked: boolean; pushing: boolean; side: number } {
+  const keep = windfallThick(w) + SAW_FOOT.pad;
+  const was = windfallFrame(w, from);
+  const now = windfallFrame(w, p);
+  const side = Math.sign(was.u) || Math.sign(now.u) || -1;
+  for (const [a, b] of windfallPieces(w)) {
+    if (now.c >= a && now.c <= b) {
+      if (Math.abs(now.u) >= keep && Math.sign(now.u) === side) continue;
+      const pos = { x: p.x + w.along.x * (side * keep - now.u), y: p.y + w.along.y * (side * keep - now.u) };
+      return { pos, blocked: true, pushing: Math.abs(now.u) < Math.abs(was.u) || Math.sign(now.u) !== side, side };
+    }
+    // Round the cut end of a piece: kept off it as off a post.
+    const end = now.c < a ? a : b;
+    const e = windfallPoint(w, end);
+    const d = dist(p, e);
+    if (d < keep) {
+      const away = d > 1e-6 ? { x: (p.x - e.x) / d, y: (p.y - e.y) / d } : { x: w.along.x * side, y: w.along.y * side };
+      return { pos: { x: e.x + away.x * keep, y: e.y + away.y * keep }, blocked: true, pushing: dist(from, e) > d, side };
+    }
+  }
+  return { pos: p, blocked: false, pushing: false, side: Math.sign(now.u) || side };
+}
+
+/** Where a climb over the trunk from `p` on `side` lands: straight across it, clear of its far side. */
+export function overTheTrunk(w: CatWindfall, p: Vec, side: number): Vec {
+  const u = windfallFrame(w, p).u;
+  const to = -side * (windfallThick(w) + SAW_FOOT.pad + SAW_FOOT.land);
+  return { x: p.x + w.along.x * (to - u), y: p.y + w.along.y * (to - u) };
 }
 
 /**
@@ -857,6 +1011,12 @@ export function catNightWorld(deposit: () => readonly Vec[] | null, drift: (p: V
         }
       }
       if (!moved) return null;
+      for (const w of fallen()) {
+        for (const t of w.trees ?? []) {
+          const into = Math.hypot(to.x - t.x, to.y - t.y) - BAND_TREES.r - CAT_NIGHT.hull;
+          if (into < 0 && into < Math.hypot(from.x - t.x, from.y - t.y) - BAND_TREES.r - CAT_NIGHT.hull) return { kind: 'a tree', normal: { x: to.x - t.x, y: to.y - t.y } };
+        }
+      }
       const tree = standingAt(to, CAT_NIGHT.hull);
       if (tree) return { kind: tree.kind, normal: { x: to.x - tree.x, y: to.y - tree.y } };
       const shut = catGroundShut(to);
@@ -1096,8 +1256,26 @@ export function sawStand(w: CatWindfall, i: number, side: number): Vec {
 
 /** The first cut Tomas is near enough to make from where he is, if any. */
 export function sawMarkNear(w: CatWindfall, side: number, at: Vec): number | null {
-  for (let i = 0; i < w.cuts.length; i++) if (!w.done[i] && dist(sawStand(w, i, side), at) <= CAT_NIGHT.windfall.mark) return i;
+  // From whichever side of the trunk he is on: he may have climbed over.
+  const mine = Math.sign(windfallFrame(w, at).u) || side;
+  for (let i = 0; i < w.cuts.length; i++) if (!w.done[i] && dist(sawStand(w, i, mine), at) <= CAT_NIGHT.windfall.mark) return i;
   return null;
+}
+
+/** The uncut mark nearest him on his side of the trunk, to walk to and cut. */
+export function nextSawMark(w: CatWindfall, at: Vec): number | null {
+  const mine = Math.sign(windfallFrame(w, at).u) || -1;
+  let best: number | null = null;
+  let near = Infinity;
+  for (let i = 0; i < w.cuts.length; i++) {
+    if (w.done[i]) continue;
+    const d = dist(sawStand(w, i, mine), at);
+    if (d < near) {
+      near = d;
+      best = i;
+    }
+  }
+  return best;
 }
 
 /** How far round the machine's box a man on foot keeps: his own width, and a hand off the paint. */

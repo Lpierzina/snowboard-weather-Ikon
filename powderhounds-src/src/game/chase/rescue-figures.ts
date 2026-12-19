@@ -616,10 +616,11 @@ export function boughsFigure(length: number, r: number, dark = 0, seed = 0, limb
 }
 
 /**
- * A stretch of a small cliff band in the timber, `length` along +x about its middle, its drop on the +y side: the
- * snow running up to a corniced lip `height` above the snow below, the rock face under it in blocks and ledges with
- * snow on the ledges, and the snow fallen off it heaped at its foot. Something a rider would send; nothing a snowcat
- * goes over. `kind` varies the rock.
+ * A stretch of a small cliff band in the timber, `length` along +x about its middle, its drop on the +y side: a wall of
+ * faceted granite blocks `height` high, each leaning a little out over the drop, with ledges stepping down its face and
+ * snow on them, a pillow of snow capping each block and curling over the lip, the snow drifted up in a lumpy bank
+ * against its uphill side, and talus and spilled snow heaped at its foot. Something a rider would send; nothing a
+ * snowcat goes over. `kind` varies the rock.
  */
 export function cliffFigure(length: number, height: number, dark = 0, kind = 0): SolidFigure {
   const L = Math.round(length / 4) * 4;
@@ -630,25 +631,90 @@ export function cliffFigure(length: number, height: number, dark = 0, kind = 0):
     const b = new Build();
     const snow = night(SNOW, level);
     const shade = night(SNOW_SHADE, level);
+    const cap = shaded(snow, shade);
+    // Few rings, so the blocks read as broken faces: lit where they face up and out, dark in the cracks.
     const rock: Paint = (_x, _y, nz) => {
-      const t = Math.max(0, Math.min(1, (nz + 0.3) / 1.2));
-      return night(nz > 0.75 ? SNOW : nz < -0.2 ? GRANITE_DEEP : mix(GRANITE_DEEP, GRANITE, t), level);
+      const t = Math.max(0, Math.min(1, (nz + 0.2) / 1.1));
+      return night(nz < -0.15 ? GRANITE_DEEP : mix(GRANITE, GRANITE_LIT, t * t), level);
     };
-    const lip = 16;
-    // The snow running up to the lip from the uphill side, and the cornice curling over it.
-    b.sheet([-L / 2, -lip - 46, -2], [L / 2, -lip - 46, -2], [L / 2, lip, H], [-L / 2, lip, H], shade, 2);
-    b.sheet([-L / 2 - 2, -lip - 20, H * 0.62], [L / 2 + 2, -lip - 20, H * 0.62], [L / 2 + 2, lip, H + 1.2], [-L / 2 - 2, lip, H + 1.2], snow, 1.5);
-    for (let x = -L / 2 + 6; x < L / 2; x += 12) b.blob(x, lip + 3, H + 0.4, 8, 5, 3.4, 0, shaded(snow, shade), 7, 3);
-    // The face: blocks stepping down from under the lip to well below the snow, ledges of snow on them.
-    for (let x = -L / 2 + 5, i = 0; x < L / 2; x += 11, i++) {
-      const h = Math.sin(i * 7.31 + k * 3.7) * 43758.5453;
-      const f = h - Math.floor(h);
-      b.blob(x, lip + 2 + f * 3, H * 0.62, 7 + f * 3, 5.5, H * 0.42, 0.1 * (f - 0.5), rock, 6, 4);
-      b.blob(x + 4, lip + 4 + f * 2, H * 0.12, 8, 6 + f * 2, H * 0.36 + 8, 0, rock, 6, 3);
-      if (i % 2 === k % 2) b.blob(x + 2, lip + 7 + f * 2, H * (0.35 + 0.2 * f), 5, 3, 1.4, 0, plain(snow), 5, 3);
+    const hash = (i: number, j: number): number => {
+      const h = Math.sin(i * 12.9898 + j * 78.233 + k * 37.719) * 43758.5453;
+      return h - Math.floor(h);
+    };
+    // Blocks of uneven width and height: a few tall buttresses, lower broken stretches between, so no two reaches
+    // of the band look alike and it never reads as a fence.
+    const widths: number[] = [];
+    for (let left = L, i = 0; left > 4; i++) {
+      const w = Math.min(left, 8 + hash(i, 9) * 14);
+      widths.push(w);
+      left -= w;
     }
-    // What has come off it heaped at its foot.
-    for (let x = -L / 2 + 10; x < L / 2; x += 22) b.blob(x, lip + 20, -4, 14, 11, 7, 0, shaded(snow, shade), 7, 3);
+    let at = -L / 2;
+    for (let i = 0; i < widths.length; i++) {
+      const f = hash(i, 1);
+      const g = hash(i, 2);
+      const half = widths[i] * 0.5 + 1.6;
+      const x = at + widths[i] * 0.5;
+      at += widths[i];
+      const tall = f > 0.62;
+      const h = H * (tall ? 0.92 + 0.12 * g : 0.5 + 0.34 * f);
+      const lean = (g - 0.5) * 0.22;
+      // The block: a pillar sat down in the snow, its top leaning out over the drop, grey rock on every side.
+      b.blob(x, 4 + f * 3, h * 0.48, half, 8 + g * 4, h * 0.56, lean, rock, 6, 4);
+      // A lower step on the face, and a dark crack down to the snow between this block and the next.
+      b.blob(x + (g - 0.5) * 5, 12 + f * 3, h * 0.2, half * 0.9, 6.5 + f * 2, h * 0.3, 0, rock, 5, 3);
+      if (i > 0) b.blob(x - half + 1, 6, h * 0.5, 1.2, 9, h * 0.5, 0, plain(night(GRANITE_DEEP, level)), 4, 3);
+      // A tall buttress breaks the skyline with a spire or two of bare rock standing out of its snow.
+      if (tall) b.blob(x + (f - 0.62) * 8, 3, h * 1.02, half * 0.42, 4.5, h * 0.2, -lean, rock, 5, 3);
+      // Snow only where it can sit: a pillow on part of the top, set back from the lip, and a little on a ledge.
+      // The rest of the top is wind-scoured rock.
+      const capped = hash(i, 5);
+      if (capped > 0.28) {
+        const wide = half * (0.45 + 0.4 * capped);
+        b.blob(x + (g - 0.5) * half * 0.6, -3 + f * 2, h * 0.97, wide, 7 + g * 2, 2.4 + g * 1.8, 0, cap, 7, 3);
+      }
+      if (hash(i, 6) > 0.55) b.blob(x + (f - 0.5) * 3, 15 + f * 3, h * 0.4, half * 0.5, 3, 1.4, 0, plain(snow), 6, 3);
+    }
+    // Uphill: snow drifted against its back, low enough that the rock stands up out of it.
+    for (let x = -L / 2 + 5, i = 0; x < L / 2 + 2; x += 15, i++) {
+      const f = hash(i, 3);
+      b.blob(x, -15 - f * 4, H * 0.14, 12 + f * 4, 15, H * 0.26 + f * 3, 0, cap, 7, 3);
+    }
+    // Downhill: talus off the face and the snow that has come off it heaped at its foot.
+    for (let x = -L / 2 + 8, i = 0; x < L / 2; x += 19, i++) {
+      const f = hash(i, 4);
+      b.blob(x, 26 + f * 4, -3, 12 + f * 3, 9, 6.5, 0, cap, 7, 3);
+      b.blob(x + 7, 21 + f * 5, 2, 3.4 + f * 2.4, 2.8 + f * 1.8, 2.6 + f * 1.6, f * 2, rock, 5, 3);
+    }
+    return b.done();
+  });
+}
+
+/**
+ * A spruce standing in the snow: a dark trunk and tiers of boughs narrowing up to its tip, snow lying on each tier,
+ * about `height` tall. `kind` varies it.
+ */
+export function pineFigure(kind: number, dark = 0): SolidFigure {
+  const k = ((Math.round(kind) % 4) + 4) % 4;
+  const level = shadeLevel(dark);
+  return kept(`pine:${k}:${level}`, () => {
+    const b = new Build();
+    const H = 92 + k * 7;
+    const wood = night(BARK, level);
+    const snow = night(SNOW, level);
+    const tier: Paint = (_x, _y, nz) => night(nz > 0.72 ? SNOW : nz > -0.1 ? NEEDLE : NEEDLE_DEEP, level);
+    b.tube([0, 0, -2], [0, 0, H * 0.9], 4.2, 1.2, wood, 6);
+    const tiers = 6;
+    for (let i = 0; i < tiers; i++) {
+      const t = i / (tiers - 1);
+      const z = H * (0.14 + 0.74 * t);
+      const r = (24 - 4 * (k % 2)) * (1 - t * 0.82) + 3;
+      const turn = i * 0.9 + k;
+      b.blob(0, 0, z, r, r * 0.94, H * 0.085, 0, tier, 7, 3);
+      // Snow lying along the tier's top, a little off its middle as the wind left it.
+      b.blob(Math.cos(turn) * r * 0.2, Math.sin(turn) * r * 0.2, z + H * 0.05, r * 0.66, r * 0.6, 1.8, 0, plain(snow), 7, 3);
+    }
+    b.blob(0, 0, H * 0.97, 2.2, 2.2, H * 0.06, 0, tier, 5, 3);
     return b.done();
   });
 }
