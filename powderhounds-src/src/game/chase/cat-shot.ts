@@ -6,7 +6,9 @@
 // forward through the bulkhead to the Lead at the sticks.
 
 import type { CatSceneId } from '../../sim/snowcat-night';
+import { CAT_HULL } from '../../sim/snowcat-ground';
 import { snowcatPoint, type SnowcatPose } from './snowcat';
+import { BOUGH_LIMBED } from './rescue-figures';
 
 export interface CatShot {
   eye: [number, number, number];
@@ -125,4 +127,125 @@ export function cabinShot(id: CabinSceneId, k: number, cat: Seated, reduced = fa
   const d = [look.x - e.x, look.y - e.y, look.z - e.z];
   const n = Math.hypot(d[0], d[1], d[2]) || 1;
   return { eye: [e.x, e.y, e.z], forward: [d[0] / n, d[1] / n, d[2] / n], fov: m.fov, far: 4000 };
+}
+
+/**
+ * Where the saw shot may stand: how far off the cut; which ways round from straight out across the trunk from Tomas
+ * (never so far round that it looks along the trunk, which would hide him behind it); how high; and how far from the
+ * machine's middle (`clear`) and from any part of it (`hull`), `blade` being the most the blade reaches past the nose
+ * and `wing` past the tracks; `look` how high over the snow it looks, and `chest` how high on Tomas it wants to see.
+ */
+export const SAW_SHOT = {
+  radius: [90, 75, 110, 60, 130] as readonly number[], angle: [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9] as readonly number[],
+  height: 58, look: 14, chest: 14, clear: 110, hull: 55, blade: 46, wing: 16, fov: 0.85,
+  /** Where no place at `height` sees him (in the timber, on a slope), higher, looking down over the limbs. */
+  lift: [105, 150] as readonly number[],
+  /** The limbs of a pine still lying as it fell: this far out either side of its line, this high off the snow. */
+  boughs: { reach: 54, height: 80 },
+} as const;
+
+/**
+ * Whether a point is among the limbs of a fallen pine still lying as it fell (rescue-figures.ts boughsFigure): `u`
+ * out from its line, `c` along it, `h` above the snow, with its length from `from` to `to`. Round the mark `bare`
+ * the trunk is limbed bare, so the saw's camera may look through there and nowhere else along it.
+ */
+export function inFallenBoughs(u: number, c: number, h: number, from: number, to: number, bare: number): boolean {
+  const B = SAW_SHOT.boughs;
+  return Math.abs(u) < B.reach && h < B.height && c > from && c < to && Math.abs(c - bare) > BOUGH_LIMBED - 6;
+}
+
+/**
+ * Where the camera stands to watch Tomas make one cut in a fallen trunk, chosen once for the cut: across the trunk from
+ * him, so he faces it over the trunk with the chain in the wood and the chips coming its way, high
+ * enough to see down onto the cut, never in or against the snowcat (blade and wings and all) nor with it between camera
+ * and cut, and never in a tree or with one in the way if any place round about is clear of them. `centre` is the cut,
+ * `out` the unit way across the trunk away from him, `cat` where the machine stands and, when given, which way
+ * it faces. `clear` answers whether a camera at a point and height sees a point at another height, `room` whether one
+ * could stand there; `subject`, Tomas, is to be seen with no boughs between, or as few as any place allows.
+ */
+export function sawShotEye(centre: { x: number; y: number }, out: { x: number; y: number }, cat: { x: number; y: number; heading?: number }, ground: (x: number, y: number) => number, clear: (from: { x: number; y: number }, h: number, to: { x: number; y: number }, z: number) => boolean, room: (x: number, y: number, z: number) => boolean = () => true, subject?: { x: number; y: number; z: number }): [number, number, number] {
+  const S = SAW_SHOT;
+  const target = ground(centre.x, centre.y) + S.look;
+  let first: [number, number, number] | null = null;
+  let roomy: [number, number, number] | null = null;
+  let best: [number, number, number] | null = null;
+  let least = Infinity;
+  for (const height of [S.height, ...S.lift]) {
+    for (const r of S.radius) {
+      for (const a of S.angle) {
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        const dx = out.x * c - out.y * s;
+        const dy = out.x * s + out.y * c;
+        const eye = { x: centre.x + dx * r, y: centre.y + dy * r };
+        const z = ground(eye.x, eye.y) + height;
+        const spot: [number, number, number] = [eye.x, eye.y, z];
+        // Not in the machine, and not looking through it.
+        if (Math.hypot(eye.x - cat.x, eye.y - cat.y) < S.clear || segmentGap(cat, eye, centre) < S.clear * 0.62) continue;
+        if (cat.heading !== undefined && !hullClear(cat as { x: number; y: number; heading: number }, eye, centre)) continue;
+        first ??= spot;
+        // Stood clear of any tree's crown, a lens's width round it and a little way toward the cut, and seeing it.
+        const near = (k: number): boolean => room(eye.x + (centre.x - eye.x) * k, eye.y + (centre.y - eye.y) * k, z + (target - z) * k);
+        if (!near(0)) continue;
+        roomy ??= spot;
+        if (!(near(0.15) && near(0.3) && clear(eye, z, centre, target))) continue;
+        // And Tomas himself in sight: the line to him not through a tree's boughs (he may stand under one's eaves).
+        const hidden = subject ? hiddenBy(room, eye.x, eye.y, z, subject) : 0;
+        if (hidden === 0) return spot;
+        if (hidden < least) {
+          least = hidden;
+          best = spot;
+        }
+      }
+    }
+  }
+  return best ?? roomy ?? first ?? [centre.x + out.x * S.radius[0], centre.y + out.y * S.radius[0], ground(centre.x + out.x * S.radius[0], centre.y + out.y * S.radius[0]) + S.height];
+}
+
+/** The saw shot this frame from where its camera stands, looking at the cut he is at, or at him between cuts. */
+export function sawShot(eye: [number, number, number], look: { x: number; y: number; z: number }): CatShot {
+  const dx = look.x - eye[0];
+  const dy = look.y - eye[1];
+  const dz = look.z - eye[2];
+  const n = Math.hypot(dx, dy, dz) || 1;
+  return { eye, forward: [dx / n, dy / n, dz / n], fov: SAW_SHOT.fov, far: 15000 };
+}
+
+/** How many points along the line from a camera to someone, short of them, are in something a lens could not stand in. */
+function hiddenBy(room: (x: number, y: number, z: number) => boolean, x: number, y: number, z: number, to: { x: number; y: number; z: number }): number {
+  let n = 0;
+  for (let k = 0.1; k < 0.86; k += 0.075) if (!room(x + (to.x - x) * k, y + (to.y - y) * k, z + (to.z - z) * k)) n++;
+  return n;
+}
+
+/** How far a point is outside the machine, its blade reaching past the nose and its wings past the tracks. */
+export function hullGap(cat: { x: number; y: number; heading: number }, p: { x: number; y: number }): number {
+  const dx = p.x - cat.x;
+  const dy = p.y - cat.y;
+  const c = Math.cos(cat.heading);
+  const s = Math.sin(cat.heading);
+  const u = dx * c + dy * s;
+  const v = -dx * s + dy * c;
+  const front = CAT_HULL.length / 2 + SAW_SHOT.blade;
+  const back = CAT_HULL.length / 2;
+  const du = u > front ? u - front : u < -back ? -back - u : 0;
+  const dv = Math.max(0, Math.abs(v) - CAT_HULL.width / 2 - SAW_SHOT.wing);
+  return Math.hypot(du, dv);
+}
+
+/** A camera at `eye` well off the machine, and the machine nowhere near the line from it to the cut. */
+function hullClear(cat: { x: number; y: number; heading: number }, eye: { x: number; y: number }, centre: { x: number; y: number }): boolean {
+  if (hullGap(cat, eye) < SAW_SHOT.hull) return false;
+  for (let k = 0.1; k < 0.95; k += 0.1) {
+    if (hullGap(cat, { x: eye.x + (centre.x - eye.x) * k, y: eye.y + (centre.y - eye.y) * k }) < SAW_SHOT.hull * 0.5) return false;
+  }
+  return true;
+}
+
+function segmentGap(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number {
+  const ux = b.x - a.x;
+  const uy = b.y - a.y;
+  const l = ux * ux + uy * uy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * ux + (p.y - a.y) * uy) / l));
+  return Math.hypot(p.x - a.x - ux * t, p.y - a.y - uy * t);
 }

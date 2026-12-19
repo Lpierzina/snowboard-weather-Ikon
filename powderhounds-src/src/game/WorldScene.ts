@@ -44,7 +44,7 @@ import { courseOf, isRoadRegion, onRescueGround } from '../sim/road-course';
 import { VALLEY } from '../sim/valley-road';
 import type { RegionId } from '../sim/region';
 import { HuntView, SOLID_SQUIRRELS, SQUIRREL_FOLLOW } from './hunt-view';
-import { PointView, drawPointGround } from './point-view';
+import { PointView, drawPointGround, type PointSolid } from './point-view';
 import { flagFigure } from './chase/rescue-figures';
 import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
@@ -58,7 +58,8 @@ import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
 import { CAB_LAMP_REACH, lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, catBlow, catSnow, catVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { darkAt, hazardGlow } from '../sim/night-road';
-import { cabinShot, catShot, isCabinScene, type CatShot } from './chase/cat-shot';
+import { cabinShot, catShot, isCabinScene, SAW_SHOT, sawShot, sawShotEye, inFallenBoughs, type CatShot } from './chase/cat-shot';
+import { sawStand, windfallFrame, windfallPoint, type CatNightState } from '../sim/snowcat-night';
 import { drawCatGround } from './point-view';
 import { RIVER_ROAD, nearRoof, riverCutAt, riverHeight, underRoof } from '../sim/river-road';
 import { FlightEase } from './chase/flight-ease';
@@ -491,6 +492,17 @@ const FLAT_WORLD: Box = { minX: 0, maxX: WORLD.width, minY: 0, maxY: WORLD.heigh
 /** Anything with a place in the scene. */
 type Placed = Phaser.GameObjects.GameObject & { x: number; y: number; visible: boolean; alpha: number; scrollFactorX: number };
 
+/** Vertices of the follow camera's figure batch the rescue's solids leave free for the people drawn after them. */
+const PEOPLE_RESERVE = 20000;
+
+/** Tomas is at work on the trunk: in a cut, or between them with one made and more to make. */
+function sawing(c: CatNightState): boolean {
+  const out = c.saw;
+  if (!out) return false;
+  const w = c.windfalls[out.windfall];
+  return out.at !== null || (w.done.some(Boolean) && !w.cleared);
+}
+
 export class WorldScene extends Phaser.Scene {
   private frames = new Map<string, Frame>();
   private generation = -1;
@@ -534,6 +546,8 @@ export class WorldScene extends Phaser.Scene {
   private readonly stoodSolid = new Set<object>();
   /** How many figures of a rescue (flags, patients, heaps of thrown snow) it built, for the browser checks. */
   private rescueSolids = 0;
+  /** The rescue's solids near enough to the camera to stand up this frame, nearest first. */
+  private readonly nearSolids: PointSolid[] = [];
   /** Shovelfuls thrown so far on a rescue, so that they land on one heap beside the hole and then the other. */
   private shovelfuls = 0;
   /** Which mountain the map is drawing. */
@@ -781,6 +795,8 @@ export class WorldScene extends Phaser.Scene {
   private catSeat: SnowcatCameraMode = 'cab';
   /** The follow camera sat in the driver's seat this frame: the cab is drawn from inside. */
   private catSeated = false;
+  /** Where the saw shot's camera stands, for the trunk it was chosen for. */
+  private sawEye: { id: number; eye: [number, number, number] } | null = null;
   /** Seconds the Lead's follow camera has had room behind them. Short of `CHASE.clearFor`, the view from above stands in. */
   private chaseClearFor = Infinity;
   /** Seconds in a row the follow camera has had no safe shot. */
@@ -1241,12 +1257,14 @@ export class WorldScene extends Phaser.Scene {
     // has put it, and has the storm's snow lying on it.
     const night = app.heli?.hd.cat ?? null;
     const catScene = cat ? night?.scene ?? null : null;
+    if (!night?.saw) this.sawEye = null;
     if (night) {
       catPose = {
         ...(catPose ?? {}), lights: night.morning < 1 || !!moving, beacon: true, blade: night.blade ? -1 : 1, snow: night.snowed, patient: night.aboard.length > 0,
         wiper: night.morning <= 0 && night.leg !== 'done' ? wiperSweep(this.animT) : null,
         // The ice on the screen comes with the storm's snow, and the heater has most of it off by morning.
         frost: night.leg === 'done' ? 0 : night.morning > 0 ? Math.max(0, night.snowed - 0.1) : Math.min(1, 0.2 + night.snowed),
+        turbo: night.turbo > 0,
         // Tomas out with the saw: the Lead is still at the sticks.
         operator: s.player.mode === 'snowcat' || night.saw ? 'lead' : null, rearDoor: s.player.mode === 'snowcat' || night.saw ? 0 : 1,
       };
@@ -1384,6 +1402,43 @@ export class WorldScene extends Phaser.Scene {
         rest: 0, fov: shot.fov, far: shot.far,
       });
       this.liftShown = true;
+      this.chaseOpen = 1;
+      this.chaseBlockedFor = 0;
+      this.chaseClearFor = Infinity;
+      this.chaseRigMs = performance.now() - rigStart;
+    } else if (chase && lead && night?.saw && sawing(night) && (ready || held || this.chaseMix > 0)) {
+      // Tomas at the trunk with the saw: shot across the trunk from him, so he faces the camera over it, stood there
+      // for the whole of each cut so the chain, the chips and the round coming off are all in it, never by the machine.
+      const rigStart = performance.now();
+      chase.renderer.setDetail(detail);
+      chase.renderer.adapt(this.frameMs);
+      const out = night.saw;
+      const w = night.windfalls[out.windfall];
+      // The cut he is in, or the next one he is walking to.
+      const cut = out.at ?? Math.max(0, w.done.findIndex((d) => !d));
+      const key = w.id * 64 + cut;
+      if (this.sawEye?.id !== key) {
+        const centre = windfallPoint(w, w.cuts[cut]);
+        const away = -(out.side || Math.sign(windfallFrame(w, s.player.pos).u) || 1);
+        const stand = sawStand(w, cut, out.side);
+        const him = { ...stand, z: chase.ground(stand.x, stand.y) + SAW_SHOT.chest };
+        // Room for the lens: out of the standing trees' crowns, and out of this pine's own limbs but where it is limbed bare.
+        const room = (x: number, y: number, z: number): boolean => {
+          if (!chase.rig.roomFor(x, y, z)) return false;
+          if (w.cleared) return true;
+          const f = windfallFrame(w, { x, y });
+          return !inFallenBoughs(f.u, f.c, z - chase.ground(x, y), -w.open, w.far, w.cuts[cut]);
+        };
+        this.sawEye = { id: key, eye: sawShotEye(centre, { x: w.along.x * away, y: w.along.y * away }, { ...out.cat, heading: out.heading }, chase.ground, (a, h, b, z) => chase.rig.lineVisible(a, h, b, z), room, him) };
+      }
+      const at = out.at !== null ? windfallPoint(w, w.cuts[out.at]) : s.player.pos;
+      const lookAt = { x: (at.x + s.player.pos.x) / 2, y: (at.y + s.player.pos.y) / 2 };
+      const shot = sawShot(this.sawEye.eye, { ...lookAt, z: chase.ground(lookAt.x, lookAt.y) + SAW_SHOT.look });
+      chase.rig.seat({
+        width: this.scale.width, height: this.scale.height, clear: app.clear,
+        eye: shot.eye, forward: shot.forward, up: [0, 0, 1], yaw: 0, pitch: 0,
+        rest: 0, fov: shot.fov, far: shot.far,
+      });
       this.chaseOpen = 1;
       this.chaseBlockedFor = 0;
       this.chaseClearFor = Infinity;
@@ -1689,7 +1744,7 @@ export class WorldScene extends Phaser.Scene {
       // From the snowcat's cameras the eye is well back from what it looks at, and a flake drawn to scale is lost.
       flakeSize: blizzard.size * (catStorm && cat ? 2.3 : 1),
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
-      subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow, through: !craft && !cat && !lead },
+      subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow, through: (!craft && !cat && !lead) || !!this.sawEye },
       dog: cabinDog ?? { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
       dig: { x: m.pos.x + cos * 13 * FIGURE.follow * FIGURE.dog, y: m.pos.y + sin * 13 * FIGURE.follow * FIGURE.dog, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
@@ -1876,9 +1931,18 @@ export class WorldScene extends Phaser.Scene {
     const stood = this.stoodSolid;
     stood.clear();
     this.rescueSolids = 0;
+    // Nearest first: when the batch is full it is what is far off that is left out, never the trunk in front of the
+    // blade or the saw in Tomas's hands.
+    const near = this.nearSolids;
+    near.length = 0;
     for (const f of this.pointView?.solids ?? []) {
       if (Math.abs(f.x - at.x) > CHASE.sprites || Math.abs(f.y - at.y) > CHASE.sprites) continue;
-      if (!figures.addMesh(f.mesh.data, f.mesh.count, f.x, f.y, ground(f.x, f.y) + f.lift, f.size, f.yaw)) continue;
+      near.push(f);
+    }
+    near.sort((a, b) => (a.x - at.x) ** 2 + (a.y - at.y) ** 2 - ((b.x - at.x) ** 2 + (b.y - at.y) ** 2));
+    for (const f of near) {
+      // Room is kept for the people drawn after these: Tomas at the saw is never what the chips and logs crowd out.
+      if (!figures.addMesh(f.mesh.data, f.mesh.count, f.x, f.y, ground(f.x, f.y) + f.lift, f.size, f.yaw, PEOPLE_RESERVE)) continue;
       this.rescueSolids++;
       if (f.img) stood.add(f.img);
     }
@@ -2064,13 +2128,13 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli'; seat?: SnowcatCameraMode; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
     const vehicles = chase.renderer.vehicles;
     const sled = { ...vehicles.stats, drawCalls: vehicles.shown.reduce((n, { mesh }) => n + Number(mesh.opaque > 0) + Number(mesh.count > mesh.opaque), 0) };
-    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
+    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, sawEye: this.sawEye?.eye ?? null, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
   }
 
   /**
@@ -3780,7 +3844,7 @@ export class WorldScene extends Phaser.Scene {
       const look = hole && dist(p.pos, hole) > 1 ? normalize(sub(hole, p.pos)) : p.facing;
       // Out of the snowcat with the chainsaw at a fallen tree, the figure on the snow is Tomas: the Lead is at the sticks.
       const saw = this.app.heli?.hd.cat?.saw;
-      if (saw) this.characters.rider(this.player, 'tomas', 'foot', this.actorHeading(p.pos, look), saw.at !== null ? 'assist' : p.moving ? 'walk' : 'stand');
+      if (saw) this.characters.rider(this.player, 'tomas', 'foot', this.actorHeading(p.pos, look), saw.at !== null ? 'saw' : p.moving ? 'walk' : 'stand');
       else if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, look), pose);
       this.place(this.player, p.pos, fk);
     }

@@ -20,7 +20,7 @@ import { DogMesh } from './dog';
 import { GroundOverlay } from './overlay';
 import { ChaseRenderer, type ChaseDetail } from './renderer';
 import { ChaseRig } from './rig';
-import { cameraBlocker } from './collision';
+import { cameraBlocker, crownBlocker } from './collision';
 import { WILD, WILD_TERRAIN } from '../../sim/wild-mountain';
 import { WILD_DRAPE, buildWildField, buildWildStanding, buildWildStructures, paintWildSurface } from './wild-site';
 import { VALLEY_DRAPE, buildValleyField, buildValleyStanding, buildValleyStructures, paintValleySurface } from './valley-site';
@@ -192,7 +192,7 @@ export class ChaseBuilder {
           const y1 = field.ys.coords[field.ny - 1] - 1;
           const coarse = (x: number, y: number): number => field.sample(x < x0 ? x0 : x > x1 ? x1 : x, y < y0 ? y0 : y > y1 ? y1 : y);
           const ground = this.site.ground;
-          const rig = new ChaseRig(ground, coarse, cameraBlocker(structures.cameraSolids, this.standing, this.sheet as SpriteSheet, ground));
+          const rig = new ChaseRig(ground, coarse, cameraBlocker(structures.cameraSolids, this.standing, this.sheet as SpriteSheet, ground), crownBlocker(this.standing, ground));
           const low = this.detail === 'low' || this.software;
           this.spent += performance.now() - started;
           return { rig, renderer, mesh: new DogMesh(), overlay: new GroundOverlay(low ? 512 : 1024, low ? 768 : 1024), lift: structures.lift, region: this.region, ground, buildMs: this.spent };

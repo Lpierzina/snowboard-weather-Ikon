@@ -6,7 +6,10 @@
 // the two scenes in the back of the machine (Tomas geared up with Moxie lying alert at his boots and the Lead driving,
 // and everyone asleep in the morning while the Lead gets ready), the pine down across the East Road and Tomas out with
 // the chainsaw while Moxie stays in (Tomas staying in the 3-D camera and round the machine, never through it), the rock
-// band on the ridge in the morning, driven round by the couloir,
+// band on the ridge in the morning, driven round by the couloir, the night's snow shaken off the roof as it moves off,
+// the two small cliff bands in the lower timber gone round slowly through the trees, the pine down across the gap round
+// the second cut into rounds (the saw in Tomas's hands, chips flying, on a camera of its own) and the rounds shoved off
+// by the blade,
 // the steep of the Glacier Bowl with the blade up (it runs away) and down (it is held), the valley road and the
 // results. The machine is driven by the scenario's own pilot through the fixture: no hand is on a controller here.
 // `--captures DIR` saves a picture of each step.
@@ -48,7 +51,8 @@ const state = () => page.evaluate(() => {
   const sim = window.__powderhoundsFixture; const hd = sim.hd; const c = hd.cat; const p = hd.point; const s = sim.state;
   const chase = window.__powderhounds.fieldPerformance.chase;
   return {
-    windfalls: c.windfalls.map((w) => ({ kind: w.kind, leg: w.leg, cleared: w.cleared, round: w.round, pos: { x: Math.round(w.pos.x), y: Math.round(w.pos.y) } })),
+    windfalls: c.windfalls.map((w) => ({ kind: w.kind, leg: w.leg, cleared: w.cleared, round: w.round, seen: w.seen, lane: w.lane !== undefined, rounds: w.rounds?.length ?? 0, hit: w.rounds?.filter((r) => r.hit).length ?? 0, pos: { x: Math.round(w.pos.x), y: Math.round(w.pos.y) } })),
+    tight: c.tight, shed: c.shed,
     cabHud: !!document.querySelector('.hud--cab'), door: document.querySelector('[data-cat-door]')?.getAttribute('data-cat-door') ?? null,
     stage: hd.stage, region: hd.region, leg: c.leg, scene: c.scene?.id ?? null, blade: c.blade, groomed: c.groomed, cut: c.driftsCut, drifts: c.drifts.length, wallowed: c.wallowed,
     runaways: c.runaways, running: c.running, snowed: c.snowed, morning: c.morning, cold: c.cold, aboard: c.aboard.length, up: c.up, down: c.down,
@@ -351,6 +355,13 @@ assert.ok(st.chase.night < 0.1, `it is morning (${st.chase.night})`);
 assert.equal(st.snow, 0, 'the storm is over');
 if (st.scene) await page.keyboard.press('Enter');
 await until(() => window.__powderhoundsFixture.hd.cat.leg === 'down');
+// Moving off, the night's snow comes off the roof in slabs.
+await drive('c.shed > 0.5 && c.snowed < 0.8', 'pilot', 30);
+await shot('s12-shaking-off-the-snow', 150);
+st = await state();
+assert.ok(st.shed > 0, 'the snow is coming off it');
+await drive('c.snowed <= 0.31', 'pilot', 30);
+assert.ok((await state()).snowed > 0.25, 'down to what lies in the corners, and no further');
 
 // Over the ridge on the pilot: the rock band across the track, driven round close by the couloir; then the steep
 // with the blade up, and with it down.
@@ -386,6 +397,37 @@ st = await state();
 assert.ok(st.speed < 60, `the blade holds it (${st.speed})`);
 await shot('s15-blade-holds-the-steep', 800);
 
+// --- two small cliff bands across the fall line in the lower timber: round them slowly through the trees -----------
+st = await state();
+const cliffs = st.windfalls.filter((w) => w.kind === 'cliff');
+assert.equal(cliffs.length, 2, 'two cliff bands in the timber');
+await drive('c.windfalls.some((w) => w.kind === "cliff" && w.seen)', 'pilot');
+await shot('s15a-cliff-band-in-the-timber', 1200);
+assert.match((await page.textContent('body')) ?? '', /Cliff band/, 'the band is called out');
+await drive('c.tight', 'pilot', 60);
+st = await state();
+assert.ok(st.tight && st.speed < 85 * 0.42 + 2, `slow in among the trees (${st.speed})`);
+await drive('c.windfalls.some((w) => w.kind === "cliff" && w.round)', 'pilot', 120);
+await shot('s15b-round-through-the-trees', 600);
+// A pine down across the gap round the second: Tomas out with the saw, on a camera of its own, and into rounds.
+await drive('(() => { const i = sim.currentInteraction(); return i && i.id === "cat-saw" && i.ok; })()', 'pilot');
+await shot('s15c-pine-across-the-gap', 1500);
+await page.keyboard.press('KeyE');
+await until(() => !!window.__powderhoundsFixture.hd.cat.saw);
+await drive('c.saw && c.saw.at !== null && c.saw.t > 1', 'pilot', 90);
+await shot('s15d-tomas-sawing-the-pine', 300);
+assert.ok((await state()).mode === 'foot', 'Tomas is out with the saw');
+await drive('c.windfalls.some((w) => w.lane !== undefined && w.cleared)', 'pilot', 120);
+await shot('s15e-the-pine-in-rounds', 400);
+await drive('!c.saw', 'pilot', 120);
+await drive('c.windfalls.some((w) => w.lane !== undefined && w.rounds.some((r) => r.hit))', 'pilot', 40);
+await shot('s15f-the-blade-through-the-rounds', 200);
+await drive('c.windfalls.filter((w) => w.kind === "cliff").every((w) => w.round)', 'pilot', 200);
+st = await state();
+const pine = st.windfalls.find((w) => w.lane);
+assert.ok(pine && pine.cleared && pine.rounds > 0, 'the pine across the gap is in rounds');
+assert.ok(st.windfalls.filter((w) => w.kind === 'cliff').every((w) => w.round), 'both bands gone round');
+
 await drive('false', 'pilot');
 st = await state();
 assert.equal(st.scene, 'home');
@@ -399,6 +441,8 @@ assert.match(debrief, /Drifts cut/);
 assert.match(debrief, /Fallen trees/);
 assert.match(debrief, /The rock band/);
 assert.match(debrief, /Driven round by the couloir/);
+assert.match(debrief, /Cliff bands/);
+assert.match(debrief, /2 gone round through the trees/);
 assert.match(debrief, /In the snowcat/);
 assert.doesNotMatch(debrief, /Flown out/);
 st = await state();

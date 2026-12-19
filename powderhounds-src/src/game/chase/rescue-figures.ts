@@ -569,6 +569,90 @@ export function rootFigure(dark = 0): SolidFigure {
   });
 }
 
+/**
+ * The limbs of a fallen conifer along a length of its trunk, for the trunk `logFigure` lies along +x about its middle,
+ * `r` thick: the boughs on its top side standing up off it like a row of small trees, those on its sides splayed out
+ * and down into the snow, all of them thick with needles and loaded with snow. A tree down across the way reads as a
+ * tree from the cab, not a dark line in the snow. `seed` varies the run of them.
+ */
+/** How far either side of a cut mark the trunk is limbed bare. */
+export const BOUGH_LIMBED = 36;
+
+export function boughsFigure(length: number, r: number, dark = 0, seed = 0, limbed: readonly number[] = []): SolidFigure {
+  const L = Math.round(length / 4) * 4;
+  const R = Math.round(r);
+  const level = shadeLevel(dark);
+  const k = ((Math.round(seed) % 5) + 5) % 5;
+  const bare = limbed.map((x) => Math.round(x / 4) * 4).filter((x) => Math.abs(x) < L / 2 + BOUGH_LIMBED);
+  return kept(`boughs:${L}:${R}:${level}:${k}:${bare.join(',')}`, () => {
+    const b = new Build();
+    const wood = night(BARK_DEEP, level);
+    const needle = night(NEEDLE, level);
+    const deep = night(NEEDLE_DEEP, level);
+    const snow = night(SNOW, level);
+    const z = R * 0.62;
+    const clump: Paint = (_x, _y, nz) => (nz > 0.75 ? snow : nz > 0 ? needle : deep);
+    for (let x = -L / 2 + 7 + k * 2, i = k; x < L / 2 - 4; x += 13, i++) {
+      const h = Math.sin(i * 12.9898 + k * 4.1) * 43758.5453;
+      const f = h - Math.floor(h);
+      const kind = i % 3;
+      // Limbed off where it is to be cut, so the sawyer and the saw stand clear of the boughs there.
+      if (bare.some((c) => Math.abs(x - c) < BOUGH_LIMBED)) continue;
+      // Up off the top of the trunk, standing well clear of the snow so the tree reads as a tree from the cab; or out
+      // to one side, splayed up as they were when it stood.
+      const side = kind === 0 ? 0 : kind === 1 ? 1 : -1;
+      const reach = side === 0 ? 30 + f * 26 : 22 + f * 18;
+      const base: P = [x, side * R * 0.7, z + (side === 0 ? R : R * 0.4)];
+      const tip: P = side === 0 ? [x - 5 - f * 8, (f - 0.5) * 14, z + R + reach] : [x - 7, side * (R + reach), z + 6 + f * 14];
+      b.tube(base, tip, 1.8, 0.6, wood, 4);
+      const mid: P = [(base[0] + tip[0]) / 2, (base[1] + tip[1]) / 2, (base[2] + tip[2]) / 2];
+      // Needles in clumps along the limb, dark against the snow, a little snow lying on their tops.
+      b.blob(mid[0], mid[1], mid[2], 9 + f * 4, side === 0 ? 9 : 11 + f * 4, side === 0 ? 12 + f * 4 : 6, 0, clump, 6, 4);
+      b.blob(tip[0], tip[1], tip[2] - 3, 7, side === 0 ? 7 : 8, side === 0 ? 9 : 5, 0, clump, 6, 3);
+      b.blob(mid[0], mid[1], mid[2] + (side === 0 ? 7 : 5), 5 + f * 2, side === 0 ? 5 : 7, 2.2, 0, plain(snow), 6, 3);
+    }
+    return b.done();
+  });
+}
+
+/**
+ * A stretch of a small cliff band in the timber, `length` along +x about its middle, its drop on the +y side: the
+ * snow running up to a corniced lip `height` above the snow below, the rock face under it in blocks and ledges with
+ * snow on the ledges, and the snow fallen off it heaped at its foot. Something a rider would send; nothing a snowcat
+ * goes over. `kind` varies the rock.
+ */
+export function cliffFigure(length: number, height: number, dark = 0, kind = 0): SolidFigure {
+  const L = Math.round(length / 4) * 4;
+  const H = Math.round(height / 2) * 2;
+  const level = shadeLevel(dark);
+  const k = ((Math.round(kind) % ROCK_KINDS) + ROCK_KINDS) % ROCK_KINDS;
+  return kept(`cliff:${L}:${H}:${level}:${k}`, () => {
+    const b = new Build();
+    const snow = night(SNOW, level);
+    const shade = night(SNOW_SHADE, level);
+    const rock: Paint = (_x, _y, nz) => {
+      const t = Math.max(0, Math.min(1, (nz + 0.3) / 1.2));
+      return night(nz > 0.75 ? SNOW : nz < -0.2 ? GRANITE_DEEP : mix(GRANITE_DEEP, GRANITE, t), level);
+    };
+    const lip = 16;
+    // The snow running up to the lip from the uphill side, and the cornice curling over it.
+    b.sheet([-L / 2, -lip - 46, -2], [L / 2, -lip - 46, -2], [L / 2, lip, H], [-L / 2, lip, H], shade, 2);
+    b.sheet([-L / 2 - 2, -lip - 20, H * 0.62], [L / 2 + 2, -lip - 20, H * 0.62], [L / 2 + 2, lip, H + 1.2], [-L / 2 - 2, lip, H + 1.2], snow, 1.5);
+    for (let x = -L / 2 + 6; x < L / 2; x += 12) b.blob(x, lip + 3, H + 0.4, 8, 5, 3.4, 0, shaded(snow, shade), 7, 3);
+    // The face: blocks stepping down from under the lip to well below the snow, ledges of snow on them.
+    for (let x = -L / 2 + 5, i = 0; x < L / 2; x += 11, i++) {
+      const h = Math.sin(i * 7.31 + k * 3.7) * 43758.5453;
+      const f = h - Math.floor(h);
+      b.blob(x, lip + 2 + f * 3, H * 0.62, 7 + f * 3, 5.5, H * 0.42, 0.1 * (f - 0.5), rock, 6, 4);
+      b.blob(x + 4, lip + 4 + f * 2, H * 0.12, 8, 6 + f * 2, H * 0.36 + 8, 0, rock, 6, 3);
+      if (i % 2 === k % 2) b.blob(x + 2, lip + 7 + f * 2, H * (0.35 + 0.2 * f), 5, 3, 1.4, 0, plain(snow), 5, 3);
+    }
+    // What has come off it heaped at its foot.
+    for (let x = -L / 2 + 10; x < L / 2; x += 22) b.blob(x, lip + 20, -4, 14, 11, 7, 0, shaded(snow, shade), 7, 3);
+    return b.done();
+  });
+}
+
 /** Sawdust on the snow where a cut went through. */
 export function sawdustFigure(dark = 0): SolidFigure {
   const level = shadeLevel(dark);
@@ -677,25 +761,74 @@ export function dustPuffFigure(): SolidFigure {
   });
 }
 
-/** A chip thrown off the chain. */
-export function chipFigure(): SolidFigure {
-  return kept('chip', () => {
+/** A chip thrown off the chain: pale wood, some with a curl of dark bark on them. */
+export function chipFigure(kind = 0): SolidFigure {
+  const k = Math.abs(Math.round(kind)) % 3;
+  return kept(`chip:${k}`, () => {
     const b = new Build();
-    b.blob(0, 0, 0, 1.4, 0.9, 0.5, 0.4, plain(SAWDUST), 5, 3);
+    b.blob(0, 0, 0, 2.6 - k * 0.4, 1.5, 0.7, 0.4 + k * 0.5, plain(k === 2 ? mix(WOOD, SAWDUST, 0.5) : SAWDUST), 5, 3);
+    if (k === 1) b.blob(0.6, 0, 0.5, 1.6, 1.2, 0.4, 0.4, plain(BARK), 5, 2);
     return b.done();
   });
 }
 
-/** Tomas's chainsaw, in the painted figures' units: the body and its handles, the bar out along +x, the chain round it. */
-export function sawFigure(): SolidFigure {
-  return kept('saw', () => {
+const SAW_COVER = rgb('#f1ede4');
+const SAW_METAL = rgb('#c9ced6');
+const SAW_TOOTH = rgb('#eef2f6');
+
+/**
+ * Tomas's chainsaw, in the painted figures' units, about the middle of its body: the orange housing with its pale top
+ * cover, the cylinder's fins and the muffler, the rear handle with its trigger, the front handle bar arched over it
+ * and the hand guard ahead of that, and the long bar out along +x with the chain's teeth along both edges and round
+ * the nose. `pitch` tips the bar down into a cut (radians, nose down), in steps so each look is built once.
+ */
+export function sawFigure(pitch = 0): SolidFigure {
+  const step = Math.max(0, Math.min(8, Math.round(pitch / 0.09)));
+  return kept(`saw:${step}`, () => {
     const b = new Build();
-    b.blob(0, 0, 0, 5, 3, 3.4, 0, shaded(SAW_ORANGE, SAW_DARK), 8, 5);
-    b.tube([-4, 0, 3.2], [3, 0, 4.2], 0.7, 0.7, SAW_DARK, 5);
-    b.tube([2.5, -3, 0.5], [2.5, 3, 0.5], 0.6, 0.6, SAW_DARK, 5);
-    b.tube([4, 0, -0.4], [21, 0, -0.4], 1.5, 1.1, SAW_GREY, 6);
-    b.tube([4, 0, 1.1], [21.4, 0, 0.6], 0.45, 0.45, SAW_DARK, 4);
-    b.tube([4, 0, -1.9], [21.4, 0, -1.4], 0.45, 0.45, SAW_DARK, 4);
+    const a = step * 0.09;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    // Nose down about the body: +x tips toward -z.
+    const R = (x: number, y: number, z: number): P => [x * c + z * sn, y, z * c - x * sn];
+    const tube = (p: readonly number[], q: readonly number[], ra: number, rb: number, colour: RGB, sides = 6): void => b.tube(R(p[0], p[1], p[2]), R(q[0], q[1], q[2]), ra, rb, colour, sides);
+    const blob = (x: number, y: number, z: number, rx: number, ry: number, rz: number, tilt: number, paint: Paint, segs = 7, lats = 4): void => {
+      const [px, py, pz] = R(x, y, z);
+      b.blob(px, py, pz, rx, ry, rz, tilt + a, paint, segs, lats);
+    };
+    // The housing, the pale cover over the engine, and the dark fins of the cylinder showing at its side.
+    blob(0, 0, 0, 6.2, 3.4, 3.6, 0, shaded(SAW_ORANGE, SAW_DARK), 9, 5);
+    blob(0.6, 0, 2.6, 4.6, 2.6, 1.6, 0, shaded(SAW_COVER, SAW_GREY), 8, 4);
+    for (let i = 0; i < 4; i++) tube([-1.6 + i * 1.3, -3.5, -1.2], [-1.6 + i * 1.3, -3.5, 1.6], 0.35, 0.35, SAW_DARK, 4);
+    blob(3.6, 2.6, -1.2, 1.6, 1.2, 1.2, 0, plain(SAW_DARK), 6, 3);
+    // The starter's pull grip on the left, and the fuel cap on the back.
+    blob(-1, -3.9, 1.4, 1.1, 0.6, 0.6, 0, plain(SAW_DARK), 5, 3);
+    blob(-5.2, 1.4, 1.6, 0.8, 0.8, 0.5, 0, plain(SAW_COVER), 5, 3);
+    // The rear handle: a closed loop off the back, the trigger under it.
+    tube([-4.6, 0, 3], [-11, 0, 3.4], 0.85, 0.85, SAW_DARK, 6);
+    tube([-11, 0, 3.4], [-11.4, 0, -0.6], 0.85, 0.85, SAW_DARK, 6);
+    tube([-11.4, 0, -0.6], [-5, 0, -1.8], 0.85, 0.85, SAW_DARK, 6);
+    blob(-7.4, 0, 1.6, 1.2, 0.45, 0.9, 0, plain(SAW_ORANGE), 5, 3);
+    // The front handle bar arched up over the body from one side to the other, and the hand guard ahead of it.
+    tube([2.2, -4.2, -1.6], [1.4, -4.2, 5.6], 0.75, 0.75, SAW_DARK, 6);
+    tube([1.4, -4.2, 5.6], [1.4, 3.2, 5.6], 0.75, 0.75, SAW_DARK, 6);
+    tube([1.4, 3.2, 5.6], [2.4, 3.6, 1.6], 0.75, 0.75, SAW_DARK, 6);
+    b.sheet(R(4.2, -3.4, 0.8), R(4.2, 3.4, 0.8), R(3.6, 3.2, 7.2), R(3.6, -3.2, 7.2), SAW_DARK, 0.5);
+    // The bar, flat and long, with its rounded nose; the chain dark along both edges, its teeth bright on them.
+    const L = 30;
+    b.sheet(R(5.5, 0, 1.7), R(L, 0, 1.3), R(L, 0, -1.3), R(5.5, 0, -1.7), SAW_METAL, 1.1);
+    blob(L, 0, 0, 1.6, 0.6, 1.5, 0, plain(SAW_METAL), 7, 3);
+    tube([5.5, 0, 2.1], [L, 0, 1.7], 0.42, 0.42, SAW_DARK, 4);
+    tube([5.5, 0, -2.1], [L, 0, -1.7], 0.42, 0.42, SAW_DARK, 4);
+    for (let x = 6.5; x < L; x += 2.1) {
+      const k = (x - 5.5) / (L - 5.5);
+      blob(x, 0, 2.2 - 0.4 * k, 0.55, 0.45, 0.4, 0, plain(SAW_TOOTH), 4, 2);
+      blob(x + 1, 0, -2.2 + 0.4 * k, 0.55, 0.45, 0.4, 0, plain(SAW_TOOTH), 4, 2);
+    }
+    for (let i = 0; i < 5; i++) {
+      const t = -Math.PI / 2 + (Math.PI * i) / 4;
+      blob(L + Math.cos(t) * 2, 0, Math.sin(t) * 2, 0.5, 0.45, 0.45, 0, plain(SAW_TOOTH), 4, 2);
+    }
     return b.done();
   });
 }

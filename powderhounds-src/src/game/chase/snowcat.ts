@@ -121,6 +121,8 @@ export interface SnowcatPose {
   wiper?: number | null;
   /** 0..1: ice on the windscreen, everywhere but where the wipers keep it clear. Seen from the seat. */
   frost?: number;
+  /** The turbo is in: its lamp lit on the dash, and black smoke off the stack. */
+  turbo?: boolean;
   /** Who is in the back, for a scene inside it. */
   cabin?: SnowcatCabin | null;
   /** The cab door on the left: 0 shut to 1 open, for someone boarding. */
@@ -203,11 +205,23 @@ export const snowcatDoor = (pose: Posed, ground: number): { x: number; y: number
 export const snowcatRearDoor = (pose: Posed, ground: number): { x: number; y: number; z: number } => snowcatPoint(pose, ground, SNOWCAT.rearDoor);
 
 export const CAT_VERTEX = MACHINE_VERTEX;
-export const CAT_MAX_VERTICES = 12000;
+export const CAT_MAX_VERTICES = 13200;
 
 // The machine, in the colours of its sprite (art/atlas.ts) and of Ines's own jacket.
 const ORANGE = rgb('#ef7d22');
 const ORANGE_DEEP = rgb('#b9530f');
+/** The wear on a working machine: grime and road dirt low down, rust weeping from its seams, paint the sun has had. */
+const GRIME = rgb('#4a3b30');
+const GRIME_LIGHT = rgb('#7a5a40');
+const RUST = rgb('#8c4a22');
+const FADED = rgb('#f2a25e');
+const SCUFF = rgb('#c9b9a4');
+const SOOT = rgb('#15171b');
+const JERRY = rgb('#b3261e');
+const OLIVE = rgb('#4f5a35');
+const ROPE = rgb('#d7c08a');
+const PAPER = rgb('#ece6d6');
+const PINE = rgb('#2e8a4c');
 const AMBER = rgb('#f0a52e');
 const CREAM = rgb('#f6f9ff');
 const SNOW = rgb('#f4f8ff');
@@ -318,6 +332,8 @@ export interface SnowcatBuild {
   bladeLamp?: number;
   /** 0..1: ice on the windscreen, drawn from the seat. */
   frost?: number;
+  /** The turbo's lamp on the dash. */
+  turbo?: boolean;
   /** Who is in the back, with the view 'cabin'. */
   cabin?: SnowcatCabin | null;
   /** 0 shut to 1 open. */
@@ -403,6 +419,7 @@ export class SnowcatMesh extends MachineMesh {
       this.mark(this.marks.handLeft, 0, 0, 0);
       this.mark(this.marks.handRight, 0, 0, 0);
     }
+    if (cab && b.view === 'outside' && !b.low) this.patina(b);
     if (cab && b.view === 'outside' && (b.snow ?? 0) > 0.02) this.snowLoad(b);
     if (b.view === 'cabin') this.cabin(b);
     this.mark(this.marks.eye, SNOWCAT.eye.x, SNOWCAT.eye.y, SNOWCAT.eye.z);
@@ -419,6 +436,110 @@ export class SnowcatMesh extends MachineMesh {
     this.glass(b, cab && (b.view === 'outside' || b.view === 'cabin'));
     this.pop();
     this.measure();
+  }
+
+  /**
+   * A working machine, seen from outside: grime and road dirt up the lower panels and along the fender lips, rust
+   * weeping from the window posts and the seams, the paint on the nose and the door faded and scuffed where boots and
+   * branches have been at it, its unit number on the cab, an exhaust stack sooted at its top, black smoke off it with
+   * the turbo in, and a rack on the cabin roof with the jerry cans, a shovel, a coil of rope and a toolbox strapped on.
+   */
+  private patina(b: SnowcatBuild): void {
+    const hash = (n: number): number => ((Math.imul(n * 2654435761 + 1013904223, 2246822519) >>> 0) % 10007) / 10007;
+    // By morning the drifts are banked up its sides and the cabin roof is under a pillow: what they bury is left out.
+    const buried = (b.snow ?? 0) > 0.5;
+    for (const side of [1, -1]) {
+      if (buried) continue;
+      // The rear cabin: dirt splashed up from the belts, a ragged top to it; the darkest of it along the bottom.
+      const at = (z: number): number => side * (mix(26, 24, (z - 30) / 38) + 0.22);
+      for (let x = -76, i = 0; x < 2; x += 13, i++) {
+        const xb = Math.min(2, x + 13);
+        const ta = 33 + 4 * hash(i * 3 + (side > 0 ? 1 : 2));
+        const tb = 33 + 4 * hash(i * 3 + 3 + (side > 0 ? 1 : 2));
+        this.paint(GRIME_LIGHT, FINISH.paint);
+        this.quad(x, at(30.2), 30.2, xb, at(30.2), 30.2, xb, at(tb), tb, x, at(ta), ta);
+        this.paint(GRIME, FINISH.paint);
+        this.quad(x, at(30.1) + side * 0.05, 30.1, xb, at(30.1) + side * 0.05, 30.1, xb, at(32) + side * 0.05, 32 + hash(i + 9), x, at(32) + side * 0.05, 32 + hash(i + 7));
+      }
+    }
+    for (const side of [1, -1]) {
+      const at = (z: number): number => side * (mix(26, 24, (z - 30) / 38) + 0.22);
+      // Rust weeping down from under each window post, and from the seam at the cabin's front.
+      this.paint(RUST, FINISH.paint);
+      for (const [x, len] of [[-69.6, 7], [-41.6, 5.5], [-35.4, 8], [-9.6, 6], [1.2, 9]] as const) {
+        const w = 0.5 + 0.4 * hash(Math.round(x * 3) + side);
+        this.quad(x - w, at(48.4) + side * 0.06, 48.4, x + w, at(48.4) + side * 0.06, 48.4, x + w * 0.4, at(48.4 - len) + side * 0.06, 48.4 - len, x - w * 0.4, at(48.4 - len) + side * 0.06, 48.4 - len);
+      }
+      // The fender lip: caked along its face.
+      const outer = side * 46.25;
+      this.paint(GRIME, FINISH.paint);
+      if (!buried) for (let x = -82, i = 0; x < 68; x += 30, i++) this.quad(x, outer, 27.5, x + 30, outer, 27.5, x + 30, outer, 28.2 + 1.4 * hash(i + 40), x, outer, 28.2 + 1.4 * hash(i + 39));
+      // The cab ahead of the door: faded where the sun sits on it, scuffed along the bottom, the unit number on a plate.
+      const wide = (z: number): number => (z <= 56 ? mix(27, 28, (z - 30) / 26) : mix(28, 24, (z - 56) / 34));
+      const cy = (z: number): number => side * (wide(z) + 0.24);
+      this.paint(FADED, FINISH.paint);
+      this.quad(44, cy(46), 46, 58, cy(46), 46, 59, cy(55), 55, 43, cy(55), 55);
+      this.paint(GRIME_LIGHT, FINISH.paint);
+      if (!buried) this.quad(40, cy(30.2), 30.2, 62, cy(30.2), 30.2, 62, cy(33.4), 33.4, 40, cy(32.2), 32.2);
+      this.paint(CREAM, FINISH.paint);
+      const ny = (z: number): number => cy(z) + side * 0.06;
+      this.quad(45, ny(35), 35, 55, ny(35), 35, 55, ny(43), 43, 45, ny(43), 43);
+      // "07": a nought and a seven in block strokes on the plate.
+      this.paint(INK, FINISH.paint);
+      const d = (z: number): number => ny(z) + side * 0.06;
+      const stroke = (x0: number, z0: number, x1: number, z1: number): void => this.quad(x0, d(z0), z0, x1, d(z0), z0, x1, d(z1), z1, x0, d(z1), z1);
+      const nought = side > 0 ? 46.4 : 50.4;
+      const seven = side > 0 ? 50.4 : 46.4;
+      stroke(nought, 36, nought + 3.2, 36.9); stroke(nought, 41.1, nought + 3.2, 42); stroke(nought, 36, nought + 0.9, 42); stroke(nought + 2.3, 36, nought + 3.2, 42);
+      stroke(seven, 41.1, seven + 3.2, 42); stroke(seven + 1.4, 36, seven + 2.3, 41.1);
+    }
+    // Scuffs on the door where boots go in and out, and along the nose where the branches reach it.
+    this.paint(SCUFF, FINISH.paint);
+    for (let i = 0; i < (buried ? 0 : 4); i++) {
+      const x = 14 + i * 4.6 + 2 * hash(i + 60);
+      const z = 32 + 6 * hash(i + 61);
+      const y = 27.3 + 0.32;
+      this.quad(x, y, z, x + 3.2, y, z + 0.9, x + 3.2, y, z + 1.3, x, y, z + 0.4);
+    }
+    for (let i = 0; i < 4; i++) {
+      const y = -16 + i * 10 + 3 * hash(i + 70);
+      const z = 31 + 2.5 * hash(i + 71);
+      this.quad(62.3, y, z, 62.3, y + 4, z + 0.5, 62.3, y + 4, z + 1, 62.3, y, z + 0.5);
+    }
+    // The exhaust stack up behind the cab on the right, its rain cap, and the soot it has left on the cab's back.
+    this.paint(STEEL_DEEP, FINISH.metal);
+    this.tube([-0.6, -20.5, 68, -0.6, -20.5, 101], [1.5, 1.4], 6);
+    this.paint(SOOT, FINISH.metal);
+    this.tube([-0.6, -20.5, 97, -0.6, -20.5, 101.6], [1.6, 1.6], 6);
+    this.box(-2.6, -22.5, 101.6, 1.4, -18.5, 102.2);
+    this.quad(2.1, -23.5, 88, 2.1, -17.5, 88, 2.1, -17.5, 91, 2.1, -23.5, 91);
+    if (b.turbo) {
+      // A puff of black off the stack, standing on it: the engine pulling hard.
+      this.paint(SOOT, FINISH.plastic);
+      this.box(-3.2, -23, 103, 2, -18, 107);
+      this.box(-5, -24.5, 107, 1, -17.5, 111);
+    }
+    if (buried) return;
+    // The roof rack over the cabin: two rails stood off the roof, a bar across, and what is strapped to it.
+    this.paint(CHARCOAL, FINISH.metal);
+    for (const y of [-19, 19]) this.tube([-72, y, 71.4, -70, y, 73.4, -8, y, 73.4, -6, y, 71.4], [0.55, 0.55, 0.55, 0.55], 4);
+    this.tube([-44, -19, 73.4, -44, 19, 73.4], [0.45, 0.45], 4);
+    // Two jerry cans, red for petrol for the saw and olive for diesel, upright at the back.
+    this.paint(JERRY, FINISH.paint);
+    this.box(-71, 6, 70.6, -64, 15, 80);
+    this.paint(OLIVE, FINISH.paint);
+    this.box(-71, -4, 70.6, -64, 5, 80);
+    // A shovel along the rack, blade aft; a coil of rope; the toolbox; a strap over the lot.
+    this.paint(SOOT, FINISH.plastic);
+    this.tube([-60, -14, 74.2, -18, -14, 74.2], [0.5, 0.5], 4);
+    this.paint(STEEL, FINISH.metal);
+    this.box(-66, -17.5, 73.8, -60, -10.5, 74.6);
+    this.paint(ROPE, FINISH.cloth);
+    this.drum(-46, 6, 70.6, 73.6, 5.4, 8, () => this.paint(ROPE, FINISH.cloth));
+    this.paint(RED, FINISH.metal);
+    this.box(-36, -8, 70.6, -20, 2, 76.6);
+    this.paint(AMBER, FINISH.cloth);
+    this.box(-50.4, -19.4, 73.4, -49, 19.4, 81.6);
   }
 
   /**
@@ -824,6 +945,27 @@ export class SnowcatMesh extends MachineMesh {
     this.paint(ORANGE_DEEP, FINISH.paint);
     this.box(-1.5, -26, 5, 1.6, 26, 21);
     if (!b.low) {
+      // Hazard chevrons on the back of it, where the driver sees them; scraped bright along its cutting edge, and
+      // rust come through where the paint is worn off its wings.
+      this.paint(AMBER, FINISH.paint);
+      this.quad(-1.62, -25, 7, -1.62, 25, 7, -1.62, 25, 19, -1.62, -25, 19);
+      this.paint(INK, FINISH.paint);
+      for (let y = -27; y < 25; y += 9) {
+        const ya = clamp(y, -25, 25);
+        const yb = clamp(y + 4, -25, 25);
+        const yc = clamp(y + 9.5, -25, 25);
+        const yd = clamp(y + 5.5, -25, 25);
+        this.quad(-1.7, ya, 7, -1.7, yb, 7, -1.7, yc, 19, -1.7, yd, 19);
+      }
+      this.paint(SCUFF, FINISH.metal);
+      this.quad(6.05, -30, 0.2, 6.05, 30, 0.2, 5.1, 30, 2.6, 5.1, -30, 2.6);
+      this.paint(RUST, FINISH.paint);
+      for (const side of [1, -1]) {
+        this.quad(8.3, side * 34, 31.2, 8.3, side * 40, 31.6, 8.3, side * 40, 33.4, 8.3, side * 34, 33);
+        this.quad(2.7, side * 22, 14, 2.7, side * 25, 13.6, 2.7, side * 25, 18, 2.7, side * 22, 18.6);
+      }
+    }
+    if (!b.low) {
       for (const side of [1, -1]) this.box(-1.5, side * 12 - 2, 21, 2.2, side * 12 + 2, 29);
     }
     // The marker lamps on the blade's wings: lit in the blade lamp's colour, so whoever is out on the snow sees which
@@ -1193,6 +1335,71 @@ export class SnowcatMesh extends MachineMesh {
     const by = cy + Math.sin(tilt) * 3.4;
     const bz = cz + 2.2 - Math.cos(tilt) * 3.4 + 1.2;
     this.box(cx - 0.3, by - 0.32, bz - 0.32, cx + 0.3, by + 0.32, bz + 0.32);
+    this.cabClutter(b);
+  }
+
+  /**
+   * What a working cab gathers: the turbo's lamp by the revs, lit while it is in; a breaker panel under the switches;
+   * a GPS on its arm off the binnacle with the map lit; the run sheet on a clipboard and a scraper on the cowl; a
+   * thermos in the holder by the sticks; scuffs worn pale into the cowl's top; and the grab handle on the pillar with
+   * a pine air freshener hanging off it, swinging with the machine.
+   */
+  private cabClutter(b: SnowcatBuild): void {
+    const lit = !!b.lights;
+    const X = 53.5;
+    // The turbo lamp, at the top of the binnacle beside the rev counter.
+    this.paint(b.turbo ? TAIL_LIT : STEEL_DEEP, b.turbo ? FINISH.lamp : FINISH.plastic);
+    this.quad(X - 0.06, 7.6, 63, X - 0.06, 9.4, 63, X - 0.06, 9.4, 64.1, X - 0.06, 7.6, 64.1);
+    // The breaker panel: a row of white buttons under the switches on the right.
+    this.paint(TRIM, FINISH.plastic);
+    this.box(45.4, -21, 49.6, 46, -5, 52.4);
+    this.paint(CREAM, FINISH.plastic);
+    for (let i = 0; i < 8; i++) this.box(45.1, -20 + i * 1.9, 50.4, 45.4, -19 + i * 1.9, 51.4);
+    // The GPS on its arm, off the left of the binnacle, its map lit green and blue.
+    this.paint(INK, FINISH.metal);
+    this.tube([55, 22, 60, 54, 24.6, 62], [0.4, 0.4], 3);
+    this.paint(TRIM, FINISH.plastic);
+    this.box(53.4, 23.6, 59.8, 54.4, 29.2, 64.6);
+    this.paint(lit ? TELL_GREEN : STEEL_DEEP, lit ? FINISH.lamp : FINISH.plastic);
+    this.quad(53.3, 24.2, 60.4, 53.3, 28.6, 60.4, 53.3, 28.6, 64, 53.3, 24.2, 64);
+    if (lit) {
+      this.paint(TELL_BLUE, FINISH.lamp);
+      this.quad(53.25, 26.6, 60.4, 53.25, 27.4, 60.4, 53.25, 25.4, 64, 53.25, 24.6, 64);
+      this.paint(DIAL, FINISH.lamp);
+      this.box(53.1, 26, 61.9, 53.25, 26.7, 62.6);
+    }
+    // The run sheet on its clipboard, lying on the cowl's top on the right, and an ice scraper beside it.
+    this.paint(STEEL_DEEP, FINISH.plastic);
+    this.quad(48, -21, 57.5, 55, -21, 57.0, 55, -13, 57.0, 48, -13, 57.5);
+    this.paint(PAPER, FINISH.cloth);
+    this.quad(48.6, -20.4, 57.6, 54.4, -20.4, 57.15, 54.4, -13.6, 57.15, 48.6, -13.6, 57.6);
+    this.paint(INK, FINISH.cloth);
+    for (let i = 0; i < 5; i++) this.quad(49.6 + i * 0.9, -19.6, 57.68, 50, -19.6 + 0, 57.66, 50 + i * 0.9 - 0.4, -15, 57.4, 49.6 + i * 0.9 - 0.4, -15, 57.42);
+    this.paint(CHROME_DIM, FINISH.metal);
+    this.box(54.2, -18.4, 57, 55.4, -15.6, 57.8);
+    this.paint(TELL_BLUE, FINISH.plastic);
+    this.box(48, -6, 57.5, 51, 4, 58.1);
+    // Worn pale in the cowl's top where hands and gloves have gone for years.
+    this.paint(SCUFF, FINISH.plastic);
+    this.quad(46.6, 2, 57.45, 50.4, 2, 57.25, 50.4, 6, 57.25, 46.6, 6, 57.45);
+    // The thermos in its holder beside the left stick.
+    this.paint(CHARCOAL, FINISH.plastic);
+    this.box(22, 12.2, 44, 27, 17.2, 50);
+    this.paint(RED, FINISH.metal);
+    this.drum(24.5, 14.7, 50, 58.5, 1.9, 8, () => this.paint(RED, FINISH.metal));
+    this.paint(STEEL, FINISH.metal);
+    this.drum(24.5, 14.7, 58.5, 60.4, 1.6, 8, () => this.paint(STEEL, FINISH.metal));
+    // The grab handle on the left pillar, and the mirror at the top of the glass with its air freshener.
+    this.paint(INK, FINISH.rubber);
+    this.tube([55.6, 26.6, 62, 54.2, 25.6, 66, 52.6, 25, 72], [0.5, 0.5, 0.5], 4);
+    // A pine air freshener hung off the handle's top, out of the glass, swinging with the machine.
+    const swing = clamp((b.roll ?? 0) * 4 + (b.sway ?? 0) * 0.3, -0.7, 0.7);
+    const ty = 25 + Math.sin(swing) * 4;
+    const tz = 72 - Math.cos(swing) * 4;
+    this.paint(INK, FINISH.cloth);
+    this.tube([52.6, 25, 72, 52.6, ty, tz], [0.1, 0.1], 3);
+    this.paint(PINE, FINISH.cloth);
+    this.tri(52.4, ty, tz, 52.4, ty - 1.3, tz - 3.4, 52.4, ty + 1.3, tz - 3.4);
   }
 
   /** Everything seen through: the rear cabin's windows and its door's, then the cab's own when it is seen from outside. */
