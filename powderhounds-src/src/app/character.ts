@@ -269,6 +269,8 @@ export const GAIT_WORD: Record<DogGait, string> = {
   dig: 'Pawing at the snow',
   bark: 'Barking',
   sit: 'Sitting',
+  down: 'Lying down, watching',
+  sleep: 'Asleep',
 };
 
 export const SCENT_BARS = 5;

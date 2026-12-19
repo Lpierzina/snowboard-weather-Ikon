@@ -282,7 +282,10 @@ describe('snowcat mesh', () => {
     // No pane in front of the lens, no seat or driver round it: only the rear cabin keeps its windows.
     expect(cab.count - cab.opaque).toBeLessThan(outside.count - outside.opaque);
     expect(measure(cab, cab.opaque).hi[0]).toBeLessThan(0);
-    expect(cab.count).toBeLessThan(outside.count);
+    // No driver is built round the lens: the helmet's mark stays parked where nobody is, as it is with the cab left out.
+    // (The cab view now carries the full working dashboard, so it is no longer smaller than the outside one by count.)
+    expect(Array.from(cab.marks.helmet)).toEqual([SNOWCAT.eye.x - 5, 0, SNOWCAT.eye.z + 4]);
+    expect(apart(outside.marks.helmet, { x: SNOWCAT.eye.x - 5, y: 0, z: SNOWCAT.eye.z + 4 })).toBeGreaterThan(1);
     // The cab is still round the camera: pillars to each side, the dash below, the roof above.
     expect(sight(cab, eye, ray(-55, 0))).toBeLessThan(80);
     expect(sight(cab, eye, ray(55, 0))).toBeLessThan(80);

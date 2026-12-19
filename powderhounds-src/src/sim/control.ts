@@ -4,7 +4,8 @@ import type { Surface } from './snow';
 import type { DogTrick } from './dog-tricks';
 
 export type Character = 'lead' | 'moxie';
-export type DogGait = 'idle' | 'walk' | 'trot' | 'run' | 'sprint' | 'bound' | 'jump' | 'climb' | 'sniff' | 'dig' | 'bark' | 'sit';
+/** `down` is lying on her chest, head up and watching; `sleep` lying, her chin on her paws and her eyes shut. */
+export type DogGait = 'idle' | 'walk' | 'trot' | 'run' | 'sprint' | 'bound' | 'jump' | 'climb' | 'sniff' | 'dig' | 'bark' | 'sit' | 'down' | 'sleep';
 
 /** Directions here are world-relative. An input source can rotate a stick into the active camera's axes. */
 export interface DogInput extends Vec {

@@ -7,13 +7,14 @@
 // What stands up out of it is a sprite, stood on the snow by both. In the follow camera the sleds are solid
 // (chase/rescue-sled.ts, posed in vehicle-poses.ts) and their painted figures are left out.
 
-import { CAT_NIGHT, windfallFrame, windfallPieces, windfallPoint, type CatNightState, type CatWindfall } from '../sim/snowcat-night';
+import { CAT_NIGHT, WINDFALL_BLOWDOWN, windfallFrame, windfallPieces, windfallPoint, type CatNightState, type CatWindfall } from '../sim/snowcat-night';
+import { CAT_HULL } from '../sim/snowcat-ground';
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { POINT, atTheSlide, slidePoint, stageSpot, type PointState, type RescuerId, type SlideSite, type Victim } from '../sim/point-rescue';
 import { SUPERSAMPLE } from './art/atlas';
 import {
-  carFigure, chipFigure, crownFigure, flagFigure, logFigure, patientFigure, driftFigure, rootFigure, sawdustFigure, sawFigure, spoilFigure, tellFigure, type SolidFigure,
+  boulderFigure, carFigure, chipFigure, crownFigure, doorBeaconFigure, dustPuffFigure, snowClodFigure, kerfFigure, flagFigure, logFigure, patientFigure, driftFigure, rootFigure, sawdustFigure, sawFigure, spoilFigure, tellFigure, type SolidFigure,
 } from './chase/rescue-figures';
 import { CARS, hazardBlink } from '../sim/night-road';
 import { TOW, Trailer } from './vehicle-poses';
@@ -290,6 +291,17 @@ export function drawCatGround(g: Gfx, cat: CatNightState, px: number): void {
   }
   // The trees down across the way: the trunk as it lies, its crown, and the rounds rolled off once it is cut.
   for (const w of cat.windfalls) {
+    if (w.kind === 'rocks') {
+      // The rock band: a broad grey bar across the track, its open end toward the couloir.
+      const [from, to] = windfallSpan(w, -w.open, w.far);
+      const p = windfallPoint(w, from);
+      const q = windfallPoint(w, to);
+      g.lineStyle(Math.max(10, 2 * CAT_NIGHT.windfall.rocks), 0x5f646d, 0.95);
+      g.lineBetween(p.x, p.y, q.x, q.y);
+      g.fillStyle(0x8c919a, 0.95);
+      for (const r of rockBand(w)) g.fillCircle(r.x, r.y, Math.max(4, r.size * 0.28));
+      continue;
+    }
     for (const [a, b] of windfallPieces(w)) {
       const [from, to] = windfallSpan(w, a, b);
       if (to <= from) continue;
@@ -317,6 +329,28 @@ function windfallSpan(w: CatWindfall, a: number, b: number): [number, number] {
   return [Math.max(a, -WINDFALL_DRAWN), Math.min(b, w.far >= CAT_NIGHT.windfall.wide ? WINDFALL_DRAWN : b)];
 }
 
+/**
+ * The boulders of the ridge's rock band, the same every time: set along its line from the open end toward the couloir
+ * up onto the crest, big and close-set across the track and fewer and smaller out on the crest, each a little off the
+ * line within the band's thickness.
+ */
+function rockBand(w: CatWindfall): { x: number; y: number; size: number; kind: number; yaw: number }[] {
+  const out: { x: number; y: number; size: number; kind: number; yaw: number }[] = [];
+  const R = CAT_NIGHT.windfall.rocks;
+  const end = Math.min(w.far, 520);
+  for (let c = -w.open + 14, i = 0; c < end; i++) {
+    const h = Math.sin(i * 12.9898 + w.id * 78.233) * 43758.5453;
+    const f = h - Math.floor(h);
+    const near = Math.abs(c) < 160;
+    const size = (near ? 46 : 30) + f * (near ? 26 : 18);
+    const p = windfallPoint(w, c);
+    const off = (f - 0.5) * R * 0.9;
+    out.push({ x: p.x + w.along.x * off, y: p.y + w.along.y * off, size, kind: i, yaw: f * 6.28 });
+    c += size * (near ? 0.62 : 0.9);
+  }
+  return out;
+}
+
 /** Where the rounds lie once the trunk is cut out of the way: rolled off either side, beyond the cut ends. */
 function windfallRounds(w: CatWindfall): Vec[] {
   const out = w.cuts[w.cuts.length - 1] + 60;
@@ -327,9 +361,7 @@ function windfallRounds(w: CatWindfall): Vec[] {
 }
 
 /** More trees down either side of the East Road's blowdown, in the trunk's own frame: across, along, turn, length. */
-const BLOWDOWN: readonly (readonly [number, number, number, number])[] = [
-  [-470, 40, 0.3, 300], [-640, -70, -0.45, 280], [-300, 120, 1.15, 210], [470, -50, -0.25, 320], [650, 80, 0.5, 260], [300, -130, -1.1, 220],
-];
+const BLOWDOWN = WINDFALL_BLOWDOWN;
 
 export const carYaw = (id: number): number => id * 2.3 + 0.6;
 
@@ -368,6 +400,10 @@ export class PointView {
     const solids = this.solids;
     const dark = cat.dark;
     for (const w of cat.windfalls) {
+      if (w.kind === 'rocks') {
+        for (const r of rockBand(w)) solids.push({ mesh: boulderFigure(r.kind, r.size, dark), x: r.x, y: r.y, lift: -r.size * 0.12, size: 1, yaw: r.yaw, img: null });
+        continue;
+      }
       const yaw = Math.atan2(w.across.y, w.across.x);
       const ridge = w.far < CAT_NIGHT.windfall.wide;
       // Thick at the roots, thin at the tip: the ridge pine's roots are up on the crest, the road's toward +across.
@@ -411,22 +447,45 @@ export class PointView {
     }
     const out = cat.saw;
     if (!out || !saw) return;
+    // The way back in: the door marked on the snow, the chevron over it bobbing and turned to face him.
+    const bob = still ? 0 : (1 + Math.sin(time * 4)) * 1.5;
+    const toDoor = Math.atan2(out.door.y - saw.pos.y, out.door.x - saw.pos.x);
+    solids.push({ mesh: doorBeaconFigure(), x: out.door.x, y: out.door.y, lift: bob, size: 1, yaw: toDoor, img: null });
     const cutting = out.at !== null;
     const reach = (cutting ? 11 : 8) * figure;
     const sawYaw = Math.atan2(saw.facing.y, saw.facing.x);
     const shake = cutting && !still ? Math.sin(time * 70) * 0.6 : 0;
     solids.push({ mesh: sawFigure(), x: saw.pos.x + saw.facing.x * reach, y: saw.pos.y + saw.facing.y * reach, lift: (cutting ? 13 : 19) * figure + shake, size: figure, yaw: sawYaw, img: null });
-    if (!cutting || still) return;
-    // Chips off the chain, thrown back and down in a fan.
+    if (!cutting) return;
+    // The cut itself: the kerf going down through the trunk as the chain works, the dust heaping under it on his side.
     const w = cat.windfalls[out.windfall];
-    const at = windfallPoint(w, w.cuts[out.at as number]);
-    for (let i = 0; i < 6; i++) {
-      const k = (time * 3.2 + i / 6) % 1;
-      const fan = (i - 2.5) * 0.35;
-      const back = -(Math.sign(windfallFrame(w, saw.pos).u) || -1);
-      const dx = w.along.x * back * 30 * k + w.across.x * fan * 22 * k;
-      const dy = w.along.y * back * 30 * k + w.across.y * fan * 22 * k;
-      solids.push({ mesh: chipFigure(), x: at.x - dx, y: at.y - dy, lift: 16 * (1 - k) * (1 + k) + 2, size: 1, yaw: i * 1.3 + time * 9, img: null });
+    const c = w.cuts[out.at as number];
+    const at = windfallPoint(w, c);
+    const ridge = w.far < CAT_NIGHT.windfall.wide;
+    const r = ridge ? 5 + 8 * Math.max(0, Math.min(1, (c + w.open) / (w.open + w.far))) : 9 + 3 * Math.max(-1, Math.min(1, c / WINDFALL_DRAWN));
+    const k = Math.min(1, out.t / CAT_NIGHT.windfall.cut);
+    const yaw = Math.atan2(w.across.y, w.across.x);
+    solids.push({ mesh: kerfFigure(r, k, dark), x: at.x, y: at.y, lift: 0, size: 1, yaw, img: null });
+    const mine = Math.sign(windfallFrame(w, saw.pos).u) || -1;
+    solids.push({ mesh: sawdustFigure(dark), x: at.x + w.along.x * mine * (r + 4), y: at.y + w.along.y * mine * (r + 4), lift: 0, size: 0.25 + 0.75 * k, yaw, img: null });
+    if (still) return;
+    // Off the chain: chips thrown back and down in a fan away from him, and a plume of fine dust rising off the cut and
+    // drifting away down the wind.
+    const back = -mine;
+    for (let i = 0; i < 14; i++) {
+      const t = (time * 3.4 + i / 14) % 1;
+      const fan = ((i % 7) - 3) * 0.3;
+      const throwOut = 26 + (i % 3) * 8;
+      const dx = w.along.x * back * throwOut * t + w.across.x * fan * 24 * t;
+      const dy = w.along.y * back * throwOut * t + w.across.y * fan * 24 * t;
+      solids.push({ mesh: chipFigure(), x: at.x + dx, y: at.y + dy, lift: r * 1.4 + 14 * t * (1 - t) * 4 - 12 * t * t, size: 1, yaw: i * 1.3 + time * 9, img: null });
+    }
+    for (let i = 0; i < 8; i++) {
+      const t = (time * 0.9 + i / 8) % 1;
+      const grow = Math.sin(Math.PI * t);
+      const dx = w.along.x * back * 40 * t + w.across.x * 55 * t * t;
+      const dy = w.along.y * back * 40 * t + w.across.y * 55 * t * t;
+      solids.push({ mesh: dustPuffFigure(), x: at.x + dx, y: at.y + dy, lift: r * 1.5 + 20 * t, size: 0.5 + 1.6 * grow * (0.4 + 0.6 * k), yaw: i, img: null });
     }
   }
 
@@ -442,7 +501,7 @@ export class PointView {
    * `figure` is the scale people are drawn at and `machine` the scale a sled is. `solidSleds`: the follow camera
    * has built the sleds as solid figures, so their painted ones are left out.
    */
-  sync(view: { point: PointState; cat?: CatNightState | null; saw?: { pos: Vec; facing: Vec } | null; figure: number; machine: number; solidSleds: boolean; onSnow: boolean; time: number; still: boolean }): void {
+  sync(view: { point: PointState; cat?: CatNightState | null; saw?: { pos: Vec; facing: Vec } | null; snowcat?: { x: number; y: number; heading: number; speed: number } | null; figure: number; machine: number; solidSleds: boolean; onSnow: boolean; time: number; still: boolean }): void {
     const { point, figure, machine } = view;
     const host = this.host;
     const drawn = { flags: 0, bodies: 0, sleds: 0, loaded: 0 };
@@ -454,14 +513,53 @@ export class PointView {
     this.wave = (this.wave + Math.min(0.1, Math.max(0, view.time - this.waveAt)) * (0.9 + 0.9 * point.storm.k)) % 1;
     this.waveAt = view.time;
     // The Snowcat Night: the drifts across the East Road, until the blade has been through them; then what it left either side.
-    for (const d of view.cat?.leg === 'up' || view.cat?.leg === 'rescue' ? view.cat.drifts : []) {
+    // The blade carves one from its near end as it goes: what it has been through is a cut with the snow thrown up in
+    // a windrow either side, the rest still lies across the road, and while it carves the snow comes off the blade's ends.
+    const cat = view.cat;
+    for (const d of cat?.leg === 'up' || cat?.leg === 'rescue' ? cat.drifts : []) {
       const across = { x: -d.dir.y, y: d.dir.x };
+      const dark = cat?.dark ?? 0;
+      const carved = d.cut ? 1 : d.carved;
       for (let i = 0; i < DRIFT_HEAPS.length; i++) {
         const [u, w, size, sunk] = DRIFT_HEAPS[i];
-        if (d.cut && Math.abs(w) < 0.6) continue;
+        // How far along the drift this heap is, from the near end, 0..1; a heap is through once the blade is past its middle.
+        const through = (u + 1) / 2 <= carved;
+        if (through && Math.abs(w) < 0.6) continue;
         const along = u * d.half;
-        const out = w * (d.cut ? 124 : 92);
-        solids.push({ mesh: driftFigure(d.id + i, view.cat?.dark ?? 0), x: d.pos.x + d.dir.x * along + across.x * out, y: d.pos.y + d.dir.y * along + across.y * out, lift: -sunk * (d.cut ? 0.6 : 1), size: size * (d.cut ? 0.72 : 1), yaw: d.id * 1.7 + i * 0.9, img: null });
+        const out = w * (through ? 124 : 92);
+        solids.push({ mesh: driftFigure(d.id + i, dark), x: d.pos.x + d.dir.x * along + across.x * out, y: d.pos.y + d.dir.y * along + across.y * out, lift: -sunk * (through ? 0.6 : 1), size: size * (through ? 0.72 : 1), yaw: d.id * 1.7 + i * 0.9, img: null });
+      }
+      if (carved > 0) {
+        // The windrows along the carved stretch, low and continuous, a blade's width and a bit either side.
+        const from = -d.half * 1.1;
+        const to = -d.half + 2 * d.half * carved;
+        for (let a = from, i = 0; a < to; a += 46, i++) {
+          for (const side of [-1, 1]) {
+            const out = side * (CAT_HULL.width / 2 + 34);
+            solids.push({ mesh: driftFigure(d.id * 7 + i * 2 + (side > 0 ? 1 : 0), dark), x: d.pos.x + d.dir.x * a + across.x * out, y: d.pos.y + d.dir.y * a + across.y * out, lift: -6, size: 78 + (i % 3) * 10, yaw: i * 1.1 + side, img: null });
+          }
+        }
+      }
+      const m = view.snowcat;
+      if (m && cat && cat.inDrift === d.id && cat.blade && Math.abs(m.speed) > 2 && !view.still) {
+        const fx = Math.cos(m.heading);
+        const fy = Math.sin(m.heading);
+        const lx = -fy;
+        const ly = fx;
+        const lip = CAT_HULL.length / 2 + 6;
+        for (let i = 0; i < 16; i++) {
+          const side = i % 2 ? 1 : -1;
+          const t = (view.time * 2.6 + i / 16) % 1;
+          const off = CAT_HULL.width / 2 + 8 + 60 * t;
+          const ahead = lip - 10 * t + (i % 4) * 4;
+          solids.push({ mesh: snowClodFigure(), x: m.x + fx * ahead + lx * side * off, y: m.y + fy * ahead + ly * side * off, lift: 6 + 46 * t * (1 - t) * 2, size: 1.4 - t * 0.6, yaw: i + view.time * 4, img: null });
+        }
+        // And over the top of the blade, the snow it is pushing rolling ahead of it.
+        for (let i = 0; i < 6; i++) {
+          const t = (view.time * 1.7 + i / 6) % 1;
+          const across = (i - 2.5) * 14;
+          solids.push({ mesh: snowClodFigure(), x: m.x + fx * (lip + 6 + 6 * t) + lx * across, y: m.y + fy * (lip + 6 + 6 * t) + ly * across, lift: 10 + 10 * Math.sin(Math.PI * t), size: 1.8, yaw: i * 2 + view.time * 3, img: null });
+        }
       }
     }
     if (view.cat) this.windfalls(view.cat, view.saw ?? null, view.figure, view.time, view.still);

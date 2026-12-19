@@ -842,7 +842,7 @@ export class App {
     // Tomas's saw, running while he is out with it and in the trunk while he stands at a cut.
     const saw = c.saw;
     const w = saw ? c.windfalls[saw.windfall] : null;
-    this.sound.setChainsaw(saw && w ? { cutting: saw.at !== null ? Math.min(1, 0.4 + saw.t / CAT_NIGHT.windfall.cut) : 0, far: dist(ear, s.player.pos) } : null);
+    this.sound.setChainsaw(saw && w ? { cutting: saw.at !== null ? 1 : 0, through: saw.at !== null ? saw.t / CAT_NIGHT.windfall.cut : 0, far: dist(ear, s.player.pos) } : null);
   }
 
   private nightSounds(night: boolean, onRoad: boolean, under: number): void {

@@ -27,6 +27,49 @@ export interface SnowcatCabin {
   crew: readonly number[];
   /** At the sticks driving, or reaching for the dash to get it going. */
   lead: 'driving' | 'readying';
+  /**
+   * Everyone aboard is drawn by the scene as its own solid figure, the same Moxie (dog.ts) and the same people
+   * (rider-mesh.ts) as on the snow, at the places `cabinCast` gives: the machine leaves them out and keeps their
+   * benches, packs and blankets.
+   */
+  figures?: boolean;
+}
+
+/** Where one of those aboard is, in the machine's own frame (x forward, y left, z up), for the scene to draw. */
+export interface CabinSeat {
+  who: 'lead' | 'tomas' | 'crew';
+  /** The crew member's jacket, as in `SnowcatCabin.crew`. */
+  crew?: number;
+  /** Where the hips are, and the way the figure faces: radians from the machine's forward, toward its left. */
+  hips: Local;
+  yaw: number;
+  pose: 'drive' | 'seated' | 'doze';
+}
+export interface CabinDog {
+  /** Under her chest, on the floor, and the way her nose points (as `CabinSeat.yaw`). */
+  at: Local;
+  yaw: number;
+  gait: 'down' | 'sleep';
+}
+/** The size the figures in the back are drawn at, as world units to one of their art's: the bench is their scale. */
+export const CABIN_FIGURE = { size: 0.9, floor: 30.2 } as const;
+/** The benches: Tomas on the right-hand one, the crew three down the left and one at the back of the right. */
+const CABIN_BENCH = { tomas: -30, crew: [[-21, 1], [-38, 1], [-55, 1], [-55, -1]] as readonly (readonly [number, number])[], back: 20.2 } as const;
+
+/**
+ * Who is where in the back, and how: the Lead at the sticks, Tomas on his bench, the crew on theirs, and Moxie on
+ * the floor between the benches with her nose to the cab, lying up and watching, or asleep with her chin on her paws.
+ */
+export function cabinCast(c: SnowcatCabin, sway = 0): { seats: CabinSeat[]; dog: CabinDog } {
+  const seats: CabinSeat[] = [{ who: 'lead', hips: { x: 12.5, y: -clamp(sway, -0.4, 0.4) * 3, z: 52.6 }, yaw: 0, pose: 'drive' }];
+  const hipZ = CABIN_FIGURE.floor + 12.2;
+  seats.push({ who: 'tomas', hips: { x: CABIN_BENCH.tomas, y: -CABIN_BENCH.back, z: hipZ }, yaw: Math.PI / 2, pose: c.tomas > 0.5 ? 'doze' : 'seated' });
+  for (let i = 0; i < Math.min(c.crew.length, CABIN_BENCH.crew.length); i++) {
+    const [x, side] = CABIN_BENCH.crew[i];
+    seats.push({ who: 'crew', crew: c.crew[i], hips: { x, y: side * CABIN_BENCH.back, z: hipZ }, yaw: -side * Math.PI / 2, pose: 'doze' });
+  }
+  const asleep = c.moxie > 0.5;
+  return { seats, dog: { at: { x: asleep ? -43 : -42, y: -1.2, z: CABIN_FIGURE.floor }, yaw: asleep ? 0.12 : 0.05, gait: asleep ? 'sleep' : 'down' } };
 }
 
 /**
@@ -160,7 +203,7 @@ export const snowcatDoor = (pose: Posed, ground: number): { x: number; y: number
 export const snowcatRearDoor = (pose: Posed, ground: number): { x: number; y: number; z: number } => snowcatPoint(pose, ground, SNOWCAT.rearDoor);
 
 export const CAT_VERTEX = MACHINE_VERTEX;
-export const CAT_MAX_VERTICES = 9600;
+export const CAT_MAX_VERTICES = 12000;
 
 // The machine, in the colours of its sprite (art/atlas.ts) and of Ines's own jacket.
 const ORANGE = rgb('#ef7d22');
@@ -168,6 +211,9 @@ const ORANGE_DEEP = rgb('#b9530f');
 const AMBER = rgb('#f0a52e');
 const CREAM = rgb('#f6f9ff');
 const SNOW = rgb('#f4f8ff');
+/** Snow in the shade of itself: the undersides of a cornice, the lee of a drift. */
+const SNOW_SHADE = rgb('#d3def0');
+const ICICLE = rgb('#cfe9fb');
 const INK = rgb('#0f1a2c');
 const CHARCOAL = rgb('#273142');
 const TRIM = rgb('#1b2433');
@@ -192,6 +238,12 @@ const RADIO_GLOW: RGB = [0.45, 1, 0.6];
 const BLADE_UP: RGB = [0.25, 1, 0.42];
 const BLADE_DOWN: RGB = [1, 0.62, 0.12];
 const FROST: RGB = [0.86, 0.93, 1];
+const DIAL_FACE = rgb('#0b0f15');
+const CHROME_DIM = rgb('#8a94a3');
+const NEEDLE: RGB = [1, 0.36, 0.1];
+const SCREEN_DIM: RGB = [0.22, 0.5, 0.42];
+const RADIO_INK: RGB = [0.1, 0.36, 0.2];
+const GLASS_TUBE = rgb('#5d6c7c');
 const FROST_THICK: RGB = [0.95, 0.98, 1];
 const RED = rgb('#d8452e');
 const BAG = rgb('#1f9d8b');
@@ -309,6 +361,8 @@ export class SnowcatMesh extends MachineMesh {
   private readonly loop = new Float64Array(LOOP * 2);
   private readonly spans = new Float64Array(LOOP);
   private readonly sticks = new Float64Array(6);
+  /** How far the machine has settled into the snow and been lifted off it this frame, for setting drifts on the snow. */
+  private settle = 0;
 
   constructor() {
     super(CAT_MAX_VERTICES);
@@ -343,7 +397,7 @@ export class SnowcatMesh extends MachineMesh {
     this.blade(b);
     const cab = b.view !== 'cab-open';
     if (cab) this.cab(b);
-    if (cab && (b.view === 'outside' || b.view === 'cabin') && b.operator) this.operator(b, OUTFITS[b.operator]);
+    if (cab && (b.view === 'outside' || (b.view === 'cabin' && !b.cabin?.figures)) && b.operator) this.operator(b, OUTFITS[b.operator]);
     else {
       this.mark(this.marks.helmet, SNOWCAT.eye.x - 5, 0, SNOWCAT.eye.z + 4);
       this.mark(this.marks.handLeft, 0, 0, 0);
@@ -368,28 +422,168 @@ export class SnowcatMesh extends MachineMesh {
   }
 
   /**
-   * Snow lying on the machine as it is seen from outside: a cap on both roofs, on the bonnet and the blade and along
-   * the tops of the belts, deeper as `snow` goes to 1, and by then banked up its sides and over its lamps' brows.
+   * Snow lying on the machine as it is seen from outside, deeper as `snow` goes to 1: soft pillows rounded over both
+   * roofs, the bonnet and the tops of the belts, each lip curled out over its edge and blown over toward the lee side
+   * in a little cornice; snow in the blade's curve and along its top; and by morning drifts banked up its sides and
+   * across its back, deepest on the windward side, with icicles along every eave where the cab's warmth has dripped.
+   * The beacon and the work lamps stay clear: the machine has been running all night.
    */
   private snowLoad(b: SnowcatBuild): void {
     const k = clamp(b.snow ?? 0, 0, 1);
-    const deep = 1.5 + 12 * k;
+    this.settle = b.sink + this.lift;
+    const low = b.low;
+    // The wind has come over the left side all night: the cornices lean right, the deep drifts are on the left.
+    const lee = -1;
+    const deep = 1.2 + 13 * k;
+    // The cab roof: kept off the lamps along its front, and parted round the beacon, whose warmth keeps a hollow.
+    this.pillow(0.5, 21.5, -25.5, 25.5, 93.5, deep * 0.62, [0.6, 2.6, 2.2, 1.4 + 2.6 * k], lee * 0.4, low);
+    this.pillow(30.5, 52.5, -25.5, 25.5, 93.5, deep * 0.5, [0.6, 0.4, 2.2, 1.4 + 2.6 * k], lee * 0.4, low);
+    this.pillow(21, 31, -25.5, -6, 93.5, deep * 0.3, [0, 0, 0, 1.4 + 2.6 * k], lee * 0.2, low);
+    this.pillow(21, 31, 6, 25.5, 93.5, deep * 0.3, [0, 0, 2.2, 0], lee * 0.2, low);
+    // The cabin roof behind it, lower and longer, carrying the most.
+    this.pillow(-76, 1, -25, 25, 68, deep * 1.25, [1.2, 2.8, 2.4, 1.8 + 3.4 * k], lee * 0.65, low);
+    // The bonnet under the windscreen, the wipers having swept a little of it off.
+    this.pillow(51, 63.5, -26, 26, 56, deep * 0.55, [1.6, 0.2, 1.4, 1.6], lee * 0.3, low);
+    // Along the fender over each belt.
+    for (const side of [1, -1]) {
+      this.pillow(-80, 66, side > 0 ? 18 : -46, side > 0 ? 46 : -18, 30.5, deep * (side > 0 ? 0.75 : 0.55), [1.6, 1.6, side > 0 ? 2.2 : 0.6, side > 0 ? 0.6 : 2.2], lee * 0.2, low);
+    }
+    // The blade: a ridge along its top edge and a heap in the curve of its face.
+    const set = clamp(b.blade, -1, 1);
+    const bz = set < 0 ? mix(CAT.blade.carry, CAT.blade.down, -set) : mix(CAT.blade.carry, CAT.blade.up, set);
+    this.pillow(84.5, 90, -40, 40, bz + 33, 1 + 2.6 * k, [0.6, 0.4, 3, 3], 0, low);
+    if (k > 0.4) {
+      const bank = (k - 0.4) / 0.6;
+      // Banked against the belts, sloping away to the snow: deep on the windward side, a skirt on the lee.
+      this.bank(1, -84, 72, 46, 18 + 30 * bank, 6 + 22 * bank, low, b.ground);
+      this.bank(-1, -84, 72, 46, 12 + 16 * bank, 6 + 16 * bank, low, b.ground);
+      // Across the back step, and a little heap against the front of the blade.
+      this.pillow(-98, -78, -30, 30, this.clearance(-88, 0, 0, b.ground) - this.settle - 1.5, 6 + 16 * bank, [4, 0, 2, 2], lee * 0.4, low);
+      // Icicles where the roofs drip: along each eave of the cabin and the cab, and under the fender lips.
+      this.paint(ICICLE, FINISH.rime);
+      const eaves: readonly (readonly [number, number, number, number, number])[] = [
+        [-74, -2, 25 + 2.6, 68, 1], [-74, -2, -(25 + 1.8 + 3.4 * k), 68, -1], [4, 50, 25.5 + 2.2, 93.5, 1], [4, 50, -(25.5 + 1.4 + 2.6 * k), 93.5, -1],
+        [-78, 64, 46.6, 27.4, 1], [-78, 64, -46.6, 27.4, -1],
+      ];
+      for (const [x0, x1, y, z, side] of eaves) {
+        const n = Math.round((low ? 3 : 7) * bank + 1);
+        for (let i = 0; i < n; i++) {
+          const h = Math.abs(Math.sin((x0 + i * 13.7 + y * 3.1) * 12.9898) * 43758.5453) % 1;
+          const x = mix(x0, x1, (i + 0.5 + (h - 0.5) * 0.6) / n);
+          this.icicle(x, y + side * 0.4, z, (2.5 + 7 * h) * (0.5 + 0.5 * bank), 0.55 + 0.35 * h);
+        }
+      }
+    }
+  }
+
+  /**
+   * A pillow of snow on a flat top from (x0, y0) to (x1, y1) at height `z`, `deep` at its crown: rounded at its
+   * corners and over its edges, its lip out over each edge by `over` (front, back, left, right) and curled down under
+   * itself, and its crown blown `lee` of its middle (positive to the left). Shaded under the lip.
+   */
+  private pillow(x0: number, x1: number, y0: number, y1: number, z: number, deep: number, over: readonly [number, number, number, number], lee: number, low: boolean): void {
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const hx = (x1 - x0) / 2;
+    const hy = (y1 - y0) / 2;
+    const least = Math.min(hx, hy);
+    // Up the lip and over the crown: how high, how far out (a share of the lip, then in from the edge), how round.
+    const layers: readonly (readonly [number, number, number])[] = low
+      ? [[-0.25, 0.6, 0.3], [0.2, 1, 0.35], [0.8, -0.12, 0.5], [1, -0.55, 0.7]]
+      : [[-0.32, 0.55, 0.28], [0.05, 0.98, 0.32], [0.4, 0.82, 0.38], [0.74, -0.06, 0.5], [0.92, -0.3, 0.62], [1, -0.62, 0.75]];
+    const per = low ? 2 : 3;
+    const n = 4 * per;
+    const rings: number[][] = [];
+    for (let l = 0; l < layers.length; l++) {
+      const [up, out, round] = layers[l];
+      const ring: number[] = [];
+      const t = Math.max(0, up);
+      for (let q = 0; q < 4; q++) {
+        const sx = q === 0 || q === 3 ? 1 : -1;
+        const sy = q < 2 ? 1 : -1;
+        const gx = out > 0 ? out * over[sx > 0 ? 0 : 1] : out * least;
+        const gy = out > 0 ? out * over[sy > 0 ? 2 : 3] : out * least;
+        const ex = Math.max(0.3, hx + gx);
+        const ey = Math.max(0.3, hy + gy);
+        const r = Math.min(ex, ey) * round;
+        for (let j = 0; j < per; j++) {
+          const a = (q + j / (per - 1)) * Math.PI / 2;
+          // A little unevenness, so it is snow and not a moulding.
+          const wob = 1 + 0.05 * Math.sin(a * 5 + l * 1.7 + x0 * 0.13);
+          ring.push(cx + sx * (ex - r) + Math.cos(a) * r * wob, cy + sy * (ey - r) + Math.sin(a) * r * wob + lee * deep * t * t, z + up * deep);
+        }
+      }
+      rings.push(ring);
+    }
+    for (let l = 1; l < rings.length; l++) {
+      const a = rings[l - 1];
+      const c = rings[l];
+      this.paint(l === 1 ? SNOW_SHADE : SNOW, FINISH.paint);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        this.quad(a[i * 3], a[i * 3 + 1], a[i * 3 + 2], a[j * 3], a[j * 3 + 1], a[j * 3 + 2], c[j * 3], c[j * 3 + 1], c[j * 3 + 2], c[i * 3], c[i * 3 + 1], c[i * 3 + 2]);
+      }
+    }
+    // The crown, and under the lip back to the top it lies on.
+    const top = rings[rings.length - 1];
+    const ty = cy + lee * deep;
     this.paint(SNOW, FINISH.paint);
-    // The cab roof and the cabin roof behind it, each with a softer, narrower crown on top.
-    this.box(3, -24.5, 90, 51, 24.5, 90 + deep);
-    this.box(9, -19, 90 + deep, 45, 19, 90 + deep * 1.55);
-    this.box(-76, -25, 68, 2, 25, 68 + deep * 1.15);
-    this.box(-68, -19, 68 + deep * 1.15, -6, 19, 68 + deep * 1.75);
-    // The nose under the windscreen.
-    this.box(52, -26, 56, 63.5, 26, 56 + deep * 0.6);
-    // Along the top of each belt.
-    for (const side of [1, -1]) this.box(-60, side * (SNOWCAT.gauge - 11), 27, 56, side * (SNOWCAT.gauge + 11), 27 + deep * 0.7);
-    if (k > 0.45) {
-      // A night's worth: banked against the sides to the sills, and a drift across the back step.
-      const bank = (k - 0.45) / 0.55;
-      for (const side of [1, -1]) this.box(-70, side * 27, 8, 50, side * (30 + 12 * bank), 16 + 26 * bank);
-      this.box(-92, -24, 8, -76, 24, 14 + 22 * bank);
-      this.box(63, -30, 4, 76, 30, 10 + 14 * bank);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      this.tri(cx, ty, z + deep * 1.06, top[i * 3], top[i * 3 + 1], top[i * 3 + 2], top[j * 3], top[j * 3 + 1], top[j * 3 + 2]);
+    }
+    const lip = rings[0];
+    this.paint(SNOW_SHADE, FINISH.paint);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const ix = (x: number): number => cx + (x - cx) * 0.9;
+      const iy = (y: number): number => cy + (y - cy) * 0.9;
+      this.quad(lip[i * 3], lip[i * 3 + 1], lip[i * 3 + 2], lip[j * 3], lip[j * 3 + 1], lip[j * 3 + 2], ix(lip[j * 3]), iy(lip[j * 3 + 1]), z, ix(lip[i * 3]), iy(lip[i * 3 + 1]), z);
+    }
+  }
+
+  /**
+   * A drift banked against one side (`side` 1 the left) from `x0` to `x1`: up against the belt at `y` to `tall` and
+   * rounding away over `wide` to the snow, highest in the middle and tapering to each end.
+   */
+  private bank(side: number, x0: number, x1: number, y: number, wide: number, tall: number, low: boolean, ground: (dx: number, dy: number) => number): void {
+    const along = low ? 5 : 9;
+    const across: readonly (readonly [number, number])[] = low
+      ? [[0, 1], [0.45, 0.8], [1, 0]]
+      : [[0, 1], [0.18, 0.97], [0.42, 0.82], [0.7, 0.45], [1, 0]];
+    const at = (i: number, j: number): [number, number, number] => {
+      const u = i / along;
+      const taper = Math.sqrt(Math.max(0, Math.sin(Math.PI * u)));
+      const wob = 1 + 0.08 * Math.sin(u * 17 + side * 2.3);
+      const [w, h] = across[j];
+      const x = mix(x0, x1, u);
+      const out = side * (y - 1 + w * wide * (0.4 + 0.6 * taper) * wob);
+      // On the snow it lies on, wherever that is under the machine as it sits on the slope.
+      const floor = this.clearance(x, out, 0, ground) - this.settle - 1.5;
+      return [x, out, floor + Math.max(0, tall * h * taper * wob)];
+    };
+    for (let i = 0; i < along; i++) {
+      for (let j = 1; j < across.length; j++) {
+        const a = at(i, j - 1);
+        const b2 = at(i + 1, j - 1);
+        const c = at(i + 1, j);
+        const d = at(i, j);
+        this.paint(side < 0 && j === across.length - 1 ? SNOW_SHADE : SNOW, FINISH.paint);
+        this.quad(a[0], a[1], a[2], b2[0], b2[1], b2[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+      }
+    }
+  }
+
+  /** An icicle hanging from (x, y, z): three facets tapering to a point `long` below, `thick` across at the root. */
+  private icicle(x: number, y: number, z: number, long: number, thick: number): void {
+    const p: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + x;
+      p.push(x + Math.cos(a) * thick, y + Math.sin(a) * thick);
+    }
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3;
+      this.tri(p[i * 2], p[i * 2 + 1], z, p[j * 2], p[j * 2 + 1], z, x, y, z - long);
     }
   }
 
@@ -765,8 +959,50 @@ export class SnowcatMesh extends MachineMesh {
     this.box(42, -6.5, 51, 46, 6.5, 60);
     this.paint(b.lights ? SCREEN : STEEL_DEEP, b.lights ? FINISH.lamp : FINISH.plastic);
     this.quad(41.8, -5.4, 52.4, 41.8, 5.4, 52.4, 41.8, 5.4, 58.8, 41.8, -5.4, 58.8);
-    // The instruments, in a strip along the cowl under the windscreen: dials lit amber and a row of tell-tales
-    // either side, and the radio between them.
+    // From the driver's seat, the instrument panel in full (see `instruments`). From anywhere else, through the glass
+    // or the bulkhead, a strip along the cowl under the windscreen: dials lit amber and a row of tell-tales either
+    // side, and the radio between them.
+    if (inside) this.instruments(b);
+    else this.instrumentStrip(b);
+    // The wipers: parked along the foot of the screen, or part of the way through their sweep up it.
+    this.paint(INK, FINISH.rubber);
+    const sweep = b.wiper === null || b.wiper === undefined ? 0.1 : 0.1 + clamp(b.wiper, 0, 1) * 1.55;
+    for (const pivot of [-17, 5]) {
+      // Up the glass is back and up: the screen leans in to the roof.
+      const out = Math.cos(sweep) * 21;
+      const up = Math.sin(sweep) * 21;
+      this.tube([62.2, pivot, 57.8, 62.2 - up * 0.353 - 0.5, pivot + out, 57.8 + up * 0.936], [0.6, 0.5], 3);
+    }
+    for (const side of [1, -1]) {
+      this.paint(TRIM, FINISH.plastic);
+      this.box(17, side * 8 - 2.4, 50, 32, side * 8 + 2.4, 56);
+      const push = clamp(side > 0 ? b.stickLeft : b.stickRight, -1, 1) * 0.3;
+      const tx = 30 + Math.sin(push) * 7.6;
+      const tz = 56 + Math.cos(push) * 7.6;
+      this.paint(INK, FINISH.rubber);
+      this.tube([30, side * 8, 56, tx, side * 8, tz], [0.8, 1.1], 4);
+      this.sticks.set([tx, side * 8, tz + 0.6], side > 0 ? 0 : 3);
+      this.mark(side > 0 ? this.marks.stickLeft : this.marks.stickRight, tx, side * 8, tz + 0.6);
+    }
+    if (!inside) {
+      this.paint(SEAT, FINISH.cloth);
+      this.box(5.6, -9, 45, 21.6, 9, 52);
+      if (b.view === 'cabin') {
+        // Seen from the back through the bulkhead: the seat's frame, and the Lead's back in it.
+        this.paint(STEEL, FINISH.metal);
+        for (const side of [1, -1]) this.tube([6.2, side * 8.4, 52, 6.2, side * 8.4, 74], [0.7, 0.7], 4);
+        this.tube([6.2, -8.4, 74, 6.2, 8.4, 74], [0.7, 0.7], 4);
+      } else {
+        this.box(4, -9, 52, 8.4, 9, 75);
+        if (!b.low) this.box(4.6, -4.6, 75, 7.8, 4.6, 82);
+      }
+      this.paint(TRIM, FINISH.plastic);
+      this.box(9, -5, 30.4, 19, 5, 45);
+    }
+  }
+
+  /** The instrument strip as it is seen from outside the cab or from the back: simple faces, a lamp each. */
+  private instrumentStrip(b: SnowcatBuild): void {
     this.paint(TRIM, FINISH.plastic);
     for (const side of [1, -1]) this.box(53.6, side * 7.5, 56.6, 56.8, side * 21.5, 62.8);
     this.box(53.6, -7.5, 56.6, 56.8, 7.5, 60.8);
@@ -806,41 +1042,157 @@ export class SnowcatMesh extends MachineMesh {
     this.paint(STEEL, FINISH.plastic);
     this.box(53, -6.6, 58.4, 53.6, -5.4, 59.6);
     this.box(53, 5.4, 58.4, 53.6, 6.6, 59.6);
-    // The wipers: parked along the foot of the screen, or part of the way through their sweep up it.
-    this.paint(INK, FINISH.rubber);
-    const sweep = b.wiper === null || b.wiper === undefined ? 0.1 : 0.1 + clamp(b.wiper, 0, 1) * 1.55;
-    for (const pivot of [-17, 5]) {
-      // Up the glass is back and up: the screen leans in to the roof.
-      const out = Math.cos(sweep) * 21;
-      const up = Math.sin(sweep) * 21;
-      this.tube([62.2, pivot, 57.8, 62.2 - up * 0.353 - 0.5, pivot + out, 57.8 + up * 0.936], [0.6, 0.5], 3);
-    }
-    for (const side of [1, -1]) {
-      this.paint(TRIM, FINISH.plastic);
-      this.box(17, side * 8 - 2.4, 50, 32, side * 8 + 2.4, 56);
-      const push = clamp(side > 0 ? b.stickLeft : b.stickRight, -1, 1) * 0.3;
-      const tx = 30 + Math.sin(push) * 7.6;
-      const tz = 56 + Math.cos(push) * 7.6;
-      this.paint(INK, FINISH.rubber);
-      this.tube([30, side * 8, 56, tx, side * 8, tz], [0.8, 1.1], 4);
-      this.sticks.set([tx, side * 8, tz + 0.6], side > 0 ? 0 : 3);
-      this.mark(side > 0 ? this.marks.stickLeft : this.marks.stickRight, tx, side * 8, tz + 0.6);
-    }
-    if (!inside) {
-      this.paint(SEAT, FINISH.cloth);
-      this.box(5.6, -9, 45, 21.6, 9, 52);
-      if (b.view === 'cabin') {
-        // Seen from the back through the bulkhead: the seat's frame, and the Lead's back in it.
-        this.paint(STEEL, FINISH.metal);
-        for (const side of [1, -1]) this.tube([6.2, side * 8.4, 52, 6.2, side * 8.4, 74], [0.7, 0.7], 4);
-        this.tube([6.2, -8.4, 74, 6.2, 8.4, 74], [0.7, 0.7], 4);
-      } else {
-        this.box(4, -9, 52, 8.4, 9, 75);
-        if (!b.low) this.box(4.6, -4.6, 75, 7.8, 4.6, 82);
+  }
+
+  /**
+   * The instrument panel as the driver sees it. Over the cowl on the left a hooded binnacle with the two working
+   * dials, the speedometer and the rev counter, each a round black face in a steel bezel with its scale lit amber, a
+   * red band at the top of the revs and a lit needle; a row of warning lamps under them. On the right three small
+   * dials (fuel, coolant, oil), the blade's angle on a lit bar and the hour meter. In the middle the radio, its
+   * display and its knobs and preset buttons, the hand mic hung off it on its coiled lead, and the blade lamp on top.
+   * Across the cowl's face below, a row of toggle switches each with its lamp; on top of it by the glass, the
+   * inclinometer, its ball rolling with the machine.
+   */
+  private instruments(b: SnowcatBuild): void {
+    // Set down below the glass's lower edge, so all of the windscreen stays the driver's to look through.
+    this.push();
+    this.translate(0, 0, -2.6);
+    this.gauges(b);
+    this.pop();
+  }
+
+  private gauges(b: SnowcatBuild): void {
+    const lit = !!b.lights;
+    const X = 53.5;
+    const face = (y0: number, y1: number, z0: number, z1: number, colour: RGB, x = X): void => {
+      this.paint(lit ? colour : STEEL_DEEP, lit ? FINISH.lamp : FINISH.plastic);
+      this.quad(x, y0, z0, x, y1, z0, x, y1, z1, x, y0, z1);
+    };
+    // A round dial facing the driver: bezel, black face, the scale's ticks round its arc, a needle at `share`.
+    const dial = (y: number, z: number, r: number, share: number, ticks: number, red: boolean): void => {
+      const sides = b.low ? 10 : 14;
+      const at = (a: number, rr: number, x = X): [number, number, number] => [x, y + Math.cos(a) * rr, z + Math.sin(a) * rr];
+      this.paint(CHROME_DIM, FINISH.metal);
+      for (let i = 0; i < sides; i++) {
+        const a0 = (i / sides) * Math.PI * 2;
+        const a1 = ((i + 1) / sides) * Math.PI * 2;
+        const [, ya, za] = at(a0, r * 1.18, X + 0.25);
+        const [, yb, zb] = at(a1, r * 1.18, X + 0.25);
+        const [, yc, zc] = at(a1, r, X + 0.05);
+        const [, yd, zd] = at(a0, r, X + 0.05);
+        this.quad(X + 0.25, ya, za, X + 0.25, yb, zb, X + 0.05, yc, zc, X + 0.05, yd, zd);
       }
-      this.paint(TRIM, FINISH.plastic);
-      this.box(9, -5, 30.4, 19, 5, 45);
+      this.paint(DIAL_FACE, FINISH.plastic);
+      for (let i = 0; i < sides; i++) {
+        const [, ya, za] = at((i / sides) * Math.PI * 2, r, X + 0.08);
+        const [, yb, zb] = at(((i + 1) / sides) * Math.PI * 2, r, X + 0.08);
+        this.tri(X + 0.08, y, z, X + 0.08, ya, za, X + 0.08, yb, zb);
+      }
+      // The scale runs from low on the left, over the top, to low on the right as the driver sees it: +y is his left.
+      const angle = (t: number): number => Math.PI / 2 - 2.1 + 4.2 * t;
+      for (let i = 0; i <= ticks; i++) {
+        const t = i / ticks;
+        const a = angle(t);
+        const hot = red && t > 0.8;
+        this.paint(lit ? (hot ? TAIL_LIT : DIAL) : STEEL, lit ? FINISH.lamp : FINISH.plastic);
+        const long = i % 2 === 0 ? 0.3 : 0.18;
+        const [, y0, z0] = at(a, r * (0.92 - long));
+        const [, y1, z1] = at(a, r * 0.92);
+        const w = 0.08 * r;
+        this.quad(X, y0 - Math.sin(a) * w, z0 + Math.cos(a) * w, X, y1 - Math.sin(a) * w, z1 + Math.cos(a) * w, X, y1 + Math.sin(a) * w, z1 - Math.cos(a) * w, X, y0 + Math.sin(a) * w, z0 - Math.cos(a) * w);
+      }
+      const a = angle(clamp(share, 0, 1));
+      const [, ty, tz] = at(a, r * 0.86, X - 0.1);
+      const [, sy, sz] = at(a + Math.PI, r * 0.18, X - 0.1);
+      const w = 0.09 * r;
+      this.paint(lit ? NEEDLE : STEEL, lit ? FINISH.lamp : FINISH.plastic);
+      this.quad(X - 0.1, sy - Math.sin(a) * w, sz + Math.cos(a) * w, X - 0.1, sy + Math.sin(a) * w, sz - Math.cos(a) * w, X - 0.1, ty, tz, X - 0.1, ty, tz);
+      this.paint(CHROME_DIM, FINISH.metal);
+      this.box(X - 0.4, y - r * 0.12, z - r * 0.12, X - 0.1, y + r * 0.12, z + r * 0.12);
+    };
+
+    // The binnacle on the left: its housing, a hood over it, the two working dials, and a row of lamps under them.
+    this.paint(TRIM, FINISH.plastic);
+    this.box(53.6, 7.2, 56.4, 57, 21.8, 64.4);
+    this.paint(CHARCOAL, FINISH.plastic);
+    this.quad(52.2, 7.2, 64.9, 52.2, 21.8, 64.9, 57, 21.8, 64.4, 57, 7.2, 64.4);
+    for (const y of [7.2, 21.8]) this.quad(52.2, y, 64.9, 57, y, 64.4, 57, y, 62.4, 53.6, y, 62.4);
+    dial(17.7, 60.9, 2.75, b.gauge ?? 0, 12, false);
+    dial(11.4, 60.9, 2.75, b.rev ?? 0, 10, true);
+    const warn: readonly RGB[] = [TELL_GREEN, TELL_BLUE, DIAL, TAIL_LIT, TELL_GREEN, DIAL];
+    for (let i = 0; i < warn.length; i++) {
+      const y = 19.8 - i * 2.2;
+      const on = i === 0 ? lit : i === 1 ? !!b.beacon : i === 2 ? (b.bladeLamp ?? 0) === 2 : i === 4;
+      this.paint(on && lit ? warn[i] : STEEL_DEEP, on && lit ? FINISH.lamp : FINISH.plastic);
+      this.quad(X, y - 0.7, 57.2, X, y + 0.7, 57.2, X, y + 0.7, 57.9, X, y - 0.7, 57.9);
     }
+
+    // On the right: fuel, coolant and oil, the blade's angle and the hour meter.
+    this.paint(TRIM, FINISH.plastic);
+    this.box(53.6, -21.8, 56.4, 57, -7.2, 63.4);
+    this.paint(CHARCOAL, FINISH.plastic);
+    this.quad(52.6, -21.8, 63.8, 52.6, -7.2, 63.8, 57, -7.2, 63.4, 57, -21.8, 63.4);
+    dial(-10.2, 61.3, 1.55, 0.68, 4, false);
+    dial(-14.2, 61.3, 1.55, 0.46, 4, true);
+    dial(-18.2, 61.3, 1.55, 0.55, 4, false);
+    // The blade bar: lit from the bottom up as far as the blade is raised.
+    const raised = clamp(((b.blade ?? 0) + 1) / 2, 0, 1);
+    face(-21.2, -20.0, 57.2, 59.6, STEEL_DEEP);
+    face(-21.0, -20.2, 57.3, 57.3 + 2.2 * Math.max(0.1, raised), raised > 0.5 ? BLADE_UP : BLADE_DOWN, X - 0.05);
+    face(-18.6, -9.6, 57.3, 58.7, SCREEN_DIM);
+    this.paint(INK, FINISH.plastic);
+    for (let i = 0; i < 5; i++) this.quad(X - 0.05, -17.8 + i * 1.6, 57.6, X - 0.05, -16.9 + i * 1.6, 57.6, X - 0.05, -16.9 + i * 1.6, 58.4, X - 0.05, -17.8 + i * 1.6, 58.4);
+
+    // The radio in the middle: the head unit, its display with a station's name on it, two knobs and the presets.
+    this.paint(TRIM, FINISH.plastic);
+    this.box(53.6, -7.2, 56.4, 57, 7.2, 61);
+    face(-4.6, 4.6, 58.4, 60.2, RADIO_GLOW);
+    this.paint(lit ? RADIO_INK : INK, FINISH.plastic);
+    for (let i = 0; i < 7; i++) this.quad(X - 0.05, 3.6 - i * 1.1, 58.9, X - 0.05, 2.9 - i * 1.1, 58.9, X - 0.05, 2.9 - i * 1.1, 59.7, X - 0.05, 3.6 - i * 1.1, 59.7);
+    this.paint(CHROME_DIM, FINISH.metal);
+    for (const y of [-5.9, 5.9]) this.box(52.6, y - 0.8, 58.5, 53.6, y + 0.8, 60.1);
+    this.paint(STEEL, FINISH.plastic);
+    for (let i = 0; i < 6; i++) this.box(53.1, -4.4 + i * 1.5, 57, 53.6, -3.4 + i * 1.5, 57.8);
+    // The blade lamp, on top of the radio's housing where the driver cannot miss it: green up, amber down, and
+    // flashing while the rams are moving it.
+    const lamp = b.bladeLamp ?? 0;
+    this.paint(lamp === 0 ? STEEL_DEEP : lamp === 1 ? BLADE_UP : BLADE_DOWN, lamp === 0 ? FINISH.plastic : FINISH.lamp);
+    this.box(53.4, -2.8, 61, 55.4, 2.8, 62.8);
+    // The hand mic on its hook at the radio's left, its coiled lead looping down to it.
+    this.paint(INK, FINISH.rubber);
+    this.box(52.4, 7.6, 55.2, 53.4, 9.6, 58.4);
+    this.tube([53, 8.6, 55.2, 52.4, 8.2, 53.8, 53.2, 7.4, 52.6, 52.4, 6.6, 51.4, 53.2, 5.8, 50.2, 53.6, 5, 49.6], [0.3, 0.3, 0.3, 0.3, 0.3, 0.3], 3);
+
+    // The switch row along the cowl's face: a toggle and its lamp each, the lights, beacon and wipers among them on.
+    for (let i = 0; i < 8; i++) {
+      const y = (i < 4 ? 20 : -6.4) - (i % 4) * 4.2;
+      const on = lit && (i === 0 || (i === 1 && !!b.beacon) || i === 2 || i === 5);
+      this.paint(STEEL_DEEP, FINISH.plastic);
+      this.box(45.6, y - 1.2, 53.4, 46.1, y + 1.2, 55.4);
+      this.paint(CHROME_DIM, FINISH.metal);
+      this.tube([45.6, y, 54.4, 44.6, y, on ? 55.6 : 53.2], [0.28, 0.22], 3);
+      this.paint(on ? TELL_GREEN : STEEL_DEEP, on ? FINISH.lamp : FINISH.plastic);
+      this.box(45.5, y - 0.45, 55.8, 45.8, y + 0.45, 56.3);
+    }
+
+    // The inclinometer on top of the cowl by the glass: a curved tube with its ball, rolled the way the machine is.
+    const cx = 59.4;
+    const cy = -1;
+    const cz = 57.2;
+    this.paint(CHARCOAL, FINISH.plastic);
+    this.box(cx - 0.6, cy - 3.6, cz - 1.4, cx + 0.6, cy + 3.6, cz - 0.8);
+    this.paint(GLASS_TUBE, FINISH.metal);
+    const arc: number[] = [];
+    for (let i = 0; i <= 6; i++) {
+      const a = -0.9 + (1.8 * i) / 6;
+      arc.push(cx, cy + Math.sin(a) * 3.4, cz + 2.2 - Math.cos(a) * 3.4 + 1.2);
+    }
+    this.tube(arc, arc.filter((_, i) => i % 3 === 0).map(() => 0.42), 4);
+    const tilt = clamp((b.roll ?? 0) * 3, -0.85, 0.85);
+    this.paint(lit ? DIAL : INK, lit ? FINISH.lamp : FINISH.plastic);
+    const by = cy + Math.sin(tilt) * 3.4;
+    const bz = cz + 2.2 - Math.cos(tilt) * 3.4 + 1.2;
+    this.box(cx - 0.3, by - 0.32, bz - 0.32, cx + 0.3, by + 0.32, bz + 0.32);
   }
 
   /** Everything seen through: the rear cabin's windows and its door's, then the cab's own when it is seen from outside. */
@@ -878,35 +1230,105 @@ export class SnowcatMesh extends MachineMesh {
   }
 
   /**
-   * Ice on the windscreen as the driver sees it: a crust over the glass that thickens with `frost`, thickest along
-   * the frame and up under the roof, and clear only in the two fans the wipers sweep.
+   * Ice on the windscreen as the driver sees it, thickening with `frost`: a crust along the frame and up under the
+   * roof, and out of it the feathered fronds ice grows across cold glass, a stem with its barbs off either side and
+   * twigs off those, longer the harder the night. Nothing grows in the two fans the wipers sweep: the ice stops at
+   * their edge.
    */
   private frost(b: SnowcatBuild): void {
     const k = clamp(b.frost ?? 0, 0, 1);
-    const cols = b.low ? 9 : 16;
-    const rows = b.low ? 6 : 10;
     const wide = (z: number): number => (z <= 56 ? 28 : mix(28, 24, (z - 56) / 34));
-    const at = (u: number, v: number): [number, number, number] => {
-      const z = mix(56.4, 89.6, v);
-      const x = mix(63, 51, (z - 56) / 34) + 0.35;
-      return [x, mix(-wide(z), wide(z), u) * 0.985, z];
-    };
+    const z0 = 56.4;
+    const z1 = 89.6;
+    // A point on the glass from across it (y) and up it (z), set just inside it.
+    const on = (y: number, z: number): [number, number, number] => [mix(63, 51, (z - 56) / 34) + 0.35, y, z];
+    const inGlass = (y: number, z: number): boolean => z > z0 && z < z1 && Math.abs(y) < wide(z) * 0.985;
+    const clear = (y: number, z: number): boolean => inGlass(y, z) && !wiperSwept(y, z);
+    const hash = (n: number): number => ((Math.imul(n * 2654435761 + 1013904223, 2246822519) >>> 0) % 10007) / 10007;
+
+    // The crust: along the frame and under the roof, a band that widens as the ice builds.
+    this.paint(FROST_THICK, FINISH.rime);
+    const band = 1.2 + 3.4 * k;
+    const rows = b.low ? 5 : 9;
     for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        const u = (i + 0.5) / cols;
-        const v = (j + 0.5) / rows;
-        const [, y, z] = at(u, v);
-        if (wiperSwept(y, z)) continue;
-        // The ice grows in from the frame and down from the roof as the night goes on.
-        const edge = Math.min(u, 1 - u, 1 - v) * 2;
-        const grain = ((Math.imul(i * 73 + j * 151, 2654435761) >>> 0) % 1000) / 1000;
-        if (grain * 0.55 + edge * 0.7 > k * 1.1 + 0.15) continue;
-        this.paint(edge < 0.2 || grain < k * 0.4 ? FROST_THICK : FROST, FINISH.glass);
-        const [x0, y0, z0] = at(i / cols, j / rows);
-        const [x1, y1, z1] = at((i + 1) / cols, (j + 1) / rows);
-        const [, y2] = at((i + 1) / cols, j / rows);
-        const [, y3] = at(i / cols, (j + 1) / rows);
-        this.quad(x0, y0, z0, x0, y2, z0, x1, y1, z1, x1, y3, z1);
+      const za = mix(z0, z1, j / rows);
+      const zb = mix(z0, z1, (j + 1) / rows);
+      for (const side of [-1, 1]) {
+        // Ragged, but one edge: each row's inner edge meets the next one's.
+        const ragged = (n: number): number => band * (0.6 + 0.8 * hash(n * 7 + (side > 0 ? 3 : 0)));
+        const [xa] = on(0, za);
+        const [xb] = on(0, zb);
+        const ya = side * wide(za) * 0.985;
+        const yb = side * wide(zb) * 0.985;
+        this.quad(xa, ya, za, xb, yb, zb, xb, yb - side * ragged(j + 1), zb, xa, ya - side * ragged(j), za);
+      }
+    }
+    const cols = b.low ? 10 : 18;
+    for (let i = 0; i < cols; i++) {
+      const ya = mix(-wide(z1), wide(z1), i / cols) * 0.985;
+      const yb = mix(-wide(z1), wide(z1), (i + 1) / cols) * 0.985;
+      const drop = (n: number): number => band * (0.7 + 0.9 * hash(n * 13 + 5));
+      const [xt] = on(0, z1);
+      const da = drop(i);
+      const db = drop(i + 1);
+      this.quad(xt, ya, z1, xt, yb, z1, on(0, z1 - db)[0], yb, z1 - db, on(0, z1 - da)[0], ya, z1 - da);
+    }
+
+    // The fronds. A needle is one thin triangle from `a` to `b`, `w` wide at its root.
+    const needle = (ay: number, az: number, by: number, bz: number, w: number): boolean => {
+      if (!clear(by, bz) || !clear((ay + by) / 2, (az + bz) / 2)) return false;
+      const len = Math.hypot(by - ay, bz - az) || 1;
+      const ny = (-(bz - az) / len) * w * 0.5;
+      const nz = ((by - ay) / len) * w * 0.5;
+      const [xa] = on(ay, az);
+      const [xb] = on(by, bz);
+      this.tri(xa, ay - ny, az - nz, xa, ay + ny, az + nz, xb, by, bz);
+      return true;
+    };
+    // More of them as the night goes on, as well as longer.
+    const fronds = Math.ceil((b.low ? 14 : 30) * (0.3 + 0.7 * k));
+    const steps = b.low ? 3 : 4;
+    for (let f = 0; f < fronds; f++) {
+      const r = hash(f * 31 + 7);
+      // Where it roots: up either side of the frame, along under the roof, or in a bottom corner.
+      let y: number;
+      let z: number;
+      let dir: number;
+      if (f % 3 === 0) {
+        z = mix(z0 + 2, z1 - 2, r);
+        y = -wide(z) * 0.985 + band * 0.6;
+        dir = mix(-0.7, 0.7, hash(f * 5 + 1));
+      } else if (f % 3 === 1) {
+        z = mix(z0 + 2, z1 - 2, r);
+        y = wide(z) * 0.985 - band * 0.6;
+        dir = Math.PI + mix(-0.7, 0.7, hash(f * 5 + 1));
+      } else {
+        z = z1 - band * 0.6;
+        y = mix(-wide(z1), wide(z1), r) * 0.9;
+        dir = -Math.PI / 2 + mix(-0.8, 0.8, hash(f * 5 + 1));
+      }
+      const length = (3 + 7 * hash(f * 11 + 3)) * (0.35 + 0.65 * k);
+      const seg = length / steps;
+      this.paint(f % 4 === 0 ? FROST_THICK : FROST, FINISH.rime);
+      for (let s = 0; s < steps; s++) {
+        const bend = (hash(f * 17 + s) - 0.5) * 0.5;
+        dir += bend;
+        const ny = y + Math.cos(dir) * seg;
+        const nz = z + Math.sin(dir) * seg;
+        if (!needle(y, z, ny, nz, 0.55 * (1 - s / (steps + 1)))) break;
+        // Barbs off either side at each joint, shorter toward the tip, and a twig off each barb.
+        const barb = seg * (1.15 - s * 0.22);
+        for (const side of [-1, 1]) {
+          const a = dir + side * 1.0;
+          const by = ny + Math.cos(a) * barb;
+          const bz = nz + Math.sin(a) * barb;
+          if (needle(ny, nz, by, bz, 0.32) && !b.low) {
+            const t = a - side * 0.55;
+            needle(by, bz, by + Math.cos(t) * barb * 0.45, bz + Math.sin(t) * barb * 0.45, 0.2);
+          }
+        }
+        y = ny;
+        z = nz;
       }
     }
   }
@@ -936,6 +1358,13 @@ export class SnowcatMesh extends MachineMesh {
     this.tube([-45, -18.6, 50, -45.6, -18.2, 61], [0.7, 0.7], 4);
     this.paint(AMBER, FINISH.paint);
     this.tube([-42.4, -16, 50, -41.4, -15.4, 63], [0.4, 0.4], 3);
+    if (c.figures) {
+      // The people are the scene's own figures; their blankets are the machine's, over each sleeper's lap and shoulders.
+      const { seats } = cabinCast(c, b.sway);
+      let n = 0;
+      for (const seat of seats) if (seat.who === 'crew') this.blanket(b, seat.hips.x, seat.hips.y > 0 ? 1 : -1, BLANKETS[n++ % BLANKETS.length]);
+      return;
+    }
     const awake = 1 - clamp(c.tomas, 0, 1);
     // Tomas: on the right-hand bench, his right hand down on Moxie's back while she is awake.
     this.passenger(b, -30, -1, TOMAS, c.tomas, null, true, 1, awake > 0.5 ? [13, -12, -1] : null);
@@ -947,6 +1376,42 @@ export class SnowcatMesh extends MachineMesh {
       this.passenger(b, seats[i][0], seats[i][1], o, 1, BLANKETS[i % BLANKETS.length], false, i % 2 ? 1 : -1, null);
     }
     this.dog(b, -21, -2.4, 0.18, c.moxie);
+  }
+
+  /**
+   * A blanket round someone asleep on a bench (`side` 1 the left), drawn for the scene's own figure of them: over the
+   * shoulders and down the back, and a fold over the lap and the knees, with its edge turned back.
+   */
+  private blanket(b: SnowcatBuild, x: number, side: number, wrap: RGB): void {
+    const sides = b.low ? 6 : 9;
+    const s = CABIN_FIGURE.size;
+    this.push();
+    // Facing across the cabin: +x the way they face, the wall behind them, the floor at z 0.
+    this.translate(x, side * CABIN_BENCH.back, CABIN_FIGURE.floor);
+    this.rotZ(-side * Math.PI / 2);
+    this.paint(wrap, FINISH.cloth);
+    // Round the shoulders: from the seat up the back to the nape, set back so the jacket shows at the front, and a
+    // lighter stripe woven across it near the hem.
+    const light: RGB = [Math.min(1, wrap[0] * 1.3 + 0.08), Math.min(1, wrap[1] * 1.3 + 0.08), Math.min(1, wrap[2] * 1.3 + 0.08)];
+    const shawl: readonly (readonly [number, number, number, number, RGB])[] = [
+      [-3, 13.4 * s, 7 * s, 4.6 * s, wrap], [-2.8, 16 * s, 7.2 * s, 4.7 * s, wrap], [-2.7, 17.4 * s, 7.3 * s, 4.8 * s, light], [-2.4, 19.4 * s, 7.4 * s, 4.9 * s, wrap],
+      [-1.8, 26.4 * s, 7.8 * s, 5 * s, wrap], [-1, 30.6 * s, 7 * s, 4.2 * s, wrap], [-0.6, 32.6 * s, 3.6 * s, 3 * s, wrap],
+    ];
+    for (let i = 0; i < shawl.length; i++) {
+      const [cx, z, hw, hd] = shawl[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, cx, 0, z, 0, hw, 0, hd, 0, 0);
+      if (i > 0) {
+        this.paint(shawl[i][4] === light || shawl[i - 1][4] === light ? light : wrap, FINISH.cloth);
+        this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, sides);
+      }
+    }
+    this.paint(wrap, FINISH.cloth);
+    // Over the lap to the knees and hanging down the shins, its turned-back edge a shade lighter.
+    this.box(-1.5 * s, -7.8 * s, 14.4 * s, 11.6 * s, 7.8 * s, 18.4 * s);
+    this.box(9.6 * s, -7.9 * s, 6 * s, 12.2 * s, 7.9 * s, 18.2 * s);
+    this.paint([Math.min(1, wrap[0] * 1.25), Math.min(1, wrap[1] * 1.25), Math.min(1, wrap[2] * 1.25)], FINISH.cloth);
+    this.box(10.8 * s, -8.1 * s, 5.2 * s, 12.6 * s, 8.1 * s, 7.2 * s);
+    this.pop();
   }
 
   /**

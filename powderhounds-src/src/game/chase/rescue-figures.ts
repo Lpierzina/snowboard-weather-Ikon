@@ -579,6 +579,104 @@ export function sawdustFigure(dark = 0): SolidFigure {
   });
 }
 
+const GRANITE = rgb('#5f646d');
+const GRANITE_LIT = rgb('#8c919a');
+const GRANITE_DEEP = rgb('#34373e');
+const ROCK_KINDS = 5;
+
+/**
+ * A boulder of the ridge's rock band, in world units, about `size` across: angular and dark, the wind having stripped
+ * all but a rind of snow out of its lee and a cap on the flattest of its top. Five shapes, each a few lumps run together.
+ */
+export function boulderFigure(kind: number, size: number, dark = 0): SolidFigure {
+  const k = ((Math.round(kind) % ROCK_KINDS) + ROCK_KINDS) % ROCK_KINDS;
+  const S = Math.max(10, Math.round(size / 6) * 6);
+  const level = shadeLevel(dark);
+  return kept(`boulder:${k}:${S}:${level}`, () => {
+    const b = new Build();
+    const rock: Paint = (_x, _y, nz) => {
+      const t = Math.max(0, Math.min(1, (nz + 0.2) / 1.1));
+      return night(nz < -0.1 ? GRANITE_DEEP : mix(GRANITE, GRANITE_LIT, t * t), level);
+    };
+    const r = S / 2;
+    const turn = k * 1.3;
+    // The main block, sat down in the snow, and two or three lumps off it: few rings, so the faces read as facets.
+    b.blob(0, 0, r * 0.28, r, r * (0.7 + 0.06 * k), r * (0.62 + 0.05 * (k % 3)), turn * 0.2, rock, 6, 4);
+    b.blob(r * 0.55 * Math.cos(turn), r * 0.55 * Math.sin(turn), r * 0.18, r * 0.62, r * 0.5, r * 0.46, turn, rock, 5, 3);
+    if (k % 2 === 0) b.blob(-r * 0.6 * Math.cos(turn + 0.8), -r * 0.6 * Math.sin(turn + 0.8), r * 0.1, r * 0.5, r * 0.44, r * 0.36, -turn, rock, 5, 3);
+    if (k > 2) b.blob(r * 0.1, -r * 0.5, r * 0.62, r * 0.42, r * 0.36, r * 0.4, turn * 2, rock, 5, 3);
+    // What snow the wind left: a cap on top, and a tail drifted in its lee.
+    b.blob(r * 0.08, 0, r * 0.28 + r * (0.6 + 0.05 * (k % 3)), r * 0.5, r * 0.4, r * 0.12, 0, shaded(night(SNOW, level), night(SNOW_SHADE, level)), 8, 3);
+    b.blob(-r * 0.9, r * 0.2, 0.2, r * 0.8, r * 0.55, r * 0.22, 0, shaded(night(SNOW, level), night(SNOW_SHADE, level)), 8, 3);
+    return b.done();
+  });
+}
+
+const BEACON = rgb('#ffc14a');
+const BEACON_HOT = rgb('#fff1c4');
+
+/**
+ * Where to get back in: a ring of lamp-bright marks on the snow under the snowcat's door, and a chevron over it pointing
+ * down at it. Lit in its own colours, not the night's: it is meant to be seen through the storm.
+ */
+export function doorBeaconFigure(): SolidFigure {
+  return kept('door-beacon', () => {
+    const b = new Build();
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * TAU;
+      b.blob(Math.cos(a) * 15, Math.sin(a) * 15, 0.6, 2.6, 1.6, 0.8, a, plain(i % 2 ? BEACON : BEACON_HOT), 6, 3);
+    }
+    // The chevron, standing up across the way he walks to it, its point down at the ring.
+    for (const side of [-1, 1]) {
+      b.tube([0, side * 9, 30], [0, 0, 20], 1.5, 1.5, BEACON, 6);
+      b.tube([0, side * 9, 36], [0, 0, 26], 1.1, 1.1, BEACON_HOT, 6);
+    }
+    return b.done();
+  });
+}
+
+/**
+ * The cut the chain is making in a trunk of radius `r`, `k` of the way through, top down: the fresh pale wood of the
+ * kerf's two faces showing in the bark, a lip of dust on the bark either side of it. Set down where the trunk lies,
+ * turned the way it runs.
+ */
+export function kerfFigure(r: number, k: number, dark = 0): SolidFigure {
+  const R = Math.round(r);
+  const step = Math.max(1, Math.min(8, Math.round(k * 8)));
+  const level = shadeLevel(dark);
+  return kept(`kerf:${R}:${step}:${level}`, () => {
+    const b = new Build();
+    const z = R * 0.62;
+    const depth = (2 * R * step) / 8;
+    const top = z + R + 0.4;
+    // Narrower at the bottom of a round trunk than at its middle: the slot follows the trunk's own section.
+    const bottom = top - depth;
+    const mid = Math.max(bottom, z);
+    const half = Math.sqrt(Math.max(0, R * R - (mid - z) * (mid - z))) * 0.98 + 0.4;
+    b.slab(-0.9, 0.9, -half, half, bottom, top, night(WOOD, level), night(SAWDUST, level));
+    for (const side of [-1, 1]) b.blob(side * 2.2, 0, top - 0.6, 1.6, R * 0.5, 0.9, 0, plain(night(SAWDUST, level)), 6, 3);
+    return b.done();
+  });
+}
+
+/** A clod of snow thrown off the end of the blade as it carves a drift, about `size` across. */
+export function snowClodFigure(): SolidFigure {
+  return kept('snow-clod', () => {
+    const b = new Build();
+    b.blob(0, 0, 0, 5, 4.4, 3.8, 0, shaded(SNOW, SNOW_SHADE), 6, 4);
+    return b.done();
+  });
+}
+
+/** A puff of fine dust off the chain, drifting on the wind. */
+export function dustPuffFigure(): SolidFigure {
+  return kept('dust-puff', () => {
+    const b = new Build();
+    b.blob(0, 0, 0, 2.6, 2.6, 2.2, 0, plain(mix(SAWDUST, SNOW, 0.45)), 6, 4);
+    return b.done();
+  });
+}
+
 /** A chip thrown off the chain. */
 export function chipFigure(): SolidFigure {
   return kept('chip', () => {

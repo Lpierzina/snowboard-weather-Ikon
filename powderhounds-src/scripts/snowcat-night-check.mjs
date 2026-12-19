@@ -5,7 +5,8 @@
 // Tomas, the night scene and the morning's wide shot of the machine under a night of snow, the drive over the ridge,
 // the two scenes in the back of the machine (Tomas geared up with Moxie lying alert at his boots and the Lead driving,
 // and everyone asleep in the morning while the Lead gets ready), the pine down across the East Road and Tomas out with
-// the chainsaw while Moxie stays in, the second pine on the ridge in the morning,
+// the chainsaw while Moxie stays in (Tomas staying in the 3-D camera and round the machine, never through it), the rock
+// band on the ridge in the morning, driven round by the couloir,
 // the steep of the Glacier Bowl with the blade up (it runs away) and down (it is held), the valley road and the
 // results. The machine is driven by the scenario's own pilot through the fixture: no hand is on a controller here.
 // `--captures DIR` saves a picture of each step.
@@ -47,7 +48,8 @@ const state = () => page.evaluate(() => {
   const sim = window.__powderhoundsFixture; const hd = sim.hd; const c = hd.cat; const p = hd.point; const s = sim.state;
   const chase = window.__powderhounds.fieldPerformance.chase;
   return {
-    windfalls: c.windfalls.map((w) => ({ cleared: w.cleared, round: w.round })),
+    windfalls: c.windfalls.map((w) => ({ kind: w.kind, leg: w.leg, cleared: w.cleared, round: w.round, pos: { x: Math.round(w.pos.x), y: Math.round(w.pos.y) } })),
+    cabHud: !!document.querySelector('.hud--cab'), door: document.querySelector('[data-cat-door]')?.getAttribute('data-cat-door') ?? null,
     stage: hd.stage, region: hd.region, leg: c.leg, scene: c.scene?.id ?? null, blade: c.blade, groomed: c.groomed, cut: c.driftsCut, drifts: c.drifts.length, wallowed: c.wallowed,
     runaways: c.runaways, running: c.running, snowed: c.snowed, morning: c.morning, cold: c.cold, aboard: c.aboard.length, up: c.up, down: c.down,
     left: p.left, phase: p.phase, saved: p.saved, statuses: p.victims.map((v) => v.status), names: p.victims.map((v) => v.name), owner: s.control.owner, mode: s.player.mode,
@@ -56,7 +58,7 @@ const state = () => page.evaluate(() => {
     seat: window.__powderhounds.catCamera?.shown ?? null,
     turbo: c.turbo, boosts: c.boosts, heard: window.__powderhounds.heard, flakes: chase?.flakes ?? 0, sense: p.storm.sense, wind: p.storm.windKmh,
     nose: { said: s.control.moxie.interaction, clue: s.control.moxie.clue, subject: sim.noseSubject(), hud: window.__powderhounds.scentHud },
-    chase: chase && { active: chase.active, subject: chase.subject, seat: chase.seat, night: chase.night, lamp: chase.lamp, beacon: chase.beacon },
+    chase: chase && { active: chase.active, subject: chase.subject, seat: chase.seat, night: chase.night, lamp: chase.lamp, beacon: chase.beacon, figures: chase.figures },
   };
 });
 /**
@@ -131,6 +133,7 @@ await shot('s01b-aboard-tomas-and-moxie', 1800);
 st = await state();
 assert.equal(st.chase.subject, 'cat', 'shot from inside the machine');
 assert.equal(st.flakes, 0, 'no snow falls in the back of the machine');
+assert.ok(st.chase.figures >= 2, `the Lead and Tomas are drawn as solid figures in the back (${st.chase.figures})`);
 for (const name of ['cat-engine-cab', 'cab-radio']) assert.ok(st.heard.includes(name), `${name} was played in the back (${st.heard.join(', ')})`);
 await shot('s01c-aboard-the-lead-driving', 5200);
 await page.keyboard.press('Enter');
@@ -159,6 +162,8 @@ st = await state();
 assert.equal(st.seat, 'cab', 'the drive starts in the driver’s seat');
 assert.equal(st.chase.seat, 'cab');
 assert.ok(st.chase.night > 0.9 && st.chase.lamp > 0, 'night through the glass, and the lamps on the road');
+assert.ok(st.cabHud, 'in the seat the HUD steps back off the dash');
+assert.equal(await page.locator('.catdash--cab').isVisible().catch(() => false), false, 'the flat dash is not laid over the machine’s own gauges');
 assert.match(await text('.panel__note'), /driver’s seat/);
 assert.match(await text('.panel__note'), /turbo/i);
 // What was played in the seat: the diesel behind the cab, the storm through the seals, the radio on the dash.
@@ -171,6 +176,7 @@ await until(() => window.__powderhounds.catCamera?.shown === 'exterior');
 await shot('s02-east-road-blade-down');
 st = await state();
 assert.equal(st.chase.seat, 'exterior');
+assert.ok(!st.cabHud, 'outside, the HUD is all there again');
 for (const name of ['cat-engine-out', 'storm-wind']) assert.ok(st.heard.includes(name), `${name} was played (${st.heard.join(', ')})`);
 assert.ok(st.heard.indexOf('storm-wind') > st.heard.indexOf('storm-wind-cab'), 'outside, the wind is the open one');
 assert.ok(st.chase.active && st.chase.subject === 'cat', 'the camera is behind the snowcat');
@@ -218,20 +224,29 @@ st = await state();
 assert.equal(st.mode, 'foot', 'Tomas is out on foot');
 assert.ok(st.moxieAboard, 'Moxie stays in the snowcat');
 assert.match(await text('[data-cat-hud]'), /CHAINSAW/);
-await page.evaluate(async () => {
-  const { catSawPilot } = await import('/powderhounds/src/sim/snowcat-night.ts');
+await shot('s05a2-tomas-out-in-3d', 1200);
+st = await state();
+assert.ok(st.chase.active && st.chase.subject === 'lead', `Tomas out on foot stays in the 3-D camera (${st.chase.subject})`);
+assert.ok(st.door !== null, 'the HUD gives the way back to the lit door');
+const inside = await page.evaluate(async () => {
+  const { catSawPilot, inCatHull } = await import('/powderhounds/src/sim/snowcat-night.ts');
   const sim = window.__powderhoundsFixture; const c = sim.hd.cat; const s = sim.state;
+  let inside = 0;
   for (let t = 0; t < 90 * 30 && c.saw && !(c.saw.at !== null && c.saw.t > 1.2); t++) {
     const hand = catSawPilot(c, s.player.pos);
     sim.setMoveInput(hand.move);
     if (hand.act) sim.interact();
     sim.step(1 / 30);
+    if (c.saw && inCatHull(s.player.pos, c.saw.cat, c.saw.heading, 0)) inside++;
     if (t % 4 === 0) await new Promise((r) => requestAnimationFrame(r));
   }
   sim.setMoveInput({ x: 0, y: 0 });
+  return inside;
 });
+assert.equal(inside, 0, 'Tomas never walks through the machine');
 await shot('s05b-tomas-cutting', 300);
 st = await state();
+assert.ok(Number(st.door) > 0, `at the cut, the HUD says how far back the door is (${st.door})`);
 assert.ok(st.heard.includes('chainsaw-cut'), `the saw in the trunk was played (${st.heard.join(', ')})`);
 await drive('!c.saw && c.windfalls[0].cleared', 'pilot', 120);
 st = await state();
@@ -319,6 +334,8 @@ await page.keyboard.press('Enter');
 await until(() => window.__powderhoundsFixture.hd.cat.scene?.id === 'wake');
 assert.match(await text('.scene'), /First light, in the back of the snowcat/i);
 await shot('s09a-wake-everyone-asleep', 1800);
+st = await state();
+assert.ok(st.chase.figures >= 2 + Math.min(4, st.aboard), `the Lead, Tomas and the crew are solid figures in the back (${st.chase.figures})`);
 await shot('s09b-wake-the-lead-readying', 6200);
 await page.keyboard.press('Enter');
 
@@ -335,7 +352,19 @@ assert.equal(st.snow, 0, 'the storm is over');
 if (st.scene) await page.keyboard.press('Enter');
 await until(() => window.__powderhoundsFixture.hd.cat.leg === 'down');
 
-// Over the ridge on the pilot, then the steep with the blade up, and with it down.
+// Over the ridge on the pilot: the rock band across the track, driven round close by the couloir; then the steep
+// with the blade up, and with it down.
+st = await state();
+const band = st.windfalls.find((w) => w.leg === 'down');
+assert.ok(band, 'something lies across the way down');
+assert.equal(band.kind, 'rocks', 'on the ridge it is a band of rock, not a tree');
+await drive('c.windfalls.some((w) => w.kind === "rocks" && w.seen)', 'pilot');
+assert.match((await page.textContent('body')) ?? '', /Rock across the (ridge )?track/i, 'the rock band is called out on the way down');
+await shot('s12a-rock-band-on-the-ridge', 1500);
+assert.equal(await page.evaluate(() => { const i = window.__powderhoundsFixture.currentInteraction(); return i?.id === 'cat-saw' && i.ok; }), false, 'no saw is offered at the rock');
+await drive('c.windfalls.some((w) => w.kind === "rocks" && w.round)', 'pilot', 120);
+await shot('s12b-round-the-rock-band', 900);
+assert.ok((await state()).windfalls.some((w) => w.kind === 'rocks' && w.round), 'the rock band is driven round');
 await drive('s.cat.pos.x < 2500', 'pilot');
 await shot('s13-under-the-summit', 1500);
 // The seat again in the morning, and back out.
@@ -368,6 +397,8 @@ const debrief = await text('.debrief');
 assert.match(debrief, /SNOWCAT NIGHT/);
 assert.match(debrief, /Drifts cut/);
 assert.match(debrief, /Fallen trees/);
+assert.match(debrief, /The rock band/);
+assert.match(debrief, /Driven round by the couloir/);
 assert.match(debrief, /In the snowcat/);
 assert.doesNotMatch(debrief, /Flown out/);
 st = await state();

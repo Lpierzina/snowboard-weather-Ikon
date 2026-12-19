@@ -38,6 +38,7 @@ export const RIDER_CLIPS = {
   sled: [0, 15, 12],
   inspect: [0, 15, 8],
   seated: [0, 0, 0],
+  doze: [0, 0, 0],
   drive: [0, 0, 0],
 } as const;
 

@@ -190,13 +190,13 @@ export class Sound {
     sweep: GainNode; gust: GainNode; muffle: BiquadFilterNode; out: GainNode;
   } | null = null;
   private radio: { bus: GainNode; speaker: BiquadFilterNode; next: number; step: number } | null = null;
-  private saw: { sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; a: OscillatorNode; b: OscillatorNode; tone: BiquadFilterNode; body: GainNode; rasp: BiquadFilterNode; raspGain: GainNode; out: GainNode } | null = null;
+  private saw: { sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; a: OscillatorNode; b: OscillatorNode; tone: BiquadFilterNode; body: GainNode; rasp: BiquadFilterNode; raspGain: GainNode; wood: BiquadFilterNode; woodGain: GainNode; beat: OscillatorNode; swing: GainNode; hunt: GainNode; huntHigh: GainNode; out: GainNode } | null = null;
 
   /**
    * Tomas's chainsaw at a fallen tree on the Snowcat Night, set each frame (see cat-sound.ts): idling while he walks,
    * screaming and rasping while it is in the trunk. `null` shuts it off.
    */
-  setChainsaw(state: { cutting: number; far: number } | null): void {
+  setChainsaw(state: { cutting: number; far: number; through?: number } | null): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.noise) return;
     const now = ctx.currentTime;
@@ -231,21 +231,41 @@ export class Sound {
       raspGain.gain.value = 0;
       const out = ctx.createGain();
       out.gain.value = 0;
+      // The wood's chatter under the chain, from the same noise.
+      const wood = ctx.createBiquadFilter();
+      wood.type = 'bandpass';
+      wood.Q.value = 2.2;
+      const woodGain = ctx.createGain();
+      woodGain.gain.value = 0;
+      // One slow beat for the engine's unevenness: it swings the loudness (the idle's miss and catch) and hunts the
+      // note (the bog under load).
+      const beat = ctx.createOscillator();
+      beat.type = 'triangle';
+      const swing = ctx.createGain();
+      swing.gain.value = 0;
+      const hunt = ctx.createGain();
+      hunt.gain.value = 0;
+      const huntHigh = ctx.createGain();
+      huntHigh.gain.value = 0;
       a.connect(tone);
       b.connect(tone);
       tone.connect(body).connect(out);
       chain.connect(rasp).connect(raspGain).connect(out);
+      chain.connect(wood).connect(woodGain).connect(out);
+      beat.connect(swing).connect(body.gain);
+      beat.connect(hunt).connect(a.frequency);
+      beat.connect(huntHigh).connect(b.frequency);
       out.connect(this.master);
-      const sources = [a, b, chain];
-      const nodes = [...sources, tone, body, rasp, raspGain, out];
+      const sources = [a, b, chain, beat];
+      const nodes = [...sources, tone, body, rasp, raspGain, wood, woodGain, swing, hunt, huntHigh, out];
       for (const node of sources) node.start(now);
       a.onended = () => { for (const n of nodes) n.disconnect(); };
       out.gain.setTargetAtTime(1, now, 0.1);
-      this.saw = { sources, nodes, a, b, tone, body, rasp, raspGain, out };
+      this.saw = { sources, nodes, a, b, tone, body, rasp, raspGain, wood, woodGain, beat, swing, hunt, huntHigh, out };
       this.note('chainsaw');
     }
     const w = this.saw;
-    const v = sawVoice(state.cutting, state.far);
+    const v = sawVoice(state.cutting, state.far, state.through ?? 0.5);
     if (state.cutting > 0) this.note('chainsaw-cut');
     w.a.frequency.setTargetAtTime(v.note, now, 0.06);
     w.b.frequency.setTargetAtTime(v.note * 1.5, now, 0.06);
@@ -253,6 +273,12 @@ export class Sound {
     w.body.gain.setTargetAtTime(v.gain, now, 0.06);
     w.rasp.frequency.setTargetAtTime(v.rasp, now, 0.1);
     w.raspGain.gain.setTargetAtTime(v.raspGain, now, 0.05);
+    w.wood.frequency.setTargetAtTime(v.chatter, now, 0.1);
+    w.woodGain.gain.setTargetAtTime(v.chatterGain, now, 0.06);
+    w.beat.frequency.setTargetAtTime(v.burbleRate, now, 0.1);
+    w.swing.gain.setTargetAtTime(v.gain * v.burble, now, 0.08);
+    w.hunt.gain.setTargetAtTime(v.wobble, now, 0.1);
+    w.huntHigh.gain.setTargetAtTime(v.wobble * 1.5, now, 0.1);
   }
 
   /**

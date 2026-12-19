@@ -16,12 +16,14 @@
 // - the sidehill. Across a steep slope the belts lose their grip and the machine slips sideways down it while it
 //   moves; the blade, dropped, digs in and holds most of that.
 // - the windfalls. The storm brings trees down across the way: one across the East Road with the blowdown either
-//   side of it, which Tomas has to get out and cut with the chainsaw, and in the morning a pine blown across the
-//   ridge track, which can be cut or driven round its tip, on the sidehill over the Black Fang couloir.
+//   side of it, which Tomas has to get out and cut with the chainsaw. In the morning the night's wind has stripped
+//   the crest down to a band of rock across the ridge track: no saw cuts that, so it is driven round its open end,
+//   on the sidehill over the Black Fang couloir.
 //
 // Nothing here can hurt anyone. The machine cannot roll, cannot go over an edge and is never stuck for good.
 
 import { CAT_ROAD, CAT_ROAD_LINE, catRoadGap } from './cat-road';
+import { CAT_HULL } from './snowcat-ground';
 import { clamp, closestPointOnPolyline, dist, pointAlong, pointInPolygon, polylineLength } from './geometry';
 import type { Vec } from './geometry';
 import type { SlideSite, Storm } from './point-rescue';
@@ -97,14 +99,18 @@ export const CAT_NIGHT = {
     open: 0.5,
   },
   windfall: {
-    /** How far up the East Road the blowdown lies, as a share of it, and the point on the ridge the morning's pine is across. */
+    /** How far up the East Road the blowdown lies, as a share of it, and the point on the ridge the morning's rock band is across. */
     up: [0.42, 0.5] as readonly [number, number],
     ridge: { x: 2177, y: 913 },
     /** The trunk's radius, and where the saw goes in, across the way from its middle: two rounds come out between. */
     r: 10,
     cuts: [-108, 0, 108] as readonly number[],
-    /** The ridge pine's tip toward the couloir is this far off the middle of the track; its root plate is up on the crest. */
+    /**
+     * The ridge's rock band ends this far off the middle of the track toward the couloir, and runs up onto the crest
+     * the other way. It is `rocks` thick either side of its line: boulders, not a trunk.
+     */
     open: 62,
+    rocks: 30,
     far: 700,
     /** The East Road's blowdown runs into the timber either side as far as the lamps reach, and further. */
     wide: 900,
@@ -224,6 +230,8 @@ export interface CatDrift {
   dir: Vec;
   /** The blade has been through it. */
   cut: boolean;
+  /** How far through it the blade has carved, from its near end, 0..1: what is carved is a cut, the rest still lies. */
+  carved: number;
   /** The machine has driven into it with the blade up. */
   hit: boolean;
 }
@@ -232,6 +240,8 @@ export interface CatDrift {
 export interface CatWindfall {
   id: number;
   leg: 'up' | 'down';
+  /** A tree down across the way, which the saw cuts out; or a band of bare rock, which nothing cuts, only driven round. */
+  kind: 'tree' | 'rocks';
   /** Where it lies across the middle of the way, and how far along the way that is. */
   pos: Vec;
   s: number;
@@ -262,6 +272,9 @@ export interface CatSaw {
   at: number | null;
   t: number;
   out: number;
+  /** Where the machine stands while he is out, and the way it points: he walks round it, not through it. */
+  cat: Vec;
+  heading: number;
 }
 
 export interface CatNightResult {
@@ -386,7 +399,7 @@ export function plantDrifts(seed: string, attempt: number): CatDrift[] {
     const a = roadPoint(s - 20);
     const b = roadPoint(s + 20);
     const far = dist(a, b) || 1;
-    out.push({ id: out.length, s, pos: roadPoint(s), dir: { x: (b.x - a.x) / far, y: (b.y - a.y) / far }, half: rng.range(D.long[0], D.long[1]) / 2, cut: false, hit: false });
+    out.push({ id: out.length, s, pos: roadPoint(s), dir: { x: (b.x - a.x) / far, y: (b.y - a.y) / far }, half: rng.range(D.long[0], D.long[1]) / 2, cut: false, hit: false, carved: 0 });
   }
   return out;
 }
@@ -403,7 +416,7 @@ function fallen(id: number, leg: 'up' | 'down', road: readonly Vec[], at: Vec, o
   const across = { x: along.y * toward, y: -along.x * toward };
   const W = CAT_NIGHT.windfall;
   return {
-    id, leg, pos: { ...hit.point }, s: hit.along, along, across, open, far, cuts: [...W.cuts], done: W.cuts.map(() => false),
+    id, leg, kind: 'tree', pos: { ...hit.point }, s: hit.along, along, across, open, far, cuts: [...W.cuts], done: W.cuts.map(() => false),
     cleared: false, round: false, side: -1, seen: false,
   };
 }
@@ -415,13 +428,21 @@ export function plantRoadWindfall(seed: string, attempt: number): CatWindfall {
   return fallen(0, 'up', CAT_ROAD_LINE, roadPoint(ROAD_LENGTH * rng.range(W.up[0], W.up[1])), W.wide, W.wide, 1);
 }
 
-/** The pine blown across the ridge track in the night, its tip toward the Black Fang, its roots up on the crest. */
+/**
+ * The rock band across the ridge track in the morning, the night's wind having stripped the snow off it: its open end
+ * toward the Black Fang, the other up on the crest. It cannot be cut, so it is driven round, close by the couloir.
+ */
 export function plantRidgeWindfall(road: readonly Vec[]): CatWindfall {
   const W = CAT_NIGHT.windfall;
   // Away from the couloir, which is downhill of the track to the south.
   const w = fallen(1, 'down', road, W.ridge, W.open, W.far, 1);
   if (w.across.y > 0) w.across = { x: -w.across.x, y: -w.across.y };
-  return w;
+  return { ...w, kind: 'rocks', cuts: [], done: [] };
+}
+
+/** How thick what lies across the way is either side of its line: a trunk's radius, or the rock band's half-width. */
+export function windfallThick(w: CatWindfall): number {
+  return w.kind === 'rocks' ? CAT_NIGHT.windfall.rocks : CAT_NIGHT.windfall.r;
 }
 
 /** Where `p` is to a windfall: along the way from it, and across the way from its middle. */
@@ -444,7 +465,70 @@ export function windfallGap(w: CatWindfall, p: Vec): number {
   const { u, c } = windfallFrame(w, p);
   let best = Infinity;
   for (const [a, b] of windfallPieces(w)) best = Math.min(best, Math.hypot(u, c - clamp(c, a, b)));
-  return best - CAT_NIGHT.windfall.r;
+  return best - windfallThick(w);
+}
+
+/**
+ * The logs the road's fallen tree brought down with it where the stand beside the road was flattened: each across the
+ * trunk at `c`, `u` along the road from it, turned `turn` off the trunk's own line, `length` long. Solid to the
+ * machine like the trunk; off the road, so never the way through.
+ */
+export const WINDFALL_BLOWDOWN: readonly (readonly [number, number, number, number])[] = [
+  [-470, 40, 0.3, 300], [-640, -70, -0.45, 280], [-300, 120, 1.15, 210], [470, -50, -0.25, 320], [650, 80, 0.5, 260], [300, -130, -1.1, 220],
+];
+/** How thick a log of the blowdown is. */
+export const BLOWDOWN_R = 9;
+
+/** The blowdown's logs of a windfall, as their two ends: only the road's tree, whose whole stand came down. */
+export function blowdownLogs(w: CatWindfall): { a: Vec; b: Vec }[] {
+  if (w.far < CAT_NIGHT.windfall.wide) return [];
+  const yaw = Math.atan2(w.across.y, w.across.x);
+  return WINDFALL_BLOWDOWN.map(([c, u, turn, length]) => {
+    const mid = windfallPoint(w, c);
+    const at = { x: mid.x + w.along.x * u, y: mid.y + w.along.y * u };
+    const d = { x: Math.cos(yaw + turn) * length * 0.5, y: Math.sin(yaw + turn) * length * 0.5 };
+    return { a: { x: at.x - d.x, y: at.y - d.y }, b: { x: at.x + d.x, y: at.y + d.y } };
+  });
+}
+
+/** Distance from a box of half-length `l` and half-width `w` about the origin to a segment, in the box's frame. */
+function boxToSegment(a: { u: number; v: number }, b: { u: number; v: number }, l: number, w: number): number {
+  // Through it: clip the segment to the box.
+  let t0 = 0;
+  let t1 = 1;
+  const du = b.u - a.u;
+  const dv = b.v - a.v;
+  let hits = true;
+  for (const [p, q] of [[-du, a.u + l], [du, l - a.u], [-dv, a.v + w], [dv, w - a.v]] as const) {
+    if (p === 0) { if (q < 0) hits = false; continue; }
+    const r = q / p;
+    if (p < 0) t0 = Math.max(t0, r);
+    else t1 = Math.min(t1, r);
+  }
+  if (hits && t0 <= t1) return 0;
+  const toBox = (p: { u: number; v: number }): number => Math.hypot(Math.max(0, Math.abs(p.u) - l), Math.max(0, Math.abs(p.v) - w));
+  const toSeg = (pu: number, pv: number): number => {
+    const len = du * du + dv * dv || 1;
+    const t = clamp(((pu - a.u) * du + (pv - a.v) * dv) / len, 0, 1);
+    return Math.hypot(pu - (a.u + du * t), pv - (a.v + dv * t));
+  };
+  return Math.min(toBox(a), toBox(b), toSeg(l, w), toSeg(l, -w), toSeg(-l, w), toSeg(-l, -w));
+}
+
+/**
+ * How near any part of the machine, stood at `p` and pointed along `heading` (blade to hitch, belt to belt), comes
+ * to the wood of a windfall: its trunk as it still lies and the blowdown round it. 0 or less is the wood touching it.
+ */
+export function windfallHullGap(w: CatWindfall, p: Vec, heading: number): number {
+  const fx = Math.cos(heading);
+  const fy = Math.sin(heading);
+  const local = (q: Vec): { u: number; v: number } => ({ u: (q.x - p.x) * fx + (q.y - p.y) * fy, v: -(q.x - p.x) * fy + (q.y - p.y) * fx });
+  const l = CAT_HULL.length / 2;
+  const half = CAT_HULL.width / 2;
+  let best = Infinity;
+  for (const [a, b] of windfallPieces(w)) best = Math.min(best, boxToSegment(local(windfallPoint(w, a)), local(windfallPoint(w, b)), l, half) - windfallThick(w));
+  for (const log of blowdownLogs(w)) best = Math.min(best, boxToSegment(local(log.a), local(log.b), l, half) - BLOWDOWN_R);
+  return best;
 }
 
 /** A point on the trunk, `c` across the way from its middle. */
@@ -460,7 +544,7 @@ export function windfallNear(fallen: readonly CatWindfall[], p: Vec, reach: numb
     if (w.cleared) continue;
     const { c } = windfallFrame(w, p);
     // Only the stretch of it that is across the way, where cutting it opens the way.
-    if (c < w.cuts[0] - 60 || c > w.cuts[w.cuts.length - 1] + 60) continue;
+    if (w.kind === 'tree' && (c < w.cuts[0] - 60 || c > w.cuts[w.cuts.length - 1] + 60)) continue;
     const g = windfallGap(w, p);
     if (g < gap) { gap = g; best = w; }
   }
@@ -581,17 +665,26 @@ export function catNightWorld(deposit: () => readonly Vec[] | null, drift: (p: V
       const y = Math.max(b.minY + 30, Math.min(b.maxY - 30, to.y));
       return x === to.x && y === to.y ? null : { pos: { x, y }, reason: 'The edge of the mountain' };
     },
-    solid: (from, to, _heading) => {
-      if (from.x === to.x && from.y === to.y) return null;
-      const tree = standingAt(to, CAT_NIGHT.hull);
-      if (tree) return { kind: tree.kind, normal: { x: to.x - tree.x, y: to.y - tree.y } };
+    solid: (from, to, headings) => {
+      // The wood is met by the machine's own outline, the blade first, not by a ring round its middle: it stops with
+      // the blade against the trunk, not buried in it, and turning on the spot swings its corners into it too.
+      const moved = from.x !== to.x || from.y !== to.y;
+      const along = moved ? Math.atan2(to.y - from.y, to.x - from.x) : 0;
+      const hFrom = headings?.from ?? along;
+      const hTo = headings?.to ?? hFrom;
       for (const w of fallen()) {
-        const reach = CAT_NIGHT.hull;
-        if (windfallGap(w, to) < reach && windfallGap(w, from) >= reach) {
+        const into = windfallHullGap(w, to, hTo);
+        if (into >= 1) continue;
+        const was = windfallHullGap(w, from, hFrom);
+        // Already against it, it can always back off or turn away; only closer is a wall.
+        if (was > 0 ? into < was : windfallGap(w, to) < windfallGap(w, from)) {
           const { u } = windfallFrame(w, from);
-          return { kind: 'a fallen tree', normal: { x: w.along.x * Math.sign(u || -1), y: w.along.y * Math.sign(u || -1) } };
+          return { kind: w.kind === 'rocks' ? 'the rock band' : 'a fallen tree', normal: { x: w.along.x * Math.sign(u || -1), y: w.along.y * Math.sign(u || -1) } };
         }
       }
+      if (!moved) return null;
+      const tree = standingAt(to, CAT_NIGHT.hull);
+      if (tree) return { kind: tree.kind, normal: { x: to.x - tree.x, y: to.y - tree.y } };
       const shut = catGroundShut(to);
       // Ground it is already on is never a wall: it can always drive off it again.
       if (shut && !catGroundShut(from)) return { kind: shut, normal: { x: from.x - to.x, y: from.y - to.y } };
@@ -649,6 +742,8 @@ export function stepCatNight(c: CatNightState, m: SnowcatMotion, input: SnowcatD
     if (c.blade) {
       // The blade is in it: by the time the machine is through, the drift is a cut with a wall either side.
       if (c.inDrift !== open.id) notes.push({ kind: 'cut', at });
+      // The blade's edge is the front of the machine, half its length ahead of the middle.
+      open.carved = Math.max(open.carved, clamp((alongCatRoad(at) + CAT_HULL.length / 2 - (open.s - open.half)) / (2 * open.half), 0, 1));
     } else if (!open.hit) {
       open.hit = true;
       c.wallowed++;
@@ -659,6 +754,7 @@ export function stepCatNight(c: CatNightState, m: SnowcatMotion, input: SnowcatD
     const was = c.inDrift === null ? null : c.drifts[c.inDrift];
     if (was && !was.cut && c.blade && Math.abs(alongCatRoad(at) - was.s) > was.half) {
       was.cut = true;
+      was.carved = 1;
       c.driftsCut++;
     }
     c.inDrift = null;
@@ -667,6 +763,7 @@ export function stepCatNight(c: CatNightState, m: SnowcatMotion, input: SnowcatD
   // (Its far end, that is: at the near end the blade has only just met it.)
   if (open && c.blade && alongCatRoad(at) - open.s > open.half - 6) {
     open.cut = true;
+    open.carved = 1;
     c.driftsCut++;
     c.inDrift = null;
   }
@@ -766,10 +863,11 @@ export function catPilot(c: CatNightState, m: SnowcatMotion, world: SnowcatWorld
     const f = windfallFrame(w, at);
     if (f.u > -420 && f.u < 40 && Math.abs(f.c) < 320) ahead = w;
   }
-  const round = !!ahead && !!how.round && ahead.open < W.wide;
+  // Rock is always driven round: there is nothing else to do with it.
+  const round = !!ahead && (!!how.round || ahead.kind === 'rocks') && ahead.open < W.wide;
   if (ahead && round) {
     const f = windfallFrame(ahead, at);
-    const wide = -(ahead.open + W.r + CAT_NIGHT.hull + 34);
+    const wide = -(ahead.open + windfallThick(ahead) + CAT_HULL.width / 2 + 46);
     const by = f.u < -200 ? windfallPoint(ahead, wide * Math.min(1, (420 + f.u) / 220)) : windfallPoint(ahead, wide);
     aim = { x: by.x + ahead.along.x * Math.max(f.u + 130, -60), y: by.y + ahead.along.y * Math.max(f.u + 130, -60) };
   }
@@ -787,8 +885,9 @@ export function catPilot(c: CatNightState, m: SnowcatMotion, world: SnowcatWorld
   const end = dist(at, c.road[c.road.length - 1]);
   let throttle = Math.abs(turn) > 1.1 ? 0.25 : end < 160 ? 0.35 : 1;
   if (ahead && !round) {
-    const gap = windfallGap(ahead, at) - CAT_NIGHT.hull;
-    if (gap < 46) return { input: { steer, throttle: 0, brake: 1 }, blade, stop: true };
+    // Short of it by the blade, not by the middle of the machine.
+    const gap = windfallHullGap(ahead, at, m.heading);
+    if (gap < 30) return { input: { steer, throttle: 0, brake: 1 }, blade, stop: true };
     throttle = Math.min(throttle, 0.25 + gap / 300);
   }
   // Round the tip on the sidehill it goes slowly, the blade dug in.
@@ -809,6 +908,60 @@ export function sawMarkNear(w: CatWindfall, side: number, at: Vec): number | nul
   return null;
 }
 
+/** How far round the machine's box a man on foot keeps: his own width, and a hand off the paint. */
+export const CAT_FOOT_PAD = 9;
+
+/** A point in the machine's own frame: `u` forward from the middle of the hull, `v` across it. */
+function hullFrame(p: Vec, at: Vec, heading: number): { u: number; v: number } {
+  const fx = Math.cos(heading);
+  const fy = Math.sin(heading);
+  const dx = p.x - at.x;
+  const dy = p.y - at.y;
+  return { u: dx * fx + dy * fy, v: -dx * fy + dy * fx };
+}
+
+function fromHullFrame(u: number, v: number, at: Vec, heading: number): Vec {
+  const fx = Math.cos(heading);
+  const fy = Math.sin(heading);
+  return { x: at.x + fx * u - fy * v, y: at.y + fy * u + fx * v };
+}
+
+/** Whether a point is inside the machine stood at `at`, blade to hitch and belt to belt, with `pad` round it. */
+export function inCatHull(p: Vec, at: Vec, heading: number, pad = CAT_FOOT_PAD): boolean {
+  const { u, v } = hullFrame(p, at, heading);
+  return Math.abs(u) < CAT_HULL.length / 2 + pad && Math.abs(v) < CAT_HULL.width / 2 + pad;
+}
+
+/** The machine is solid to a man on foot: a point inside its box is put back out at the nearest side of it. */
+export function outOfCatHull(p: Vec, at: Vec, heading: number, pad = CAT_FOOT_PAD): Vec {
+  const { u, v } = hullFrame(p, at, heading);
+  const l = CAT_HULL.length / 2 + pad;
+  const w = CAT_HULL.width / 2 + pad;
+  if (Math.abs(u) >= l || Math.abs(v) >= w) return p;
+  // A hair past the side, so that it reads as out however the sum rounds.
+  return l - Math.abs(u) < w - Math.abs(v) ? fromHullFrame(Math.sign(u || 1) * (l + 0.01), v, at, heading) : fromHullFrame(u, Math.sign(v || 1) * (w + 0.01), at, heading);
+}
+
+/** Where to walk next to get from one side of the machine to the other: straight there, or round the nearest corner of it. */
+export function roundCatHull(from: Vec, to: Vec, at: Vec, heading: number): Vec {
+  const clear = (a: Vec, b: Vec): boolean => {
+    for (let i = 1; i < 24; i++) if (inCatHull({ x: a.x + ((b.x - a.x) * i) / 24, y: a.y + ((b.y - a.y) * i) / 24 }, at, heading, CAT_FOOT_PAD + 2)) return false;
+    return true;
+  };
+  if (clear(from, to)) return to;
+  const a = hullFrame(from, at, heading);
+  const b = hullFrame(to, at, heading);
+  const l = CAT_HULL.length / 2 + CAT_FOOT_PAD + 14;
+  const w = CAT_HULL.width / 2 + CAT_FOOT_PAD + 14;
+  // Beside the machine and going to its front or back: along the side to the corner. In front or behind and going to
+  // a side: across the end to the corner on that side.
+  const beside = Math.abs(a.v) >= CAT_HULL.width / 2 + CAT_FOOT_PAD;
+  const corner = beside ? fromHullFrame(Math.sign(b.u || 1) * l, Math.sign(a.v || 1) * w, at, heading) : fromHullFrame(Math.sign(a.u || 1) * l, Math.sign(b.v || 1) * w, at, heading);
+  if (clear(from, corner)) return corner;
+  // Round the other way: along the end he is at first.
+  return fromHullFrame(Math.sign(a.u || 1) * l, Math.sign(a.v || 1) * w, at, heading);
+}
+
 /** What Tomas does with the saw, for the tests and for a hand that asks: to each cut in turn, then back to the door. */
 export function catSawPilot(c: CatNightState, at: Vec): { move: Vec; act: boolean } {
   const saw = c.saw;
@@ -820,17 +973,23 @@ export function catSawPilot(c: CatNightState, at: Vec): { move: Vec; act: boolea
   const reach = (next >= 0 ? CAT_NIGHT.windfall.mark : CAT_NIGHT.windfall.door) * 0.5;
   const gap = dist(at, target);
   if (gap <= reach) return { move: still, act: true };
-  return { move: { x: (target.x - at.x) / gap, y: (target.y - at.y) / gap }, act: false };
+  const next2 = roundCatHull(at, target, saw.cat, saw.heading);
+  const to = dist(at, next2);
+  return { move: { x: (next2.x - at.x) / to, y: (next2.y - at.y) / to }, act: false };
 }
 
 /** In words, for the panel: what the hill and the snow are doing to the machine. */
 export function catWords(c: CatNightState, m: SnowcatMotion | null): string {
   if (!m) return 'Parked, engine running';
   if (c.saw) return c.saw.at !== null ? 'Tomas has the saw in the trunk' : 'Stopped: Tomas is out with the saw';
-  if (windfallNear(c.windfalls, { x: m.x, y: m.y }, 120)) return Math.abs(m.speed) < 4 ? 'A tree across the way: send Tomas out (E)' : 'A tree across the way: stop';
+  // As far off as the saw is offered: the pilot stops with the blade, not the middle of the machine, at the trunk.
+  const near = windfallNear(c.windfalls, { x: m.x, y: m.y });
+  if (near?.kind === 'tree') return Math.abs(m.speed) < 4 ? 'A tree across the way: send Tomas out (E)' : 'A tree across the way: stop';
+  if (near?.kind === 'rocks') return 'Rock across the track: round its end on the Fang side, blade down, nose uphill';
+  // A runaway first: it is the faster danger, and dropping the blade is the answer to a slip as well.
+  if (c.running) return 'Running away! Drop the blade';
   if (c.slip > 0.15) return c.blade ? 'Slipping off the sidehill: steer up it' : 'Slipping off the sidehill: blade down, steer up it';
   if (c.inDrift !== null) return c.blade ? 'Cutting through a drift' : 'Wallowing in a drift: drop the blade';
-  if (c.running) return 'Running away! Drop the blade';
   if (c.slide > 0.05) return 'The hill has it: blade or brake';
   if (m.grade > CAT_NIGHT.hill.hold && !c.blade && m.speed > 1) return 'Steep: belts will slide, use the blade';
   return c.blade ? (c.leg === 'up' ? 'Blade down, grooming' : 'Blade down, holding the hill') : 'Blade up';

@@ -1032,8 +1032,8 @@ export function radioHint(state: PointState): { name: string; rank: number; word
   return { name: r.name, rank, words };
 }
 
-/** Where each of them is in the rescue, in a few words. */
-export function victimWords(v: Victim, rescuers: Record<RescuerId, Rescuer>): string {
+/** Where each of them is in the rescue, in a few words. `to` is where they are taken out to: the aircraft or the snowcat. */
+export function victimWords(v: Victim, rescuers: Record<RescuerId, Rescuer>, to: 'aircraft' | 'snowcat' = 'aircraft'): string {
   const who = (id: RescuerId | null): string => (id === 'lead' ? 'the Lead' : id === 'tomas' ? 'Tomas' : 'nobody yet');
   switch (v.status) {
     case 'buried': return 'Not found';
@@ -1044,8 +1044,8 @@ export function victimWords(v: Victim, rescuers: Record<RescuerId, Rescuer>): st
     }
     case 'out': return `Out of the snow · ${who(v.by)} packing the sled`;
     case 'sled': return `On ${rescuers.lead.carrying === v.id ? 'the Lead’s' : 'Tomas’s'} sled`;
-    case 'staged': return 'At the landing site';
-    case 'saved': return 'Flown out';
+    case 'staged': return to === 'snowcat' ? 'At the snowcat' : 'At the landing site';
+    case 'saved': return to === 'snowcat' ? 'In the snowcat' : 'Flown out';
     case 'lost': return 'Not reached';
   }
 }

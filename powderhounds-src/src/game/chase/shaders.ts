@@ -351,8 +351,10 @@ void main() {
   vec3 v = normalize(vView);
   // Panels, skis and the flap are single sheets: whichever side is seen is the lit one.
   if (dot(n, v) < 0.0) n = -n;
-  float gloss = clamp(vPaint.a, 0.0, 1.0);
   float lamp = step(1.5, vPaint.a);
+  // Ice on the glass: matt, and lit partly by its own pale colour, the way rime catches the dash glow in the dark.
+  float rime = step(1.2, vPaint.a) * (1.0 - lamp);
+  float gloss = mix(clamp(vPaint.a, 0.0, 1.0), 0.12, rime);
   vec3 paint = vPaint.rgb;
   float over = vLocal.z - dot(uPlane.xy, vLocal.xy) - uPlane.z;
   // Clumps a hand across, soft at the edges: a checker of single cells reads as noise on a ski a few pixels wide.
@@ -375,7 +377,8 @@ void main() {
   float rim = pow(1.0 - max(0.0, dot(n, v)), 3.0);
   vec3 lit = paint * (sky + bounce + sun * direct) + vec3(1.0, 0.95, 0.86) * shine * 0.6 + sky * rim * gloss * 0.22;
   lit = mix(lit, vPaint.rgb, lamp);
-  float alpha = mix(1.0, clamp(0.30 + rim * 0.4 + shine, 0.0, 0.92), uPack.z);
+  lit = mix(lit, lit * 0.55 + vPaint.rgb * 0.42, rime);
+  float alpha = mix(1.0, mix(clamp(0.30 + rim * 0.4 + shine, 0.0, 0.92), 0.8, rime), uPack.z);
   frag = vec4(air(lit, vDist) * alpha, alpha);
 }
 `;

@@ -186,6 +186,13 @@ export class DogMesh {
         tail = -0.2 + 0.5 * Math.abs(pose.ride.lean) / 0.42;
         wag = 0.12;
       }
+    } else if (gait === 'down') {
+      // On her chest, the sphinx: forelegs out in front, hindquarters folded under her, head up and watching, and
+      // her flanks going with her breathing.
+      hip = 7.4; chest = 9.6 + Math.sin(t * 1.7) * 0.25 * calm; neck = 1.05; nod = -0.3; tail = -0.05; wag = 0.04;
+    } else if (gait === 'sleep') {
+      // Asleep: lower still, her head down along her forelegs with her chin on her paws, breathing slow.
+      hip = 6.4; chest = 7.4 + Math.sin(t * 1.1) * 0.35 * calm; neck = -0.12; nod = -0.62; tail = -0.05; wag = 0;
     } else if (gait === 'dig') {
       // Forequarters down in a bow and hindquarters up and braced, her nose at the hole and her tail going.
       hip = 18.9; chest = 13.8; neck = -0.42; nod = -1.0; tail = 0.5; wag = 0.85;
@@ -258,6 +265,10 @@ export class DogMesh {
         footX -= 1.6;
       } else if (gait === 'sit' && !fore) {
         footX = -4.6;
+      } else if (gait === 'down' || gait === 'sleep') {
+        // Elbows down on the floor under her shoulders and the forearms flat out in front of her; hind feet drawn up
+        // under her belly.
+        footX = fore ? PAW.fore + (gait === 'sleep' ? 1.2 : 2.1) : HIP.x + 7.5;
       }
       let footZ = ground(footX, side * PAW.side) + raise;
       if (this.air > 0.001) {
@@ -279,8 +290,9 @@ export class DogMesh {
       this.leg(jointX, jointZ, footX, footZ, side, fore);
     }
 
-    this.headAndNeck(chestZ, t, calm, gait === 'bark', gait === 'run' || gait === 'sprint' || gait === 'bound' || gait === 'climb');
-    this.brush(spine(-13.6) + 1.6, t, wag * calm, gait === 'sit' ? mid + 1.4 : -Infinity);
+    this.headAndNeck(chestZ, t, calm, gait === 'bark', gait === 'run' || gait === 'sprint' || gait === 'bound' || gait === 'climb', gait === 'sleep');
+    const lying = gait === 'down' || gait === 'sleep';
+    this.brush(spine(-13.6) + 1.6, t, wag * calm, gait === 'sit' ? mid + 1.4 : lying ? mid + 1.2 : -Infinity);
 
     this.extent.front = this.nose.x;
     this.extent.top = Math.max(chestZ, hipZ) + 20 + this.lift;
@@ -375,7 +387,7 @@ export class DogMesh {
    * round nose pad, dark brown eyes set in the fur, pricked ears with their lighter insides, and a lower jaw that
    * drops to show her tongue when she pants at a run or barks.
    */
-  private headAndNeck(chestZ: number, t: number, calm: number, barking: boolean, panting: boolean): void {
+  private headAndNeck(chestZ: number, t: number, calm: number, barking: boolean, panting: boolean, asleep = false): void {
     const baseX = 11.6;
     const baseZ = chestZ + 2.2;
     const neck = this.neck;
@@ -463,9 +475,14 @@ export class DogMesh {
       const oy = side * EYE.look[1];
       const oz = az * EYE.look[0] + uz * EYE.look[2];
       const eye = (k: number): [number, number, number] => [ex + ox * k, ey + oy * k, ez + oz * k];
-      this.tube([...eye(-0.8), ...eye(0.08), ...eye(0.2), ...eye(0.27), ...eye(0.29)], [0.95, 0.9, 0.7, 0.36, 0.04], SIDES, [INK, INK, EYE_BROWN, INK, INK]);
-      const [gx, gy, gz] = eye(0.3);
-      this.tube([gx + ux * 0.3, gy, gz + uz * 0.3, gx + ux * 0.3 + ox * 0.07, gy + oy * 0.07, gz + uz * 0.3 + oz * 0.07], [0.2, 0.03], 4, [GLINT, GLINT]);
+      if (asleep) {
+        // Shut: the lid closed over it, a line of dark lashes along the fur.
+        this.tube([...eye(-0.8), ...eye(0.06), ...eye(0.16)], [0.95, 0.92, 0.5], SIDES, [MASK, MASK, INK]);
+      } else {
+        this.tube([...eye(-0.8), ...eye(0.08), ...eye(0.2), ...eye(0.27), ...eye(0.29)], [0.95, 0.9, 0.7, 0.36, 0.04], SIDES, [INK, INK, EYE_BROWN, INK, INK]);
+        const [gx, gy, gz] = eye(0.3);
+        this.tube([gx + ux * 0.3, gy, gz + uz * 0.3, gx + ux * 0.3 + ox * 0.07, gy + oy * 0.07, gz + uz * 0.3 + oz * 0.07], [0.2, 0.03], 4, [GLINT, GLINT]);
+      }
       // Cheek ruff: the tuft of longer coat behind her jaw.
       const [c0x, c0z] = at(-0.4, -1.2);
       const [c1x, c1z] = at(-2.2, -2.4);

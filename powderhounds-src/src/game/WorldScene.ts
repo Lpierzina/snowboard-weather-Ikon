@@ -73,7 +73,7 @@ import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
 import { towStrap } from '../sim/snowmobile-recovery';
 import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
-import { SNOWCAT, wiperSweep, type SnowcatPose } from './chase/snowcat';
+import { CABIN_FIGURE, SNOWCAT, cabinCast, snowcatPoint, wiperSweep, type SnowcatPose } from './chase/snowcat';
 import type { MapMachines } from './terrain3d/vehicles';
 import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses';
 import { CharacterAtlas } from './characters/atlas';
@@ -754,6 +754,8 @@ export class WorldScene extends Phaser.Scene {
    * `blade`, `door`, `suspension`, `impact`. Null leaves the pose as the shared state alone gives it.
    */
   catPose: Partial<SnowcatPose> | null = null;
+  /** In a scene in the back of the snowcat: the machine as this frame draws it, and who is aboard where. */
+  private cabinAboard: { cat: Pick<SnowcatPose, 'x' | 'y' | 'heading' | 'pitch' | 'roll'> & { ground: number }; cast: ReturnType<typeof cabinCast> } | null = null;
   /** Where the dome lamp's light is laid in a scene in the back of the snowcat, or null outside one. */
   private cabinLamp: { x: number; y: number; h: number } | null = null;
   private chaseSheet = -1;
@@ -1108,6 +1110,9 @@ export class WorldScene extends Phaser.Scene {
     // or the view from outside. The Lead's is what is on screen again when they step down.
     // A scene of the Snowcat Night is shot from outside the machine, whatever camera the driver had picked.
     if (s.player.mode === 'snowcat') return this.app.catCamera === 'above' && !s.heliDrop?.cat?.scene ? null : 'cat';
+    // Tomas out with the chainsaw is followed on foot in the same 3-D picture the machine was driven in, whichever
+    // camera the Lead had: only the view from above, picked for the snowcat, keeps the map.
+    if (s.heliDrop?.cat?.saw) return this.app.catCamera === 'above' ? null : 'lead';
     const chair = this.leadTransit?.id === 'summit-express' ? this.leadTransit.passenger : null;
     const chairView = !!s.dayOff && !!chair && chair.elapsed > 1.2;
     if (s.dayOff && !chair && s.dayOff.stage === 'base' && dist(s.player.pos, LIFTS['summit-express'].base) < 100) return null;
@@ -1221,6 +1226,7 @@ export class WorldScene extends Phaser.Scene {
     // What the rules know of how the machine is moving goes onto its pose: the belts, the lean, the dash.
     const moving = s.player.mode === 'snowcat' ? catMotion(s) : null;
     let catPose: Partial<SnowcatPose> | null = null;
+    this.cabinAboard = null;
     if (moving) {
       catPose = {};
       if (moving.speed !== undefined) catPose.speed = moving.speed;
@@ -1262,12 +1268,14 @@ export class WorldScene extends Phaser.Scene {
         const morning = id === 'wake';
         this.catPose = {
           ...catPose, view: 'cabin', operator: 'lead', rearDoor: 0,
-          cabin: { tomas: morning ? 1 : 0, moxie: morning ? 1 : 0, crew: morning ? [...night.aboard] : [], lead: morning ? 'readying' : 'driving' },
+          cabin: { tomas: morning ? 1 : 0, moxie: morning ? 1 : 0, crew: morning ? [...night.aboard] : [], lead: morning ? 'readying' : 'driving', figures: true },
         };
         const poses = this.machinePoses(chase.ground);
         chase.renderer.poseMachines(poses.snowcats, poses.rescueSleds, this.animT, [s.cat.pos.x, s.cat.pos.y, 0], poses.aircraft);
         const actor = chase.renderer.machines.snowcat('cat');
         if (actor) shot = cabinShot(id, k, actor, reduced);
+        // Everyone in the back is drawn solid, Moxie and the people as they are on the snow, where the machine seats them.
+        this.cabinAboard = actor && this.catPose.cabin ? { cat: actor, cast: cabinCast(this.catPose.cabin) } : null;
       }
       // The dome lamp in the back: its light is laid a little ahead of the camera, over whoever is in the shot.
       this.cabinLamp = shot && isCabinScene(id) ? { x: shot.eye[0] + shot.forward[0] * 30, y: shot.eye[1] + shot.forward[1] * 30, h: shot.eye[2] + shot.forward[2] * 30 } : null;
@@ -1590,7 +1598,8 @@ export class WorldScene extends Phaser.Scene {
     const base = rack?.z ?? ground(m.pos.x, m.pos.y);
     const heading = rack && pose ? pose.heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
     // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
-    const solid = (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
+    // In the back of the snowcat she is drawn where the machine has her (below), not where the map has her.
+    const solid = !this.cabinAboard && (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
     // Over the snow in a leap, or under it (negative) in a dive: the solid dog is drawn there, and the snow hides her.
     const jump = m.height ?? (played ? d.jumpHeight : 0);
     const rideDt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
@@ -1618,6 +1627,20 @@ export class WorldScene extends Phaser.Scene {
         }, rideDt, reduced)) : null,
       });
     }
+    // In the back of the snowcat she is the same Moxie she is on the snow, lying on its floor: up and watching
+    // through the night, asleep with her chin on her paws in the morning.
+    const aboard = this.cabinAboard;
+    let cabinDog: { x: number; y: number; ground: number; heading: number; shadow: number; mesh: typeof chase.mesh } | null = null;
+    if (aboard) {
+      const { cat, cast } = aboard;
+      const spot = snowcatPoint(cat, cat.ground, cast.dog.at);
+      const facing = cat.heading - cast.dog.yaw;
+      chase.mesh.build({
+        gait: cast.dog.gait, phase: 0, speed: 0, jump: 0, rise: 0, time: this.animT, heading: facing, reduced,
+        ground: () => 0, scale: CABIN_FIGURE.size, trick: null, ears: 0, ride: null,
+      });
+      cabinDog = { x: spot.x, y: spot.y, ground: spot.z, heading: facing, shadow: 0, mesh: chase.mesh };
+    }
     // The riders' picture is repainted as they change pose: it goes across again whenever it has been.
     if (this.chaseSheet < 0 || this.characters.info().painted > 0) {
       this.chaseSheet = 1;
@@ -1636,7 +1659,7 @@ export class WorldScene extends Phaser.Scene {
       flownPose.x = e.x; flownPose.y = e.y; flownPose.heading = e.heading; flownPose.agl = e.agl;
     }
     const resort = chase.region === 'resort';
-    this.mirrorScene(chase, solid, at, pose ? (mounted ? 'ridden' : 'parked') : null);
+    this.mirrorScene(chase, solid || !!this.cabinAboard, at, pose ? (mounted ? 'ridden' : 'parked') : null);
 
     const cos = Math.cos(heading);
     const sin = Math.sin(heading);
@@ -1667,7 +1690,7 @@ export class WorldScene extends Phaser.Scene {
       flakeSize: blizzard.size * (catStorm && cat ? 2.3 : 1),
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
       subject: { x: at.x, y: at.y, h: craft ? ground(at.x, at.y) + craft.agl : cat ? ground(at.x, at.y) + SNOWCAT.bound.height : lead ? ground(at.x, at.y) + 35 * FIGURE.follow : base + 16 * FIGURE.follow, through: !craft && !cat && !lead },
-      dog: { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
+      dog: cabinDog ?? { x: rack?.x ?? m.pos.x, y: rack?.y ?? m.pos.y, ground: base, heading, shadow: solid && !sledDog && jump > -2 ? Math.max(0.25, 1 - Math.max(0, jump) * 0.12) : 0, mesh: solid ? chase.mesh : null },
       scent: { x: m.pos.x + cos * nose, y: m.pos.y + sin * nose, strength: played && solid ? clamp(d.clue, 0, 1) : 0 },
       dig: { x: m.pos.x + cos * 13 * FIGURE.follow * FIGURE.dog, y: m.pos.y + sin * 13 * FIGURE.follow * FIGURE.dog, progress: played && solid ? clamp(d.digProgress, 0, 1) : 0 },
       overlay: chase.overlay,
@@ -1834,6 +1857,22 @@ export class WorldScene extends Phaser.Scene {
     }
     // What stands and lies on the snow of a rescue, and the Lead's flags on her day off: solid as well, each in
     // place of its painted figure, so a flag is not a card turned to the lens and a patient is somebody lying there.
+    // In the back of the snowcat: the Lead at the sticks, Tomas and the crew on the benches, built as they are on
+    // the snow, each set down so their hips are on the seat the machine has for them.
+    const aboard = this.cabinAboard;
+    if (aboard) {
+      for (const seat of aboard.cast.seats) {
+        const look: RiderLook = seat.who === 'crew' ? seat.crew ?? 0 : seat.who;
+        const facing = aboard.cat.heading - seat.yaw;
+        const shape = { look, gear: 'foot' as const, angle: rig.screenAngle(facing), pose: seat.pose, phase: 0, lean: 0 };
+        const hips = riderJoints(look, 'foot', 0, seat.pose, 0, 0).hips;
+        const size = CABIN_FIGURE.size;
+        const spot = snowcatPoint(aboard.cat, aboard.cat.ground, seat.hips);
+        const c = Math.cos(facing);
+        const sn = Math.sin(facing);
+        figures.add(shape, spot.x - (hips.x * c - hips.y * sn) * size, spot.y - (hips.x * sn + hips.y * c) * size, spot.z - hips.z * size, size, turn);
+      }
+    }
     const stood = this.stoodSolid;
     stood.clear();
     this.rescueSolids = 0;
@@ -3142,7 +3181,7 @@ export class WorldScene extends Phaser.Scene {
         seen: (facing) => this.seenFacing(facing),
       });
       const cat = wild ? app.heli?.hd.cat ?? null : null;
-      this.pointView.sync({ point, cat, saw: cat?.saw ? { pos: app.sim.state.player.pos, facing: app.sim.state.player.facing } : null, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion || app.holdLights });
+      this.pointView.sync({ point, cat, saw: cat?.saw ? { pos: app.sim.state.player.pos, facing: app.sim.state.player.facing } : null, snowcat: cat ? app.sim.state.cat.motion ?? null : null, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion || app.holdLights });
       app.perf.point = { ...this.pointView.drawn, ground: wild && point.inSight, solid: this.chasing ? this.rescueSolids : 0 };
     } else if (this.pointView) {
       this.pointView.clear();
