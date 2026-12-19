@@ -140,6 +140,7 @@ export function catDebrief(sim: HeliDropSim): string {
       <div><dt>Fastest</dt><dd>${kmh(r.topSpeed)} km/h</dd></div>
       <div><dt>Fallen trees</dt><dd data-cat-windfalls>${r.windfallsCut} cut out</dd></div>
       ${r.windfallsRound ? '<div><dt>The rock band</dt><dd data-cat-rocks>Driven round by the couloir</dd></div>' : ''}
+      ${r.cliffsRound ? `<div><dt>Cliff bands</dt><dd data-cat-cliffs>${r.cliffsRound} gone round through the trees</dd></div>` : ''}
       <div><dt>Close calls</dt><dd data-cat-brinks>${r.brinks ? `${r.brinks} against the edge on the sidehill` : 'None'}</dd></div>
     </dl><p class="panel__note">The slide stops in one of two places under the East Col, the four lie in different places under it every time, and the drifts and the blowdown move.</p></section>`;
 }

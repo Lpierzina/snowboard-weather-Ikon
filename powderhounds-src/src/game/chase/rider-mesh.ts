@@ -83,10 +83,10 @@ export class FigureBatch implements SolidSink {
   /**
    * A mesh built already, in its own space with +x the way it faces (chase/squirrel-mesh.ts): set down at (x, y, z)
    * on the map, `size` world units to one of its own, turned `turn` round from the map's east. Nine floats a vertex,
-   * as here. False when there is no room left for it.
+   * as here. False when there is no room left for it, keeping `reserve` vertices free for what is added after it.
    */
-  addMesh(data: Float32Array, count: number, x: number, y: number, z: number, size: number, turn: number): boolean {
-    if (this.count + count > FIGURE_MAX_VERTICES - 9000) return false;
+  addMesh(data: Float32Array, count: number, x: number, y: number, z: number, size: number, turn: number, reserve = 0): boolean {
+    if (this.count + count > FIGURE_MAX_VERTICES - 9000 - reserve) return false;
     const started = performance.now();
     const ox = x - this.base.x;
     const oy = y - this.base.y;

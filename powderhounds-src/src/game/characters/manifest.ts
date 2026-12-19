@@ -40,6 +40,7 @@ export const RIDER_CLIPS = {
   seated: [0, 0, 0],
   doze: [0, 0, 0],
   drive: [0, 0, 0],
+  saw: [0, 15, 8],
 } as const;
 
 export const DOG_CLIPS = {
@@ -62,7 +63,7 @@ const human = { source: 'src/game/characters/rider-art.ts', lod: ['rig', 'map-ic
 export const CHARACTERS = {
   lead: { ...human, id: 'lead', role: 'patrol-lead', appearance: 'red-rescue', equipment: ['foot', 'ski', 'board', 'snowmobile', 'snowcat'], clips: ['stand', 'walk', 'ready', 'ride', 'tuck', 'push', 'kick', 'air', 'turn', 'carve', 'brake', 'stop', 'regroup', 'assist', 'probe', 'shovel', 'fall', 'recover', 'sled', 'inspect', 'drive'] },
   moxie: { id: 'moxie', role: 'rescue-dog', appearance: 'sable-orange-harness', equipment: ['harness'], source: 'src/game/characters/dog-art.ts', clips: DOG_CLIPS, lod: ['rig', 'map-icon'] },
-  tomas: { ...human, id: 'tomas', role: 'patrol-support', appearance: 'blue-technical-patrol', equipment: ['foot', 'snowmobile', 'rescue-sled'], clips: ['stand', 'walk', 'radio', 'inspect', 'assist', 'sled', 'drive'] },
+  tomas: { ...human, id: 'tomas', role: 'patrol-support', appearance: 'blue-technical-patrol', equipment: ['foot', 'snowmobile', 'rescue-sled'], clips: ['stand', 'walk', 'radio', 'inspect', 'assist', 'sled', 'drive', 'saw'] },
   ines: { ...human, id: 'ines', role: 'snowcat-operator', appearance: 'amber-operations', equipment: ['foot', 'snowcat'], clips: ['seated', 'drive'] },
   // Runtime IDs, equipment and the outfit index come from the scenario or lift-line state.
   guest: { ...human, id: 'guest', role: 'guest-rider', appearance: 'outfit-0..9', equipment: ['foot', 'ski', 'board'], clips: ['stand', 'walk', 'ready', 'ride', 'turn', 'carve', 'brake', 'regroup', 'seated'] },

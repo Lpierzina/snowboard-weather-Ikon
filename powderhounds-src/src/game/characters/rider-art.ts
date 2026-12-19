@@ -1,6 +1,6 @@
 import { TWEAK_TURN, pushStroke } from './ride-motion';
 
-export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive' | 'doze';
+export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive' | 'doze' | 'saw';
 export type RiderLook = 'lead' | 'tomas' | 'ines' | number;
 
 /** Momentum and air, as the scene reads them off the ride (`ride-motion.ts`). Each only shapes the pose it belongs to. */
@@ -376,6 +376,8 @@ const POSTURES: Record<RiderPose, Posture> = {
   drive:   [14.2, 0.43, 0.06, 12, 0.7, 7.5],
   // Sitting asleep: back against the wall, hands in the lap, the head dropped forward on the chest.
   doze:    [13.9, -0.1, 0.06, 2.6, 0.9, 11.5],
+  // Working a chainsaw into a trunk at his feet: knees bent, bent over it, both hands low on its two handles.
+  saw:     [8.6, 0.62, 0.05, 10, 1.2, 15.5],
 };
 
 interface Leg {
@@ -519,7 +521,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const head = put(add(chest, mul(body.up, 6.05 * h)), body.front, 1, body.side, 0, 0);
   const glance = pose === 'regroup' ? stride * 0.43 : pose === 'radio' ? -0.24 : carving ? lean * 0.17 : 0;
   const faceDirection = ground(bodyAngle + glance - (board ? stance * (carving ? 0.96 - (kicking ? 0.5 * engaged : 0) : 0.72) : 0));
-  const headDip = dozing ? 0.78 : pose === 'inspect' || pose === 'probe' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
+  const headDip = dozing ? 0.78 : pose === 'inspect' || pose === 'probe' || pose === 'saw' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
   const face = frame(unit(put(EMPTY, faceDirection, fall ? 0.63 : headDip, across, lean * bank * 0.23, fall ? 0.75 : 1)), faceDirection);
   const legs: Leg[] = [];
   const arms: Arm[] = [];
@@ -574,6 +576,8 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     if (pose === 'regroup' && s > 0) hand = put(shoulder, front, ski ? 5.7 : 6.8, side, 2.5, ski ? -10.6 : -8.0);
     if (pose === 'inspect') hand = put(shoulder, front, s > 0 ? 8.1 : 9.2, side, -s * 2.15, s > 0 ? -9.5 : -11.2);
     if (kneeling && s < 0) hand = put(shoulder, front, 5.9, side, -3, -13.1);
+    // The saw: the right hand on the rear handle by the trigger, the left round the front handle bar ahead of it.
+    if (pose === 'saw') hand = put(shoulder, front, s > 0 ? 7.2 : 11.4, side, s > 0 ? -s * 4.4 : -s * 3.4, s > 0 ? -15.2 : -14.2);
     if (recovering && s > 0) hand = put(hips, front, 8.4, side, 8.2, -11.8);
     if (fall) hand = put(shoulder, travel, s * 5.3, across, s * 5.8, -3.25 + s);
     // The grabbing hand goes down the outside to the gear, where the follow camera behind sees it: a skier's to the

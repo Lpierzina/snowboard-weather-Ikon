@@ -113,8 +113,8 @@ export class SnowcatActor implements SolidMachine {
   private plough = 0;
   private flip = 1;
   private seed = 0x2c1b3c6d;
-  private readonly built = new Float64Array(36).fill(NaN);
-  private readonly now = new Float64Array(36);
+  private readonly built = new Float64Array(37).fill(NaN);
+  private readonly now = new Float64Array(37);
   private readonly sources: readonly [FxSource, FxSource] = [
     { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false, shape: CAT_SHAPE },
     { x: 0, y: 0, ground: 0, heading: 0, speed: 0, steer: 0, throttle: 0, powder: 0, air: 0, upright: true, trail: true, reduced: false, shape: CAT_SHAPE },
@@ -260,6 +260,7 @@ export class SnowcatActor implements SolidMachine {
     const travelling = Math.abs(this.blade - bladeTo) > 0.03;
     b.bladeLamp = !lights ? 0 : travelling && !reduced && Math.floor(time * 8) % 2 === 1 ? 0 : bladeTo < -0.5 ? 2 : 1;
     b.frost = Math.round(clamp(pose.frost ?? 0, 0, 1) * 10) / 10;
+    b.turbo = !!pose.turbo && lights;
     b.cabin = pose.cabin ?? null;
     b.door = this.door;
     b.rearDoor = this.rearDoor;
@@ -283,6 +284,7 @@ export class SnowcatActor implements SolidMachine {
     const cabin = b.cabin;
     now[32] = cabin ? (cabin.lead === 'readying' ? 2 : 1) : 0; now[33] = cabin?.tomas ?? 0; now[34] = cabin?.moxie ?? 0;
     now[35] = cabin ? cabin.crew.reduce((sum, k, i) => sum + (k + 1) * 6 ** i, 0) : 0;
+    now[36] = b.turbo ? 1 : 0;
     let same = true;
     for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
     if (!same) {

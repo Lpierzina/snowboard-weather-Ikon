@@ -5,7 +5,7 @@
 // the map's own plane, the same convention as `control.moxie.heading`: 0 looks east (+x), +pi/2 looks south (+y).
 // The camera sits behind Moxie on that line, raised by a pitch, and looks at a point over her back.
 
-import { CAMERA_SOLID_PAD } from './collision';
+import { CAMERA_SOLID_PAD, CROWN_PAD } from './collision';
 
 export interface V2 { x: number; y: number }
 export type HeightAt = (x: number, y: number) => number;
@@ -208,6 +208,8 @@ export class ChaseRig {
     private readonly coarse: HeightAt = ground,
     /** True where solid scenery stands: the camera does not go inside it. */
     private readonly blocked: SolidAt = () => false,
+    /** True inside a standing tree's crown: no lens for a set shot stands in the boughs. */
+    private readonly crowns: (x: number, y: number, h: number, margin: number) => boolean = () => false,
   ) {}
 
   /** Forget the last frame: the next step starts from behind her, with nothing easing in. */
@@ -525,6 +527,11 @@ export class ChaseRig {
     this.near = NEAR;
     this.far = input.far ?? FAR;
     this.frame(this.fov, aspect, e[0], e[1], e[2]);
+  }
+
+  /** Whether a camera could stand at this point: off the snow, and out of trunks, crowns and rock by a lens's width. */
+  roomFor(x: number, y: number, z: number): boolean {
+    return !this.tightLens(x, y, z) && !this.crowns(x, y, z, CROWN_PAD);
   }
 
   private tightLens(x: number, y: number, z: number): boolean {

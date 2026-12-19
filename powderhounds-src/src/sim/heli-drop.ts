@@ -40,7 +40,7 @@ import {
 import { MissionSim, TUNING, type LeadRideStyle } from './mission';
 import { CAT_ROAD, CAT_ROAD_LINE, catRoadGap } from './cat-road';
 import {
-  CAT_FOOT_PAD, CAT_NIGHT, catCold, catNightResult, inCatHull, outOfCatHull, sawStand, catNightWorld, catRoadDown, catStorm, driftAt, newCatNight, newCatScene, plantRidgeWindfall, sawMarkNear, stepCatNight,
+  CAT_FOOT_PAD, CAT_NIGHT, catCold, catNightResult, cutRounds, plantCliffBands, inCatHull, outOfCatHull, sawStand, catNightWorld, catRoadDown, catStorm, driftAt, newCatNight, newCatScene, plantRidgeWindfall, sawMarkNear, stepCatNight,
   windfallFrame, windfallNear, type CatNightState, type CatNote, type CatScene, type CatWindfall,
 } from './snowcat-night';
 import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, snowcatHeading, type SnowcatDriveEvent, type SnowcatWorld } from './snowcat-drive';
@@ -759,6 +759,8 @@ export class HeliDropSim extends MissionSim {
   private valleyHuntWorld: HuntWorld | null = null;
   /** The squirrels along the valley road, kept for the way home; when the next one is put out on the road, and how many have been. */
   private roadCritters: Squirrel[] | null = null;
+  /** Which leg of the Snowcat Night the squirrels along the way were planted for. */
+  private catCrittersLeg: string | null = null;
   private critterAlong = new Map<number, number>();
   private dartIn = 3;
   private darts = 0;
@@ -3852,7 +3854,7 @@ export class HeliDropSim extends MissionSim {
       const r = hd.runs[hd.runs.length - 1]?.point;
       const c = hd.cat.result ?? catNightResult(hd.cat);
       hd.results.title = 'THE SNOWCAT NIGHT — THE MORNING AFTER';
-      const drive = `${c.up !== null ? `The East Road took ${pointClock(c.up)}, ${Math.round(c.groomed * 100)}% of it groomed and ${c.driftsCut} of ${c.drifts} drifts cut` : 'The storm stopped the snowcat on the East Road'}${c.down !== null ? `; the way down ${c.up !== null ? 'the Glacier Bowl' : 'the road'} took ${pointClock(c.down)}${c.runaways ? `, with ${c.runaways} ${c.runaways === 1 ? 'runaway' : 'runaways'}` : ', and the hill never had the machine'}` : ''}.${c.windfallsCut ? ` Tomas cut ${c.windfallsCut === 1 ? 'a fallen tree' : `${c.windfallsCut} fallen trees`} out of the way with the chainsaw.` : ''}${c.windfallsRound ? ` The rock band on the ridge was driven round on the sidehill over the Black Fang${c.brinks ? `, and the machine slid against the edge ${c.brinks === 1 ? 'once' : `${c.brinks} times`}` : ''}.` : ''}`;
+      const drive = `${c.up !== null ? `The East Road took ${pointClock(c.up)}, ${Math.round(c.groomed * 100)}% of it groomed and ${c.driftsCut} of ${c.drifts} drifts cut` : 'The storm stopped the snowcat on the East Road'}${c.down !== null ? `; the way down ${c.up !== null ? 'the Glacier Bowl' : 'the road'} took ${pointClock(c.down)}${c.runaways ? `, with ${c.runaways} ${c.runaways === 1 ? 'runaway' : 'runaways'}` : ', and the hill never had the machine'}` : ''}.${c.windfallsCut ? ` Tomas cut ${c.windfallsCut === 1 ? 'a fallen tree' : `${c.windfallsCut} fallen trees`} out of the way with the chainsaw.` : ''}${c.windfallsRound ? ` The rock band on the ridge was driven round on the sidehill over the Black Fang${c.brinks ? `, and the machine slid against the edge ${c.brinks === 1 ? 'once' : `${c.brinks} times`}` : ''}.` : ''}${c.cliffsRound ? ` ${c.cliffsRound === 1 ? 'A cliff band' : `${c.cliffsRound} cliff bands`} in the timber went round through the trees.` : ''}`;
       hd.results.outcome = !r ? `Nobody was reached. ${drive}`
         : r.saved === 0 ? `None of the lift crew was in the snowcat when the storm shut the mountain. ${drive}`
         : `${r.allSaved ? 'All four of the lift crew were' : `${r.saved} of ${r.of} of the lift crew ${r.saved === 1 ? 'was' : 'were'}`} in the snowcat when the storm shut the mountain${r.allSaved ? '' : `; the search for ${r.of - r.saved === 1 ? 'the last one' : `the other ${r.of - r.saved}`} was called off`}. ${drive}`;
@@ -5946,6 +5948,7 @@ export class HeliDropSim extends MissionSim {
     hd.stage = 'cat-up';
     hd.region = 'wild';
     hd.cat = newCatNight(seed, attempt, p.site);
+    this.catCrittersLeg = null;
     hd.hour = CAT_NIGHT.hour;
     p.inSight = false;
     this.syncGuests();
@@ -6098,6 +6101,7 @@ export class HeliDropSim extends MissionSim {
     const before = { ...s.cat.pos };
     const step = stepCatNight(c, m, hands ?? { steer: 0, throttle: 0, brake: 0 }, this.catGroundNow(), dt);
     this.syncCat();
+    this.stepCatSquirrels(dt, m.heading, m.speed);
     for (const e of step.events) this.catEvent(e);
     for (const n of step.notes) this.catNote(n);
     const run = hd.current;
@@ -6115,7 +6119,19 @@ export class HeliDropSim extends MissionSim {
       }
     } else {
       c.down += dt;
-      // The night's snow comes off it as it goes.
+      // Moving off, the night's snow slides off it in slabs: most of it in the first few seconds, the rest as it goes.
+      const K = CAT_NIGHT.shake;
+      const moving = Math.abs(m.speed) > K.moving;
+      if (moving && c.snowed > K.to) {
+        const was = c.snowed;
+        c.snowed = Math.max(K.to, c.snowed - dt * K.rate);
+        c.shed = 1;
+        // Said once, as the first slab goes.
+        if (was > 0.9 && c.snowed <= 0.9) {
+          this.emit({ kind: 'snowcat', cue: 'impact', at: { ...s.cat.pos }, strength: 0.25 });
+          this.say('Tomas', 'There goes the night’s snow off the roof. Mind your heads in the back!', 'info');
+        }
+      } else c.shed = Math.max(0, c.shed - dt * 1.5);
       if (Math.abs(m.speed) > 8) c.snowed = Math.max(0.12, c.snowed - dt * 0.012);
       s.cat.status = 'Coming down off the Wild Mountain';
       if (dist(s.cat.pos, CAT_ROAD.base) <= 120) {
@@ -6123,6 +6139,48 @@ export class HeliDropSim extends MissionSim {
         c.scene = newCatScene('home');
         this.emit({ kind: 'snowcat', cue: 'parked', at: { ...s.cat.pos }, strength: 1 });
       }
+    }
+  }
+
+  /**
+   * The squirrels in the timber either side of the way, up at night and down in the morning: about their business
+   * under the trees until the machine comes grinding at them, when one bolts up its tree, and down again once it has
+   * gone by. Moxie, in the back, can only watch.
+   */
+  private stepCatSquirrels(dt: number, heading: number, speed: number): void {
+    const hd = this.hd;
+    const c = hd.cat as CatNightState;
+    const C = CAT_NIGHT.critters;
+    if (!hd.hunt?.road || this.catCrittersLeg !== c.leg) {
+      const squirrels = plantSquirrels(this.scenario.seed, c.leg === 'up' ? 400 : 401, c.road, this.huntGround(), C.population, 0);
+      hd.hunt = {
+        lap: 0, bonus: true, seconds: 0, left: 0, over: false, frenzy: false, squirrels, treed: 0, rocks: [], flags: 0,
+        scent: { strength: 0, id: null, toward: null, distance: null, under: false }, chase: null, leadAt: null, called: false, road: true,
+      };
+      this.catCrittersLeg = c.leg;
+    }
+    const hunt = hd.hunt;
+    const world = this.huntGround();
+    const at = this.state.cat.pos;
+    hunt.seconds += dt;
+    for (const e of stepSquirrels(hunt.squirrels, null, world, dt, hunt.seconds, [at])) {
+      if (e.kind !== 'treed') this.emit({ kind: 'hunt', cue: e.kind, at: e.at });
+    }
+    const dir = { x: Math.cos(heading), y: Math.sin(heading) };
+    for (const q of hunt.squirrels) {
+      const rel = sub(q.pos, at);
+      if (q.mode === 'treed') {
+        if (Math.abs(rel.x) + Math.abs(rel.y) > C.down * 1.4 && dist(q.pos, at) > C.down) comeDown(q);
+        continue;
+      }
+      if (Math.abs(speed) < 4 || (q.mode !== 'forage' && q.mode !== 'alert' && q.mode !== 'flee')) continue;
+      const along = rel.x * dir.x + rel.y * dir.y;
+      const lat = rel.y * dir.x - rel.x * dir.y;
+      if (along < -40 || along > C.reach || Math.abs(lat) > C.side) continue;
+      const home = sub(q.home, q.pos);
+      const side = length(home) > 25 ? normalize(home) : scale({ x: -dir.y, y: dir.x }, lat === 0 ? (q.id % 2 ? 1 : -1) : Math.sign(lat));
+      sendUpTree(q, sub(q.pos, scale(side, 60)), world);
+      this.emit({ kind: 'hunt', cue: 'bolt', at: { ...q.pos } });
     }
   }
 
@@ -6176,8 +6234,21 @@ export class HeliDropSim extends MissionSim {
         this.emit({ kind: 'snowcat', cue: 'turbo', at: note.at, strength: note.why === 'drift' ? 1 : 0.7 });
         if (first) this.say('Tomas', 'Hear that? The turbo: two seconds of it every time she pulls away, and when she bites into a drift. Use it.', 'info');
         break;
-      case 'windfall':
-        if (c.windfalls.find((w) => w.leg === c.leg)?.kind === 'rocks') {
+      case 'windfall': {
+        const w = c.windfalls.find((f) => f.id === note.id) ?? c.windfalls.find((f) => f.leg === c.leg);
+        if (w?.kind === 'cliff') {
+          const first = !this.catTold.has('cliff');
+          this.catTold.add('cliff');
+          this.toast('Cliff band across the fall line! Round its end through the trees, slowly', 'warn');
+          this.say('Tomas', first ? 'Cliff band. Somebody on a board would send that; we go round it. Through the trees off its end, Lead, and slow: she won’t fit between them at speed.' : 'Another band. Same again: round the end, through the trees, slow.', 'warn');
+          break;
+        }
+        if (w?.lane !== undefined) {
+          this.toast('A pine down across the gap through the trees! Stop short of it', 'warn');
+          this.say('Tomas', 'And there’s a pine down right across the gap. Stop her short: I’ll have it out in rounds. Moxie stays in.', 'warn');
+          break;
+        }
+        if (w?.kind === 'rocks') {
           this.toast('Rock across the ridge track! Round its end, close by the couloir', 'warn');
           this.say('Tomas', 'The wind’s stripped the crest to bare rock, right across the track. No saw for that. The only way is round the end of it, on the Fang side: blade down, nose uphill, and slow.', 'warn');
           break;
@@ -6186,7 +6257,22 @@ export class HeliDropSim extends MissionSim {
         if (c.leg === 'up') this.say('Tomas', 'Whoa, whoa! Tree down across the road, and the whole stand beside it is flattened. There’s no way round that. Stop her short and I’ll get the saw on it.', 'warn');
         else this.say('Tomas', 'Pine down across the ridge track, roots up on the crest. Its tip’s on the Fang side: you could squeeze round it, but that’s the sidehill over the couloir. Or stop and I’ll cut it.', 'warn');
         break;
+      }
+      case 'tight':
+        if (first) this.say('Lead', 'Easy through here. Tight as a glove between the trunks.', 'info');
+        break;
+      case 'rounds':
+        this.emit({ kind: 'snowcat', cue: 'impact', at: note.at, strength: 0.3 });
+        if (first) this.say('Tomas', 'That’s it, shove them off. Plenty of firewood for somebody.', 'good');
+        break;
       case 'round':
+        if (c.windfalls.find((w) => w.id === note.id)?.kind === 'cliff') {
+          this.toast('Round the cliff band', 'info');
+          if (!this.catTold.has('cliff-round')) this.say('Tomas', 'Round. Lovely little drop, that. Not in this thing.', 'info');
+          this.catTold.add('cliff-round');
+          this.log('crew', 'The snowcat driven round a cliff band through the trees.');
+          break;
+        }
         this.toast('Round the rock band', 'info');
         this.say('Tomas', 'We’re round. Don’t do that to me again, Lead.', 'info');
         this.log('crew', 'The snowcat driven round the rock band on the sidehill over the Black Fang.');
@@ -6429,8 +6515,10 @@ export class HeliDropSim extends MissionSim {
     c.saw = null;
     if (reached) {
       c.road = catRoadDown(c.park);
-      // The night's wind strips the crest to a band of bare rock across the ridge track.
+      // The night's wind strips the crest to a band of bare rock across the ridge track; lower down, in the timber, two
+      // small cliff bands cross the fall line, and a pine is down across the way round the second.
       c.windfalls.push(plantRidgeWindfall(c.road));
+      c.windfalls.push(...plantCliffBands(c.road, c.windfalls.length));
     } else {
       const along = closestPointOnPolyline(c.park, CAT_ROAD_LINE).along;
       const back: Vec[] = [{ ...c.park }];
@@ -6532,7 +6620,7 @@ export class HeliDropSim extends MissionSim {
     this.toast(`You are Tomas: walk to each mark on the trunk and cut it (E), then back in at the door. ${w.cuts.length} cuts`, 'info');
     this.say('Tomas', 'Hold her here, Lead. I’ll take it out in rounds. Moxie, stay!', 'info');
     this.say('Lead', 'Moxie, down. Stay. He won’t be long.', 'info');
-    this.log('crew', `Tomas out of the snowcat with the chainsaw at a fallen tree ${c.leg === 'up' ? 'across the East Road' : 'across the ridge track'}.`);
+    this.log('crew', `Tomas out of the snowcat with the chainsaw at a fallen tree ${c.leg === 'up' ? 'across the East Road' : w.lane !== undefined ? 'across the gap round a cliff band' : 'across the ridge track'}.`);
     return OK;
   }
 
@@ -6567,6 +6655,7 @@ export class HeliDropSim extends MissionSim {
     this.emit({ kind: 'vehicle', what: 'mount' });
     if (w.cleared) this.say('Tomas', 'Saw’s stowed. Drive!', 'good');
     else if (w.leg === 'up') this.say('Tomas', 'We’re not getting by that without the saw, Lead.', 'warn');
+    else if (w.lane !== undefined) this.say('Tomas', 'It’s still across the gap, Lead. Nothing else gets us round that band.', 'warn');
     else this.say('Tomas', 'Your call. Round the tip is the sidehill over the Fang: blade down and keep her pointed uphill.', 'warn');
     return OK;
   }
@@ -6605,8 +6694,9 @@ export class HeliDropSim extends MissionSim {
       return;
     }
     w.cleared = true;
-    this.toast('The rounds are off the way: back in the snowcat (E at the door)', 'good');
-    this.say('Tomas', 'That’s it through. Rounds off the road. Coming in!', 'good');
+    w.rounds = cutRounds(w);
+    this.toast('Cut through: back in the snowcat (E at the door), and shove the rounds off with the blade', 'good');
+    this.say('Tomas', 'That’s it through. She’s in rounds: put the blade on them and shove them off. Coming in!', 'good');
     this.log('crew', `Tomas cut the fallen tree out of the way in ${Math.round(saw.out)} s.`);
   }
 
