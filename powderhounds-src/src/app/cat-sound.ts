@@ -187,14 +187,15 @@ export function radioStep(i: number): { tune: number | null; bass: number | null
 }
 
 /**
- * Tomas's chainsaw: a small two-stroke that idles with a burble, screams when the trigger is in, and bogs down a
- * little under the screaming once the chain is in the wood, with the chain's rasp over all of it.
+ * Tomas's chainsaw: a small two-stroke that idles with an uneven burble, screams when the trigger is in, bogs down and
+ * wobbles under the load once the chain is in the wood, and runs up again as it breaks out the far side, with the
+ * chain's rasp and the lower chatter of the wood over all of it.
  */
 export const SAW_SOUND = {
-  /** The engine's note at idle, flat out in the air, and pulled down in the cut, in hertz. */
+  /** The engine's note at idle, flat out in the air, and pulled down at the bottom of the bog in the cut, in hertz. */
   idle: 48,
   scream: 196,
-  cut: 168,
+  cut: 150,
   /** Loudness idling and with the trigger in. */
   quiet: 0.05,
   loud: 0.17,
@@ -202,9 +203,22 @@ export const SAW_SOUND = {
   rasp: 2600,
   raspGain: 0.11,
   q: 1.6,
+  /** The wood itself under the chain: a lower band, loudest where the saw labours most. */
+  chatter: 820,
+  chatterGain: 0.07,
   /** The low-pass over the engine, idling and working. */
   dark: 700,
   bright: 3400,
+  /**
+   * The two-stroke's unevenness: at idle it misses and catches (`burble`, a share of the loudness, at `burbleRate`);
+   * under load the note hunts up and down by up to `wobble` hertz at `wobbleRate`.
+   */
+  burble: 0.55,
+  burbleRate: 9,
+  wobble: 14,
+  wobbleRate: 6.5,
+  /** The last share of a cut, where the chain breaks out of the wood and the engine runs up again. */
+  through: 0.86,
   /** Quieter the further off: all of it this near, none of it this far. */
   near: 60,
   far: 900,
@@ -216,18 +230,39 @@ export interface SawVoice {
   cutoff: number;
   rasp: number;
   raspGain: number;
+  chatter: number;
+  chatterGain: number;
+  /** How far the loudness swings with the engine's beat, as a share of `gain`, and how fast. */
+  burble: number;
+  burbleRate: number;
+  /** How far the note hunts, in hertz, and how fast. */
+  wobble: number;
+  wobbleRate: number;
 }
 
-/** The saw idling (`cutting` 0) or in the trunk (1), `far` world units from the ear. */
-export function sawVoice(cutting: number, far = 0): SawVoice {
+/**
+ * The saw idling (`cutting` 0) or in the trunk (1), `far` world units from the ear. `through` is how far through the
+ * cut the chain is, 0..1: it bogs deepest in the middle of the trunk and runs up again as it breaks out.
+ */
+export function sawVoice(cutting: number, far = 0, through = 0.5): SawVoice {
   const S = SAW_SOUND;
   const k = clamp01(cutting);
+  const t = clamp01(through);
   const near = 1 - clamp01((far - S.near) / (S.far - S.near));
+  // The load on the chain: in, deepest through the heart of the trunk, and off again as it breaks out.
+  const out = t > S.through ? (t - S.through) / (1 - S.through) : 0;
+  const bog = k > 0 ? Math.sin(Math.PI * (0.15 + 0.7 * Math.min(1, t / S.through))) * (1 - out) * k : 0;
   return {
-    note: k > 0 ? mix(S.scream, S.cut, k) : S.idle,
+    note: k > 0 ? mix(S.scream, S.cut, bog) : S.idle,
     gain: mix(S.quiet, S.loud, k > 0 ? 1 : 0) * near,
-    cutoff: mix(S.dark, S.bright, k > 0 ? 1 : 0),
+    cutoff: mix(S.dark, S.bright, k > 0 ? 1 - bog * 0.3 : 0),
     rasp: S.rasp,
     raspGain: k > 0 ? S.raspGain * Math.min(1, k * 3) * near : 0,
+    chatter: S.chatter,
+    chatterGain: k > 0 ? S.chatterGain * bog * near : 0,
+    burble: k > 0 ? 0.12 + 0.2 * bog : S.burble,
+    burbleRate: k > 0 ? S.burbleRate * 3 : S.burbleRate,
+    wobble: k > 0 ? S.wobble * bog : 2,
+    wobbleRate: k > 0 ? S.wobbleRate : 3,
   };
 }

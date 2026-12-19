@@ -995,6 +995,8 @@ export class Hud {
       dockOn ? 'hud--dock' : '',
       deckOn ? 'hud--deck' : '',
       dog ? 'hud--moxie' : '',
+      // From the snowcat's seat the dash is in the picture: what sits along the foot of the screen keeps off it.
+      app.view === 'field' && app.catViewShown === 'cab' && !app.heli?.hd.cat?.scene ? 'hud--cab' : '',
     ]
       .filter(Boolean)
       .join(' ');

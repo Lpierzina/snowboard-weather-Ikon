@@ -6,16 +6,18 @@ import { describe, expect, it } from 'vitest';
 import { SAW_SOUND, sawVoice } from '../src/app/cat-sound';
 import { CABIN_SHOTS, cabinShot, isCabinScene } from '../src/game/chase/cat-shot';
 import { MachineVisuals } from '../src/game/chase/machine-visuals';
-import { CAT_MAX_VERTICES, SnowcatMesh, wiperSweep, wiperSwept, type SnowcatBuild, type SnowcatPose } from '../src/game/chase/snowcat';
+import { CAT_MAX_VERTICES, cabinCast, snowcatPoint, SnowcatMesh, wiperSweep, wiperSwept, type SnowcatBuild, type SnowcatPose } from '../src/game/chase/snowcat';
 import { catRoadGap } from '../src/sim/cat-road';
 import { dist } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { HELI_CAT_SEED } from '../src/sim/scenario';
 import {
-  CAT_NIGHT, CAT_SCENES, catNightResult, catNightWorld, catPilot, catRoadDown, driftAt, newCatScene, plantRidgeWindfall, plantRoadWindfall, stepCatNight,
-  windfallFrame, windfallGap, windfallNear, windfallPieces, windfallPoint, type CatNightState, type CatNote,
+  CAT_NIGHT, CAT_SCENES, blowdownLogs, catNightResult, catWords, catNightWorld, catPilot, catRoadDown, driftAt, inCatHull, newCatScene, outOfCatHull,
+  plantRidgeWindfall, plantRoadWindfall, roundCatHull, sawStand, stepCatNight, windfallFrame, windfallGap, windfallHullGap, windfallNear, windfallPieces,
+  windfallPoint, windfallThick, type CatNightState, type CatNote,
 } from '../src/sim/snowcat-night';
 import { newSnowcatMotion } from '../src/sim/snowcat-drive';
+import { CAT_HULL } from '../src/sim/snowcat-ground';
 import { catHud, catPanel } from '../src/ui/cat-panel';
 import { catHands } from './cat-hands';
 
@@ -91,6 +93,8 @@ describe('the Snowcat Night: trees down across the way', () => {
     expect(sim.currentInteraction()).toMatchObject({ id: 'cat-saw', ok: true });
     expect(windfallGap(w, s.cat.pos)).toBeLessThan(CAT_NIGHT.windfall.reach);
     expect(w.seen).toBe(true);
+    // Stood with its blade at the trunk, the bar says why and what to do: wherever the pilot stops it.
+    expect(catWords(c, s.cat.motion!)).toMatch(/A tree across the way: send Tomas out \(E\)/);
     expect(sim.interact().ok).toBe(true);
     expect(c.saw).not.toBeNull();
     expect(s.player.mode).not.toBe('snowcat');
@@ -158,8 +162,160 @@ describe('the Snowcat Night: trees down across the way', () => {
   }, 60_000);
 });
 
-describe('the Snowcat Night: the ridge pine and the sidehill toward the couloir', () => {
-  /** The morning's way down with the ridge pine across it, and the machine a way back up from it. */
+describe('the Snowcat Night: the machine’s own outline against the wood, and Tomas round it on foot', () => {
+  it('meets the road’s fallen tree with its blade: driven at it flat out, no part of it goes into the trunk', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    openNight(sim);
+    const c = sim.hd.cat as CatNightState;
+    const w = c.windfalls[0];
+    const world = worldFor(sim);
+    const heading = Math.atan2(w.along.y, w.along.x);
+    const m = newSnowcatMotion({ x: w.pos.x - w.along.x * 420, y: w.pos.y - w.along.y * 420 }, heading);
+    let least = Infinity;
+    let hit = false;
+    for (let t = 0; t < 30; t += DT) {
+      const step = stepCatNight(c, m, { steer: 0, throttle: 1, brake: 0 }, world, DT);
+      hit ||= step.events.some((e) => e.kind === 'impact');
+      least = Math.min(least, windfallHullGap(w, { x: m.x, y: m.y }, m.heading));
+    }
+    expect(hit).toBe(true);
+    expect(least).toBeGreaterThan(-1);
+    // Stopped by the blade, half the machine's length short of the trunk, not by its middle.
+    expect(Math.abs(windfallFrame(w, { x: m.x, y: m.y }).u)).toBeGreaterThan(CAT_HULL.length / 2);
+  }, 30_000);
+
+  it('turned on the spot against the trunk, swings no corner into it', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const c = sim.hd.cat as CatNightState;
+    const w = c.windfalls[0];
+    const world = worldFor(sim);
+    const heading = Math.atan2(w.along.y, w.along.x);
+    const back = CAT_HULL.length / 2 + CAT_NIGHT.windfall.r + 3;
+    const m = newSnowcatMotion({ x: w.pos.x - w.along.x * back, y: w.pos.y - w.along.y * back }, heading);
+    for (let t = 0; t < 4; t += DT) stepCatNight(c, m, { steer: 1, throttle: 0, brake: 0 }, world, DT);
+    expect(windfallHullGap(w, { x: m.x, y: m.y }, m.heading)).toBeGreaterThan(-1);
+  });
+
+  it('has the blowdown beside the road solid too: each log stops the machine driven into it', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const c = sim.hd.cat as CatNightState;
+    const w = c.windfalls[0];
+    const world = worldFor(sim);
+    const logs = blowdownLogs(w);
+    expect(logs.length).toBeGreaterThan(3);
+    for (const log of logs) {
+      const mid = { x: (log.a.x + log.b.x) / 2, y: (log.a.y + log.b.y) / 2 };
+      const run = Math.atan2(log.b.y - log.a.y, log.b.x - log.a.x);
+      // Driven at it from whichever way is clear of the rest of the wood: square on first, then end on or slantwise.
+      const far = CAT_HULL.length / 2 + 14;
+      const half = dist(log.a, log.b) / 2;
+      const ways = Array.from({ length: 8 }, (_, k) => run + Math.PI / 2 + (k * Math.PI) / 4).map((at) => {
+        const back = far + Math.abs(Math.cos(at - run)) * half;
+        return { at, from: { x: mid.x - Math.cos(at) * back, y: mid.y - Math.sin(at) * back } };
+      });
+      const clear = ways.find((v) => windfallHullGap(w, v.from, v.at) > 0);
+      expect(clear).toBeDefined();
+      const { at } = clear!;
+      // Inched up to it until the blade is at the wood: that last step is the one that is stopped.
+      let from = clear!.from;
+      let to = from;
+      for (let i = 0; i < 60 && windfallHullGap(w, to, at) >= 1; i++) {
+        from = to;
+        to = { x: from.x + Math.cos(at) * 2, y: from.y + Math.sin(at) * 2 };
+      }
+      // Something stops it (the stand that is still up runs into the flattened one), and the log is at the blade.
+      expect(world.solid?.(from, to, { from: at, to: at })).not.toBeNull();
+      expect(windfallHullGap(w, to, at)).toBeLessThan(1);
+    }
+    // The ridge's rock has none.
+    expect(blowdownLogs(plantRidgeWindfall(catRoadDown(c.park)))).toEqual([]);
+  });
+
+  it('keeps Tomas out of the machine while he is out: round its blade and belts to the cuts, and back to the door', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    openNight(sim);
+    const c = sim.hd.cat as CatNightState;
+    const s = sim.state;
+    const w = c.windfalls[0];
+    const world = worldFor(sim);
+    toTheTree(sim);
+    sim.interact();
+    const saw = c.saw!;
+    expect(saw).not.toBeNull();
+    // Room to stand at every cut, and the door outside the machine.
+    for (let i = 0; i < w.cuts.length; i++) expect(inCatHull(sawStand(w, i, saw.side), saw.cat, saw.heading)).toBe(false);
+    expect(inCatHull(saw.door, saw.cat, saw.heading)).toBe(false);
+    let inside = 0;
+    for (let t = 0; t < 240 && c.saw; t += DT) {
+      catHands(sim, world);
+      sim.step(DT);
+      if (c.saw && inCatHull(s.player.pos, saw.cat, saw.heading, 8)) inside++;
+    }
+    expect(inside).toBe(0);
+    expect(c.saw).toBeNull();
+    expect(w.cleared).toBe(true);
+  }, 60_000);
+
+  it('puts a step into the machine back out at its nearest side, and walks round the corner, not through it', () => {
+    const at = { x: 1000, y: 1000 };
+    const heading = 0.4;
+    const inside = { x: at.x + Math.cos(heading) * 80, y: at.y + Math.sin(heading) * 80 };
+    expect(inCatHull(inside, at, heading)).toBe(true);
+    const out = outOfCatHull(inside, at, heading);
+    expect(inCatHull(out, at, heading)).toBe(false);
+    expect(dist(out, inside)).toBeLessThan(CAT_HULL.width / 2);
+    // From beside the cab to in front of the blade: the first step is to the front corner.
+    const side = { x: at.x - Math.sin(heading) * 80, y: at.y + Math.cos(heading) * 80 };
+    const front = { x: at.x + Math.cos(heading) * 140, y: at.y + Math.sin(heading) * 140 };
+    const next = roundCatHull(side, front, at, heading);
+    expect(next).not.toEqual(front);
+    for (let i = 1; i < 20; i++) expect(inCatHull({ x: side.x + ((next.x - side.x) * i) / 20, y: side.y + ((next.y - side.y) * i) / 20 }, at, heading)).toBe(false);
+    for (let i = 1; i < 20; i++) expect(inCatHull({ x: next.x + ((front.x - next.x) * i) / 20, y: next.y + ((front.y - next.y) * i) / 20 }, at, heading)).toBe(false);
+    // Clear of it, straight there.
+    expect(roundCatHull(front, { x: front.x + 50, y: front.y }, at, heading)).toEqual({ x: front.x + 50, y: front.y });
+  });
+
+  it('shows Tomas the way back in: which way the door is and how far, and at it, the key that gets him in', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    openNight(sim);
+    const c = sim.hd.cat as CatNightState;
+    const s = sim.state;
+    toTheTree(sim);
+    sim.interact();
+    s.player.pos = { x: c.saw!.door.x + 120, y: c.saw!.door.y };
+    s.player.facing = { x: -1, y: 0 };
+    const away = catHud({ heli: sim, sim } as never);
+    expect(away).toMatch(/data-cat-door="1[12]\d"/);
+    expect(away).toMatch(/Door <b aria-hidden="true">↑<\/b>/);
+    s.player.pos = { ...c.saw!.door };
+    expect(catHud({ heli: sim, sim } as never)).toMatch(/At the door/);
+    expect(sim.currentInteraction()?.id).toBe('cat-board');
+  });
+
+  it('carves a drift a little at a time with the blade: the cut runs through it from the near end as the blade goes', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    openNight(sim);
+    const c = sim.hd.cat as CatNightState;
+    const s = sim.state;
+    const world = worldFor(sim);
+    const first = [...c.drifts].sort((a, b) => a.s - b.s)[0];
+    const seen: number[] = [];
+    for (let t = 0; t < 200 && !first.cut; t += DT) {
+      catHands(sim, world);
+      sim.step(DT);
+      if (seen[seen.length - 1] !== first.carved) seen.push(first.carved);
+    }
+    expect(first.cut).toBe(true);
+    expect(first.carved).toBe(1);
+    // In between, part carved: more than one step on the way, never going back.
+    expect(seen.filter((k) => k > 0 && k < 1).length).toBeGreaterThan(2);
+    for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1]);
+    expect(s.cat.motion).not.toBeNull();
+  }, 60_000);
+});
+
+describe('the Snowcat Night: the ridge’s rock band and the sidehill toward the couloir', () => {
+  /** The morning's way down with the rock band across it, and the machine a way back up from it. */
   const ridge = () => {
     const sim = new HeliDropSim(HELI_CAT_SEED);
     const c = sim.hd.cat as CatNightState;
@@ -177,16 +333,41 @@ describe('the Snowcat Night: the ridge pine and the sidehill toward the couloir'
     return { sim, c, w, m, world };
   };
 
-  it('lies across the summit ridge with its open tip toward the couloir, and the far end up on the crest', () => {
+  it('is bare rock across the summit ridge, open at the couloir end and up on the crest at the other, and nothing cuts it', () => {
     const { w, world } = ridge();
     expect(w.leg).toBe('down');
+    expect(w.kind).toBe('rocks');
+    expect(w.cuts).toEqual([]);
     expect(w.s).toBeGreaterThan(0);
-    // Past the open tip is the way round, and the machine may drive there.
-    const tip = windfallPoint(w, -w.open - 40);
+    expect(windfallThick(w)).toBe(CAT_NIGHT.windfall.rocks);
+    expect(windfallThick(w)).toBeGreaterThan(CAT_NIGHT.windfall.r);
+    // Past the open end is the way round, and the whole machine, belt to belt, may drive there.
+    const heading = Math.atan2(w.along.y, w.along.x);
+    const tip = windfallPoint(w, -w.open - windfallThick(w) - CAT_HULL.width / 2 - 8);
     const before = { x: tip.x - w.along.x * 30, y: tip.y - w.along.y * 30 };
     expect(world.confine?.(before, tip) ?? null).toBeNull();
-    expect(world.solid?.(before, tip) ?? null).toBeNull();
+    expect(world.solid?.(before, tip, { from: heading, to: heading }) ?? null).toBeNull();
+    // Square on to the middle of it, the blade meets the rock.
+    const into = windfallPoint(w, 0);
+    const short = { x: into.x - w.along.x * (CAT_HULL.length / 2 + windfallThick(w) + 4), y: into.y - w.along.y * (CAT_HULL.length / 2 + windfallThick(w) + 4) };
+    const touch = { x: short.x + w.along.x * 8, y: short.y + w.along.y * 8 };
+    expect(world.solid?.(short, touch, { from: heading, to: heading })?.kind).toBe('the rock band');
     expect(w.far).toBeGreaterThan(w.open);
+  });
+
+  it('offers no saw at the rock, and the scenario’s own pilot drives round its end without being asked to', () => {
+    const { sim, c, w, m, world } = ridge();
+    const s = sim.state;
+    // Stopped right up against it, at the sticks: nothing to send Tomas out to.
+    const near = windfallPoint(w, 0);
+    s.player.mode = 'snowcat';
+    s.cat.motion = m;
+    m.x = near.x - w.along.x * 140;
+    m.y = near.y - w.along.y * 140;
+    s.cat.pos = { x: m.x, y: m.y };
+    expect(sim.currentInteraction()?.id).not.toBe('cat-saw');
+    const p = catPilot(c, m, world);
+    expect(p.stop).toBe(false);
   });
 
   it('can be driven round its tip, on a sidehill that slides the machine toward the couloir', () => {
@@ -372,7 +553,7 @@ describe('the Snowcat Night: the scenes in the back of the machine', () => {
         expect(e[2]).toBeGreaterThan(36);
         expect(e[2]).toBeLessThan(66);
       }
-      // First on the people in the back (Moxie lies at -21 and Tomas sits at -30), last forward through the bulkhead (+x), up to the Lead.
+      // First on the people in the back (Moxie lies at -42 to -43 and Tomas sits at -30), last forward through the bulkhead (+x), up to the Lead.
       expect(m.look[0][0]).toBeGreaterThan(-60);
       expect(m.look[0][0]).toBeLessThan(-10);
       expect(m.look[1][0]).toBeGreaterThan(2);
@@ -385,6 +566,19 @@ describe('the Snowcat Night: the scenes in the back of the machine', () => {
       }
       // With less motion it stands where the move ends.
       expect(cabinShot(id, 0, cat, true).eye).toEqual(cabinShot(id, 1, cat).eye);
+      // The lens never passes over Moxie on the floor (it used to slide back down the aisle right over her head), and it
+      // keeps clear of the people on the benches.
+      const cast = cabinCast({ tomas: id === 'wake' ? 1 : 0, moxie: id === 'wake' ? 1 : 0, crew: [0, 1, 2, 3], lead: id === 'wake' ? 'readying' : 'driving' });
+      for (let k = 0; k <= 1.0001; k += 0.02) {
+        const shot = cabinShot(id, k, cat);
+        const at = snowcatPoint(cat, cat.ground, cast.dog.at);
+        // Her body runs about 20 either side of where she lies.
+        expect(Math.hypot(shot.eye[0] - at.x, shot.eye[1] - at.y)).toBeGreaterThan(18);
+        for (const seat of cast.seats) {
+          const hips = snowcatPoint(cat, cat.ground, seat.hips);
+          expect(Math.hypot(shot.eye[0] - hips.x, shot.eye[1] - hips.y)).toBeGreaterThan(12);
+        }
+      }
     }
   });
 });
@@ -404,6 +598,24 @@ describe('the Snowcat Night: the chainsaw’s voice', () => {
     expect(sawVoice(1, (SAW_SOUND.near + SAW_SOUND.far) / 2).gain).toBeLessThan(cutting.gain);
   });
 
+  it('burbles at idle, and in the cut bogs down through the heart of the trunk and runs up again as it breaks out', () => {
+    const idle = sawVoice(0);
+    const entry = sawVoice(1, 0, 0.02);
+    const heart = sawVoice(1, 0, 0.45);
+    const out = sawVoice(1, 0, 1);
+    expect(heart.note).toBeLessThan(entry.note);
+    expect(heart.note).toBeLessThan(out.note);
+    expect(out.note).toBeCloseTo(SAW_SOUND.scream, 0);
+    expect(heart.note).toBeGreaterThanOrEqual(SAW_SOUND.cut);
+    // The wood's chatter is only the wood's, loudest where the chain labours.
+    expect(idle.chatterGain).toBe(0);
+    expect(heart.chatterGain).toBeGreaterThan(entry.chatterGain);
+    expect(heart.chatterGain).toBeGreaterThan(out.chatterGain);
+    // The idle misses and catches; under load the note hunts.
+    expect(idle.burble).toBeGreaterThan(heart.burble);
+    expect(heart.wobble).toBeGreaterThan(idle.wobble);
+  });
+
   it('says on the panel what Tomas is doing, and counts the trees and the close calls at the end', () => {
     const sim = new HeliDropSim(HELI_CAT_SEED);
     openNight(sim);
@@ -411,5 +623,21 @@ describe('the Snowcat Night: the chainsaw’s voice', () => {
     sim.interact();
     const words = catPanel({ heli: sim, sim, layout: 'wide' } as never, sim);
     expect(words).toMatch(/saw|cut/i);
+  });
+});
+
+describe('the Snowcat Night: what the bar says on the way down', () => {
+  it('calls a runaway before a slip on the sidehill: it is the faster danger, and the blade answers both', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    openNight(sim);
+    const c = sim.hd.cat as CatNightState;
+    const m = { ...newSnowcatMotion({ x: 0, y: 0 }, 0), speed: 120, grade: 0.7 };
+    c.windfalls = [];
+    c.slip = 0.6;
+    c.blade = false;
+    c.running = false;
+    expect(catWords(c, m)).toMatch(/Slipping off the sidehill: blade down/);
+    c.running = true;
+    expect(catWords(c, m)).toBe('Running away! Drop the blade');
   });
 });

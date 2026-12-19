@@ -8,7 +8,7 @@ import { polylineLength, closestPointOnPolyline } from '../sim/geometry';
 import type { HeliDropSim } from '../sim/heli-drop';
 import { pointClock, stormWords, type PointState } from '../sim/point-rescue';
 import { CAT_NIGHT, catNightResult, catWords, type CatNightState } from '../sim/snowcat-night';
-import { kmh } from '../sim/units';
+import { kmh, metresText } from '../sim/units';
 import { esc } from './morph';
 
 export const CAT_HEAD: Record<string, string> = {
@@ -35,10 +35,19 @@ function sawHud(app: App, c: CatNightState, p: PointState): string {
   const w = c.windfalls[saw.windfall];
   const cut = w.done.filter(Boolean).length;
   const through = saw.at === null ? 0 : Math.min(1, saw.t / CAT_NIGHT.windfall.cut);
-  const words = w.cleared ? `The way is open: back to the door, ${actKey(app)} to get in`
+  const words = w.cleared ? `The way is open: back to the lit door, ${actKey(app)} to get in`
     : saw.at !== null ? 'Saw in the trunk: hold still' : `Walk to the next mark on the trunk, ${actKey(app)} to cut`;
+  // Which way the door is from where he looks, and how far: the lit ring on the snow is the same place.
+  const me = app.sim.state.player;
+  const gap = Math.hypot(saw.door.x - me.pos.x, saw.door.y - me.pos.y);
+  const turn = Math.atan2(saw.door.y - me.pos.y, saw.door.x - me.pos.x) - Math.atan2(me.facing.y, me.facing.x);
+  // The map's y runs down it, so a positive turn is to his right.
+  const rel = Math.atan2(Math.sin(turn), Math.cos(turn));
+  const arrow = Math.abs(rel) < Math.PI / 8 ? '↑' : Math.abs(rel) > (Math.PI * 7) / 8 ? '↓' : rel > 0 ? (rel < Math.PI / 2 ? '↗' : '↘') : rel > -Math.PI / 2 ? '↖' : '↙';
+  const atDoor = gap <= CAT_NIGHT.windfall.door;
+  const door = atDoor ? `<b>At the door</b> · ${esc(actKey(app))} to get in` : `Door <b aria-hidden="true">${arrow}</b> ${esc(metresText(gap))}`;
   return `<div class="roadhud cathud" role="status" aria-label="Tomas with the chainsaw" data-cat-hud data-cat-saw data-cat-leg="${c.leg}">
-    <div class="roadhud__row"><b class="roadhud__clock${c.leg === 'up' && p.left <= 120 ? ' is-late' : ''}">${esc(c.leg === 'up' ? pointClock(p.left) : pointClock(c.down))}</b><span>${c.leg === 'up' ? `until the storm shuts the mountain · ${c.cold}°C` : 'on the way home'}</span><span class="roadhud__speed">TOMAS<small> (you)</small></span></div>
+    <div class="roadhud__row"><b class="roadhud__clock${c.leg === 'up' && p.left <= 120 ? ' is-late' : ''}">${esc(c.leg === 'up' ? pointClock(p.left) : pointClock(c.down))}</b><span>${c.leg === 'up' ? `until the storm shuts the mountain · ${c.cold}°C` : 'on the way home'}</span><span class="roadhud__speed">TOMAS<small> (you)</small></span><span class="roadhud__door${atDoor ? ' is-here' : ''}" data-cat-door="${Math.round(gap)}">${door}</span></div>
     <div class="roadhud__gauge" aria-hidden="true"><i class="roadhud__needle" data-cat-saw-cut="${through.toFixed(2)}" style="width:${(through * 100).toFixed(1)}%"></i></div>
     <p class="roadhud__note" data-cat-cuts="${cut}"><b>CHAINSAW</b> · cuts <b>${cut}</b> of ${w.cuts.length} · ${esc(words)} · Moxie stays in the snowcat with the Lead</p>
   </div>`;
@@ -100,7 +109,7 @@ export function catPanel(app: App, sim: HeliDropSim): string {
   }
   return `<p class="heli__step" data-heli-step>Drive home: up to the East Col, along under the summit, and down the Glacier Bowl to the valley road.</p>
     <p>Aboard <b data-cat-aboard>${c.aboard.length}</b> of the lift crew · on the way <b>${esc(pointClock(c.down))}</b></p>
-    <p class="panel__note">${esc(sticks)} On the steep the machine’s weight takes it and it runs away. <b>${esc(key)}</b> drops the blade: the blade holds it. Lift it again on the easy ground to make time. Across a steep slope the belts slip downhill; the blade dug in holds most of it. A tree down across the way: stop and <b>${esc(actKey(app))}</b> sends Tomas out with the saw, or find a way round it.</p>`;
+    <p class="panel__note">${esc(sticks)} On the steep the machine’s weight takes it and it runs away. <b>${esc(key)}</b> drops the blade: the blade holds it. Lift it again on the easy ground to make time. Across a steep slope the belts slip downhill; the blade dug in holds most of it. The night’s wind has stripped the ridge to bare rock across the track: no saw cuts that. Drive round its end, on the sidehill over the couloir, blade down and nose uphill.</p>`;
 }
 
 export function catStatus(sim: HeliDropSim): string {
@@ -129,7 +138,8 @@ export function catDebrief(sim: HeliDropSim): string {
       <div><dt>Down the Glacier Bowl</dt><dd>${r.down === null ? '—' : pointClock(r.down)}</dd></div>
       <div><dt>Runaways on the steep</dt><dd>${r.runaways}</dd></div>
       <div><dt>Fastest</dt><dd>${kmh(r.topSpeed)} km/h</dd></div>
-      <div><dt>Fallen trees</dt><dd data-cat-windfalls>${r.windfallsCut} cut out${r.windfallsRound ? ` · ${r.windfallsRound} driven round` : ''}</dd></div>
+      <div><dt>Fallen trees</dt><dd data-cat-windfalls>${r.windfallsCut} cut out</dd></div>
+      ${r.windfallsRound ? '<div><dt>The rock band</dt><dd data-cat-rocks>Driven round by the couloir</dd></div>' : ''}
       <div><dt>Close calls</dt><dd data-cat-brinks>${r.brinks ? `${r.brinks} against the edge on the sidehill` : 'None'}</dd></div>
     </dl><p class="panel__note">The slide stops in one of two places under the East Col, the four lie in different places under it every time, and the drifts and the blowdown move.</p></section>`;
 }

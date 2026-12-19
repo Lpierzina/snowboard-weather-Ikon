@@ -10,8 +10,11 @@ export type RGB = readonly [number, number, number];
 export const rgb = (hex: string): RGB => [parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255];
 export const rgbOf = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 
-/** How a surface takes the light: 0 matt to 1 polished; 2 is a lamp, drawn as bright as it is painted. */
-export const FINISH = { cloth: 0.06, rubber: 0.14, plastic: 0.42, metal: 0.68, paint: 0.92, glass: 1, lamp: 2 } as const;
+/**
+ * How a surface takes the light: 0 matt to 1 polished; 2 is a lamp, drawn as bright as it is painted. `rime` is ice
+ * on glass: matt, near opaque on the glass pass, and catching what light there is in the cab, so it reads pale at night.
+ */
+export const FINISH = { cloth: 0.06, rubber: 0.14, plastic: 0.42, metal: 0.68, paint: 0.92, glass: 1, rime: 1.25, lamp: 2 } as const;
 
 export const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 export const mix = (a: number, b: number, t: number): number => a + (b - a) * t;

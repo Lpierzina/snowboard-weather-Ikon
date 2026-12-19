@@ -183,7 +183,7 @@ function pointRescue(app: App, sim: HeliDropSim): string {
   const rows = p.victims.map((v) => {
     // Until she has marked them nobody knows where anyone is: the row says what they have, and nothing else.
     const chip = v.status === 'saved' ? 'open' : v.status === 'lost' ? 'closed' : v.status === 'buried' ? 'unknown' : 'warn';
-    return `<li class="heli__victim" data-victim="${v.id}" data-status="${v.status}"><b>${esc(v.name)}</b> <span>${esc(SIGNALS[v.signal].has)}</span> <span class="chip chip--${chip}">${esc(victimWords(v, p.rescuers))}</span></li>`;
+    return `<li class="heli__victim" data-victim="${v.id}" data-status="${v.status}"><b>${esc(v.name)}</b> <span>${esc(SIGNALS[v.signal].has)}</span> <span class="chip chip--${chip}">${esc(victimWords(v, p.rescuers, hd.cat ? 'snowcat' : 'aircraft'))}</span></li>`;
   }).join('');
   const cat = hd.cat;
   const home = cat ? 'snowcat' : 'helicopter';
@@ -523,7 +523,7 @@ export function heliLine(app: App): string {
     if (p.phase === 'bonus' && hd.hunt) return `${p.cars ? 'All three cars open' : 'All four out'} · squirrels treed ${hd.hunt.treed}`;
     const found = p.victims.filter((v) => v.status !== 'buried').length;
     const out = p.victims.filter((v) => v.status !== 'buried' && v.status !== 'found' && v.status !== 'digging').length;
-    return p.cars ? `Cars found ${found} of ${p.victims.length} · dug out ${out}` : p.wells ? `Found ${found} of ${p.victims.length} · out of the snow ${out}` : `Found ${found} of ${p.victims.length} · flown out ${p.saved}`;
+    return p.cars ? `Cars found ${found} of ${p.victims.length} · dug out ${out}` : p.wells ? `Found ${found} of ${p.victims.length} · out of the snow ${out}` : `Found ${found} of ${p.victims.length} · ${hd.cat ? 'in the snowcat' : 'flown out'} ${p.saved}`;
   }
   if (hd.hunt && hd.stage === 'descent') return hd.hunt.over ? `Time! ${hd.hunt.treed} treed` : `Squirrels treed ${hd.hunt.treed} of ${HUNT.goal}`;
   if (hd.tomas && hd.stage === 'descent') return `Lap ${hd.tomas.lap} of ${TOMAS.laps} · jumps matched ${hd.tomas.matched.length}`;

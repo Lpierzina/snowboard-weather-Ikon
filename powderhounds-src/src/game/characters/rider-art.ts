@@ -1,6 +1,6 @@
 import { TWEAK_TURN, pushStroke } from './ride-motion';
 
-export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive';
+export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive' | 'doze';
 export type RiderLook = 'lead' | 'tomas' | 'ines' | number;
 
 /** Momentum and air, as the scene reads them off the ride (`ride-motion.ts`). Each only shapes the pose it belongs to. */
@@ -374,6 +374,8 @@ const POSTURES: Record<RiderPose, Posture> = {
   inspect: [5.8, 0.53, 0.13, 8, 0.4, 13],
   seated:  [13.7, 0.09, 0.06, 3.5, 0.7, 11],
   drive:   [14.2, 0.43, 0.06, 12, 0.7, 7.5],
+  // Sitting asleep: back against the wall, hands in the lap, the head dropped forward on the chest.
+  doze:    [13.9, -0.1, 0.06, 2.6, 0.9, 11.5],
 };
 
 interface Leg {
@@ -478,7 +480,8 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const recovering = pose === 'recover';
   const fall = pose === 'fall';
   const driving = pose === 'drive';
-  const seated = pose === 'seated' || driving;
+  const dozing = pose === 'doze';
+  const seated = pose === 'seated' || driving || dozing;
   const kneeling = pose === 'assist';
   const shoveling = pose === 'shovel';
   const dig = shoveling ? shovelStroke(phase) : null;
@@ -516,7 +519,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const head = put(add(chest, mul(body.up, 6.05 * h)), body.front, 1, body.side, 0, 0);
   const glance = pose === 'regroup' ? stride * 0.43 : pose === 'radio' ? -0.24 : carving ? lean * 0.17 : 0;
   const faceDirection = ground(bodyAngle + glance - (board ? stance * (carving ? 0.96 - (kicking ? 0.5 * engaged : 0) : 0.72) : 0));
-  const headDip = pose === 'inspect' || pose === 'probe' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
+  const headDip = dozing ? 0.78 : pose === 'inspect' || pose === 'probe' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
   const face = frame(unit(put(EMPTY, faceDirection, fall ? 0.63 : headDip, across, lean * bank * 0.23, fall ? 0.75 : 1)), faceDirection);
   const legs: Leg[] = [];
   const arms: Arm[] = [];

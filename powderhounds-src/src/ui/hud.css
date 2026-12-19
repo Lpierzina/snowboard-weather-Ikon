@@ -5788,6 +5788,22 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
   font-size: 12px;
   opacity: 0.85;
 }
+.roadhud__door {
+  flex: none !important;
+  opacity: 1 !important;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 193, 74, 0.18);
+  color: #ffd98a;
+  font-variant-numeric: tabular-nums;
+}
+.roadhud__door b {
+  font-size: 18px;
+}
+.roadhud__door.is-here {
+  background: #ffc14a;
+  color: #1b2233;
+}
 .roadhud__falls {
   flex: none !important;
   display: inline-flex;
@@ -6194,4 +6210,23 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 /* While the lines are being chosen on a phone on its side, the ride's two small buttons stand down: the list has that corner. */
 .hud--touch.hud--landscape:has(.day-off.is-open .day-off__lines) .rideline--touch .rideline__btn {
   display: none;
+}
+
+/* From the snowcat's seat the dash fills the foot of the picture: its own speedometer and dials are the speed, so the
+   speed pill goes; the controls tip goes; and the radio keeps to its newest line, small, in the corner, never over
+   the gauges. Opened, it is the log as ever. */
+.hud--cab .catdash--cab,
+.hud--cab .hint {
+  display: none !important;
+}
+.hud--cab .radio:not(.radio--log):not(.is-open) {
+  max-width: 250px;
+}
+.hud--cab .radio:not(.radio--log):not(.is-open) .radio__list li:not(:last-child) {
+  display: none;
+}
+.hud--cab .radio:not(.radio--log):not(.is-open) .radio__list {
+  font-size: 12px;
+  max-height: 3.9em;
+  overflow: hidden;
 }

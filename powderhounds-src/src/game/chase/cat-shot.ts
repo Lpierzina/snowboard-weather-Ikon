@@ -82,12 +82,12 @@ export function catShot(id: Exclude<CatSceneId, CabinSceneId>, k: number, at: { 
  * back there).
  */
 export const CABIN_SHOTS: Record<CabinSceneId, { eye: [[number, number, number], [number, number, number]]; look: [[number, number, number], [number, number, number]]; fov: number }> = {
-  // From the back corner: Moxie lying at Tomas's boots, head up toward the Lead through the window, and Tomas geared up
-  // on the right-hand bench; then in over her ears to the Lead and the storm on the glass.
-  aboard: { eye: [[-66, 12, 62], [-34, 8, 52]], look: [[-20, -6, 40], [30, -2, 70]], fov: 1.1 },
-  // From beside the bulkhead, back along the benches of sleepers under their blankets, Tomas and Moxie among them;
-  // then round to the Lead up front at the dash.
-  wake: { eye: [[0, -8, 56], [-22, -4, 42]], look: [[-40, 4, 40], [30, 1, 74]], fov: 1.1 },
+  // From the bulkhead corner, above and ahead of her: Moxie's face, lying up and watching, with Tomas geared up on the
+  // bench beside her; then a step back down the aisle (never over her) and round past Tomas to the Lead at the sticks.
+  aboard: { eye: [[1, 8, 64], [-10, 0, 63]], look: [[-40, -4, 36], [40, -2, 66]], fov: 1.25 },
+  // From beside the bulkhead, back along the benches of sleepers under their blankets, Moxie asleep on the floor
+  // between them and Tomas dozing; then round past Tomas to the Lead up front at the dash.
+  wake: { eye: [[1, -4, 65], [-10, 0, 64]], look: [[-52, -8, 34], [40, 1, 70]], fov: 1.25 },
 };
 
 type Seated = Pick<SnowcatPose, 'x' | 'y' | 'heading' | 'pitch' | 'roll'> & { ground: number };
@@ -101,8 +101,27 @@ export function cabinShot(id: CabinSceneId, k: number, cat: Seated, reduced = fa
   // A while on the people in the back, then round to the front.
   const t = reduced ? 1 : smooth((k - 0.3) / 0.5);
   const mix = (r: [[number, number, number], [number, number, number]], i: number): number => r[0][i] + (r[1][i] - r[0][i]) * t;
-  const e = snowcatPoint(cat, cat.ground, { x: mix(m.eye, 0), y: mix(m.eye, 1), z: mix(m.eye, 2) });
-  const look = snowcatPoint(cat, cat.ground, { x: mix(m.look, 0), y: mix(m.look, 1), z: mix(m.look, 2) });
+  const ex = mix(m.eye, 0);
+  const ey = mix(m.eye, 1);
+  const ez = mix(m.eye, 2);
+  // The head turns: the line of sight swings round by bearing and tilt, the short way, rather than sliding its aim
+  // point through the cabin (which would sweep the lens across whatever is close by on the way).
+  const aim = (i: 0 | 1): [number, number] => {
+    const dx = m.look[i][0] - m.eye[i][0];
+    const dy = m.look[i][1] - m.eye[i][1];
+    return [Math.atan2(dy, dx), Math.atan2(m.look[i][2] - m.eye[i][2], Math.hypot(dx, dy))];
+  };
+  const [yaw0, tilt0] = aim(0);
+  const [yaw1, tilt1] = aim(1);
+  const turn = Math.atan2(Math.sin(yaw1 - yaw0), Math.cos(yaw1 - yaw0));
+  const yaw = yaw0 + turn * t;
+  const tilt = tilt0 + (tilt1 - tilt0) * t;
+  const e = snowcatPoint(cat, cat.ground, { x: ex, y: ey, z: ez });
+  const look = snowcatPoint(cat, cat.ground, {
+    x: ex + Math.cos(yaw) * Math.cos(tilt) * 40,
+    y: ey + Math.sin(yaw) * Math.cos(tilt) * 40,
+    z: ez + Math.sin(tilt) * 40,
+  });
   const d = [look.x - e.x, look.y - e.y, look.z - e.z];
   const n = Math.hypot(d[0], d[1], d[2]) || 1;
   return { eye: [e.x, e.y, e.z], forward: [d[0] / n, d[1] / n, d[2] / n], fov: m.fov, far: 4000 };
