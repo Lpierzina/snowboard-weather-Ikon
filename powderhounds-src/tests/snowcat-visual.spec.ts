@@ -101,7 +101,8 @@ describe('snowcat mesh', () => {
     expect(high.count % 3).toBe(0);
     expect(high.count).toBeLessThanOrEqual(CAT_MAX_VERTICES);
     expect(high.count / 3).toBeGreaterThan(1200);
-    expect(high.count / 3).toBeLessThan(2400);
+    // The working detail (rims, dampers, sprocket teeth, lamp housings, seams, wear) raised its budget from 2400.
+    expect(high.count / 3).toBeLessThan(3400);
     expect(low.count).toBeLessThan(high.count * 0.6);
     expect(high.opaque).toBeGreaterThan(0);
     expect(high.opaque).toBeLessThan(high.count);
@@ -116,6 +117,39 @@ describe('snowcat mesh', () => {
     // The fullest it can be asked for still fits its place in the buffer.
     const full = build({ door: 1, rearDoor: 1, patient: true, towing: true, brake: 1, blade: -1 });
     expect(full.count).toBeLessThanOrEqual(CAT_MAX_VERTICES);
+  });
+
+  it('looks like a working machine kept up every day: tinted glass, a detailed running gear, its wear and fittings', () => {
+    const high = build();
+    const low = build({ low: true });
+    const colours = (mesh: SnowcatMesh, from = 0, to = mesh.count): string[] => {
+      const out: string[] = [];
+      for (let i = from; i < to; i++) {
+        const o = i * CAT_VERTEX;
+        out.push(`${mesh.data[o + 6].toFixed(2)},${mesh.data[o + 7].toFixed(2)},${mesh.data[o + 8].toFixed(2)}`);
+      }
+      return out;
+    };
+    // The glass is tinted: darker than clear sky glass, and a touch green-blue, so it reads as glass from outside.
+    const glass = colours(high, high.opaque);
+    expect(glass.length).toBeGreaterThan(0);
+    for (const c of glass) {
+      const [r, g, bl] = c.split(',').map(Number);
+      expect(Math.max(r, g, bl)).toBeLessThan(0.75);
+      expect(bl).toBeGreaterThan(r);
+    }
+    // Mirror glass, primer through the chipped paint, and seams: there at full detail, left out at low.
+    const has = (mesh: SnowcatMesh, rgb: string): number => colours(mesh, 0, mesh.opaque).filter((c) => c === rgb).length;
+    for (const rgb of ['0.62,0.72,0.84', '0.42,0.44,0.45', '0.23,0.14,0.09']) {
+      expect(has(high, rgb)).toBeGreaterThan(0);
+      expect(has(low, rgb)).toBe(0);
+    }
+    // The sprocket's teeth turn with the belt: the mesh is not the same once it has run a little way.
+    const moved = build({ trackLeft: 5, trackRight: 5 });
+    expect(Array.from(moved.data.subarray(0, moved.count * CAT_VERTEX))).not.toEqual(Array.from(high.data.subarray(0, high.count * CAT_VERTEX)));
+    // The running gear is wider than the belt: the rims, the dampers and the rollers stand out on its outer face.
+    const belts = measure(high);
+    expect(belts.hi[1]).toBeGreaterThan(SNOWCAT.gauge + SNOWCAT.track.half);
   });
 
   it('is the same mesh from the same numbers', () => {
@@ -554,6 +588,6 @@ describe('snowcat actor', () => {
     drive(visuals, 4, (time) => ({ speed: 70, heading: Math.sin(time) * 0.3, powder: 0.7 }));
     const each = (performance.now() - started) / 240;
     expect(each).toBeLessThan(4);
-    expect(visuals.stats.triangles).toBeLessThan(2400);
+    expect(visuals.stats.triangles).toBeLessThan(3400);
   });
 });

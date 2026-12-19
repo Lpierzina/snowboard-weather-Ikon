@@ -59,7 +59,7 @@ import { LiftShot } from './chase/lift-shot';
 import { CAB_LAMP_REACH, lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, catBlow, catSnow, catVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { darkAt, hazardGlow } from '../sim/night-road';
 import { cabinShot, catShot, isCabinScene, SAW_SHOT, sawShot, sawShotEye, inFallenBoughs, type CatShot } from './chase/cat-shot';
-import { sawStand, windfallFrame, windfallPoint, type CatNightState } from '../sim/snowcat-night';
+import { SAW_FOOT, sawStand, windfallFrame, windfallPoint, type CatNightState } from '../sim/snowcat-night';
 import { drawCatGround } from './point-view';
 import { RIVER_ROAD, nearRoof, riverCutAt, riverHeight, underRoof } from '../sim/river-road';
 import { FlightEase } from './chase/flight-ease';
@@ -1419,8 +1419,10 @@ export class WorldScene extends Phaser.Scene {
       const key = w.id * 64 + cut;
       if (this.sawEye?.id !== key) {
         const centre = windfallPoint(w, w.cuts[cut]);
-        const away = -(out.side || Math.sign(windfallFrame(w, s.player.pos).u) || 1);
-        const stand = sawStand(w, cut, out.side);
+        // Across the trunk from the side he is cutting from: he may have climbed over to the far side.
+        const his = out.from ?? out.side;
+        const away = -(his || Math.sign(windfallFrame(w, s.player.pos).u) || 1);
+        const stand = sawStand(w, cut, his);
         const him = { ...stand, z: chase.ground(stand.x, stand.y) + SAW_SHOT.chest };
         // Room for the lens: out of the standing trees' crowns, and out of this pine's own limbs but where it is limbed bare.
         const room = (x: number, y: number, z: number): boolean => {
@@ -3245,7 +3247,7 @@ export class WorldScene extends Phaser.Scene {
         seen: (facing) => this.seenFacing(facing),
       });
       const cat = wild ? app.heli?.hd.cat ?? null : null;
-      this.pointView.sync({ point, cat, saw: cat?.saw ? { pos: app.sim.state.player.pos, facing: app.sim.state.player.facing } : null, snowcat: cat ? app.sim.state.cat.motion ?? null : null, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion || app.holdLights });
+      this.pointView.sync({ point, cat, saw: cat?.saw ? { pos: app.sim.state.player.pos, facing: app.sim.state.player.facing, lift: this.lifted.get(this.player) ?? 0 } : null, snowcat: cat ? app.sim.state.cat.motion ?? null : null, figure: this.actorScale() * this.figureSize(), machine: this.actorScale(), solidSleds: this.chasing, onSnow: wild, time: this.animT, still: app.settings.reducedMotion || app.holdLights });
       app.perf.point = { ...this.pointView.drawn, ground: wild && point.inSight, solid: this.chasing ? this.rescueSolids : 0 };
     } else if (this.pointView) {
       this.pointView.clear();
@@ -3844,9 +3846,11 @@ export class WorldScene extends Phaser.Scene {
       const look = hole && dist(p.pos, hole) > 1 ? normalize(sub(hole, p.pos)) : p.facing;
       // Out of the snowcat with the chainsaw at a fallen tree, the figure on the snow is Tomas: the Lead is at the sticks.
       const saw = this.app.heli?.hd.cat?.saw;
-      if (saw) this.characters.rider(this.player, 'tomas', 'foot', this.actorHeading(p.pos, look), saw.at !== null ? 'saw' : p.moving ? 'walk' : 'stand');
+      if (saw) this.characters.rider(this.player, 'tomas', 'foot', this.actorHeading(p.pos, look), saw.at !== null ? 'saw' : saw.hop ? 'assist' : p.moving ? 'walk' : 'stand');
       else if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, look), pose);
-      this.place(this.player, p.pos, fk);
+      // Climbing over the trunk: up onto it and down the far side.
+      const hop = saw?.hop ? Math.min(1, saw.hop.t / SAW_FOOT.hop) : 0;
+      this.place(this.player, p.pos, fk, false, saw?.hop ? 4 * hop * (1 - hop) * SAW_FOOT.height * fk : 0);
     }
     if (p.mode !== 'ski') this.player.setRotation(0);
     this.player.setVisible(!rescue && p.mode !== 'snowcat' && !this.app.heli?.hd.leadAboard);

@@ -11,9 +11,9 @@ import { catRoadGap } from '../src/sim/cat-road';
 import { dist } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { HELI_CAT_SEED } from '../src/sim/scenario';
-import {
+import { SAW_FOOT,
   CAT_NIGHT, CAT_SCENES, blowdownLogs, catNightResult, catWords, catNightWorld, catPilot, catRoadDown, driftAt, inCatHull, newCatScene, outOfCatHull,
-  plantRidgeWindfall, plantRoadWindfall, roundCatHull, sawStand, stepCatNight, windfallFrame, windfallGap, windfallHullGap, windfallNear, windfallPieces,
+  plantRidgeWindfall, plantRoadWindfall, roundCatHull, sawMarkNear, sawStand, stepCatNight, windfallFrame, windfallGap, windfallHullGap, windfallNear, windfallPieces,
   windfallPoint, windfallThick, type CatNightState, type CatNote,
 } from '../src/sim/snowcat-night';
 import { newSnowcatMotion } from '../src/sim/snowcat-drive';
@@ -107,7 +107,47 @@ describe('the Snowcat Night: trees down across the way', () => {
     expect(catHud({ heli: sim, sim } as never)).toMatch(/TOMAS|CHAINSAW/i);
   });
 
-  it('takes three cuts of the saw held still, a step away cancels one, and the way is open once they are through', () => {
+  it('keeps Tomas off the trunk, and over it he climbs when he leans into it', () => {
+    const sim = new HeliDropSim(HELI_CAT_SEED);
+    openNight(sim);
+    const c = sim.hd.cat as CatNightState;
+    const s = sim.state;
+    const w = c.windfalls[0];
+    toTheTree(sim);
+    sim.interact();
+    expect(c.saw).not.toBeNull();
+    const side = c.saw!.side;
+    const keep = CAT_NIGHT.windfall.r + SAW_FOOT.pad;
+    // Straight at the trunk, held: stopped at its bark, then a climb, then down on the far side.
+    sim.setMoveInput({ x: -w.along.x * side, y: -w.along.y * side });
+    let climbed = false;
+    let lifted = 0;
+    for (let t = 0; t < 12 && !climbed; t += DT) {
+      sim.step(DT);
+      const u = windfallFrame(w, s.player.pos).u;
+      if (c.saw!.hop) lifted++;
+      else if (Math.sign(u) === -side) climbed = true;
+      // Never in the wood but on the climb.
+      else expect(Math.abs(u)).toBeGreaterThanOrEqual(keep - 1e-6);
+    }
+    expect(climbed).toBe(true);
+    expect(lifted * DT).toBeGreaterThanOrEqual(SAW_FOOT.hop - 2 * DT);
+    expect(Math.abs(windfallFrame(w, s.player.pos).u)).toBeGreaterThanOrEqual(keep);
+    sim.setMoveInput({ x: 0, y: 0 });
+    // From that side too, E walks him to the nearest mark and the saw goes in square to the trunk.
+    // Walked well along the trunk first, off every mark.
+    s.player.pos = { x: s.player.pos.x + w.across.x * 300, y: s.player.pos.y + w.across.y * 300 };
+    expect(sawMarkNear(w, side, s.player.pos)).toBeNull();
+    expect(sim.interact().ok).toBe(true);
+    expect(c.saw!.goto).not.toBeNull();
+    for (let t = 0; t < 20 && c.saw!.at === null; t += DT) sim.step(DT);
+    expect(c.saw!.at).not.toBeNull();
+    expect(dist(s.player.pos, sawStand(w, c.saw!.at!, -side))).toBeLessThan(1e-6);
+    expect(s.player.facing.x * w.along.x * side + s.player.facing.y * w.along.y * side).toBeCloseTo(1, 6);
+    expect(c.saw!.from).toBe(-side);
+  });
+
+  it('takes three cuts of the saw held still, a firm push away cancels one, and the way is open once they are through', () => {
     const sim = new HeliDropSim(HELI_CAT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
@@ -126,10 +166,14 @@ describe('the Snowcat Night: trees down across the way', () => {
     sim.setMoveInput({ x: 0, y: 0 });
     for (let i = 0; i < 15; i++) sim.step(DT);
     expect(c.saw?.t).toBeGreaterThan(0);
+    // A nudge of the stick does not take the saw out; holding it pushed does.
     sim.setMoveInput({ x: 1, y: 0 });
     sim.step(DT);
     sim.step(DT);
+    expect(c.saw?.at).not.toBeNull();
+    for (let i = 0; i < Math.ceil(SAW_FOOT.pull / DT) + 1; i++) sim.step(DT);
     expect(c.saw?.at).toBeNull();
+    sim.setMoveInput({ x: 0, y: 0 });
     expect(w.done.every((d) => !d)).toBe(true);
     // Then the saw is let do it: each cut takes its time.
     let firstCut = -1;

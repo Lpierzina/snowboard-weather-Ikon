@@ -9,11 +9,11 @@ import { CROWN_PAD, crownBlocker } from '../src/game/chase/collision';
 import { crownRadiusAt } from '../src/game/chase/tree-mesh';
 import { BOUGH_LIMBED, boughsFigure, chipFigure, cliffFigure, RESCUE_FIGURE_VERTEX, sawFigure, type SolidFigure } from '../src/game/chase/rescue-figures';
 import { PointView, type PointViewHost } from '../src/game/point-view';
-import { dist, polylineLength } from '../src/sim/geometry';
+import { closestPointOnPolyline, dist, pointAlong, polylineLength } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { HELI_CAT_SEED } from '../src/sim/scenario';
 import {
-  CAT_NIGHT, bladeSpray, catNightWorld, catRoadDown, cutRounds, driftAt, inLane, plantCliffBands, pushRounds, roundCatHull, stepCatNight, windfallFrame,
+  BAND_TREES, CAT_NIGHT, ROUND_SNAP, guideLine, roundAt, bladeSpray, catNightWorld, catRoadDown, cutRounds, driftAt, inLane, plantCliffBands, pushRounds, roundCatHull, stepCatNight, windfallFrame,
   sawStand, windfallLane, windfallPoint, type CatNightState, type CatWindfall,
 } from '../src/sim/snowcat-night';
 import { newSnowcatMotion, SNOWCAT_DRIVE } from '../src/sim/snowcat-drive';
@@ -228,17 +228,40 @@ describe('the Snowcat Night: the rounds', () => {
     return (sim.hd.cat as CatNightState).windfalls[0];
   };
 
-  it('cuts a trunk into a round between each pair of cuts, lying where it was, along the trunk', () => {
+  it('cuts a trunk into a round between each pair of cuts, which snaps off the stumps and shifts a little as it settles', () => {
     const w = tree();
-    const rounds = cutRounds(w);
+    const rounds = cutRounds(w, -1);
     expect(rounds).toHaveLength(w.cuts.length - 1);
+    const yaw = Math.atan2(w.across.y, w.across.x);
     for (const [i, r] of rounds.entries()) {
       expect(r.len).toBeCloseTo(w.cuts[i + 1] - w.cuts[i], 6);
+      // Cut where it lay on the trunk's line...
+      expect(windfallFrame(w, r.from!).c).toBeCloseTo((w.cuts[i] + w.cuts[i + 1]) / 2, 4);
+      expect(Math.abs(windfallFrame(w, r.from!).u)).toBeLessThan(1e-6);
+      expect(r.from!.yaw).toBeCloseTo(yaw, 6);
+      // ...it settles a little off it, away from the machine's side, turned a little, still between its cuts.
       expect(windfallFrame(w, r.pos).c).toBeCloseTo((w.cuts[i] + w.cuts[i + 1]) / 2, 4);
-      expect(Math.abs(windfallFrame(w, r.pos).u)).toBeLessThan(1e-6);
-      expect(r.yaw).toBeCloseTo(Math.atan2(w.across.y, w.across.x), 6);
+      expect(windfallFrame(w, r.pos).u).toBeGreaterThan(3);
+      expect(windfallFrame(w, r.pos).u).toBeLessThan(12);
+      expect(Math.abs(r.yaw - yaw)).toBeCloseTo(ROUND_SNAP.turn, 6);
       expect(r.hit).toBe(false);
+      // Drawn: from where it was cut, dropping, to where it settles.
+      r.settle = 0;
+      const at0 = roundAt(r);
+      expect(dist(at0, r.from!)).toBeLessThan(1e-6);
+      expect(at0.drop).toBeGreaterThan(0);
+      r.settle = ROUND_SNAP.settle * 0.5;
+      const mid = roundAt(r);
+      expect(dist(mid, r.from!)).toBeGreaterThan(0);
+      expect(dist(mid, r.from!)).toBeLessThan(dist(r.pos, r.from!) * 1.1);
+      r.settle = ROUND_SNAP.settle;
+      const done = roundAt(r);
+      expect(dist(done, r.pos)).toBeLessThan(1e-6);
+      expect(done.yaw).toBeCloseTo(r.yaw, 9);
+      expect(done.drop).toBe(0);
     }
+    // The other side's machine sends them the other way.
+    for (const r of cutRounds(w, 1)) expect(windfallFrame(w, r.pos).u).toBeLessThan(-3);
   });
 
   it('are shoved aside by the blade, never driven over or through, and never stop the machine', () => {
@@ -268,6 +291,58 @@ describe('the Snowcat Night: the rounds', () => {
     expect(first).toBe(rounds.length);
     expect(rounds.every((r) => r.hit)).toBe(true);
     for (const r of rounds) expect(Math.abs(windfallFrame(w, r.pos).c)).toBeGreaterThan(CAT_HULL.width / 2);
+  });
+});
+
+describe('the Snowcat Night: the timber round the cliff bands, and the line to drive', () => {
+  it('stands trees at each band’s closed end and beyond its gap, never on the way or in the gap', () => {
+    const { road, planted } = bands();
+    const line = guideLine({ ...(new HeliDropSim(HELI_CAT_SEED).hd.cat as CatNightState), leg: 'down', road, windfalls: planted });
+    for (const w of planted.filter((q) => q.kind === 'cliff')) {
+      const trees = w.trees ?? [];
+      expect(trees.length).toBeGreaterThan(20);
+      // Both: along the band past the way, and beyond the gap off its open end.
+      expect(trees.some((t) => windfallFrame(w, t).c > 100)).toBe(true);
+      expect(trees.some((t) => windfallFrame(w, t).c < windfallLane(w) - BAND_TREES.lane + 20)).toBe(true);
+      for (const t of trees) {
+        expect(closestPointOnPolyline(t, road).distance).toBeGreaterThanOrEqual(BAND_TREES.road);
+        expect(closestPointOnPolyline(t, line).distance).toBeGreaterThan(CAT_HULL.width / 2 + BAND_TREES.r);
+        expect(WILD_TERRAIN.inRock(t)).toBe(false);
+      }
+    }
+    // The same every time.
+    expect(bands().planted.map((w) => w.trees)).toEqual(planted.map((w) => w.trees));
+  });
+
+  it('draws the line to drive round each band through the gap off its open end, never across the rock', () => {
+    const { road, planted } = bands();
+    const c = { ...(new HeliDropSim(HELI_CAT_SEED).hd.cat as CatNightState), leg: 'down' as const, road, windfalls: planted };
+    const line = guideLine(c);
+    expect(line.length).toBeGreaterThan(road.length);
+    // Starts and ends where the road does.
+    expect(dist(line[0], road[0])).toBeLessThan(1e-6);
+    expect(dist(line[line.length - 1], road[road.length - 1])).toBeLessThan(1e-6);
+    const total = polylineLength(line);
+    for (const w of planted.filter((q) => q.kind === 'cliff')) {
+      let through = false;
+      let prev = windfallFrame(w, line[0]);
+      for (let d = 4; d <= total; d += 4) {
+        const f = windfallFrame(w, pointAlong(line, d));
+        if (Math.sign(f.u) !== Math.sign(prev.u) && Math.sign(prev.u) !== 0) {
+          const k = prev.u / (prev.u - f.u);
+          const at = prev.c + (f.c - prev.c) * k;
+          // Across the band's line only off its open end, in the gap.
+          if (at > -w.open - 600 && at < w.far) {
+            expect(at).toBeLessThan(-w.open - CAT_HULL.width / 2);
+            through = true;
+          }
+        }
+        prev = f;
+      }
+      expect(through).toBe(true);
+    }
+    // On the way up it is the road itself.
+    expect(guideLine({ ...c, leg: 'up' })).toEqual(road);
   });
 });
 
@@ -392,6 +467,12 @@ describe('the Snowcat Night: how it is drawn', () => {
     w.cleared = true;
     w.done = w.done.map(() => true);
     w.rounds = cutRounds(w);
+    // Just cut, the round is drawn where it was cut, dropping off the stumps.
+    view.sync({ ...frame, point: sim.hd.point!, cat: c });
+    const from = w.rounds[0].from!;
+    expect(view.solids.some((s) => Math.abs(s.x - from.x) < 1e-6 && Math.abs(s.y - from.y) < 1e-6 && s.lift > 0)).toBe(true);
+    // Settled, and shoved on by the blade.
+    for (const r of w.rounds) r.settle = ROUND_SNAP.settle;
     w.rounds[0].pos = { x: w.rounds[0].pos.x + 40, y: w.rounds[0].pos.y + 10 };
     view.sync({ ...frame, point: sim.hd.point!, cat: c });
     // Fewer solids: the limbs are gone with the cut; a round stands where it was shoved to.

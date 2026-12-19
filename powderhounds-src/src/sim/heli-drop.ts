@@ -40,8 +40,8 @@ import {
 import { MissionSim, TUNING, type LeadRideStyle } from './mission';
 import { CAT_ROAD, CAT_ROAD_LINE, catRoadGap } from './cat-road';
 import {
-  CAT_FOOT_PAD, CAT_NIGHT, catCold, catNightResult, cutRounds, plantCliffBands, inCatHull, outOfCatHull, sawStand, catNightWorld, catRoadDown, catStorm, driftAt, newCatNight, newCatScene, plantRidgeWindfall, sawMarkNear, stepCatNight,
-  windfallFrame, windfallNear, type CatNightState, type CatNote, type CatScene, type CatWindfall,
+  CAT_FOOT_PAD, CAT_NIGHT, catCold, catNightResult, cutRounds, nextSawMark, offTheTrunk, overTheTrunk, SAW_FOOT, settleRounds, plantCliffBands, inCatHull, outOfCatHull, sawStand, catNightWorld, catRoadDown, catStorm, driftAt, newCatNight, newCatScene, plantRidgeWindfall, sawMarkNear, stepCatNight,
+  windfallFrame, windfallNear, type CatNightState, type CatSaw, type CatNote, type CatScene, type CatWindfall,
 } from './snowcat-night';
 import { haltSnowcat, newSnowcatMotion, recoverSnowcatMotion, snowcatHeading, type SnowcatDriveEvent, type SnowcatWorld } from './snowcat-drive';
 import { plantVictims, slideSiteAt } from './point-rescue';
@@ -6089,6 +6089,7 @@ export class HeliDropSim extends MissionSim {
       return;
     }
     if (c.leg !== 'up' && c.leg !== 'down') return;
+    settleRounds(c.windfalls, dt);
     if (c.saw) {
       // Tomas is out with the chainsaw: the machine stands, engine running, the Lead at the sticks and Moxie in the back.
       haltSnowcat(m);
@@ -6605,7 +6606,7 @@ export class HeliDropSim extends MissionSim {
       this.say('Lead', 'Backing her off so you’ve room at the trunk.', 'info');
     }
     const door = nearestClear(add(add(s.cat.pos, scale(forward, -20)), scale(left, 72)));
-    c.saw = { windfall: w.id, door, side, at: null, t: 0, out: 0, cat: { ...s.cat.pos }, heading: h };
+    c.saw = { windfall: w.id, door, side, at: null, t: 0, out: 0, cat: { ...s.cat.pos }, heading: h, from: side, hop: null, lean: 0, pull: 0, goto: null };
     s.player.mode = 'foot';
     s.player.ride = null;
     s.player.hike = null;
@@ -6617,7 +6618,7 @@ export class HeliDropSim extends MissionSim {
     s.tomas.status = 'Out in the storm with the chainsaw';
     s.moxie.cue = 'In the back of the snowcat, watching Tomas';
     this.emit({ kind: 'vehicle', what: 'dismount' });
-    this.toast(`You are Tomas: walk to each mark on the trunk and cut it (E), then back in at the door. ${w.cuts.length} cuts`, 'info');
+    this.toast(`You are Tomas: E walks you to the next mark on the trunk and cuts it. ${w.cuts.length} cuts, then back in at the door`, 'info');
     this.say('Tomas', 'Hold her here, Lead. I’ll take it out in rounds. Moxie, stay!', 'info');
     this.say('Lead', 'Moxie, down. Stay. He won’t be long.', 'info');
     this.log('crew', `Tomas out of the snowcat with the chainsaw at a fallen tree ${c.leg === 'up' ? 'across the East Road' : w.lane !== undefined ? 'across the gap round a cliff band' : 'across the ridge track'}.`);
@@ -6629,15 +6630,40 @@ export class HeliDropSim extends MissionSim {
     const saw = c?.saw;
     if (!c || !saw) return no('No saw out');
     if (saw.at !== null) return no('The saw is already in the trunk');
+    if (saw.hop) return no('Climbing over the trunk');
     const w = c.windfalls[saw.windfall];
     const i = sawMarkNear(w, saw.side, this.state.player.pos);
-    if (i === null) return no('Get to a mark on the trunk');
+    if (i === null) {
+      // Not at a mark: he walks to the nearest one still to cut on his side of the trunk, and cuts when he gets there.
+      const next = nextSawMark(w, this.state.player.pos);
+      if (next === null) return no('Every cut is through');
+      saw.goto = next;
+      this.state.player.moveTarget = sawStand(w, next, this.sawSide(w));
+      return OK;
+    }
+    this.startCut(w, saw, i);
+    return OK;
+  }
+
+  /** The side of the trunk Tomas is on. */
+  private sawSide(w: CatWindfall): number {
+    return Math.sign(windfallFrame(w, this.state.player.pos).u) || this.hd.cat?.saw?.from || -1;
+  }
+
+  /** The saw into the trunk at mark `i`: he steps onto the mark, square to the trunk, and holds still. */
+  private startCut(w: CatWindfall, saw: CatSaw, i: number): void {
+    const p = this.state.player;
+    const side = this.sawSide(w);
+    saw.from = side;
     saw.at = i;
     saw.t = 0;
-    this.state.player.moving = false;
-    this.state.player.moveTarget = null;
-    this.emit({ kind: 'snowcat', cue: 'tracks', at: { ...this.state.player.pos }, strength: 0.4 });
-    return OK;
+    saw.goto = null;
+    saw.pull = 0;
+    p.pos = sawStand(w, i, side);
+    p.facing = { x: -w.along.x * side, y: -w.along.y * side };
+    p.moving = false;
+    p.moveTarget = null;
+    this.emit({ kind: 'snowcat', cue: 'tracks', at: { ...p.pos }, strength: 0.4 });
   }
 
   /** Tomas back in through the door: the Lead drives again. */
@@ -6660,28 +6686,76 @@ export class HeliDropSim extends MissionSim {
     return OK;
   }
 
-  /** Tomas on foot at the windfall: walking, the saw in a cut while he stands still, and the rounds off the way. */
+  /** Tomas on foot at the windfall: walking, climbing over the trunk, the saw in a cut while he stands still, and the rounds off the way. */
   private stepSaw(dt: number): void {
     const s = this.state;
     const c = this.hd.cat as CatNightState;
     const saw = c.saw;
     if (!saw) return;
     const W = CAT_NIGHT.windfall;
+    const F = SAW_FOOT;
     const w = c.windfalls[saw.windfall];
     saw.out += dt;
-    this.stepOnFoot(dt);
-    // He never goes out of the lamps.
-    const off = dist(s.player.pos, s.cat.pos);
-    if (off > W.leash) s.player.pos = add(s.cat.pos, scale(sub(s.player.pos, s.cat.pos), W.leash / off));
-    // The machine is solid: he walks round the blade, the belts and the cab, not through them.
-    s.player.pos = outOfCatHull(s.player.pos, saw.cat, saw.heading);
-    if (saw.at === null) return;
-    if (s.player.moving) {
-      saw.at = null;
-      saw.t = 0;
-      this.toast('Stand still to cut: the saw is out of the trunk', 'warn');
+    // Over the trunk: a climb, hands on the bark and a leg over, not a walk through it.
+    if (saw.hop) {
+      saw.hop.t += dt;
+      const k = Math.min(1, saw.hop.t / F.hop);
+      s.player.pos = { x: saw.hop.from.x + (saw.hop.to.x - saw.hop.from.x) * k, y: saw.hop.from.y + (saw.hop.to.y - saw.hop.from.y) * k };
+      s.player.moving = true;
+      if (k >= 1) {
+        saw.hop = null;
+        saw.lean = 0;
+        saw.from = this.sawSide(w);
+        s.player.moving = false;
+      }
       return;
     }
+    if (saw.at === null) {
+      const pushed = Math.hypot(this.input.x, this.input.y) > 0.5;
+      // Walking to a mark: a push on the stick is his own way instead.
+      if (saw.goto != null && pushed) {
+        saw.goto = null;
+        s.player.moveTarget = null;
+      }
+      const before = { ...s.player.pos };
+      this.stepOnFoot(dt);
+      // He never goes out of the lamps.
+      const off = dist(s.player.pos, s.cat.pos);
+      if (off > W.leash) s.player.pos = add(s.cat.pos, scale(sub(s.player.pos, s.cat.pos), W.leash / off));
+      // The machine is solid: he walks round the blade, the belts and the cab, not through them.
+      s.player.pos = outOfCatHull(s.player.pos, saw.cat, saw.heading);
+      // And so is the trunk. Leaning into it a moment, he climbs over.
+      const kept = offTheTrunk(w, s.player.pos, before);
+      if (kept.blocked) {
+        s.player.pos = kept.pos;
+        saw.lean = kept.pushing ? (saw.lean ?? 0) + dt : 0;
+        if ((saw.lean ?? 0) >= F.lean) {
+          saw.hop = { from: { ...s.player.pos }, to: overTheTrunk(w, s.player.pos, kept.side), t: 0 };
+          saw.goto = null;
+          s.player.moveTarget = null;
+          this.emit({ kind: 'snowcat', cue: 'tracks', at: { ...s.player.pos }, strength: 0.25 });
+        }
+      } else saw.lean = 0;
+      if (saw.goto != null) {
+        const stand = sawStand(w, saw.goto, this.sawSide(w));
+        if (w.done[saw.goto]) saw.goto = null;
+        else if (dist(s.player.pos, stand) <= F.arrive) this.startCut(w, saw, saw.goto);
+        else if (!s.player.moveTarget) s.player.moveTarget = stand;
+      }
+      return;
+    }
+    // The saw in the trunk: he stays at the mark. Only a firm push on the stick takes it out of the cut.
+    const pushed = Math.hypot(this.input.x, this.input.y) > 0.5;
+    saw.pull = pushed ? (saw.pull ?? 0) + dt : 0;
+    if ((saw.pull ?? 0) >= F.pull) {
+      saw.at = null;
+      saw.t = 0;
+      saw.pull = 0;
+      this.toast('The saw is out of the trunk: E to go back in', 'warn');
+      return;
+    }
+    s.player.pos = sawStand(w, saw.at, saw.from ?? saw.side);
+    s.player.moving = false;
     saw.t += dt;
     if (saw.t < W.cut) return;
     w.done[saw.at] = true;
@@ -6694,7 +6768,8 @@ export class HeliDropSim extends MissionSim {
       return;
     }
     w.cleared = true;
-    w.rounds = cutRounds(w);
+    w.rounds = cutRounds(w, saw.side);
+    this.emit({ kind: 'snowcat', cue: 'impact', at: { ...s.player.pos }, strength: 0.8 });
     this.toast('Cut through: back in the snowcat (E at the door), and shove the rounds off with the blade', 'good');
     this.say('Tomas', 'That’s it through. She’s in rounds: put the blade on them and shove them off. Coming in!', 'good');
     this.log('crew', `Tomas cut the fallen tree out of the way in ${Math.round(saw.out)} s.`);
@@ -6750,8 +6825,11 @@ export class HeliDropSim extends MissionSim {
       const saw = hd.cat.saw;
       const w = hd.cat.windfalls[saw.windfall];
       if (saw.at !== null) return bad('cat-cut', 'Cutting', 'Hold still: the saw is in the trunk');
+      if (saw.hop) return bad('cat-cut', 'Climbing over', 'Climbing over the trunk');
       if (dist(s.player.pos, saw.door) <= CAT_NIGHT.windfall.door) return good('cat-board', w.cleared ? 'Back in the snowcat' : 'Back in the snowcat, tree still across');
       if (sawMarkNear(w, saw.side, s.player.pos) !== null) return good('cat-cut', 'Cut the trunk');
+      if (!w.cleared && saw.goto == null && nextSawMark(w, s.player.pos) !== null) return good('cat-cut', 'To the next mark and cut');
+      if (saw.goto != null) return bad('cat-cut', 'Walking to the mark', 'Walking to the next mark');
       return null;
     }
     // On a rescue the Lead's hands are full already: standing at Moxie's mark is digging it.
