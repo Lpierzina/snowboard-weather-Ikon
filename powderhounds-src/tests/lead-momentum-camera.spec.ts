@@ -80,10 +80,13 @@ describe('Moxie’s low camera and her jump, as they were', () => {
       // Her body and tail are as they were (the same back, the same height, the same nose and reach: the last five
       // figures have not moved). Her head carries more: eyes set in the fur with a glint in each, the insides of her
       // ears, a nose pad, her ruff and her lower jaw. And each leg ends in a snow bootie now, strapped above the paw.
-      [3918, 117750.084, 5770931.941, 28.461, 21.971, 28.461, -30.978, 41.075],
-      [3918, 128037.529, 6275683.019, 28.461, 23.032, 28.461, -30.978, 43.937],
-      [3918, 131233.386, 6433832.395, 28.461, 19.063, 28.461, -30.978, 43.148],
-      [3918, 114001.388, 5588898.342, 28.461, 20.194, 28.461, -30.978, 39.082],
+      // Her coat is layered (the neck and chest ruffs, her breeches, the saddle's edge, a fuller brush, the tan pips
+      // over her eyes) and her harness is the working one: reflective trim, the flank panels with their patch and
+      // cross, buckles, a padded handle, the D-ring and the chest strap. Still the same nose, reach and height.
+      [6222, 184789.077, 9053983.465, 28.461, 21.971, 28.461, -30.978, 41.075],
+      [6222, 200860.23, 9841632.079, 28.461, 23.032, 28.461, -30.978, 43.937],
+      [6222, 201159.405, 9857820.46, 28.461, 19.063, 28.461, -30.978, 43.148],
+      [6222, 177608.2, 8704244.216, 28.461, 20.194, 28.461, -30.978, 39.082],
     ]);
   });
 });

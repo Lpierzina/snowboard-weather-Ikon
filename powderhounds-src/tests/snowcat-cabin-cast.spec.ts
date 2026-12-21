@@ -7,6 +7,7 @@ import { FINISH } from '../src/game/chase/machine-mesh';
 import { FigureBatch } from '../src/game/chase/rider-mesh';
 import { CABIN_FIGURE, CAT_MAX_VERTICES, CAT_VERTEX, SnowcatMesh, cabinCast, type SnowcatBuild, type SnowcatCabin } from '../src/game/chase/snowcat';
 import { riderJoints } from '../src/game/characters/rider-art';
+import { DEFAULT_GOGGLES, DEFAULT_LENS, setGoggles, setLens } from '../src/game/characters/appearance';
 
 const flat = (): number => 0;
 const build = (over: Partial<SnowcatBuild>): SnowcatMesh => {
@@ -202,5 +203,40 @@ describe('the Snowcat Night: a night’s snow on the machine', () => {
     const falling = build({ snow: 1, ground: (_dx: number, dy: number) => dy * 0.2 });
     expect(snowOver(rising, -40, 40, -90, -50)).toBeGreaterThan(windward + 4);
     expect(snowOver(falling, -40, 40, -90, -50)).toBeLessThan(windward - 2);
+  });
+});
+
+describe('the operator\'s goggles', () => {
+  it('go up on the front of the helmet with goggles off, the same machine otherwise', () => {
+    setGoggles('on');
+    const down = build({});
+    setGoggles('off');
+    const up = build({});
+    setGoggles(DEFAULT_GOGGLES);
+    expect(up.count).toBe(down.count);
+    // Only the goggles have moved, their frame and their lens, and they have moved up.
+    const moved: number[] = [];
+    for (let i = 0; i < down.count; i++) {
+      const o = i * CAT_VERTEX;
+      if (up.data[o] !== down.data[o] || up.data[o + 1] !== down.data[o + 1] || up.data[o + 2] !== down.data[o + 2]) moved.push(i);
+    }
+    expect(moved.length).toBe(72);
+    const mean = (m: SnowcatMesh): number => moved.reduce((t, i) => t + m.data[i * CAT_VERTEX + 2], 0) / moved.length;
+    expect(mean(up)).toBeGreaterThan(mean(down) + 1);
+  });
+
+  it('take the lens tint from Settings and nothing else', () => {
+    const mirror = build({});
+    setLens('photochromic');
+    const tinted = build({});
+    setLens(DEFAULT_LENS);
+    expect(tinted.count).toBe(mirror.count);
+    let recoloured = 0;
+    for (let i = 0; i < mirror.count; i++) {
+      const o = i * CAT_VERTEX;
+      for (let k = 0; k < 6; k++) expect(tinted.data[o + k]).toBe(mirror.data[o + k]);
+      if (tinted.data[o + 6] !== mirror.data[o + 6] || tinted.data[o + 7] !== mirror.data[o + 7] || tinted.data[o + 8] !== mirror.data[o + 8]) recoloured++;
+    }
+    expect(recoloured).toBe(36);
   });
 });

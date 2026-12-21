@@ -7,6 +7,7 @@ import { SLED, SLED_MAX_VERTICES, SLED_VERTEX, SNOWMOBILE, SnowmobileMesh, snowm
 import { FX, FX_BUDGET, FX_SHEET, FxTrace, SnowmobileEffects, fxPixels, type FxList, type FxSource } from '../src/game/chase/snowmobile-effects';
 import { leadSnowmobileLoad, MAX_SLEDS, SLED_RANGE, SnowmobileVisuals } from '../src/game/chase/snowmobile-visuals';
 import { newSnowmobile } from '../src/sim/snowmobile';
+import { DEFAULT_GOGGLES, DEFAULT_LEAD_APPEARANCE, DEFAULT_LENS, lensShades, setGoggles, setLeadAppearance, setLens } from '../src/game/characters/appearance';
 
 const flat = (): number => 0;
 const FRAME = 1 / 60;
@@ -125,16 +126,91 @@ describe('snowmobile mesh', () => {
     // Both hands are on the bars.
     expect(apart(mesh.marks.handLeft, mesh.marks.gripLeft)).toBeLessThan(2.5);
     expect(apart(mesh.marks.handRight, mesh.marks.gripRight)).toBeLessThan(2.5);
-    // The riders differ in their colours, not in their build.
+    // The riders differ in their colours, not in their build: Tomas and the male Lead, figure for figure.
+    setLeadAppearance('male');
+    const lead = build();
+    setLeadAppearance(DEFAULT_LEAD_APPEARANCE);
     const tomas = build({ rider: 'tomas' });
-    expect(tomas.count).toBe(mesh.count);
+    expect(tomas.count).toBe(lead.count);
     let recoloured = 0;
-    for (let i = 0; i < mesh.count; i++) {
+    for (let i = 0; i < lead.count; i++) {
       const o = i * SLED_VERTEX;
-      if (tomas.data[o + 6] !== mesh.data[o + 6] || tomas.data[o + 7] !== mesh.data[o + 7] || tomas.data[o + 8] !== mesh.data[o + 8]) recoloured++;
+      if (tomas.data[o + 6] !== lead.data[o + 6] || tomas.data[o + 7] !== lead.data[o + 7] || tomas.data[o + 8] !== lead.data[o + 8]) recoloured++;
     }
     expect(recoloured).toBeGreaterThan(150);
-    expect(recoloured).toBeLessThan(mesh.count * 0.5);
+    expect(recoloured).toBeLessThan(lead.count * 0.5);
+  });
+
+  it('puts the driver\'s goggles up on the helmet with goggles off, the face under them, and nothing else moved', () => {
+    // The lens's own colour, as the Lead's or Tomas's mirror is tinted: its vertices, and the highest of them.
+    const lensOf = (m: SnowmobileMesh, coat: string): { count: number; top: number } => {
+      const n = Number.parseInt(lensShades(coat).face.slice(1), 16);
+      const want = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+      let count = 0;
+      let top = -Infinity;
+      for (let i = 0; i < m.count; i++) {
+        const o = i * SLED_VERTEX;
+        if (want.every((c, k) => Math.abs(m.data[o + 6 + k] - c) < 1e-6)) {
+          count++;
+          top = Math.max(top, m.data[o + 2]);
+        }
+      }
+      return { count, top };
+    };
+    for (const [rider, coat] of [['lead', '#eca148'], ['tomas', '#eac06d']] as const) {
+      setGoggles('on');
+      const down = build({ rider });
+      // Driving, auto has them down too.
+      setGoggles('auto');
+      expect(Array.from(build({ rider }).data.subarray(0, down.count * SLED_VERTEX))).toEqual(Array.from(down.data.subarray(0, down.count * SLED_VERTEX)));
+      setGoggles('off');
+      const up = build({ rider });
+      setGoggles(DEFAULT_GOGGLES);
+      // One box more, the face; the frame and the lens moved up the helmet.
+      expect(up.count - down.count).toBe(36);
+      for (const mark of ['helmet', 'seat', 'handLeft', 'handRight'] as const) expect(Array.from(up.marks[mark])).toEqual(Array.from(down.marks[mark]));
+      const low = lensOf(down, coat);
+      const high = lensOf(up, coat);
+      expect(low.count).toBe(36);
+      expect(high.count).toBe(36);
+      expect(high.top).toBeGreaterThan(low.top + 1);
+    }
+  });
+
+  it('tints the driver\'s lens as Settings have it and touches nothing else', () => {
+    const mirror = build({ rider: 'tomas' });
+    setLens('dark');
+    const dark = build({ rider: 'tomas' });
+    setLens(DEFAULT_LENS);
+    expect(dark.count).toBe(mirror.count);
+    let recoloured = 0;
+    for (let i = 0; i < mirror.count; i++) {
+      const o = i * SLED_VERTEX;
+      for (let k = 0; k < 6; k++) expect(dark.data[o + k]).toBe(mirror.data[o + k]);
+      if (dark.data[o + 6] !== mirror.data[o + 6] || dark.data[o + 7] !== mirror.data[o + 7] || dark.data[o + 8] !== mirror.data[o + 8]) recoloured++;
+    }
+    // The lens box, and only it.
+    expect(recoloured).toBe(36);
+  });
+
+  it('seats either Lead the same: the female Lead is the male Lead with her long hair added, and nothing else moved', () => {
+    setLeadAppearance('male');
+    const male = build({ steer: 0.4, lean: 0.3 });
+    setLeadAppearance('female');
+    const female = build({ steer: 0.4, lean: 0.3 });
+    setLeadAppearance(DEFAULT_LEAD_APPEARANCE);
+    // Two boxes of hair, 36 vertices each, and every other vertex where it was.
+    expect(female.count - male.count).toBe(72);
+    const her = Array.from(female.data.subarray(0, female.count * SLED_VERTEX));
+    const his = Array.from(male.data.subarray(0, male.count * SLED_VERTEX));
+    let first = 0;
+    while (first < male.count && her.slice(first * SLED_VERTEX, (first + 1) * SLED_VERTEX).every((n, k) => n === his[first * SLED_VERTEX + k])) first++;
+    expect(first).toBeLessThan(male.count);
+    expect(her.slice(0, first * SLED_VERTEX)).toEqual(his.slice(0, first * SLED_VERTEX));
+    expect(her.slice((first + 72) * SLED_VERTEX)).toEqual(his.slice(first * SLED_VERTEX));
+    // The hair is behind the driver's head, below the top of the helmet.
+    for (const mark of ['helmet', 'seat', 'handLeft', 'handRight'] as const) expect(Array.from(female.marks[mark])).toEqual(Array.from(male.marks[mark]));
+    for (let i = first; i < first + 72; i++) expect(female.data[i * SLED_VERTEX + 2]).toBeLessThan(female.marks.helmet[2]);
   });
 
   it('points where it is headed: east is forward at 0, and its left is to the north', () => {
