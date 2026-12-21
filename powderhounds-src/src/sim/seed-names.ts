@@ -1,14 +1,16 @@
 // Seeds that have been renamed.
 //
-// The Valley Road Run and the Night Avalanche were first dealt as HELI-DROP-ROAD and HELI-DROP-NIGHT, but neither is
-// a heli-drop: the helicopter is grounded and the Lead and Moxie go on the snowmobile. They are SNOWMOBILE-ROAD and
-// SNOWMOBILE-NIGHT now. A link with the old name still opens the scenario, under its new name, and the new name draws
-// exactly what the old one drew, so every play is the one the scenario was balanced and tested on.
+// The Valley Road Run, the Night Avalanche and the Snowcat Night were first dealt as HELI-DROP-ROAD, HELI-DROP-NIGHT
+// and HELI-DROP-SNOWCAT, but none of them is a heli-drop: nothing flies. The Lead and Moxie go on the snowmobile, or
+// the Lead drives the snowcat. They are SNOWMOBILE-ROAD, SNOWMOBILE-NIGHT and SNOWCAT-NIGHT now. A link with the old
+// name still opens the scenario, under its new name, and the new name draws exactly what the old one drew, so every
+// play is the one the scenario was balanced and tested on.
 
 /** Each renamed seed, as [its name now, the name it had]. */
 export const RENAMED_SEEDS: readonly (readonly [now: string, was: string])[] = [
   ['SNOWMOBILE-ROAD', 'HELI-DROP-ROAD'],
   ['SNOWMOBILE-NIGHT', 'HELI-DROP-NIGHT'],
+  ['SNOWCAT-NIGHT', 'HELI-DROP-SNOWCAT'],
 ];
 
 /** A seed with a renamed scenario's old name in front, given the new name instead; any other seed as it is. */

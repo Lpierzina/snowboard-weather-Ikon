@@ -9,7 +9,7 @@ import { HELI_HAPTICS, SimHaptics } from '../src/app/haptic-events';
 import { HAPTIC_PATTERNS } from '../src/app/haptic-patterns';
 import type { PlayOptions, PlayResult } from '../src/app/haptics';
 import { HeliDropSim } from '../src/sim/heli-drop';
-import { HELI_CAT_SEED, HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, SCENARIOS } from '../src/sim/scenario';
+import { SNOWCAT_NIGHT_SEED, HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, SCENARIOS } from '../src/sim/scenario';
 import type { HeliCue, SimEvent } from '../src/sim/types';
 import { LANDMARKS } from '../src/sim/resort';
 import { wildWhere } from '../src/sim/wild-mountain';
@@ -175,7 +175,7 @@ describe('heli-drop panels', () => {
     // Each card plays its scenario in one click: the act that restarts on it and goes straight in.
     const seeds = [...html.matchAll(/class="seed" data-act="play-scenario" data-seed="([^"]+)"/g)].map((m) => m[1]);
     expect(seeds).toEqual(SCENARIOS.map((x) => x.seed).filter((seed) => seed !== HELI_DROP_SEED));
-    expect(otherScenarios({ seed: HELI_CAT_SEED } as unknown as App)).not.toContain(`data-seed="${HELI_CAT_SEED}"`);
+    expect(otherScenarios({ seed: SNOWCAT_NIGHT_SEED } as unknown as App)).not.toContain(`data-seed="${SNOWCAT_NIGHT_SEED}"`);
   });
 });
 

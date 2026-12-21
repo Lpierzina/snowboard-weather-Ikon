@@ -110,7 +110,7 @@ const step = (seconds, stop = 'false') => page.evaluate(async ([seconds, stop]) 
 
 // --- the board, and the opening scene ----------------------------------------------------------------------------
 await page.locator('#start-patrol').click();
-const button = page.locator('.seed[data-seed="HELI-DROP-SNOWCAT"]');
+const button = page.locator('.seed[data-seed="SNOWCAT-NIGHT"]');
 assert.match((await button.textContent()) ?? '', /Snowcat Night/i, 'the scenario is on the board');
 await button.click();
 await until(() => window.__powderhounds.view === 'field' && !!window.__powderhoundsFixture?.hd?.cat);

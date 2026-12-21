@@ -9,7 +9,7 @@ import { wiperSweep } from '../src/game/chase/snowcat';
 import { dist, normalize, sub } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { POINT, pointer } from '../src/sim/point-rescue';
-import { HELI_CAT_SEED } from '../src/sim/scenario';
+import { SNOWCAT_NIGHT_SEED } from '../src/sim/scenario';
 import { CAT_NIGHT, catNightWorld, catPilot, catStorm, driftAt, type CatNightState } from '../src/sim/snowcat-night';
 import { SNOWCAT_DRIVE } from '../src/sim/snowcat-drive';
 import { catHud } from '../src/ui/cat-panel';
@@ -33,7 +33,7 @@ function worldFor(sim: HeliDropSim) {
 
 /** Up the road on the scenario's own pilot, at a share of its pace, until Moxie is out on the snow. */
 function toTheSlide(attempt: number, pace = 1): HeliDropSim {
-  const sim = new HeliDropSim(HELI_CAT_SEED, { attempt });
+  const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED, { attempt });
   const hd = sim.hd;
   const c = hd.cat as CatNightState;
   const world = worldFor(sim);
@@ -125,7 +125,7 @@ describe('the Snowcat Night: Moxie’s nose on the debris', () => {
 
 describe('the Snowcat Night: the turbo', () => {
   const fresh = () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     return sim;
   };

@@ -112,7 +112,7 @@ try {
   for (const [seed, name, crew] of [
     ['HELI-DROP-POINT', 'Moxie Takes Point (the rescue with Tomas)', 'tomas'],
     ['SNOWMOBILE-ROAD', 'Valley Road Run (the snowmobile)', null],
-    ['HELI-DROP-SNOWCAT', 'Snowcat Night', null],
+    ['SNOWCAT-NIGHT', 'Snowcat Night', null],
     ['HELI-DROP-1201', 'Heli-Drop', null],
   ]) {
     await open();
@@ -121,7 +121,7 @@ try {
     await play(seed);
     check((await lead()).drawn === 'male' && (await hud('lead')) === portrait.male, `${name}: the Lead is drawn male, with the male portrait`);
     if (crew) check((await hud(crew)).startsWith('data:image/png'), `${name}: Tomas has his portrait`);
-    if (seed === 'HELI-DROP-SNOWCAT') check((await page.evaluate(() => window.__powderhounds.catCamera))?.driving === true, `${name}: the Lead is at the snowcat's controls`);
+    if (seed === 'SNOWCAT-NIGHT') check((await page.evaluate(() => window.__powderhounds.catCamera))?.driving === true, `${name}: the Lead is at the snowcat's controls`);
     await page.keyboard.press('Escape').catch(() => {});
     await page.waitForTimeout(800);
     await shot(`04-${seed.toLowerCase()}`);
