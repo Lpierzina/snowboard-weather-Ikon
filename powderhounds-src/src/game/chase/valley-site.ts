@@ -32,7 +32,7 @@ export function buildValleyStanding(): Standing[] {
   const out: Standing[] = [];
   for (const p of valleyScenery()) {
     if (p.kind === 'rock') continue;
-    out.push({ ...wildStandingOf(p), x: p.pos.x, y: p.pos.y, fill: 0 });
+    out.push({ ...wildStandingOf(p, 'valley'), x: p.pos.x, y: p.pos.y, fill: 0 });
   }
   out.sort((a, b) => a.y - b.y);
   return out;

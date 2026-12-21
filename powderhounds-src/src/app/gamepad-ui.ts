@@ -209,7 +209,9 @@ function scrollerOf(el: Element, root: Element): HTMLElement | null {
 }
 
 function usable(el: HTMLElement): boolean {
-  if (!el.isConnected || el.tabIndex < 0 || el.matches(':disabled')) return false;
+  // Out of the tab order is out of reach, except an option of a radio group: the group is one Tab stop and the
+  // arrow keys go between its options, so the controller goes between them too.
+  if (!el.isConnected || (el.tabIndex < 0 && el.getAttribute('role') !== 'radio') || el.matches(':disabled')) return false;
   if (el instanceof HTMLInputElement && el.type === 'hidden') return false;
   if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
   if (el.getClientRects().length === 0) return false;

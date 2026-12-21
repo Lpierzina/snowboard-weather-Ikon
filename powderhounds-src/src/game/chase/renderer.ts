@@ -31,7 +31,7 @@ export type ChaseDetail = 'high' | 'low';
  */
 export const SOLID_TREES = { reach: 620, low: 380, software: 300, slack: 110, most: 900 } as const;
 /** Floats a solid tree is placed by: east, south, ground, scale, turn, shade. */
-const TREE_PLACE = 6;
+const TREE_PLACE = 7;
 const TREE_CELL = 256;
 const treeCell = (x: number, y: number): number => Math.floor(x / TREE_CELL) * 8192 + Math.floor(y / TREE_CELL);
 
@@ -444,7 +444,7 @@ export class ChaseRenderer {
    */
   private readonly tree3d: Program;
   private solidTrees: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; vertices: number; places: Float32Array; count: number }[] = [];
-  private treeCells = new Map<number, { x: number; y: number; ground: number; scale: number; kind: number; turn: number; shade: number }[]>();
+  private treeCells = new Map<number, { x: number; y: number; ground: number; scale: number; rise: number; kind: number; turn: number; shade: number }[]>();
   private treesAt: { x: number; y: number; reach: number } | null = null;
   private solidTreeCount = 0;
   private spriteVao!: WebGLVertexArrayObject;
@@ -691,7 +691,7 @@ export class ChaseRenderer {
       const inside = tree.x > 0 && tree.x < world.width && tree.y > 0 && tree.y < world.height;
       if (tree.fill !== 0 && inside) continue;
       const height = ground(tree.x, tree.y);
-      data.push(tree.x, tree.y, height, tree.scale, frame.w, frame.h, frame.oy, 0, frame.u0, frame.v0, frame.u1, frame.v1);
+      data.push(tree.x, tree.y, height, tree.scale, frame.w, frame.h * (tree.rise ?? 1), frame.oy, 0, frame.u0, frame.v0, frame.u1, frame.v1);
       // The same tree as a solid one, for when the camera's subject is near it.
       let kind = kinds.get(tree.name);
       if (kind === undefined) {
@@ -715,7 +715,7 @@ export class ChaseRenderer {
         gl.vertexAttribPointer(3, 4, gl.FLOAT, false, TREE_PLACE * 4, 0);
         gl.vertexAttribDivisor(3, 1);
         gl.enableVertexAttribArray(4);
-        gl.vertexAttribPointer(4, 2, gl.FLOAT, false, TREE_PLACE * 4, 16);
+        gl.vertexAttribPointer(4, 3, gl.FLOAT, false, TREE_PLACE * 4, 16);
         gl.vertexAttribDivisor(4, 1);
         gl.bindVertexArray(null);
         kind = this.solidTrees.length;
@@ -727,7 +727,7 @@ export class ChaseRenderer {
       const turn = treeTurn(tree.x, tree.y);
       const key = treeCell(tree.x, tree.y);
       const cell = this.treeCells.get(key);
-      const entry = { x: tree.x, y: tree.y, ground: height, scale: tree.scale, kind, turn, shade: 0.9 + 0.2 * ((turn * 7.13) % 1) };
+      const entry = { x: tree.x, y: tree.y, ground: height, scale: tree.scale, rise: tree.rise ?? 1, kind, turn, shade: 0.9 + 0.2 * ((turn * 7.13) % 1) };
       if (cell) cell.push(entry);
       else this.treeCells.set(key, [entry]);
     }
@@ -775,6 +775,7 @@ export class ChaseRenderer {
           kind.places[o + 3] = tree.scale;
           kind.places[o + 4] = tree.turn;
           kind.places[o + 5] = tree.shade;
+          kind.places[o + 6] = tree.rise;
           total++;
         }
       }

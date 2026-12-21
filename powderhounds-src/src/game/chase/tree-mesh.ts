@@ -6,12 +6,24 @@
 // dog's and the riders' meshes are. No WebGL and no DOM here: the renderer uploads what this returns.
 
 import { hash2 } from '../../sim/relief';
-import { CROWN_FORMS, CROWN_GREENS, type Crown } from '../terrain3d/crowns';
+import { CROWN_FORMS, CROWN_GREENS, GIANT, canopyOf, crownFamily, type Crown } from '../terrain3d/crowns';
 
 export const TREE_VERTEX = 9;
 /** Boughs round a tier. */
 const BOUGHS = 8;
 const TRUNK = [0x46 / 255, 0x3b / 255, 0x34 / 255] as const;
+/** A giant's older bark: grey-brown ridges between the furrows. */
+const BARK_LIGHT = [0x5e / 255, 0x52 / 255, 0x49 / 255] as const;
+/** Dead bough stubs up a giant's bare trunk. */
+const GIANT_STUBS = 9;
+
+/** How thick a tree's trunk is at the snow, roots and all, at scale 1. */
+export function trunkFoot(name: string): number {
+  const form = treeForm(name);
+  if (!form) return 0;
+  const foot = Math.max(1.1, form.height * 0.022);
+  return form.lift ? foot * GIANT.trunk : foot;
+}
 /** Snow on a bough, and the same snow at the edge of the load, where it thins and the bough's shade shows through. */
 const SNOW = [0.93, 0.96, 0.98] as const;
 const SNOW_EDGE = [0.76, 0.83, 0.91] as const;
@@ -28,19 +40,26 @@ export interface TreeMesh {
 const hex = (c: string): [number, number, number] => [parseInt(c.slice(1, 3), 16) / 255, parseInt(c.slice(3, 5), 16) / 255, parseInt(c.slice(5, 7), 16) / 255];
 const mix = (a: readonly number[], b: readonly number[], t: number): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
-/** 'old-spruce' is the old growth; 'spruce-1' is a spruce. */
+/** 'old-spruce' is the old growth; 'spruce-1' is a spruce; 'tall-spruce-1' a giant spruce. */
 export function treeFamily(name: string): string {
-  return name === 'old-spruce' ? 'old' : name.split('-')[0];
+  return crownFamily(name);
 }
 
-export function treeForm(name: string): Crown | null {
-  return CROWN_FORMS[treeFamily(name)] ?? null;
+/** A kind of tree at scale 1. A giant is as tall as its kind and narrower, its crown lifted up its trunk (`lift`). */
+export function treeForm(name: string): Form | null {
+  const form = CROWN_FORMS[treeFamily(name)];
+  if (!form) return null;
+  const { lift, narrow } = canopyOf(name);
+  return lift > 0 ? { ...form, width: Math.round(form.width * narrow), lift } : form;
 }
+
+/** A kind of tree's form, and for a giant how far up its trunk the crown is lifted. */
+type Form = Crown & { lift?: number };
 
 /** How far up the tree a tier's boughs leave the trunk, 0 at the foot and 1 at the tip, and how far out they reach. */
-function tierAt(form: Crown, pine: boolean, tier: number): { u: number; radius: number } {
+function tierAt(form: Form, pine: boolean, tier: number): { u: number; radius: number } {
   const t = (tier + 0.7) / form.tiers;
-  return { u: 1 - t * (pine ? 0.79 : 0.9), radius: form.width * 0.5 * form.spread * (0.18 + 0.8 * Math.pow(t, pine ? 0.43 : 0.83)) };
+  return { u: 1 - t * (pine ? 0.79 : 0.9) * (1 - (form.lift ?? 0)), radius: form.width * 0.5 * form.spread * (0.18 + 0.8 * Math.pow(t, pine ? 0.43 : 0.83)) };
 }
 
 /**
@@ -52,7 +71,7 @@ export function crownRadiusAt(name: string, u: number): number {
   if (!form) return 0;
   const pine = treeFamily(name) === 'pine';
   const lowest = tierAt(form, pine, form.tiers - 1);
-  const droop = 0.16;
+  const droop = 0.16 * (1 - (form.lift ?? 0));
   if (u < lowest.u - droop || u >= 1) return 0;
   if (u <= lowest.u) return lowest.radius;
   // Between tiers the outline runs from one tier's reach to the next.
@@ -92,7 +111,7 @@ interface Bough {
   right: P3;
 }
 interface Frame {
-  form: Crown;
+  form: Form;
   family: string;
   rand: (i: number, j: number) => number;
   /** How far the trunk has leaned east at a height. */
@@ -112,7 +131,7 @@ function frameOf(name: string): Frame | null {
   }
   const family = treeFamily(name);
   const pine = family === 'pine';
-  const variant = Number(name.split('-')[1]) || 0;
+  const variant = Number(canopyOf(name).base.split('-')[1]) || 0;
   const seed = form.width * 31 + variant * 167;
   const rand = (i: number, j: number): number => hash2(i + seed, j + 37);
   const h = form.height;
@@ -123,7 +142,7 @@ function frameOf(name: string): Frame | null {
   // Tip downward, so the lower tiers' boughs lie over nothing: each tier a ring of boughs round the trunk.
   for (let tier = 0; tier < form.tiers; tier++) {
     const { u, radius } = tierAt(form, pine, tier);
-    const length = h * (0.105 + 0.052 * rand(tier, 44));
+    const length = h * (0.105 + 0.052 * rand(tier, 44)) * (1 - (form.lift ?? 0) * GIANT.bough);
     const zTop = Math.min(h, u * h + length * 0.87);
     const cx = axis(zTop);
     const turn = rand(tier, 5) * Math.PI * 2;
@@ -213,20 +232,46 @@ export function buildTreeMesh(name: string): TreeMesh | null {
     out.push(c[0], c[1], c[2], nx, ny, nz, cc[0], cc[1], cc[2]);
   };
 
-  // Trunk: a tapered five-sided post from the snow to among the upper boughs.
-  const sides = 5;
-  const foot = Math.max(1.1, h * 0.022);
+  // Trunk: a tapered five-sided post from the snow to among the upper boughs. A giant's is seven-sided, flared at
+  // the roots, its bark furrowed light and dark, and stubs of dead boughs stand out of it below the crown.
+  const giant = (form.lift ?? 0) > 0;
+  const sides = giant ? 7 : 5;
+  const foot = trunkFoot(name);
   const trunkTop = h * 0.82;
   const dark = mix(TRUNK, [0, 0, 0], 0.25);
-  for (let i = 0; i < sides; i++) {
-    const a0 = (i / sides) * Math.PI * 2;
-    const a1 = ((i + 1) / sides) * Math.PI * 2;
-    const p0 = [Math.cos(a0) * foot, Math.sin(a0) * foot, -1.5];
-    const p1 = [Math.cos(a1) * foot, Math.sin(a1) * foot, -1.5];
-    const q0 = [axis(trunkTop) + Math.cos(a0) * 0.35, Math.sin(a0) * 0.35, trunkTop];
-    const q1 = [axis(trunkTop) + Math.cos(a1) * 0.35, Math.sin(a1) * 0.35, trunkTop];
-    tri(p0, p1, q1, TRUNK, TRUNK, dark, false);
-    tri(p0, q1, q0, TRUNK, dark, dark, false);
+  const rings: [number, number][] = giant ? [[-1.5, foot * GIANT.flare], [h * 0.05, foot], [trunkTop, 0.35]] : [[-1.5, foot], [trunkTop, 0.35]];
+  for (let k = 0; k + 1 < rings.length; k++) {
+    const [z0, r0] = rings[k];
+    const [z1, r1] = rings[k + 1];
+    for (let i = 0; i < sides; i++) {
+      const a0 = (i / sides) * Math.PI * 2;
+      const a1 = ((i + 1) / sides) * Math.PI * 2;
+      const bark = giant && i % 2 ? BARK_LIGHT : TRUNK;
+      const p0 = [axis(z0) + Math.cos(a0) * r0, Math.sin(a0) * r0, z0];
+      const p1 = [axis(z0) + Math.cos(a1) * r0, Math.sin(a1) * r0, z0];
+      const q0 = [axis(z1) + Math.cos(a0) * r1, Math.sin(a0) * r1, z1];
+      const q1 = [axis(z1) + Math.cos(a1) * r1, Math.sin(a1) * r1, z1];
+      tri(p0, p1, q1, bark, bark, dark, false);
+      tri(p0, q1, q0, bark, dark, dark, false);
+    }
+  }
+  if (giant) {
+    const crownFoot = tierAt(form, pine, form.tiers - 1).u * h;
+    for (let k = 0; k < GIANT_STUBS; k++) {
+      const z = h * 0.14 + (crownFoot - h * 0.2) * (k / (GIANT_STUBS - 1)) + (rand(k + 301, 3) - 0.5) * h * 0.03;
+      const a = rand(k + 307, 9) * Math.PI * 2;
+      const r = foot + (0.35 - foot) * (z / trunkTop);
+      const out = h * (0.035 + 0.04 * rand(k + 311, 1));
+      const c = [axis(z) + Math.cos(a) * r * 0.6, Math.sin(a) * r * 0.6, z];
+      const tip = [axis(z) + Math.cos(a) * (r + out), Math.sin(a) * (r + out), z - out * 0.35];
+      const side = 0.32 + 0.0015 * h;
+      const l = [c[0] - Math.sin(a) * side, c[1] + Math.cos(a) * side, z + side];
+      const rr = [c[0] + Math.sin(a) * side, c[1] - Math.cos(a) * side, z + side];
+      const under = [c[0], c[1], z - side];
+      tri(l, rr, tip, BARK_LIGHT, BARK_LIGHT, dark, true);
+      tri(l, under, tip, TRUNK, dark, dark, false);
+      tri(rr, under, tip, TRUNK, dark, dark, false);
+    }
   }
 
   // The crown: each bough a ridge running out and down from the trunk to its tip, with a valley either side of it.

@@ -1,3 +1,4 @@
+import { DEFAULT_GOGGLES, DEFAULT_LENS, goggles, leadAppearance, lens as lensTint, lensLight, lensShades } from './appearance';
 import { TWEAK_TURN, pushStroke } from './ride-motion';
 
 export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'drive' | 'doze' | 'saw';
@@ -51,11 +52,49 @@ interface Outfit {
   flex: number;
   brim?: boolean;
   goofy?: boolean;
+  /**
+   * 0 to 1: how far the jacket and trousers are cut to a woman's figure, a fuller bust, a narrower waist, and the
+   * hips and thighs rounder. The garments only: the joints come from height and width as for anyone.
+   */
+  curves?: number;
+  /** The patrol's own: goggles pushed up on the helmet and the face showing. A guest rides with them down. */
+  face?: Face;
 }
 
-const LEAD: Outfit = { shell: '#e94539', dark: '#8f252b', pants: '#212b3c', helmet: '#e9eef3', lens: '#eca148', trim: '#fff3de', skin: '#bd856a', cut: 'shell', pack: 'patrol', height: 1.02, width: 1.02, flex: 1.03, brim: true };
-const TOMAS: Outfit = { shell: '#347cbe', dark: '#1e4476', pants: '#202e42', helmet: '#e5a84b', lens: '#eac06d', trim: '#89c9e6', skin: '#a8694d', cut: 'yoke', pack: 'support', height: 1.055, width: 1.12, flex: 0.91, brim: true };
-const INES: Outfit = { shell: '#efa833', dark: '#a35b22', pants: '#26303c', helmet: '#273f51', lens: '#dc8a47', trim: '#ffe2a1', skin: '#d29578', cut: 'bib', pack: 'utility', height: 0.975, width: 0.96, flex: 0.91, brim: true };
+/** A face as the patrol wear theirs: their hair and how it is worn, a beard, eyes, brows and lips. */
+interface Face {
+  hair: string;
+  /**
+   * Long hair worn loose, out from under the back of the helmet and down over the pack, with locks in front to the
+   * shoulders; short hair at the nape; or a braid over one shoulder.
+   */
+  style: 'long' | 'short' | 'braid';
+  beard?: 'full' | 'stubble';
+  eyes: string;
+  lips: string;
+  /** How heavy the brows are drawn. */
+  brow: number;
+}
+
+/**
+ * The Lead, either way the player chose (characters/appearance.ts): one uniform and one set of moves. She is a little
+ * shorter and slighter than he is, with long hair and the jacket and trousers cut to her figure; he has short hair
+ * and stubble. Both are built by the same rig from the same poses, so they move the same way and stand on the same
+ * skis or board; only her height and width (the rig's own measurements) and her garments differ.
+ */
+const LEAD_UNIFORM = { shell: '#e94539', dark: '#8f252b', pants: '#212b3c', helmet: '#e9eef3', lens: '#f0875f', trim: '#fff3de', cut: 'shell', pack: 'patrol', height: 1.02, width: 1.02, flex: 1.03, brim: true } as const;
+const LEAD_FEMALE: Outfit = { ...LEAD_UNIFORM, height: 0.965, width: 0.97, curves: 1, skin: '#d59d80', face: { hair: '#2a1c17', style: 'long', eyes: '#5a3a26', lips: '#b8545c', brow: 0.24 } };
+const LEAD_MALE: Outfit = { ...LEAD_UNIFORM, skin: '#c98f72', face: { hair: '#251b17', style: 'short', beard: 'stubble', eyes: '#45301f', lips: '#9a5f55', brow: 0.42 } };
+const TOMAS: Outfit = { shell: '#347cbe', dark: '#1e4476', pants: '#202e42', helmet: '#e5a84b', lens: '#eac06d', trim: '#89c9e6', skin: '#a8694d', cut: 'yoke', pack: 'support', height: 1.055, width: 1.12, flex: 0.91, brim: true, face: { hair: '#4a3428', style: 'short', beard: 'full', eyes: '#3f2a1f', lips: '#8d564c', brow: 0.5 } };
+const INES: Outfit = { shell: '#efa833', dark: '#a35b22', pants: '#26303c', helmet: '#273f51', lens: '#dc8a47', trim: '#ffe2a1', skin: '#d29578', cut: 'bib', pack: 'utility', height: 0.975, width: 0.96, flex: 0.91, brim: true, face: { hair: '#4e382f', style: 'braid', eyes: '#4a3022', lips: '#a8655d', brow: 0.3 } };
+/** The reflective tape on the patrol's sleeves and trouser legs. */
+const REFLECT = '#dfe7ec';
+/** Tomas's chest harness and belt: high-visibility webbing. */
+const HARNESS = '#f0b636';
+/** Steel: buckles and carabiners. */
+const STEEL = '#c3ccd4';
+/** The patrol's gloves. */
+const GLOVE = '#1c2129';
 
 // Keep these in atlas/HUD outfit order. Cuts, pack shapes and fit also identify
 // the guests from the uphill side, where their chest colours aren't as visible.
@@ -102,6 +141,16 @@ const RING = Array.from({ length: N }, (_, i) => {
   const a = TAU * (i + 0.5) / N;
   return { f: Math.cos(a), s: Math.sin(a) };
 });
+type RingLayout = readonly { f: number; s: number }[];
+/**
+ * The patrol's heads: the same eight sides, but the front one turned out to 34 degrees either side of the middle
+ * instead of 22.5, so the face is a broad, flat plane with room for the eyes set well apart, and not the front of a
+ * ball. Their rings' fronts are drawn out by FACE_FORE to keep the face as far forward as it was.
+ */
+const FACE_TURN = 34 * Math.PI / 180;
+const FACE_RING: RingLayout = RING.map((p, i) => i === 0 ? { f: Math.cos(FACE_TURN), s: Math.sin(FACE_TURN) }
+  : i === N - 1 ? { f: Math.cos(FACE_TURN), s: -Math.sin(FACE_TURN) } : p);
+const FACE_FORE = 1.1;
 
 function v(x: number, y: number, z = 0): V { return { x, y, z }; }
 function add(a: V, b: V): V { return v(a.x + b.x, a.y + b.y, a.z + b.z); }
@@ -180,6 +229,13 @@ function tone(color: string, exposure: number): string {
 }
 
 /** A point of a rider, in art units: x east and y south of the ground anchor, z above the snow. */
+/** Between two colours, `t` of the way from `a` to `b`. */
+function blend(a: string, b: string, t: number): string {
+  const ch = (hex: string, i: number): number => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const out = [0, 1, 2].map((i) => Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t).toString(16).padStart(2, '0'));
+  return `#${out.join('')}`;
+}
+
 export type RiderPoint = Readonly<V>;
 
 /**
@@ -199,9 +255,9 @@ const PATCH = 0.1;
 const STITCH = 0.16;
 
 /** A garment as a solid: its rings joined into a skin with rounded shading, capped at both ends, its trim laid on it. */
-function solidMesh(out: SolidSink, axes: Frame, rings: readonly Ring[], material: Material, trim?: Trim): void {
+function solidMesh(out: SolidSink, axes: Frame, rings: readonly Ring[], material: Material, trim?: Trim, layout: RingLayout = RING): void {
   const R = rings.length;
-  const world = rings.flatMap(({ at, half, front, back = front }) => RING.map(({ s, f }) =>
+  const world = rings.flatMap(({ at, half, front, back = front }) => layout.map(({ s, f }) =>
     put(at, axes.front, f * (f > 0 ? front : back), axes.side, s * half, 0)));
   const normals = world.map((p, at) => {
     const i = Math.floor(at / N);
@@ -264,12 +320,12 @@ function rod(c: CanvasRenderingContext2D, jobs: Job[], a: V, b: V, radius: numbe
  * or disappear around the side. Only the outside edges get an outline.
  */
 function mesh(c: CanvasRenderingContext2D, jobs: Job[], axes: Frame, rings: readonly Ring[],
-  material: Material, trim?: Trim, edging = 0.76, order?: number): void {
+  material: Material, trim?: Trim, edging = 0.76, order?: number, layout: RingLayout = RING): void {
   if (sink) {
-    solidMesh(sink, axes, rings, material, trim);
+    solidMesh(sink, axes, rings, material, trim, layout);
     return;
   }
-  const world = rings.flatMap(({ at, half, front, back = front }) => RING.map(({ s, f }) =>
+  const world = rings.flatMap(({ at, half, front, back = front }) => layout.map(({ s, f }) =>
     put(at, axes.front, f * (f > 0 ? front : back), axes.side, s * half, 0)));
   const points = world.map(project);
   const faceList: { ids: number[]; tier: number; side: number }[] = [];
@@ -627,15 +683,16 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
 function drawLeg(c: CanvasRenderingContext2D, jobs: Job[], leg: Leg, o: Outfit, equipment: Equipment): void {
   const { hip, knee, ankle, foot, sole } = leg;
   const w = o.width * (o.cut === 'anorak' || o.cut === 'parka' ? 1.07 : 1);
-  const upper = (at: V, half: number, f: number): Ring => ({ at, half: half * w, front: f });
+  const upper = (at: V, half: number, f: number, b = f): Ring => ({ at, half: half * w, front: f, back: b });
   const thigh = limbFrame(knee, hip, foot);
+  const curve = o.curves ?? 0;
   const calf = limbFrame(ankle, knee, foot);
   const pants: Material = (tier, side) => tier === 0 && side === 7 ? HEM : o.pants;
   mesh(c, jobs, thigh, [
     upper(mix(knee, hip, -0.1), 2.1, 2.1),
     upper(mix(knee, hip, 0.27), 2.46, 2.38),
-    upper(mix(knee, hip, 0.85), 2.97, 2.85),
-    upper(mix(knee, hip, 1.13), 2.55, 2.55),
+    upper(mix(knee, hip, 0.85), 2.97 + 0.42 * curve, 2.85, 2.85 + 0.42 * curve),
+    upper(mix(knee, hip, 1.13), 2.55 + 0.62 * curve, 2.55, 2.55 + 0.5 * curve),
   ], pants, (p, t, s) => {
     if (t === 1 && (s === 1 || s === 5)) {
       p.line([[0.52, 0], [0.43, 1]], p.tone(o.pants, 1.3), 0.32);
@@ -654,6 +711,8 @@ function drawLeg(c: CanvasRenderingContext2D, jobs: Job[], leg: Leg, o: Outfit, 
     if (t === 1 && (s === 7 || s === 0 || s === 6)) {
       p.line([[0.02, 0.11], [0.58, 0.25], [0.92, 0.22]], p.tone(HARDWARE, 0.75), 0.43);
     }
+    // The patrol's trousers carry a band of reflective tape round each calf.
+    if (t === 1 && o.face) p.line([[0, 0.56], [1, 0.56]], p.tone(REFLECT, 1.15), 0.52);
   });
 
   const shoe = frame(UP, foot);
@@ -682,12 +741,14 @@ function drawJacket(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfi
     ({ at: put(mix(hips, chest, t), body.front, offset, body.side, 0, 0),
       half: (half + puff) * w, front: (f + puff) * w, back: (b + puff) * w });
   const bottom = -(1.6 + long) / (16.4 * o.height);
+  // Cut to her figure: out over the hips, in at the waist, and full at the bust.
+  const curve = o.curves ?? 0;
   mesh(c, jobs, body, [
-    shape(bottom, 5.54, 3.27, 3.32, -0.18),
-    shape(bottom + 0.14, 5.63, 3.54, 3.59, -0.1),
-    shape(0.37, o.cut === 'parka' ? 5.04 : 5.38, 3.53, 3.31),
-    shape(0.73, 6.08, 4.1, 3.6, 0.24),
-    shape(0.92, 6.18, 3.87, 3.45),
+    shape(bottom, 5.54 + 1.0 * curve, 3.27 + 0.2 * curve, 3.32 + 0.75 * curve, -0.18),
+    shape(bottom + 0.14, 5.63 + 0.7 * curve, 3.54, 3.59 + 0.5 * curve, -0.1),
+    shape(0.37 + 0.08 * curve, (o.cut === 'parka' ? 5.04 : 5.38) - 1.0 * curve, 3.53 - 0.5 * curve, 3.31 - 0.35 * curve),
+    shape(0.73, 6.08 - 0.3 * curve, 4.1 + 1.65 * curve, 3.6 - 0.1 * curve, 0.24 + 0.45 * curve),
+    shape(0.92, 6.18 - 0.12 * curve, 3.87 + 0.05 * curve, 3.45),
     shape(1.02, 3.04, 2.7, 2.71, 0.2),
     shape(1.145, 2.74, 2.39, 2.48, 0.56),
   ], (t, s) => {
@@ -729,11 +790,61 @@ function drawJacket(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfi
     } else if (t === 3 || (t === 1 && (s === 1 || s === 5))) {
       p.line([[0.02, 0.08], [0.98, 0.08]], p.tone(o.trim, 0.73), 0.39);
     }
+    if (look === 'tomas') {
+      // His chest harness: a strap over each shoulder, one across the chest buckled in the middle, and a belt with
+      // carabiners clipped to it at either hip.
+      if ((s === 0 || s === 6) && t >= 2 && t <= 4) {
+        const u = s === 0 ? 0.3 - (t - 2) * 0.08 : 0.7 + (t - 2) * 0.08;
+        p.line([[u, 0.0], [u + (s === 0 ? -0.08 : 0.08), 1.0]], p.tone(HARNESS), 0.95);
+      }
+      if (t === 3 && (s === 7 || s === 0 || s === 6)) {
+        p.line([[0, 0.42], [1, 0.42]], p.tone(HARNESS), 0.85);
+        if (s === 7) bar(p, 0.4, 0.3, 0.24, 0.2, p.tone(STEEL));
+      }
+      if (t === 1) {
+        p.line([[0, 0.5], [1, 0.5]], p.tone(HARNESS, 0.92), 0.8);
+        if (s === 0 || s === 6) {
+          for (const u of [0.32, 0.62]) p.line([[u, 0.45], [u + 0.05, 0.12], [u + 0.13, 0.12], [u + 0.16, 0.45], [u + 0.04, 0.5]], p.tone(STEEL, 1.1), 0.24);
+        }
+      }
+    }
     if (o.pack && o.pack !== 'utility' && (s === 0 || s === 6) && t >= 2 && t <= 4) {
       const u = s === 0 ? 0.88 - (t - 2) * 0.10 : 0.12 + (t - 2) * 0.10;
       p.line([[u, 0.01], [u + (s === 0 ? -0.10 : 0.10), 0.99]], p.tone(BOOT, 1.13), o.pack === 'slim' ? 0.75 : 1.02);
     }
   }, 0.83, depth(mix(hips, chest, 0.49)));
+
+  if (look === 'tomas') {
+    // His radio in its pouch high on his chest, its aerial up past his shoulder, and the hand mic clipped to the
+    // harness on his other side on its cord.
+    const at = put(mix(hips, chest, 0.8), body.front, 4.15 * w, body.side, 1.95 * w, 0);
+    const base = add(at, mul(body.up, -1.35));
+    const top = add(at, mul(body.up, 1.25));
+    mesh(c, jobs, limbFrame(base, top, body.front), [
+      { at: base, half: 0.82, front: 0.62 },
+      { at: mix(base, top, 0.5), half: 0.88, front: 0.66 },
+      { at: top, half: 0.8, front: 0.6 },
+    ], (t) => t ? '#252a31' : '#30363e', (p, t, s) => {
+      if (t === 1 && s === 7) {
+        p.panel([[0.15, 0.2], [0.85, 0.2], [0.85, 0.7], [0.15, 0.7]], p.tone('#7fb0c8', 0.9));
+        p.line([[0.2, 0.85], [0.8, 0.85]], p.tone('#e9a23b'), 0.22);
+      }
+    }, 0.55, depth(at) + 0.6);
+    const aerial = add(top, mul(add(body.up, mul(body.side, 0.15)), 2.6));
+    const mic = put(mix(hips, chest, 0.9), body.front, 4.05 * w, body.side, -1.9 * w, 0);
+    if (sink) {
+      rod(c, jobs, top, aerial, 0.2, '#1c2026');
+      mesh(c, jobs, limbFrame(add(mic, mul(body.up, -0.7)), add(mic, mul(body.up, 0.7)), body.front), [
+        { at: add(mic, mul(body.up, -0.7)), half: 0.55, front: 0.42 },
+        { at: add(mic, mul(body.up, 0.7)), half: 0.55, front: 0.42 },
+      ], () => '#22272e');
+      rod(c, jobs, add(base, mul(body.front, 0.4)), add(mic, mul(body.up, -0.7)), 0.12, '#1a1e24');
+    } else jobs.push({ depth: depth(at) + 0.7, draw: () => {
+      line(c, [project(top), project(aerial)], INK, 0.7);
+      line(c, [project(add(mic, mul(body.up, -0.7))), project(add(mic, mul(body.up, 0.7)))], '#22272e', 1.25);
+      line(c, [project(base), project(add(mic, mul(body.up, -0.7)))], '#1a1e24', 0.3);
+    } });
+  }
 }
 
 function drawPack(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit): void {
@@ -744,7 +855,7 @@ function drawPack(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit)
   const utility = style === 'utility';
   const heavy = style === 'support';
   const width = heavy ? 5.35 : rescue ? 4.9 : utility ? 4.45 : style === 'slim' ? 3.35 : 4.15;
-  const main = heavy ? '#31465f' : rescue ? '#25374d' : utility ? '#3d443e' : style === 'slim' ? o.dark : '#344858';
+  const main = heavy ? '#31465f' : style === 'patrol' ? '#23272e' : utility ? '#3d443e' : style === 'slim' ? o.dark : '#344858';
   const attachment = heavy ? '#c4904e' : rescue ? '#d44a3a' : o.trim;
   const packAt = (t: number, back: number, half: number, f: number, rear: number): Ring => ({
     at: put(mix(hips, chest, t), body.front, -back, body.side, 0, 0),
@@ -822,6 +933,8 @@ function drawArm(c: CanvasRenderingContext2D, jobs: Job[], arm: Arm, rig: Rig, o
     if (t === 1 && (s === 0 || s === 6 || s === 7)) {
       p.line([[0.02, 0.28], [0.94, 0.22]], p.tone(o.trim, 0.95), 0.43);
     }
+    // And their sleeves a band of it round the forearm.
+    if (t === 1 && o.face) p.line([[0, 0.66], [1, 0.66]], p.tone(REFLECT, 1.15), 0.48);
     if (t === 2) p.line([[0.05, 0.76], [0.90, 0.55]], p.tone(o.dark, 0.81), 0.45);
   });
 
@@ -831,8 +944,10 @@ function drawArm(c: CanvasRenderingContext2D, jobs: Job[], arm: Arm, rig: Rig, o
     a(add(hand, mul(finger, 0.66)), 1.36, 1.25),
     a(add(hand, mul(finger, -0.83)), 1.37, 1.18),
     a(add(hand, mul(finger, -1.29)), 0.98, 0.96),
-  ], (t) => t === 1 ? '#334256' : BOOT, (p, t, s) => {
-    if (t === 1 && (s === 0 || s === 7 || s === 6)) p.line([[0.14, 0.53], [0.82, 0.48]], p.tone(HARDWARE), 0.35);
+  ], (t) => o.face ? (t === 1 ? '#2a313b' : GLOVE) : t === 1 ? '#334256' : BOOT, (p, t, s) => {
+    if (t === 1 && (s === 0 || s === 7 || s === 6)) p.line([[0.14, 0.53], [0.82, 0.48]], p.tone(o.face ? '#4a5563' : HARDWARE), 0.35);
+    // The patrol's gloves: a knuckle guard over the back of the hand.
+    if (t === 2 && o.face && (s === 7 || s === 0)) p.panel([[0.1, 0.2], [0.9, 0.2], [0.85, 0.75], [0.15, 0.75]], p.tone('#30363f'));
   }, 0.62, depth(hand) + 0.52);
 
   if (sink && side > 0 && (pose === 'radio' || pose === 'inspect')) {
@@ -850,7 +965,333 @@ function drawArm(c: CanvasRenderingContext2D, jobs: Job[], arm: Arm, rig: Rig, o
   }
 }
 
-function drawHead(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit, look: RiderLook): void {
+function drawHead(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit, look: RiderLook, down: boolean): void {
+  if (o.face) drawFace(c, jobs, rig, o, o.face, look, down);
+  else drawGoggledHead(c, jobs, rig, o, look);
+}
+
+/** Where the patrol pull their goggles down on `auto`: on skis or a board, from the top of a run to the bottom, and sawing. */
+const GOGGLED: ReadonlySet<RiderPose> = new Set<RiderPose>(['ready', 'ride', 'tuck', 'push', 'kick', 'air', 'turn', 'carve', 'brake', 'stop', 'fall', 'recover', 'saw']);
+
+/** Whether one of the patrol has their goggles down over their eyes in `pose`, as Settings has them (characters/appearance.ts). */
+export function gogglesDown(pose: RiderPose): boolean {
+  const mode = goggles();
+  return mode === 'on' || (mode === 'auto' && GOGGLED.has(pose));
+}
+
+/** Their goggles' frame, up on the helmet or down over the eyes. */
+const GOGGLE_FRAME = '#222b36';
+
+/**
+ * One of the patrol: the face under the brim, eyes and brows, nose, mouth and jaw, a beard or a day's stubble, and
+ * their hair, long and loose from under the back of the helmet, short at the nape, or a braid; then their goggles
+ * (drawPatrolGoggles), down over the eyes or up on the helmet. The rings are the head's own, chin to crown; the tiers
+ * between them are, in order, the chin, the mouth, the nose, the eyes, the helmet's rim, the band the goggles sit on
+ * when they are pushed up, its upper shell and its crown.
+ */
+function drawFace(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit, f: Face, look: RiderLook, down = false): void {
+  const { face, head } = rig;
+  const w = 0.89 + 0.11 * o.width;
+  const h = 0.9 + 0.1 * o.height;
+  const shell = o.helmet;
+  const collar = '#2c3846';
+  const headAt = (z: number, half: number, front: number, back: number, shift = 0): Ring => ({
+    at: put(add(head, mul(face.up, z * h)), face.front, shift, face.side, 0, 0),
+    half: half * w, front: front * FACE_FORE, back,
+  });
+  const below = (x: number, y: number, z: number): V => put(head, face.front, x, face.side, y, z * h);
+  if (f.style === 'braid') {
+    const root = below(-3.4, 1.65, -1.9);
+    const end = put(root, face.front, -0.6, face.side, 1.35, -6.2);
+    mesh(c, jobs, limbFrame(end, root, face.front), [
+      { at: end, half: 0.47, front: 0.45 },
+      { at: mix(end, root, 0.48), half: 1.24, front: 0.88 },
+      { at: root, half: 1.23, front: 0.94 },
+    ], (t) => t ? blend(f.hair, '#000000', 0.15) : f.hair, undefined, 0.59);
+  }
+  if (f.style === 'long') {
+    // Worn loose: out from under the back of the helmet, over the collar and down over the top of the pack to the
+    // middle of her back. The top of it goes with her head and the rest lies on her back, so it follows both.
+    const { body, hips, chest } = rig;
+    const packed = !!o.pack;
+    const behind = (t: number, back: number, across = 0): V => put(mix(hips, chest, t), body.front, -back, body.side, across, 0);
+    const shade = (t: number): string => blend(f.hair, '#6a4a3c', 0.08 + 0.1 * (t % 2));
+    const strands = (p: Surface, t: number, s: number): void => {
+      if (s < 2 || s > 4) return;
+      p.line([[0.3, 0.0], [0.36, 1.0]], p.tone(blend(f.hair, '#8a6a58', 0.32)), 0.2);
+      if (t % 2 === 0) p.line([[0.72, 0.0], [0.66, 1.0]], p.tone(blend(f.hair, '#000000', 0.25)), 0.2);
+    };
+    mesh(c, jobs, limbFrame(behind(0.72, packed ? 7.8 : 4.2), below(-3.35, 0, -0.5), body.front), [
+      { at: behind(0.7, packed ? 7.85 : 4.25, 0.15), half: 1.35, front: 0.32 },
+      { at: behind(0.8, packed ? 7.45 : 4.1, 0.1), half: 2.45, front: 0.58 },
+      { at: behind(0.9, packed ? 6.85 : 3.95), half: 3.05, front: 0.75 },
+      { at: behind(0.99, packed ? 5.2 : 3.7), half: 3.35, front: 0.9 },
+      { at: behind(1.1, 3.45), half: 3.5, front: 1.0 },
+      { at: below(-3.75, 0, -3.3), half: 3.55, front: 1.05 },
+      { at: below(-3.35, 0, -0.5), half: 3.4, front: 1.0 },
+    ], shade, strands, 0.59);
+    // And in front, a long lock either side of her face, past the jaw to her shoulders.
+    for (const across of SIDES) {
+      const top = below(0.75, across * 4.0, -1.1);
+      const mid = below(0.55, across * 4.1, -3.6);
+      const end = below(0.9, across * 4.4, -5.9);
+      mesh(c, jobs, limbFrame(end, top, face.front), [
+        { at: end, half: 0.4, front: 0.45 },
+        { at: mix(end, mid, 0.5), half: 0.8, front: 0.85 },
+        { at: mid, half: 0.95, front: 0.95 },
+        { at: top, half: 0.85, front: 0.8 },
+      ], shade, (p, t, s) => {
+        if (t === 1 && s % 2) p.line([[0.4, 0.0], [0.5, 1.0]], p.tone(blend(f.hair, '#8a6a58', 0.3)), 0.18);
+      }, 0.59);
+    }
+  }
+  const skin = o.skin;
+  const beard = f.beard === 'full' ? f.hair : null;
+  const stubble = blend(skin, f.hair, 0.42);
+  const ear = blend(shell, '#1a2230', 0.35);
+  // A finer jaw under long hair or a braid.
+  const jaw = f.style === 'short' ? 1 : 0.92;
+  const lock = f.style === 'long';
+  // A square chin and jaw under broad cheekbones, not an egg.
+  mesh(c, jobs, face, [
+    headAt(-4.3, 2.5 * jaw, 2.74, 1.9, 0.41),
+    headAt(-3.33, 3.42 * jaw, 3.3, 2.72, 0.32),
+    headAt(-1.78, 4.0, 3.63, 3.18, 0.14),
+    headAt(-0.55, 4.39, 4.0, 3.85),
+    headAt(1.0, 4.42, 3.98, 4.05),
+    headAt(1.82, 4.66, o.brim ? 4.8 : 4.42, 4.46),
+    headAt(3.92, 4.32, 3.95, 4.0, -0.09),
+    headAt(5.33, 3.18, 2.92, 3.1, -0.05),
+    headAt(5.88, 1.74, 1.68, 1.83),
+  ], (t, s) => {
+    const front = s === 7 || s === 0 || s === 6;
+    if (t <= 1) return front ? (beard && (t === 0 || s !== 7) ? beard : skin) : collar;
+    if (t === 2) return front ? skin : f.hair;
+    // Goggles down, their frame wraps the face from the top of the nose to the brim.
+    if (t === 3) return front ? (down ? GOGGLE_FRAME : skin) : s === 1 || s === 5 ? ear : shell;
+    if (t === 4) return front ? blend(shell, '#141a22', 0.24) : shell;
+    return shell;
+  }, (p, t, s) => {
+    const front = s === 7;
+    const cheek = s === 0 || s === 6;
+    // The far side of a cheek is the one away from the middle of the face.
+    const out = s === 0 ? 1 : 0;
+    if (t === 0) {
+      if (front && !beard) p.panel([[0.3, 0.55], [0.7, 0.55], [0.62, 0.92], [0.38, 0.92]], p.tone(skin, 1.08));
+      if ((front || cheek) && f.beard === 'stubble') p.panel([[0.02, 0.05], [0.98, 0.05], [0.98, 0.95], [0.02, 0.95]], p.tone(stubble));
+      if (beard && front) p.line([[0.3, 0.3], [0.5, 0.18], [0.7, 0.3]], p.tone(blend(beard, '#000000', 0.3)), 0.3);
+    }
+    if (t === 1 && (front || cheek)) {
+      if (f.beard === 'stubble') {
+        // A day's growth along the jaw and round the mouth, the cheeks above it clean.
+        if (front) p.panel([[0.02, 0.02], [0.98, 0.02], [0.98, 0.3], [0.72, 0.48], [0.5, 0.36], [0.28, 0.48], [0.02, 0.3]], p.tone(stubble));
+        else p.panel([[1 - out, 0.02], [out, 0.02], [out, 0.6], [1 - out, 0.3]], p.tone(stubble));
+      }
+      if (beard && front) {
+        // Tomas: the beard up round his mouth, and a moustache over it.
+        p.panel([[0.02, 0.02], [0.98, 0.02], [0.9, 0.62], [0.66, 0.4], [0.5, 0.3], [0.34, 0.4], [0.1, 0.62]], p.tone(beard));
+        p.line([[0.28, 0.66], [0.5, 0.72], [0.72, 0.66]], p.tone(blend(beard, '#000000', 0.15)), 0.5);
+      }
+      if (front) {
+        // The mouth: a line between the lips, the corners up a little, and the light on the lower lip.
+        p.line([[0.33, 0.5], [0.42, 0.47], [0.58, 0.47], [0.67, 0.5]], p.tone(blend(f.lips, '#3a1f1c', 0.55)), 0.26);
+        if (lock) {
+          // Fuller lips, the upper one bowed.
+          p.panel([[0.35, 0.47], [0.65, 0.47], [0.6, 0.35], [0.53, 0.37], [0.5, 0.35], [0.47, 0.37], [0.4, 0.35]], p.tone(f.lips));
+          p.panel([[0.37, 0.52], [0.63, 0.52], [0.58, 0.61], [0.42, 0.61]], p.tone(f.lips, 0.92));
+          p.line([[0.45, 0.56], [0.55, 0.56]], p.tone(f.lips, 1.25), 0.14);
+        } else {
+          p.panel([[0.38, 0.45], [0.62, 0.45], [0.58, 0.37], [0.42, 0.37]], p.tone(f.lips));
+          p.panel([[0.4, 0.52], [0.6, 0.52], [0.56, 0.58], [0.44, 0.58]], p.tone(f.lips, 0.9));
+        }
+      }
+    }
+    // With the goggles down their lower half covers the top of the nose and the cheekbones: the face shows below.
+    const under = down ? 0.55 : 1.0;
+    if (t === 2 && front) {
+      // Round the nose (drawNose): the light either side of its bridge, and the shadow of the wings at its foot.
+      p.panel([[0.43, under], [0.57, under], [0.62, 0.3], [0.5, 0.18], [0.38, 0.3]], p.tone(skin, 1.07));
+      p.line([[0.41, 0.24], [0.45, 0.17]], p.tone(blend(skin, '#2a1712', 0.45)), 0.2);
+      p.line([[0.55, 0.17], [0.59, 0.24]], p.tone(blend(skin, '#2a1712', 0.45)), 0.2);
+    }
+    if (t === 2 && cheek) {
+      // The cheekbone in the light, a little colour in it.
+      const bone = down ? 0.52 : 0.78;
+      p.panel([[out ? 0.12 : 0.38, down ? 0.22 : 0.38], [out ? 0.62 : 0.88, down ? 0.22 : 0.38], [out ? 0.52 : 0.78, bone], [out ? 0.2 : 0.48, bone - 0.04]], p.tone(blend(skin, '#d8806e', 0.22), 1.04));
+      // Loose locks from under the helmet, framing the face down to the jaw.
+      if (lock) p.panel([[out, 1.0], [out ? 0.58 : 0.42, 1.0], [out ? 0.74 : 0.26, 0.42], [out ? 0.86 : 0.14, 0.0], [out, 0.0]], p.tone(f.hair));
+    }
+    if (t === 1 && cheek && lock) p.panel([[out, 1.0], [out ? 0.84 : 0.16, 1.0], [out ? 0.95 : 0.05, 0.3], [out, 0.2]], p.tone(f.hair, 0.92));
+    if (t === 2 && (s === 1 || s === 5) && f.style !== 'braid') p.panel([[0.15, 0.4], [0.85, 0.4], [0.85, 1], [0.15, 1]], p.tone(f.hair, 0.9));
+    // Their strap round the back of the helmet, over the ear pieces.
+    if (t === 3 && down && s >= 2 && s <= 4) p.line([[0, 0.55], [1, 0.57]], p.tone('#1f2630'), 0.62);
+    if (t === 3 && front && !down) {
+      // Eyes under the brows, set well apart either side of the bridge of the nose: an eye's width between them, as
+      // on a face. `at` places a point across an eye from its middle, `cu`.
+      for (const cu of [0.2, 0.8]) {
+        const dir = cu < 0.5 ? -1 : 1;
+        const at = (x: number): number => cu + x * 0.9;
+        // The white, open, and the iris and pupil in it with the light caught on it.
+        p.panel([[at(-0.15), 0.38], [at(-0.08), 0.5], [at(0.07), 0.52], [at(0.15), 0.41], [at(0.07), 0.28], [at(-0.08), 0.28]], p.tone('#f3eee8', 1.05));
+        p.panel([[at(-0.06), 0.3], [at(0.06), 0.3], [at(0.072), 0.4], [at(0.05), 0.49], [at(-0.05), 0.49], [at(-0.072), 0.4]], p.tone(f.eyes));
+        p.panel([[at(-0.028), 0.35], [at(0.028), 0.35], [at(0.028), 0.44], [at(-0.028), 0.44]], p.tone('#120c0a'));
+        p.panel([[at(0.012), 0.44], [at(0.04), 0.44], [at(0.04), 0.47], [at(0.012), 0.47]], '#ffffff');
+        // The upper lid, and a faint line under the eye.
+        p.line([[at(-0.16), 0.39], [at(-0.08), 0.52], [at(0.07), 0.53], [at(0.16), 0.41]], p.tone('#241815'), lock ? 0.26 : 0.18);
+        p.line([[at(-0.12), 0.31], [at(0), 0.27], [at(0.12), 0.31]], p.tone(blend(skin, '#2a1712', 0.3)), 0.12);
+        // Her lashes, flicked up at the outer corner.
+        if (lock) p.line([[at(dir * 0.14), 0.45], [at(dir * 0.2), 0.53]], p.tone('#1a100d'), 0.2);
+        // The brow: low at the inside end, arched over the middle of the eye, tapering out.
+        p.line([[at(-dir * 0.15), 0.68], [at(dir * 0.02), 0.77], [at(dir * 0.17), 0.71]], p.tone(f.hair, 0.95), 0.16 + f.brow * 0.36);
+      }
+      // The light down the bridge between them.
+      p.line([[0.5, 0.05], [0.5, 0.6]], p.tone(skin, 1.12), 0.24);
+      if (lock) {
+        // A fringe swept across from her left under the brim, its ends over the right brow.
+        p.panel([[0.0, 1.0], [0.0, 0.66], [0.12, 0.74], [0.36, 0.82], [0.62, 0.86], [0.84, 0.9], [1.0, 0.86], [1.0, 1.0]], p.tone(f.hair));
+        p.line([[0.06, 0.8], [0.4, 0.88], [0.74, 0.92]], p.tone(blend(f.hair, '#8a6a58', 0.3)), 0.16);
+      }
+    }
+    if (t === 3 && cheek && !down) {
+      // The temples, and the hair in front of the ears.
+      p.panel([[out ? 0.62 : 0.0, 0.1], [out ? 1.0 : 0.38, 0.1], [out ? 1.0 : 0.38, 1.0], [out ? 0.62 : 0.0, 1.0]], p.tone(f.hair));
+      if (lock) p.panel([[out ? 0.3 : 0.0, 0.0], [out ? 1.0 : 0.7, 0.0], [out ? 1.0 : 0.7, 1.0], [out ? 0.3 : 0.0, 1.0]], p.tone(f.hair));
+    }
+    if (t === 3 && (s === 1 || s === 5)) {
+      p.panel([[0.18, 0.12], [0.82, 0.12], [0.88, 0.62], [0.5, 0.92], [0.12, 0.62]], p.tone(ear, 0.85));
+      if (down) p.line([[0, 0.55], [1, 0.57]], p.tone('#1f2630'), 0.62);
+    }
+    if (t === 4) p.line([[0.0, 0.12], [1.0, 0.12]], p.tone('#1f2833'), 0.34);
+    if (t === 5) {
+      // Pushed up, their strap goes round the helmet here (the goggles are drawn by drawPatrolGoggles); the clip
+      // either side holds it down or up.
+      if (!down && !front && !cheek) p.line([[0, 0.42], [1, 0.44]], p.tone('#1f2630'), 0.62);
+      if (s === 1 || s === 5) bar(p, 0.4, 0.33, 0.2, 0.2, p.tone(STEEL));
+    }
+    if (t === 6) {
+      p.line([[0.02, 0.14], [0.98, 0.16]], p.tone(shell, 1.22), 0.42);
+      if (s === 1 || s === 5) {
+        if (look === 'lead') crossPatch(p, 0.32, 0.25, 0.36, 0.5);
+        else p.line([[0.34, 0.62], [0.78, 0.74]], p.tone('#253647', 0.91), 0.58);
+      }
+    }
+    if (t === 7 && (s === 7 || s === 3)) p.line([[0.38, 0.3], [0.62, 0.3]], p.tone('#34475a'), 0.45);
+  }, 0.75, depth(head) + 0.35, FACE_RING);
+  drawNose(c, jobs, rig, o);
+  drawPatrolGoggles(c, jobs, rig, o, down);
+}
+
+/**
+ * The nose of one of the patrol, a piece of its own standing out of the face: the bridge down from between the eyes,
+ * the tip, and its underside back into the face, the wings' shadow under it. Hers is finer. It turns with the head,
+ * so a face is not a smooth ball from the side.
+ */
+function drawNose(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit): void {
+  const { face, head } = rig;
+  const h = 0.9 + 0.1 * o.height;
+  const fine = o.face?.style === 'long' ? 0.85 : o.face?.style === 'braid' ? 0.9 : 1;
+  const skin = o.skin;
+  const at = (x: number, z: number): V => add(add(head, mul(face.up, z * h)), mul(face.front, x));
+  const base = at(3.4, -1.7);
+  const top = at(3.5, -0.45);
+  // On a flat drawing: over the face where it is turned to the camera, under it on the far side.
+  const order = depth(head) + (depth(face.front) > 0 ? 0.355 : 0.33);
+  mesh(c, jobs, limbFrame(base, top, face.front), [
+    { at: base, half: 0.5 * fine, front: 0.32 * fine, back: 0.25 },
+    { at: at(3.55, -1.5), half: 0.46 * fine, front: 0.55 * fine, back: 0.25 },
+    { at: at(3.5, -1.0), half: 0.34 * fine, front: 0.42 * fine, back: 0.25 },
+    { at: top, half: 0.26 * fine, front: 0.24 * fine, back: 0.25 },
+  ], (t, s) => t === 0 ? blend(skin, '#2a1712', 0.14) : t === 2 && s === 7 ? blend(skin, '#ffffff', 0.07) : skin, (p, t, s) => {
+    // The nostrils, either side under the tip.
+    if (t === 0 && (s === 0 || s === 6)) p.panel([[0.25, 0.25], [0.75, 0.25], [0.7, 0.7], [0.3, 0.7]], p.tone(blend(skin, '#2a1712', 0.6)));
+  }, 0.5, order);
+}
+
+/**
+ * The patrol's goggles, a piece of their own standing off the face, not painted on it: a thick dark frame, a big lens
+ * curved round from temple to temple, tinted as Settings have it (a mirror, smoke or photochromic), its rim, the
+ * notch over the nose and the light across it. Down over the eyes, or pushed up on the front of the helmet. The strap round
+ * the back is on the helmet (drawFace). Five straight pieces, temple, side, front, side, temple, each a short bar
+ * round the head's own section at that height, so they wrap it whichever way it is turned.
+ */
+function drawPatrolGoggles(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit, down: boolean): void {
+  const { face, head } = rig;
+  const w = 0.89 + 0.11 * o.width;
+  const h = 0.9 + 0.1 * o.height;
+  // The head's section where they sit, its front and its half-width (drawFace's rings), the height of their middle,
+  // half the height of the frame and how far its middle stands off the head.
+  const F = (down ? 4.0 : o.brim ? 4.42 : 4.21) * FACE_FORE;
+  const H = (down ? 4.4 : 4.51) * w;
+  const z = (down ? 0.05 : 2.75) * h;
+  const tall = down ? 1.18 : 1.05;
+  const off = 0.42;
+  // Pushed up they lie back with the slope of the helmet.
+  const tilt = down ? 0 : 0.4;
+  type XY = readonly [number, number];
+  // The corners of the head's section (FACE_RING), each pushed out along the faces either side of it: the broad
+  // front, the quarter and the side.
+  const [, onSide] = FACE_RING;
+  const [onFront] = FACE_RING;
+  const A: XY = [onFront.f * F, onFront.s * H];
+  const B: XY = [onSide.f * F, onSide.s * H];
+  const qn = Math.hypot(B[1] - A[1], A[0] - B[0]);
+  const quarter: XY = [(B[1] - A[1]) / qn, (A[0] - B[0]) / qn];
+  const corner = ([x, y]: XY, a: XY, b: XY): XY => {
+    const k = off / (1 + a[0] * b[0] + a[1] * b[1]);
+    return [x + k * (a[0] + b[0]), y + k * (a[1] + b[1])];
+  };
+  const fore = corner(A, [1, 0], quarter);
+  const side = corner(B, quarter, [0, 1]);
+  const temple: XY = [side[0] - 1.1, B[1] + off];
+  const at = ([x, y]: XY, across: number): V => add(add(add(head, mul(face.up, z)), mul(face.front, x)), mul(face.side, across * y));
+  // The lens as Settings tint it (characters/appearance.ts): a mirror in their own colour, smoke, or photochromic.
+  const { face: lens, sky, foot: glow, glint } = lensShades(o.lens);
+  // Every piece runs from the wearer's left to their right with its outside as its front, so its sides are the
+  // same way round on all of them: 7 the face of the lens, 6 above it and 0 below, 5 the top, 1 the underside.
+  const piece = (from: XY, fromSide: number, to: XY, toSide: number, out: XY, a: readonly [number, number], b: readonly [number, number],
+    glass: boolean, middle = false, reach = [0.22, 0.22]): void => {
+    const p0 = at(from, fromSide);
+    const p1 = at(to, toSide);
+    const along = unit(sub(p1, p0));
+    const start = add(p0, mul(along, -reach[0]));
+    const end = add(p1, mul(along, reach[1]));
+    const normal = add(add(mul(face.front, out[0]), mul(face.side, out[1])), mul(face.up, tilt));
+    // On a flat drawing: over the head where it faces the camera, under it where it is on the far side.
+    const order = depth(head) + (depth(normal) > 0 ? 0.37 : 0.33);
+    mesh(c, jobs, limbFrame(start, end, unit(normal)), [
+      { at: start, half: a[0] * tall, front: a[1], back: 0.3 },
+      { at: end, half: b[0] * tall, front: b[1], back: 0.3 },
+    ], (_t, s) => !glass ? GOGGLE_FRAME : s === 7 ? lens : s === 6 ? sky : s === 0 ? glow : GOGGLE_FRAME, glass ? (p, _t, s) => {
+      // The frame's rim round the lens, above and below it.
+      if (s === 6) p.panel([[0, 0], [0.3, 0], [0.3, 1], [0, 1]], p.tone(GOGGLE_FRAME));
+      if (s === 0) p.panel([[0.72, 0], [1, 0], [1, 1], [0.72, 1]], p.tone(GOGGLE_FRAME));
+      if (!middle) return;
+      // The notch over the nose, and the light across the lens.
+      if (s === 0 && down) p.panel([[1, 0.4], [0.25, 0.46], [0.25, 0.54], [1, 0.6]], p.tone(GOGGLE_FRAME));
+      if (s === 7) {
+        p.line([[0.1, 0.12], [0.85, 0.32]], p.tone(glint, 1.3), 0.3);
+        p.line([[0.1, 0.3], [0.55, 0.4]], p.tone(glint, 1.2), 0.16);
+      }
+      if (s === 6) p.line([[0.62, 0.08], [0.68, 0.42]], p.tone(glint, 1.2), 0.2);
+    } : undefined, 0.6, order);
+  };
+  const flank: XY = [0, 1];
+  for (const across of SIDES) {
+    // Left to right: on the left the pieces run temple to front, on the right front to temple.
+    const outside: XY = [quarter[0], across * quarter[1]];
+    if (across < 0) {
+      piece(temple, -1, side, -1, [0, -1], [0.62, 0.26], [0.86, 0.4], false, false, [0, 0.22]);
+      piece(side, -1, fore, -1, outside, [0.88, 0.42], [1, 0.55], true);
+    } else {
+      piece(fore, 1, side, 1, outside, [1, 0.55], [0.88, 0.42], true);
+      piece(side, 1, temple, 1, flank, [0.86, 0.4], [0.62, 0.26], false, false, [0.22, 0]);
+    }
+  }
+  piece(fore, -1, fore, 1, [1, 0], [1, 0.55], [1, 0.55], true, true);
+}
+
+/** A guest: goggles down over the eyes, a scarf or a gaiter over the chin. */
+function drawGoggledHead(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit, look: RiderLook): void {
   const { face, head } = rig;
   const w = 0.89 + 0.11 * o.width;
   const h = 0.9 + 0.1 * o.height;
@@ -955,7 +1396,7 @@ function drawShaft(c: CanvasRenderingContext2D, jobs: Job[], hand: V, tip: V, co
 }
 
 function outfit(look: RiderLook): Outfit {
-  return look === 'lead' ? LEAD : look === 'tomas' ? TOMAS : look === 'ines' ? INES :
+  return look === 'lead' ? (leadAppearance() === 'male' ? LEAD_MALE : LEAD_FEMALE) : look === 'tomas' ? TOMAS : look === 'ines' ? INES :
     GUESTS[((Math.trunc(look) % GUESTS.length) + GUESTS.length) % GUESTS.length] ?? GUESTS[0];
 }
 
@@ -964,6 +1405,20 @@ function outfit(look: RiderLook): Outfit {
  * The scene owns terrain shadows, ski/board edges, bindings' underlying
  * equipment and motion effects. No atlas, DOM or shared animation state.
  */
+/**
+ * Who a drawing is of, for a cache that keeps one: the look, and for the Lead which Lead the player chose. A drawing
+ * kept under one stamp is never shown under another.
+ */
+export function lookStamp(look: RiderLook | 'moxie'): string {
+  // The patrol's goggles go up and down and are tinted with Settings as well, and a photochromic lens with the light;
+  // at the defaults the stamp is the look alone.
+  const patrol = look === 'lead' || look === 'tomas' || look === 'ines';
+  const worn = patrol && goggles() !== DEFAULT_GOGGLES ? `-goggles-${goggles()}` : '';
+  const tint = lensTint();
+  const lens = !patrol || tint === DEFAULT_LENS ? '' : tint === 'photochromic' ? `-lens-photochromic-${lensLight()}` : `-lens-${tint}`;
+  return (look === 'lead' ? `lead-${leadAppearance()}` : String(look)) + worn + lens;
+}
+
 export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipment: Equipment,
   angle: number, pose: RiderPose, phase: number, lean: number, fit?: RiderFit): void {
   const o = outfit(look);
@@ -1012,7 +1467,7 @@ export function drawRider(c: CanvasRenderingContext2D, look: RiderLook, equipmen
       if (load > 0.02) panel(c, [project(heap[0]), project(crest), project(heap[1]), project(heap[2]), project(heap[3])], '#f4f8ff');
     } });
   }
-  drawHead(c, jobs, rig, o, look);
+  drawHead(c, jobs, rig, o, look, gogglesDown(pose));
   // Built solid, every garment has already gone to the sink: there is nothing to paint.
   if (sink) return;
   jobs.sort((a, b) => a.depth - b.depth);

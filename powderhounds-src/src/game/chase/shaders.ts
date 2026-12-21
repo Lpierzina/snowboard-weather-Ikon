@@ -460,7 +460,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
 layout(location = 3) in vec4 iPlace;  // x, y, ground height, scale
-layout(location = 4) in vec2 iTurn;   // turn about the trunk, shade
+layout(location = 4) in vec3 iTurn;   // turn about the trunk, shade, and a giant's height over its girth (1 for any other)
 uniform vec3 uForward;
 uniform vec4 uDogView;
 uniform vec3 uNear;
@@ -475,11 +475,11 @@ out float vUpTree;
 void main() {
   float c = cos(iTurn.x);
   float s = sin(iTurn.x);
-  vec3 p = vec3(aPos.x * c - aPos.y * s, aPos.x * s + aPos.y * c, aPos.z) * iPlace.w;
+  vec3 p = vec3(aPos.x * c - aPos.y * s, aPos.x * s + aPos.y * c, aPos.z * iTurn.z) * iPlace.w;
   vec3 root = iPlace.xyz - uOrigin;
   vec3 rel = root + p;
   vDist = distance(rel, uEye);
-  vNormal = vec3(aNormal.x * c - aNormal.y * s, aNormal.x * s + aNormal.y * c, aNormal.z);
+  vNormal = normalize(vec3(aNormal.x * c - aNormal.y * s, aNormal.x * s + aNormal.y * c, aNormal.z / iTurn.z));
   vColor = aColor * iTurn.y;
   vView = uEye - rel;
   // The whole tree thins together, by where its trunk stands. A tree she is standing under, its trunk level with her

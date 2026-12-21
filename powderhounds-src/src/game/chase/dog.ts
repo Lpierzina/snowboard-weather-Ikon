@@ -53,6 +53,15 @@ const EYE_BROWN = rgb('#5b3517');
 const GLINT = rgb('#fdfbf5');
 const PINK = rgb('#e58a8f');
 const EAR_INNER = rgb('#a9705a');
+/** Where the sable saddle feathers into the tan of her flanks: a layer of coat between the two. */
+const SADDLE_EDGE = rgb('#7a5434');
+/** The tan pips over her eyes. */
+const PIP = rgb('#e6aa62');
+/** Her harness's reflective trim, its buckles and D-ring, its patch and the cross on it. */
+const REFLECT = rgb('#dfe7ec');
+const STEEL = rgb('#aeb8c2');
+const PATCH = rgb('#f4f1ea');
+const CROSS = rgb('#d4312c');
 /** How far round her ears turn to a sound, in radians either side of straight ahead. */
 export const EAR_SWING = 1.25;
 
@@ -85,6 +94,12 @@ const BOOTIE = { cuff: 0.34 } as const;
 export const DOG_VERTEX = 9;
 const SIDES = 10;
 const MAX_VERTICES = 9000;
+/**
+ * Tufts of longer coat: her neck ruff, round under the jaw and over the shoulders, the cream ruff on her chest, and
+ * the breeches at the back of her thighs. Each is a short tapering lock laid back along her: where it grows (along
+ * her spine, out from it, up), which way it lies, its length and its thickness at the root.
+ */
+interface Tuft { x: number; y: number; z: number; dx: number; dy: number; dz: number; length: number; root: number; coat: RGB }
 
 /** x along her spine (nose at +), half width, half height. */
 const BODY: readonly (readonly [number, number, number])[] = [
@@ -290,6 +305,14 @@ export class DogMesh {
       this.leg(jointX, jointZ, footX, footZ, side, fore);
     }
 
+    // Her breeches: the long cream and tan coat at the back of each thigh.
+    const thigh = spine(HIP.x);
+    for (const side of [1, -1]) {
+      this.tuft({ x: HIP.x - 3.4, y: side * (SIDE + 0.5), z: thigh - 3.2, dx: -1, dy: side * 0.15, dz: -1.05, length: 3.4, root: 1.25, coat: CREAM });
+      this.tuft({ x: HIP.x - 2.2, y: side * (SIDE + 0.95), z: thigh - 5.4, dx: -0.75, dy: side * 0.2, dz: -1, length: 2.8, root: 1.05, coat: TAN });
+      this.tuft({ x: HIP.x - 4.3, y: side * (SIDE - 0.6), z: thigh - 1.2, dx: -1, dy: side * 0.1, dz: -0.6, length: 2.6, root: 1.1, coat: TAN_DEEP });
+    }
+
     this.headAndNeck(chestZ, t, calm, gait === 'bark', gait === 'run' || gait === 'sprint' || gait === 'bound' || gait === 'climb', gait === 'sleep');
     const lying = gait === 'down' || gait === 'sleep';
     this.brush(spine(-13.6) + 1.6, t, wag * calm, gait === 'sit' ? mid + 1.4 : lying ? mid + 1.2 : -Infinity);
@@ -308,7 +331,9 @@ export class DogMesh {
 
   private torso(spine: (x: number) => number): void {
     const paint = (x: number): ((k: number, up: number) => RGB) => (_k, up) => {
-      if (up > 0.25) return x > 11 ? SABLE_SOFT : SABLE;
+      if (up > 0.5) return x > 11 ? SABLE_SOFT : SABLE;
+      // The saddle's edge, between the black of her back and the tan of her sides, over the middle of her.
+      if (up > 0.25) return x > 11 ? SABLE_SOFT : x < -12.5 ? SABLE : SADDLE_EDGE;
       if (up < -0.55) return CREAM;
       return x > 9 ? TAN : TAN_DEEP;
     };
@@ -337,11 +362,68 @@ export class DogMesh {
       this.ring(this.ringB, to, 0, spine(to), 0, bw * grow, 0, 0, 0, bh * grow);
       this.loft(this.ringA, this.ringB, paint, paint);
     };
-    band(2.2, 9.6, 1.09, (_k, up) => (up > -0.2 ? ORANGE : ORANGE_DEEP));
+    band(2.75, 9.05, 1.09, (_k, up) => (up > -0.2 ? ORANGE : ORANGE_DEEP));
+    // Reflective trim round both edges of the vest, a step proud of it.
+    band(2.2, 2.75, 1.115, () => REFLECT);
+    band(9.05, 9.6, 1.115, () => REFLECT);
     band(0.6, 2.2, 1.06, () => WEBBING);
     band(9.6, 10.8, 1.06, () => WEBBING);
+    for (const side of [1, -1]) {
+      // A panel down each flank, a pocket stitched onto the vest: a reflective stripe along its foot, and the patch
+      // on it, white with the red cross of a rescue dog.
+      const mid = 5.9;
+      const [hw, hh] = width(mid);
+      const y = side * hw * 1.13;
+      const zc = spine(mid) - hh * 0.04;
+      this.box(mid, y, zc, 2.15, 0.22, hh * 0.4, ORANGE_DEEP, side);
+      this.box(mid, y + side * 0.16, zc - hh * 0.3, 2.2, 0.08, hh * 0.07, REFLECT, side);
+      this.box(mid + 0.15, y + side * 0.22, zc + hh * 0.06, 1.25, 0.06, 1.25, PATCH, side);
+      this.box(mid + 0.15, y + side * 0.3, zc + hh * 0.06, 0.95, 0.04, 0.27, CROSS, side);
+      this.box(mid + 0.15, y + side * 0.3, zc + hh * 0.06, 0.27, 0.04, 0.95, CROSS, side);
+      // A side-release buckle on each strap, low on her flank, and its slider.
+      for (const x of [1.4, 10.2]) {
+        const [bw, bh] = width(x);
+        this.box(x, side * bw * 1.04, spine(x) - bh * 0.5, 0.55, 0.3, 0.75, INK, side);
+        this.box(x, side * (bw * 1.04 + 0.22), spine(x) - bh * 0.5, 0.32, 0.12, 0.42, STEEL, side);
+      }
+    }
+    // The handle on top: a webbing loop, padded where a hand takes it, and the steel D-ring for a lead behind it.
     const z = spine(5.6) + width(5.6)[1] * 1.09;
     this.tube([3.4, 0, z - 0.4, 4.2, 0, z + 2.1, 7.0, 0, z + 2.1, 7.8, 0, z - 0.4], [0.75, 0.75, 0.75, 0.75], 5, [WEBBING, WEBBING, WEBBING, WEBBING]);
+    this.tube([4.3, 0, z + 2.15, 5.6, 0, z + 2.35, 6.9, 0, z + 2.15], [1.15, 1.25, 1.15], 6, [INK, INK, INK]);
+    const zr = spine(1.4) + width(1.4)[1] * 1.06;
+    this.tube([0.6, 0, zr + 0.1, 0.9, 0, zr + 1.1, 1.9, 0, zr + 1.1, 2.2, 0, zr + 0.1], [0.32, 0.32, 0.32, 0.32], 4, [STEEL, STEEL, STEEL, STEEL]);
+    // The chest strap: down from the front band between her forelegs.
+    const [fw, fh] = width(10.2);
+    const zf = spine(10.2);
+    this.tube([11.2, 0, zf - fh * 0.15, 11.9, 0, zf - fh * 0.62, 10.6, 0, zf - fh * 1.02], [0.95, 0.95, 0.85], 5, [WEBBING, WEBBING, WEBBING]);
+    this.box(11.75, 0, zf - fh * 0.42, 0.35, fw * 0.17, 0.6, REFLECT, 0);
+  }
+
+  /** A short tapering lock of longer coat. */
+  private tuft(t: Tuft): void {
+    const k = t.length / (Math.hypot(t.dx, t.dy, t.dz) || 1);
+    const ex = t.x + t.dx * k;
+    const ey = t.y + t.dy * k;
+    const ez = t.z + t.dz * k;
+    this.tube([t.x, t.y, t.z, mix(t.x, ex, 0.5), mix(t.y, ey, 0.5), mix(t.z, ez, 0.5) - t.length * 0.06, ex, ey, ez], [t.root, t.root * 0.72, 0.08], 5, [t.coat, t.coat, t.coat]);
+  }
+
+  /** A box in her own axes (forward, left, up) round a centre, by its half sizes; `side` keeps the face that shows to the outside. */
+  private box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, coat: RGB, side: number): void {
+    const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+    // The face against her coat is never seen: on a flank the inner face is left off.
+    if (side >= 0) this.quad(x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, 0, 1, 0, coat);
+    if (side <= 0) this.quad(x1, y0, z0, x0, y0, z0, x0, y0, z1, x1, y0, z1, 0, -1, 0, coat);
+    this.quad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, 1, 0, 0, coat);
+    this.quad(x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, -1, 0, 0, coat);
+    this.quad(x0, y0, z1, x0, y1, z1, x1, y1, z1, x1, y0, z1, 0, 0, 1, coat);
+    this.quad(x0, y1, z0, x0, y0, z0, x1, y0, z0, x1, y1, z0, 0, 0, -1, coat);
+  }
+
+  private quad(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, nx: number, ny: number, nz: number, coat: RGB): void {
+    this.point(ax, ay, az, nx, ny, nz, coat); this.point(bx, by, bz, nx, ny, nz, coat); this.point(cx, cy, cz, nx, ny, nz, coat);
+    this.point(ax, ay, az, nx, ny, nz, coat); this.point(cx, cy, cz, nx, ny, nz, coat); this.point(dx, dy, dz, nx, ny, nz, coat);
   }
 
   private leg(jointX: number, jointZ: number, footX: number, footZ: number, side: number, fore: boolean): void {
@@ -405,6 +487,20 @@ export class DogMesh {
       const r = neckRadii[i];
       this.ring(i % 2 ? this.ringB : this.ringA, neckPts[i * 3], 0, neckPts[i * 3 + 2], 0, r, 0, -dz * r, 0, dx * r);
       if (i > 0) this.loft(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, throat(neckCoat[i - 1]), throat(neckCoat[i]));
+    }
+    // Her ruff: the longer coat round the base of her neck, laid back over her shoulders, sable over the top and tan
+    // down the sides; and the cream ruff down the front of her chest.
+    const mx = baseX - 1.1;
+    const mz = baseZ - 1.1;
+    for (const deg of [-35, -5, 25, 55, 80, 100, 125, 155, 185, 215]) {
+      const a = (deg * Math.PI) / 180;
+      const cy = Math.cos(a);
+      const cz = Math.sin(a);
+      // Laid close: back along her and down onto the shoulders, never standing off her like spines.
+      this.tuft({ x: mx, y: cy * 4.3, z: mz + cz * 4.3, dx: -1, dy: cy * 0.22, dz: -0.35 + cz * 0.12, length: 2.7, root: 1.3, coat: cz > 0.7 ? SABLE_SOFT : cz > 0.2 ? SADDLE_EDGE : cz > -0.4 ? TAN : CREAM });
+    }
+    for (const [y, drop, len] of [[0, 0, 3.6], [1.6, 0.6, 3.1], [-1.6, 0.6, 3.1], [0.8, 2.4, 2.6], [-0.8, 2.4, 2.6]] as const) {
+      this.tuft({ x: baseX + 0.9, y, z: baseZ - 4.6 - drop, dx: 0.35, dy: y * 0.12, dz: -1, length: len, root: 1.2, coat: CREAM });
     }
 
     const nod = this.nod + (barking ? Math.abs(Math.sin(t * 15)) * 0.3 * calm : 0);
@@ -483,6 +579,11 @@ export class DogMesh {
         const [gx, gy, gz] = eye(0.3);
         this.tube([gx + ux * 0.3, gy, gz + uz * 0.3, gx + ux * 0.3 + ox * 0.07, gy + oy * 0.07, gz + uz * 0.3 + oz * 0.07], [0.2, 0.03], 4, [GLINT, GLINT]);
       }
+      // The tan pip over each eye, where a shepherd's brow would be.
+      // A low dome in the fur, out along the way the eye looks, over and a little behind it.
+      const [px, pz] = at(EYE.along - 0.45, EYE.up + 1.25);
+      const py = side * (EYE.out + 0.2);
+      this.tube([px - ox * 0.9, py - oy * 0.9, pz - oz * 0.9, px, py, pz, px + ox * 0.24, py + oy * 0.24, pz + oz * 0.24], [0.66, 0.56, 0.1], 6, [PIP, PIP, PIP]);
       // Cheek ruff: the tuft of longer coat behind her jaw.
       const [c0x, c0z] = at(-0.4, -1.2);
       const [c1x, c1z] = at(-2.2, -2.4);
@@ -494,7 +595,8 @@ export class DogMesh {
   /** Her tail: a full brush, carried lower at rest and level at a run, with a wag when she is pleased with herself. */
   private brush(rootZ: number, t: number, wag: number, floor: number): void {
     const pts: number[] = [];
-    const radii = [1.7, 2.5, 2.7, 2.3, 1.6, 0.3];
+    // A full brush: thick with coat from the root most of the way to the tip.
+    const radii = [1.9, 2.9, 3.15, 2.75, 1.95, 0.3];
     const coat: RGB[] = [SABLE, SABLE, SABLE_SOFT, TAN_DEEP, SABLE, MASK];
     let x = -14.2;
     let z = rootZ;
@@ -614,19 +716,23 @@ export class DogMesh {
   }
 
   private vertex(ring: Float64Array, k: number, coat: RGB): void {
-    if (this.count >= MAX_VERTICES) return;
     const o = k * 6;
+    this.point(ring[o], ring[o + 1], ring[o + 2], ring[o + 3], ring[o + 4], ring[o + 5], coat);
+  }
+
+  private point(x: number, y: number, z: number, nx: number, ny: number, nz: number, coat: RGB): void {
+    if (this.count >= MAX_VERTICES) return;
     const d = this.data;
     const at = this.count * DOG_VERTEX;
     const c = this.cos;
     const s = this.sin;
     // Her own axes (forward, left, up) onto the map's (east, south, up).
-    d[at] = ring[o] * c + ring[o + 1] * s;
-    d[at + 1] = ring[o] * s - ring[o + 1] * c;
-    d[at + 2] = ring[o + 2] + this.lift;
-    d[at + 3] = ring[o + 3] * c + ring[o + 4] * s;
-    d[at + 4] = ring[o + 3] * s - ring[o + 4] * c;
-    d[at + 5] = ring[o + 5];
+    d[at] = x * c + y * s;
+    d[at + 1] = x * s - y * c;
+    d[at + 2] = z + this.lift;
+    d[at + 3] = nx * c + ny * s;
+    d[at + 4] = nx * s - ny * c;
+    d[at + 5] = nz;
     d[at + 6] = coat[0]; d[at + 7] = coat[1]; d[at + 8] = coat[2];
     this.count++;
   }

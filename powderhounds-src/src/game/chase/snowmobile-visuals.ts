@@ -7,6 +7,7 @@
 import { SNOWMOBILE as SLED_PHYSICS, type SnowmobileState } from '../../sim/snowmobile';
 import { SnowmobileMesh, type SnowmobileBuild, type SnowmobilePose } from './snowmobile';
 import { FxTrace, SnowmobileEffects, type FxList, type FxSource } from './snowmobile-effects';
+import { appearanceStamp, leadAppearance } from '../characters/appearance';
 
 /** The most machines drawn solid at once: the Lead's, Tomas's and one standing parked. Any more are left to the scene's sprites. */
 export const MAX_SLEDS = 3;
@@ -208,7 +209,7 @@ export class SnowmobileActor {
     const now = this.now;
     now[0] = x; now[1] = y; now[2] = b.heading; now[3] = b.pitch; now[4] = b.roll; now[5] = b.compression; now[6] = b.steer; now[7] = b.air;
     now[8] = b.track; now[9] = b.sink; now[10] = b.lean; now[11] = b.crouch; now[12] = b.flap; now[13] = b.brake;
-    now[14] = b.lights ? 1 : 0; now[15] = b.cargo ? 1 : 0; now[16] = b.rider === 'lead' ? 1 : b.rider === 'tomas' ? 2 : 0; now[17] = b.low ? 1 : 0; now[18] = b.tow ? 1 : 0;
+    now[14] = b.lights ? 1 : 0; now[15] = b.cargo ? 1 : 0; now[16] = (b.rider === 'lead' ? (leadAppearance() === 'female' ? 1 : 3) : b.rider === 'tomas' ? 2 : 0) + 4 * appearanceStamp(); now[17] = b.low ? 1 : 0; now[18] = b.tow ? 1 : 0;
     let same = true;
     for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
     if (same) return false;

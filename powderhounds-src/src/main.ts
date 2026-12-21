@@ -5,6 +5,7 @@ import { WorldScene } from './game/WorldScene';
 import { padGlyph } from './ui/gamepad-panels';
 import { Hud } from './ui/hud';
 import { TitleScreen } from './ui/title';
+import { goggles, leadAppearance, lens, lensLight } from './game/characters/appearance';
 import './ui/hud.css';
 import './ui/gamepad.css';
 
@@ -195,6 +196,10 @@ try {
     /** True while the opening screen is up. */
     get title() {
       return app.title;
+    },
+    /** Choose Your Lead: the Lead saved in the settings, and the one the painters are drawing; and the patrol's goggles and lenses. */
+    get lead() {
+      return { chosen: app.settings.leadLook, drawn: leadAppearance(), goggles: app.settings.goggles, gogglesDrawn: goggles(), lens: app.settings.lens, lensDrawn: lens(), lensLight: lensLight() };
     },
     /** Which controls are showing, where the HUD leaves the world clear, and what the Riding HUD is doing. */
     get controls() {

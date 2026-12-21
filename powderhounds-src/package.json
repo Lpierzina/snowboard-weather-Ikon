@@ -25,6 +25,8 @@
     "mobile-check": "node scripts/mobile-check.mjs",
     "camera-check": "node scripts/camera-check.mjs",
     "title-check": "node scripts/title-check.mjs",
+    "lead-select-check": "node scripts/lead-select-check.mjs",
+    "lead-acceptance-check": "node scripts/lead-acceptance-check.mjs",
     "tour-check": "node scripts/tour-check.mjs",
     "hourglass-check": "node scripts/hourglass-check.mjs",
     "terrain-check": "node scripts/terrain-check.mjs",

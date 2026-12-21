@@ -6,6 +6,7 @@
 
 import { AIRCRAFT, AIRCRAFT_MAX_VERTICES, AircraftMesh, type AircraftBuild, type AircraftPose } from './aircraft';
 import { clamp, type SolidMachine } from './machine-mesh';
+import { appearanceStamp, leadAppearance } from '../characters/appearance';
 import { RESCUE_SLED, RESCUE_SLED_MAX_VERTICES, RescueSledMesh, rescueSledLook, type RescueSledBuild, type RescueSledPose } from './rescue-sled';
 import { CAT_MAX_VERTICES, SNOWCAT, SnowcatMesh, type SnowcatBuild, type SnowcatPose } from './snowcat';
 import { FX, FX_GROUND, FX_SHEET, FxTrace, SnowmobileEffects, type FxList, type FxShape, type FxSource } from './snowmobile-effects';
@@ -277,7 +278,7 @@ export class SnowcatActor implements SolidMachine {
 
     const now = this.now;
     now[0] = x; now[1] = y; now[2] = b.heading; now[3] = b.pitch; now[4] = b.roll; now[5] = b.compression; now[6] = b.bob; now[7] = b.trackLeft;
-    now[8] = b.trackRight; now[9] = b.sink; now[10] = b.operator === 'ines' ? 1 : b.operator === 'lead' ? 2 : 0; now[11] = b.stickLeft; now[12] = b.stickRight;
+    now[8] = b.trackRight; now[9] = b.sink; now[10] = (b.operator === 'ines' ? 1 : b.operator === 'lead' ? (leadAppearance() === 'female' ? 2 : 3) : 0) + 4 * appearanceStamp(); now[11] = b.stickLeft; now[12] = b.stickRight;
     now[13] = b.sway; now[14] = b.blade; now[15] = b.door; now[16] = b.rearDoor; now[17] = b.brake; now[18] = b.lights ? 1 : 0; now[19] = b.beacon ? 1 : 0;
     now[20] = b.spin; now[21] = b.patient ? 1 : 0; now[22] = b.towing ? 1 : 0; now[23] = b.view === 'outside' ? 0 : b.view === 'cab' ? 1 : b.view === 'cabin' ? 3 : 2; now[24] = b.low ? 1 : 0;
     now[25] = base; now[26] = b.snow ?? 0; now[27] = b.wiper ?? -1; now[28] = b.gauge; now[29] = b.rev; now[30] = b.bladeLamp; now[31] = b.frost;

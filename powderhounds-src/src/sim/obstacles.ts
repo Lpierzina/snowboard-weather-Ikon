@@ -96,6 +96,11 @@ function world(): ObstacleWorld {
   return w;
 }
 
+/** How near a rider's middle may come to a tree of the scenery, less the rider's own width: its trunk. */
+export function trunkRadius(p: { kind: string; scale: number }): number {
+  return p.kind === 'old-spruce' ? OBSTACLE.oldTrunk : OBSTACLE.trunk * Math.min(1.15, p.scale);
+}
+
 function build(): ObstacleWorld {
   const region = activeTerrain();
   const props: readonly Prop[] = region ? region.scenery() : buildScenery();
@@ -116,7 +121,7 @@ function build(): ObstacleWorld {
   props.forEach((p, i) => {
     if (p.kind === 'rock') file({ prop: i, kind: 'boulder', pos: { x: p.pos.x, y: p.pos.y - 5 * p.scale }, r: OBSTACLE.boulder * p.scale });
     else if (p.kind === 'krummholz') file({ prop: i, kind: 'bush', pos: { x: p.pos.x, y: p.pos.y - 4 }, r: OBSTACLE.krummholz * p.scale });
-    else file({ prop: i, kind: 'tree', pos: { x: p.pos.x, y: p.pos.y - 2 }, r: p.kind === 'old-spruce' ? OBSTACLE.oldTrunk : OBSTACLE.trunk * Math.min(1.15, p.scale) });
+    else file({ prop: i, kind: 'tree', pos: { x: p.pos.x, y: p.pos.y - 2 }, r: trunkRadius(p) });
   });
   // Downed timber: a trunk is a row of circles its own thickness, close enough that nothing slips between two of
   // them, and no wider than the trunk. Not scenery props, so `prop` is -1: there is no sprite to shake.

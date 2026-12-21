@@ -78,9 +78,9 @@ export function paintShade(standing: readonly Standing[], sheet: SpriteSheet, st
     if (!f) continue;
     if (s.fill !== 0) {
       // Filler timber: a short smudge is enough, the stand is a mass from where it is seen.
-      if (s.x > DRAPE.x && s.x < DRAPE.x + DRAPE.w && s.y > DRAPE.y && s.y < DRAPE.y + DRAPE.h) blade(s.x, s.y, f.w * 0.33 * s.scale, f.h * 0.78 * s.scale, 0.25, s.fill);
+      if (s.x > DRAPE.x && s.x < DRAPE.x + DRAPE.w && s.y > DRAPE.y && s.y < DRAPE.y + DRAPE.h) blade(s.x, s.y, f.w * 0.33 * s.scale, f.h * 0.78 * s.scale * (s.rise ?? 1), 0.25, s.fill);
     } else {
-      blade(s.x, s.y, f.w * 0.32 * s.scale, f.h * 0.9 * s.scale, 0.37, 0);
+      blade(s.x, s.y, f.w * 0.32 * s.scale, f.h * 0.9 * s.scale * (s.rise ?? 1), 0.37, 0);
     }
   }
   for (const s of structures) if (!s.rect) blade(s.x, s.y, s.half, s.height, 0.48, 0);

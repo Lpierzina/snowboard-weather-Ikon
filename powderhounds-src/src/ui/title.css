@@ -230,6 +230,106 @@
   display: block;
 }
 
+/*
+ * Choose Your Lead: two cards side by side under the line and above Start Patrol, inside the copy's column, so they
+ * stay left of Moxie and under the poster's lettering. The chosen card is lit amber like the button and carries a
+ * tick; the other is dimmed but readable. Nothing moves on its own.
+ */
+.title__leads {
+  margin-top: max(8px, calc(var(--u) * 1.05));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.title__choose {
+  margin: 0 0 max(4px, calc(var(--u) * 0.45));
+  font: 700 clamp(11px, calc(var(--u) * 0.95), 22px) / 1.2 var(--title-sans);
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  text-transform: uppercase;
+  color: var(--cream);
+  text-shadow: 0 1px 2px rgba(3, 9, 18, 0.95);
+}
+.title__cards {
+  display: flex;
+  gap: max(8px, calc(var(--u) * 0.9));
+  justify-content: center;
+}
+.lead-card {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: max(6px, calc(var(--u) * 0.6));
+  min-height: 44px;
+  width: clamp(132px, calc(var(--u) * 14.5), 330px);
+  padding: max(4px, calc(var(--u) * 0.4)) max(8px, calc(var(--u) * 0.8)) max(4px, calc(var(--u) * 0.4)) max(4px, calc(var(--u) * 0.4));
+  border: 2px solid rgba(228, 219, 203, 0.38);
+  border-radius: 10px;
+  background: rgba(8, 20, 32, 0.74);
+  color: #c9d3df;
+  font: 700 clamp(12px, calc(var(--u) * 1.05), 24px) / 1.15 var(--title-sans);
+  letter-spacing: 0.04em;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.lead-card__portrait {
+  flex: none;
+  width: clamp(34px, calc(var(--u) * 4.1), 92px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid rgba(228, 219, 203, 0.45);
+  background-color: #1d3246;
+  background-size: cover;
+  background-position: 50% 32%;
+  filter: saturate(0.7) brightness(0.86);
+}
+.lead-card__name {
+  flex: 1;
+}
+.lead-card:hover {
+  border-color: rgba(255, 255, 255, 0.8);
+  color: #fff;
+}
+.lead-card.is-chosen {
+  border-color: #ffc24f;
+  background: linear-gradient(180deg, rgba(60, 38, 8, 0.9), rgba(26, 18, 6, 0.9));
+  color: #ffe2af;
+  box-shadow: 0 0 0 1px #8a5606, 0 6px 18px rgba(2, 8, 16, 0.55);
+}
+.lead-card.is-chosen .lead-card__portrait {
+  border-color: #ffc24f;
+  filter: none;
+}
+/* The tick on the chosen card, so the choice does not rest on colour alone. */
+.lead-card.is-chosen::after {
+  content: '\2713';
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffc24f;
+  color: #1c1405;
+  font: 900 13px/20px var(--title-sans);
+  text-align: center;
+}
+.lead-card:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .lead-card {
+    min-height: 48px;
+  }
+}
+
 .title__action {
   position: relative;
   margin-top: max(9px, calc(var(--u) * 1.25));
@@ -321,6 +421,19 @@
   }
   .title__action {
     margin-top: 8px;
+  }
+  /* The cards keep their label for a screen reader; on a short screen the cards themselves say what they are. */
+  .title__choose {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .title__leads {
+    margin-top: 6px;
   }
 }
 /* Too small for the line to stay on two rows: it goes, the button stays. */
@@ -449,6 +562,21 @@
     width: min(100%, 340px);
     min-height: 54px;
     font-size: 18px;
+  }
+  .title__leads {
+    margin-top: 16px;
+  }
+  .title__cards {
+    width: min(100%, 340px);
+  }
+  .lead-card {
+    flex: 1;
+    width: auto;
+    min-height: 54px;
+    font-size: 14px;
+  }
+  .lead-card__portrait {
+    width: 42px;
   }
   /* Without the poster the text is already where it would be: the blur keeps the picture's place above it. */
   .title.is-art-missing .title__name {

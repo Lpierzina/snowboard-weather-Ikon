@@ -3,6 +3,7 @@ import type { Standing } from '../terrain3d/standing';
 import type { CameraSolid } from '../terrain3d/structures';
 import type { HeightAt, SolidAt } from './rig';
 import { crownRadiusAt, treeForm } from './tree-mesh';
+import { GIANT, canopyOf, crownFamily } from '../terrain3d/crowns';
 
 const CELL = 64;
 export const CAMERA_SOLID_PAD = 24;
@@ -26,7 +27,7 @@ export function crownBlocker(trees: readonly Standing[], ground: HeightAt): (x: 
     const form = treeForm(tree.name);
     if (!form) continue;
     const reach = form.width * 0.5 * form.spread * tree.scale;
-    const entry = { x: tree.x, y: tree.y, base: ground(tree.x, tree.y), height: form.height * tree.scale, scale: tree.scale, name: tree.name, reach };
+    const entry = { x: tree.x, y: tree.y, base: ground(tree.x, tree.y), height: form.height * tree.scale * (tree.rise ?? 1), scale: tree.scale, name: tree.name, reach };
     for (let x = Math.floor((tree.x - reach - CROWN_PAD) / CELL); x <= Math.floor((tree.x + reach + CROWN_PAD) / CELL); x++) {
       for (let y = Math.floor((tree.y - reach - CROWN_PAD) / CELL); y <= Math.floor((tree.y + reach + CROWN_PAD) / CELL); y++) {
         const k = key(x, y);
@@ -74,9 +75,10 @@ export function cameraBlocker(solids: readonly CameraSolid[], trees: readonly St
     if (tree.name.startsWith('alpine-')) continue;
     const frame = sheet.frames.get(tree.name);
     if (!frame) continue;
-    const r = (tree.name === 'old-spruce' ? TRUNK.old : TRUNK.spruce) * Math.min(1.7, tree.scale);
+    const giant = canopyOf(tree.name).lift > 0;
+    const r = (crownFamily(tree.name) === 'old' ? TRUNK.old : TRUNK.spruce) * Math.min(giant ? 3 : 1.7, tree.scale) * (giant ? GIANT.trunk : 1);
     const base = ground(tree.x, tree.y);
-    insert({ x0: tree.x - r, x1: tree.x + r, y0: tree.y - r, y1: tree.y + r, lo: base - 4, hi: base + tree.scale * frame.h * frame.oy * 0.88, tree: true });
+    insert({ x0: tree.x - r, x1: tree.x + r, y0: tree.y - r, y1: tree.y + r, lo: base - 4, hi: base + tree.scale * (tree.rise ?? 1) * frame.h * frame.oy * 0.88, tree: true });
   }
   return (x, y, h, margin, wood = true) => {
     const cell = cells.get(key(Math.floor(x / CELL), Math.floor(y / CELL)));

@@ -1,6 +1,6 @@
 // Crown cutouts share one small mipmapped texture, separate from the Classic and field sprite atlas.
 
-import { crown } from './crowns';
+import { GIANT, crown, crownFamily, tallName } from './crowns';
 
 export interface SheetFrame {
   /** Texture rectangle, 0..1. */
@@ -19,7 +19,9 @@ export interface SpriteSheet {
   frames: Map<string, SheetFrame>;
 }
 
-const TREES = ['spruce-0', 'spruce-1', 'fir-0', 'fir-1', 'pine-0', 'pine-1', 'old-spruce', 'young-0', 'young-1', 'alpine-0', 'alpine-1'];
+const PLAIN = ['spruce-0', 'spruce-1', 'fir-0', 'fir-1', 'pine-0', 'pine-1', 'old-spruce', 'young-0', 'young-1', 'alpine-0', 'alpine-1'];
+/** Every tree, and the giants of the kinds that grow them. */
+const TREES = [...PLAIN, ...PLAIN.filter((name) => GIANT.families.includes(crownFamily(name))).map(tallName)];
 
 const GUTTER = 12;
 const WIDTH = 1024;

@@ -426,16 +426,21 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
       [10.9, 1.51], [5.72, 2.40], [-3.9, 2.38], [-5.1, 1.63], [-4.4, 0], [-5.1, -1.63]], WEBBING);
     patch([[-3.6, -2.22], [5.56, -2.26], [10.54, -1.46], [10.9, 0],
       [10.54, 1.46], [5.56, 2.26], [-3.6, 2.22], [-4.66, 1.6], [-3.97, 0], [-4.66, -1.6]], ORANGE);
-    band(-4.15, -2.99, -2.14, 2.14, '#ffe2ad9e');
+    // Reflective trim round the back and front edges of the vest.
+    band(-4.15, -2.99, -2.14, 2.14, '#e6edf1c8');
+    band(9.75, 10.35, -1.5, 1.5, '#e6edf1c8');
     band(7.5, 9.08, -2.2, 2.2, WEBBING);
     band(7.63, 7.91, -2.0, 2.0, '#f3bb7bad');
     band(-2.1, 5.0, -0.33, 0.33, '#ffc364');
-    // Reflective cross and small hardware on each flank.
+    // The panel on each flank, the white patch on it with a rescue dog's red cross, a reflective stripe along its
+    // foot, and the buckle and slider on the strap.
     for (const side of [-1, 1]) {
       band(-2.5, 4.65, side * 1.13, side * 2.10, '#ab431c9e');
       band(-2.2, 4.3, side * 1.18, side * 2.04, '#d55725');
-      band(0.05, 1.95, side * 1.26, side * 1.97, '#fff2d8');
-      band(-1.20, 3.20, side * 1.51, side * 1.73, '#fff2d8');
+      band(-2.2, 4.3, side * 1.94, side * 2.04, '#e6edf1');
+      band(-0.45, 2.45, side * 1.28, side * 1.9, '#f4f1ea');
+      band(0.6, 1.4, side * 1.36, side * 1.82, '#d4312c');
+      band(-0.05, 2.05, side * 1.53, side * 1.65, '#d4312c');
       band(7.22, 9.35, side * 1.55, side * 1.91, '#332d31');
       band(7.52, 9.09, side * 1.58, side * 1.69, '#b6b9b5');
     }
@@ -443,6 +448,8 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
     const handleZ = surface(1.7, 0)[2];
     stroke([[bodyX - 0.8, bodyY, handleZ - 0.2], [bodyX + 0.15, bodyY, handleZ + 1.5],
       [bodyX + 3.55, bodyY, handleZ + 1.8], [bodyX + 4.7, bodyY, handleZ + 0.45]], '#474044', 1.55);
+    // The padded grip where a hand takes it.
+    stroke([[bodyX + 0.55, bodyY, handleZ + 1.62], [bodyX + 3.1, bodyY, handleZ + 1.86]], '#1c181d', 2.1);
     stroke([[bodyX + 0.25, bodyY, handleZ + 1.65], [bodyX + 3.35, bodyY, handleZ + 1.95]], '#c79664', 0.54);
   };
 

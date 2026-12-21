@@ -61,6 +61,7 @@ import { GameHaptics } from './haptic-events';
 import { HAPTIC_PATTERNS } from './haptic-patterns';
 import { ProbePad, probeTakesA } from './probe-pad';
 import { dismissPadRideHelp } from './pad-ride-help';
+import { DEFAULT_GOGGLES, DEFAULT_LEAD_APPEARANCE, DEFAULT_LENS, GOGGLES_NAME, LEAD_APPEARANCE_NAME, LENS_NAME, gogglesOf, leadAppearanceOf, lensOf, setGoggles, setLeadAppearance, setLens, type GogglesMode, type LeadAppearance, type LensTint } from '../game/characters/appearance';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
@@ -113,6 +114,21 @@ export interface Settings {
   gamepad: GamepadSettings;
   sledPreset: SnowmobileMode;
   sledVibration: number;
+  /**
+   * Which Lead the player plays: the female Lead or the male Lead, picked on the title screen or in Settings. How the
+   * Lead looks and nothing else: the rig, the gear, the physics and every rule are the same for both.
+   */
+  leadLook: LeadAppearance;
+  /**
+   * The patrol's goggles, the Leads' and Tomas's: down over the eyes on the move and up on the helmet otherwise
+   * (`auto`), or always down (`on`, the default) or always up (`off`). How they look and nothing else.
+   */
+  goggles: GogglesMode;
+  /**
+   * The tint of the patrol's goggle lenses: a mirror coat on dark smoke (the default), plain smoke, or photochromic,
+   * darker the brighter the light. How they look and nothing else.
+   */
+  lens: LensTint;
 }
 
 export type MapMode = 'dimensional' | 'classic';
@@ -240,6 +256,9 @@ function loadSettings(): Settings {
     gamepad: gamepadSettings(),
     sledPreset: 'arcade',
     sledVibration: 1,
+    leadLook: DEFAULT_LEAD_APPEARANCE,
+    goggles: DEFAULT_GOGGLES,
+    lens: DEFAULT_LENS,
   };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
@@ -253,6 +272,10 @@ function loadSettings(): Settings {
         gamepad: gamepadSettings(saved?.gamepad),
         sledPreset: saved?.sledPreset === 'sim-lite' ? 'sim-lite' : 'arcade',
         sledVibration: typeof saved?.sledVibration === 'number' ? clamp(saved.sledVibration, 0, 1) : 1,
+        // Anything but one of the two (an old save, a hand-edited one) is the default Lead.
+        leadLook: leadAppearanceOf(saved?.leadLook),
+        goggles: gogglesOf(saved?.goggles),
+        lens: lensOf(saved?.lens),
       };
     }
   } catch {
@@ -508,6 +531,18 @@ export class App {
     const catCamera = params.get('cat-camera');
     this.catCameraPin = SNOWCAT_CAMERAS.find((mode) => mode === catCamera) ?? null;
     if (this.catCameraPin) this.settings = { ...this.settings, catCamera: this.catCameraPin };
+    // ?lead=female|male, for the browser checks: that Lead for this visit, without touching the saved choice.
+    const lead = params.get('lead');
+    if (lead === 'female' || lead === 'male') this.settings = { ...this.settings, leadLook: lead };
+    setLeadAppearance(this.settings.leadLook);
+    // ?goggles=auto|on|off, the same way.
+    const worn = params.get('goggles');
+    if (worn === 'auto' || worn === 'on' || worn === 'off') this.settings = { ...this.settings, goggles: worn };
+    setGoggles(this.settings.goggles);
+    // ?lens=mirror|dark|photochromic, the same way.
+    const tint = params.get('lens');
+    if (tint === 'mirror' || tint === 'dark' || tint === 'photochromic') this.settings = { ...this.settings, lens: tint };
+    setLens(this.settings.lens);
     this.sound.enabled = this.settings.sound;
     this.configureHaptics();
     this.haptics.engine.definePattern({
@@ -577,7 +612,13 @@ export class App {
   }
 
   saveSettings(patch: Partial<Settings>): void {
+    if (patch.leadLook !== undefined) patch = { ...patch, leadLook: leadAppearanceOf(patch.leadLook) };
+    if (patch.goggles !== undefined) patch = { ...patch, goggles: gogglesOf(patch.goggles) };
+    if (patch.lens !== undefined) patch = { ...patch, lens: lensOf(patch.lens) };
     this.settings = { ...this.settings, ...patch };
+    if (patch.leadLook) setLeadAppearance(patch.leadLook);
+    if (patch.goggles) setGoggles(patch.goggles);
+    if (patch.lens) setLens(patch.lens);
     if (patch.gamepad || patch.sledVibration !== undefined) this.configureHaptics();
     if (patch.sledPreset) this.sim.setSnowmobilePreset(patch.sledPreset);
     if (patch.gamepad && !patch.gamepad.enabled && this.controllerActive) this.setInputSource('keyboard');
@@ -652,6 +693,41 @@ export class App {
     this.title = false;
     this.sound.play('click');
   }
+
+  /**
+   * Choose Your Lead, on the title screen or in Settings: saved at once, so it holds after a reload, and drawn from
+   * the next frame on. Only how the Lead looks changes. Nothing in the shift reads it.
+   */
+  chooseLead(look: LeadAppearance): void {
+    const next = leadAppearanceOf(look);
+    const changed = next !== this.settings.leadLook;
+    // Saved even when it is already the Lead in use: choosing the default is still the player's choice.
+    this.saveSettings({ leadLook: next });
+    if (!changed) return;
+    this.sound.play('click');
+    if (!this.title) this.toast(`Lead appearance: ${LEAD_APPEARANCE_NAME[next]}`, 'info');
+  }
+
+  /** The patrol's goggles, from Settings: saved at once and drawn from the next frame on, like the Lead's looks. */
+  chooseGoggles(mode: GogglesMode): void {
+    const next = gogglesOf(mode);
+    if (next === this.settings.goggles) return;
+    this.saveSettings({ goggles: next });
+    this.sound.play('click');
+    if (!this.title) this.toast(`Goggles: ${GOGGLES_NAME[next]}`, 'info');
+  }
+
+  /** The tint of the patrol's lenses, from Settings: saved at once and drawn from the next frame on, like the goggles. */
+  chooseLens(tint: LensTint): void {
+    const next = lensOf(tint);
+    if (next === this.settings.lens) return;
+    this.saveSettings({ lens: next });
+    this.sound.play('click');
+    if (!this.title) this.toast(`Lens: ${LENS_NAME[next]}`, 'info');
+  }
+
+  /** B on the title screen: back from the Lead cards to Start Patrol. Set by the title screen. */
+  titleBack: (() => void) | null = null;
 
   /**
    * The Lead's camera for a day off or a Heli-Drop expedition: Third-Person Follow unless pinned, and whatever the
@@ -1780,7 +1856,10 @@ export class App {
   }
 
   private padBack(): void {
-    if (this.title) return;
+    if (this.title) {
+      this.titleBack?.();
+      return;
+    }
     if (this.dialog || this.overlay === 'commands' || this.overlay === 'settings' || this.overlay === 'help') this.cancelAction();
     else if (this.overlay === 'stormboard') this.closeOverlay();
     // B on the invitation turns it down and leaves the debrief up. Only the B after that starts the tour again.
