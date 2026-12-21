@@ -700,8 +700,10 @@ export class App {
    */
   chooseLead(look: LeadAppearance): void {
     const next = leadAppearanceOf(look);
-    if (next === this.settings.leadLook) return;
+    const changed = next !== this.settings.leadLook;
+    // Saved even when it is already the Lead in use: choosing the default is still the player's choice.
     this.saveSettings({ leadLook: next });
+    if (!changed) return;
     this.sound.play('click');
     if (!this.title) this.toast(`Lead appearance: ${LEAD_APPEARANCE_NAME[next]}`, 'info');
   }

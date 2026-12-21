@@ -75,6 +75,12 @@ try {
     const button = await page.evaluate(() => document.querySelector('#start-patrol').getBoundingClientRect().toJSON());
     check(c.every((x) => x.rect.y + x.rect.height <= button.y), 'the cards sit above Start Patrol', `${Math.round(c[0].rect.y + c[0].rect.height)} <= ${Math.round(button.y)}`);
 
+    // Choosing the Lead already in use still saves it: a player who picks the default has made a choice.
+    const before = await saved(page);
+    await page.click('.lead-card[data-lead="female"]');
+    check((await saved(page)) === 'female' && (await lead(page)).drawn === 'female', 'a click on the female card, already chosen, saves her', `saved before: ${before}`);
+    await page.focus('#start-patrol');
+
     await page.keyboard.press('Shift+Tab');
     c = await cards(page);
     check(c[0].focused, 'Shift+Tab from Start Patrol lands on the chosen card');
