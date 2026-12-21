@@ -111,7 +111,7 @@ try {
   // 5. The other scenarios, each after a reload.
   for (const [seed, name, crew] of [
     ['HELI-DROP-POINT', 'Moxie Takes Point (the rescue with Tomas)', 'tomas'],
-    ['HELI-DROP-ROAD', 'Valley Road Run (the snowmobile)', null],
+    ['SNOWMOBILE-ROAD', 'Valley Road Run (the snowmobile)', null],
     ['HELI-DROP-SNOWCAT', 'Snowcat Night', null],
     ['HELI-DROP-1201', 'Heli-Drop', null],
   ]) {

@@ -9,7 +9,7 @@ import { HeliDropSim } from '../src/sim/heli-drop';
 import { heliGuests } from '../src/sim/heli-drop-plan';
 import type { PointState } from '../src/sim/point-rescue';
 import { ROAD_RUN, SCENE_WORDS, type RoadState } from '../src/sim/road-run';
-import { HELI_ROAD_SEED, SCENARIOS, isPointDay, isRoadDay } from '../src/sim/scenario';
+import { SNOWMOBILE_ROAD_SEED, SCENARIOS, isPointDay, isRoadDay } from '../src/sim/scenario';
 import { SNOWMOBILE_MODE } from '../src/sim/snowmobile';
 import { CREEK_CROSSINGS, ROAD, ROAD_END, ROAD_LENGTH, ROAD_START, VALLEY, roadAt, roadPilot, roadPoint, valleyHeight } from '../src/sim/valley-road';
 import { LANDING_ZONES } from '../src/sim/wild-mountain';
@@ -18,7 +18,7 @@ import { statusBar } from '../src/ui/panels';
 import { roadHud, roadScene } from '../src/ui/road-panel';
 
 const FRAME = 1 / 30;
-const appFor = (sim: HeliDropSim): App => ({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: HELI_ROAD_SEED, playingMoxie: sim.state.control.owner === 'moxie' }) as unknown as App;
+const appFor = (sim: HeliDropSim): App => ({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: SNOWMOBILE_ROAD_SEED, playingMoxie: sim.state.control.owner === 'moxie' }) as unknown as App;
 const road = (sim: HeliDropSim): RoadState => sim.hd.road as RoadState;
 const wells = (sim: HeliDropSim): PointState => sim.hd.point as PointState;
 
@@ -85,14 +85,14 @@ describe('the valley road', () => {
 
 describe('the valley road run', () => {
   it('is on the board as its own scenario, with nobody to check in', () => {
-    expect(SCENARIOS.some((x) => x.seed === HELI_ROAD_SEED && /Valley Road Run/.test(x.label))).toBe(true);
-    expect(isRoadDay(HELI_ROAD_SEED)).toBe(true);
-    expect(isPointDay(HELI_ROAD_SEED)).toBe(false);
-    expect(heliGuests(HELI_ROAD_SEED)).toEqual([]);
+    expect(SCENARIOS.some((x) => x.seed === SNOWMOBILE_ROAD_SEED && /Valley Road Run/.test(x.label))).toBe(true);
+    expect(isRoadDay(SNOWMOBILE_ROAD_SEED)).toBe(true);
+    expect(isPointDay(SNOWMOBILE_ROAD_SEED)).toBe(false);
+    expect(heliGuests(SNOWMOBILE_ROAD_SEED)).toEqual([]);
   });
 
   it('opens on a scene with the Lead on the sled, Moxie behind, and ten minutes on the clock', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const s = sim.state;
     expect(sim.hd.stage).toBe('road-out');
     expect(sim.hd.region).toBe('valley');
@@ -125,9 +125,9 @@ describe('the valley road run', () => {
 
   it('puts the four in tree wells near the landing site: one radio, three whistles, the same every time for a play', () => {
     const lz = LANDING_ZONES['valley-lz'].pos;
-    const a = wells(new HeliDropSim(HELI_ROAD_SEED));
-    const b = wells(new HeliDropSim(HELI_ROAD_SEED));
-    const c = wells(new HeliDropSim(HELI_ROAD_SEED, { attempt: 1 }));
+    const a = wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED));
+    const b = wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED));
+    const c = wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED, { attempt: 1 }));
     expect(a.wells).toBe(true);
     expect(a.victims).toHaveLength(4);
     expect(a.victims.map((v) => v.signal).sort()).toEqual(['radio', 'whistle', 'whistle', 'whistle']);
@@ -142,7 +142,7 @@ describe('the valley road run', () => {
   });
 
   it('plays from the resort to the wells and home again with all four in the snowcat', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const hd = sim.hd;
     const s = sim.state;
     const r = road(sim);
@@ -207,7 +207,7 @@ describe('the valley road run', () => {
 
   it('is winnable on other plays too: on her own Moxie finds all four wherever they are, and leaves the squirrels alone', () => {
     for (const attempt of [1, 4, 6, 9]) {
-      const sim = new HeliDropSim(HELI_ROAD_SEED, { attempt });
+      const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED, { attempt });
       const p = wells(sim);
       drive(sim, 1);
       expect(sim.switchCharacter().ok).toBe(true);
@@ -219,7 +219,7 @@ describe('the valley road run', () => {
   }, 120_000);
 
   it('brings the snowcat at ten minutes whether or not anyone has been found', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const r = road(sim);
     const p = wells(sim);
     drive(sim, 1);
@@ -236,7 +236,7 @@ describe('the valley road run', () => {
   }, 120_000);
 
   it('fills her nose with a squirrel that is nearer than anyone under the snow', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const p = wells(sim);
     drive(sim, 1);
     expect(sim.state.control.owner).toBe('moxie');

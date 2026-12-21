@@ -146,7 +146,7 @@ for (const size of SIZES) {
   console.log(`\n${size.key} (${size.width} x ${size.height})`);
 
   if (ONLY.includes('road')) {
-    const { ctx, page, errors, shot, hints } = await open(size, 'HELI-DROP-ROAD');
+    const { ctx, page, errors, shot, hints } = await open(size, 'SNOWMOBILE-ROAD');
     ok(await page.evaluate((l) => document.querySelector('.hud').classList.contains(`hud--${l}`) && document.querySelector('.hud').classList.contains('hud--touch'), size.layout), `Layout is ${size.layout}, with the touch controls`);
     await page.evaluate(() => window.__powderhoundsFixture.skipScene());
     await page.waitForTimeout(1200);

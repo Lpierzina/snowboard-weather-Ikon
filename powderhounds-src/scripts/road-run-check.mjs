@@ -64,7 +64,7 @@ const ahead = (done, limit) => page.evaluate(async ([src, lim]) => {
 
 // --- the board -------------------------------------------------------------------------------------------------------
 await page.locator('#start-patrol').click();
-const button = page.locator('.seed[data-seed="HELI-DROP-ROAD"]');
+const button = page.locator('.seed[data-seed="SNOWMOBILE-ROAD"]');
 assert.match((await button.textContent()) ?? '', /Valley Road Run/i, 'the scenario is on the board');
 await button.click();
 await until(() => window.__powderhounds.view === 'field' && !!window.__powderhoundsFixture?.hd?.road);

@@ -6,6 +6,7 @@
 import type { ZoneId } from './resort';
 import { ZONES } from './resort';
 import { stream } from './rng';
+import { renamedSeed } from './seed-names';
 import type { PublicReadings, SnowpackTruth, TempTrend } from './snowpack';
 import type { Observation, Weather } from './types';
 
@@ -61,15 +62,16 @@ export const HELI_POINT_SEED = 'HELI-DROP-POINT';
 /**
  * THE VALLEY ROAD RUN: the helicopter is grounded and four riders are down in tree wells at the foot of the Wild
  * Mountain. The Lead and Moxie take the resort's new high-speed snowmobile along the valley road, Moxie finds the
- * four among the squirrels, the snowcat arrives at ten minutes, and the two of them ride the road home.
+ * four among the squirrels, the snowcat arrives at ten minutes, and the two of them ride the road home. It is not a
+ * heli-drop, so it has a seed of its own; it was HELI-DROP-ROAD, and that still opens it (see seed-names.ts).
  */
-export const HELI_ROAD_SEED = 'HELI-DROP-ROAD';
+export const SNOWMOBILE_ROAD_SEED = 'SNOWMOBILE-ROAD';
 /**
  * THE NIGHT AVALANCHE: a slide across the River Road has taken three cars down toward the river, with one to three
  * people in each. The Lead and Moxie take the high-speed sled up the road at dusk; it is night when they get there.
- * The rest is the Valley Road Run's rules.
+ * The rest is the Valley Road Run's rules. It was HELI-DROP-NIGHT, and that still opens it.
  */
-export const HELI_NIGHT_SEED = 'HELI-DROP-NIGHT';
+export const SNOWMOBILE_NIGHT_SEED = 'SNOWMOBILE-NIGHT';
 /**
  * THE SNOWCAT NIGHT: a slide off the East Col has buried the lift crew at the top station. The Lead drives the
  * snowcat, Tomas and Moxie in the back, up the old East Road in the dark and a blizzard; Moxie takes point on the
@@ -78,21 +80,26 @@ export const HELI_NIGHT_SEED = 'HELI-DROP-NIGHT';
  */
 export const HELI_CAT_SEED = 'HELI-DROP-SNOWCAT';
 const HELI_DROP_PREFIX = 'HELI-DROP';
+/** The call-outs by road on the fast sled. They run on the heli-drop's rules, with the helicopter grounded. */
+const SNOWMOBILE_PREFIX = 'SNOWMOBILE';
 
 /** A Snowcat Night: the named seed, or any seed of its own made from it. */
 export function isCatDay(seed: string): boolean {
   return seed.trim().toUpperCase().startsWith(HELI_CAT_SEED);
 }
 
-/** A Night Avalanche: the named seed, or any seed of its own made from it. */
+/** A Night Avalanche: the named seed, or any seed of its own made from it, under its name now or the one it had. */
 export function isNightDay(seed: string): boolean {
-  return seed.trim().toUpperCase().startsWith(HELI_NIGHT_SEED);
+  return renamedSeed(seed).toUpperCase().startsWith(SNOWMOBILE_NIGHT_SEED);
 }
 
-/** A call-out by road on the fast sled: a Valley Road Run or a Night Avalanche, the named seed or any seed of its own made from one. */
+/**
+ * A call-out by road on the fast sled: a Valley Road Run or a Night Avalanche, the named seed or any seed of its own
+ * made from one, under its name now or the one it had.
+ */
 export function isRoadDay(seed: string): boolean {
-  const key = seed.trim().toUpperCase();
-  return key.startsWith(HELI_ROAD_SEED) || key.startsWith(HELI_NIGHT_SEED);
+  const key = renamedSeed(seed).toUpperCase();
+  return key.startsWith(SNOWMOBILE_ROAD_SEED) || key.startsWith(SNOWMOBILE_NIGHT_SEED);
 }
 
 /** A Moxie Takes Point rescue: the named seed, or any seed of its own made from it. */
@@ -127,7 +134,8 @@ export function scenarioKind(seed: string): ScenarioKind {
   const key = seed.trim().toUpperCase();
   if (key.startsWith(PLAYGROUND_PREFIX)) return 'playground';
   if (key === FIRST_TRACKS_SEED) return 'day-off';
-  if (key.startsWith(HELI_DROP_PREFIX)) return 'heli-drop';
+  // The fast sled's call-outs are played on the heli-drop's rules: the same sim, with the helicopter grounded.
+  if (key.startsWith(HELI_DROP_PREFIX) || key.startsWith(SNOWMOBILE_PREFIX)) return 'heli-drop';
   return tourIdOf(seed) ? 'tour' : 'shift';
 }
 
@@ -175,14 +183,14 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     blurb: 'Dark, and a blizzard. A big slide off the East Col has buried the four of the lift crew who were closing the top station. Nothing can fly: you drive the snowcat, Tomas and Moxie in the back, from the valley road up the old East Road on the far right of the Wild Mountain. Blade down to groom the road and cut the drifts, blade up to make time. On the debris you are Moxie, with her nose and ears, and squirrels in the way. The storm, the wind and the cold only get worse for 15 minutes; then everyone sits the night out in the snowcat, and in the early morning you drive it down the other side, over the ridge and down the Glacier Bowl, with the blade to hold it on the steep.',
   },
   {
-    seed: HELI_ROAD_SEED,
+    seed: SNOWMOBILE_ROAD_SEED,
     kind: 'heli-drop',
     title: 'THE VALLEY ROAD RUN — SLED TO THE WILD MOUNTAIN',
     label: 'Valley Road Run',
     blurb: 'The helicopter is grounded and four riders are down in tree wells at the foot of the Wild Mountain, with no avalanche gear. Take the resort’s new high-speed snowmobile, Moxie on the back: over the hills and through the woods on the half-plowed valley road, jumping the frozen creek, about 2 minutes flat out. The snowcat is 10 minutes behind, and the clock starts when you leave. At the landing site you are Moxie: one rider has a radio, all four have whistles, and the timber is full of squirrels. Her nose has both, so stay on the people. Get all four out early and the squirrels are hers until the snowcat pulls in. Then ride the road home.',
   },
   {
-    seed: HELI_NIGHT_SEED,
+    seed: SNOWMOBILE_NIGHT_SEED,
     kind: 'heli-drop',
     title: 'THE NIGHT AVALANCHE — SLED UP THE RIVER ROAD',
     label: 'Night Avalanche',
@@ -192,10 +200,11 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
 
 /**
  * A seed given as its digits alone ("1201", "0412") is the named scenario whose seed ends in those digits,
- * when exactly one does: `?seed=1201` is HELI-DROP-1201, not a random shift. Anything else is left as typed.
+ * when exactly one does: `?seed=1201` is HELI-DROP-1201, not a random shift. A renamed scenario's old name is its
+ * new one: `?seed=HELI-DROP-ROAD` is SNOWMOBILE-ROAD. Anything else is left as typed.
  */
 export function canonicalSeed(seed: string): string {
-  const key = seed.trim();
+  const key = renamedSeed(seed.trim());
   if (!/^\d{3,6}$/.test(key)) return key;
   const named = SCENARIOS.filter((s) => s.seed.endsWith(`-${key}`));
   return named.length === 1 ? named[0].seed : key;

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CAT_ROAD, CAT_ROAD_LINE, catRoadGap } from '../src/sim/cat-road';
 import { dist, polylineLength } from '../src/sim/geometry';
 import { HeliDropSim, catPointState } from '../src/sim/heli-drop';
-import { HELI_CAT_SEED, HELI_ROAD_SEED, SCENARIOS, isCatDay } from '../src/sim/scenario';
+import { HELI_CAT_SEED, SNOWMOBILE_ROAD_SEED, SCENARIOS, isCatDay } from '../src/sim/scenario';
 import {
   CAT_NIGHT, CAT_SCENES, catCold, catGroundShut, catNightWorld, catPilot, catRoadDown, catRoadUp, catStorm, driftAt, newCatNight, plantDrifts, stepCatNight,
   type CatNightState,
@@ -61,9 +61,9 @@ describe('the Snowcat Night: the board and the start', () => {
   it('is on the board before the road chapters', () => {
     const seeds = SCENARIOS.map((x) => x.seed);
     expect(seeds).toContain(HELI_CAT_SEED);
-    expect(seeds.indexOf(HELI_CAT_SEED)).toBe(seeds.indexOf(HELI_ROAD_SEED) - 1);
+    expect(seeds.indexOf(HELI_CAT_SEED)).toBe(seeds.indexOf(SNOWMOBILE_ROAD_SEED) - 1);
     expect(isCatDay(HELI_CAT_SEED)).toBe(true);
-    expect(isCatDay(HELI_ROAD_SEED)).toBe(false);
+    expect(isCatDay(SNOWMOBILE_ROAD_SEED)).toBe(false);
     expect(SCENARIOS.find((x) => x.seed === HELI_CAT_SEED)?.label).toMatch(/Snowcat Night/);
   });
 

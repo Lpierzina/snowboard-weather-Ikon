@@ -596,7 +596,7 @@ export function heliPanel(app: App, open = true): string {
   // Under a finger the heading is the fold: a tap opens the panel and another puts it away.
   const fold = app.touch;
   const head = `<b aria-live="polite">${esc(title)}</b><span class="tracker__now">${esc(fold && !open ? heliLine(app) : hd.base)}</span>`;
-  return `<section class="tracker heli${fold ? ` tracker--touch heli--fold${open ? ' is-open' : ''}` : ''}" aria-label="Heli-Drop" data-stage="${hd.stage}">
+  return `<section class="tracker heli${fold ? ` tracker--touch heli--fold${open ? ' is-open' : ''}` : ''}" aria-label="${hd.cat ? 'Snowcat Night' : hd.road ? (hd.point?.cars ? 'Night Avalanche' : 'Valley Road Run') : 'Heli-Drop'}" data-stage="${hd.stage}">
     <div class="tracker__row">${fold ? `<button type="button" class="tracker__head" data-act="tracker-toggle" aria-expanded="${open}">${head}<i class="heli__chev" aria-hidden="true"></i></button>` : `<div class="tracker__head">${head}</div>`}</div>
     ${fold && !open ? '' : `<div class="heli__body">${heliStatus(app)}${explanationCard(hd)}${body}
     ${app.controllerActive && !app.padHud ? '<p class="panel__note">D-pad ↑ to use this panel.</p>' : ''}</div>`}

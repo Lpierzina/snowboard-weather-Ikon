@@ -92,7 +92,7 @@ const onCut = (index, k) => page.evaluate(async ([index, k]) => {
 
 // --- the board, and the opening scene ----------------------------------------------------------------------------
 await page.locator('#start-patrol').click();
-const button = page.locator('.seed[data-seed="HELI-DROP-NIGHT"]');
+const button = page.locator('.seed[data-seed="SNOWMOBILE-NIGHT"]');
 assert.match((await button.textContent()) ?? '', /Night Avalanche/i, 'the scenario is on the board');
 await button.click();
 await until(() => window.__powderhounds.view === 'field' && !!window.__powderhoundsFixture?.hd?.road);
