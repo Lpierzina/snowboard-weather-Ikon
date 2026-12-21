@@ -259,7 +259,7 @@ function hunt(app: App, sim: HeliDropSim): string {
       <p class="panel__note">Ride easy through the timber: Moxie chases what she sees near you. Rocks by the line are on the minimap.</p>`;
   return `<div class="heli__keepup heli__hunt" role="status" data-keep-up="${!h.over || done}" data-hunt-over="${h.over}" data-hunt-frenzy="${h.frenzy}">
     <p class="heli__gap"><b data-hunt-clock>${esc(head)}</b> · Run ${h.lap} of 2${h.frenzy ? ' · <span class="chip chip--warn">Last minute: they are all out</span>' : ''}</p>
-    <p>Treed <b data-hunt-treed>${h.treed}</b> of ${HUNT.goal} ${kinds}</p>
+    <p>Treed <b data-hunt-treed>${h.treed}</b> of ${h.goal ?? HUNT.goal} ${kinds}</p>
     <p>Rocks flagged <b data-hunt-flags>${h.flags}</b> of ${HUNT.flags}${h.leadAt !== null ? ' · <span class="chip chip--open">Lead at the copter</span>' : ''}</p>
     ${who}
   </div>`;
@@ -537,7 +537,7 @@ export function heliLine(app: App): string {
     const out = p.victims.filter((v) => v.status !== 'buried' && v.status !== 'found' && v.status !== 'digging').length;
     return p.cars ? `Cars found ${found} of ${p.victims.length} · dug out ${out}` : p.wells ? `Found ${found} of ${p.victims.length} · out of the snow ${out}` : `Found ${found} of ${p.victims.length} · ${hd.cat ? 'in the snowcat' : 'flown out'} ${p.saved}`;
   }
-  if (hd.hunt && hd.stage === 'descent') return hd.hunt.over ? `Time! ${hd.hunt.treed} treed` : `Squirrels treed ${hd.hunt.treed} of ${HUNT.goal}`;
+  if (hd.hunt && hd.stage === 'descent') return hd.hunt.over ? `Time! ${hd.hunt.treed} treed` : `Squirrels treed ${hd.hunt.treed} of ${hd.hunt.goal ?? HUNT.goal}`;
   if (hd.tomas && hd.stage === 'descent') return `Lap ${hd.tomas.lap} of ${TOMAS.laps} · jumps matched ${hd.tomas.matched.length}`;
   if (hd.stage === 'descent' && hd.route) {
     const route = WILD_ROUTES[hd.route];

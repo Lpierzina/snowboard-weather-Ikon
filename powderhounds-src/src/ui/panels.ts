@@ -179,7 +179,7 @@ export function statusBar(app: App): string {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
     // The bonus round after a rescue has no count to reach: what is treed, and the weather's clock.
-    const label = hunt.bonus ? (hunt.over ? `${app.heli.hd.point?.cars ? 'All out' : 'All four out'} · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${HUNT.goal}`;
+    const label = hunt.bonus ? (hunt.over ? `${app.heli.hd.point?.cars ? 'All out' : 'All four out'} · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${hunt.goal ?? HUNT.goal}`;
     clock = `<div class="clock${hunt.over ? '' : hunt.frenzy || (hunt.bonus && hunt.left <= POINT.bonus.warn) ? ' clock--warn is-running' : ' is-running'}" role="timer" aria-label="Squirrel clock">${ICON.clock}<span>${label}</span><b id="hunt-clock">${hunt.over ? (hunt.bonus ? 'go' : 'up') : huntClock(hunt.left)}</b></div>`;
   } else if (app.heli?.hd.point) {
     // A call-out: ten minutes from over the mountain, and nothing else is counted.

@@ -508,7 +508,7 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
   if (m.hunt) {
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
     if (m.hunt.bonus) out.push(`${m.hunt.over ? 'Time to go' : `Bonus · ${m.hunt.clock}`} · treed ${m.hunt.treed} · ${m.cars ? 'all three cars open' : 'all four out'}`);
-    else out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
+    else out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal}${m.hunt.flagGoal ? ` · flags ${m.hunt.flags}/${m.hunt.flagGoal}` : ''}`);
     out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · ${m.cars ? 'Sled' : m.hunt.bonus ? 'Landing site' : 'Copter'} · ${far(m.hunt.copter)}`);
     return out;
   }
