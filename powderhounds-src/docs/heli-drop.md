@@ -877,6 +877,22 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   ```
 
   The last run passed in about 4 minutes here (251 s).
+- **`scripts/heli-titan-check.mjs`**: Titan Mountain's first run in the live game, through the dev fixture. It picks the card, skips the dawn flight, and lands at Glacier Col from the pad board's button. The Lead rides the Keyhole with the sim tests' stick, tuck and brake, on Tomas's tail, with A wherever the panel offers **Jump + trick**. It asserts:
+  - the dawn scene with Tomas and Moxie aboard, and its Skip;
+  - the five pads, with some open;
+  - the run's count of 30 on the panel;
+  - a trick in the air off a toe of the spines, and then off the berm, each landed;
+  - Tomas on the minimap;
+  - the hand-over to Moxie at the snowcat;
+  - both missions done;
+  - the blade button in the snowcat, Skip to the lodge, and the lodge's two choices;
+  - no page error.
+
+  ```bash
+  node scripts/heli-titan-check.mjs --url http://127.0.0.1:5173/powderhounds/ --captures DIR
+  ```
+
+  The last run passed in about 4 minutes here.
 
 ## Gameplay captures
 
@@ -1224,4 +1240,4 @@ These parts are not done, or are done only in part:
 59. **There is no winch and no getting stuck for good.** A real machine on a slope like the Glacier Bowl would be on a winch line. Here the blade is the only anchor, a wallow always ends when the blade goes down, and E always backs the machine out of what stopped it.
 60. **The night scene in the picture is wherever the camera had got to.** The pictures of the night and the morning were looked at as stills from one run; the moves were not watched as motion at a real frame rate (headless Chromium draws this in software, a few frames a second).
 61. **The East Road changed the Wild Mountain for the other scenarios.** The trees and fallen timber in the cut are gone everywhere, which can move where squirrels live in the timber beside it on the other days. The existing tests of those scenarios pass unchanged.
-62. **Titan Mountain has not been seen in a browser yet.** The sim, the berm and the whole day are covered by the tests above. Its 2-D map, minimap, panels, Follow camera ground, lodge buildings and snowcat are wired up and type-check, but have not been run, captured or timed in a browser. Still to check: how long the map takes to build (a 1,650 × 3,750 canvas) and the dawn flight's light.
+62. **Titan Mountain in the browser: run 1 and the way up only, by script.** `scripts/heli-titan-check.mjs` plays the dawn flight's Skip, the pad board, the Keyhole from Glacier Col with a trick off a toe of the spines and off the berm, the hand-over to Moxie, both missions, the snowcat and the lodge's choice, with no page error (opening 3.4 s, Skip to the board 6.5 s, on headless software rendering). Not yet played in a browser: run 2 (off the lodge or from the top again), the snowcat driven by hand, and the trip home. The dawn light was looked at in the captures only. The top bar reads **Incident clock 0:00** on the pad board, before the run's clock starts.
