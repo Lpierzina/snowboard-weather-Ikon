@@ -22,6 +22,16 @@ export interface NaturalFeature {
    * nobody's record makes a call of it.
    */
   mogul?: boolean;
+  /**
+   * One of a run of lips that is one feature to anyone riding it, such as the plow berm along the low side of Titan
+   * Mountain's snowcat road: recorded, matched and shown by this name and not by its own id.
+   */
+  group?: string;
+  /**
+   * Its lee is snow to land on, falling away as far as the leap carries: a dog's arc off it is looked at as far as one
+   * off a powder mogul (see `leapClear`), not cut short as an edge. The road's berm, over its fill.
+   */
+  lee?: boolean;
 }
 
 function lip(id: string, name: string, x: number, y: number, heading: number, width: number, runup: number, tail: number,
@@ -88,6 +98,11 @@ export function crossedFeature(from: Vec, to: Vec, facing: Vec, speed: number, d
     if (Math.abs(a.side + (b.side - a.side) * t) <= f.width * (dog ? 0.46 : 0.52)) return f;
   }
   return null;
+}
+
+/** What a jump off a lip counts as: the lip itself, or the one feature its run of lips makes (`group`). */
+export function jumpKey(f: NaturalFeature): string {
+  return f.group ?? f.id;
 }
 
 /** A lip on the mountain the rider is on, by its id. */
