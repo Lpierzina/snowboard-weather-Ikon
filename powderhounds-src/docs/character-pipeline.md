@@ -2,6 +2,8 @@
 
 The Character & Sprite Reference Board was used for proportions, palette, materials and role silhouette. No art was cropped from it. The bundled art is a procedural, articulated prototype. It is playable and editable, but it does not represent final commercial character art.
 
+The Female and Male Lead, the choice between them, and the newer detail on Tomas and Moxie are described in [characters-and-lead-selection.md](characters-and-lead-selection.md), with asset formats, animation compatibility and measured cost.
+
 ## What stays authoritative
 
 | What the player sees | Existing source | Presentation |
