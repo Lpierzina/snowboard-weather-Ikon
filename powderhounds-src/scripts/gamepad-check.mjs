@@ -390,9 +390,9 @@ try {
     await pad.press('a', 8);
     await pad.until(() => !!document.querySelector('.overlay--board'));
     console.log(`  Opened mission board; selecting ${seed}`);
+    // A on a scenario card plays it at once: the board closes on its operations map.
     await pad.choose(`.seed[data-seed="${seed}"]`);
-    await pad.until((s) => window.__powderhounds.seed === s, seed);
-    await pad.choose('.overlay--board [data-act="close-overlay"]');
+    await pad.until((s) => window.__powderhounds.seed === s && !document.querySelector('.overlay--board'), seed);
     await pad.until(() => window.__powderhounds.view === 'ops' && window.__powderhounds.camera.blend > 0.96);
     assert.equal(await page.evaluate(() => window.__powderhounds.map.mode), map, 'the requested map is active');
     const zoom = await page.evaluate(() => window.__powderhounds.camera.zoom);

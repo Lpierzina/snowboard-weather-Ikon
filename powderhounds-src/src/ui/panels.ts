@@ -1039,20 +1039,23 @@ export function mapTools(app: App): string {
 
 /**
  * Every results screen ends with the way into any other scenario, so a finished run never has to go back
- * through the title or the address bar. Each card starts that scenario fresh, as the briefing's own cards do.
+ * through the title or the address bar. Each card starts that scenario fresh and goes straight into it, as the
+ * scenario board's own cards do.
  */
 export function otherScenarios(app: App): string {
   const others = SCENARIOS.filter((x) => x.seed !== app.seed);
   return `<section class="debrief__others" aria-labelledby="debrief-others"><h2 id="debrief-others">Play another scenario</h2>
     <div class="board__seeds" role="group" aria-label="Another scenario">${others
-      .map((x) => `<button type="button" class="seed" data-act="restart" data-seed="${x.seed}"><b>${esc(x.label)}</b><small>${esc(x.title)}</small></button>`)
+      .map((x) => `<button type="button" class="seed" data-act="play-scenario" data-seed="${x.seed}"><b>${esc(x.label)}</b><small>${esc(x.title)}</small></button>`)
       .join('')}</div></section>`;
 }
 
 export function stormBoard(app: App): string {
   const sc = app.sim.scenario;
+  // One click on a card plays that scenario: the board closes and the scenario starts, as Open the operations map
+  // does for the one already dealt.
   const seedButton = (seed: string, title: string, note: string): string =>
-    `<button type="button" class="seed${app.seed === seed ? ' is-on' : ''}" data-act="restart" data-seed="${seed}" aria-pressed="${app.seed === seed}"><b>${title}</b><code>${seed}</code><small>${note}</small></button>`;
+    `<button type="button" class="seed${app.seed === seed ? ' is-on' : ''}" data-act="play-scenario" data-seed="${seed}" aria-pressed="${app.seed === seed}"><b>${title}</b><code>${seed}</code><small>${note}</small></button>`;
   const tour = app.tour !== null;
   return `<div class="overlay overlay--board" role="dialog" aria-modal="true" aria-labelledby="board-title">
     <div class="board">
@@ -1094,7 +1097,7 @@ export function stormBoard(app: App): string {
       }
       ${
         app.controllerActive
-          ? `<p class="board__controls">${padGlyph('D-pad')} Choose a scenario or read the briefing · ${padGlyph('A')} Select · ${padGlyph('B')} Open the map</p>`
+          ? `<p class="board__controls">${padGlyph('D-pad')} Choose a scenario or read the briefing · ${padGlyph('A')} Play it · ${padGlyph('B')} Open the map</p>`
           : tour
           ? tourBoardControls(app)
           : app.touch

@@ -172,7 +172,8 @@ describe('heli-drop panels', () => {
     const sim = new HeliDropSim(HELI_DROP_STORM_SEED);
     const html = heliDebrief(appFor(sim));
     expect(html).toContain('Play another scenario');
-    const seeds = [...html.matchAll(/class="seed" data-act="restart" data-seed="([^"]+)"/g)].map((m) => m[1]);
+    // Each card plays its scenario in one click: the act that restarts on it and goes straight in.
+    const seeds = [...html.matchAll(/class="seed" data-act="play-scenario" data-seed="([^"]+)"/g)].map((m) => m[1]);
     expect(seeds).toEqual(SCENARIOS.map((x) => x.seed).filter((seed) => seed !== HELI_DROP_SEED));
     expect(otherScenarios({ seed: HELI_CAT_SEED } as unknown as App)).not.toContain(`data-seed="${HELI_CAT_SEED}"`);
   });

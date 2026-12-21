@@ -183,9 +183,9 @@ try {
   await pad.until(() => !document.querySelector('#start-patrol')?.disabled && !!window.__powderhounds);
   await pad.press('a', 8);
   await pad.until(() => !!document.querySelector('.overlay--board'));
+  // A on the scenario's card plays it at once: the board closes on its operations map.
   await pad.choose(`.seed[data-seed="${SEED}"]`);
-  await pad.until((s) => window.__powderhounds.seed === s, SEED);
-  await pad.choose('.overlay--board [data-act="close-overlay"]');
+  await pad.until((s) => window.__powderhounds.seed === s && !document.querySelector('.overlay--board'), SEED);
   await pad.until(() => window.__powderhounds.view === 'ops' && window.__powderhounds.camera.blend > 0.96);
 
   assert.equal(await pad.text('.probe-pad'), null, 'no probe card before there is anyone to search for');

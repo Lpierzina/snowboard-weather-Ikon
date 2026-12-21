@@ -4,7 +4,7 @@ This round brings the playable cast closer to the PowderHounds character sheets:
 
 ## What the player gets
 
-- **Choose Your Lead** on the title screen: two cards, *Female Lead* and *Male Lead*, each with a portrait drawn by the game's own character painter. The chosen card is marked in amber with a check mark. **Start Patrol** is the Continue button: it opens the scenario board with the chosen Lead.
+- **Choose Your Lead** on the title screen: two cards, *Female Lead* and *Male Lead*, each with a portrait drawn by the game's own character painter. The chosen card is marked in amber with a check mark. **Start Patrol** is the Continue button: it opens the scenario board with the chosen Lead. On the board, and in *Play another scenario* on every results screen, one click on a scenario's card starts that scenario. The board's **Open the operations map** button starts the one already dealt.
 - **Settings → Lead Appearance: Female / Male**, available during play. Changing it redraws the Lead everywhere at once: the field figure, the follow camera's 3D figure, the snowmobile and snowcat drivers, the cut-scenes and the HUD portrait. A short message confirms the change.
 - **Settings → Goggles: On / Auto / Off** for the Leads and Tomas (and Ines). **On** is the default: the patrol work out in the snow, so the goggles are down over the eyes all the time. **Auto** has them down to ride, drive or saw and up on the helmet the rest of the time. **Off** keeps them up on the helmet.
 - **Settings → Lens: Mirror / Dark / Photochromic**, the tint of those goggles:
