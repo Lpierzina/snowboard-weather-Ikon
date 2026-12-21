@@ -56,7 +56,7 @@ import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
 import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
-import { CAB_LAMP_REACH, lampFor, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, catBlow, catSnow, catVeil, tomasDaylight, type Daylight } from './chase/daylight';
+import { CAB_LAMP_REACH, lampFor, lensGlare, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, catBlow, catSnow, catVeil, tomasDaylight, type Daylight } from './chase/daylight';
 import { darkAt, hazardGlow } from '../sim/night-road';
 import { cabinShot, catShot, isCabinScene, SAW_SHOT, sawShot, sawShotEye, inFallenBoughs, type CatShot } from './chase/cat-shot';
 import { SAW_FOOT, sawStand, windfallFrame, windfallPoint, type CatNightState } from '../sim/snowcat-night';
@@ -77,6 +77,7 @@ import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
 import { CABIN_FIGURE, SNOWCAT, cabinCast, snowcatPoint, wiperSweep, type SnowcatPose } from './chase/snowcat';
 import type { MapMachines } from './terrain3d/vehicles';
 import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses';
+import { setLensLight } from './characters/appearance';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogTrickProgress } from '../sim/dog-tricks';
@@ -1729,6 +1730,9 @@ export class WorldScene extends Phaser.Scene {
     // On the rescue the air fills as the ten minutes go: more flakes, and bigger, until there is little else to see.
     const cabinScene = !!s.heliDrop?.cat?.scene && isCabinScene(s.heliDrop.cat.scene.id);
     const blizzard = catStorm ? catSnow(catStorm.k) : rescueSnow(s.heliDrop?.point && !resort ? s.heliDrop.point.storm.k : 0);
+    const light = this.daylightNow(dt);
+    // A photochromic lens darkens and clears with the light the patrol are out in; the figures take it next frame.
+    setLensLight(lensGlare(light, this.storm));
     return {
       rig: chase.rig,
       time: this.animT,
@@ -1737,7 +1741,7 @@ export class WorldScene extends Phaser.Scene {
       visibility: s.weather.visibility * (s.heliDrop?.point && !resort ? rescueSight(s.heliDrop.point.storm.k) : 1),
       cloud: s.weather.cloudCover ?? 0,
       dawn: s.dayOff ? 1 - smoothstep(7.5, 8.5, s.dayOff.hour) : 0,
-      light: this.daylightNow(dt),
+      light,
       lamp: this.lampNow(at, ground, lead, heading),
       beacon: this.beaconNow(at, ground),
       haze: craft ? this.heliShot.haze : 1,

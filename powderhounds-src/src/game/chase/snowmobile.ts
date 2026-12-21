@@ -5,6 +5,7 @@
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
 import { TOW } from '../../sim/snowmobile-recovery';
+import { goggles, leadAppearance, lensShades } from '../characters/appearance';
 
 export type SnowmobileRider = 'lead' | 'tomas';
 
@@ -131,6 +132,15 @@ const TAIL_DARK: RGB = [0.42, 0.07, 0.06];
 const BOOT = rgb('#243245');
 const GLOVE = rgb('#172535');
 const BUFF = rgb('#2c3846');
+/** The female Lead's long hair, loose from under the back of her helmet and down her back, in two lengths. */
+const HAIR = rgb('#2a1c17');
+const HAIR_ENDS = rgb('#33231c');
+/** The frame of the patrol's goggles, round the lens. */
+const GOGGLE_FRAME = rgb('#222b36');
+/** A patrol lens with `coat` its wearer's mirror colour, tinted as Settings have it (characters/appearance.ts). */
+const lensFor = (coat: RGB): RGB => rgb(lensShades(`#${coat.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`).face);
+/** Each driver's face, for when their goggles are up on the helmet (characters/appearance.ts). */
+const FACE = { female: rgb('#d59d80'), male: rgb('#c98f72'), tomas: rgb('#a8694d') } as const;
 
 // How a surface takes the light: 0 matt to 1 polished; 2 is a lamp, drawn as bright as it is painted.
 const CLOTH = 0.06;
@@ -317,7 +327,7 @@ export class SnowmobileMesh {
       }
       this.ski(b, side, z, mix(tilt, 0.14, aloft));
     }
-    if (b.rider) this.driver(b, OUTFITS[b.rider]);
+    if (b.rider) this.driver(b, OUTFITS[b.rider], b.rider === 'lead' && leadAppearance() === 'female');
     else {
       this.mark(this.marks.helmet, SNOWMOBILE.helmet.x, 0, SNOWMOBILE.helmet.z);
       this.mark(this.marks.handLeft, 0, 0, 0);
@@ -638,7 +648,7 @@ export class SnowmobileMesh {
   // --- the driver ------------------------------------------------------------
 
   /** Seated, hands on the grips and boots on the boards, leaning with the turn and over the bars with the speed. */
-  private driver(b: SnowmobileBuild, o: Outfit): void {
+  private driver(b: SnowmobileBuild, o: Outfit, long = false): void {
     const lean = clamp(b.lean, -0.6, 0.6);
     const crouch = clamp(b.crouch, 0, 1);
     const stand = clamp(b.air / 8, 0, 1);
@@ -726,11 +736,30 @@ export class SnowmobileMesh {
         this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, b.low ? 6 : 8);
       }
     }
-    this.paint(o.lens, 1);
-    this.box(3.5, -3.5, -0.9, 5.5, 3.5, 1.7);
+    // The goggles, a dark frame round a lens that stands out past it: down over the eyes, or with goggles off
+    // (characters/appearance.ts) up on the front of the helmet, and the face under the brim.
+    if (goggles() === 'off') {
+      this.paint(FACE[b.rider === 'tomas' ? 'tomas' : leadAppearance()], CLOTH);
+      this.box(3.2, -3.0, -1.7, 4.9, 3.0, 1.5);
+      this.paint(GOGGLE_FRAME, CLOTH);
+      this.box(2.6, -3.9, 2.1, 4.6, 3.9, 4.1);
+      this.paint(lensFor(o.lens), 1);
+      this.box(2.9, -3.4, 2.5, 5.1, 3.4, 3.7);
+    } else {
+      this.paint(GOGGLE_FRAME, CLOTH);
+      this.box(3.3, -4.0, -1.4, 5.5, 4.0, 2.1);
+      this.paint(lensFor(o.lens), 1);
+      this.box(3.5, -3.5, -0.9, 6.0, 3.5, 1.7);
+    }
     if (!b.low) {
       this.paint(o.helmet, PAINT);
       this.box(3.4, -3.3, 1.7, 6.1, 3.3, 2.3);
+    }
+    if (long) {
+      this.paint(HAIR, CLOTH);
+      this.box(-5.4, -2.7, -4.6, -3.4, 2.7, 0.6);
+      this.paint(HAIR_ENDS, CLOTH);
+      this.box(-6.0, -2.2, -9.2, -4.0, 2.2, -4.4);
     }
     this.mark(this.marks.helmet, 0, 0, 4.9);
     this.pop();

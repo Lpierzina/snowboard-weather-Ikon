@@ -6,6 +6,7 @@
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
 import { FINISH, MACHINE_VERTEX, MachineMesh, clamp, mix, rgb, type RGB } from './machine-mesh';
+import { goggles, leadAppearance, lensShades } from '../characters/appearance';
 
 export type SnowcatOperator = 'ines' | 'lead';
 /**
@@ -286,6 +287,14 @@ const DOG_CREAM = rgb('#f1d9ae');
 const DOG_SABLE = rgb('#3b3431');
 const DOG_MASK = rgb('#2a2325');
 const DOG_BOOT = rgb('#f87424');
+/** The Lead at the sticks, as chosen: the same uniform either way, and the female Lead's long hair down her back. */
+const LEAD_SKIN = { female: rgb('#d59d80'), male: rgb('#c98f72') } as const;
+const HAIR = rgb('#2a1c17');
+const HAIR_ENDS = rgb('#33231c');
+/** The frame of the patrol's goggles, round the lens. */
+const GOGGLE_FRAME = rgb('#222b36');
+/** A patrol lens with `coat` its wearer's mirror colour, tinted as Settings have it (characters/appearance.ts). */
+const lensFor = (coat: RGB): RGB => rgb(lensShades(`#${coat.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`).face);
 const OUTFITS: Record<SnowcatOperator, Outfit> = {
   ines: { shell: rgb('#efa833'), dark: rgb('#a35b22'), pants: rgb('#26303c'), helmet: rgb('#273f51'), lens: rgb('#dc8a47'), trim: rgb('#ffe2a1'), skin: rgb('#d29578') },
   lead: { shell: rgb('#e94539'), dark: rgb('#8f252b'), pants: rgb('#212b3c'), helmet: rgb('#e9eef3'), lens: rgb('#eca148'), trim: rgb('#fff3de'), skin: rgb('#e9b48f') },
@@ -419,7 +428,7 @@ export class SnowcatMesh extends MachineMesh {
     this.blade(b);
     const cab = b.view !== 'cab-open';
     if (cab) this.cab(b);
-    if (cab && (b.view === 'outside' || (b.view === 'cabin' && !b.cabin?.figures)) && b.operator) this.operator(b, OUTFITS[b.operator]);
+    if (cab && (b.view === 'outside' || (b.view === 'cabin' && !b.cabin?.figures)) && b.operator) this.operator(b, b.operator === 'lead' ? { ...OUTFITS.lead, skin: LEAD_SKIN[leadAppearance()] } : OUTFITS[b.operator], b.operator === 'lead' && leadAppearance() === 'female');
     else {
       this.mark(this.marks.helmet, SNOWCAT.eye.x - 5, 0, SNOWCAT.eye.z + 4);
       this.mark(this.marks.handLeft, 0, 0, 0);
@@ -1969,7 +1978,7 @@ export class SnowcatMesh extends MachineMesh {
   // --- the operator ----------------------------------------------------------
 
   /** Seated in the middle of the cab, a hand on each stick and boots on the floor, swaying with the machine. */
-  private operator(b: SnowcatBuild, o: Outfit): void {
+  private operator(b: SnowcatBuild, o: Outfit, long = false): void {
     const sway = clamp(b.sway, -0.4, 0.4);
     const px = 12.5;
     const py = -sway * 3;
@@ -2015,8 +2024,21 @@ export class SnowcatMesh extends MachineMesh {
         this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, b.low ? 5 : 7);
       }
     }
-    this.paint(o.lens, FINISH.glass);
-    this.box(3.4, -3.4, -0.6, 5.2, 3.4, 1.8);
+    // The goggles, a dark frame round a lens that stands out past it: down over the eyes, or with goggles off
+    // (characters/appearance.ts) up on the front of the helmet.
+    const up = goggles() === 'off';
+    this.paint(GOGGLE_FRAME, FINISH.cloth);
+    if (up) this.box(2.5, -3.8, 2.0, 4.5, 3.8, 3.9);
+    else this.box(3.2, -3.9, -1.1, 5.2, 3.9, 2.2);
+    this.paint(lensFor(o.lens), FINISH.glass);
+    if (up) this.box(2.8, -3.3, 2.4, 5.0, 3.3, 3.5);
+    else this.box(3.4, -3.4, -0.6, 5.7, 3.4, 1.8);
+    if (long) {
+      this.paint(HAIR, FINISH.cloth);
+      this.box(-5.3, -2.6, -4.4, -3.3, 2.6, 1.2);
+      this.paint(HAIR_ENDS, FINISH.cloth);
+      this.box(-5.8, -2.1, -8.6, -3.9, 2.1, -4.2);
+    }
     this.mark(this.marks.helmet, 0, 0, 4.8);
     this.pop();
 
