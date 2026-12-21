@@ -162,3 +162,25 @@ The scene triangle count at the helipad went from 80,351 to 82,458 (female) or 8
   - no page errors.
 
   It drives a real Chromium. The controller is simulated through the browser's Gamepad API; no physical controller was used.
+
+## Captures
+
+The pictures are in [`docs/characters/`](characters/).
+
+| File | What it shows |
+| --- | --- |
+| `01-title-cards.png` | The Choose Your Lead cards on the title screen, the Female Lead selected. Each card's portrait is drawn by the game from that Lead. |
+| `02-female-lead-field.jpg` | Keep Up with Tomas at the helipad with the female Lead. Her HUD portrait and the figure on the snow match; Tomas and Moxie are in the shot. |
+| `03-male-lead-field.jpg` | The same scene with the male Lead: his portrait and his figure. |
+| `04-patrol.png` | The female Lead, the male Lead and Tomas, with goggles on (the default) and off. |
+| `05-faces.png` | The faces before and after this change, with close-ups. |
+| `06-lenses.png` | The lens settings on all three: Mirror, Dark, and Photochromic in bright sun and in flat light. |
+| `07-moxie.png` | Moxie standing (three-quarter view), then standing and running (side view). |
+
+`01` to `03` are screenshots of the built game in headless Chromium, rendered in software (SwiftShader). `04` to `07` are close-ups of the game's own meshes: the triangles that `solidRider` and `DogMesh` produce, drawn by a small offline rasteriser with flat lighting. They show the models' shape and colour, not the game's snow lighting or its camera.
+
+![The female Lead, the male Lead and Tomas, goggles on and off](characters/04-patrol.png)
+
+![The lens settings](characters/06-lenses.png)
+
+![Moxie](characters/07-moxie.png)
