@@ -878,11 +878,12 @@ export interface HuntResult {
   done: boolean;
 }
 
-export function huntResult(lap: number, list: readonly Squirrel[], flags: number, seconds: number): HuntResult {
+/** A run's verdict: by Moxie's day off's own count, clock and flags unless a run says otherwise (Titan Mountain's). */
+export function huntResult(lap: number, list: readonly Squirrel[], flags: number, seconds: number, goal: number = HUNT.goal, flagsWanted: number = HUNT.flags, limit: number = HUNT.seconds): HuntResult {
   const c = treedCount(list);
-  const moxieDone = c.all >= HUNT.goal;
-  const leadDone = flags >= HUNT.flags;
-  return { lap, treed: c.all, white: c.white, gray: c.gray, brown: c.brown, flags, seconds: Math.min(seconds, HUNT.seconds), moxieDone, leadDone, done: moxieDone && leadDone };
+  const moxieDone = c.all >= goal;
+  const leadDone = flags >= flagsWanted;
+  return { lap, treed: c.all, white: c.white, gray: c.gray, brown: c.brown, flags, seconds: Math.min(seconds, limit), moxieDone, leadDone, done: moxieDone && leadDone };
 }
 
 /** m:ss left on the run's clock. */

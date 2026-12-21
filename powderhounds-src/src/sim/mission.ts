@@ -183,7 +183,7 @@ interface Hidden {
 
 /** For tests and the debrief only. Never read from a view. */
 /** What a scenario changes about how the Lead rides, over the player's own input: see `leadRideStyle`. */
-export type LeadRideStyle = Partial<Pick<RideInput, 'tuckBoost' | 'tuck' | 'brake' | 'brakeAmount' | 'steer' | 'carve'>>;
+export type LeadRideStyle = Partial<Pick<RideInput, 'tuckBoost' | 'tuck' | 'brake' | 'brakeAmount' | 'steer' | 'carve' | 'absorb' | 'landsTricks'>>;
 
 export interface Reveal {
   buried: Vec | null;

@@ -63,7 +63,17 @@ export interface Entrance {
 
 export type StructureId = LandmarkId | 'lift-base' | 'lift-summit';
 
-export interface BuildingPlan {
+/** Any building drawn from masses and doors: the resort's, or one on another map. */
+export interface PlanShape {
+  id: string;
+  name: string;
+  anchor: Vec;
+  footprint: Rect | null;
+  masses: readonly Mass[];
+  entrances: readonly Entrance[];
+}
+
+export interface BuildingPlan extends PlanShape {
   id: StructureId;
   name: string;
   /** The landmark or lift terminal the plan is measured from: the very object resort.ts holds. */
@@ -189,14 +199,14 @@ export function buildingPlan(id: StructureId): BuildingPlan {
 }
 
 /** A mass's walls on the map. */
-export function massRect(plan: BuildingPlan, mass: Mass): Rect {
+export function massRect(plan: PlanShape, mass: Mass): Rect {
   const x = plan.anchor.x + mass.dx;
   const y = plan.anchor.y + mass.dy;
   return { minX: x - mass.w / 2, maxX: x + mass.w / 2, minY: y - mass.d / 2, maxY: y + mass.d / 2 };
 }
 
 /** The middle of a door's threshold, on its wall. */
-export function doorCentre(plan: BuildingPlan, entrance: Entrance): Vec {
+export function doorCentre(plan: PlanShape, entrance: Entrance): Vec {
   const r = massRect(plan, plan.masses[entrance.mass]);
   switch (entrance.side) {
     case 'north':
@@ -211,7 +221,7 @@ export function doorCentre(plan: BuildingPlan, entrance: Entrance): Vec {
 }
 
 /** Where someone stands to use a door: `out` from its wall, on the snow. */
-export function entranceApron(plan: BuildingPlan, entrance: Entrance, out: number = APRON): Vec {
+export function entranceApron(plan: PlanShape, entrance: Entrance, out: number = APRON): Vec {
   const c = doorCentre(plan, entrance);
   const n = SIDE_NORMAL[entrance.side];
   return { x: c.x + n.x * out, y: c.y + n.y * out };
@@ -220,7 +230,7 @@ export function entranceApron(plan: BuildingPlan, entrance: Entrance, out: numbe
 export type GroundAt = (x: number, y: number) => number;
 
 /** The highest snow along a door's threshold: a door is never dug in. */
-export function entranceGrade(plan: BuildingPlan, entrance: Entrance, ground: GroundAt): number {
+export function entranceGrade(plan: PlanShape, entrance: Entrance, ground: GroundAt): number {
   const c = doorCentre(plan, entrance);
   const n = SIDE_NORMAL[entrance.side];
   const half = entrance.width / 2;
@@ -230,12 +240,12 @@ export function entranceGrade(plan: BuildingPlan, entrance: Entrance, ground: Gr
 }
 
 /** The floor: level with the snow at the first entrance, so the way in has no step. */
-export function floorLevel(plan: BuildingPlan, ground: GroundAt): number {
+export function floorLevel(plan: PlanShape, ground: GroundAt): number {
   return entranceGrade(plan, plan.entrances[0], ground) + SILL;
 }
 
 /** The threshold of any door: the floor, or higher where the snow outside that door stands higher. */
-export function sillLevel(plan: BuildingPlan, entrance: Entrance, ground: GroundAt, floor: number = floorLevel(plan, ground)): number {
+export function sillLevel(plan: PlanShape, entrance: Entrance, ground: GroundAt, floor: number = floorLevel(plan, ground)): number {
   return Math.max(floor, entranceGrade(plan, entrance, ground) + SILL);
 }
 

@@ -60,6 +60,13 @@ export const HELI_MOXIE_SEED = 'HELI-DROP-MOXIE';
  */
 export const HELI_POINT_SEED = 'HELI-DROP-POINT';
 /**
+ * TITAN MOUNTAIN — AN EXTREME DAY WITH TOMAS: the biggest mountain yet, half as big again as the Wild Mountain. A dawn
+ * flight from the resort, a pad of the party's choosing, then two missions at once down to the snowcat at the foot:
+ * chase Tomas, hitting his jumps, and Moxie trees 30 squirrels in 10 minutes. Done, the snowcat plows the road up to
+ * Titan Lodge, and a second run goes from there: Tomas faster, Moxie 35 in 8. See titan-day.ts.
+ */
+export const HELI_TITAN_SEED = 'HELI-DROP-TITAN';
+/**
  * THE VALLEY ROAD RUN: the helicopter is grounded and four riders are down in tree wells at the foot of the Wild
  * Mountain. The Lead and Moxie take the resort's new high-speed snowmobile along the valley road, Moxie finds the
  * four among the squirrels, the snowcat arrives at ten minutes, and the two of them ride the road home. It is not a
@@ -113,6 +120,11 @@ export function isPointDay(seed: string): boolean {
 /** A Moxie's Day Off: the named seed, or any seed of its own made from it. */
 export function isMoxieDay(seed: string): boolean {
   return seed.trim().toUpperCase().startsWith(HELI_MOXIE_SEED);
+}
+
+/** A Titan Mountain day: the named seed, or any seed of its own made from it. */
+export function isTitanDay(seed: string): boolean {
+  return seed.trim().toUpperCase().startsWith(HELI_TITAN_SEED);
 }
 
 /** A Keep Up with Tomas day: the named seed, or any seed of its own made from it. */
@@ -178,6 +190,13 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     title: 'MOXIE TAKES POINT — THE WILD MOUNTAIN',
     label: 'Moxie Takes Point',
     blurb: 'A rescue. Late afternoon, snow falling hard: four snowboarders with no guide and no avalanche gear are buried by a slide just above the tree line. Find the slide from the helicopter, then you are Moxie: only her nose and ears can find them. One has a radio, two have whistles, one can only shout. The Lead and Tomas dig where she marks, sled each one to the landing site, and the helicopter lifts them out one at a time. 10 minutes before the storm shuts the mountain, and the slide is somewhere new every time. Switch to the Lead at any time to dig and haul.',
+  },
+  {
+    seed: HELI_TITAN_SEED,
+    kind: 'heli-drop',
+    title: 'TITAN MOUNTAIN — AN EXTREME DAY WITH TOMAS',
+    label: 'Titan Mountain',
+    blurb: 'The biggest mountain yet: half as big again as the Wild Mountain, Alaskan spines and cliff bands on its steep top third, old-growth glades and a creek below. Fly out at first light with Tomas and Moxie and land on whichever pad is open. Chase Tomas to the snowcat at the foot, hitting his jumps and the small cliffs he sends, while Moxie trees 30 squirrels in 10 minutes. Mind the tree wells and the creek. Do both and drive the snowcat up the road to Titan Lodge, plowing as you go, then ski or fly again: Tomas is faster, and Moxie needs 35 in 8. Play the Lead or Moxie at any time.',
   },
   {
     seed: SNOWCAT_NIGHT_SEED,

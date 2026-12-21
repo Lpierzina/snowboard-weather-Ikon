@@ -57,10 +57,11 @@ export const TOMAS = {
  * The fastest he takes a jump at, up to `pace`, and still lands it clean; null for one he never lands clean, which
  * he rides around. He checks his speed into a big one rather than skip it.
  */
-export function jumpSpeed(f: NaturalFeature, pace: number): number | null {
+export function jumpSpeed(f: NaturalFeature, pace: number, absorb = 1): number | null {
   const least = f.minSpeed + 4;
-  // With room to spare: the flight he forecasts is straight off the lip at that speed, and his own is near it.
-  const clean = CLEAN_IMPACT * TOMAS.landMargin;
+  // With room to spare: the flight he forecasts is straight off the lip at that speed, and his own is near it. On
+  // Titan Mountain he absorbs harder landings than anyone (`RideInput.absorb`), and counts on it.
+  const clean = CLEAN_IMPACT * TOMAS.landMargin * absorb;
   // Clean a little either side of it as well: he comes in at it or a touch under, and some lips land soft only in a
   // narrow band of speed with a hard landing either side of it. Too slow to leave the lip at all is no landing.
   const lands = (v: number): boolean => [v - 6, v - 3, v, v + 2].every((u) => u < f.minSpeed || forecastFlight(f, u).impact <= clean);
@@ -72,8 +73,8 @@ export function jumpSpeed(f: NaturalFeature, pace: number): number | null {
 export interface TomasLine {
   id: string;
   name: string;
-  /** The route the line starts on, for the trip's record. */
-  via: WildRouteId;
+  /** The route the line starts on, for the trip's record. None on Titan Mountain, which has no routes but his lines. */
+  via?: WildRouteId;
   line: readonly Vec[];
   /** What he says at the top, before he drops in. It never gives the line away. */
   says: string;
@@ -129,7 +130,7 @@ export function tomasLineFor(seed: string, lap: number): TomasLine {
 
 /** His line as the route the trip runs on: no stops, no regroups. Nobody waits for anybody today. */
 export function tomasRoute(line: TomasLine): WildRoute {
-  const base = WILD_ROUTES[line.via];
+  const base = WILD_ROUTES[line.via ?? 'glacier-bowl'];
   return { ...base, name: line.name, line: line.line, stops: [], summary: line.says, corridor: 140 };
 }
 
@@ -211,10 +212,9 @@ export function secondsBehind(run: TomasRun, along: number, now: number): number
   return now - (a.t + (b.t - a.t) * k);
 }
 
-/** At the valley pickup's aircraft. */
-export function atCopter(p: Vec): boolean {
-  const lz = LANDING_ZONES['valley-lz'].pos;
-  return Math.hypot(p.x - lz.x, p.y - lz.y) < TOMAS.copter;
+/** At the valley pickup's aircraft, or at `finish` and within `reach` of it (the snowcat at Titan Mountain's foot). */
+export function atCopter(p: Vec, finish: Vec = LANDING_ZONES['valley-lz'].pos, reach: number = TOMAS.copter): boolean {
+  return Math.hypot(p.x - finish.x, p.y - finish.y) < reach;
 }
 
 /** The verdict at the copter: kept up when the Lead got there no more than `TOMAS.keepUp` seconds after him. */

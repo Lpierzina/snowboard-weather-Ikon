@@ -38,6 +38,7 @@ import { CHIP, SUPERSAMPLE, buildAtlas } from './art/atlas';
 import { BACKDROP_INK, BACKDROP_TEXEL, OVERVIEW_PAD, OVERVIEW_TEXEL, TEXEL, paintGround } from './art/ground';
 import { treeFrame } from './art/species';
 import { WildView } from './wild-view';
+import { TITAN_VIEW } from './titan-view';
 import { ValleyView } from './valley-view';
 import { RIVER_VIEW } from './river-view';
 import { courseOf, isRoadRegion, onRescueGround } from '../sim/road-course';
@@ -48,6 +49,7 @@ import { PointView, drawPointGround, type PointSolid } from './point-view';
 import { flagFigure } from './chase/rescue-figures';
 import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
+import { TITAN, TITAN_PADS, TITAN_PLAY } from '../sim/titan-mountain';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
@@ -537,6 +539,8 @@ export class WorldScene extends Phaser.Scene {
   private terrainArt: Img[] = [];
   /** The Wild Mountain's own ground and trees: built the first time the party is over it, released on restart. */
   private wild: WildView | null = null;
+  /** Titan Mountain's map: the Wild Mountain's view, drawn from Titan's own spec. */
+  private titan: WildView | null = null;
   private valley: ValleyView | null = null;
   /** Moxie's day off: the squirrels and the Lead's flags, while there is a hunt on. */
   private huntView: HuntView | null = null;
@@ -1190,7 +1194,7 @@ export class WorldScene extends Phaser.Scene {
     this.prebuildWildChase(detail);
     if (want && !this.chase) {
       // A step a frame, so the game keeps moving; the toast gets a frame to show before the first of them.
-      if (this.shownRegion === 'wild' && this.wildPrebuild) {
+      if (this.wildPrebuild && this.shownRegion === this.wildPrebuild.region) {
         // The one started in the flight finishes first.
       } else if (!this.chaseBuilder) {
         const region = this.shownRegion;
@@ -1270,6 +1274,12 @@ export class WorldScene extends Phaser.Scene {
         operator: s.player.mode === 'snowcat' || night.saw ? 'lead' : null, rearDoor: s.player.mode === 'snowcat' || night.saw ? 0 : 1,
       };
     }
+    // Titan's snowcat: by day, its blade where the Lead has put it, Tomas and Moxie in the back on the way up.
+    const titanCat = app.heli?.hd.titan?.cat ?? null;
+    if (titanCat && !night) {
+      const driving = s.player.mode === 'snowcat';
+      catPose = { ...(catPose ?? {}), lights: driving, beacon: driving, blade: titanCat.blade ? -1 : 1, operator: driving ? 'lead' : null, rearDoor: driving ? 0 : 1 };
+    }
     this.catPose = catPose;
     this.catSeated = false;
     const rodeLift = this.liftShown;
@@ -1345,7 +1355,7 @@ export class WorldScene extends Phaser.Scene {
       const craft = this.flightEase.step(s.paused ? 0 : dt, flown, chase.ground);
       this.flightEased = true;
       // The wide shot is for coming in to the Wild Mountain: from the far end of its valley until the summit is near.
-      const peak = hd.region === 'wild' && hd.stage === 'flight-out' ? LANDING_ZONES['summit-lz'].pos : null;
+      const peak = hd.stage !== 'flight-out' ? null : hd.region === 'wild' ? LANDING_ZONES['summit-lz'].pos : hd.region === 'titan' ? TITAN_PADS['titan-summit-lz'].pos : null;
       this.heliShot.step({
         dt: s.paused ? 0 : dt,
         mode: hd.camera === 'cabin' ? 'cabin' : 'exterior',
@@ -1353,7 +1363,7 @@ export class WorldScene extends Phaser.Scene {
         ground: chase.ground,
         peak,
         // Hovering at the summit for the route board: look down the mountain at the lines on offer.
-        overlook: hd.region === 'wild' && hd.stage === 'flight-out' && hd.routes.length > 0 && !hd.route && hd.heli.phase === 'hover',
+        overlook: (hd.region === 'wild' && hd.stage === 'flight-out' && hd.routes.length > 0 && !hd.route && hd.heli.phase === 'hover') || (hd.region === 'titan' && !!hd.titan?.board),
       });
       const shot = this.heliShot;
       chase.rig.seat({
@@ -1758,7 +1768,7 @@ export class WorldScene extends Phaser.Scene {
       patch: { x: at.x + chase.rig.forward[0] * (lead ? 86 : 46), y: at.y + chase.rig.forward[1] * (lead ? 86 : 46) },
       // The snowcat and Tomas's machine stay at the resort: on another mountain their positions are the resort's.
       vehicles: machines.tomas && resort ? (pose ? [pose, machines.tomas] : [machines.tomas]) : pose ? [pose] : undefined,
-      snowcats: resort || s.heliDrop?.road?.cat || s.heliDrop?.cat ? machines.snowcats : undefined,
+      snowcats: resort || s.heliDrop?.road?.cat || s.heliDrop?.cat || s.heliDrop?.titan ? machines.snowcats : undefined,
       rescueSleds: machines.rescueSleds,
       aircraft: machines.aircraft,
       figures: this.figureBatch,
@@ -1962,7 +1972,7 @@ export class WorldScene extends Phaser.Scene {
       if (figures.addMesh(flag.data, flag.count, img.x, img.y, ground(img.x, img.y), ROCK_FLAG.size, ROCK_FLAG.yaw + (still ? 0 : 0.16 * Math.sin(this.animT * 0.9 + id * 1.7)))) stood.add(img);
     }
     // The Wild Mountain's painted trees and rocks: this camera has stood every one of them up solid already.
-    const standing = chase.region === 'wild' ? this.wild?.standing : isRoadRegion(chase.region) ? this.valley?.standing : undefined;
+    const standing = chase.region === 'wild' ? this.wild?.standing : chase.region === 'titan' ? this.titan?.standing : isRoadRegion(chase.region) ? this.valley?.standing : undefined;
     let leftOut = 0;
     let onTop = 0;
     for (const child of this.children.list) {
@@ -2214,6 +2224,7 @@ export class WorldScene extends Phaser.Scene {
 
   private mapResort(): Box {
     if (this.shownRegion === 'wild') return WILD_PLAY;
+    if (this.shownRegion === 'titan') return TITAN_PLAY;
     const course = courseOf(this.shownRegion);
     if (course) return course.play;
     return this.tilt > 0 && this.terrain ? this.terrain.projection.resortBoxAt(this.tilt) : RESORT_BOUNDS;
@@ -2221,7 +2232,7 @@ export class WorldScene extends Phaser.Scene {
 
   /** The size of the mountain being drawn, for the field camera's edges. */
   private worldSize(): { width: number; height: number } {
-    return this.shownRegion === 'wild' ? WILD : isRoadRegion(this.shownRegion) ? VALLEY : WORLD;
+    return this.shownRegion === 'wild' ? WILD : this.shownRegion === 'titan' ? TITAN : isRoadRegion(this.shownRegion) ? VALLEY : WORLD;
   }
 
   /** What may be skipped as off screen. On the tilted map the screen is not a rectangle of the world, so nothing is. */
@@ -2564,7 +2575,12 @@ export class WorldScene extends Phaser.Scene {
   private switchRegion(): void {
     // The Wild Mountain is built while the aircraft is between the mountains, so its one-off cost (painting the
     // ground, planting its trees) falls in the flight rather than on arrival.
-    if (this.app.heli?.hd.heli.region === 'transit' && !this.wild?.built) this.buildWild().setVisible(false);
+    if (this.app.heli?.hd.heli.region === 'transit') {
+      // A Titan day flies to Titan Mountain, every other day to the Wild Mountain.
+      if (this.app.heli.hd.titan) {
+        if (!this.titan?.built) this.buildTitan().setVisible(false);
+      } else if (!this.wild?.built) this.buildWild().setVisible(false);
+    }
     // On a road run it is built while the opening scene plays, clear of the drive itself.
     const road = this.app.heli?.hd.road;
     if (road && this.app.heli?.hd.region === 'valley' && road.leg === 'out' && road.scene && road.scene.t > 2.5 && !this.wild?.built) this.buildWild().setVisible(false);
@@ -2575,6 +2591,8 @@ export class WorldScene extends Phaser.Scene {
     if (want !== 'resort') {
       if (want === 'wild') this.buildWild().setVisible(true);
       else this.wild?.setVisible(false);
+      if (want === 'titan') this.buildTitan().setVisible(true);
+      else this.titan?.setVisible(false);
       if (isRoadRegion(want)) this.buildValley().setVisible(true);
       else this.valley?.setVisible(false);
       const resort: Phaser.GameObjects.Components.Visible[] = [
@@ -2598,23 +2616,24 @@ export class WorldScene extends Phaser.Scene {
    * descent starts with it ready rather than paying for it on the summit.
    */
   private prebuildWildChase(detail: 'low' | 'high'): void {
-    if (this.chases.wild || this.chaseFailed || !this.terrainProbe.available) return;
+    const region = this.app.heli?.hd.titan ? 'titan' : 'wild';
+    if (this.chases[region] || this.chaseFailed || !this.terrainProbe.available) return;
     // Staged a piece a frame through the whole flight out, not only the moment between the mountains.
     const hd = this.app.heli?.hd;
     // A road run stages it on the way out, once the valley's own camera is standing.
     const transit = !!hd && (hd.heli.region === 'transit' || (hd.leadAboard && hd.stage !== 'return-flight') || (hd.stage === 'road-out' && hd.region === 'valley' && (!!this.chases.valley || this.chaseFailed)));
     if (!transit && this.wildPrebuild === null) return;
-    this.wildPrebuild ??= new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, 'wild');
+    this.wildPrebuild ??= new ChaseBuilder([], null, detail, this.terrainProbe.software && !this.chaseFull, region);
     const built = this.wildPrebuild.step();
     if (built === null) return;
     this.wildPrebuild = null;
     if (built === 'failed') return;
-    this.chases.wild = built;
+    this.chases[region] = built;
     built.renderer.canvas.style.visibility = 'hidden';
     this.game.canvas.parentElement?.insertBefore(built.renderer.canvas, this.game.canvas);
     built.renderer.setSheet(SHEET.atlas, this.textures.get('atlas').getSourceImage() as HTMLCanvasElement);
     this.app.perf.wildChaseMs = built.buildMs;
-    if (this.shownRegion === 'wild' && !this.chase) {
+    if (this.shownRegion === region && !this.chase) {
       this.chase = built;
       this.chaseSheet = -1;
     }
@@ -2646,6 +2665,17 @@ export class WorldScene extends Phaser.Scene {
     return this.wild;
   }
 
+  private buildTitan(): WildView {
+    this.titan ??= new WildView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, markDepth: DEPTH.ops, labelDepth: DEPTH.label }, TITAN_VIEW);
+    if (!this.titan.built) {
+      this.titan.build();
+      this.app.perf.wildBuildMs = this.titan.buildMs;
+      this.app.perf.wildProps = this.titan.count;
+    }
+    this.app.wildGround = this.titan.minimap;
+    return this.titan;
+  }
+
   private buildValley(): ValleyView {
     this.valley ??= new ValleyView({ scene: this, sprite: (name, x, y, depth) => this.sprite(name, x, y, depth), groundDepth: DEPTH.ground, labelDepth: DEPTH.label }, this.app.heli?.hd.region === 'river' ? RIVER_VIEW : undefined);
     if (!this.valley.built) this.valley.build();
@@ -2657,6 +2687,7 @@ export class WorldScene extends Phaser.Scene {
   private showResort(): void {
     this.shownRegion = 'resort';
     this.wild?.setVisible(false);
+    this.titan?.setVisible(false);
     this.valley?.setVisible(false);
     for (const [obj, was] of this.resortHidden) obj.setVisible(was);
     this.resortHidden.clear();
@@ -2670,7 +2701,8 @@ export class WorldScene extends Phaser.Scene {
     const road = this.app.heli?.hd.road ?? null;
     for (const obj of [this.tomas, this.tomasShadow, this.drone, this.droneShadow, this.dogShuttle, ...this.chairs]) obj.setVisible(false);
     if (!road) this.snowmobile.setVisible(false);
-    if (!road?.cat) this.cat.setVisible(false);
+    // On Titan Mountain the snowcat is Titan's own, waiting in the yard at the foot or on the road to the lodge.
+    if (!road?.cat && !(this.app.heli?.hd.titan && this.shownRegion === 'titan')) this.cat.setVisible(false);
   }
 
   private onRestart(): void {
@@ -2678,9 +2710,11 @@ export class WorldScene extends Phaser.Scene {
     if (this.shownRegion !== 'resort') this.showResort();
     this.wild?.destroy();
     this.wild = null;
+    this.titan?.destroy();
+    this.titan = null;
     this.valley?.destroy();
     this.valley = null;
-    for (const id of ['valley', 'river'] as const) {
+    for (const id of ['valley', 'river', 'titan'] as const) {
       const chase = this.chases[id];
       if (!chase) continue;
       chase.renderer.dispose();
@@ -3210,7 +3244,8 @@ export class WorldScene extends Phaser.Scene {
     }
     this.terrain?.renderer.setDetail(app.settings.terrain === 'low' ? 'low' : 'high');
     this.switchRegion();
-    const wild = this.shownRegion === 'wild';
+    const titan = this.shownRegion === 'titan';
+    const wild = this.shownRegion === 'wild' || titan;
     const away = this.shownRegion !== 'resort';
     this.revealSelection(dt);
     this.leadTransit = findLiftRider(s.lifts, 'lead');
@@ -3228,15 +3263,16 @@ export class WorldScene extends Phaser.Scene {
     if (wild) {
       this.hideResortActors();
       const hd = app.heli!.hd;
-      const stop = hd.route && hd.stage === 'descent' ? WILD_ROUTES[hd.route].stops[hd.stopIndex] ?? null : null;
-      this.wild?.sync({
+      const stop = !titan && hd.route && hd.stage === 'descent' ? WILD_ROUTES[hd.route]?.stops[hd.stopIndex] ?? null : null;
+      const view = titan ? this.titan : this.wild;
+      view?.sync({
         zoom: this.cameras.main.zoom,
         seen: this.cameras.main.worldView,
-        closed: LANDING_ZONE_IDS.filter((id) => hd.lzs[id] !== null).map((id) => LANDING_ZONES[id].pos),
+        closed: titan ? [] : LANDING_ZONE_IDS.filter((id) => hd.lzs[id] !== null).map((id) => LANDING_ZONES[id].pos),
         next: stop?.pos ?? null,
         map: app.view === 'ops',
       });
-      app.perf.wildDrawn = this.wild?.drawn ?? 0;
+      app.perf.wildDrawn = view?.drawn ?? 0;
       this.syncHunt(hd, s, dt, frozen);
     } else if (isRoadRegion(this.shownRegion) && app.heli) {
       // The squirrels along the road.

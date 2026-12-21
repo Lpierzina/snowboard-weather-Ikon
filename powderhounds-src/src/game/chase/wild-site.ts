@@ -101,7 +101,7 @@ function woodSolids(mesh: SolidMesh, a: Point, b: Point, r: number): void {
 }
 
 /** One piece of downed timber or a loose boulder, drawn where the rules put it and as large as they say it is. */
-function raiseDebris(mesh: SolidMesh, field: Heightfield, d: RegionDebris, shadows: StructureShadow[]): void {
+export function raiseDebris(mesh: SolidMesh, field: Heightfield, d: RegionDebris, shadows: StructureShadow[]): void {
   const g = (x: number, y: number): number => field.sample(x, y);
   const seed = hash2(Math.round(d.a.x * 7), Math.round(d.a.y * 11));
   const start = mesh.mark;

@@ -68,10 +68,13 @@ export function launchRide(at: Vec, direction: Vec, speed: number, feature: Natu
     duration: 0, feature: feature?.id ?? null };
 }
 
-export function judgeLanding(air: AirborneRide, speed: number, grade: number, sideImpact = 0, landedAt = air.z): RideLanding {
+export function judgeLanding(air: AirborneRide, speed: number, grade: number, sideImpact = 0, landedAt = air.z, absorb = 1): RideLanding {
   const verticalImpact = Math.max(0, grade * speed - air.vertical) / Math.hypot(1, grade);
   const impact = Math.hypot(verticalImpact, sideImpact);
   const off = Math.abs(Math.atan(grade) - air.pitch);
-  const quality = impact > 45 || off > 1.01 ? 'fall' : impact > 35 || off > 0.63 || sideImpact > 9 ? 'rough' : 'clean';
+  // An expert who absorbs more takes a harder hit as rough, not a fall, and a rough one clean; how square they are to
+  // the slope matters exactly as much as it does to anyone.
+  const k = Math.max(1, absorb);
+  const quality = impact > 45 * k || off > 1.01 ? 'fall' : impact > 35 * k || off > 0.63 || sideImpact > 9 ? 'rough' : 'clean';
   return { quality, impact, height: air.peak, drop: Math.max(0, air.startZ - landedAt), feature: air.feature };
 }

@@ -17,6 +17,8 @@ import { toMetres } from '../sim/units';
 import { LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, type LandingZoneId, type WildRouteId } from '../sim/wild-mountain';
 import { TOMAS_LINES } from '../sim/heli-tomas';
+import { TITAN, TITAN_FINISH, TITAN_LINES, TITAN_PAD_IDS, TITAN_PADS, TITAN_TERRAIN } from '../sim/titan-mountain';
+import { TITAN_BANDS, TITAN_CLIFFS, TITAN_DROPS } from '../sim/titan-hazards';
 import { HUNT, huntClock, known, type SquirrelKind } from '../sim/squirrels';
 import { pointClock, pointer, type VictimStatus } from '../sim/point-rescue';
 
@@ -39,7 +41,7 @@ export interface WildMinimapModel {
   /** Lines not chosen, and whether each is closed today. */
   others: { id: WildRouteId; line: readonly Vec[]; closed: boolean }[];
   nextStop: { name: string; pos: Vec; distance: number } | null;
-  landings: { id: LandingZoneId; pos: Vec; closed: boolean; summit: boolean; pickup: boolean }[];
+  landings: { id: LandingZoneId | string; pos: Vec; closed: boolean; summit: boolean; pickup: boolean }[];
   cliffs: { id: string; edge: readonly Vec[]; toward: Vec }[];
   drops: { id: string; lip: Vec }[];
   /** On the line: the distance and vertical left to the pickup, in world and height units. */
@@ -123,8 +125,11 @@ export function wildMinimapModel(
   // The incident still open, if there is one. Its place is shown once it has been found, never before.
   const open = hd.incidents.find((i) => i.outcome === null) ?? null;
   const incident = open && open.located ? open.at : null;
+  // Titan Mountain is a map of its own: its pads, its lines, its cliffs and its snowcat at the foot.
+  const titan = hd.region === 'titan';
+  const here = titan ? 'titan' : 'wild';
   const guests = hd.guests
-    .filter((g) => g.region === 'wild' && g.mode !== 'seated' && g.mode !== 'evacuated' && g.mode !== 'boarding')
+    .filter((g) => g.region === here && g.mode !== 'seated' && g.mode !== 'evacuated' && g.mode !== 'boarding')
     // A guest under the snow is where nobody can see them until they are found.
     .filter((g) => g.mode !== 'buried' || (open?.guestId === g.id && !!open.located))
     .map((g) => ({ id: g.id, pos: { ...g.pos }, down: g.mode === 'buried' || g.mode === 'patient' }));
@@ -132,11 +137,11 @@ export function wildMinimapModel(
   // A Tomas day has no planned line on the map: he picks it, and the Lead follows him down it.
   const routeId = hd.tomasDay ? null : hd.route;
   const route = routeId ? { id: routeId, line: WILD_ROUTES[routeId].line } : null;
-  const his = hd.tomasDay && hd.tomas ? TOMAS_LINES.find((l) => l.id === hd.tomas?.line)?.line ?? null : null;
-  const rider = hd.tomasDay ? hd.guests.find((g) => g.region === 'wild' && (g.mode === 'riding' || g.mode === 'held' || g.mode === 'walking')) : undefined;
+  const his = hd.tomasDay && hd.tomas ? (titan ? TITAN_LINES : TOMAS_LINES).find((l) => l.id === hd.tomas?.line)?.line ?? null : null;
+  const rider = hd.tomasDay ? hd.guests.find((g) => g.region === here && (g.mode === 'riding' || g.mode === 'held' || g.mode === 'walking')) : undefined;
   const tomas = rider ? { distance: dist(at.lead, rider.pos) } : null;
   const offered = new Map(hd.routes.map((r) => [r.id, r.available]));
-  const others = WILD_ROUTE_IDS.filter((id) => id !== routeId).map((id) => ({ id, line: WILD_ROUTES[id].line, closed: offered.get(id) === false }));
+  const others = titan ? [] : WILD_ROUTE_IDS.filter((id) => id !== routeId).map((id) => ({ id, line: WILD_ROUTES[id].line, closed: offered.get(id) === false }));
   const stop = routeId ? WILD_ROUTES[routeId].stops[hd.stopIndex] ?? null : null;
   const nextStop = stop ? { name: stop.name, pos: stop.pos, distance: dist(at.lead, stop.pos) } : null;
   let remaining: WildMinimapModel['remaining'] = null;
@@ -146,11 +151,13 @@ export function wildMinimapModel(
     const end = way[way.length - 1];
     remaining = {
       distance: Math.max(0, polylineLength(way) - along.along),
-      vertical: Math.max(0, WILD_TERRAIN.elevation(at.lead.x, at.lead.y) - WILD_TERRAIN.elevation(end.x, end.y)),
+      vertical: Math.max(0, (titan ? TITAN_TERRAIN : WILD_TERRAIN).elevation(at.lead.x, at.lead.y) - (titan ? TITAN_TERRAIN : WILD_TERRAIN).elevation(end.x, end.y)),
     };
   }
   const river = hd.region === 'river';
-  const landings = river ? [] : LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
+  const landings = river ? [] : titan
+    ? TITAN_PAD_IDS.map((id) => ({ id, pos: TITAN_PADS[id].pos, closed: !!hd.titan?.pads[id], summit: id === 'titan-summit-lz', pickup: id === 'titan-base-lz' }))
+    : LANDING_ZONE_IDS.map((id) => ({ id, pos: LANDING_ZONES[id].pos, closed: hd.lzs[id] !== null, summit: id === 'summit-lz', pickup: id === 'valley-lz' }));
   const run = hd.hunt;
   // In the tree wells the squirrels are not what she is after, and nothing of them is on her map until the four are out.
   const hunt: WildMinimapHunt | null = run && onRescueGround(hd) && !((hd.point?.wells || hd.cat) && hd.point?.phase === 'rescue') ? {
@@ -159,9 +166,9 @@ export function wildMinimapModel(
     bonus: run.bonus,
     frenzy: run.frenzy,
     treed: run.treed,
-    goal: HUNT.goal,
+    goal: run.goal ?? HUNT.goal,
     flags: run.flags,
-    flagGoal: HUNT.flags,
+    flagGoal: titan ? 0 : HUNT.flags,
     squirrels: run.squirrels.filter((q) => known(q)).map((q) => ({
       id: q.id, kind: q.kind, pos: { ...(q.mode === 'treed' ? q.tree?.pos ?? q.pos : q.lastSeen ?? q.pos) }, treed: q.mode === 'treed',
       fresh: q.mode === 'treed' ? 1 : Math.max(0, 1 - Math.min(q.seenByMoxie, q.seenByLead) / HUNT.remember),
@@ -169,7 +176,7 @@ export function wildMinimapModel(
     rocks: run.rocks.filter((r) => r.flagged || at.playing === 'lead').map((r) => ({ id: r.id, pos: { ...r.pos }, flagged: r.flagged })),
     scent: at.playing === 'moxie' && !run.over && run.scent.strength > 0 && run.scent.toward ? { toward: { ...run.scent.toward }, strength: run.scent.strength, under: run.scent.under } : null,
     partner: dist(at.lead, at.moxie),
-    copter: dist(centre, run.bonus && hd.point ? hd.point.site.lz : LANDING_ZONES['valley-lz'].pos),
+    copter: dist(centre, titan ? TITAN_FINISH.pos : run.bonus && hd.point ? hd.point.site.lz : LANDING_ZONES['valley-lz'].pos),
   } : null;
   const pt = hd.point && onRescueGround(hd) ? hd.point : null;
   const lead = pt ? pointer(pt.sense) : null;
@@ -190,7 +197,7 @@ export function wildMinimapModel(
   } : null;
   return {
     window,
-    world: river ? RIVER.width : WILD.width,
+    world: river ? RIVER.width : titan ? TITAN.width : WILD.width,
     cars: !!hd.point?.cars,
     cat: !!hd.cat,
     centre: { ...centre },
@@ -204,8 +211,8 @@ export function wildMinimapModel(
     others: river ? [] : others,
     nextStop,
     landings,
-    cliffs: river ? [] : LETHAL_CLIFFS.map((c) => ({ id: c.id, edge: c.edge, toward: c.toward })),
-    drops: river ? [] : WILD_DROPS.map((d) => ({ id: d.id, lip: d.lip })),
+    cliffs: river ? [] : (titan ? [...TITAN_CLIFFS, ...TITAN_BANDS] : LETHAL_CLIFFS).map((c) => ({ id: c.id, edge: c.edge, toward: c.toward })),
+    drops: river ? [] : (titan ? TITAN_DROPS : WILD_DROPS).map((d) => ({ id: d.id, lip: d.lip })),
     remaining,
     tomas,
     hunt,
@@ -501,7 +508,7 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
   if (m.hunt) {
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
     if (m.hunt.bonus) out.push(`${m.hunt.over ? 'Time to go' : `Bonus · ${m.hunt.clock}`} · treed ${m.hunt.treed} · ${m.cars ? 'all three cars open' : 'all four out'}`);
-    else out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal} · flags ${m.hunt.flags}/${m.hunt.flagGoal}`);
+    else out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal}${m.hunt.flagGoal ? ` · flags ${m.hunt.flags}/${m.hunt.flagGoal}` : ''}`);
     out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · ${m.cars ? 'Sled' : m.hunt.bonus ? 'Landing site' : 'Copter'} · ${far(m.hunt.copter)}`);
     return out;
   }

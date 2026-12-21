@@ -8,7 +8,7 @@
 import type { Vec } from './geometry';
 import type { RegionId } from './region';
 import { stream } from './rng';
-import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isCatDay, isMoxieDay, isPointDay, isRoadDay, isTomasDay } from './scenario';
+import { HELI_DROP_EXPERT_SEED, HELI_DROP_SEED, HELI_DROP_STORM_SEED, isCatDay, isMoxieDay, isPointDay, isRoadDay, isTitanDay, isTomasDay } from './scenario';
 import type { RiderKind } from './types';
 import type { LandingZone, LandingZoneId, WildRouteId } from './wild-mountain';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_ROUTE_IDS, wildElevation } from './wild-mountain';
@@ -127,7 +127,8 @@ function tomasRider(rescue = false): HeliGuestDef {
 export function heliGuests(seed: string): HeliGuestDef[] {
   const key = seed.trim().toUpperCase();
   // Tomas rides with the Lead and Moxie on a rescue as he does on his day off: crew, his own kit seen to.
-  if (isTomasDay(key) || isPointDay(key) || isCatDay(key)) return [tomasRider(isPointDay(key) || isCatDay(key))];
+  // On Titan Mountain too: his day off again, and the Lead's and Moxie's.
+  if (isTomasDay(key) || isTitanDay(key) || isPointDay(key) || isCatDay(key)) return [tomasRider(isPointDay(key) || isCatDay(key))];
   // Moxie's day off: the Lead and Moxie, and nobody to look after.
   // The valley road run is the Lead and Moxie on one sled.
   if (isMoxieDay(key) || isRoadDay(key)) return [];
@@ -327,7 +328,7 @@ function profile(seed: string, region: RegionId): SkyKey[] {
         ];
   }
   const rng = stream(key, `heli-sky-${region}`);
-  const calm = key === HELI_DROP_EXPERT_SEED || isTomasDay(key) || isMoxieDay(key) ? 0.7 : 1;
+  const calm = key === HELI_DROP_EXPERT_SEED || isTomasDay(key) || isMoxieDay(key) || isTitanDay(key) ? 0.7 : 1;
   const w0 = (resort ? 10 : 18) * calm + rng.range(-2, 2);
   return [
     { at: 0, label: 'Clear and cold', windKmh: w0, visibility: 0.96, ceiling: 6400, snowRate: 0, cloudCover: 0.15 },
@@ -403,7 +404,7 @@ export function wildConditions(seed: string): WildConditions {
   if (key === HELI_DROP_EXPERT_SEED) return { rimLoaded: false, spineCrust: true, deepWells: true, fangStable: true };
   if (key === HELI_DROP_STORM_SEED) return { rimLoaded: true, spineCrust: true, deepWells: true, fangStable: false };
   // Tomas's day off: settled snow everywhere he goes, the couloir included.
-  if (isTomasDay(key) || isMoxieDay(key)) return { rimLoaded: false, spineCrust: false, deepWells: false, fangStable: true };
+  if (isTomasDay(key) || isMoxieDay(key) || isTitanDay(key)) return { rimLoaded: false, spineCrust: false, deepWells: false, fangStable: true };
   const rng = stream(key, 'wild-conditions');
   return { rimLoaded: rng.chance(0.5), spineCrust: rng.chance(0.6), deepWells: rng.chance(0.8), fangStable: rng.chance(0.55) };
 }

@@ -180,6 +180,28 @@ export function quarteringPattern(from: Vec, target: Vec): Vec[] {
   });
 }
 
+/**
+ * A step on the ground everyone else is on. Wedged, with the way ahead shut (a trunk and the end of a fallen log
+ * either side of it, say), she works round rather than pressing on into it: round the end of whatever is across the
+ * way, else to one side, else back and to one side, whichever gets her somewhere; the way she was going otherwise.
+ */
+function stepSolid(m: MoxieView, next: Vec, target: Vec, stepLength: number): Vec {
+  const ahead = moveThrough(m.pos, next, MOXIE.girth, false).pos;
+  if (stepLength < 0.2 || dist(ahead, m.pos) >= stepLength * 0.3) return ahead;
+  const want = m.facing;
+  const turn = (a: number): Vec => ({ x: want.x * Math.cos(a) - want.y * Math.sin(a), y: want.x * Math.sin(a) + want.y * Math.cos(a) });
+  const tries = [normalize(sub(wayAround(m.pos, target, MOXIE.girth), m.pos)), turn(Math.PI / 2), turn(-Math.PI / 2), turn((Math.PI * 3) / 4), turn((-Math.PI * 3) / 4)];
+  for (const way of tries) {
+    if (!Number.isFinite(way.x) || !Number.isFinite(way.y)) continue;
+    const p = moveThrough(m.pos, add(m.pos, scale(way, stepLength)), MOXIE.girth, false).pos;
+    if (dist(p, m.pos) >= stepLength * 0.6) {
+      m.facing = way;
+      return p;
+    }
+  }
+  return ahead;
+}
+
 function stepToward(m: MoxieView, target: Vec, speed: number, dt: number, solid = false): boolean {
   const d = dist(m.pos, target);
   if (d < 0.5) return true;
@@ -187,7 +209,7 @@ function stepToward(m: MoxieView, target: Vec, speed: number, dt: number, solid 
   m.facing = normalize(sub(target, m.pos));
   const next = add(m.pos, scale(m.facing, stepLength));
   // Working a search she goes where her nose takes her. Coming to heel she keeps to the ground everyone else is on.
-  m.pos = solid ? moveThrough(m.pos, next, MOXIE.girth, false).pos : next;
+  m.pos = solid ? stepSolid(m, next, target, stepLength) : next;
   m.moving = stepLength > 0.05;
   return d - stepLength < 0.5;
 }

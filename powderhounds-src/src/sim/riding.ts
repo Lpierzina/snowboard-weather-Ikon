@@ -376,6 +376,17 @@ export interface RideInput {
    * Left out, the attitude follows the flight alone, as it always has.
    */
   spot?: number;
+  /**
+   * How much harder a landing this rider rides away from than most: the impact that makes one rough or a fall is
+   * this many times the usual. An expert on big steep ground (the Lead and Tomas on Titan Mountain) lands a cliff
+   * drop onto a steep face that would put anyone else down. 1 or left out is everyone's.
+   */
+  absorb?: number;
+  /**
+   * A trick under way at touchdown is brought round and landed, whatever it was doing: the Lead and Tomas on Titan
+   * Mountain. Left out, a trick not finished meets the snow badly (see `trickAtTouchdown`).
+   */
+  landsTricks?: boolean;
   /** Applies just as strictly to a swept airborne path as to a ground approach. */
   allowed?: (pos: Vec) => boolean;
   /** A spot to ride to when nothing is being steered, and whether it is passed through or stopped on. */
@@ -691,11 +702,21 @@ function fly(r: RideState, input: RideInput, dt: number, out: RideResult): void 
     if (r.touching <= 0 && sideImpact > RIDE_RULES.bumpAt) r.bumps++;
     r.touching = RIDE_RULES.touchGap;
   }
-  const landing = judgeLanding(air, r.speed, groundGrade(r.pos, d), sideImpact, groundAt(r.pos));
+  const landing = judgeLanding(air, r.speed, groundGrade(r.pos, d), sideImpact, groundAt(r.pos), input.absorb);
   if (res.hit && landing.quality === 'clean') landing.quality = 'rough';
   if (r.trick) {
-    // A rotation not brought round, or a grab still held, meets the snow badly whatever the flight was.
+    // A rotation not brought round, or a grab still held, meets the snow badly whatever the flight was. A rider who
+    // lands whatever they start brings it round in time: the trick is done and costs the landing nothing.
     const trick = trickAtTouchdown(r.trick, r.kind);
+    if (input.landsTricks && !res.hit) {
+      trick.completed = true;
+      trick.penalty = 0;
+      trick.why = '';
+      trick.twist = 0;
+      // Set up for the landing by the trick itself, a hit short of the very hardest is ridden away from.
+      if (landing.quality === 'fall' && landing.impact <= 45 * (input.absorb ?? 1) * 1.6) landing.quality = 'rough';
+      if (landing.quality === 'rough' && landing.impact <= 35 * (input.absorb ?? 1) * 1.25) landing.quality = 'clean';
+    }
     if (trick.penalty === 2) landing.quality = 'fall';
     else if (trick.penalty === 1 && landing.quality === 'clean') landing.quality = 'rough';
     out.trick = trick;

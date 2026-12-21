@@ -99,7 +99,7 @@ export function leapClear(from: Vec, direction: Vec, speed: number, allowed: (p:
     const c = featureCoordinates(mogul, at);
     return c.along > -mogul.runup && c.along < mogul.tail + 4 && Math.abs(c.side) <= mogul.width;
   };
-  const look = mogul ? DOG_MOVES.leap.mogulLook : DOG_MOVES.leap.look;
+  const look = mogul || feature?.lee ? DOG_MOVES.leap.mogulLook : DOG_MOVES.leap.look;
   for (let t = 0.035; t <= look; t += 0.035) {
     const at = add(from, scale(direction, speed * t));
     if (!allowed(at) || !clearAt(at, girth + 1) || (!own(at) && Math.abs(groundGrade(at, direction)) >= 0.84)) return null;
