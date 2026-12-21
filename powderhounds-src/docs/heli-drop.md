@@ -565,6 +565,47 @@ What it sounds like is in `src/app/cat-sound.ts` as numbers (`catRev`, `catVoice
 
 Cutting the road took the trees and fallen timber out of that strip of the Wild Mountain for every scenario. White squirrels are not planted on the cut or its verge.
 
+## Titan Mountain — an extreme day with Tomas
+
+Choose **Titan Mountain** on the scenario board (seed `HELI-DROP-TITAN`). It is the biggest map in the game, 6,600 × 15,000 world units: half as big again as the Wild Mountain each way (`TITAN` in `src/sim/titan-mountain.ts`).
+
+### The mountain
+
+- **The top third is Alaska.** Spines of snow run down from the summit with channels between them. Its cliff bands go from small to large (`TITAN_BANDS`, `TITAN_CLIFFS` in `src/sim/titan-hazards.ts`). The mean fall-line pitch up there is more than twice the pitch below it.
+- **The forest starts about a third of the way down** (`titanTreeline`, at about 0.33 of the height). It is timber like the Wild Mountain's, with four **glades** (`TITAN_GLADES`) where the trees are less than half as dense and the tall old growth stands. A rider skis through the gaps and under the canopy.
+- **Tree wells.** Small and medium spruce in the timber hold a well; the big old trees, the brush and the krummholz do not (`hasWell`). The HUD warns of a well ahead. Riding into one holds the Lead for 3.2 s of digging out, beside the tree.
+- **The creek** starts as a trickle at the top of the forest and drains out through it, growing to a stream at the foot (`TITAN_CREEK`, `creekHalf`). Its banks are lined with brush and downfall. Where a line crosses it there is a snow bridge (`SNOW_BRIDGES`). Off a bridge, the open water puts the Lead in for 4 s, climbing out on the near bank.
+- **Small drops** (`TITAN_DROPS`) are pillows and rock steps of 4.5–6.5 in the timber, on or beside Tomas's lines. Tomas and the Lead send them where the slope below is steep enough to land on. On Titan a landing is ridden away from up to 1.6 times as hard as on the Wild Mountain (`TITAN_DAY.absorb`).
+- **Titan Lodge** stands at the top of the tree line, on the only level spot on the mountain (`LODGE`). Beside it are the First Aid Station, the Snowcat Barn with its parking spot, and the Lodge Helipad.
+- **Six pads** (`TITAN_PADS`): four on the steep top third to drop from (Titan Summit, West Shoulder, Glacier Col, Hanging Shelf), the lodge's, and Titan Base on the valley floor. The dawn wind can shut a pad. At first light on this seed the summit is over its 55 km/h limit, so the board says so and offers the others.
+- **The snowcat road** switchbacks 12,980 units from the yard at the foot up to the barn at the lodge (`TITAN_ROAD`).
+
+### The cat road's berm
+
+The road is cut across the slope, and the plow has thrown a **berm** along its low side (`TITAN_ROAD_BERM`, 288 lips). It sits at the bed's low edge on every traverse; none are on the valley floor, at the hairpins, at the lodge's level ground, at the yard or at the pads. The ground across it rises from the bed to a lip, then falls away steep through the fill into the trees.
+
+Anyone riding down across the road goes off the berm and back into the timber:
+
+- **Tomas** always throws a trick off it, and lands it (elsewhere he tricks most of the time, not always).
+- **The Lead**: one A at the berm is a pop and a trick, landed (`landsTricks` on Titan). Played as Moxie, the AI Lead tricks off it too.
+- **Moxie**, at the Lead's heel, leaps it and comes down on the fill. She no longer starts a powder dive with a lip she would leap just ahead (on every mountain). The berm's fill is marked `lee`, so her arc off it is looked at as far as an arc off a powder mogul. Sprinting flat out after a squirrel, her arc would carry her into the trees, so she runs down the fill instead.
+
+The lips are one jump: they share `group: 'titan-road-berm'`, and `jumpKey` records, matches and shows them under that one name. Two lines cross the road and go off the berm: **The Keyhole** from Glacier Col, and **Cathedral Glades** from the lodge, which goes out past the barn and off the berm first.
+
+### The day
+
+1. **The dawn cut-scene.** At 6:21 (`TITAN_DAY.dawn`) Kai lifts the Lead, Tomas and Moxie off the resort pad for Titan Mountain. **Skip** goes straight to the pad board.
+2. **The pad board.** In the hover over the face, the Lead picks any open pad. There is a line of Tomas's under every top pad and two under the lodge's, taken in turn (`titanLineFrom`).
+3. **Run 1: chase Tomas to the snowcat at the foot.** The Lead has to be there within five seconds of him (the Keep Up rule), hitting his jumps and the drops he sends. Each one matched counts, and he eases off for it. Meanwhile Moxie trees **30 squirrels in 10 minutes**.
+   - Played as the Lead, Moxie hunts close round the Lead all the way down (`TITAN_DAY.leash`, 240).
+   - Most of her count is planted in the bottom 3,600 of the line (`TITAN_DAY.foot`), so a Lead who rides the top fast costs her nothing.
+   - When her time runs short, the panel prompts **Play Moxie**. Once the Lead is down at the snowcat with her count still to make, the player is switched to Moxie automatically to finish it.
+4. **The snowcat is waiting** in the yard at the foot from the start of each run. With both missions done, the Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad to meet it.
+5. **At the lodge**: **Ski down** from it (the other lodge line) or **Fly** to the top again (the pad board).
+6. **Run 2**: Tomas is faster again (pace 1.25 against 1.1), and Moxie needs **35 in 8 minutes**. Then the flight home and the debrief.
+
+Fail run 1 and Kai offers another try, but only while the fuel covers the try and the flight home (`TITAN_DAY.fuel`). The Lead or Moxie can be played at any time. The 2-D map, the minimap, the Follow camera's ground and the 3-D lodge, first-aid station and barn are drawn from the same sim data (`src/game/titan-view.ts`, `src/game/chase/titan-site.ts`, `raiseTitanBuildings`).
+
 ## Weather and flight limits
 
 Each mountain has its own seeded weather profile through the morning: visibility, wind and cloud base. It is the same for the same seed. The trip runs on the game's accelerated clock, as the resort shift does: one simulated second is 20 seconds of trip time. The day starts at 09:00 and the last drop leaves at 15:00. The flight limits are **fictional game numbers**, not an operator's real minimums (`HELI_LIMITS`):
@@ -694,6 +735,35 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 - **Keep Up with Tomas:** `src/sim/heli-tomas.ts` holds the pure rules: his lines, his pace, the jump speed he takes a lip at, how far behind the Lead is, and the verdict. In `heli-drop.ts`, `rideTomas` rides him, `chaseTomas` rides the AI Lead after him, `matchJump` counts a jump hit after him, and `stepKeepUp` keeps the gap and ends the lap at the copter. `isTomasDay` in `src/sim/scenario.ts` turns the day on from the seed; `heli-drop-plan.ts` gives it its one rider and its calm, stable snow. The panel's keep-up block, the lap screens and the day's debrief are in `src/ui/heli-panels.ts`; the minimap shows how far he is and no line for him.
 
 ## Tests
+
+- **`tests/titan-mountain.spec.ts`** (14): Titan Mountain's ground.
+  - Half as big again as the Wild Mountain each way, steeper than twice the rest on its top third, and downhill from the summit to the lodge to the foot.
+  - The bands high up, and drops of 4 to 6.5 in the timber.
+  - The forest starts about a third of the way down, with nothing on the spines above it.
+  - The glades are under 60% of the timber's density, each with its old growth (more old spruce than young in the Cathedral).
+  - Wells round small and medium spruce only.
+  - The creek starts by the tree line, is a trickle that grows to more than four times as wide, runs downhill, has open water with brush on its banks, and has bridges that are not water.
+  - Four pads on the top third, plus the lodge's and the base.
+  - The lodge's ground is flatter everywhere than the flattest ground round the tree line, with its three buildings on it.
+  - The road runs from the yard to the barn, switchbacks, and climbs all the way.
+  - Every line runs from its pad to the foot, and the two lodge lines are taken in turn.
+  - The berm: over 200 lips, all one jump. Every lip is at the bed's low edge facing out over ground below the bed, and none is at the lodge, the yard or a pad. Each lip rises off the bed and falls away below it. The Keyhole and the Cathedral both go off it.
+- **`tests/heli-titan.spec.ts`** (17): the Titan day through the sim, as a player plays it.
+  - The card, the dawn cut-scene at 6:21 with Tomas and Moxie aboard, and skipping it to the board.
+  - The pad board: shut pads say why, and the base is not offered. Run 1's line, count and clock.
+  - The snowcat idling in the yard from the start of the run.
+  - Most of Moxie's count is in the bottom 3,600 of the line.
+  - Tomas goes off the berm on the Keyhole with a trick and lands it. The Lead matches it with a trick landed, and both keep up.
+  - Out of the lodge, the Cathedral's first jump is the berm, with Tomas tricking and the Lead matching.
+  - Moxie at heel leaps the berm.
+  - Played as Moxie, the AI Lead matches the berm with a trick of its own.
+  - Moxie hunts within the leash of the Lead.
+  - The Play Moxie prompt when time is short, and the switch to Moxie at the snowcat.
+  - Two whole days, both missions both runs, with the snowcat driven by hand (blade down plows, blade up does not) and the drive skipped to the lodge. One day skis off the lodge, the other flies to the top again, then home to the debrief.
+  - Run 2 is faster with a bigger count.
+  - The retry offered only with the fuel for it.
+  - A tree well and the creek each hold the Lead and let them out.
+  - Reverting the AI Moxie unwedge (`stepSolid` in `src/sim/search.ts`) fails the ski-off-the-lodge day.
 
 - **`tests/road-wide.spec.ts`** (13): the road's width and where the timber stands; the banks (on alternate sides, higher than anything in the middle, leaving the middle alone, a fast sled in the air off them and riding away); the short cuts (shorter than the road, tight, trees right up to them, drivable where the same distance from the road elsewhere is refused, counted as progress, and quicker than the road when both are driven to the wells); and the fast sled setting off (nose up, back down at speed, not for a gentle start, the bars doing far less) and landing (springs down, back and settled; drawn sat down with more snow thrown).
 - **`tests/sled-sound.spec.ts`** (9): the engine's note at idle and through the revs, the turbo spooling and dumping, the whistle heard only as a chirp while it spools, the low rumble at top speed, the whine through the overboost and on a climb, and the bangs and crackle on the overrun (when, how many, how hard, and when not).
@@ -1140,3 +1210,4 @@ These parts are not done, or are done only in part:
 59. **There is no winch and no getting stuck for good.** A real machine on a slope like the Glacier Bowl would be on a winch line. Here the blade is the only anchor, a wallow always ends when the blade goes down, and E always backs the machine out of what stopped it.
 60. **The night scene in the picture is wherever the camera had got to.** The pictures of the night and the morning were looked at as stills from one run; the moves were not watched as motion at a real frame rate (headless Chromium draws this in software, a few frames a second).
 61. **The East Road changed the Wild Mountain for the other scenarios.** The trees and fallen timber in the cut are gone everywhere, which can move where squirrels live in the timber beside it on the other days. The existing tests of those scenarios pass unchanged.
+62. **Titan Mountain has not been seen in a browser yet.** The sim, the berm and the whole day are covered by the tests above. Its 2-D map, minimap, panels, Follow camera ground, lodge buildings and snowcat are wired up and type-check, but have not been run, captured or timed in a browser. Still to check: how long the map takes to build (a 1,650 × 3,750 canvas) and the dawn flight's light.
