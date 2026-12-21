@@ -10,6 +10,7 @@ import { layoutOf, stickVector } from '../app/touch';
 import { spriteCanvas } from '../game/art/atlas';
 import { PAL } from '../game/art/palette';
 import { characterPortrait } from '../game/characters/atlas';
+import { GOGGLES_MODES, LEAD_APPEARANCES, LENS_TINTS, appearanceStamp } from '../game/characters/appearance';
 import { GUEST_COLORS } from '../game/characters/manifest';
 import { droneAirborne } from '../sim/drone';
 import { LIFT_IDS } from '../sim/lifts';
@@ -94,6 +95,8 @@ export class Hud {
   private infoMin = false;
   private infoKey = '';
   private generation = -1;
+  /** The Lead whose portrait is up: a change of Lead in Settings repaints it, so the HUD never shows the other one. */
+  private leadDrawn = -1;
   /** The part of a heli day the panel was last drawn for. */
   private heliStage = '';
   private minimapAt = -1;
@@ -194,6 +197,7 @@ export class Hud {
 
   private paintPortraits(): void {
     const style = this.root.style;
+    this.leadDrawn = appearanceStamp();
     for (const key of ['lead', 'moxie', 'tomas', 'ines'] as const) {
       style.setProperty(`--portrait-${key}`, characterPortrait(key));
     }
@@ -600,6 +604,21 @@ export class Hud {
         if (mode) app.setLeadCamera(mode);
         break;
       }
+      case 'lead-look': {
+        const look = LEAD_APPEARANCES.find((l) => l === d.look);
+        if (look) app.chooseLead(look);
+        break;
+      }
+      case 'goggles': {
+        const mode = GOGGLES_MODES.find((m) => m === d.mode);
+        if (mode) app.chooseGoggles(mode);
+        break;
+      }
+      case 'lens': {
+        const tint = LENS_TINTS.find((t) => t === d.tint);
+        if (tint) app.chooseLens(tint);
+        break;
+      }
       case 'sled-vibration':
         app.saveSettings({ sledVibration: app.settings.sledVibration >= .75 ? .5 : app.settings.sledVibration > 0 ? 0 : 1 });
         break;
@@ -819,6 +838,11 @@ export class Hud {
     const dayOff = app.dayOff !== null;
     const heliOn = app.heli !== null;
 
+    // The Lead chosen again, or the patrol's goggles changed: the crew portraits with faces are drawn again.
+    if (appearanceStamp() !== this.leadDrawn) {
+      this.leadDrawn = appearanceStamp();
+      for (const key of ['lead', 'tomas', 'ines'] as const) this.root.style.setProperty(`--portrait-${key}`, characterPortrait(key));
+    }
     if (app.generation !== this.generation) {
       this.generation = app.generation;
       // On a small screen the playground starts with its sheet folded: the snow first, the stations a tap away.

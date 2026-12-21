@@ -23,6 +23,7 @@ import type { AbilityId, AbilityStatus, MissionState, Observation, PersonState, 
 import type { IconName } from './icons';
 import { ICON } from './icons';
 import { keyHint } from '../app/gamepad-ui';
+import { GOGGLES_MODES, GOGGLES_NAME, GOGGLES_NOTE, LEAD_APPEARANCES, LEAD_APPEARANCE_NAME, LENS_NAME, LENS_NOTE, LENS_TINTS } from '../game/characters/appearance';
 import { esc } from './morph';
 import { gamepadSettingsPanel, padGlyph } from './gamepad-panels';
 import { RIDE_RULES } from '../sim/riding';
@@ -1290,6 +1291,9 @@ export function settingsOverlay(app: App): string {
     `<button type="button" class="toggle${on ? ' is-on' : ''}" role="switch" aria-checked="${on}" data-act="set" data-key="${key}" data-value="${on ? '0' : '1'}"><span class="toggle__knob"></span><span><b>${label}</b><small>${note}</small></span></button>`;
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div class="sheet sheet--narrow">
     <h2 id="settings-title">Settings</h2>
+    ${leadLookPicker(app)}
+    ${gogglesPicker(app)}
+    ${lensPicker(app)}
     ${toggle('sound', st.sound, 'Sound', 'Every sound cue also has a visible cue')}
     ${toggle('reducedMotion', st.reducedMotion, 'Reduced motion', 'Instant view changes, less snow, no shake')}
     ${toggle('shake', st.shake === 'subtle', 'Camera shake', st.shake === 'subtle' ? 'Subtle' : 'Off')}
@@ -1306,6 +1310,57 @@ export function settingsOverlay(app: App): string {
     ${gamepadSettingsPanel(app, app.vibrationStatus)}
     ${button('close-overlay', 'Done', { primary: true })}
   </div></div>`;
+}
+
+/**
+ * Lead Appearance, in Settings: the same choice as the title screen's cards, saved the moment it is made and drawn
+ * from the next frame on, mid-shift included. Only how the Lead looks: nothing in the shift reads it.
+ */
+function leadLookPicker(app: App): string {
+  const now = app.settings.leadLook;
+  const options = LEAD_APPEARANCES.map((look) => button('lead-look', look === 'female' ? 'Female' : 'Male', {
+    small: true,
+    selected: look === now,
+    data: { look },
+    hint: LEAD_APPEARANCE_NAME[look],
+  })).join('');
+  return `<div class="camera-pick" role="group" aria-labelledby="lead-look-title" data-key="lead-look">
+    <b id="lead-look-title">Lead Appearance</b>
+    <small>How your Lead looks. The same gear, moves and rules either way</small>
+    <div class="camera-pick__row">${options}</div>
+  </div>`;
+}
+
+/** The patrol's goggles, in Settings: down on the move and up otherwise, or always one or the other. */
+function gogglesPicker(app: App): string {
+  const now = app.settings.goggles;
+  const options = GOGGLES_MODES.map((mode) => button('goggles', GOGGLES_NAME[mode], {
+    small: true,
+    selected: mode === now,
+    data: { mode },
+    hint: GOGGLES_NOTE[mode],
+  })).join('');
+  return `<div class="camera-pick" role="group" aria-labelledby="goggles-title" data-key="goggles">
+    <b id="goggles-title">Goggles</b>
+    <small>The Leads' and Tomas's goggles: down over the eyes or up on the helmet</small>
+    <div class="camera-pick__row">${options}</div>
+  </div>`;
+}
+
+/** The tint of the patrol's goggle lenses, in Settings: a mirror, smoke, or photochromic. */
+function lensPicker(app: App): string {
+  const now = app.settings.lens;
+  const options = LENS_TINTS.map((tint) => button('lens', LENS_NAME[tint], {
+    small: true,
+    selected: tint === now,
+    data: { tint },
+    hint: LENS_NOTE[tint],
+  })).join('');
+  return `<div class="camera-pick" role="group" aria-labelledby="lens-title" data-key="lens">
+    <b id="lens-title">Lens</b>
+    <small>The tint of their goggle lenses</small>
+    <div class="camera-pick__row">${options}</div>
+  </div>`;
 }
 
 /** The Lead's three cameras, in Settings: one is always on, and the one that cannot be drawn here says so. */

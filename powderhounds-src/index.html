@@ -38,6 +38,19 @@
           </h1>
           <p class="title__tag">Follow Her Lead.</p>
           <p class="title__line"><span>Take the first patrol shift after the storm.</span> <span>Search the mountain with Moxie.</span></p>
+          <div class="title__leads">
+            <p id="choose-lead" class="title__choose">Choose Your Lead</p>
+            <div class="title__cards" role="radiogroup" aria-labelledby="choose-lead">
+              <button type="button" class="lead-card" role="radio" aria-checked="true" tabindex="0" data-lead="female">
+                <span class="lead-card__portrait" aria-hidden="true"></span>
+                <span class="lead-card__name">Female Lead</span>
+              </button>
+              <button type="button" class="lead-card" role="radio" aria-checked="false" tabindex="-1" data-lead="male">
+                <span class="lead-card__portrait" aria-hidden="true"></span>
+                <span class="lead-card__name">Male Lead</span>
+              </button>
+            </div>
+          </div>
           <div class="title__action">
             <button type="button" id="start-patrol" class="title__start" disabled>Start Patrol</button>
             <p id="boot" class="title__status" role="status">Loading PowderHounds…</p>
