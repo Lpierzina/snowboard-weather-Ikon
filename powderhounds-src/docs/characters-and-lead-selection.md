@@ -153,8 +153,9 @@ The scene triangle count at the helipad went from 80,351 to 82,458 (female) or 8
   - the lens tint recolours the lens box and nothing else.
 - `tests/snowcat-cabin-cast.spec.ts`: the same goggles and lens checks for the snowcat operator.
 - `tests/lead-momentum-camera.spec.ts`: Moxie's pinned mesh rows were updated for the added detail. The body-pose figures are unchanged.
-- `npm run lead-select-check` (`scripts/lead-select-check.mjs`), 37 checks. It covers:
+- `npm run lead-select-check` (`scripts/lead-select-check.mjs`), 38 checks. It covers:
   - the title cards by keyboard, mouse, simulated controller and touch, on a desktop, a phone on its side and an upright phone;
+  - a click on the Lead already in use still saving it as the choice;
   - the choice surviving a reload;
   - a corrupt saved value falling back to the female Lead;
   - the Settings switch during play, with the HUD portrait changing to match;
@@ -162,6 +163,15 @@ The scene triangle count at the helipad went from 80,351 to 82,458 (female) or 8
   - no page errors.
 
   It drives a real Chromium. The controller is simulated through the browser's Gamepad API; no physical controller was used.
+- `npm run lead-acceptance-check` (`scripts/lead-acceptance-check.mjs`), 21 checks: the acceptance walk-through on one profile.
+  1. Start with no Lead saved and choose the Female Lead.
+  2. Play First Tracks with her: the female figure and the female HUD portrait.
+  3. Switch to the Male Lead in Settings during play: the male portrait at once, and the same shift carrying on.
+  4. Play as Moxie and back.
+  5. After a reload each time, play Moxie Takes Point (with Tomas), the Valley Road Run (snowmobile), Snowcat Night (the Lead at the snowcat's controls) and Heli-Drop. In each, the Male Lead is still chosen and drawn, with his portrait.
+  6. Reload once more: the Male Lead is still chosen.
+
+  Every HUD portrait is compared with the title card's portrait for that Lead. `--shots` writes a picture of each step to `e2e-output/`.
 
 ## Captures
 
