@@ -7,7 +7,7 @@ import { TREE_VERTEX, buildTreeMesh, crownRadiusAt, lowestBough, treeFamily, tre
 import { wildStandingOf } from '../src/game/chase/wild-site';
 import { FIGURE } from '../src/game/figure-scale';
 import { squirrelInTree } from '../src/game/hunt-view';
-import { CROWN_FORMS } from '../src/game/terrain3d/crowns';
+import { CROWN_FORMS, canopyOf } from '../src/game/terrain3d/crowns';
 import { buildStanding } from '../src/game/terrain3d/standing';
 import { buildHeightfield } from '../src/game/terrain3d/heightfield';
 import { buildScenery } from '../src/sim/scenery';
@@ -134,48 +134,59 @@ describe('a perch', () => {
   });
 
   it('a squirrel goes up the side of the trunk Moxie is on and out along a bough of the tree as it is drawn', () => {
-    const tree = withRegion(WILD_TERRAIN, () => obstaclesIn(1800, 5200, 2600, 5800).filter((o) => o.kind === 'tree')[0]);
-    const prop = WILD_TERRAIN.scenery()[tree.prop];
-    const standing = wildStandingOf(prop);
-    const form = treeForm(standing.name)!;
-    const scale = standing.scale * FIGURE.trees;
-    const side = 0.9;
-    const q = { mode: 'climb', tree: { prop: tree.prop, pos: tree.pos, r: tree.r, scale: prop.scale }, side, up: (HUNT.perch.up[0] + HUNT.perch.up[1]) / 2, climbed: 0, t: 0 } as unknown as Squirrel;
-    // The foot of the trunk, on her side of it.
-    const foot = squirrelInTree(q)!;
-    expect(foot.world.h).toBe(0);
-    expect(foot.map.up).toBe(0);
-    expect(Math.hypot(foot.world.x - prop.pos.x, foot.world.y - prop.pos.y)).toBeLessThan(6);
-    expect((foot.world.x - prop.pos.x) * Math.cos(side) + (foot.world.y - prop.pos.y) * Math.sin(side)).toBeGreaterThan(0);
-    // Half way up, then the top of the climb: straight up the trunk.
-    q.climbed = 0.5;
-    const half = squirrelInTree(q)!;
-    q.climbed = 1;
-    const top = squirrelInTree(q)!;
-    expect(half.world.h).toBeCloseTo(top.world.h / 2, 5);
-    expect(top.world.h).toBeCloseTo(q.up * form.height * scale, 5);
-    expect([half.world.x, half.world.y]).toEqual([foot.world.x, foot.world.y]);
-    expect(top.map.up).toBeGreaterThan(20);
-    // Treed: out along a bough, still on her side, in among the lower boughs, and it stays there.
-    q.mode = 'treed';
-    q.t = 0;
-    const start = squirrelInTree(q)!;
-    expect(start.world.h).toBeCloseTo(top.world.h, 5);
-    q.t = 5;
-    const perched = squirrelInTree(q)!;
-    q.t = 60;
-    expect(squirrelInTree(q)).toEqual(perched);
-    const out = Math.hypot(perched.world.x - prop.pos.x, perched.world.y - prop.pos.y);
-    expect(out).toBeGreaterThan(Math.hypot(top.world.x - prop.pos.x, top.world.y - prop.pos.y));
-    expect(out).toBeLessThan(form.width * 0.6 * scale);
-    expect((perched.world.x - prop.pos.x) * Math.cos(side) + (perched.world.y - prop.pos.y) * Math.sin(side)).toBeGreaterThan(0);
-    expect(perched.world.h).toBeGreaterThan(form.height * scale * 0.08);
-    expect(perched.world.h).toBeLessThan(form.height * scale * 0.6);
-    // On the Classic map it is up the picture of the same tree, and not above its top.
-    expect(perched.map.up).toBeGreaterThan(8);
-    expect(perched.map.up).toBeLessThan(100 * prop.scale);
-    expect(Math.abs(perched.map.x - prop.pos.x)).toBeLessThan(32 * prop.scale);
-    // No tree, no perch.
-    expect(squirrelInTree({ ...q, tree: null } as Squirrel)).toBeNull();
+    // The first plain tree in the stand and the first giant there (its crown lifted up its bare trunk).
+    const trees = withRegion(WILD_TERRAIN, () => obstaclesIn(1800, 5200, 2600, 5800).filter((o) => o.kind === 'tree'));
+    const plain = trees.find((t) => wildStandingOf(WILD_TERRAIN.scenery()[t.prop]).rise === 1);
+    const giant = trees.find((t) => wildStandingOf(WILD_TERRAIN.scenery()[t.prop]).rise > 1);
+    expect(plain).toBeDefined();
+    expect(giant).toBeDefined();
+    for (const tree of [plain!, giant!]) {
+      const prop = WILD_TERRAIN.scenery()[tree.prop];
+      const standing = wildStandingOf(prop);
+      const form = treeForm(standing.name)!;
+      const scale = standing.scale * FIGURE.trees;
+      // As tall as it is drawn: a giant stands taller than it is wide.
+      const tall = form.height * scale * standing.rise;
+      const lift = canopyOf(standing.name).lift;
+      const side = 0.9;
+      const q = { mode: 'climb', tree: { prop: tree.prop, pos: tree.pos, r: tree.r, scale: prop.scale }, side, up: (HUNT.perch.up[0] + HUNT.perch.up[1]) / 2, climbed: 0, t: 0 } as unknown as Squirrel;
+      // The foot of the trunk, on her side of it.
+      const foot = squirrelInTree(q)!;
+      expect(foot.world.h).toBe(0);
+      expect(foot.map.up).toBe(0);
+      expect(Math.hypot(foot.world.x - prop.pos.x, foot.world.y - prop.pos.y)).toBeLessThan(6);
+      expect((foot.world.x - prop.pos.x) * Math.cos(side) + (foot.world.y - prop.pos.y) * Math.sin(side)).toBeGreaterThan(0);
+      // Half way up, then the top of the climb: straight up the trunk.
+      q.climbed = 0.5;
+      const half = squirrelInTree(q)!;
+      q.climbed = 1;
+      const top = squirrelInTree(q)!;
+      expect(half.world.h).toBeCloseTo(top.world.h / 2, 5);
+      expect(top.world.h).toBeCloseTo(q.up * tall, 5);
+      expect([half.world.x, half.world.y]).toEqual([foot.world.x, foot.world.y]);
+      expect(top.map.up).toBeGreaterThan(20);
+      // Treed: out along a bough, still on her side, in among the lower boughs, and it stays there.
+      q.mode = 'treed';
+      q.t = 0;
+      const start = squirrelInTree(q)!;
+      expect(start.world.h).toBeCloseTo(top.world.h, 5);
+      q.t = 5;
+      const perched = squirrelInTree(q)!;
+      q.t = 60;
+      expect(squirrelInTree(q)).toEqual(perched);
+      const out = Math.hypot(perched.world.x - prop.pos.x, perched.world.y - prop.pos.y);
+      expect(out).toBeGreaterThan(Math.hypot(top.world.x - prop.pos.x, top.world.y - prop.pos.y));
+      expect(out).toBeLessThan(form.width * 0.6 * scale);
+      expect((perched.world.x - prop.pos.x) * Math.cos(side) + (perched.world.y - prop.pos.y) * Math.sin(side)).toBeGreaterThan(0);
+      // Among the lower boughs: of a giant, the lower boughs of its lifted crown.
+      expect(perched.world.h).toBeGreaterThan(tall * (lift * 0.9 + 0.08));
+      expect(perched.world.h).toBeLessThan(tall * (lift + (1 - lift) * 0.6));
+      // On the Classic map it is up the picture of the same tree, and not above its top.
+      expect(perched.map.up).toBeGreaterThan(8);
+      expect(perched.map.up).toBeLessThan(100 * prop.scale);
+      expect(Math.abs(perched.map.x - prop.pos.x)).toBeLessThan(32 * prop.scale);
+      // No tree, no perch.
+      expect(squirrelInTree({ ...q, tree: null } as Squirrel)).toBeNull();
+    }
   });
 });

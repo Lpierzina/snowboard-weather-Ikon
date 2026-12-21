@@ -11,7 +11,8 @@ import { buildHeightfield, type FieldFrame, type Heightfield, type Sun } from '.
 import { paintStructureGround, type Drape } from '../terrain3d/masks';
 import { SolidMesh, type Point, type RGB } from '../terrain3d/mesh';
 import type { StructureShadow } from '../terrain3d/shadows';
-import type { Standing } from '../terrain3d/standing';
+import { trunkRadius } from '../../sim/obstacles';
+import { giantOf, type Standing, type TreeRegion } from '../terrain3d/standing';
 import { raiseBoulder, type Structures } from '../terrain3d/structures';
 
 /** Finer cells than the resort's at its edges, coarser over the play area: the mountain is twice the size. */
@@ -31,10 +32,10 @@ export function buildWildField(): Heightfield {
 }
 
 /** A tree of the Wild Mountain's scenery as the follow camera stands it: which kind it is drawn as, and how big. */
-export function wildStandingOf(p: { kind: string; variant: number; pos: { x: number; y: number }; scale: number }): { name: string; scale: number } {
+export function wildStandingOf(p: { kind: string; variant: number; pos: { x: number; y: number }; scale: number }, region: TreeRegion = 'wild'): { name: string; scale: number; rise: number } {
   const seed = hash2(Math.round(p.pos.x * 17), Math.round(p.pos.y * 13));
   const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'krummholz' ? `alpine-${p.variant}` : seed < 0.14 ? `young-${p.variant}` : treeFrame(p.pos, p.variant);
-  return { name, scale: p.scale * (0.87 + 0.46 * seed) };
+  return giantOf({ name, x: p.pos.x, y: p.pos.y, scale: p.scale * (0.87 + 0.46 * seed) }, region, false, trunkRadius(p));
 }
 
 /** The Wild Mountain's own trees, tree for tree, as the rules stand them. */

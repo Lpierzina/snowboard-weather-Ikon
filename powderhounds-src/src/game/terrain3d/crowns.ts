@@ -13,6 +13,29 @@ export const CROWN_FORMS: Readonly<Record<string, Crown>> = {
   alpine: { width: 48, height: 43, tiers: 6, spread: 0.91, snow: 0.47, green: 2 },
 };
 
+/**
+ * A giant: the same kind of tree grown old and tall. Its lower trunk is bare, the boughs there long since dead to
+ * stubs, and its crown is lifted clear of the snow (`lift` of its height), so a rider skis and a machine drives under
+ * the boughs. Its crown is `narrow` as wide for its kind and its boughs are shortened by `bough` of the lift, as its
+ * tiers stand closer. Its trunk is `trunk` as thick for its height, with a root flare `flare` wider at the snow (the
+ * stand sees that a giant's trunk is never drawn wider than the trunk a rider hits: standing.ts). Named with
+ * `prefix` before the tree it is a giant of: 'tall-spruce-1'. Only these families grow giants.
+ */
+export const GIANT = { prefix: 'tall-', lift: 0.45, narrow: 0.92, bough: 0.5, trunk: 0.85, flare: 1.3, families: ['spruce', 'fir', 'pine', 'old'] as readonly string[] } as const;
+
+/** A tree's name as its plain kind, and how far its crown is lifted (0 for any tree but a giant). */
+export function canopyOf(name: string): { base: string; lift: number; narrow: number } {
+  return name.startsWith(GIANT.prefix) ? { base: name.slice(GIANT.prefix.length), lift: GIANT.lift, narrow: GIANT.narrow } : { base: name, lift: 0, narrow: 1 };
+}
+
+export const tallName = (name: string): string => (name.startsWith(GIANT.prefix) ? name : GIANT.prefix + name);
+
+/** The family a tree's name is of: 'old-spruce' is the old growth, 'tall-fir-1' a fir. */
+export function crownFamily(name: string): string {
+  const { base } = canopyOf(name);
+  return base === 'old-spruce' ? 'old' : base.split('-')[0];
+}
+
 export const CROWN_GREENS: readonly (readonly string[])[] = [
   ['#172a2b', '#27423c', '#426052', '#63806b'],
   ['#192e29', '#324b39', '#4b634c', '#74866c'],
@@ -20,12 +43,15 @@ export const CROWN_GREENS: readonly (readonly string[])[] = [
 ];
 
 export function crown(name: string): { canvas: HTMLCanvasElement; w: number; h: number; ox: number; oy: number } | null {
-  const [family, variant] = name === 'old-spruce' ? ['old', '0'] : name.split('-');
+  const { base, lift, narrow } = canopyOf(name);
+  const [family, variant] = base === 'old-spruce' ? ['old', '0'] : base.split('-');
   const form = CROWN_FORMS[family];
   if (!form) return null;
-  const w = form.width;
+  const w = Math.round(form.width * narrow);
   const h = form.height;
-  const seed = w * 31 + (Number(variant) || 0) * 167;
+  // A giant's crown is drawn in the top of the picture over a bare trunk.
+  const crownSpan = 1 - lift;
+  const seed = form.width * 31 + (Number(variant) || 0) * 167;
   const rand = (i: number, j: number): number => hash2(i + seed, j + 37);
   const canvas = document.createElement('canvas');
   canvas.width = w * 2;
@@ -37,20 +63,50 @@ export function crown(name: string): { canvas: HTMLCanvasElement; w: number; h: 
   const lean = (rand(4, 17) - 0.5) * w * (family === 'alpine' ? 0.45 : 0.14);
   const color = CROWN_GREENS[form.green];
   const top = 2;
+  const thick = lift > 0 ? GIANT.trunk : 1;
   ctx.fillStyle = '#463b34';
   ctx.beginPath();
-  ctx.moveTo(cx - h * 0.018, foot);
+  ctx.moveTo(cx - h * 0.018 * thick, foot);
   ctx.lineTo(cx + lean, top);
-  ctx.lineTo(cx + h * 0.022, foot);
+  ctx.lineTo(cx + h * 0.022 * thick, foot);
   ctx.fill();
+  if (lift > 0) {
+    // The root flare.
+    ctx.beginPath();
+    ctx.moveTo(cx - h * 0.018 * thick * GIANT.flare, foot);
+    ctx.lineTo(cx - h * 0.018 * thick, foot - h * 0.05);
+    ctx.lineTo(cx + h * 0.022 * thick, foot - h * 0.05);
+    ctx.lineTo(cx + h * 0.022 * thick * GIANT.flare, foot);
+    ctx.fill();
+  }
+  if (lift > 0) {
+    // Old bark: a darker side, and the stubs of the boughs that died as the crown climbed.
+    ctx.fillStyle = '#302823';
+    ctx.beginPath();
+    ctx.moveTo(cx + h * 0.003, foot);
+    ctx.lineTo(cx + lean * 0.5, top + (foot - top) * 0.5);
+    ctx.lineTo(cx + h * 0.022 * thick, foot);
+    ctx.fill();
+    ctx.strokeStyle = '#3a312b';
+    ctx.lineWidth = 0.6;
+    for (let k = 0; k < 5; k++) {
+      const y = top + (foot - top) * (0.93 - crownSpan * 0.9 + 0.08 + k * 0.08);
+      const x = cx + lean * (1 - (y - top) / (foot - top));
+      const side = k % 2 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + side * w * 0.09, y + 1.4);
+      ctx.stroke();
+    }
+  }
 
   // Back lobes and front branches overlap. Broken tips are big enough to survive a mip level.
   for (let tier = form.tiers - 1; tier >= 0; tier--) {
     const t = (tier + 0.7) / form.tiers;
-    const y = top + (foot - top) * t * (family === 'pine' ? 0.79 : 0.90);
-    const x = cx + lean * (1 - t);
+    const y = top + (foot - top) * t * (family === 'pine' ? 0.79 : 0.90) * crownSpan;
+    const x = cx + lean * (1 - (y - top) / (foot - top));
     const radius = w * 0.50 * form.spread * (0.18 + 0.8 * Math.pow(t, family === 'pine' ? 0.43 : 0.83));
-    const length = h * (0.105 + 0.052 * rand(tier, 44));
+    const length = h * (0.105 + 0.052 * rand(tier, 44)) * (1 - lift * GIANT.bough);
     for (let branch = 0; branch < 5; branch++) {
       const s = branch - 2;
       const spread = (s / 2) * (0.71 + rand(tier, branch) * 0.26) + (rand(tier + 22, branch) - 0.5) * 0.21;

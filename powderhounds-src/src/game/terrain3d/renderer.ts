@@ -328,7 +328,7 @@ export class TerrainRenderer {
       const yaw = (hash2(rx + 79, ry) - 0.5) * 1.18;
       const width = 0.85 + 0.32 * hash2(rx, ry + 43);
       const tint = hash2(rx + 3, ry + 7);
-      data.set([s.x, s.y, field.sample(s.x, s.y), s.scale, f.u0, f.v0, f.u1, f.v1, f.w, f.h, yaw, f.oy, width, s.fill, sun, tint], o);
+      data.set([s.x, s.y, field.sample(s.x, s.y), s.scale, f.u0, f.v0, f.u1, f.v1, f.w, f.h * (s.rise ?? 1), yaw, f.oy, width, s.fill, sun, tint], o);
       n++;
       if (s.fill < 2) lowCount++;
     }

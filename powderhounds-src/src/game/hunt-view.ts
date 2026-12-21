@@ -20,7 +20,7 @@ import type { SquirrelPose } from './chase/squirrel-mesh';
 import { activeRegion } from '../sim/region';
 import { courseOf } from '../sim/road-course';
 import { wildStandingOf } from './chase/wild-site';
-import { treeForm, treePerch, treeTurn } from './chase/tree-mesh';
+import { treeForm, treePerch, treeTurn, trunkFoot } from './chase/tree-mesh';
 import { FIGURE } from './figure-scale';
 
 type Img = Phaser.GameObjects.Image;
@@ -91,18 +91,21 @@ export function squirrelInTree(s: Squirrel): { map: { x: number; y: number; up: 
   const tree = s.tree;
   if (!tree) return null;
   // Whichever mountain the hunt is on: the Wild Mountain's timber, or the valley's beside the road.
-  const prop = (courseOf(activeRegion() )?.terrain ?? WILD_TERRAIN).scenery()[tree.prop];
+  const region = activeRegion();
+  const prop = (courseOf(region)?.terrain ?? WILD_TERRAIN).scenery()[tree.prop];
   if (!prop) return null;
-  const standing = wildStandingOf(prop);
+  const standing = wildStandingOf(prop, region === 'resort' ? 'wild' : region);
   const form = treeForm(standing.name);
   if (!form) return null;
   const scale = standing.scale * FIGURE.trees;
+  // A giant is taller than it is wide: up the tree is by its height.
+  const upScale = scale * standing.rise;
   const tall = (prop.kind === 'old-spruce' ? MAP_TREE.old : MAP_TREE.spruce) * prop.scale;
   const cos = Math.cos(s.side);
   const sin = Math.sin(s.side);
   // Up the trunk, on the side she is on.
-  const trunk = Math.max(1.1, form.height * 0.022) * scale + 1.2;
-  const top = s.up * form.height * scale;
+  const trunk = trunkFoot(standing.name) * scale + 1.2;
+  const top = s.up * form.height * upScale;
   if (s.mode === 'climb') {
     const k = s.climbed;
     return { map: { x: prop.pos.x + cos * 2.5, y: prop.pos.y, up: k * s.up * tall }, world: { x: prop.pos.x + cos * trunk, y: prop.pos.y + sin * trunk, h: k * top }, out: 0 };
@@ -119,7 +122,7 @@ export function squirrelInTree(s: Squirrel): { map: { x: number; y: number; up: 
   const ease = out * out * (3 - 2 * out);
   const wx = prop.pos.x + cos * trunk + (px - cos * trunk) * ease;
   const wy = prop.pos.y + sin * trunk + (py - sin * trunk) * ease;
-  const wh = top + (perch.z * scale + 1.4 - top) * ease;
+  const wh = top + (perch.z * upScale + 1.4 - top) * ease;
   const share = perch.z / form.height;
   return {
     map: { x: prop.pos.x + cos * 2.5 + ((px / scale) * prop.scale - cos * 2.5) * ease, y: prop.pos.y, up: (s.up + (share - s.up) * ease) * tall },
