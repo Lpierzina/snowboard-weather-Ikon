@@ -35,6 +35,7 @@ import { GAIT_WORD } from '../app/character';
 import { dayClock, DAY_OFF_LIMIT } from '../sim/day-off';
 import { metres, metresText } from '../sim/units';
 import { LANDING_ZONE_IDS, LANDING_ZONES, wildWhere } from '../sim/wild-mountain';
+import { titanWhere } from '../sim/titan-mountain';
 import { HUNT, huntClock } from '../sim/squirrels';
 import { POINT, atTheSlide, pointClock } from '../sim/point-rescue';
 
@@ -133,6 +134,7 @@ export function statusChip(app: App, id: ZoneId): string {
 
 export function whereAmI(s: MissionState, p = s.player.pos): string {
   if (s.heliDrop?.region === 'wild') return wildWhere(p);
+  if (s.heliDrop?.region === 'titan') return titanWhere(p);
   if (s.heliDrop?.region === 'valley') return 'On the valley road';
   if (s.heliDrop?.region === 'river') return s.heliDrop.stage === 'descent' ? 'At the slide, below the River Road' : 'On the River Road';
   const zone = zoneAt(p);
@@ -999,6 +1001,18 @@ function mapModeButton(app: App): string {
 /** The Wild Mountain's map: its own legend, one sheet (the Dimensional Map is the resort's), Fit shows this mountain. */
 function wildMapTools(app: App): string {
   const hd = app.heli!.hd;
+  if (hd.region === 'titan') {
+    return `<div class="maptools" role="group" aria-label="Map view">
+    <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>
+    <button type="button" class="tbtn" data-act="zoom" data-dir="-1" aria-label="Zoom out">${ICON.minus}</button>
+    <button type="button" class="tbtn tbtn--wide tbtn--fit" data-act="fit" aria-label="Fit: show the whole of Titan Mountain${app.touch ? '' : ' (F)'}">${ICON.fit}<span>Fit<b> Mountain</b></span></button>
+  </div>
+  <div class="legend legend--wild" aria-label="Titan Mountain map legend">
+    <span><i class="lg lg--line"></i>Tomas’s line</span><span><i class="lg lg--fang"></i>Extreme line</span><span><i class="lg lg--lz"></i>Helipad</span>
+    <span><i class="lg lg--cliff"></i>Lethal cliff · cliff band (huck it on the steep)</span><span><i class="lg lg--drop"></i>Small drop</span><span><i class="lg lg--log"></i>Downed timber</span>
+    <span>Snowcat road: its berm is a jump · creek and brush: keep out</span>
+  </div>`;
+  }
   const closed = LANDING_ZONE_IDS.filter((id) => hd.lzs[id] !== null);
   return `<div class="maptools" role="group" aria-label="Map view">
     <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>
@@ -1016,7 +1030,7 @@ function wildMapTools(app: App): string {
 
 export function mapTools(app: App): string {
   if (app.view !== 'ops') return '';
-  if (app.heli?.hd.region === 'wild') return wildMapTools(app);
+  if (app.heli?.hd.region === 'wild' || app.heli?.hd.region === 'titan') return wildMapTools(app);
   const touch = app.touch;
   return `<div class="maptools" role="group" aria-label="Map view">
     <button type="button" class="tbtn" data-act="zoom" data-dir="1" aria-label="Zoom in">${ICON.plus}</button>

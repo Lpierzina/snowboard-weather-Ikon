@@ -34,6 +34,7 @@ import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
 import { WILD_TERRAIN } from '../sim/wild-mountain';
 import { courseOf } from '../sim/road-course';
 import type { WildRouteId } from '../sim/wild-mountain';
+import { TITAN_TERRAIN, type TitanPadId } from '../sim/titan-mountain';
 import { enterRegion } from '../sim/region';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { Character } from '../sim/control';
@@ -846,6 +847,13 @@ export class App {
       case 'bonus-yes': result = sim.acceptBonus(); closes = true; break;
       case 'bonus-no': result = sim.declineBonus(); closes = true; break;
       case 'end-expedition': result = sim.endExpedition(); closes = true; break;
+      case 'titan-skip-scene': result = sim.skipTitanScene(); break;
+      case 'titan-pad': result = sim.chooseTitanPad(a as TitanPadId); closes = true; break;
+      case 'titan-skip-drive': result = sim.skipTitanDrive(); break;
+      case 'titan-ski': result = sim.skiFromLodge(); closes = true; break;
+      case 'titan-fly': result = sim.flyFromLodge(); closes = true; break;
+      case 'cat-blade': result = sim.toggleCatBlade(); break;
+      case 'switch': this.switchCharacter(); this.padHud = false; return;
       default: return;
     }
     if (this.attempt(result) && closes) this.padHud = false;
@@ -861,7 +869,8 @@ export class App {
     const hd = this.heli?.hd;
     if (!hd) return;
     const key = hd.dialogue ? `dialogue:${hd.dialogue.text}` : hd.decision ? `decision:${hd.decision.stopId}`
-      : hd.routes.length && !hd.route && hd.heli.phase === 'hover' ? `routes:${hd.drops}` : hd.stage === 'complete' || hd.stage === 'bonus-offer' ? hd.stage : '';
+      : hd.routes.length && !hd.route && hd.heli.phase === 'hover' ? `routes:${hd.drops}` : hd.stage === 'complete' || hd.stage === 'bonus-offer' || hd.stage === 'lodge' ? hd.stage
+        : hd.titan?.board ? `titan-pads:${hd.titan.run}:${hd.titan.attempt}` : '';
     if (key === this.heliChoice) return;
     this.heliChoice = key;
     if (key && this.controllerActive && !this.playingMoxie) this.padHud = true;
@@ -1084,7 +1093,7 @@ export class App {
    */
   enterPartyRegion(): void {
     const region = this.heli?.hd.region;
-    enterRegion(region === 'wild' ? WILD_TERRAIN : region ? courseOf(region)?.terrain ?? null : null);
+    enterRegion(region === 'wild' ? WILD_TERRAIN : region === 'titan' ? TITAN_TERRAIN : region ? courseOf(region)?.terrain ?? null : null);
   }
 
   frame(dt: number): void {
@@ -2198,8 +2207,8 @@ export class App {
       this.toast(this.map.available ? 'The map view is fixed by this page’s address.' : 'The Dimensional Map needs WebGL 2, which this browser is not providing. The classic map is in use.', 'warn');
       return;
     }
-    if (mode === 'dimensional' && this.heli?.hd.region === 'wild') {
-      this.toast('The Dimensional Map is the resort’s. The Wild Mountain is drawn on its own Classic map.', 'info');
+    if (mode === 'dimensional' && (this.heli?.hd.region === 'wild' || this.heli?.hd.region === 'titan')) {
+      this.toast(`The Dimensional Map is the resort’s. ${this.heli.hd.region === 'titan' ? 'Titan Mountain' : 'The Wild Mountain'} is drawn on its own Classic map.`, 'info');
       return;
     }
     if (mode === this.mapMode) return;
