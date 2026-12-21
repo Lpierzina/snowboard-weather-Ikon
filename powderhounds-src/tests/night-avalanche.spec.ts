@@ -21,7 +21,7 @@ import {
   RIVER_CUTS, RIVER_END, RIVER_LENGTH, RIVER_ROAD, RIVER_START, RIVER_TERRAIN, cliffShare, inRiver, riverCutAt, riverCutMouth, riverHeight, riverPilot, riverPlankGap, riverPlankGaps, riverRoadAt, riverRoadPoint, riverRoof, riverSnow, riverSpot,
   riverWalkable, riverWayAt, trestleLine, nearRoof, underRoof, ROOF_NEAR,
 } from '../src/sim/river-road';
-import { HELI_NIGHT_SEED, HELI_ROAD_SEED, SCENARIOS, isNightDay, isPointDay, isRoadDay } from '../src/sim/scenario';
+import { SNOWMOBILE_NIGHT_SEED, SNOWMOBILE_ROAD_SEED, SCENARIOS, isNightDay, isPointDay, isRoadDay } from '../src/sim/scenario';
 import { SNOWMOBILE_MODE, type SnowmobileInput } from '../src/sim/snowmobile';
 import { heliDebrief, heliPanel, heliStatus } from '../src/ui/heli-panels';
 import { statusBar } from '../src/ui/panels';
@@ -29,7 +29,7 @@ import { roadHud, roadScene } from '../src/ui/road-panel';
 import { wildMinimapModel, wildMinimapText } from '../src/ui/wild-minimap';
 
 const FRAME = 1 / 30;
-const appFor = (sim: HeliDropSim): App => ({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: HELI_NIGHT_SEED, playingMoxie: sim.state.control.owner === 'moxie' }) as unknown as App;
+const appFor = (sim: HeliDropSim): App => ({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: SNOWMOBILE_NIGHT_SEED, playingMoxie: sim.state.control.owner === 'moxie' }) as unknown as App;
 const road = (sim: HeliDropSim): RoadState => sim.hd.road as RoadState;
 const cars = (sim: HeliDropSim): PointState => sim.hd.point as PointState;
 
@@ -140,7 +140,7 @@ describe('the cars under the slide', () => {
   it('are three, with one to three people in each, all downhill of the road and short of the river', () => {
     const totals = new Set<number>();
     for (let attempt = 0; attempt < 12; attempt++) {
-      const list = plantCars(HELI_NIGHT_SEED, attempt);
+      const list = plantCars(SNOWMOBILE_NIGHT_SEED, attempt);
       expect(list).toHaveLength(3);
       expect(list.map((v) => v.name)).toEqual(CARS.map((c) => c.name));
       const names = list.flatMap((v) => v.car?.people ?? []);
@@ -170,8 +170,8 @@ describe('the cars under the slide', () => {
     }
     // Different every play, the same for a play.
     expect(totals.size).toBeGreaterThan(1);
-    expect(plantCars(HELI_NIGHT_SEED, 3).map((v) => v.pos)).toEqual(plantCars(HELI_NIGHT_SEED, 3).map((v) => v.pos));
-    expect(plantCars(HELI_NIGHT_SEED, 3).map((v) => v.pos)).not.toEqual(plantCars(HELI_NIGHT_SEED, 4).map((v) => v.pos));
+    expect(plantCars(SNOWMOBILE_NIGHT_SEED, 3).map((v) => v.pos)).toEqual(plantCars(SNOWMOBILE_NIGHT_SEED, 3).map((v) => v.pos));
+    expect(plantCars(SNOWMOBILE_NIGHT_SEED, 3).map((v) => v.pos)).not.toEqual(plantCars(SNOWMOBILE_NIGHT_SEED, 4).map((v) => v.pos));
     expect(namesOf(['Ana'])).toBe('Ana');
     expect(namesOf(['Ana', 'Ben', 'Cora'])).toBe('Ana, Ben and Cora');
   });
@@ -237,16 +237,16 @@ describe('the night', () => {
 
 describe('the night avalanche', () => {
   it('is on the board as its own scenario, a call-out by road with nobody to check in', () => {
-    expect(SCENARIOS.some((x) => x.seed === HELI_NIGHT_SEED && /Night Avalanche/.test(x.label))).toBe(true);
-    expect(isNightDay(HELI_NIGHT_SEED)).toBe(true);
-    expect(isRoadDay(HELI_NIGHT_SEED)).toBe(true);
-    expect(isNightDay(HELI_ROAD_SEED)).toBe(false);
-    expect(isPointDay(HELI_NIGHT_SEED)).toBe(false);
-    expect(heliGuests(HELI_NIGHT_SEED)).toEqual([]);
+    expect(SCENARIOS.some((x) => x.seed === SNOWMOBILE_NIGHT_SEED && /Night Avalanche/.test(x.label))).toBe(true);
+    expect(isNightDay(SNOWMOBILE_NIGHT_SEED)).toBe(true);
+    expect(isRoadDay(SNOWMOBILE_NIGHT_SEED)).toBe(true);
+    expect(isNightDay(SNOWMOBILE_ROAD_SEED)).toBe(false);
+    expect(isPointDay(SNOWMOBILE_NIGHT_SEED)).toBe(false);
+    expect(heliGuests(SNOWMOBILE_NIGHT_SEED)).toEqual([]);
   });
 
   it('opens at dusk with the Lead on the sled, Moxie behind, ten minutes on the clock and squirrels on the road', () => {
-    const sim = new HeliDropSim(HELI_NIGHT_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_NIGHT_SEED);
     const s = sim.state;
     expect(sim.hd.stage).toBe('road-out');
     expect(sim.hd.region).toBe('river');
@@ -283,7 +283,7 @@ describe('the night avalanche', () => {
   });
 
   it('is driven, dug and driven home: every car open, everyone out, the snowcat at ten minutes', () => {
-    const sim = new HeliDropSim(HELI_NIGHT_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_NIGHT_SEED);
     const s = sim.state;
     const hd = sim.hd;
     const p = cars(sim);
@@ -349,7 +349,7 @@ describe('the night avalanche', () => {
   }, 120_000);
 
   it('runs out at ten minutes with nobody found if Moxie only stands there, and the sled still goes home', () => {
-    const sim = new HeliDropSim(HELI_NIGHT_SEED, { attempt: 2 });
+    const sim = new HeliDropSim(SNOWMOBILE_NIGHT_SEED, { attempt: 2 });
     const hd = sim.hd;
     const p = cars(sim);
     skip(sim);
@@ -388,10 +388,10 @@ describe('the night avalanche', () => {
   };
 
   it('lets a sled that dares take the trestle and the tunnel, and get there sooner for it', () => {
-    const plain = new HeliDropSim(HELI_NIGHT_SEED);
+    const plain = new HeliDropSim(SNOWMOBILE_NIGHT_SEED);
     skip(plain);
     drive(plain, 1);
-    const sim = new HeliDropSim(HELI_NIGHT_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_NIGHT_SEED);
     skip(sim);
     const taken = new Set<number>();
     drive(sim, 1, dare(sim, taken, true));
@@ -403,7 +403,7 @@ describe('the night avalanche', () => {
   }, 60_000);
 
   it('drops a sled that holds the middle of the trestle through the first gap, and stands it back at the end it came on by', () => {
-    const sim = new HeliDropSim(HELI_NIGHT_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_NIGHT_SEED);
     const s = sim.state;
     skip(sim);
     const events: string[] = [];
@@ -522,7 +522,7 @@ describe('the night avalanche', () => {
   });
 
   it('leaves the valley road run as it was', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     expect(sim.hd.region).toBe('valley');
     expect((sim.hd.point as PointState).cars).toBeFalsy();
     expect(statusBar(appFor(sim))).toMatch(/VALLEY ROAD RUN/);

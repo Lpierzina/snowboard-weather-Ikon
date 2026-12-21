@@ -232,8 +232,9 @@ if (only !== 'search') {
 if (only !== 'hunt') {
   const { page, errors, until, fixture, shot, look } = await open('STORMLINE-0412', 1);
   await page.locator('#start-patrol').click();
+  // The card plays the shift in one click; when it is already dealt the board's own button opens it.
   if (await page.evaluate(() => window.__powderhounds.state.seed !== 'STORMLINE-0412')) await page.locator('.seed[data-seed="STORMLINE-0412"]').click();
-  await page.locator('.overlay--board [data-act="close-overlay"]').click();
+  else await page.locator('.overlay--board [data-act="close-overlay"]').click();
   // Test-only setup, as in moxie-check: play the shift's real opening to its own avalanche. What is buried where
   // stays inside this harness; the ring is given none of it.
   const scene = await fixture(async () => {

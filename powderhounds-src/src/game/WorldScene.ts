@@ -1834,7 +1834,9 @@ export class WorldScene extends Phaser.Scene {
 
   /**
    * The light this frame: morning for the first run of a Keep Up with Tomas day and a bright clear midday for the
-   * runs after it, turning over some seconds on the flight back up. Any other day is lit as it always was.
+   * runs after it, turning over some seconds on the flight back up; the end of the afternoon under a building storm
+   * for Moxie Takes Point and the Valley Road Run; dusk into night for the Night Avalanche; and the snowcat's night
+   * and morning. Any other day is lit as it always was.
    */
   private daylightNow(dt: number): Daylight | undefined {
     const hd = this.app.heli?.hd;
@@ -1849,7 +1851,7 @@ export class WorldScene extends Phaser.Scene {
       this.daylight.night = (this.daylight.night ?? 0) + ((want.night ?? 0) - (this.daylight.night ?? 0)) * k;
       return this.daylight;
     }
-    // A rescue late in the afternoon: the light going all the way through, wherever the aircraft is.
+    // The Night Avalanche: the light going all the way through, wherever the sled is.
     if (hd?.point?.cars) {
       // Dusk when the sled leaves and night by the time it is there: it follows the rescue's own clock.
       const want = nightDaylight(darkAt(hd.point.seconds));
@@ -1860,6 +1862,7 @@ export class WorldScene extends Phaser.Scene {
       return this.daylight;
     }
     if (hd?.point) {
+      // A rescue late in the afternoon: the light going all the way through, wherever the aircraft is.
       const want = rescueDaylight(hd.point.storm.k);
       if (!this.daylight) this.daylight = { ...want };
       this.daylight.dusk = (this.daylight.dusk ?? 0) + ((want.dusk ?? 0) - (this.daylight.dusk ?? 0)) * (1 - Math.exp(-dt / 3));
@@ -2709,6 +2712,10 @@ export class WorldScene extends Phaser.Scene {
     this.reveal = null;
     this.revealKey = '';
     this.look = { x: 0, y: 0 };
+    // The light starts again from the new scenario's own. Left as it was, the night of a Night Avalanche or a Snowcat
+    // Night stayed over the next scenario dealt from the board, since each kind of day only eases the parts of the
+    // light it changes: Moxie Takes Point was played in the dark.
+    this.daylight = null;
     this.fitSeen = this.app.fitRequests;
     this.labelSlots.clear();
     this.tweens.killAll();

@@ -10,7 +10,7 @@ import { CAT_MAX_VERTICES, cabinCast, snowcatPoint, SnowcatMesh, wiperSweep, wip
 import { catRoadGap } from '../src/sim/cat-road';
 import { dist } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
-import { HELI_CAT_SEED } from '../src/sim/scenario';
+import { SNOWCAT_NIGHT_SEED } from '../src/sim/scenario';
 import { SAW_FOOT,
   CAT_NIGHT, CAT_SCENES, blowdownLogs, catNightResult, catWords, catNightWorld, catPilot, catRoadDown, driftAt, inCatHull, newCatScene, outOfCatHull,
   plantRidgeWindfall, plantRoadWindfall, roundCatHull, sawMarkNear, sawStand, stepCatNight, windfallFrame, windfallGap, windfallHullGap, windfallNear, windfallPieces,
@@ -60,7 +60,7 @@ function toTheTree(sim: HeliDropSim): number {
 describe('the Snowcat Night: trees down across the way', () => {
   it('has a pine down across the East Road, clear of the drifts, and nothing goes through it', () => {
     for (const attempt of [0, 1, 2]) {
-      const sim = new HeliDropSim(HELI_CAT_SEED, { attempt });
+      const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED, { attempt });
       const c = sim.hd.cat as CatNightState;
       expect(c.windfalls).toHaveLength(1);
       const w = c.windfalls[0];
@@ -80,11 +80,11 @@ describe('the Snowcat Night: trees down across the way', () => {
       }
       expect(windfallNear(c.windfalls, w.pos)).toBe(w);
     }
-    expect(plantRoadWindfall(HELI_CAT_SEED, 0).pos).toEqual(plantRoadWindfall(HELI_CAT_SEED, 0).pos);
+    expect(plantRoadWindfall(SNOWCAT_NIGHT_SEED, 0).pos).toEqual(plantRoadWindfall(SNOWCAT_NIGHT_SEED, 0).pos);
   });
 
   it('stops the machine, and Tomas gets out with the chainsaw while Moxie stays in the back', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const s = sim.state;
@@ -108,7 +108,7 @@ describe('the Snowcat Night: trees down across the way', () => {
   });
 
   it('keeps Tomas off the trunk, and over it he climbs when he leans into it', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const s = sim.state;
@@ -148,7 +148,7 @@ describe('the Snowcat Night: trees down across the way', () => {
   });
 
   it('takes three cuts of the saw held still, a firm push away cancels one, and the way is open once they are through', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const s = sim.state;
@@ -208,7 +208,7 @@ describe('the Snowcat Night: trees down across the way', () => {
 
 describe('the Snowcat Night: the machine’s own outline against the wood, and Tomas round it on foot', () => {
   it('meets the road’s fallen tree with its blade: driven at it flat out, no part of it goes into the trunk', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const w = c.windfalls[0];
@@ -229,7 +229,7 @@ describe('the Snowcat Night: the machine’s own outline against the wood, and T
   }, 30_000);
 
   it('turned on the spot against the trunk, swings no corner into it', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const c = sim.hd.cat as CatNightState;
     const w = c.windfalls[0];
     const world = worldFor(sim);
@@ -241,7 +241,7 @@ describe('the Snowcat Night: the machine’s own outline against the wood, and T
   });
 
   it('has the blowdown beside the road solid too: each log stops the machine driven into it', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const c = sim.hd.cat as CatNightState;
     const w = c.windfalls[0];
     const world = worldFor(sim);
@@ -276,7 +276,7 @@ describe('the Snowcat Night: the machine’s own outline against the wood, and T
   });
 
   it('keeps Tomas out of the machine while he is out: round its blade and belts to the cuts, and back to the door', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const s = sim.state;
@@ -320,7 +320,7 @@ describe('the Snowcat Night: the machine’s own outline against the wood, and T
   });
 
   it('shows Tomas the way back in: which way the door is and how far, and at it, the key that gets him in', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const s = sim.state;
@@ -337,7 +337,7 @@ describe('the Snowcat Night: the machine’s own outline against the wood, and T
   });
 
   it('carves a drift a little at a time with the blade: the cut runs through it from the near end as the blade goes', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const s = sim.state;
@@ -361,7 +361,7 @@ describe('the Snowcat Night: the machine’s own outline against the wood, and T
 describe('the Snowcat Night: the ridge’s rock band and the sidehill toward the couloir', () => {
   /** The morning's way down with the rock band across it, and the machine a way back up from it. */
   const ridge = () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const c = sim.hd.cat as CatNightState;
     c.scene = null;
     c.leg = 'down';
@@ -536,7 +536,7 @@ describe('the Snowcat Night: the scenes in the back of the machine', () => {
   });
 
   it('follows the valley road with the back of the machine, and the night with waking up in it, told for who is aboard', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const c = sim.hd.cat as CatNightState;
     expect(c.scene?.id).toBe('depart');
     sim.skipScene();
@@ -549,7 +549,7 @@ describe('the Snowcat Night: the scenes in the back of the machine', () => {
     expect(c.leg).toBe('up');
     // The morning: from the night to waking in the back, grey at the windows and the storm over, then the wide shot.
     for (const aboard of [[], [0], [0, 1, 2, 3]]) {
-      const night = new HeliDropSim(HELI_CAT_SEED);
+      const night = new HeliDropSim(SNOWCAT_NIGHT_SEED);
       const n = night.hd.cat as CatNightState;
       n.aboard = [...aboard];
       n.leg = 'night';
@@ -661,7 +661,7 @@ describe('the Snowcat Night: the chainsaw’s voice', () => {
   });
 
   it('says on the panel what Tomas is doing, and counts the trees and the close calls at the end', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     toTheTree(sim);
     sim.interact();
@@ -672,7 +672,7 @@ describe('the Snowcat Night: the chainsaw’s voice', () => {
 
 describe('the Snowcat Night: what the bar says on the way down', () => {
   it('calls a runaway before a slip on the sidehill: it is the faster danger, and the blade answers both', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const c = sim.hd.cat as CatNightState;
     const m = { ...newSnowcatMotion({ x: 0, y: 0 }, 0), speed: 120, grade: 0.7 };

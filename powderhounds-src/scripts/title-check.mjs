@@ -513,21 +513,36 @@ async function flow(browser, origin, device, link, way, shots) {
     let x = await look(page);
     check.ok(x.titleOn === false && !x.titleShown && x.board && x.seed === link.seed, `${label}: Restart shift goes straight to the briefing on the same shift, not the opening screen`, x.seed);
 
-    // Picking the other shift in the briefing restarts on it, as before, and still shows no title.
+    // One click on another scenario's card plays it: the board closes on that shift's operations map, the address is
+    // rewritten, and there is still no opening screen.
     const otherSeed = link.seed === DEFAULT_SEED ? ALTERNATE_SEED : DEFAULT_SEED;
     await press(session, `.board__seeds [data-seed="${otherSeed}"]`);
-    await page.waitForFunction((seed) => window.__powderhounds.seed === seed, otherSeed, { timeout: 5000 });
+    await page.waitForFunction((seed) => window.__powderhounds.seed === seed && !document.querySelector('.overlay--board'), otherSeed, { timeout: 5000 });
     x = await look(page);
-    check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === (otherSeed === DEFAULT_SEED ? '' : `?seed=${otherSeed}`), `${label}: the shift picker still switches shift and rewrites the address, with no opening screen`, `${x.seed}, "${x.search}"`);
+    check.ok(x.titleOn === false && !x.titleShown && !x.board && x.view === 'ops' && x.search === (otherSeed === DEFAULT_SEED ? '' : `?seed=${otherSeed}`), `${label}: one click on another shift's card plays it: the board closes on its operations map and the address is rewritten, with no opening screen`, `${x.seed}, "${x.search}"`);
 
-    // And on to the third scenario and back from it, the same way.
+    // The board, brought back by Restart shift, is dealt for the scenario being played.
+    const boardNow = () => page.evaluate(() => ({ heading: document.querySelector('#board-title')?.textContent ?? '', pressed: Array.from(document.querySelectorAll('.board__seeds:not(.board__seeds--qa) .seed[aria-pressed="true"]')).map((el) => el.getAttribute('data-seed')) }));
+    const restartShift = async () => {
+      await press(session, '.topbtns [data-act="pause"]');
+      await page.waitForSelector('.overlay--pause', { timeout: 5000 });
+      await press(session, '.overlay--pause [data-act="restart"]');
+      await page.waitForSelector('.overlay--board', { timeout: 5000 });
+    };
+    await restartShift();
+    let board = await boardNow();
+    check.ok(board.pressed.join(',') === otherSeed && PATROL_HEADING.test(board.heading), `${label}: Restart shift brings the board back on the shift being played`, `${board.heading}, ${board.pressed.join(',')}`);
+
+    // And on to the third scenario the same way: one click, straight in.
     const third = link.seed === TOUR_SEED ? ALTERNATE_SEED : TOUR_SEED;
     await press(session, `.board__seeds [data-seed="${third}"]`);
-    await page.waitForFunction((seed) => window.__powderhounds.seed === seed && document.querySelector('.board__seeds:not(.board__seeds--qa) .seed[aria-pressed="true"]')?.getAttribute('data-seed') === seed, third, { timeout: 5000 });
+    await page.waitForFunction((seed) => window.__powderhounds.seed === seed && !document.querySelector('.overlay--board'), third, { timeout: 5000 });
     x = await look(page);
-    const board = await page.evaluate(() => ({ heading: document.querySelector('#board-title')?.textContent ?? '', pressed: Array.from(document.querySelectorAll('.board__seeds:not(.board__seeds--qa) .seed[aria-pressed="true"]')).map((el) => el.getAttribute('data-seed')) }));
     const s3 = JSON.parse(x.state);
-    check.ok(x.titleOn === false && !x.titleShown && x.board && x.search === `?seed=${third}` && board.pressed.join(',') === third && (third === TOUR_SEED ? TOUR_HEADING.test(board.heading) && !!s3.tour : PATROL_HEADING.test(board.heading) && !s3.tour), `${label}: picking ${SCENARIO_NAMES[third]} in the briefing deals that scenario and rewrites the address`, `${board.heading}, "${x.search}"`);
+    check.ok(x.titleOn === false && !x.titleShown && !x.board && x.view === 'ops' && x.search === `?seed=${third}` && (third === TOUR_SEED ? !!s3.tour : !s3.tour), `${label}: one click on ${SCENARIO_NAMES[third]} deals that scenario and goes straight in, and rewrites the address`, `"${x.search}"`);
+    await restartShift();
+    board = await boardNow();
+    check.ok(board.pressed.join(',') === third && (third === TOUR_SEED ? TOUR_HEADING : PATROL_HEADING).test(board.heading), `${label}: its board is ${SCENARIO_NAMES[third]}'s`, `${board.heading}, ${board.pressed.join(',')}`);
   } catch (error) {
     check.ok(false, `${label}: ran to the end`, error.message.split('\n')[0]);
     await page.screenshot({ path: join(outDir, `title-failure-${device.tag}.png`) }).catch(() => {});

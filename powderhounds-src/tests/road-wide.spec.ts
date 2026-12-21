@@ -5,7 +5,7 @@ import { SnowmobileActor } from '../src/game/chase/snowmobile-visuals';
 import { SnowmobileEffects } from '../src/game/chase/snowmobile-effects';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import type { RoadState } from '../src/sim/road-run';
-import { HELI_ROAD_SEED } from '../src/sim/scenario';
+import { SNOWMOBILE_ROAD_SEED } from '../src/sim/scenario';
 import { SNOWMOBILE, SNOWMOBILE_MODE, newSnowmobile, seatSnowmobile, stepSnowmobile, type SnowmobileEvent, type SnowmobileInput, type SnowmobileWorld } from '../src/sim/snowmobile';
 import {
   BANKS, CREEK_CROSSINGS, CRESTS, ROAD, ROAD_LENGTH, SHORT_CUTS, cutAt, roadAt, roadPilot, roadPoint, roadSnow, valleyForest, valleyHeight, valleyScenery, valleySledWorld, wayAt,
@@ -170,7 +170,7 @@ describe('the short cuts through the timber', () => {
 
   it('is quicker than the road when both are driven: out by the short cuts, and still to the wells', () => {
     const run = (cuts: boolean): { out: number; resets: number; stage: string; deepest: number } => {
-      const sim = new HeliDropSim(HELI_ROAD_SEED);
+      const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
       const r = sim.hd.road as RoadState;
       let deepest = 0;
       for (let t = 0; t < 400 && sim.hd.stage === 'road-out'; t += 1 / 30) {

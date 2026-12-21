@@ -7,7 +7,7 @@ import { HeliDropSim } from '../src/sim/heli-drop';
 import { POINT, digPace, type PointState } from '../src/sim/point-rescue';
 import { courseOf } from '../src/sim/road-course';
 import type { RoadState } from '../src/sim/road-run';
-import { HELI_NIGHT_SEED, HELI_ROAD_SEED } from '../src/sim/scenario';
+import { SNOWMOBILE_NIGHT_SEED, SNOWMOBILE_ROAD_SEED } from '../src/sim/scenario';
 
 const FRAME = 1 / 30;
 const road = (sim: HeliDropSim): RoadState => sim.hd.road as RoadState;
@@ -80,7 +80,7 @@ describe('Auto on the fast sled', () => {
   };
 
   it('gets a slow thumb up the valley road with the Gas never pressed', () => {
-    const run = thumbDrive(HELI_ROAD_SEED);
+    const run = thumbDrive(SNOWMOBILE_ROAD_SEED);
     expect(run.stage).not.toBe('road-out');
     expect(run.resets).toBeLessThanOrEqual(1);
     expect(run.tossed).toBe(0);
@@ -88,7 +88,7 @@ describe('Auto on the fast sled', () => {
   }, 120_000);
 
   it('and up the River Road at night', () => {
-    const run = thumbDrive(HELI_NIGHT_SEED);
+    const run = thumbDrive(SNOWMOBILE_NIGHT_SEED);
     expect(run.stage).not.toBe('road-out');
     expect(run.resets).toBeLessThanOrEqual(1);
     expect(run.tossed).toBe(0);
@@ -121,7 +121,7 @@ describe('Moxie’s paws at a place already marked', () => {
   };
   const idle = { x: 0, y: 0, sprint: false, focus: false, investigate: false, bark: false, jump: false, cancel: false };
 
-  for (const [name, seed] of [['on the valley road', HELI_ROAD_SEED], ['at the night avalanche', HELI_NIGHT_SEED]] as const) {
+  for (const [name, seed] of [['on the valley road', SNOWMOBILE_ROAD_SEED], ['at the night avalanche', SNOWMOBILE_NIGHT_SEED]] as const) {
     it(`start by themselves when she stands there, ${name}, and stop when she moves off`, () => {
       const { sim, p, id } = atMark(seed);
       const v = p.victims[id];
@@ -156,7 +156,7 @@ describe('Moxie’s paws at a place already marked', () => {
   });
 
   it('are offered by name on the way in: the prompt says to stay', () => {
-    const { sim, p, id } = atMark(HELI_NIGHT_SEED);
+    const { sim, p, id } = atMark(SNOWMOBILE_NIGHT_SEED);
     sim.setDogInput({ ...idle } as never);
     sim.step(FRAME);
     expect(sim.state.control.moxie.interaction).toMatch(new RegExp(`${p.victims[id].name} is marked here • Stay to dig`));

@@ -11,7 +11,7 @@ import { BOUGH_LIMBED, boughsFigure, chipFigure, cliffFigure, RESCUE_FIGURE_VERT
 import { PointView, type PointViewHost } from '../src/game/point-view';
 import { closestPointOnPolyline, dist, pointAlong, polylineLength } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
-import { HELI_CAT_SEED } from '../src/sim/scenario';
+import { SNOWCAT_NIGHT_SEED } from '../src/sim/scenario';
 import {
   BAND_TREES, CAT_NIGHT, ROUND_SNAP, guideLine, roundAt, bladeSpray, catNightWorld, catRoadDown, cutRounds, driftAt, inLane, plantCliffBands, pushRounds, roundCatHull, stepCatNight, windfallFrame,
   sawStand, windfallLane, windfallPoint, type CatNightState, type CatWindfall,
@@ -31,14 +31,14 @@ function worldFor(sim: HeliDropSim) {
 }
 
 const bands = (): { road: ReturnType<typeof catRoadDown>; planted: CatWindfall[] } => {
-  const c = new HeliDropSim(HELI_CAT_SEED).hd.cat as CatNightState;
+  const c = new HeliDropSim(SNOWCAT_NIGHT_SEED).hd.cat as CatNightState;
   const road = catRoadDown(c.park);
   return { road, planted: withRegion(WILD_TERRAIN, () => plantCliffBands(road, 5)) };
 };
 
 /** The whole night on the scenario's own hands, watching the way down as it goes. */
 function playDown() {
-  const sim = new HeliDropSim(HELI_CAT_SEED, { attempt: 0 });
+  const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED, { attempt: 0 });
   const { hd, state: s } = sim;
   const c = hd.cat as CatNightState;
   const world = worldFor(sim);
@@ -111,7 +111,7 @@ describe('the Snowcat Night: cliff bands in the lower timber', () => {
   });
 
   it('is solid rock across the way: driven straight at, the machine stops at it and does not go over', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const c = sim.hd.cat as CatNightState;
     const { road, planted } = bands();
     c.leg = 'down';
@@ -185,7 +185,7 @@ describe('the Snowcat Night: the morning, the blade and the forest', () => {
   }, 120_000);
 
   it('has squirrels in the forest on the way up in the night and down in the morning, bolting up the trees as the machine comes', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED, { attempt: 0 });
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED, { attempt: 0 });
     const { hd } = sim;
     const c = hd.cat as CatNightState;
     const world = worldFor(sim);
@@ -224,7 +224,7 @@ describe('the Snowcat Night: the morning, the blade and the forest', () => {
 
 describe('the Snowcat Night: the rounds', () => {
   const tree = (): CatWindfall => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     return (sim.hd.cat as CatNightState).windfalls[0];
   };
 
@@ -297,7 +297,7 @@ describe('the Snowcat Night: the rounds', () => {
 describe('the Snowcat Night: the timber round the cliff bands, and the line to drive', () => {
   it('stands trees at each band’s closed end and beyond its gap, never on the way or in the gap', () => {
     const { road, planted } = bands();
-    const line = guideLine({ ...(new HeliDropSim(HELI_CAT_SEED).hd.cat as CatNightState), leg: 'down', road, windfalls: planted });
+    const line = guideLine({ ...(new HeliDropSim(SNOWCAT_NIGHT_SEED).hd.cat as CatNightState), leg: 'down', road, windfalls: planted });
     for (const w of planted.filter((q) => q.kind === 'cliff')) {
       const trees = w.trees ?? [];
       expect(trees.length).toBeGreaterThan(20);
@@ -316,7 +316,7 @@ describe('the Snowcat Night: the timber round the cliff bands, and the line to d
 
   it('draws the line to drive round each band through the gap off its open end, never across the rock', () => {
     const { road, planted } = bands();
-    const c = { ...(new HeliDropSim(HELI_CAT_SEED).hd.cat as CatNightState), leg: 'down' as const, road, windfalls: planted };
+    const c = { ...(new HeliDropSim(SNOWCAT_NIGHT_SEED).hd.cat as CatNightState), leg: 'down' as const, road, windfalls: planted };
     const line = guideLine(c);
     expect(line.length).toBeGreaterThan(road.length);
     // Starts and ends where the road does.
@@ -373,7 +373,7 @@ describe('the Snowcat Night: how it is drawn', () => {
   } as unknown as PointViewHost);
   const frame = { figure: 0.6, machine: 0.5, solidSleds: true, onSnow: true, time: 1, still: false };
   const night = (): { sim: HeliDropSim; c: CatNightState } => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     return { sim, c: sim.hd.cat as CatNightState };
   };
 

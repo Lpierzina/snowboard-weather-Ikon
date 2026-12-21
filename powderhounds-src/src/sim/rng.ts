@@ -2,6 +2,8 @@
 // keyed by the mission seed plus a purpose string, so changing one morning
 // decision never reshuffles unrelated outcomes on a replay.
 
+import { drawnSeed } from './seed-names';
+
 export function hashString(text: string): number {
   let h = 1779033703 ^ text.length;
   for (let i = 0; i < text.length; i++) {
@@ -46,7 +48,7 @@ export class Rng {
   }
 }
 
-/** Independent stream for one purpose within a seed. */
+/** Independent stream for one purpose within a seed. A renamed seed draws what it drew under its old name. */
 export function stream(seed: string, purpose: string): Rng {
-  return new Rng(`${seed}::${purpose}`);
+  return new Rng(`${drawnSeed(seed)}::${purpose}`);
 }

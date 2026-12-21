@@ -15,7 +15,7 @@ import { dist } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import type { PointState } from '../src/sim/point-rescue';
 import { ROAD_RUN, type RoadState } from '../src/sim/road-run';
-import { HELI_ROAD_SEED } from '../src/sim/scenario';
+import { SNOWMOBILE_ROAD_SEED } from '../src/sim/scenario';
 import { SNOWMOBILE_MODE, newSnowmobile, seatSnowmobile, stepSnowmobile, type SnowmobileEvent, type SnowmobileWorld } from '../src/sim/snowmobile';
 import { ROAD, SHORT_CUTS, cutAt, cutLift, cutShapes, jumpIns, roadAt, roadPilot, roadSnow, valleyForest, valleySledWorld, wayAt } from '../src/sim/valley-road';
 import { ScentMemory, scentColour, scentHudModel } from '../src/ui/scent-hud';
@@ -61,7 +61,7 @@ describe('the fast sled’s bars', () => {
   });
 
   it('holds the road flat out without sawing at the bars', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const r = sim.hd.road as RoadState;
     let flips = 0;
     let last = 0;
@@ -191,8 +191,8 @@ describe('the jump into each short cut', () => {
 
 describe('what is left showing above a tree well', () => {
   it('is there for two of the four, not the same thing twice, and the same every time for a play', () => {
-    const a = wells(new HeliDropSim(HELI_ROAD_SEED));
-    const b = wells(new HeliDropSim(HELI_ROAD_SEED));
+    const a = wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED));
+    const b = wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED));
     const tells = a.victims.filter((v) => v.tell);
     expect(tells).toHaveLength(ROAD_RUN.wells.tells);
     expect(new Set(tells.map((v) => v.tell)).size).toBe(tells.length);
@@ -200,13 +200,13 @@ describe('what is left showing above a tree well', () => {
     expect(b.victims.map((v) => v.tell ?? null)).toEqual(a.victims.map((v) => v.tell ?? null));
     // Across plays every kind turns up.
     const kinds = new Set<string>();
-    for (let attempt = 0; attempt < 8; attempt++) for (const v of wells(new HeliDropSim(HELI_ROAD_SEED, { attempt })).victims) if (v.tell) kinds.add(v.tell);
+    for (let attempt = 0; attempt < 8; attempt++) for (const v of wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED, { attempt })).victims) if (v.tell) kinds.add(v.tell);
     expect([...kinds].sort()).toEqual(['board', 'hand', 'skis']);
     // As many squirrels in the timber as there were.
   });
 
   it('marks them for Moxie when she comes within sight of it, and nobody else from the same way off', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const p = wells(sim);
     driveOut(sim);
     expect(p.phase).toBe('rescue');
@@ -248,7 +248,7 @@ describe('what is left showing above a tree well', () => {
       seen: (facing: { x: number; y: number }) => facing,
     } as unknown as PointViewHost;
     const view = new PointView(host);
-    const p = wells(new HeliDropSim(HELI_ROAD_SEED));
+    const p = wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED));
     p.phase = 'rescue';
     p.inSight = true;
     p.spotted = true;
@@ -345,7 +345,7 @@ describe('the light snow the sled drives into', () => {
   });
 
   it('is on the road’s own readout too: a gauge of the sled’s top speed with a head that grows as it pulls', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const r = sim.hd.road as RoadState;
     let pulled = 0;
     let html = '';
@@ -355,7 +355,7 @@ describe('the light snow the sled drives into', () => {
         sim.setSnowmobileControls(roadPilot(sim.state.player.pos, m.heading, m.speed, 1, 1));
         if (r.accel > pulled) {
           pulled = r.accel;
-          html = roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: HELI_ROAD_SEED, playingMoxie: false } as unknown as App);
+          html = roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: SNOWMOBILE_ROAD_SEED, playingMoxie: false } as unknown as App);
         }
       }
       sim.step(1 / 30);
@@ -442,7 +442,7 @@ describe('Moxie thrown off the sled', () => {
     }
   };
   const start = (): HeliDropSim => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     sim.skipScene();
     return sim;
   };
@@ -477,7 +477,7 @@ describe('Moxie thrown off the sled', () => {
     expect(dist(sim.state.moxie.pos, sim.state.player.pos)).toBeLessThan(1);
     expect(r.chase).toBeNull();
     expect(sim.state.phase).not.toBe('debrief');
-    expect(roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: HELI_ROAD_SEED, playingMoxie: false } as unknown as App)).toMatch(/data-moxie-falls="1"/);
+    expect(roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: SNOWMOBILE_ROAD_SEED, playingMoxie: false } as unknown as App)).toMatch(/data-moxie-falls="1"/);
   }, 60_000);
 
   it('will not ride after the third fall until she has treed three squirrels, and the clock runs meanwhile', () => {
@@ -495,7 +495,7 @@ describe('Moxie thrown off the sled', () => {
     expect(s.control.owner).toBe('moxie');
     expect(s.moxie.aboard).toBe(false);
     expect(sim.characterSwitchBlock()).toMatch(/squirrels/);
-    expect(roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: HELI_ROAD_SEED, playingMoxie: true } as unknown as App)).toMatch(/data-moxie-chase="0"/);
+    expect(roadHud({ heli: sim, sim, controllerActive: false, padHud: false, touch: false, seed: SNOWMOBILE_ROAD_SEED, playingMoxie: true } as unknown as App)).toMatch(/data-moxie-chase="0"/);
     const left = (sim.hd.point as PointState).left;
     const sled = { ...s.player.pos };
     const hunt = sim.hd.hunt!;
@@ -545,7 +545,7 @@ describe('Moxie thrown off the sled', () => {
       slow.step(1 / 30);
     }
     expect(r.falls).toBe(0);
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     driveOut(sim);
     expect((sim.hd.road as RoadState).falls).toBeLessThanOrEqual(1);
     expect(sim.hd.stage).toBe('descent');
@@ -588,7 +588,7 @@ describe('the fast sled under two thumbs', () => {
 
 describe('squirrels along the valley road', () => {
   it('are many, live in the timber both sides of the road, and are the same every play of a seed', () => {
-    const a = new HeliDropSim(HELI_ROAD_SEED);
+    const a = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     a.skipScene();
     a.step(1 / 30);
     const hunt = a.hd.hunt!;
@@ -598,14 +598,14 @@ describe('squirrels along the valley road', () => {
     expect(sides.every((f) => f.d > ROAD.packed)).toBe(true);
     const spread = new Set(sides.map((f) => Math.floor(f.s / 2000)));
     expect(spread.size).toBeGreaterThan(5);
-    const b = new HeliDropSim(HELI_ROAD_SEED);
+    const b = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     b.skipScene();
     b.step(1 / 30);
     expect(b.hd.hunt!.squirrels.map((q) => q.home)).toEqual(hunt.squirrels.map((q) => q.home));
   });
 
   it('bolt from the sled for a tree on their own side, sit out on the road now and then and dart off it, and come down once it has gone', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     sim.skipScene();
     const s = sim.state;
     const r = sim.hd.road as RoadState;

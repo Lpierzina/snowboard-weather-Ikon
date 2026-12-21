@@ -58,8 +58,9 @@ try {
   const chase = () => game(() => window.__powderhounds.fieldPerformance.chase);
 
   await page.locator('#start-patrol').click();
+  // A scenario's card plays it in one click; the one already dealt is opened with the board's own button.
   if ((await game(() => window.__powderhounds.state.seed)) !== seed) await page.locator(`.seed[data-seed="${seed}"]`).click();
-  await page.locator('.overlay--board [data-act="close-overlay"]').click();
+  else await page.locator('.overlay--board [data-act="close-overlay"]').click();
   await page.locator(`[data-act="tour-preset"][data-id="${seed.startsWith('HOURGLASS') ? 'ridge-homeward' : 'homeward'}"]`).click();
   for (const act of ['tour-meet', 'tour-beacons', 'tour-lead-out']) await page.locator(`[data-act="${act}"]`).click();
   await until(() => window.__powderhounds.state.phase === 'tour' && window.__powderhounds.view === 'field');

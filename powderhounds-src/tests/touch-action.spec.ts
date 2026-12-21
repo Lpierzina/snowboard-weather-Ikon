@@ -6,7 +6,7 @@ import type { App } from '../src/app/app';
 import { DayOffStore } from '../src/app/day-off-store';
 import { layoutOf } from '../src/app/touch';
 import { HeliDropSim } from '../src/sim/heli-drop';
-import { HELI_DROP_SEED, HELI_MOXIE_SEED, HELI_POINT_SEED, HELI_ROAD_SEED } from '../src/sim/scenario';
+import { HELI_DROP_SEED, HELI_MOXIE_SEED, HELI_POINT_SEED, SNOWMOBILE_ROAD_SEED } from '../src/sim/scenario';
 import { dayOffPanel, dayOffPanelNeeded } from '../src/ui/day-off-panels';
 import { heliLine, heliPanel, heliPanelNeeded } from '../src/ui/heli-panels';
 import { TOUCH_TOASTS, party, toasts } from '../src/ui/panels';
@@ -22,11 +22,11 @@ describe('a heli day’s panel under a finger', () => {
     expect(guided.hd.stage).toBe('helipad');
     expect(heliPanelNeeded(guided)).toBe(true);
 
-    const road = new HeliDropSim(HELI_ROAD_SEED);
+    const road = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     // A scene has the screen to itself.
     expect(road.hd.road?.scene).toBeTruthy();
     expect(heliPanelNeeded(road)).toBe(false);
-    expect(heliPanel(appFor(road, true, HELI_ROAD_SEED), true)).toBe('');
+    expect(heliPanel(appFor(road, true, SNOWMOBILE_ROAD_SEED), true)).toBe('');
     road.skipScene();
     road.step(1 / 30);
     expect(heliPanelNeeded(road)).toBe(false);
@@ -69,13 +69,13 @@ describe('a heli day’s panel under a finger', () => {
   });
 
   it('counts what matters in each part of the day', () => {
-    const road = new HeliDropSim(HELI_ROAD_SEED);
+    const road = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     road.skipScene();
     road.step(1 / 30);
-    expect(heliLine(appFor(road, true, HELI_ROAD_SEED))).toMatch(/^\d+% of the way to the Wild Mountain · jumps 0$/);
+    expect(heliLine(appFor(road, true, SNOWMOBILE_ROAD_SEED))).toMatch(/^\d+% of the way to the Wild Mountain · jumps 0$/);
     // On the road the bar over the picture has it all: folded, the panel is not drawn at all.
-    expect(heliPanel(appFor(road, true, HELI_ROAD_SEED), false)).toBe('');
-    expect(heliPanel(appFor(road, true, HELI_ROAD_SEED), true)).toContain('heli__body');
+    expect(heliPanel(appFor(road, true, SNOWMOBILE_ROAD_SEED), false)).toBe('');
+    expect(heliPanel(appFor(road, true, SNOWMOBILE_ROAD_SEED), true)).toContain('heli__body');
 
     const point = new HeliDropSim(HELI_POINT_SEED);
     loadUp(point);
@@ -122,8 +122,8 @@ describe('First Tracks under a finger', () => {
 });
 
 describe('choosing who to play with a finger', () => {
-  const sim = new HeliDropSim(HELI_ROAD_SEED);
-  const app = appFor(sim, true, HELI_ROAD_SEED);
+  const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
+  const app = appFor(sim, true, SNOWMOBILE_ROAD_SEED);
 
   it('makes the Lead’s card and Moxie’s the buttons, and marks the one in play', () => {
     const html = party(app, { pin: null, press: false, play: 'lead', locked: null });

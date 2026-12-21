@@ -10,14 +10,14 @@ import { HeliDropSim, SQUIRREL_EARSHOT } from '../src/sim/heli-drop';
 import {
   NO_SENSE, POINT, compassWords, friendHints, markFound, scentOf, signalLeft, stepSignals, stormAt, type PointState, type PointWorld, type Victim,
 } from '../src/sim/point-rescue';
-import { HELI_ROAD_SEED } from '../src/sim/scenario';
+import { SNOWMOBILE_ROAD_SEED } from '../src/sim/scenario';
 import { roadPilot } from '../src/sim/valley-road';
 import { ScentMemory, scentHudModel } from '../src/ui/scent-hud';
 
 const FRAME = 1 / 30;
 const FLAT: PointWorld = { slope: () => ({ fall: { x: 0, y: 1 } }) } as unknown as PointWorld;
 const wells = (sim: HeliDropSim): PointState => sim.hd.point as PointState;
-const four = (): Victim[] => wells(new HeliDropSim(HELI_ROAD_SEED)).victims.map((v) => ({ ...v, pos: { ...v.pos }, hole: { ...v.hole } }));
+const four = (): Victim[] => wells(new HeliDropSim(SNOWMOBILE_ROAD_SEED)).victims.map((v) => ({ ...v, pos: { ...v.pos }, hole: { ...v.hole } }));
 
 describe('a value eased toward a target', () => {
   it('gets there and stays there, however the frames fall', () => {
@@ -117,7 +117,7 @@ describe('the riders who are out point to their friends', () => {
   });
 
   it('happens in the tree wells: a rider dug out tells the crew where a friend was, and her ears go from people to squirrels', () => {
-    const sim = new HeliDropSim(HELI_ROAD_SEED);
+    const sim = new HeliDropSim(SNOWMOBILE_ROAD_SEED);
     const s = sim.state;
     const p = wells(sim);
     const stage = sim.hd.stage;

@@ -457,6 +457,9 @@ export class Hud {
       case 'restart':
         app.restart(d.seed ?? app.seed);
         break;
+      case 'play-scenario':
+        app.playScenario(d.seed ?? app.seed);
+        break;
       case 'pad-guest':
         app.cycleGuest(d.dir === '-1' ? -1 : 1);
         break;

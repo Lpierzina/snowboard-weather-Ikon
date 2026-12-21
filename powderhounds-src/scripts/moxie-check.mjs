@@ -256,8 +256,9 @@ async function verify() {
   };
 
   await click('#start-patrol');
+  // A scenario's card plays it in one click; the one already dealt is opened with the board's own button.
   if ((await state()).seed !== seed) await click(`.seed[data-seed="${seed}"]`);
-  await click('.overlay--board [data-act="close-overlay"]');
+  else await click('.overlay--board [data-act="close-overlay"]');
   if (rescue) {
     // Test-only setup: play the real opening and respond to its original avalanche.
     // The scenario truth stays inside the dev harness and is never part of the production UI.

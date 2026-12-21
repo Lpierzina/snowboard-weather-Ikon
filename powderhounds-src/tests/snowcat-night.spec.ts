@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CAT_ROAD, CAT_ROAD_LINE, catRoadGap } from '../src/sim/cat-road';
 import { dist, polylineLength } from '../src/sim/geometry';
 import { HeliDropSim, catPointState } from '../src/sim/heli-drop';
-import { HELI_CAT_SEED, HELI_ROAD_SEED, SCENARIOS, isCatDay } from '../src/sim/scenario';
+import { SNOWCAT_NIGHT_SEED, SNOWMOBILE_ROAD_SEED, SCENARIOS, isCatDay } from '../src/sim/scenario';
 import {
   CAT_NIGHT, CAT_SCENES, catCold, catGroundShut, catNightWorld, catPilot, catRoadDown, catRoadUp, catStorm, driftAt, newCatNight, plantDrifts, stepCatNight,
   type CatNightState,
@@ -38,7 +38,7 @@ function worldFor(sim: HeliDropSim) {
 
 /** Play the night through on the scenario's own pilot. `rescue`: whether the game's Lead and Tomas work the slide, or nobody does. */
 function play(attempt: number, rescue: boolean, until: (sim: HeliDropSim) => boolean = () => false): { sim: HeliDropSim; seconds: number; blocked: number; lowestMoxie: number } {
-  const sim = new HeliDropSim(HELI_CAT_SEED, { attempt });
+  const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED, { attempt });
   const hd = sim.hd;
   const s = sim.state;
   const c = hd.cat as CatNightState;
@@ -60,15 +60,15 @@ function play(attempt: number, rescue: boolean, until: (sim: HeliDropSim) => boo
 describe('the Snowcat Night: the board and the start', () => {
   it('is on the board before the road chapters', () => {
     const seeds = SCENARIOS.map((x) => x.seed);
-    expect(seeds).toContain(HELI_CAT_SEED);
-    expect(seeds.indexOf(HELI_CAT_SEED)).toBe(seeds.indexOf(HELI_ROAD_SEED) - 1);
-    expect(isCatDay(HELI_CAT_SEED)).toBe(true);
-    expect(isCatDay(HELI_ROAD_SEED)).toBe(false);
-    expect(SCENARIOS.find((x) => x.seed === HELI_CAT_SEED)?.label).toMatch(/Snowcat Night/);
+    expect(seeds).toContain(SNOWCAT_NIGHT_SEED);
+    expect(seeds.indexOf(SNOWCAT_NIGHT_SEED)).toBe(seeds.indexOf(SNOWMOBILE_ROAD_SEED) - 1);
+    expect(isCatDay(SNOWCAT_NIGHT_SEED)).toBe(true);
+    expect(isCatDay(SNOWMOBILE_ROAD_SEED)).toBe(false);
+    expect(SCENARIOS.find((x) => x.seed === SNOWCAT_NIGHT_SEED)?.label).toMatch(/Snowcat Night/);
   });
 
   it('starts in a blizzard in the dark on the road at the foot of the Wild Mountain, the Lead driving, Tomas and Moxie in the back', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const { hd, state: s } = sim;
     const c = hd.cat as CatNightState;
     expect(hd.stage).toBe('cat-up');
@@ -89,13 +89,13 @@ describe('the Snowcat Night: the board and the start', () => {
   });
 
   it('is the same night every time it is played, and a different slide on the next attempt', () => {
-    const a = catPointState(HELI_CAT_SEED, 0);
-    const b = catPointState(HELI_CAT_SEED, 0);
-    const other = catPointState(HELI_CAT_SEED, 1);
+    const a = catPointState(SNOWCAT_NIGHT_SEED, 0);
+    const b = catPointState(SNOWCAT_NIGHT_SEED, 0);
+    const other = catPointState(SNOWCAT_NIGHT_SEED, 1);
     expect(a.site.centre).toEqual(b.site.centre);
     expect(a.victims.map((v) => v.hole)).toEqual(b.victims.map((v) => v.hole));
     expect(other.victims.map((v) => v.hole)).not.toEqual(a.victims.map((v) => v.hole));
-    expect(plantDrifts(HELI_CAT_SEED, 0)).toEqual(plantDrifts(HELI_CAT_SEED, 0));
+    expect(plantDrifts(SNOWCAT_NIGHT_SEED, 0)).toEqual(plantDrifts(SNOWCAT_NIGHT_SEED, 0));
   });
 });
 
@@ -116,7 +116,7 @@ describe('the Snowcat Night: the East Road', () => {
   });
 
   it('has drifts across it, in the same places for a seed, none at the foot or the top', () => {
-    const drifts = plantDrifts(HELI_CAT_SEED, 0);
+    const drifts = plantDrifts(SNOWCAT_NIGHT_SEED, 0);
     expect(drifts.length).toBeGreaterThanOrEqual(8);
     const length = polylineLength(CAT_ROAD_LINE);
     for (const d of drifts) {
@@ -128,8 +128,8 @@ describe('the Snowcat Night: the East Road', () => {
   });
 
   it('goes home a different way: over the ridge under the summit and down the other side to the same valley road', () => {
-    const site = catPointState(HELI_CAT_SEED, 0).site;
-    const c = newCatNight(HELI_CAT_SEED, 0, site);
+    const site = catPointState(SNOWCAT_NIGHT_SEED, 0).site;
+    const c = newCatNight(SNOWCAT_NIGHT_SEED, 0, site);
     const up = catRoadUp(c.park);
     const down = catRoadDown(c.park);
     expect(dist(down[down.length - 1], CAT_ROAD.base)).toBeLessThan(1);
@@ -143,7 +143,7 @@ describe('the Snowcat Night: the East Road', () => {
 
 describe('the Snowcat Night: driving the machine', () => {
   const fresh = () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     return sim;
   };
@@ -203,8 +203,8 @@ describe('the Snowcat Night: driving the machine', () => {
   });
 
   it('on the steep the machine runs away with the blade up and the blade holds it', () => {
-    const site = catPointState(HELI_CAT_SEED, 0).site;
-    const c = newCatNight(HELI_CAT_SEED, 0, site);
+    const site = catPointState(SNOWCAT_NIGHT_SEED, 0).site;
+    const c = newCatNight(SNOWCAT_NIGHT_SEED, 0, site);
     c.leg = 'down';
     c.road = catRoadDown(c.park);
     const steep = { heightAt: (x: number) => -x * 0.75, depthAt: () => 0.2 };
@@ -271,7 +271,7 @@ describe('the Snowcat Night: the whole night', () => {
   }, 120_000);
 
   it('the scenes come in order: the road, the back of the machine, the slide, the night, waking in the back, the morning, the valley', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const seen: string[] = [];
     const c = sim.hd.cat as CatNightState;
     const world = worldFor(sim);
@@ -299,7 +299,7 @@ describe('the Snowcat Night: the whole night', () => {
   }, 120_000);
 
   it('a machine still on the road when the storm shuts the mountain stops where it is, and goes back down the road in the morning', () => {
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     const c = sim.hd.cat as CatNightState;
     openNight(sim);
     for (let t = 0; t < CAT_NIGHT.seconds + 5 && c.leg === 'up'; t += DT) sim.step(DT);
@@ -357,7 +357,7 @@ describe('the Snowcat Night: the scene camera', () => {
 describe('the Snowcat Night: the driver\u2019s seat', () => {
   it('is the camera the machine starts with, and the panel says how to swap it for the view from outside', () => {
     expect(SNOWCAT_CAMERAS[0]).toBe('cab');
-    const sim = new HeliDropSim(HELI_CAT_SEED);
+    const sim = new HeliDropSim(SNOWCAT_NIGHT_SEED);
     openNight(sim);
     const words = (over: object) => catPanel({ heli: sim, sim, layout: 'wide', ...over } as never, sim);
     expect(words({})).toMatch(/C swaps the driver\u2019s seat for the view from outside/);

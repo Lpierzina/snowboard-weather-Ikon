@@ -611,6 +611,16 @@ export class App {
     window.history.replaceState(null, '', url);
   }
 
+  /**
+   * A scenario card, on the scenario board or a results screen: one click deals that scenario and goes straight into
+   * it, with no stop at the board to open the operations map. The shift and the tours open on that map, as the
+   * board's own button does; the others are already on the snow.
+   */
+  playScenario(seed: string): void {
+    this.restart(seed);
+    if (this.overlay === 'stormboard') this.closeOverlay();
+  }
+
   saveSettings(patch: Partial<Settings>): void {
     if (patch.leadLook !== undefined) patch = { ...patch, leadLook: leadAppearanceOf(patch.leadLook) };
     if (patch.goggles !== undefined) patch = { ...patch, goggles: gogglesOf(patch.goggles) };
