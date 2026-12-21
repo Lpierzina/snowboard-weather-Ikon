@@ -156,3 +156,14 @@ export function catVeil(k: number, seated: boolean): number {
 export function catBlow(windKmh: number): number {
   return 60 + Math.max(0, windKmh) * 7.5;
 }
+
+/**
+ * How bright the light is for a photochromic goggle lens, 0 the dark to 1 full sun (characters/appearance.ts): a
+ * clear midday the brightest, a morning a little less, an ordinary day less again, and the dusk, the night and a
+ * storm (the scene's figure for its cloud and snow, 0..1) taking it away.
+ */
+export function lensGlare(light: Daylight | undefined, storm: number): number {
+  const day = light ? 0.82 + 0.18 * clamp01(light.noon) - 0.04 * clamp01(light.morning) : 0.9;
+  const k = day * (1 - 0.8 * clamp01(light?.dusk ?? 0)) * (1 - clamp01(light?.night ?? 0)) * (1 - 0.6 * clamp01(storm));
+  return clamp01(k);
+}

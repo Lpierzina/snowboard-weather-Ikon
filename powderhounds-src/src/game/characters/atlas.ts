@@ -2,7 +2,8 @@ import type Phaser from 'phaser';
 import { drawDog, type DogPose } from './dog-art';
 import { CHARACTER_ATLAS as A, DOG_CLIPS, RIDER_CLIPS, characterColor } from './manifest';
 import { directionAngle, directionIndex } from './pose';
-import { drawRider, type RiderFit, type RiderLook, type RiderPose } from './rider-art';
+import { drawRider, lookStamp, type RiderFit, type RiderLook, type RiderPose } from './rider-art';
+import { drawnAs, leadAppearance, type LeadAppearance } from './appearance';
 import type { RiderShape } from '../chase/rider-mesh';
 
 type Img = Phaser.GameObjects.Image;
@@ -112,7 +113,9 @@ export class CharacterAtlas {
     }
     // A vehicle can temporarily use a different Phaser texture on the very same Image.
     if (img.texture !== this.texture) img.setTexture(A.key, slot.id).setOrigin(OX, OY);
-    const state = `${look}/${gear.charAt(0)}/${pose}/${this.icon}/${this.reduced}`;
+    // The Lead's key names which Lead: a frame drawn as one is never shown as the other.
+    const who = lookStamp(look);
+    const state = `${who}/${gear.charAt(0)}/${pose}/${this.icon}/${this.reduced}`;
     if (slot.sample === this.time && slot.state === state) return;
     slot.sample = this.time;
     slot.state = state;
@@ -121,8 +124,8 @@ export class CharacterAtlas {
     const elapsed = Math.floor(this.time * fps + Number(slot.id) * 2.71);
     const frame = this.reduced ? first : first + (fraction === undefined ? elapsed % frames : Math.min(frames - 1, Math.floor(fraction * frames)));
     const edge = Math.round(lean * 10);
-    const stamp = this.icon ? `${look}/icon/${typeof look === 'number' ? Math.round(dir / 4) % 8 : 0}`
-      : `${look}/${gear}/${pose}/${dir}/${frame}/${edge}`;
+    const stamp = this.icon ? `${who}/icon/${typeof look === 'number' ? Math.round(dir / 4) % 8 : 0}`
+      : `${who}/${gear}/${pose}/${dir}/${frame}/${edge}`;
     if (slot.stamp === stamp) return;
     const began = performance.now();
     const c = this.texture.context;
@@ -198,11 +201,16 @@ function drawMapIcon(c: CanvasRenderingContext2D, look: Look, angle: number): vo
   }
 }
 
-const portraits = new Map<Look, string>();
+const portraits = new Map<string, string>();
 
-/** The HUD uses the same outfit, lighting and rig as the snowfield, cached across restarts. */
-export function characterPortrait(look: Look): string {
-  const cached = portraits.get(look);
+/**
+ * The HUD uses the same outfit, lighting and rig as the snowfield, cached across restarts. The Lead's portrait is
+ * of the Lead as chosen, or as `as` asks (the two cards on the title screen show both).
+ */
+export function characterPortrait(look: Look, as?: LeadAppearance): string {
+  if (look === 'lead' && as && as !== leadAppearance()) return drawnAs(as, () => characterPortrait(look));
+  const key = lookStamp(look);
+  const cached = portraits.get(key);
   if (cached) return cached;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 96;
@@ -217,6 +225,6 @@ export function characterPortrait(look: Look): string {
     drawRider(c, look, 'foot', Math.PI / 3, 'stand', 0, 0);
   }
   const url = `url(${canvas.toDataURL('image/png')})`;
-  portraits.set(look, url);
+  portraits.set(key, url);
   return url;
 }
