@@ -32,7 +32,7 @@ export interface Standing {
 }
 
 /** Which map a tree stands on, for how many of its trees are giants and how tall they grow. */
-export type TreeRegion = 'resort' | 'wild' | 'valley' | 'river';
+export type TreeRegion = 'resort' | 'wild' | 'valley' | 'river' | 'titan';
 
 /**
  * The giants in each map's timber: about `share` of its trees (of the kinds that grow giants, GIANT.families in
@@ -43,8 +43,8 @@ export type TreeRegion = 'resort' | 'wild' | 'valley' | 'river';
  * of them within `near` of its line.
  */
 export const GIANTS = {
-  share: { resort: 0.31, wild: 0.29, valley: 0.33, river: 0.33 },
-  grow: { resort: [1.5, 2], wild: [1.5, 3], valley: [1.5, 2], river: [1.5, 2] },
+  share: { resort: 0.31, wild: 0.29, valley: 0.33, river: 0.33, titan: 0.33 },
+  grow: { resort: [1.5, 2], wild: [1.5, 3], valley: [1.5, 2], river: [1.5, 2], titan: [1.6, 3] },
   spread: 0.35,
   spruceLine: [1.7, 2],
   hourglass: 0.55,

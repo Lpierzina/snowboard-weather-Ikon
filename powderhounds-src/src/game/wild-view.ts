@@ -6,16 +6,74 @@
 import type Phaser from 'phaser';
 import type { Vec } from '../sim/geometry';
 import { clamp } from '../sim/geometry';
-import { withRegion } from '../sim/region';
+import { withRegion, type RegionDebris, type RegionTerrain } from '../sim/region';
 import { LANDING_ZONES, LANDING_ZONE_IDS, WILD, WILD_PLAY, WILD_ROUTES, WILD_ROUTE_IDS, WILD_TERRAIN, inCouloir, onCouloirIce, wildDebris } from '../sim/wild-mountain';
-import { HUCK_BANDS, LETHAL_CLIFFS, WILD_DROPS } from '../sim/wild-hazards';
+import { HUCK_BANDS, LETHAL_CLIFFS, WILD_DROPS, type HuckBand, type LethalCliff, type WildDrop } from '../sim/wild-hazards';
 import { treeFrame } from './art/species';
 
 /** World units per ground pixel. Coarser than the resort's: the mountain is twice the size and seen from higher. */
 export const WILD_TEXEL = 4;
 /** World units per terrain sample. The painted ground is smoothed up from this. */
 const SAMPLE = 16;
-const KEY = 'wild-ground';
+
+/**
+ * What a big mountain brings to the Classic map: its terrain, its size, its lines and pads, what lies on its snow and
+ * what drops off it, the names on it, and anything of its own painted over the ground (a creek, a road, a lodge).
+ * The Wild Mountain and Titan Mountain are each one of these; nothing of one is drawn on the other.
+ */
+export interface MountainSpec {
+  key: string;
+  terrain: RegionTerrain;
+  size: { width: number; height: number };
+  play: { minX: number; maxX: number; minY: number; maxY: number };
+  /** A cast over the snow at a point: the couloir's polish, a creek's water. */
+  tint?(x: number, y: number, c: number[]): number[];
+  lines: readonly { line: readonly Vec[]; red: boolean }[];
+  pads: readonly { pos: Vec; pad: number; clear: number; name: string }[];
+  /** Painted over the ground after the lines and pads, in ground pixels (`k` world units each). */
+  paint?(ctx: CanvasRenderingContext2D, k: number): void;
+  debris(): readonly RegionDebris[];
+  cliffs: readonly LethalCliff[];
+  bands: readonly HuckBand[];
+  /** How a band is named on the map: a huck that wants a trick to land, or a steep landing to ride away from. */
+  bandName(h: HuckBand): string;
+  drops: readonly WildDrop[];
+  /** The names beyond the pads, cliffs and bands, with whether each shows on the close view. */
+  names(): readonly { text: string; at: Vec; major: boolean }[];
+}
+
+export const WILD_VIEW: MountainSpec = {
+  key: 'wild-ground',
+  terrain: WILD_TERRAIN,
+  size: WILD,
+  play: WILD_PLAY,
+  tint: (x, y, c) => {
+    let out = c;
+    if (inCouloir({ x, y })) out = mix(out, [120, 132, 156], 0.2);
+    // The ice at the couloir's foot: a hard blue-grey sheen where everything that slid down it has polished it.
+    if (onCouloirIce({ x, y })) out = mix(out, [158, 186, 214], 0.45);
+    return out;
+  },
+  lines: WILD_ROUTE_IDS.map((id) => ({ line: WILD_ROUTES[id].line, red: id === 'black-fang' })),
+  pads: LANDING_ZONE_IDS.map((id) => LANDING_ZONES[id]),
+  debris: wildDebris,
+  cliffs: LETHAL_CLIFFS,
+  bands: HUCK_BANDS,
+  bandName: (h) => `${h.name} · huck: trick to land`,
+  drops: WILD_DROPS,
+  names: () => {
+    const seen = new Set(LANDING_ZONE_IDS.map((id) => LANDING_ZONES[id].name));
+    const out: { text: string; at: Vec; major: boolean }[] = [];
+    for (const id of WILD_ROUTE_IDS) {
+      for (const stop of WILD_ROUTES[id].stops) {
+        if (seen.has(stop.name)) continue;
+        seen.add(stop.name);
+        out.push({ text: stop.name, at: stop.pos, major: false });
+      }
+    }
+    return out;
+  },
+};
 
 type Img = Phaser.GameObjects.Image;
 
@@ -38,8 +96,8 @@ const mix = (a: readonly number[], b: readonly number[], t: number): number[] =>
 
 /** A terrain sample: the snow's colour (shaded, under the timber, dimmer outside play), how lit the slope is, and
  *  whether it is rock. Rock is kept apart so its edges can be drawn sharp at the ground's own resolution. */
-function groundSample(x: number, y: number): { snow: number[]; lit: number; rock: boolean } {
-  const t = WILD_TERRAIN;
+function groundSample(spec: MountainSpec, x: number, y: number): { snow: number[]; lit: number; rock: boolean } {
+  const t = spec.terrain;
   const h = t.terrainHeight(x, y);
   const dx = (t.terrainHeight(x + SAMPLE, y) - t.terrainHeight(x - SAMPLE, y)) / (2 * SAMPLE);
   const dy = (t.terrainHeight(x, y + SAMPLE) - t.terrainHeight(x, y - SAMPLE)) / (2 * SAMPLE);
@@ -54,9 +112,7 @@ function groundSample(x: number, y: number): { snow: number[]; lit: number; rock
   if (forest > 0.05) c = mix(c, FOREST_FLOOR, clamp(forest, 0, 1) * 0.55);
   // A faint cool cast with height: the high snow is wind-polished, the valley softer.
   c = mix(c, [226, 236, 248], clamp((h - 2000) / 3000, 0, 1) * 0.25);
-  if (inCouloir({ x, y })) c = mix(c, [120, 132, 156], 0.2);
-  // The ice at the couloir's foot: a hard blue-grey sheen where everything that slid down it has polished it.
-  if (onCouloirIce({ x, y })) c = mix(c, [158, 186, 214], 0.45);
+  if (spec.tint) c = spec.tint(x, y, c);
   return { snow: c, lit, rock: t.inRock({ x, y }) };
 }
 
@@ -81,9 +137,10 @@ function path(ctx: CanvasRenderingContext2D, points: readonly Vec[], k: number):
   points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x / k, p.y / k) : ctx.lineTo(p.x / k, p.y / k)));
 }
 
-/** The whole ground of the Wild Mountain, one canvas, at WILD_TEXEL world units a pixel. */
-export function paintWildGround(): HTMLCanvasElement {
-  return withRegion(WILD_TERRAIN, () => {
+/** The whole ground of a big mountain, one canvas, at WILD_TEXEL world units a pixel. */
+export function paintWildGround(spec: MountainSpec = WILD_VIEW): HTMLCanvasElement {
+  return withRegion(spec.terrain, () => {
+    const WILD = spec.size;
     const cols = Math.ceil(WILD.width / SAMPLE);
     const rows = Math.ceil(WILD.height / SAMPLE);
     // Two coarse layers, smoothed up to the ground's resolution: the snow's colour, and the rock's share and light.
@@ -93,7 +150,7 @@ export function paintWildGround(): HTMLCanvasElement {
     const rockData = rock.ctx.createImageData(cols, rows);
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
-        const g = groundSample((i + 0.5) * SAMPLE, (j + 0.5) * SAMPLE);
+        const g = groundSample(spec, (i + 0.5) * SAMPLE, (j + 0.5) * SAMPLE);
         const o = (j * cols + i) * 4;
         snowData.data[o] = g.snow[0];
         snowData.data[o + 1] = g.snow[1];
@@ -124,7 +181,7 @@ export function paintWildGround(): HTMLCanvasElement {
     const px = big.ctx.getImageData(0, 0, w, hgt);
     const rk = rockBig.ctx.getImageData(0, 0, w, hgt).data;
     const d = px.data;
-    const p = WILD_PLAY;
+    const p = spec.play;
     for (let j = 0; j < hgt; j++) {
       const wy = (j + 0.5) * k;
       for (let i = 0; i < w; i++) {
@@ -164,18 +221,16 @@ export function paintWildGround(): HTMLCanvasElement {
     // The lines, faint, as a guide's map marks them: the couloir in red, the rest in blue.
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const id of WILD_ROUTE_IDS) {
-      const r = WILD_ROUTES[id];
+    for (const r of spec.lines) {
       ctx.setLineDash([10, 8]);
-      ctx.strokeStyle = id === 'black-fang' ? 'rgba(170, 40, 50, 0.45)' : 'rgba(40, 90, 160, 0.35)';
+      ctx.strokeStyle = r.red ? 'rgba(170, 40, 50, 0.45)' : 'rgba(40, 90, 160, 0.35)';
       ctx.lineWidth = 3;
       path(ctx, r.line, k);
       ctx.stroke();
     }
     ctx.setLineDash([]);
     // Landing zones: a trodden pad with its H, ringed by the clear area the pilot needs.
-    for (const id of LANDING_ZONE_IDS) {
-      const lz = LANDING_ZONES[id];
+    for (const lz of spec.pads) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
       ctx.beginPath();
       ctx.arc(lz.pos.x / k, lz.pos.y / k, lz.pad / k, 0, Math.PI * 2);
@@ -195,13 +250,14 @@ export function paintWildGround(): HTMLCanvasElement {
       ctx.textBaseline = 'middle';
       ctx.fillText('H', lz.pos.x / k, lz.pos.y / k + 1);
     }
+    spec.paint?.(ctx, k);
     return big.canvas;
   });
 }
 
 /** The downed timber, the cliffs' lips and the small drops, on a graphics layer over the painted ground. */
-function drawHazards(g: Phaser.GameObjects.Graphics): void {
-  for (const d of wildDebris()) {
+function drawHazards(g: Phaser.GameObjects.Graphics, spec: MountainSpec): void {
+  for (const d of spec.debris()) {
     if (d.kind === 'rock') {
       g.fillStyle(0x5d5a5e, 1);
       g.fillCircle(d.a.x, d.a.y, d.r);
@@ -221,7 +277,7 @@ function drawHazards(g: Phaser.GameObjects.Graphics): void {
     g.lineStyle(d.r * 0.7, 0xf2f6fb, buried ? 0.7 : 0.85);
     g.lineBetween(d.a.x, d.a.y - d.r * 0.35, d.b.x, d.b.y - d.r * 0.35);
   }
-  for (const c of LETHAL_CLIFFS) {
+  for (const c of spec.cliffs) {
     // The lip in dark rock with red ticks pointing over the drop: readable at any zoom and in any weather.
     g.lineStyle(7, 0x1c1a20, 0.9);
     g.strokePoints(c.edge as Vec[], false);
@@ -238,7 +294,7 @@ function drawHazards(g: Phaser.GameObjects.Graphics): void {
       }
     }
   }
-  for (const h of HUCK_BANDS) {
+  for (const h of spec.bands) {
     // A band to huck: the lip in amber over dark rock, with amber ticks down the face: a drop, not a death.
     g.lineStyle(7, 0x1c1a20, 0.85);
     g.strokePoints(h.edge as Vec[], false);
@@ -246,7 +302,7 @@ function drawHazards(g: Phaser.GameObjects.Graphics): void {
     g.strokePoints(h.edge as Vec[], false);
     for (let i = 0; i < h.edge.length - 1; i += 2) g.lineBetween(h.edge[i].x, h.edge[i].y, h.edge[i].x + h.toward.x * 12, h.edge[i].y + h.toward.y * 12);
   }
-  for (const d of WILD_DROPS) {
+  for (const d of spec.drops) {
     // A small drop: an amber bar across its lip, as wide as the step, with a chevron pointing down it.
     const ax = { x: d.forward.y, y: -d.forward.x };
     const half = d.width * 0.8;
@@ -259,8 +315,8 @@ function drawHazards(g: Phaser.GameObjects.Graphics): void {
 }
 
 /** A small overview of the Wild Mountain, for the minimap. */
-export function wildMinimap(ground: HTMLCanvasElement, width = 160): HTMLCanvasElement {
-  const height = Math.round((width * WILD.height) / WILD.width);
+export function wildMinimap(ground: HTMLCanvasElement, width = 160, size: { width: number; height: number } = WILD): HTMLCanvasElement {
+  const height = Math.round((width * size.height) / size.width);
   const m = canvas(width, height);
   m.ctx.imageSmoothingEnabled = true;
   m.ctx.drawImage(ground, 0, 0, width, height);
@@ -295,7 +351,7 @@ export class WildView {
   buildMs = 0;
   minimap: HTMLCanvasElement | null = null;
 
-  constructor(private readonly host: WildViewHost) {}
+  constructor(private readonly host: WildViewHost, readonly spec: MountainSpec = WILD_VIEW) {}
 
   get built(): boolean {
     return this.ground !== null;
@@ -305,12 +361,14 @@ export class WildView {
     if (this.ground) return;
     const began = performance.now();
     const { scene } = this.host;
-    const art = paintWildGround();
-    this.minimap = wildMinimap(art);
+    const spec = this.spec;
+    const KEY = spec.key;
+    const art = paintWildGround(spec);
+    this.minimap = wildMinimap(art, 160, spec.size);
     if (scene.textures.exists(KEY)) scene.textures.remove(KEY);
     scene.textures.addCanvas(KEY, art);
     this.ground = scene.add.image(0, 0, KEY).setOrigin(0, 0).setScale(WILD_TEXEL).setDepth(this.host.groundDepth);
-    for (const p of WILD_TERRAIN.scenery()) {
+    for (const p of spec.terrain.scenery()) {
       const name = p.kind === 'old-spruce' ? 'old-spruce' : p.kind === 'spruce' ? treeFrame(p.pos, p.variant) : `${p.kind}-${p.variant % 2}`;
       const img = this.host.sprite(name, p.pos.x, p.pos.y);
       img.setScale(img.scaleX * p.scale);
@@ -320,7 +378,7 @@ export class WildView {
     // What lies on the snow and stands out of it: the downed timber, the lip of each lethal cliff with ticks toward
     // the drop, and the small drops on the lines. Drawn once, where the rules put them and as large as they are.
     this.hazards = scene.add.graphics().setDepth(this.host.groundDepth + 1);
-    drawHazards(this.hazards);
+    drawHazards(this.hazards, spec);
     // Live marks over the painted ground: a landing zone the weather has closed, and the next stop on the line.
     this.marks = scene.add.graphics().setDepth(this.host.markDepth);
     const name = (text: string, at: Vec, major: boolean): void => {
@@ -330,17 +388,10 @@ export class WildView {
         .setDepth(this.host.labelDepth);
       this.names.push({ text: t, at, major });
     };
-    for (const id of LANDING_ZONE_IDS) name(LANDING_ZONES[id].name, LANDING_ZONES[id].pos, true);
-    for (const c of LETHAL_CLIFFS) name(`${c.name} · cliff`, c.edge[Math.floor(c.edge.length / 2)], false);
-    for (const h of HUCK_BANDS) name(`${h.name} · huck: trick to land`, h.edge[Math.floor(h.edge.length / 2)], false);
-    const seen = new Set(LANDING_ZONE_IDS.map((id) => LANDING_ZONES[id].name));
-    for (const id of WILD_ROUTE_IDS) {
-      for (const stop of WILD_ROUTES[id].stops) {
-        if (seen.has(stop.name)) continue;
-        seen.add(stop.name);
-        name(stop.name, stop.pos, false);
-      }
-    }
+    for (const lz of spec.pads) name(lz.name, lz.pos, true);
+    for (const c of spec.cliffs) name(`${c.name} · cliff`, c.edge[Math.floor(c.edge.length / 2)], false);
+    for (const h of spec.bands) name(spec.bandName(h), h.edge[Math.floor(h.edge.length / 2)], false);
+    for (const n of spec.names()) name(n.text, n.at, n.major);
     this.buildMs = performance.now() - began;
   }
 
@@ -407,6 +458,6 @@ export class WildView {
     this.names = [];
     this.ground = null;
     this.minimap = null;
-    if (this.host.scene.textures.exists(KEY)) this.host.scene.textures.remove(KEY);
+    if (this.host.scene.textures.exists(this.spec.key)) this.host.scene.textures.remove(this.spec.key);
   }
 }

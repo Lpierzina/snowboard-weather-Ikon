@@ -4,6 +4,8 @@
 
 import { RIVER, riverHeight } from '../../sim/river-road';
 import { RIVER_DRAPE, buildRiverField, buildRiverStanding, buildRiverStructures, paintRiverSurface } from './river-site';
+import { TITAN_DRAPE, buildTitanField, buildTitanStanding, buildTitanStructures, paintTitanSurface } from './titan-site';
+import { TITAN, TITAN_TERRAIN } from '../../sim/titan-mountain';
 import { WORLD } from '../../sim/resort';
 import type { Prop } from '../../sim/scenery';
 import { terrainHeight } from '../../sim/terrain-height';
@@ -68,7 +70,7 @@ export interface Chase {
   buildMs: number;
 }
 
-export type ChaseRegion = 'resort' | 'wild' | 'valley' | 'river';
+export type ChaseRegion = 'resort' | 'wild' | 'valley' | 'river' | 'titan';
 
 /** What a mountain brings to its follow camera: its ground, its trees, its solids and its painted snow. */
 interface ChaseSite {
@@ -115,6 +117,15 @@ const SITES: Record<ChaseRegion, ChaseSite> = {
     drape: VALLEY_DRAPE,
     world: VALLEY,
     ground: valleyHeight,
+  },
+  titan: {
+    field: buildTitanField,
+    standing: () => buildTitanStanding(),
+    structures: (field) => buildTitanStructures(field),
+    decal: paintTitanSurface,
+    drape: TITAN_DRAPE,
+    world: TITAN,
+    ground: TITAN_TERRAIN.terrainHeight,
   },
   river: {
     field: buildRiverField,

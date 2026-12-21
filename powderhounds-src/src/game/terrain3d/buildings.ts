@@ -9,8 +9,9 @@
 // Walls, roofs, lit doors and windows are the shell. Trim, frames, brackets and fittings are fine work, filed
 // per building so a view can leave them out from far away.
 
-import type { BuildingPlan, Entrance, GroundAt, Rect, Side, TerminalPlan } from '../../sim/buildings';
+import type { Entrance, EntranceKind, GroundAt, PlanShape, Rect, Side, TerminalPlan } from '../../sim/buildings';
 import { APRON, BUILDING_PLANS, SIDE_NORMAL, doorCentre, entranceApron, floorLevel, massRect, sillLevel } from '../../sim/buildings';
+import { TITAN_BUILDINGS, type TitanBuilding } from '../../sim/titan-mountain';
 import { PAL } from '../art/palette';
 import { CABLE_OFFSET } from './lift-model';
 import type { Point, RGB, SolidMesh } from './mesh';
@@ -126,7 +127,7 @@ class Site {
 
   constructor(
     readonly mesh: SolidMesh,
-    readonly plan: BuildingPlan,
+    readonly plan: PlanShape,
     readonly ground: GroundAt,
     private readonly shadows: StructureShadow[],
     private readonly lights: StructureLight[],
@@ -485,6 +486,111 @@ export function raiseBuildings(mesh: SolidMesh, ground: GroundAt, shadows: Struc
     const build = RAISE[plan.id];
     if (!build) continue;
     mesh.structure(plan.id, plan.anchor.x, plan.anchor.y, DETAIL_REACH, () => build(new Site(mesh, plan, ground, shadows, lights)));
+  }
+}
+
+const titanDoor = (kind: EntranceKind, side: Side, at: number, width: number, height: number, mass = 0): Entrance => ({ kind, mass, side, at, width, height, node: null });
+
+/**
+ * A building of Titan Lodge as masses and doors, on the footprint the rules wall in. Its height to the ridge is the
+ * rules' `h`, two thirds of it wall. The lodge crosses its long hall with a gable toward the slope, as the resort's
+ * does, its door under the gable's window; the first aid station's door faces the pad a patient is carried from;
+ * the barn's is wide and tall enough for the snowcat.
+ */
+export function titanPlan(b: TitanBuilding): PlanShape {
+  const wall = Math.round(b.h * 0.66);
+  const rise = b.h - wall;
+  const hall = { dx: 0, dy: 0, w: b.w, d: b.d, wall, rise, ridge: 'x' as const };
+  const plan = (masses: PlanShape['masses'], entrances: PlanShape['entrances']): PlanShape => ({
+    id: b.id,
+    name: b.name,
+    anchor: b.pos,
+    footprint: { minX: b.pos.x - b.w / 2, maxX: b.pos.x + b.w / 2, minY: b.pos.y - b.d / 2, maxY: b.pos.y + b.d / 2 },
+    masses,
+    entrances,
+  });
+  switch (b.id) {
+    case 'lodge':
+      return plan(
+        [hall, { dx: 0, dy: 0, w: 60, d: b.d, wall, rise: rise + 14, ridge: 'y' }],
+        [titanDoor('main', 'south', 0, 40, 66, 1), titanDoor('main', 'east', 0, 30, 64)],
+      );
+    case 'first-aid':
+      return plan([{ ...hall, ridge: 'y' }], [titanDoor('medical', 'east', 0, 30, 64), titanDoor('main', 'south', 0, 26, 62)]);
+    default:
+      return plan([{ ...hall, ridge: 'y' }], [titanDoor('service', 'south', 0, 58, 60)]);
+  }
+}
+
+function titanLodge(site: Site): void {
+  const [slope, pad] = site.plan.entrances;
+  const hall = site.plan.masses[0];
+  site.raise(0, { siding: TIMBER, footing: STONE_DARK, trim: TIMBER_DARK, eave: 6 });
+  site.raise(1, { siding: TIMBER_LIGHT, footing: STONE_DARK, trim: TIMBER_DARK, eave: 6, rake: [4, 4] });
+  site.doorway(slope, GLAZED);
+  site.doorway(pad, { ...GLAZED, canopy: 10, lamps: [1] });
+  // The cross gable's window over the door: lit, so the lodge is found from the top of the tree line.
+  const eave = site.floor + hall.wall;
+  const front = site.wall(1, 'south');
+  const a = site.along('south', 0);
+  const rise = site.plan.masses[1].rise;
+  front.shape([[a - 22, eave + 4], [a + 22, eave + 4], [a, eave + rise - 6]], 2, GLASS, 0.85);
+  site.mesh.detail(() => {
+    front.shape([[a - 26, eave + 1.5], [a + 26, eave + 1.5], [a, eave + rise - 1]], 1.1, TIMBER_DARK);
+    front.panel(a - 1.1, a + 1.1, eave + 4, eave + rise - 6, 2.8, TIMBER_DARK);
+    // The name board under the window.
+    if (site.floor + slope.height + 22 < eave) front.panel(a - 24, a + 24, site.floor + slope.height + 13, site.floor + slope.height + 21, 1.6, CREAM, 0.3);
+  });
+  // A row of lit windows down each long wall, and the gable ends.
+  for (const side of ['south', 'north'] as const) {
+    for (const at of [-58, -42, 42, 58]) site.window(0, side, at, 12, 24, 26, TIMBER_DARK);
+  }
+  site.window(0, 'west', 0, 20, 26, 28, TIMBER_DARK);
+  for (const at of [-26, 26]) site.window(0, 'east', at, 14, 26, 26, TIMBER_DARK);
+  site.stack(0, -52, -12, 14, 12, 24, STONE);
+}
+
+function titanAid(site: Site): void {
+  const [receiving, walkIn] = site.plan.entrances;
+  const m = site.plan.masses[0];
+  const r = site.rect(0);
+  site.raise(0, { siding: AID_WHITE, footing: STONE, trim: TEAL_DARK, band: TEAL, bandGlow: 0.12, eave: 5, rake: [4, 4] });
+  site.doorway(receiving, { leaf: LAMP, glow: 0.9, frame: TEAL, frameGlow: 0.3, kick: AID_WHITE, canopy: 10, canopyEdge: TEAL_DARK, lamps: [1] });
+  site.doorway(walkIn, { leaf: GLASS, glow: 0.85, frame: TEAL_DARK, kick: TEAL_DARK, canopy: 8, canopyEdge: TEAL_DARK, lamps: [] });
+  const eave = site.floor + m.wall;
+  // The teal plus on both gables, and a red beacon on the ridge for flat light.
+  for (const side of ['south', 'north'] as const) {
+    const wall = site.wall(0, side);
+    const a = site.along(side, 0);
+    wall.panel(a - 3, a + 3, eave + 3, eave + 17, 1.6, TEAL, 0.35);
+    wall.panel(a - 7, a + 7, eave + 7, eave + 13, 1.6, TEAL, 0.35);
+  }
+  site.window(0, 'west', 0, 18, 26, 26, TEAL_DARK);
+  site.window(0, 'north', 0, 16, 26, 26, TEAL_DARK);
+  const top = eave + m.rise + 6;
+  site.mesh.box((r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2, 5, 5, top - 1, top + 6, RED, 0.9, false);
+}
+
+function catBarn(site: Site): void {
+  const [bay] = site.plan.entrances;
+  site.raise(0, { siding: HUT_RED, gable: HUT_GABLE, footing: STONE_DARK, trim: TIMBER_DARK, eave: 6, rake: [5, 5] });
+  // The bay door: timber, unlit, with an amber lamp over it for the cat coming up the road at dusk.
+  site.doorway(bay, { leaf: TIMBER_DARK, glow: 0, frame: TIMBER, canopy: 0, lamps: [1] });
+  const south = site.wall(0, 'south');
+  const c = doorCentre(site.plan, bay).x;
+  south.panel(c - 8, c + 8, site.floor + bay.height + 4, site.floor + bay.height + 10, 2.4, AMBER, 0.6);
+  site.mesh.detail(() => {
+    for (const at of [-14.5, 0, 14.5]) south.panel(c + at - 0.8, c + at + 0.8, site.floor, site.floor + bay.height, 2.8, TIMBER);
+  });
+  for (const side of ['east', 'west'] as const) site.window(0, side, 0, 16, 30, 20, TIMBER_DARK);
+}
+
+const TITAN_RAISE: Record<TitanBuilding['id'], (site: Site) => void> = { lodge: titanLodge, 'first-aid': titanAid, 'cat-barn': catBarn };
+
+/** Titan Lodge's three buildings, on the level ground at the top of the tree line, where the rules wall them in. */
+export function raiseTitanBuildings(mesh: SolidMesh, ground: GroundAt, shadows: StructureShadow[], lights: StructureLight[]): void {
+  for (const b of TITAN_BUILDINGS) {
+    mesh.structure(b.id, b.pos.x, b.pos.y, DETAIL_REACH, () => TITAN_RAISE[b.id](new Site(mesh, titanPlan(b), ground, shadows, lights)));
   }
 }
 
