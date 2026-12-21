@@ -4,7 +4,10 @@
 // snowcat road with the plow's berm along its low side, the creek and its snow bridges, the pads and the lodge's
 // level ground. None of it is built until the party is flying to Titan Mountain.
 
-import { creekHalf, LODGE, SNOW_BRIDGES, TITAN, TITAN_CAT, TITAN_CREEK, TITAN_MOGULS, TITAN_PAD_IDS, TITAN_PADS, TITAN_ROAD, TITAN_ROAD_BERM, TITAN_SKIRT, TITAN_TERRAIN, titanDebris } from '../../sim/titan-mountain';
+import {
+  creekHalf, LODGE, SNOW_BRIDGES, TITAN, TITAN_CAT, TITAN_CREEK, TITAN_MOGULS, TITAN_PAD_IDS, TITAN_PADS, TITAN_ROAD, TITAN_ROAD_BERM, TITAN_SKIRT, TITAN_SPINE_TOES, TITAN_TERRAIN,
+  titanDebris,
+} from '../../sim/titan-mountain';
 import { raiseTitanBuildings } from '../terrain3d/buildings';
 import { buildHeightfield, type FieldFrame, type Heightfield, type Sun } from '../terrain3d/heightfield';
 import { paintStructureGround, type Drape } from '../terrain3d/masks';
@@ -164,6 +167,24 @@ export function paintTitanSurface(texel: number, structures: Structures, sun: Su
     lee.addColorStop(1, 'rgba(120,146,184,0)');
     ctx.fillStyle = lee;
     ctx.fillRect(0, -m.width, m.tail * 1.1, m.width * 2);
+    ctx.restore();
+  }
+  // The spines' toes: a sun-bright rim where each turn rides up onto one, and the blue of the air below it.
+  for (const f of TITAN_SPINE_TOES) {
+    ctx.save();
+    ctx.translate(f.lip.x, f.lip.y);
+    ctx.rotate(Math.atan2(f.forward.y, f.forward.x));
+    const lee = ctx.createLinearGradient(0, 0, f.tail * 2.4, 0);
+    lee.addColorStop(0, 'rgba(112,140,184,0.32)');
+    lee.addColorStop(1, 'rgba(112,140,184,0)');
+    ctx.fillStyle = lee;
+    ctx.fillRect(0, -f.width * 0.7, f.tail * 2.4, f.width * 1.4);
+    ctx.strokeStyle = 'rgba(252,253,255,0.75)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-2, -f.width * 0.66);
+    ctx.quadraticCurveTo(-7, 0, -2, f.width * 0.66);
+    ctx.stroke();
     ctx.restore();
   }
   ctx.restore();

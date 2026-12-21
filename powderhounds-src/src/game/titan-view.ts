@@ -14,6 +14,7 @@ import {
   TITAN_PLAY,
   TITAN_ROAD,
   TITAN_ROAD_BERM,
+  TITAN_SPINE_TOES,
   TITAN_TERRAIN,
   creekAt,
   creekHalf,
@@ -91,6 +92,19 @@ function paintRoad(ctx: CanvasRenderingContext2D, k: number): void {
     ctx.stroke();
     ctx.strokeStyle = 'rgba(252, 253, 255, 0.95)';
     ctx.lineWidth = 2;
+    trace(ctx, [{ x: f.lip.x - ax, y: f.lip.y - ay }, { x: f.lip.x + ax, y: f.lip.y + ay }], k);
+    ctx.stroke();
+  }
+  // The spines' toes down the lines through them: a white tick across each, its shadow below.
+  for (const f of TITAN_SPINE_TOES) {
+    const ax = -f.forward.y * f.width * 0.5;
+    const ay = f.forward.x * f.width * 0.5;
+    ctx.strokeStyle = 'rgba(112, 140, 184, 0.5)';
+    ctx.lineWidth = 2;
+    trace(ctx, [{ x: f.lip.x + f.forward.x * 6 - ax, y: f.lip.y + f.forward.y * 6 - ay }, { x: f.lip.x + f.forward.x * 6 + ax, y: f.lip.y + f.forward.y * 6 + ay }], k);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(252, 253, 255, 0.9)';
+    ctx.lineWidth = 1.5;
     trace(ctx, [{ x: f.lip.x - ax, y: f.lip.y - ay }, { x: f.lip.x + ax, y: f.lip.y + ay }], k);
     ctx.stroke();
   }

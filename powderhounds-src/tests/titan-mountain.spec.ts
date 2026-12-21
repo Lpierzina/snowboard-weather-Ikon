@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { dist, pointAlong, pointInPolygon, polylineLength } from '../src/sim/geometry';
+import { closestPointOnPolyline, dist, pointAlong, pointInPolygon, polylineLength } from '../src/sim/geometry';
+import { forecastFlight } from '../src/sim/heli-freeride';
 import { crossedFeature, jumpKey } from '../src/sim/natural-features';
 import { enterRegion, withRegion } from '../src/sim/region';
+import { TITAN_DAY } from '../src/sim/titan-day';
 import { WILD } from '../src/sim/wild-mountain';
 import { TITAN_BANDS, TITAN_CLIFFS, TITAN_DROPS } from '../src/sim/titan-hazards';
 import {
   LODGE,
   ROAD_BERM,
   SNOW_BRIDGES,
+  SPINE_TOES,
   TITAN,
   TITAN_BUILDINGS,
   TITAN_CAT,
@@ -20,6 +23,7 @@ import {
   TITAN_PLAY,
   TITAN_ROAD,
   TITAN_ROAD_BERM,
+  TITAN_SPINE_TOES,
   TITAN_TERRAIN,
   TITAN_TOP_PADS,
   creekAt,
@@ -275,5 +279,102 @@ describe('Titan Mountain: the cat road’s berm', () => {
     expect(bermLipsCrossed(keyhole.line).length).toBeGreaterThan(0);
     expect(bermLipsCrossed(cathedral.line).length).toBeGreaterThan(0);
     expect(cathedral.says).toMatch(/berm/);
+  });
+});
+
+/** The way down a line at the point on it nearest `p`, and how far down it that is. */
+function lineAt(line: readonly { x: number; y: number }[], p: { x: number; y: number }): { along: number; t: { x: number; y: number }; side: number } {
+  const c = closestPointOnPolyline(p, line);
+  const a = pointAlong(line, c.along + 30);
+  const b = pointAlong(line, c.along - 30);
+  const n = Math.hypot(a.x - b.x, a.y - b.y);
+  const t = { x: (a.x - b.x) / n, y: (a.y - b.y) / n };
+  // Positive to the line's left (its normal, -t.y, t.x), as the toes are offset.
+  return { along: c.along, t, side: (p.x - c.point.x) * -t.y + (p.y - c.point.y) * t.x };
+}
+
+describe('Titan Mountain: the spines’ toes', () => {
+  const THROUGH = ['summit-spines', 'west-flutes', 'col-keyhole', 'shelf-ledges'];
+  const toesOf = (id: string): typeof TITAN_SPINE_TOES => TITAN_SPINE_TOES.filter((f) => f.group === `titan-spines-${id}`);
+
+  it('sets small lips down every line through the spines, left and right of its middle in turn, all one jump', () => {
+    for (const id of THROUGH) expect(toesOf(id).length, id).toBeGreaterThanOrEqual(3);
+    expect(toesOf('summit-spines').length + toesOf('west-flutes').length).toBeGreaterThanOrEqual(12);
+    // The lodge's lines start below the spines: none there.
+    expect(toesOf('lodge-cathedral')).toEqual([]);
+    expect(toesOf('lodge-creek')).toEqual([]);
+    expect(TITAN_SPINE_TOES.length).toBe(THROUGH.reduce((n, id) => n + toesOf(id).length, 0));
+    for (const id of THROUGH) {
+      const line = TITAN_LINES.find((l) => l.id === id)!.line;
+      let last: number | null = null;
+      let lastAlong = -Infinity;
+      let turns = 0;
+      for (const f of toesOf(id)) {
+        expect(f.name).toBe('the spines');
+        expect(jumpKey(f)).toBe(`titan-spines-${id}`);
+        expect(f.dog).toBe(true);
+        expect(f.rock).toBe(false);
+        expect(f.mogul).toBeFalsy();
+        expect(f.rise).toBeLessThanOrEqual(3);
+        // On the steep top third, above the trees.
+        expect(f.lip.y).toBeLessThan(titanTreeline(f.lip.x));
+        const at = lineAt(line, f.lip);
+        expect(at.along).toBeGreaterThan(lastAlong);
+        lastAlong = at.along;
+        // Just off the middle of the line, turned off its fall line back across it.
+        expect(Math.abs(Math.abs(at.side) - SPINE_TOES.offset)).toBeLessThan(2);
+        expect(f.forward.x * at.t.x + f.forward.y * at.t.y).toBeCloseTo(Math.cos(SPINE_TOES.turn), 1);
+        const back = f.forward.x * -at.t.y + f.forward.y * at.t.x;
+        expect(Math.sign(back)).toBe(-Math.sign(at.side));
+        if (last !== null && Math.sign(at.side) !== last) turns++;
+        last = Math.sign(at.side);
+        for (const pad of TITAN_PAD_IDS) expect(dist(f.lip, TITAN_PADS[pad].pos)).toBeGreaterThan(TITAN_PADS[pad].clear + 150);
+        for (const d of TITAN_DROPS) expect(dist(f.lip, d.lip)).toBeGreaterThan(60);
+      }
+      // Mostly one side then the other, as the turns go.
+      expect(turns, id).toBeGreaterThanOrEqual(Math.floor((toesOf(id).length - 1) / 2));
+    }
+    expect(TITAN_TERRAIN.features).toEqual(expect.arrayContaining([...TITAN_SPINE_TOES]));
+  });
+
+  it('raises each toe off the snow at its lip, and every one is ridden over by its line', () => {
+    for (const f of TITAN_SPINE_TOES) {
+      const face = titanElevation(f.lip.x, f.lip.y);
+      expect(titanTerrainHeight(f.lip.x, f.lip.y) - face).toBeGreaterThan(f.rise * 0.9);
+    }
+    for (const id of THROUGH) {
+      const line = TITAN_LINES.find((l) => l.id === id)!.line;
+      const crossed = new Set<string>();
+      withRegion(TITAN_TERRAIN, () => {
+        const length = polylineLength(line);
+        for (let s = 0; s < length - 4; s += 4) {
+          const a = pointAlong(line, s);
+          const b = pointAlong(line, s + 4);
+          const d = Math.hypot(b.x - a.x, b.y - a.y);
+          const f = crossedFeature(a, b, { x: (b.x - a.x) / d, y: (b.y - a.y) / d }, 60);
+          if (f && f.group === `titan-spines-${id}`) crossed.add(f.id);
+        }
+      });
+      expect([...crossed].sort(), id).toEqual(toesOf(id).map((f) => f.id).sort());
+    }
+  });
+
+  it('only stands where an air off it, straight down the line from anywhere across the lip, comes down on snow that takes it', () => {
+    // Short of the hit that puts the Lead down with no trick, ridden away from on Titan (TITAN_DAY.absorb).
+    expect(SPINE_TOES.impact).toBeLessThan(45 * TITAN_DAY.absorb);
+    withRegion(TITAN_TERRAIN, () => {
+      for (const f of TITAN_SPINE_TOES) {
+        const line = TITAN_LINES.find((l) => f.group === `titan-spines-${l.id}`)!.line;
+        const { t } = lineAt(line, f.lip);
+        const across = { x: -f.forward.y, y: f.forward.x };
+        for (const o of SPINE_TOES.sides) {
+          for (const v of SPINE_TOES.speeds) {
+            const flight = forecastFlight({ ...f, lip: { x: f.lip.x + across.x * o, y: f.lip.y + across.y * o }, forward: t }, v);
+            expect(flight.impact, `${f.id} at ${o}, ${v}`).toBeLessThanOrEqual(SPINE_TOES.impact);
+            expect(flight.airtime).toBeGreaterThan(0.1);
+          }
+        }
+      }
+    });
   });
 });

@@ -21,6 +21,7 @@ import { closestPointOnPolyline, dist, distanceToPolygonEdge, pointAlong, pointI
 import type { NaturalFeature } from './natural-features';
 import type { RegionDebris, RegionProp, RegionSurface, RegionTerrain, RegionWall } from './region';
 import { SLOPE, fbm, smoothstep } from './relief';
+import { AIR_GRAVITY, launchKick } from './ride-air';
 import { stream } from './rng';
 import { TITAN_BANDS, TITAN_CLIFFS, TITAN_DROPS } from './titan-hazards';
 import { cliffRelief, cliffRock, dropRelief, dropRock, huckLips, huckRelief, huckRock } from './wild-hazards';
@@ -881,6 +882,134 @@ function placeMoguls(): NaturalFeature[] {
 
 export const TITAN_MOGULS: readonly NaturalFeature[] = placeMoguls();
 
+// --- the spines' toes --------------------------------------------------------------------------
+
+/** How tall the spines stand at a point, before the lines' channels are cut down between them. */
+function spineSize(x: number, y: number): number {
+  const reach = smoothstep(820, 1250, y) * (1 - smoothstep(4100, 4850, y));
+  if (reach <= 0) return 0;
+  let a = 64 * reach * (1 - 0.8 * glacier(x, y));
+  for (const id of TITAN_TOP_PADS) {
+    const lz = TITAN_PADS[id];
+    a *= smoothstep(lz.clear, lz.clear + 240, Math.hypot(x - lz.pos.x, y - lz.pos.y));
+  }
+  return a;
+}
+
+/**
+ * Carving down a line through the spines, each turn rides up onto the toe of the spine beside the channel and off it
+ * again: a small air, left and right in turn. A lip every `step` down the line, `offset` to one side of its middle and
+ * turned `turn` off the fall line back across the channel, wherever the spines stand at least `least` tall. Each line's
+ * run of them is one jump to anyone riding it (`group`), however many of them they air.
+ *
+ * A toe goes only where an air off it comes down on snow that takes it: ridden straight down the line from anywhere
+ * across the lip (`sides`), at any of `speeds` up to the fastest the Lead or Tomas rides, the landing is forecast no
+ * harder than `impact`, well short of the hit that puts the Lead down with no trick to set them up (45 times
+ * TITAN_DAY.absorb). Where the snow below one would not, it is looked for `slide` up or down the line instead.
+ */
+export const SPINE_TOES = {
+  step: 190, offset: 8, turn: 0.4, width: 26, runup: 30, tail: 12, rise: 2.8, minSpeed: 30, square: 0.8, least: 28,
+  sides: [-12, -8, -4, 0, 4, 8, 12], speeds: [100, 130, 160, 180, 200], impact: 58, slide: [0, 35, -35, 70, -70],
+} as const;
+
+/**
+ * The face with its rock, drops and bands, the humps `near` and the toe `f` itself: the snow an air off `f` is
+ * forecast over, before the road's berm (far below the spines) is on it.
+ */
+function toeGround(f: NaturalFeature, near: readonly NaturalFeature[], x: number, y: number): number {
+  let h = faceAndRock(x, y);
+  for (const g of near) h += featureHump(g, x, y);
+  return h + featureHump(f, x, y) + dropRelief(x, y, TITAN_DROPS) + huckRelief(x, y, TITAN_BANDS);
+}
+
+/** How hard an air off toe `f`, taking off at `from` heading `dir` at `speed`, comes down: forecastFlight's reckoning. */
+function toeLanding(f: NaturalFeature, near: readonly NaturalFeature[], from: Vec, dir: Vec, speed: number): number {
+  const ground = (p: Vec): number => toeGround(f, near, p.x, p.y);
+  const step = (p: Vec, n: number): Vec => ({ x: p.x + dir.x * n, y: p.y + dir.y * n });
+  // Negative downhill, as groundGrade reads it.
+  const grade = (p: Vec, back: number, ahead: number): number => (ground(step(p, ahead)) - ground(step(p, -back))) / (back + ahead);
+  let pos = step(from, -1.5);
+  let z = ground(pos) + 0.025;
+  let vertical = speed * grade(pos, 5, 0.5) + launchKick(speed, f);
+  const dt = 1 / 60;
+  for (let i = 0; i < 400; i++) {
+    pos = step(pos, speed * dt);
+    z += (vertical - (AIR_GRAVITY * dt) / 2) * dt;
+    vertical -= AIR_GRAVITY * dt;
+    if (z <= ground(pos)) break;
+  }
+  const land = grade(pos, 2, 2);
+  return Math.max(0, land * speed - vertical) / Math.hypot(1, land);
+}
+
+/** Whether every air off `toe` down its line `t` lands no harder than SPINE_TOES.impact, over the humps in `humps`. */
+function toeLands(toe: NaturalFeature, t: Vec, humps: readonly NaturalFeature[]): boolean {
+  const b = SPINE_TOES;
+  const near = humps.filter((g) => g !== toe && dist(g.lip, toe.lip) < 420);
+  const across = { x: -toe.forward.y, y: toe.forward.x };
+  return b.sides.every((o) => b.speeds.every((v) => toeLanding(toe, near, { x: toe.lip.x + across.x * o, y: toe.lip.y + across.y * o }, t, v) <= b.impact));
+}
+
+function placeSpineToes(): NaturalFeature[] {
+  const out: { toe: NaturalFeature; t: Vec }[] = [];
+  const b = SPINE_TOES;
+  const others = [...TITAN_ROLLS, ...TITAN_MOGULS];
+  for (const l of TITAN_LINES) {
+    const length = polylineLength(l.line);
+    // The toe at `s` down the line, on `side` of it, if one goes there.
+    const toeAt = (s: number, side: number, id: string): { toe: NaturalFeature; t: Vec } | null => {
+      const q = pointAlong(l.line, s);
+      if (spineSize(q.x, q.y) < b.least) return null;
+      const ahead = pointAlong(l.line, s + 30);
+      const back = pointAlong(l.line, s - 30);
+      const len = dist(ahead, back) || 1;
+      const t = { x: (ahead.x - back.x) / len, y: (ahead.y - back.y) / len };
+      const nrm = { x: -t.y, y: t.x };
+      const lip = { x: q.x + nrm.x * side * b.offset, y: q.y + nrm.y * side * b.offset };
+      if (TITAN_PAD_IDS.some((p) => dist(lip, TITAN_PADS[p].pos) < TITAN_PADS[p].clear + 150) || nearDrop(lip, 60) || onBand(lip, 60)
+        || lethalNear(lip) || insideRock(lip, 20) || others.some((f) => dist(lip, f.lip) < 60)) return null;
+      // Off the toe on this side, back across the channel toward the other.
+      const c = Math.cos(b.turn);
+      const k = Math.sin(b.turn) * -side;
+      const forward = { x: t.x * c + nrm.x * k, y: t.y * c + nrm.y * k };
+      const toe: NaturalFeature = {
+        id, name: 'the spines', lip, forward, width: b.width, runup: b.runup, tail: b.tail, rise: b.rise, minSpeed: b.minSpeed,
+        dog: true, rock: false, square: b.square, group: `titan-spines-${l.id}`,
+      };
+      return toeLands(toe, t, [...others, ...out.map((o) => o.toe)]) ? { toe, t } : null;
+    };
+    let side = 1;
+    let n = 0;
+    for (let s = b.step; s < length - b.step; s += b.step) {
+      const id = `titan-spine-${l.id}-${n}`;
+      const got = b.slide.map((d) => s + d).filter((at) => at > 60 && at < length - 60)
+        .reduce<{ toe: NaturalFeature; t: Vec } | null>((found, at) => found ?? toeAt(at, side, id), null);
+      if (!got) continue;
+      out.push(got);
+      n++;
+      side = -side;
+    }
+  }
+  // A toe placed further down can be what an air off one above it comes down on: each is weighed again with all of
+  // them on the snow, and any that no longer lands is taken off until the rest all do.
+  let kept = out;
+  for (let pass = 0; pass < 6; pass++) {
+    const humps = [...others, ...kept.map((o) => o.toe)];
+    const next = kept.filter((o) => toeLands(o.toe, o.t, humps));
+    if (next.length === kept.length) break;
+    kept = next;
+  }
+  // Numbered down each line as they stand.
+  const count = new Map<string, number>();
+  return kept.map(({ toe }) => {
+    const n = count.get(toe.group!) ?? 0;
+    count.set(toe.group!, n + 1);
+    return { ...toe, id: `${toe.group!.replace('titan-spines-', 'titan-spine-')}-${n}` };
+  });
+}
+
+export const TITAN_SPINE_TOES: readonly NaturalFeature[] = placeSpineToes();
+
 // --- the road's berm -------------------------------------------------------------------------
 
 /**
@@ -935,7 +1064,7 @@ const NONE: readonly NaturalFeature[] = [];
 function featuresNear(x: number, y: number): readonly NaturalFeature[] {
   if (!featureBuckets) {
     featureBuckets = new Map();
-    for (const f of [...TITAN_ROLLS, ...TITAN_MOGULS, ...TITAN_ROAD_BERM]) {
+    for (const f of [...TITAN_ROLLS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM]) {
       const reach = f.width + Math.max(f.runup, f.tail);
       for (let cx = Math.floor((f.lip.x - reach) / FEATURE_CELL); cx <= Math.floor((f.lip.x + reach) / FEATURE_CELL); cx++) {
         for (let cy = Math.floor((f.lip.y - reach) / FEATURE_CELL); cy <= Math.floor((f.lip.y + reach) / FEATURE_CELL); cy++) {
@@ -952,22 +1081,30 @@ function featuresNear(x: number, y: number): readonly NaturalFeature[] {
 
 /** Visible height: the relief, rock standing proud, the rolls and moguls, and the drops and bands. */
 export function titanTerrainHeight(x: number, y: number): number {
-  let h = titanElevation(x, y);
-  const rock = mountainRock(x, y);
-  if (rock > 0) h += rock * (14 + 18 * fbm(x / 60 + 3, y / 70 + 1));
-  for (const f of featuresNear(x, y)) {
-    const reach = f.width + Math.max(f.runup, f.tail);
-    if (Math.abs(x - f.lip.x) > reach || Math.abs(y - f.lip.y) > reach) continue;
-    const ax = x - f.lip.x;
-    const ay = y - f.lip.y;
-    const along = ax * f.forward.x + ay * f.forward.y;
-    const side = ax * f.forward.y - ay * f.forward.x;
-    const u = Math.abs(along) / (along < 0 ? f.runup : f.tail);
-    const v = side / f.width;
-    if (u >= 1 || Math.abs(v) >= 1) continue;
-    h += f.rise * (0.5 + 0.5 * Math.cos(Math.PI * u)) * (1 - v * v) ** 2;
-  }
+  let h = faceAndRock(x, y);
+  for (const f of featuresNear(x, y)) h += featureHump(f, x, y);
   return h + dropRelief(x, y, TITAN_DROPS) + huckRelief(x, y, TITAN_BANDS);
+}
+
+/** The face and the rock towers standing out of it. */
+function faceAndRock(x: number, y: number): number {
+  const h = titanElevation(x, y);
+  const rock = mountainRock(x, y);
+  return rock > 0 ? h + rock * (14 + 18 * fbm(x / 60 + 3, y / 70 + 1)) : h;
+}
+
+/** What a roll, a mogul, a toe or a lip of the berm raises the snow by at a point: a hump at its lip. */
+function featureHump(f: NaturalFeature, x: number, y: number): number {
+  const reach = f.width + Math.max(f.runup, f.tail);
+  if (Math.abs(x - f.lip.x) > reach || Math.abs(y - f.lip.y) > reach) return 0;
+  const ax = x - f.lip.x;
+  const ay = y - f.lip.y;
+  const along = ax * f.forward.x + ay * f.forward.y;
+  const side = ax * f.forward.y - ay * f.forward.x;
+  const u = Math.abs(along) / (along < 0 ? f.runup : f.tail);
+  const v = side / f.width;
+  if (u >= 1 || Math.abs(v) >= 1) return 0;
+  return f.rise * (0.5 + 0.5 * Math.cos(Math.PI * u)) * (1 - v * v) ** 2;
 }
 
 // --- slope -----------------------------------------------------------------------------
@@ -1076,7 +1213,7 @@ export const TITAN_TERRAIN: RegionTerrain = {
   openSnow: titanOpenSnow,
   routeClearance: () => -1000,
   baseSurface: titanSurface,
-  features: [...TITAN_ROLLS, ...TITAN_DROPS, ...TITAN_BAND_LIPS, ...TITAN_MOGULS, ...TITAN_ROAD_BERM],
+  features: [...TITAN_ROLLS, ...TITAN_DROPS, ...TITAN_BAND_LIPS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM],
   steepAt: () => false,
   debris: titanDebris,
 };

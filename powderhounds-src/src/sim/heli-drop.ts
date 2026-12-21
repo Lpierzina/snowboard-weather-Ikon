@@ -760,27 +760,29 @@ function trickFlights(f: NaturalFeature, speed: number): ReturnType<typeof forec
  * The speed the Lead checks to coming into `f` for a trick off it: the fastest, from `speed` down, whose flight
  * forecasts a clean landing with time in the air for at least a shifty, with a little to spare. Where no speed leaves
  * that much air, the fastest that still lands clean: the trick then goes if the flight has room after all. Null where
- * nothing lands clean: the Lead rides it as they are.
+ * nothing lands clean: the Lead rides it as they are. Clean is as hard a hit as the Lead rides away from: `absorb`
+ * times harder on Titan Mountain (TITAN_DAY.absorb), so they are not checked down for a landing they would ride out.
  */
-export function trickSpeed(f: NaturalFeature, speed: number): number | null {
+export function trickSpeed(f: NaturalFeature, speed: number, absorb = 1): number | null {
   // Asked every frame the HUD names a jump ahead: the lips never move, so each answer is kept, to the whole speed.
-  const key = `${f.id}@${Math.round(speed)}`;
+  const key = `${f.id}@${Math.round(speed)}@${absorb}`;
   const known = TRICK_SPEEDS.get(key);
   if (known !== undefined) return known;
-  const v = scanTrickSpeed(f, Math.round(speed));
+  const v = scanTrickSpeed(f, Math.round(speed), absorb);
   TRICK_SPEEDS.set(key, v);
   return v;
 }
 
 const TRICK_SPEEDS = new Map<string, number | null>();
 
-function scanTrickSpeed(f: NaturalFeature, speed: number): number | null {
+function scanTrickSpeed(f: NaturalFeature, speed: number, absorb: number): number | null {
   // Nobody leaves the snow below a pop's speed (see stepRide), off any lip, so no slower than that.
   const least = Math.max(f.minSpeed + 4, POP_SPEED + 1);
   const air = trickTime('shifty') + 0.04;
   // Clean a little either side as well: the Lead comes in at it or a touch under, and a real flight is not quite the
   // forecast, so a speed with a hard landing next to it is no speed to aim for.
-  const lands = (v: number): boolean => [v - 6, v - 3, v, v + 2].every((u) => trickFlights(f, u).every((x) => x.impact <= CLEAN_IMPACT * EXPERT.trickLanding));
+  // A rider who rides away from harder hits (`absorb`, the Lead on Titan Mountain) lands harder ones clean.
+  const lands = (v: number): boolean => [v - 6, v - 3, v, v + 2].every((u) => trickFlights(f, u).every((x) => x.impact <= CLEAN_IMPACT * EXPERT.trickLanding * absorb));
   let clean: number | null = null;
   for (let v = Math.max(speed, least); v >= least; v -= 2) {
     if (!lands(v)) continue;
@@ -2555,7 +2557,7 @@ export class HeliDropSim extends MissionSim {
     // Only one the line held goes to: a lip the Lead is only glancing toward is not offered (see lipAim).
     const seen = featureAhead(ride.pos, dir, Math.max(40, ride.speed * 1.6));
     const ahead = seen && this.lipAim(ride, seen, featureCoordinates(seen, ride.pos)) !== 'away' ? seen : null;
-    if (ahead && (ahead.mogul || (isDrop(ahead) && trickSpeed(ahead, ride.speed) !== null))) return { kind: 'lip', armed: ahead.id, feature: ahead };
+    if (ahead && (ahead.mogul || (isDrop(ahead) && trickSpeed(ahead, ride.speed, this.absorb) !== null))) return { kind: 'lip', armed: ahead.id, feature: ahead };
     const lip = featureAhead(ride.pos, dir, Math.max(6, ride.speed * 0.25));
     if (lip) return { kind: 'lip', armed: null, feature: lip };
     // Any other jump the HUD names ahead: its own lip throws the Lead, so A asks for the trick off it, not a skate-hop.
@@ -2621,7 +2623,7 @@ export class HeliDropSim extends MissionSim {
     }
     const speed = ride?.speed ?? 0;
     const gear = this.state.player.gear;
-    const limit = trickSpeed(f, speed);
+    const limit = trickSpeed(f, speed, this.absorb);
     const check = limit === null ? Infinity : checkTo(f, limit, gear);
     const to = ride ? Math.max(0, -featureCoordinates(f, ride.pos).along) : 0;
     const left = Math.max(EXPERT.mogulArmed, to / Math.max(10, Math.min(speed, check)) + 1);

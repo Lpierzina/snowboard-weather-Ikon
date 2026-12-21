@@ -580,6 +580,16 @@ Choose **Titan Mountain** on the scenario board (seed `HELI-DROP-TITAN`). It is 
 - **Six pads** (`TITAN_PADS`): four on the steep top third to drop from (Titan Summit, West Shoulder, Glacier Col, Hanging Shelf), the lodge's, and Titan Base on the valley floor. The dawn wind can shut a pad. At first light on this seed the summit is over its 55 km/h limit, so the board says so and offers the others.
 - **The snowcat road** switchbacks 12,980 units from the yard at the foot up to the barn at the lodge (`TITAN_ROAD`).
 
+### The spines' toes
+
+Carving down a line through the spines, each turn rides up onto the toe of the spine beside the channel and off it again: a small air, left and right in turn. **`TITAN_SPINE_TOES`** in `src/sim/titan-mountain.ts` (25 of them on this map) are low lips (rise 2.8) set every 190 down the four lines through the spines: 10 on the Summit Spines, 7 on the West Face Flutes, 5 on the Keyhole, 3 on the Hanging Shelf Ledges. Each sits 8 off the middle of its line, alternating sides, turned 0.4 rad back across the channel. The lodge's lines start below the spines and have none.
+
+- **They are placed where an air off them lands.** A toe goes only where a flight straight down the line, from anywhere across its lip and at 100–200 speed, is forecast to come down no harder than 58 (`SPINE_TOES.impact`). That is short of the 72 that puts the Lead down with no trick (45 × `TITAN_DAY.absorb`). Where the snow below one would not take it, the spot is looked for up to 70 up or down the line. The forecast counts the powder moguls and the other toes a flight can come down on, and a final pass drops any toe that one placed below it spoiled.
+- **Tomas and the Lead both air them.** Tomas pops off the ones on his line and tricks off some. The Lead with A gets a pop and a trick off each, landed. Without A, the Lead flat out still lands every one. The HUD offers them as "Jump + trick: the spines".
+- **One jump per line.** A line's toes share `group: 'titan-spines-<line>'`, so matching Tomas off them counts once.
+- **No braking for a trick on Titan.** When A asks for a trick off a jump, the Lead checks their speed to one that lands it clean (`trickSpeed`). That check now counts what a Titan landing is ridden away from (`TITAN_DAY.absorb`), on every Titan jump. Before, the Lead scrubbed from about 140 to 70 between two toes; now they go into each one at speed.
+- They are drawn on the 2-D map as small white ticks, and in the Follow camera's snow as a bright rim with a blue shadow below.
+
 ### The cat road's berm
 
 The road is cut across the slope, and the plow has thrown a **berm** along its low side (`TITAN_ROAD_BERM`, 288 lips). It sits at the bed's low edge on every traverse; none are on the valley floor, at the hairpins, at the lodge's level ground, at the yard or at the pads. The ground across it rises from the bed to a lip, then falls away steep through the fill into the trees.
@@ -736,7 +746,7 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 
 ## Tests
 
-- **`tests/titan-mountain.spec.ts`** (14): Titan Mountain's ground.
+- **`tests/titan-mountain.spec.ts`** (17): Titan Mountain's ground.
   - Half as big again as the Wild Mountain each way, steeper than twice the rest on its top third, and downhill from the summit to the lodge to the foot.
   - The bands high up, and drops of 4 to 6.5 in the timber.
   - The forest starts about a third of the way down, with nothing on the spines above it.
@@ -748,7 +758,8 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - The road runs from the yard to the barn, switchbacks, and climbs all the way.
   - Every line runs from its pad to the foot, and the two lodge lines are taken in turn.
   - The berm: over 200 lips, all one jump. Every lip is at the bed's low edge facing out over ground below the bed, and none is at the lodge, the yard or a pad. Each lip rises off the bed and falls away below it. The Keyhole and the Cathedral both go off it.
-- **`tests/heli-titan.spec.ts`** (17): the Titan day through the sim, as a player plays it.
+  - The spines' toes: at least three down each of the four lines through the spines, none on the lodge's lines. All are above the tree line, 8 off the middle of the line, alternating sides, turned back across it, and clear of pads and drops. Each raises the snow at its lip, and its line rides over every one. Every air off one, straight down the line from anywhere across the lip at 100–200, forecasts a landing no harder than 58.
+- **`tests/heli-titan.spec.ts`** (20): the Titan day through the sim, as a player plays it.
   - The card, the dawn cut-scene at 6:21 with Tomas and Moxie aboard, and skipping it to the board.
   - The pad board: shut pads say why, and the base is not offered. Run 1's line, count and clock.
   - The snowcat idling in the yard from the start of the run.
@@ -757,6 +768,9 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - Out of the lodge, the Cathedral's first jump is the berm, with Tomas tricking and the Lead matching.
   - Moxie at heel leaps the berm.
   - Played as Moxie, the AI Lead matches the berm with a trick of its own.
+  - Down the West Face Flutes, Tomas and the Lead each air at least three toes of the spines, and nobody falls. The HUD offers the trick, the toes are one jump matched once, the Lead's tricks off them land, and the Lead keeps up.
+  - A at a toe is not braked for: on Titan the trick speed is never slower than elsewhere, and is faster for some toes. Pressing A at every toe flat out, each is taken above 90 and landed.
+  - With no trick at all, the Lead flat out lands every toe, on the Flutes and on the Keyhole.
   - Moxie hunts within the leash of the Lead.
   - The Play Moxie prompt when time is short, and the switch to Moxie at the snowcat.
   - Two whole days, both missions both runs, with the snowcat driven by hand (blade down plows, blade up does not) and the drive skipped to the lodge. One day skis off the lodge, the other flies to the top again, then home to the debrief.

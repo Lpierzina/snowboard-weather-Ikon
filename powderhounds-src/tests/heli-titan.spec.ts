@@ -3,14 +3,14 @@
 // run off the lodge or the top again. Everything here is played through the sim, as a player plays it.
 import { describe, expect, it } from 'vitest';
 import { closestPointOnPolyline, dist, normalize, pointAlong, polylineLength, sub } from '../src/sim/geometry';
-import { HeliDropSim } from '../src/sim/heli-drop';
+import { HeliDropSim, trickSpeed } from '../src/sim/heli-drop';
 import { featureAhead, featureById, jumpKey } from '../src/sim/natural-features';
 import { withRegion } from '../src/sim/region';
 import { headingVec, type RideState } from '../src/sim/riding';
 import { HELI_TITAN_SEED, SCENARIOS, isTitanDay, scenarioKind } from '../src/sim/scenario';
 import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanRun } from '../src/sim/titan-day';
 import {
-  TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_TERRAIN, hasWell, inCreekWater, titanScenery, type TitanPadId,
+  TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_SPINE_TOES, TITAN_TERRAIN, hasWell, inCreekWater, titanScenery, type TitanPadId,
 } from '../src/sim/titan-mountain';
 import { expectOk, stepFor } from './heli-drive';
 
@@ -37,6 +37,10 @@ interface ChaseLog {
   moxieGaps: number[];
   /** Each lip of the berm Moxie, following, leapt off. */
   moxieBermLeaps: string[];
+  /** Each toe of the spines Tomas or the Lead left the snow from: how fast, and how they came down from it. */
+  spineAirs: { who: 'tomas' | 'lead'; id: string; speed: number; landing: string | null }[];
+  /** Whether the HUD offered the trick off the spines. */
+  spineHint: boolean;
 }
 
 /** Tomas's own ride, read the way the picture reads him: in the air, and what he is doing there. */
@@ -46,14 +50,16 @@ const moxieMove = (sim: HeliDropSim): { kind: string; feature?: string | null } 
 
 /**
  * The Lead after Tomas as a player at sixty frames a second: the stick down his line, the brake above `cap`, and,
- * when `pop`, A as the HUD offers a trick off one of his jumps or the road's berm. Following, the Lead sits on his tail.
+ * when `pop`, A as the HUD offers a trick off one of his jumps or the road's berm (and, with `spines`, off any toe of
+ * the spines, his or not). Following, the Lead sits on his tail.
  */
-function chase(sim: HeliDropSim, { pop = false, follow = false, cap = 200 } = {}): ChaseLog {
+function chase(sim: HeliDropSim, { pop = false, follow = false, cap = 200, spines = false } = {}): ChaseLog {
   const s = sim.state;
   const hd = sim.hd;
   const line = TITAN_LINES.find((l) => l.id === hd.titan?.line)!.line;
   const end = polylineLength(line) - 160;
-  const log: ChaseLog = { tomasBermTricks: 0, tomasBermLandings: [], moxieGaps: [], moxieBermLeaps: [] };
+  const log: ChaseLog = { tomasBermTricks: 0, tomasBermLandings: [], moxieGaps: [], moxieBermLeaps: [], spineAirs: [], spineHint: false };
+  const offSpine: Record<'tomas' | 'lead', ChaseLog['spineAirs'][number] | null> = { tomas: null, lead: null };
   let inAir: string | null = null;
   let tricked = false;
   let second = 0;
@@ -69,9 +75,20 @@ function chase(sim: HeliDropSim, { pop = false, follow = false, cap = 200 } = {}
     const ride = s.player.ride;
     const ahead = pop && ride && !ride.air ? withRegion(TITAN_TERRAIN, () => featureAhead(ride.pos, headingVec(ride), Math.max(40, ride.speed * 1.6))) : null;
     // His jumps, and the berm off the road wherever it is crossed: the trick the player is there for.
-    const worth = !!ahead && (jumpKey(ahead) === BERM || !!hd.tomas?.jumps.some((j) => j.id === jumpKey(ahead)));
+    const worth = !!ahead && (jumpKey(ahead) === BERM || !!hd.tomas?.jumps.some((j) => j.id === jumpKey(ahead)) || (spines && !!ahead.group?.startsWith('titan-spines-')));
+    if (/^Jump \+ trick: the spines/.test(sim.rideAHint() ?? '')) log.spineHint = true;
     if (worth && /^Jump \+ trick/.test(sim.rideAHint() ?? '') && (ride?.speed ?? 0) > 25) sim.requestRideA();
     sim.step(1 / 60);
+    for (const [who, r] of [['tomas', tomasRide(sim)], ['lead', s.player.ride]] as const) {
+      const was = offSpine[who];
+      if (r?.air && !was && r.air.feature?.startsWith('titan-spine-')) {
+        offSpine[who] = { who, id: r.air.feature, speed: r.speed, landing: null };
+      } else if (was && !r?.air) {
+        was.landing = r?.lastLanding ?? null;
+        log.spineAirs.push(was);
+        offSpine[who] = null;
+      }
+    }
     const his_ = tomasRide(sim);
     const f = his_?.air?.feature ? withRegion(TITAN_TERRAIN, () => featureById(his_.air!.feature)) : null;
     if (f && jumpKey(f) === BERM) {
@@ -177,6 +194,68 @@ describe('Titan Mountain: the day', () => {
     const perUnitHigh = (timber.length - low) / (length - TITAN_DAY.footReach);
     expect(low).toBeGreaterThanOrEqual(Math.round(30 * TITAN_DAY.foot * 0.8));
     expect(perUnitLow).toBeGreaterThan(perUnitHigh * 2);
+  });
+
+  it('Down the West Face Flutes, Tomas and the Lead pop off the spines as they carve, and land every one', () => {
+    const sim = toBoard();
+    dropAt(sim, 'west-shoulder-lz');
+    expect(sim.hd.titan?.line).toBe('west-flutes');
+    const log = chase(sim, { pop: true, follow: true });
+    const his = log.spineAirs.filter((a) => a.who === 'tomas');
+    const lead = log.spineAirs.filter((a) => a.who === 'lead');
+    expect(new Set(his.map((a) => a.id)).size).toBeGreaterThanOrEqual(3);
+    expect(new Set(lead.map((a) => a.id)).size).toBeGreaterThanOrEqual(3);
+    for (const a of log.spineAirs) expect(a.landing, `${a.who} off ${a.id}`).not.toBe('fall');
+    expect(fell(sim, 'Tomas')).toBe(0);
+    expect(log.spineHint).toBe(true);
+    // All the toes down a line are one jump of his, matched once.
+    const run = sim.hd.tomas!;
+    const key = 'titan-spines-west-flutes';
+    expect(run.jumps.filter((j) => j.id === key)).toHaveLength(1);
+    expect(run.jumps.find((j) => j.id === key)?.name).toBe('the spines');
+    expect(run.matched.some((m) => m.id === key && m.by === 'lead')).toBe(true);
+    const tricks = sim.hd.freeride.leadership.tricks.filter((k) => k.feature === 'the spines');
+    expect(tricks.length).toBeGreaterThanOrEqual(2);
+    for (const k of tricks) expect(k.landing).not.toBe('fall');
+    stepFor(sim, 120, () => sim.hd.tomas?.result != null);
+    expect(sim.hd.tomas?.result?.keptUp).toBe(true);
+  });
+
+  it('A at a toe of the spines is not braked for: on Titan the Lead goes into it as fast as they ride the landing away', () => {
+    // The speed checked to for a trick counts what a Titan landing takes (TITAN_DAY.absorb), and is never slower.
+    withRegion(TITAN_TERRAIN, () => {
+      let faster = 0;
+      for (const f of TITAN_SPINE_TOES) {
+        const plain = trickSpeed(f, 185) ?? 0;
+        const titan = trickSpeed(f, 185, TITAN_DAY.absorb) ?? 0;
+        expect(titan, f.id).toBeGreaterThanOrEqual(plain);
+        if (titan > plain) faster++;
+      }
+      expect(faster).toBeGreaterThan(0);
+    });
+    // Played: A at every toe down the Flutes, flat out, and each one is taken at speed and landed.
+    const sim = toBoard();
+    dropAt(sim, 'west-shoulder-lz');
+    const log = chase(sim, { pop: true, spines: true });
+    const lead = log.spineAirs.filter((a) => a.who === 'lead');
+    expect(lead.length).toBeGreaterThanOrEqual(4);
+    for (const a of lead) expect(a.speed, a.id).toBeGreaterThan(90);
+    const tricks = sim.hd.freeride.leadership.tricks.filter((k) => k.feature === 'the spines');
+    expect(tricks.length).toBe(lead.length);
+    for (const k of tricks) expect(k.landing).not.toBe('fall');
+  });
+
+  it('with no trick at all, the Lead flat out still rides away from every toe, on the Flutes and the Keyhole', () => {
+    for (const pad of ['west-shoulder-lz', 'glacier-col-lz'] as const) {
+      const sim = toBoard();
+      dropAt(sim, pad);
+      const log = chase(sim);
+      const lead = log.spineAirs.filter((a) => a.who === 'lead');
+      expect(lead.length, pad).toBeGreaterThanOrEqual(3);
+      expect(Math.max(...lead.map((a) => a.speed)), pad).toBeGreaterThan(170);
+      for (const a of lead) expect(a.landing, `${pad} ${a.id}`).not.toBe('fall');
+      expect(sim.hd.freeride.leadership.tricks.filter((k) => k.feature === 'the spines')).toEqual([]);
+    }
   });
 
   it('Tomas sends the cat road’s berm on the Keyhole with a trick and lands it; the Lead matching it counts', () => {
