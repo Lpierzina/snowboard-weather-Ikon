@@ -54,9 +54,9 @@ export function courseOf(region: string | null | undefined): RoadCourse | null {
 }
 
 /** A region that is a road and what stands beside it, not a mountain. */
-/** On foot at a rescue: on the Wild Mountain, or at the slide across the River Road. */
+/** On foot at a rescue or a hunt: on a mountain (the Wild Mountain, Titan Mountain), or at the slide across the River Road. */
 export function onRescueGround(hd: { region: RegionId; stage: string }): boolean {
-  return hd.region === 'wild' || (hd.region === 'river' && hd.stage === 'descent');
+  return hd.region === 'wild' || hd.region === 'titan' || (hd.region === 'river' && hd.stage === 'descent');
 }
 
 export function isRoadRegion(region: string | null | undefined): region is RoadCourseId {
