@@ -8,7 +8,7 @@ import { featureAhead, featureById, jumpKey } from '../src/sim/natural-features'
 import { withRegion } from '../src/sim/region';
 import { headingVec, type RideState } from '../src/sim/riding';
 import { HELI_TITAN_SEED, SCENARIOS, isTitanDay, scenarioKind } from '../src/sim/scenario';
-import { TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, TITAN_LUNCH, TITAN_REVEAL, plowedShare, titanPadStatus, titanRun, titanSays, titanSky } from '../src/sim/titan-day';
+import { TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, TITAN_LUNCH, TITAN_REVEAL, plowedShare, titanOrbit, titanPadStatus, titanRun, titanSays, titanSky } from '../src/sim/titan-day';
 import { TITAN_APRES } from '../src/sim/titan-mountain';
 import {
   TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_SPINE_TOES, TITAN_TERRAIN, TITAN_TOP_PADS, hasWell, inCreekWater, titanLinesFrom, titanScenery,
@@ -17,7 +17,7 @@ import {
 } from '../src/sim/titan-mountain';
 import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
 import { BOARD_STEP, boardStepAt } from '../src/game/chase/titan-shot';
-import { expectOk, stepFor } from './heli-drive';
+import { DT, expectOk, stepFor } from './heli-drive';
 
 const BERM = 'titan-road-berm';
 
@@ -295,6 +295,33 @@ describe('Titan Mountain: the day', () => {
     expect(boardStepAt(4, 17)).toBeCloseTo(BOARD_STEP.skidTop, 6);
     expect(boardStepAt(4, 13)).toBeCloseTo(BOARD_STEP.floor, 6);
     expect(boardStepAt(-30, 13)).toBe(0);
+  });
+
+  it('from the pad board to the pad picked, the camera goes round the aircraft all the way in, and not before or after', () => {
+    const sim = toBoard();
+    const hd = sim.hd;
+    // Not while the board is up, nor through the boarding or the dawn flight before it.
+    expect(titanOrbit(hd)).toBe(false);
+    expectOk(sim.chooseTitanPad('west-shoulder-lz'), 'pad');
+    let flying = 0;
+    let landed = false;
+    expect(stepFor(sim, 200, () => {
+      if (hd.stage === 'flight-out' && hd.heli.phase !== 'landed') {
+        flying += 1;
+        expect(titanOrbit(hd)).toBe(true);
+      }
+      if (hd.heli.phase === 'landed' || hd.stage !== 'flight-out') {
+        landed = true;
+        expect(titanOrbit(hd)).toBe(false);
+      }
+      return hd.stage === 'descent';
+    })).toBe(true);
+    // All the way in, a good few seconds of it, and off once the aircraft is down.
+    expect(flying * DT).toBeGreaterThan(4);
+    expect(landed).toBe(true);
+    expect(titanOrbit(hd)).toBe(false);
+    // Nowhere else: the Wild Mountain's flights keep their own shots.
+    expect(titanOrbit({ region: 'wild', stage: 'flight-out', heli: { phase: 'cruise' }, titan: null })).toBe(false);
   });
 
   it('on a top pad the group stands a moment while the camera looks round at the face, then the run is on; Skip cuts it short', () => {

@@ -51,7 +51,7 @@ import { flagFigure } from './chase/rescue-figures';
 import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { APRES_FURNITURE, TITAN, TITAN_APRES, TITAN_LINES, TITAN_PADS, TITAN_PLAY, apresDeckTop } from '../sim/titan-mountain';
-import { TITAN_BOARD, titanBoarding, titanDoorOpen, titanSceneShot } from '../sim/titan-day';
+import { TITAN_BOARD, titanBoarding, titanDoorOpen, titanOrbit, titanSceneShot } from '../sim/titan-day';
 import { boardShot, boardStepAt, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
 import { titanProp, type TitanProp } from './chase/titan-props';
 import { AIRCRAFT_CABIN, cabinSeat } from './chase/aircraft';
@@ -1553,8 +1553,10 @@ export class WorldScene extends Phaser.Scene {
       // Drawn, and followed, eased: the corners rounded and the bumps of the country under it taken out.
       const craft = this.flightEase.step(s.paused ? 0 : dt, flown, chase.ground);
       this.flightEased = true;
+      // On Titan, once a pad is picked, the camera goes round the aircraft all the way in to it.
+      const orbit = titanOrbit(hd);
       // The wide shot is for coming in to the Wild Mountain: from the far end of its valley until the summit is near.
-      const peak = hd.stage !== 'flight-out' ? null : hd.region === 'wild' ? LANDING_ZONES['summit-lz'].pos : hd.region === 'titan' ? TITAN_PADS['titan-summit-lz'].pos : null;
+      const peak = hd.stage !== 'flight-out' || orbit ? null : hd.region === 'wild' ? LANDING_ZONES['summit-lz'].pos : hd.region === 'titan' ? TITAN_PADS['titan-summit-lz'].pos : null;
       this.heliShot.step({
         dt: s.paused ? 0 : dt,
         mode: hd.camera === 'cabin' ? 'cabin' : 'exterior',
@@ -1563,6 +1565,8 @@ export class WorldScene extends Phaser.Scene {
         peak,
         // Hovering at the summit for the route board: look down the mountain at the lines on offer.
         overlook: (hd.region === 'wild' && hd.stage === 'flight-out' && hd.routes.length > 0 && !hd.route && hd.heli.phase === 'hover') || (hd.region === 'titan' && !!hd.titan?.board),
+        orbit,
+        reduced,
       });
       const shot = this.heliShot;
       chase.rig.seat({

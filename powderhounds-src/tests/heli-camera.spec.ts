@@ -10,6 +10,7 @@ import { dist } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { HELI_DROP_SEED } from '../src/sim/scenario';
 import { LANDING_ZONES, WILD_TERRAIN } from '../src/sim/wild-mountain';
+import { TITAN_PADS, titanTerrainHeight } from '../src/sim/titan-mountain';
 import { DT, doChecklist, flyToRouteBoard, stepFor, waitForDescent } from './heli-drive';
 
 const ground = WILD_TERRAIN.terrainHeight;
@@ -194,5 +195,52 @@ describe('the camera with the helicopter', () => {
     expect(dist(sim.hd.heli.pos, PEAK)).toBeLessThan(400);
     // At most a few hundred units in a tenth of a second while the wide shot gives way: a camera move, not a cut.
     expect(worstMove).toBeLessThan(300);
+  });
+
+  it('flying in to a picked pad on Titan: round the aircraft as it flies, from the side to ahead and on round, clear of the snow', () => {
+    const shot = new HeliShot();
+    // Over the face below the summit pad, flying across it.
+    const at = { x: TITAN_PADS['titan-summit-lz'].pos.x + 400, y: TITAN_PADS['titan-summit-lz'].pos.y + 500 };
+    const heading = Math.PI / 2;
+    const titanGround = titanTerrainHeight;
+    const base = { dt: 1 / 60, mode: 'exterior' as const, x: at.x, y: at.y, heading, agl: 160, ground: titanGround, peak: null };
+    for (let t = 0; t < 3; t += 1 / 60) shot.step(base);
+    const az = titanGround(at.x, at.y) + 160 + HELI_SHOT.body;
+    // Behind the nose, the usual shot, until the pad is picked.
+    const bearing = () => Math.atan2(shot.eye[1] - at.y, shot.eye[0] - at.x);
+    const behind = bearing();
+    expect(Math.abs(Math.cos(behind - (heading + Math.PI)))).toBeGreaterThan(0.95);
+    // Then round it: half a turn and more in a dozen seconds, the camera never jumping between frames, looking at it
+    // the whole way round, out at the radius and never in the snow.
+    let turned = 0;
+    let last = behind;
+    let prev = [...shot.eye];
+    for (let t = 0; t < 12; t += 1 / 60) {
+      shot.step({ ...base, orbit: true });
+      const b = bearing();
+      turned += Math.atan2(Math.sin(b - last), Math.cos(b - last));
+      last = b;
+      expect(Math.hypot(shot.eye[0] - prev[0], shot.eye[1] - prev[1], shot.eye[2] - prev[2])).toBeLessThan(12);
+      prev = [...shot.eye];
+      expect(shot.eye[2]).toBeGreaterThanOrEqual(titanGround(shot.eye[0], shot.eye[1]) + HELI_SHOT.clearance - 1e-6);
+      if (t > 3) {
+        const craft = view(shot, at.x, at.y, az);
+        expect(craft.ahead).toBeGreaterThan(HELI_SHOT.orbit.radius * 0.8);
+        expect(Math.abs(craft.across)).toBeLessThan(0.05);
+        expect(Math.abs(craft.up)).toBeLessThan(Math.tan(shot.fov / 2) * 0.6);
+      }
+    }
+    expect(Math.abs(turned)).toBeGreaterThan(Math.PI);
+    // Set down: it eases back round behind the nose.
+    for (let t = 0; t < 8; t += 1 / 60) shot.step(base);
+    expect(shot.round).toBe(0);
+    expect(Math.abs(Math.cos(bearing() - (heading + Math.PI)))).toBeGreaterThan(0.95);
+    // Fewer things moving: the same flight goes round slower.
+    const calm = new HeliShot();
+    const brisk = new HeliShot();
+    for (let t = 0; t < 3; t += 1 / 60) { calm.step(base); brisk.step(base); }
+    for (let t = 0; t < 6; t += 1 / 60) { calm.step({ ...base, orbit: true, reduced: true }); brisk.step({ ...base, orbit: true }); }
+    const swept = (s: HeliShot) => Math.abs(Math.atan2(Math.sin(s.spin - (heading)), Math.cos(s.spin - heading)));
+    expect(swept(calm)).toBeLessThan(swept(brisk));
   });
 });

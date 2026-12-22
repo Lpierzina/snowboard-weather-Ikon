@@ -26,6 +26,14 @@ export interface HeliShotInput {
    * mountain (south, down the fall line), higher and further out, so the lines to choose between are in the picture.
    */
   overlook?: boolean;
+  /**
+   * Flying in to a pad that has been picked: the camera goes round the aircraft as it flies, out at the side, ahead,
+   * the other side and behind again, rising and dipping as it goes, so the flight shows the aircraft and the mountain
+   * from every side. Eased in from where the camera is, and back out behind the nose when it ends.
+   */
+  orbit?: boolean;
+  /** Fewer things moving: the orbit goes round slower. */
+  reduced?: boolean;
 }
 
 export const HELI_SHOT = {
@@ -64,6 +72,12 @@ export const HELI_SHOT = {
   grand: { near: 2600, far: 5600, back: 900, above: 380, frame: 0.45, fov: 1.05, haze: 2.4, ease: 0.6, peakAbove: 150 },
   /** Looking down the mountain from over the summit: behind the aircraft (uphill of it), well above, looking far down. */
   overlook: { yaw: Math.PI / 2, back: 420, above: 600, ahead: 1500, below: 950, ease: 0.8, haze: 2.4 },
+  /**
+   * Round the aircraft on the way in to a pad: `radius` out, `above` it give or take `swoop` as it goes round, a full
+   * turn every `turn` seconds, looking at the aircraft with the country beyond; `lead` of the way from behind it
+   * toward its side when the turn starts. `ease` is how fast it comes in and goes out, per second.
+   */
+  orbit: { radius: 250, above: 55, swoop: 45, turn: 18, reduced: 0.35, lead: 0.4, ease: 0.9, fov: 0.95 },
   /** The front seat: just ahead of the nose glass, at the height of the windscreen, looking a little down. */
   cabin: { ahead: 56, up: 24, pitch: -0.08, fov: 1.05 },
 } as const;
@@ -86,6 +100,9 @@ export class HeliShot {
   grand = 0;
   /** How much of the look down the mountain is in the picture, 0..1, eased. */
   over = 0;
+  /** How much of the orbit round the aircraft is in the picture, 0..1, eased, and how far round it has gone. */
+  round = 0;
+  spin = 0;
   readonly eye = new Float64Array(3);
   readonly forward = new Float64Array(3);
   fov: number = HELI_SHOT.fov;
@@ -130,6 +147,7 @@ export class HeliShot {
       this.yaw = input.heading;
       this.grand = 0;
       this.over = 0;
+      this.round = 0;
       this.fov = c.fov;
       this.haze = 1;
       return;
@@ -207,6 +225,35 @@ export class HeliShot {
       n = Math.hypot(fx, fy, fz) || 1;
       fx /= n; fy /= n; fz /= n;
     }
+    // Round the aircraft on the way in to a pad: from where the camera is, on round the side and ahead of it.
+    const O = HELI_SHOT.orbit;
+    const wasRound = this.round;
+    this.round += ((input.orbit ? 1 : 0) - this.round) * ease(O.ease);
+    if (!input.orbit && this.round < 1e-3) this.round = 0;
+    if (wasRound <= 1e-3 && this.round > 1e-3) this.spin = this.yaw;
+    const r = smooth(this.round);
+    if (r > 0) {
+      this.spin = wrap(this.spin + ((Math.PI * 2) / O.turn) * (input.reduced ? O.reduced : 1) * Math.max(0, dt) * smooth(this.round * 1.6));
+      // Where it is round the aircraft, measured from behind it: it sets off toward the side as it comes in.
+      const at = this.spin + O.lead * Math.PI * r;
+      const ox = ax - Math.cos(at) * O.radius;
+      const oy = ay - Math.sin(at) * O.radius;
+      const oz = rides + O.above + O.swoop * Math.sin(at * 2 + 0.6);
+      // Looking at the aircraft, a little over it, so the snow beyond fills the picture behind it.
+      let wx = ax - ox;
+      let wy = ay - oy;
+      let wz = az + 8 - oz;
+      const m = Math.hypot(wx, wy, wz) || 1;
+      wx /= m; wy /= m; wz /= m;
+      ex += (ox - ex) * r;
+      ey += (oy - ey) * r;
+      ez += (oz - ez) * r;
+      fx += (wx - fx) * r;
+      fy += (wy - fy) * r;
+      fz += (wz - fz) * r;
+      n = Math.hypot(fx, fy, fz) || 1;
+      fx /= n; fy /= n; fz /= n;
+    }
     // Never in the snow: over a ridge behind the aircraft the camera rises with it.
     // It is lifted clear early and let down slowly, so a ridge passing under the camera is a swell and not a bump: the
     // snow it is about to be over (the way to the aircraft is the way it is going) counts before it gets there.
@@ -220,9 +267,22 @@ export class HeliShot {
     this.lift = fresh ? need : this.lift + (this.liftWant - this.lift) * ease(7);
     ez += this.lift;
     ez = Math.max(ez, ground(ex, ey) + HELI_SHOT.clearance, ground((ex + ax) / 2, (ey + ay) / 2) + HELI_SHOT.clearance);
+    // Going round, lifted over a ridge it still looks at the aircraft, so it stays in the middle of the picture.
+    if (r > 0) {
+      let wx = ax - ex;
+      let wy = ay - ey;
+      let wz = az + 8 - ez;
+      const m = Math.hypot(wx, wy, wz) || 1;
+      wx /= m; wy /= m; wz /= m;
+      fx += (wx - fx) * r;
+      fy += (wy - fy) * r;
+      fz += (wz - fz) * r;
+      n = Math.hypot(fx, fy, fz) || 1;
+      fx /= n; fy /= n; fz /= n;
+    }
     e[0] = ex; e[1] = ey; e[2] = ez;
     f[0] = fx; f[1] = fy; f[2] = fz;
-    this.fov = HELI_SHOT.fov + (HELI_SHOT.grand.fov - HELI_SHOT.fov) * k;
+    this.fov = HELI_SHOT.fov + (HELI_SHOT.grand.fov - HELI_SHOT.fov) * k + (O.fov - HELI_SHOT.fov) * r;
     this.haze = Math.max(1 + (HELI_SHOT.grand.haze - 1) * k, 1 + (L.haze - 1) * o);
   }
 }

@@ -229,6 +229,21 @@ export function titanDoorOpen(t: number): number {
   return 1 - k * k * (3 - 2 * k);
 }
 
+/**
+ * Flying in to the pad that was picked: from the board to the pad's snow, the camera goes round the aircraft. Not
+ * while the board is up, a scene is playing, or the aircraft has set down.
+ */
+export function titanOrbit(hd: {
+  region: string;
+  stage: string;
+  heli: { phase: string };
+  titan?: { board: boolean; pad: string | null; scene: unknown } | null;
+}): boolean {
+  const t = hd.titan;
+  if (hd.region !== 'titan' || hd.stage !== 'flight-out' || !t || t.board || !t.pad || t.scene) return false;
+  return hd.heli.phase !== 'landed' && hd.heli.phase !== 'parked' && hd.heli.phase !== 'spindown';
+}
+
 /** What Tomas calls the Lead over the headset: Old Man, or Old Timer for a Lead who is a woman. */
 export function titanNickname(female: boolean): string {
   return female ? 'Old Timer' : 'Old Man';
