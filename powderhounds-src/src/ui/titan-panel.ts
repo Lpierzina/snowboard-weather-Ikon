@@ -9,7 +9,7 @@ import { gapText, TOMAS } from '../sim/heli-tomas';
 import { huntClock, scentWords } from '../sim/squirrels';
 import { leadAppearance } from '../game/characters/appearance';
 import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanRun, titanSays, type TitanDayState, type TitanRunResult } from '../sim/titan-day';
-import { TITAN_LINES, TITAN_PADS, titanLineFrom, titanWhere } from '../sim/titan-mountain';
+import { TITAN_LINES, TITAN_PADS, titanLineFrom, titanLinesFrom, titanWhere } from '../sim/titan-mountain';
 import { esc } from './morph';
 import { button } from './panels';
 
@@ -48,18 +48,24 @@ export function titanScenePanel(app: App, sim: HeliDropSim): string {
     <div class="heli__row">${heli('titan-skip-scene', 'Skip', { primary: true, reason: sim.checkTitanScene(), hint: app.controllerActive ? 'A' : 'Enter' })}</div></div>`;
 }
 
-/** Over the face: the four pads to drop from and the lodge's, Tomas's line under each, and what the wind says. */
+/**
+ * Over the face: the four pads to drop from and the lodge's, and under each Tomas's two lines down from it, either
+ * one to land for (his turn this run marked), and what the wind says.
+ */
 export function titanPadBoard(sim: HeliDropSim): string {
   const t = sim.hd.titan as TitanDayState;
   const cards = TITAN_DROP_PADS.map((id) => {
     const pad = TITAN_PADS[id];
-    const line = titanLineFrom(id, t.run);
+    const turn = titanLineFrom(id, t.run);
     const shut = t.pads[id];
+    const lines = titanLinesFrom(id).map((l) => heli('titan-pad', `${l === turn ? '★ ' : ''}${l.name}`, {
+      primary: !shut && l === turn, reason: sim.checkTitanPad(id, l.id), hint: `${l.rating === 'extreme' ? 'Extreme' : 'Expert'} · ${l.side}`, data: { a: id, b: l.id },
+    })).join('');
     return `<li class="heli__route" data-titan-pad="${id}" data-available="${!shut}">
-      <b>${esc(pad.name)}</b> <span class="chip">${esc(line.rating)}</span>
-      <p>${esc(pad.where)}. Tomas’s line: <b>${esc(line.name)}</b>.</p>
+      <b>${esc(pad.name)}</b> <span class="chip">${esc(turn.rating)}</span>
+      <p>${esc(pad.where)}. Land, and pick which of Tomas’s two lines down from here: ★ is his this run.</p>
       ${shut ? `<p class="panel__note">Shut: ${esc(shut)}</p>` : ''}
-      ${heli('titan-pad', `Land at ${pad.name}`, { primary: !shut, reason: sim.checkTitanPad(id), data: { a: id } })}
+      <div class="heli__row" data-titan-lines>${lines}</div>
     </li>`;
   }).join('');
   const goals = titanRun(t.run);

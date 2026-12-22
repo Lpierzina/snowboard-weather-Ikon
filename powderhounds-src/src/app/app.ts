@@ -852,7 +852,7 @@ export class App {
       case 'bonus-no': result = sim.declineBonus(); closes = true; break;
       case 'end-expedition': result = sim.endExpedition(); closes = true; break;
       case 'titan-skip-scene': result = sim.skipTitanScene(); break;
-      case 'titan-pad': result = sim.chooseTitanPad(a as TitanPadId); closes = true; break;
+      case 'titan-pad': result = sim.chooseTitanPad(a as TitanPadId, b || null); closes = true; break;
       case 'titan-skip-drive': result = sim.skipTitanDrive(); break;
       case 'titan-ski': result = sim.skiFromLodge(); closes = true; break;
       case 'titan-fly': result = sim.flyFromLodge(); closes = true; break;

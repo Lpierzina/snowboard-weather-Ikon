@@ -83,7 +83,7 @@ await shot('ts05-brief');
 // The reveal on the top pad, out and round and back in behind the Lead.
 await page.locator('section.tracker.heli [data-cmd="titan-skip-scene"]').click();
 await until(() => !!window.__powderhoundsFixture.hd.titan?.board && window.__powderhoundsFixture.hd.heli.region === 'titan');
-await page.locator('section.tracker.heli [data-cmd="titan-pad"][data-a="glacier-col-lz"]').click();
+await page.locator('section.tracker.heli [data-cmd="titan-pad"][data-a="glacier-col-lz"][data-b="col-keyhole"]').click();
 await sceneAt('reveal', 1.2);
 const r1 = await hold('ts06-reveal-start');
 assert.equal(r1.subject, 'titan');
