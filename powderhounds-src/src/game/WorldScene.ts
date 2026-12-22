@@ -75,7 +75,7 @@ import { squirrelMesh } from './chase/squirrel-mesh';
 import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
-import { SpeedSnow, TITAN_SPEED_SNOW } from './speed-snow';
+import { SKI_SPEED_SNOW, SpeedSnow } from './speed-snow';
 import { stepDogRide } from './chase/dog-ride';
 import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
@@ -641,6 +641,8 @@ export class WorldScene extends Phaser.Scene {
   private speedCanvas: HTMLCanvasElement | null = null;
   private readonly speedSnow = new SpeedSnow();
   private speedShow = 0;
+  /** A replay of the Lead's jump or crash is on screen (see replay.ts): the live picture's speed effects stand down. */
+  private replaying = false;
   /** Titan Mountain's air round whoever the picture is on, worked out once a frame (see titanAirNow). */
   private titanAirAt: { t: number; air: TitanAir } | null = null;
   /** Moxie on the back of the sled: how far she is leaning with it now (dog-ride.ts), and the speed it was last seen at. */
@@ -1575,8 +1577,8 @@ export class WorldScene extends Phaser.Scene {
           groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: view.pitch - TUNNEL_SHOT.pitch * this.nearRoof,
           bank: driving ? 0 : (p.ride?.lean ?? 0) * 0.028, direct: true, vehicle: driving ? 1 : 0,
           distance: app.settings.gamepad.followDistance * (1 - TUNNEL_SHOT.closer * this.nearRoof),
-          // On Titan Mountain the camera comes in on a fast Lead rather than standing back from them.
-          close: app.heli?.hd.titan && app.heli.hd.heli.region === 'titan' && !driving ? 1 : 0,
+          // On skis or a board the camera comes in on a fast Lead rather than standing back from them, on every mountain.
+          close: riding && !driving ? 1 : 0,
           ...(riding && p.ride ? { ride: { travel: p.ride.heading, tuck: riding.tuck, compression: riding.compression } } : {}),
         } : undefined,
         reduced,
@@ -6583,8 +6585,8 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /**
-   * The snow rushing past: on the Valley Road the sled drives into it, only while the road is being driven; on Titan
-   * Mountain the Lead rides into it once they are going fast. Only from the follow camera, on the Lead.
+   * The snow rushing past: on the Valley Road the sled drives into it, only while the road is being driven; on skis or
+   * a board, on any mountain, the Lead rides into it once they are going fast. Only from the follow camera, on the Lead.
    */
   private drawSpeedSnow(dt: number, reduced: boolean): void {
     const canvas = this.speedCanvas;
@@ -6595,11 +6597,11 @@ export class WorldScene extends Phaser.Scene {
     const motion = s.snowmobile.motion;
     const ride = s.player.ride;
     const driving = !!road && !!motion && (hd?.stage === 'road-out' || hd?.stage === 'road-back') && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
-    const titanRide = !driving && !!hd?.titan && hd.heli.region === 'titan' && !hd.titan.scene && !!ride && s.player.mode === 'ski' && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
-    const fast = titanRide && ride ? smoothstep(TITAN_SPEED_SNOW.from, TITAN_SPEED_SNOW.to, ride.speed) * (ride.air ? 0.6 : 1) : 0;
-    const want = driving ? this.chaseMix * (1 - this.underRoof) : titanRide ? this.chaseMix * fast : 0;
-    this.speedShow += (want - this.speedShow) * Math.min(1, dt * 4 + (driving || titanRide ? 0 : 1));
-    const on = this.speedShow > 0.01 && ((!!road && !!motion) || titanRide);
+    const skiRide = !driving && !hd?.titan?.scene && !this.replaying && !!ride && s.player.mode === 'ski' && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
+    const fast = skiRide && ride ? smoothstep(SKI_SPEED_SNOW.from, SKI_SPEED_SNOW.to, ride.speed) * (ride.air ? 0.6 : 1) : 0;
+    const want = driving ? this.chaseMix * (1 - this.underRoof) : skiRide ? this.chaseMix * fast : 0;
+    this.speedShow += (want - this.speedShow) * Math.min(1, dt * 4 + (driving || skiRide ? 0 : 1));
+    const on = this.speedShow > 0.01 && ((!!road && !!motion) || skiRide);
     if ((canvas.style.display !== 'none') !== on) canvas.style.display = on ? 'block' : 'none';
     if (!on) return;
     const w = Math.max(240, Math.round(this.scale.width / 2));
@@ -6611,12 +6613,12 @@ export class WorldScene extends Phaser.Scene {
     const c = canvas.getContext('2d');
     if (!c) return;
     const rig = this.chase?.rig;
-    const heading = road && motion && !titanRide ? motion.heading : ride?.heading ?? 0;
+    const heading = road && motion && !skiRide ? motion.heading : ride?.heading ?? 0;
     let off = rig ? heading - rig.viewYaw : 0;
     while (off > Math.PI) off -= Math.PI * 2;
     while (off < -Math.PI) off += Math.PI * 2;
-    const pace = titanRide ? (ride?.speed ?? 0) / TITAN_SPEED_SNOW.top : road ? road.speed / SNOWMOBILE_MODE.sport.topSpeed : 0;
-    const accel = titanRide ? Math.max(0, this.app.rideHud.accel) : road?.accel ?? 0;
+    const pace = skiRide ? (ride?.speed ?? 0) / SKI_SPEED_SNOW.top : road ? road.speed / SNOWMOBILE_MODE.sport.topSpeed : 0;
+    const accel = skiRide ? Math.max(0, this.app.rideHud.accel) : road?.accel ?? 0;
     this.speedSnow.step(s.paused ? 0 : dt, { pace, accel, off, show: this.speedShow, reduced });
     this.speedSnow.draw(c, w, h);
   }

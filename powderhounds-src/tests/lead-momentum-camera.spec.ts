@@ -402,7 +402,7 @@ describe('what the two cameras are sized for', () => {
   });
 });
 
-describe('Titan Mountain: the camera comes in on a fast Lead', () => {
+describe('on skis, on any mountain: the camera comes in on a fast Lead', () => {
   const slope = (x: number): number => 900 - x * 0.35;
   const at = (speed: number, close: number, reduced = false, frames = 240): ChaseRig => {
     const rig = new ChaseRig((x) => slope(x));
@@ -459,5 +459,33 @@ describe('Titan Mountain: the camera comes in on a fast Lead', () => {
     expect(inTime).toBeGreaterThan(0.25);
     expect(inTime).toBeLessThan(0.7);
     expect(outTime).toBeGreaterThan(inTime * 1.4);
+  });
+
+  it('is well in at the Wild Mountain\'s own pace, not only at Titan\'s', () => {
+    // A Lead flat out on the Wild Mountain runs about 115 to 160.
+    expect(at(140, 1).closeness).toBeGreaterThan(0.5);
+    expect(at(160, 1).closeness).toBeGreaterThan(0.8);
+    expect(at(140, 1).boom).toBeLessThan(at(140, 0).boom * 0.75);
+  });
+
+  it('shivers flat out as the skis chatter, a little and never in a beat, and not at all slow or with reduced motion', () => {
+    const shake = (speed: number, reduced = false): number[] => {
+      const rig = at(speed, 1, reduced);
+      const rolls: number[] = [];
+      for (let i = 0; i < 120; i++) {
+        rig.step({ ...view, speed, reduced, lead: { ...view.lead, close: 1, ride: still } });
+        rolls.push(rig.chatter);
+      }
+      return rolls;
+    };
+    const flat = shake(230);
+    const most = Math.max(...flat.map(Math.abs));
+    expect(most).toBeGreaterThan(CLOSE_IN.chatter * 0.5);
+    expect(most).toBeLessThanOrEqual(CLOSE_IN.chatter + 1e-9);
+    // It goes both ways, and does not repeat every few frames.
+    expect(flat.some((r) => r > 0) && flat.some((r) => r < 0)).toBe(true);
+    expect(new Set(flat.map((r) => r.toFixed(5))).size).toBeGreaterThan(60);
+    expect(Math.max(...shake(60).map(Math.abs))).toBe(0);
+    expect(Math.max(...shake(230, true).map(Math.abs))).toBe(0);
   });
 });
