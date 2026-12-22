@@ -296,7 +296,8 @@ describe('Titan Mountain: the day', () => {
     for (const k of tricks) expect(k.landing).not.toBe('fall');
     stepFor(sim, 120, () => sim.hd.tomas?.result != null);
     expect(sim.hd.tomas?.result?.keptUp).toBe(true);
-    // A whole run down the Flutes, as the next one: near five seconds alone, more with the rest of the suite.
+    // A whole run down the Flutes: near five seconds alone, more with the rest of the suite. Every test here that
+    // rides a run down a line has the same limit.
   }, 30_000);
 
   it('A at a toe of the spines is not braked for: on Titan the Lead goes into it as fast as they ride the landing away', () => {
@@ -321,7 +322,7 @@ describe('Titan Mountain: the day', () => {
     const tricks = sim.hd.freeride.leadership.tricks.filter((k) => k.feature === 'the spines');
     expect(tricks.length).toBe(lead.length);
     for (const k of tricks) expect(k.landing).not.toBe('fall');
-  });
+  }, 30_000);
 
   it('with no trick at all, the Lead flat out still rides away from every toe, on the Flutes and the Keyhole', () => {
     for (const pad of ['west-shoulder-lz', 'glacier-col-lz'] as const) {
@@ -354,7 +355,7 @@ describe('Titan Mountain: the day', () => {
     expect(sim.state.radio.some((m) => m.from === 'Tomas' && /Cat Road Berm/.test(m.text))).toBe(true);
     stepFor(sim, 120, () => sim.hd.tomas?.result != null);
     expect(sim.hd.tomas?.result?.keptUp).toBe(true);
-  });
+  }, 30_000);
 
   it('out of the lodge, the Cathedral goes off the berm first, back down into the trees', () => {
     const sim = toBoard();
@@ -367,7 +368,7 @@ describe('Titan Mountain: the day', () => {
     expect(run.matched.some((m) => m.id === BERM && m.by === 'lead')).toBe(true);
     expect(sim.hd.freeride.leadership.tricks.some((k) => k.feature === 'Cat Road Berm' && k.landing !== 'fall')).toBe(true);
     expect(fell(sim, 'Tomas')).toBe(0);
-  });
+  }, 30_000);
 
   it('Moxie at the Lead’s heel leaps the berm too, and comes down on the fill below it, not a dive into it', () => {
     const sim = toBoard();
@@ -395,7 +396,7 @@ describe('Titan Mountain: the day', () => {
     expect(log.moxieGaps.length).toBeGreaterThan(30);
     const sorted = [...log.moxieGaps].sort((a, b) => a - b);
     expect(sorted[Math.floor(sorted.length / 2)]).toBeLessThan(TITAN_DAY.leash);
-  });
+  }, 30_000);
 
   it('hands the player Moxie at the snowcat when her count is still to make, and prompts the switch when time runs short', () => {
     const sim = toBoard();
@@ -414,7 +415,7 @@ describe('Titan Mountain: the day', () => {
     expect(stepFor(sim, 20, () => sim.state.control.owner === 'moxie')).toBe(true);
     expect(sim.hd.titan?.handed).toBe(true);
     expect(sim.state.radio.some((m) => m.from === 'Lead' && /Your turn, Moxie/.test(m.text))).toBe(true);
-  });
+  }, 30_000);
 
   for (const second of ['ski', 'fly'] as const) {
     it(`the whole day: both missions, the snowcat up the road plowing, then ${second === 'ski' ? 'ski off the lodge' : 'fly to the top again'}, a faster Tomas, and home`, () => {
