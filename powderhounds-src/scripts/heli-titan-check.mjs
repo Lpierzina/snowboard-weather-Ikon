@@ -59,6 +59,11 @@ await until(() => !!window.__powderhoundsFixture.hd.titan?.board && window.__pow
 timings.toBoard = Date.now() - t1;
 await page.waitForTimeout(1500);
 assert.equal(await page.locator('section.tracker.heli [data-titan-pad]').count(), 5, 'the four top pads and the lodge’s');
+// Under each pad, Tomas's two lines down from it, either one to land for.
+assert.equal(await page.locator('section.tracker.heli [data-titan-pad] [data-cmd="titan-pad"]').count(), 10, 'two lines under every pad');
+for (const pad of ['titan-summit-lz', 'west-shoulder-lz', 'glacier-col-lz', 'hanging-shelf-lz', 'lodge-lz']) {
+  assert.equal(await page.locator(`section.tracker.heli [data-cmd="titan-pad"][data-a="${pad}"]`).count(), 2, `two lines from ${pad}`);
+}
 const shut = await page.locator('section.tracker.heli [data-titan-pad][data-available="false"]').count();
 assert.ok(shut < 5, 'some pad is open');
 const ground = await fixture(() => ({ built: !!window.__powderhounds.wildGround, region: window.__powderhoundsFixture.hd.heli.region }));
@@ -66,7 +71,7 @@ assert.equal(ground.region, 'titan');
 await shot('ti02-pad-board');
 
 // Glacier Col's pad, by its button: the Keyhole, down through the spines and off the cat road's berm.
-await page.locator('section.tracker.heli [data-cmd="titan-pad"][data-a="glacier-col-lz"]').click();
+await page.locator('section.tracker.heli [data-cmd="titan-pad"][data-a="glacier-col-lz"][data-b="col-keyhole"]').click();
 await until(() => window.__powderhoundsFixture.hd.stage === 'descent');
 // The look round at the face from the pad, skipped here (the scenes check plays it through).
 await until(() => window.__powderhoundsFixture.hd.titan?.scene?.id === 'reveal');

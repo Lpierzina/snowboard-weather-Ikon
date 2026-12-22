@@ -1,5 +1,5 @@
 import type { Vec } from '../sim/geometry';
-import { clamp } from '../sim/geometry';
+import { clamp, pointAlong } from '../sim/geometry';
 import {
   LODGE,
   SNOW_BRIDGES,
@@ -189,7 +189,8 @@ export const TITAN_VIEW: MountainSpec = {
   drops: TITAN_DROPS,
   names: () => [
     ...TITAN_BUILDINGS.map((b) => ({ text: b.name, at: { x: b.pos.x, y: b.pos.y - b.d / 2 - 24 }, major: b.id === 'lodge' })),
-    ...TITAN_LINES.map((l) => ({ text: l.name, at: l.line[Math.min(3, l.line.length - 1)], major: false })),
+    // A pad's second line is named where it leaves the first one's track, not over the first one's name.
+    ...TITAN_LINES.map((l) => ({ text: l.name, at: l.shares ? pointAlong(l.line, l.shares + 400) : l.line[Math.min(3, l.line.length - 1)], major: false })),
     ...TITAN_GLADES.map((g) => ({ text: g.name, at: centroid(g.polygon), major: false })),
     { text: 'Titan Creek', at: TITAN_CREEK.line[Math.floor(TITAN_CREEK.line.length * 0.45)], major: false },
     { text: 'Snowcat Road · berm: jump it', at: TITAN_ROAD.line[Math.floor(TITAN_ROAD.line.length * 0.5)], major: false },

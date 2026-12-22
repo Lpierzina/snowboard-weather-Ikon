@@ -64,6 +64,14 @@ export const TITAN_DAY = {
    * spruce in the timber holds one; the big old ones and the brush do not.
    */
   well: { seconds: 3.2, warn: 34, speed: 18 },
+  /**
+   * Tomas swishes down his line rather than riding it like a rail: his aim weaves this far either side of it, a turn
+   * each way every `wave` of it, wide on the open snow up top and tight in his lane through the trees. Into a jump on it
+   * the turns die away over `clear`, so he comes in square to the lip.
+   */
+  swish: { open: 26, forest: 14, wave: 230, clear: 150 },
+  /** What he shouts the first time on a run that he throws a trick off the spines. */
+  whoop: 'WHAAHOOO!',
   /** The creek: in the water off a snow bridge, how long the Lead takes to climb out on the near bank. */
   creek: { seconds: 4, bank: 18 },
   /**

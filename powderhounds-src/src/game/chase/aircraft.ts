@@ -77,8 +77,16 @@ export const AIRCRAFT_CABIN = {
   places: [9, 0, -9],
   lead: 9,
   tomas: -9,
-  /** Moxie sits on the floor in front of the bench, by the Lead's knees, facing the door. */
-  dog: { x: -4, y: 4 },
+  /**
+   * Moxie lies on the floor in the middle, head up between the Lead's boots and Tomas's, looking up at them: she is
+   * longer, tail to nose, than the cabin is wide, so turned to the door she would go through its side and across both
+   * their legs, and facing the nose she would fill the camera at the front. Her tail lies along the floor toward the
+   * pilot's seat, short of it. `heading` is her turn from the aircraft's own, the way the map turns: round to face
+   * the bench, and a touch more toward the Lead (the cabin's +y, the aircraft's left).
+   */
+  dog: { x: 4.5, y: 0, heading: Math.PI + 0.15, gait: 'down' },
+  /** The floor's own edges, and how far forward a seated rider's boots reach: what she has to keep inside and clear of. */
+  room: { y: 15.5, boots: -5, pilot: { x: 24, y: 3 } },
   /** The basket on the outside of the left skid. */
   basket: { x: -16, y: 23 },
 } as const;

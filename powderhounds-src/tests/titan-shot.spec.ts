@@ -2,6 +2,8 @@
 // lunch on the Après patio. Numbers only: nothing here needs a browser.
 import { describe, expect, it } from 'vitest';
 import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
+import { DOG_VERTEX, DogMesh } from '../src/game/chase/dog';
+import { FIGURE } from '../src/game/figure-scale';
 import { boardShot, craftPoint, lunchShot, revealShot } from '../src/game/chase/titan-shot';
 import { withRegion } from '../src/sim/region';
 import { TITAN_APRES, TITAN_BUILDINGS, TITAN_PADS, TITAN_TERRAIN, apresDeckTop, inTitanBuilding, titanTerrainHeight } from '../src/sim/titan-mountain';
@@ -84,5 +86,38 @@ describe('Titan Mountain’s scenes on camera', () => {
       const top = apresDeckTop((x, y) => titanTerrainHeight(x, y));
       for (const [x, y] of [[d.minX, d.minY], [d.maxX, d.maxY], [TITAN_APRES.table.x, TITAN_APRES.table.y]]) expect(top).toBeGreaterThanOrEqual(titanTerrainHeight(x, y) + d.h - 1e-6);
     });
+  });
+});
+
+describe('Moxie in the cabin', () => {
+  it('lies on the floor between the two places, every part of her inside the cabin and clear of the bench, their boots and the pilot’s seat', () => {
+    const C = AIRCRAFT_CABIN;
+    const mesh = new DogMesh();
+    // Built a few times over, so the pose has settled.
+    for (let i = 0; i < 90; i++) {
+      mesh.build({ gait: C.dog.gait, phase: 0, speed: 0, jump: 0, rise: 0, time: i / 30, heading: C.dog.heading, reduced: false, ground: () => 0, scale: FIGURE.follow * FIGURE.dog, trick: null, ears: 0, ride: null });
+    }
+    expect(mesh.count).toBeGreaterThan(500);
+    let tail = Infinity;
+    let nose = -Infinity;
+    for (let i = 0; i < mesh.count; i++) {
+      const at = i * DOG_VERTEX;
+      // The mesh is built turned on the map; the cabin's own +y is the aircraft's left, the map's turned the other way.
+      const x = C.dog.x + mesh.data[at];
+      const y = C.dog.y - mesh.data[at + 1];
+      const z = mesh.data[at + 2];
+      tail = Math.min(tail, x);
+      nose = Math.max(nose, x);
+      // Inside the cabin's floor, side to side.
+      expect(Math.abs(y)).toBeLessThan(C.room.y);
+      // In front of the bench, not in it.
+      expect(x).toBeGreaterThan(C.bench.x1);
+      // Clear of the pilot's seat.
+      expect(x < C.room.pilot.x || y < C.room.pilot.y).toBe(true);
+      // Clear of the Lead's boots and Tomas's: their places, out to the front edge of where their feet are.
+      if (x < C.room.boots && z < 12) for (const place of [C.lead, C.tomas]) expect(Math.abs(y - place)).toBeGreaterThan(3.2);
+    }
+    // And she is all there: tail to nose, longer than the cabin is wide.
+    expect(nose - tail).toBeGreaterThan(C.room.y * 2 - 4);
   });
 });

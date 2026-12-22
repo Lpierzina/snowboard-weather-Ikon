@@ -52,7 +52,7 @@ import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { APRES_FURNITURE, TITAN, TITAN_APRES, TITAN_LINES, TITAN_PADS, TITAN_PLAY, apresDeckTop } from '../sim/titan-mountain';
 import { TITAN_BOARD, titanBoarding, titanSceneShot } from '../sim/titan-day';
-import { boardShot, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
+import { boardShot, boardStepAt, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
 import { titanProp, type TitanProp } from './chase/titan-props';
 import { AIRCRAFT_CABIN } from './chase/aircraft';
 import { smoothstep } from './art/noise';
@@ -75,7 +75,11 @@ import { squirrelMesh } from './chase/squirrel-mesh';
 import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
-import { SpeedSnow, TITAN_SPEED_SNOW } from './speed-snow';
+import { SKI_SPEED_SNOW, SpeedSnow } from './speed-snow';
+import { KICKED, PLUME, plumeRates } from './powder-plume';
+import { ReplayTape, clipAt, pickShot, sampleAt, shotFrame, type HeroShot, type ReplaySample, type ShotWorld } from './replay';
+import { tumblePose, type LeadTumble } from '../sim/replay-rules';
+import type { RideState } from '../sim/riding';
 import { stepDogRide } from './chase/dog-ride';
 import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
@@ -143,29 +147,8 @@ const DETAIL = { from: 0.3, to: 0.52 } as const;
  * spray is a small fixed pool, both smaller on a touchscreen where the GPU is a phone's.
  */
 const TRACKS = {
-  desktop: { spacing: 8, points: 150, life: 8, spray: 150, perBite: 4, ruts: 720, prints: 30 },
-  touch: { spacing: 12, points: 56, life: 5, spray: 48, perBite: 2, ruts: 220, prints: 12 },
-} as const;
-/**
- * Snow coming off an edge. A plume is fed while the edge is working, by how hard the turn is and what the snow is
- * like, so a straight line throws nothing and a hard turn in deep powder throws a cloud. All of it tunable.
- */
-const PLUME = {
-  /** Below this intensity an edge throws nothing. */
-  from: 0.14,
-  /** Puffs a second at full intensity on fresh powder, for skis and for a board; a guest's plume is this share of the Lead's. */
-  rate: { ski: 26, board: 50 },
-  guestShare: 0.5,
-  /** Puffs a second from a full skidded stop. */
-  brake: 44,
-  /** How fast the snow leaves the edge, how quickly it slows, and how long it hangs. */
-  throw: 104,
-  drag: 3.1,
-  life: 0.74,
-  /** Size of one puff, for skis and for a board. */
-  size: { ski: 0.6, board: 0.8 },
-  /** One puff in this many is a thrown chunk: small, fast, and it keeps its shape. */
-  chunkEvery: 3,
+  desktop: { spacing: 8, points: 150, life: 8, spray: 240, perBite: 5, ruts: 720, prints: 30 },
+  touch: { spacing: 12, points: 56, life: 5, spray: 64, perBite: 2, ruts: 220, prints: 12 },
 } as const;
 /** Trees in front of the player thin out: how far to each side and below the player they are looked for, their drawn half-width and height at scale 1, how thin they go and how fast. */
 const COVER = { reach: 46, below: 150, half: 20, tall: 104, thin: 0.72, rate: 5 } as const;
@@ -209,21 +192,6 @@ const DRIFT = { desktop: 16, touch: 7, tint: 0x8aa2da, alpha: 0.9, reach: 1.15 }
 const GULLY_BOUNDS = polygonBounds(ZONES.hourglass.polygon);
 /** How far Moxie wades between the puffs she kicks up in deep snow. */
 const MOXIE_WADE = 26;
-/**
- * Snow knocked up where something comes down or digs in: puffs for a full-strength one on fresh powder, and how
- * fast they leave. A hard landing also jolts the picture. A rider's shadow shrinks to nothing by `shadow` up.
- */
-const KICKED = {
-  takeoff: { count: 3, power: 0.5, out: 26 },
-  land: { count: 6, power: 0.7, out: 44 },
-  hard: { count: 10, power: 1, out: 62, shake: [0.0024, 170] },
-  push: { count: 2, power: 0.35, out: 16 },
-  moxie: { count: 3, power: 0.45, out: 24 },
-  // A shovelful thrown onto the heap beside the hole, and what Moxie's forepaws rake out behind her: both go one way.
-  shovel: { count: 4, power: 0.6, out: 9, carry: 46 },
-  paws: { count: 3, power: 0.4, out: 7, carry: 38 },
-  shadow: 90,
-} as const;
 /** Her prints in soft snow: one every `stride` metres, each fading over `life` seconds. */
 const MOXIE_PRINTS = { stride: 13, life: 7, side: 2.3 } as const;
 /**
@@ -233,6 +201,8 @@ const MOXIE_PRINTS = { stride: 13, life: 7, side: 2.3 } as const;
 const PAW_FOLLOW = 1.7;
 /** Half the gap between a skier's two skis, in metres. */
 const SKI_STANCE = 4.6;
+/** How high the Lead's hips stand above their feet in the follow camera, at a figure scale of 1: what a tumble turns them about. */
+const LEAD_HIPS = 16;
 
 /** `v` turned by `a` radians: a figure spun on the spot. */
 function spun(v: Vec, a: number): Vec {
@@ -327,6 +297,15 @@ interface ChairRide {
   unloadAt: Vec | null;
 }
 
+/** The Lead as the picture drew them one frame: what a replay poses them from again. */
+interface LeadFrame {
+  pos: Vec;
+  facing: Vec;
+  gear: MissionState['player']['gear'];
+  ride: RideState;
+  tumble: LeadTumble | null;
+}
+
 interface RiderView {
   body: Img;
   chair: Img;
@@ -339,6 +318,8 @@ interface RiderView {
   speed: number;
   /** Part of a puff of snow owed to the plume. */
   owed: number;
+  /** Puffs owed to the wake of a straight run in soft snow (see PLUME.wake). */
+  wake?: number;
   /** Which way the skis or the board are thrown in a skidded stop. */
   skid: number;
   /** The tree last brushed, so it shivers once. */
@@ -639,8 +620,22 @@ export class WorldScene extends Phaser.Scene {
   private flurryCanvas: HTMLCanvasElement | null = null;
   /** The light snow the sled drives into on the Valley Road, streaking with its speed: see speed-snow.ts. */
   private speedCanvas: HTMLCanvasElement | null = null;
+  /** The bars and the caption over a replay. */
+  private replayTag: HTMLDivElement | null = null;
+  private replayTagShown = '';
   private readonly speedSnow = new SpeedSnow();
   private speedShow = 0;
+  /** A replay of the Lead's jump or crash is on screen (see replay.ts): the live picture's speed effects stand down. */
+  private replaying = false;
+  /** The last few seconds of the Lead, a frame at a time, as the picture drew them. */
+  private readonly tape = new ReplayTape<LeadFrame>();
+  /** The replay on screen: its clip, the shot it is filmed from, and how far through it is. */
+  private replayShown: { id: number; kind: 'jump' | 'crash'; what: string; clip: ReplaySample<LeadFrame>[]; shot: HeroShot; side: 1 | -1; t: number; length: number } | null = null;
+  /** The frame of the clip on screen now, and the bounce of a tumble it was last at (to throw its snow again). */
+  private replayNow: ReplaySample<LeadFrame> | null = null;
+  private replayBounce = -1;
+  /** The Lead's tumble, as drawn this frame: how far over, which way, and how high off the snow. */
+  private leadTumbleNow: { axis: { x: number; y: number }; turn: number; lie: { x: number; y: number } | null; lift: number } | null = null;
   /** Titan Mountain's air round whoever the picture is on, worked out once a frame (see titanAirNow). */
   private titanAirAt: { t: number; air: TitanAir } | null = null;
   /** Moxie on the back of the sled: how far she is leaning with it now (dog-ride.ts), and the speed it was last seen at. */
@@ -808,7 +803,7 @@ export class WorldScene extends Phaser.Scene {
   private chaseFrame: ChaseFrame | null = null;
   /** `?chase=1` shows the follow camera on Moxie whoever is being played, for the checks. */
   private readonly chaseForced = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).get('chase') === '1';
-  private chaseSubject: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' = 'moxie';
+  private chaseSubject: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay' = 'moxie';
   /** Heli-Drop's camera with the aircraft: outside it or in the front seat, and the wide shot on the way in. */
   private readonly heliShot = new HeliShot();
   /** The camera that rides the chairlift with the Lead, and whether it was the one on screen last frame. */
@@ -1006,8 +1001,11 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** Developer instrumentation; no simulation state and no hidden mission information. */
-  performanceInfo(): { frameMs: number; updateMs: number; chase: ReturnType<WorldScene['chaseInfo']>; speedSnow: ReturnType<WorldScene['speedSnowInfo']>; air: TitanAir | null } {
-    return { frameMs: this.frameMs, updateMs: this.updateMs, chase: this.chaseInfo(), speedSnow: this.speedSnowInfo(), air: this.titanAirAt?.air ?? null };
+  performanceInfo(): { frameMs: number; updateMs: number; chase: ReturnType<WorldScene['chaseInfo']>; speedSnow: ReturnType<WorldScene['speedSnowInfo']>; air: TitanAir | null; replay: ReturnType<WorldScene['replayInfo']>; tumble: WorldScene['leadTumbleNow']; spray: number } {
+    return {
+      frameMs: this.frameMs, updateMs: this.updateMs, chase: this.chaseInfo(), speedSnow: this.speedSnowInfo(), air: this.titanAirAt?.air ?? null,
+      replay: this.replayInfo(), tumble: this.leadTumbleNow, spray: this.spray.filter((p) => p.life > 0).length,
+    };
   }
 
   characterInfo(): ReturnType<CharacterAtlas['info']> {
@@ -1137,10 +1135,99 @@ export class WorldScene extends Phaser.Scene {
 
   // --- Moxie's follow camera -------------------------------------------------
 
+  /**
+   * How far up someone is climbing into the helicopter at (x, y) in the boarding scene: nothing out on the snow, up
+   * on the skid as they cross it, and up to the cabin floor in the doorway. They are drawn in the cabin once in.
+   */
+  private boardStep(x: number, y: number): number {
+    const hd = this.app.heli?.hd;
+    if (hd?.titan?.scene?.id !== 'board') return 0;
+    const drawn = drawnCraft(hd.heli, hd.region);
+    if (!drawn || drawn.agl > 1) return 0;
+    const c = Math.cos(drawn.heading);
+    const sn = Math.sin(drawn.heading);
+    const dx = x - drawn.x;
+    const dy = y - drawn.y;
+    // Into the aircraft's own axes (craftPoint's, which are their own inverse): x to the nose, y to its left.
+    const lx = dx * c + dy * sn;
+    const ly = dx * sn - dy * c;
+    return boardStepAt(lx, ly);
+  }
+
+  /** The ground and the clear looks the hero camera needs, from the follow camera's own world. */
+  private shotWorld(chase: Chase): ShotWorld {
+    return {
+      ground: chase.ground,
+      clear: (a, b) => chase.rig.lineVisible({ x: a[0], y: a[1] }, a[2], { x: b[0], y: b[1] }, b[2]),
+    };
+  }
+
+  /**
+   * The Lead's tape and the replay. While the day runs, the Lead on skis or a board goes on the tape a frame at a
+   * time. When the rules hold the day for a replay, its clip is cut from the tape and played through the hero camera
+   * the clip can be seen from; with no 3-D picture to play it in, or no tape, the day goes straight back.
+   */
+  private stepReplay(dt: number, s: MissionState): void {
+    const heli = this.app.heli;
+    const cue = heli?.hd.replay ?? null;
+    const chase = this.chase;
+    if (cue?.on) {
+      if (this.replayShown?.id !== cue.id) {
+        const now = s.clock.shift;
+        const clip = this.tape.clip(now - cue.clip, now);
+        if (chase && !this.chaseFailed && this.app.view === 'field' && clip.length >= 8) {
+          this.replayShown = { id: cue.id, kind: cue.kind, what: cue.what, clip, ...pickShot(clip, cue.shot, this.shotWorld(chase)), t: 0, length: cue.length };
+          this.replayBounce = -1;
+        } else {
+          this.replayShown = null;
+          heli?.skipReplay();
+        }
+      }
+    } else this.replayShown = null;
+    const r = this.replayShown;
+    this.replaying = !!r;
+    const caption = r ? `${r.kind}|${r.what}` : '';
+    if (this.replayTag && caption !== this.replayTagShown) {
+      this.replayTagShown = caption;
+      this.replayTag.hidden = !r;
+      this.replayTag.dataset.kind = r?.kind ?? '';
+      const what = this.replayTag.querySelector('.replay-frame__what');
+      if (what) what.textContent = r?.what ?? '';
+    }
+    if (r) {
+      if (!s.paused) r.t = Math.min(r.length, r.t + dt);
+      this.replayNow = sampleAt(r.clip, clipAt(r.t / Math.max(0.1, r.length)));
+      // A tumble played back throws its snow again at each bounce.
+      const tb = this.replayNow.pose.tumble;
+      const bounce = tb ? Math.floor((tb.t / tb.seconds) * 3) : -1;
+      if (tb && bounce !== this.replayBounce && bounce < 3) this.kickSnow({ x: this.replayNow.x, y: this.replayNow.y }, tb.dir, tb.speed * 0.1, KICKED.crash, 1.1);
+      this.replayBounce = bounce;
+      return;
+    }
+    this.replayNow = null;
+    const p = s.player;
+    const ride = p.mode === 'ski' ? p.ride : null;
+    if (!heli || !ride || s.paused || p.hike) return;
+    const tb = heli.hd.tumble;
+    const lift = tb ? tumblePose(tb.kind, tb.t, tb.seconds, tb.spin).lift : 0;
+    this.tape.push({
+      t: s.clock.shift, x: p.pos.x, y: p.pos.y, h: (ride.air?.height ?? 0) + lift, heading: Math.atan2(p.facing.y, p.facing.x), speed: ride.speed,
+      pose: { pos: { ...p.pos }, facing: { ...p.facing }, gear: p.gear, ride: structuredClone(ride), tumble: tb ? { ...tb, dir: { ...tb.dir }, gear: tb.gear ? { ...tb.gear } : null } : null },
+    });
+  }
+
+  /** What a replay on screen shows of itself, for the HUD and a check from outside. */
+  replayInfo(): { id: number; kind: 'jump' | 'crash'; what: string; shot: HeroShot; t: number; length: number; tape: number } | null {
+    const r = this.replayShown;
+    return r ? { id: r.id, kind: r.kind, what: r.what, shot: r.shot, t: r.t, length: r.length, tape: this.tape.length } : null;
+  }
+
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
-  private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | null {
+  private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay' | null {
     const m = s.moxie;
     if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return null;
+    // A replay of the Lead is filmed in the 3-D picture from its hero angle, whatever camera was picked.
+    if (this.replayShown && this.app.view === 'field') return 'replay';
     // A scene of Titan Mountain's with a shot of its own is filmed in the 3-D picture, whatever camera was picked.
     const scene = this.app.heli?.hd.titan?.scene;
     if (scene && titanSceneShot(scene.id) && this.app.view === 'field') return 'titan';
@@ -1184,6 +1271,7 @@ export class WorldScene extends Phaser.Scene {
     const c = s.control;
     const m = s.moxie;
     const reduced = app.settings.reducedMotion;
+    this.stepReplay(dt, s);
     if (this.chase?.renderer.lost && !this.chaseFailed) {
       this.chaseFailed = true;
       app.dogFollowAvailable = false;
@@ -1220,7 +1308,7 @@ export class WorldScene extends Phaser.Scene {
     const cat = this.chaseSubject === 'cat';
     const cab = cat && seat === 'cab' && !s.heliDrop?.cat?.scene;
     const aloft = this.chaseSubject === 'heli';
-    const scripted = this.chaseSubject === 'titan';
+    const scripted = this.chaseSubject === 'titan' || this.chaseSubject === 'replay';
     const detail = app.settings.terrain === 'low' ? 'low' : 'high';
     this.prebuildWildChase(detail);
     if (want && !this.chase) {
@@ -1319,8 +1407,31 @@ export class WorldScene extends Phaser.Scene {
     this.titanFocus = null;
     this.titanInterior = false;
     this.titanHidden.clear();
-    const titanScene = scripted ? app.heli?.hd.titan?.scene ?? null : null;
-    if (chase && titanScene && (ready || this.chaseMix > 0)) {
+    const titanScene = this.chaseSubject === 'titan' ? app.heli?.hd.titan?.scene ?? null : null;
+    const replay = this.chaseSubject === 'replay' ? this.replayShown : null;
+    if (chase && replay && this.replayNow && (ready || this.chaseMix > 0)) {
+      // The replay: the hero camera on the Lead as they were, a frame of the clip at a time.
+      const rigStart = performance.now();
+      chase.renderer.setDetail(detail);
+      chase.renderer.adapt(this.frameMs);
+      const k = clipAt(replay.t / Math.max(0.1, replay.length));
+      const frame = shotFrame(replay.shot, replay.clip, k, replay.side, this.shotWorld(chase));
+      const fx = frame.focus[0] - frame.eye[0], fy = frame.focus[1] - frame.eye[1], fz = frame.focus[2] - frame.eye[2];
+      const fl = Math.hypot(fx, fy, fz) || 1;
+      chase.rig.seat({
+        width: this.scale.width, height: this.scale.height, clear: app.clear,
+        eye: frame.eye, forward: [fx / fl, fy / fl, fz / fl], up: [0, 0, 1], yaw: 0, pitch: 0,
+        rest: 0, fov: frame.fov, far: 16000,
+      });
+      this.titanFocus = { x: this.replayNow.x, y: this.replayNow.y };
+      // Only the Lead is in a replay: everyone else is held where they stood when it began.
+      for (const img of [this.moxie, this.dogShadow]) this.titanHidden.add(img);
+      for (const g of this.guests) for (const img of [g.body, g.gear, g.gear2, g.shadow]) this.titanHidden.add(img);
+      this.chaseOpen = 1;
+      this.chaseBlockedFor = 0;
+      this.chaseClearFor = Infinity;
+      this.chaseRigMs = performance.now() - rigStart;
+    } else if (chase && titanScene && (ready || this.chaseMix > 0)) {
       const rigStart = performance.now();
       chase.renderer.setDetail(detail);
       chase.renderer.adapt(this.frameMs);
@@ -1575,8 +1686,8 @@ export class WorldScene extends Phaser.Scene {
           groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: view.pitch - TUNNEL_SHOT.pitch * this.nearRoof,
           bank: driving ? 0 : (p.ride?.lean ?? 0) * 0.028, direct: true, vehicle: driving ? 1 : 0,
           distance: app.settings.gamepad.followDistance * (1 - TUNNEL_SHOT.closer * this.nearRoof),
-          // On Titan Mountain the camera comes in on a fast Lead rather than standing back from them.
-          close: app.heli?.hd.titan && app.heli.hd.heli.region === 'titan' && !driving ? 1 : 0,
+          // On skis or a board the camera comes in on a fast Lead rather than standing back from them, on every mountain.
+          close: riding && !driving ? 1 : 0,
           ...(riding && p.ride ? { ride: { travel: p.ride.heading, tuck: riding.tuck, compression: riding.compression } } : {}),
         } : undefined,
         reduced,
@@ -1626,7 +1737,7 @@ export class WorldScene extends Phaser.Scene {
       : s.player.mode === 'snowcat' ? (want !== 'cat' ? ''
         : !chase && this.chaseBuilder ? "Preparing the snowcat's camera…"
         : held ? 'No room for the camera outside the snowcat here: it is back as soon as there is.' : '')
-      : app.leadCamera !== 'follow' || want === 'heli' ? ''
+      : app.leadCamera !== 'follow' || want === 'heli' || want === 'replay' || want === 'titan' ? ''
       : want !== 'lead' ? (s.dayOff || s.phase === 'briefing' || s.phase === 'debrief' || this.chaseFailed ? '' : 'Riding along: the follow camera is back when you step off.')
       : !chase && this.chaseBuilder ? 'Preparing the follow camera…'
       : held ? 'No room for the follow camera here: it is back as soon as there is.' : '';
@@ -1673,7 +1784,7 @@ export class WorldScene extends Phaser.Scene {
       }
       if (b.aboard.moxie) {
         const [x, y, z] = craftPoint(craft, C.dog.x, C.dog.y, C.floor);
-        cast.dog = { x, y, z, heading: craft.heading - Math.PI / 2, gait: 'sit', shadow: 0 };
+        cast.dog = { x, y, z, heading: craft.heading + C.dog.heading, gait: C.dog.gait, shadow: 0 };
       }
       // Carried to the basket: Tomas's skis on his shoulder, the Lead's board under the arm.
       if (b.carrying.tomas && tomas) cast.props.push({ kind: 'skis', x: tomas.pos.x, y: tomas.pos.y, z: ground(tomas.pos.x, tomas.pos.y), yaw: Math.atan2(tomas.facing.y, tomas.facing.x) });
@@ -1763,11 +1874,12 @@ export class WorldScene extends Phaser.Scene {
     const low = app.settings.terrain === 'low' || this.terrainProbe.software;
     const ground = chase.ground;
     const cat = this.chaseSubject === 'cat';
-    const lead = this.chaseSubject === 'lead' || cat;
+    const replayed = this.chaseSubject === 'replay';
+    const lead = this.chaseSubject === 'lead' || cat || replayed;
     const hdNow = this.chaseSubject === 'heli' ? app.heli?.hd ?? null : null;
     const flownCraft = hdNow ? drawnCraft(hdNow.heli, hdNow.region) : null;
     const craft = flownCraft && this.flightEased ? this.flightEase : flownCraft;
-    const at = this.chaseSubject === 'titan' && this.titanFocus ? this.titanFocus : craft ? { x: craft.x, y: craft.y } : cat ? s.cat.pos : lead ? s.player.pos : m.pos;
+    const at = (this.chaseSubject === 'titan' || replayed) && this.titanFocus ? this.titanFocus : craft ? { x: craft.x, y: craft.y } : cat ? s.cat.pos : lead ? s.player.pos : m.pos;
     const mounted = s.player.mode === 'snowmobile';
     const motion = s.snowmobile.motion;
     const parked = s.tour?.parkedSled ?? s.dayOff?.rescue?.parked;
@@ -1794,11 +1906,12 @@ export class WorldScene extends Phaser.Scene {
     } : null;
     const rack = m.aboard && mounted && pose ? snowmobileRack(pose, ground(pose.x, pose.y)) : null;
     const sledDog = !!rack;
-    const base = rack?.z ?? ground(m.pos.x, m.pos.y);
+    const base = rack?.z ?? ground(m.pos.x, m.pos.y) + this.boardStep(m.pos.x, m.pos.y);
     const heading = rack && pose ? pose.heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
     // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
     // In the back of the snowcat she is drawn where the machine has her (below), not where the map has her.
-    const solid = !this.cabinAboard && !this.titanCast?.dog && (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
+    // Not in a replay of the Lead: she is wherever she is now, not where she was then.
+    const solid = !this.cabinAboard && !this.titanCast?.dog && !replayed && (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
     // Over the snow in a leap, or under it (negative) in a dive: the solid dog is drawn there, and the snow hides her.
     const jump = m.height ?? (played ? d.jumpHeight : 0);
     const rideDt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
@@ -2170,7 +2283,17 @@ export class WorldScene extends Phaser.Scene {
       const figureFar = sheet === SHEET.characters ? solidFigures.get(obj) : undefined;
       if (figureFar !== undefined) {
         const shape = this.characters.shape(obj);
-        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift, Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) continue;
+        const first = figures.vertices;
+        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift + this.boardStep(gx, gy), Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) {
+          // The Lead tumbling: the whole figure turned over about the hips, laid out first for a roll.
+          const tb = obj === this.player ? this.leadTumbleNow : null;
+          if (tb) {
+            const hips = LEAD_HIPS * FIGURE.follow;
+            if (tb.lie) figures.turnAbout(first, tb.lie.x, tb.lie.y, Math.PI / 2, hips);
+            figures.turnAbout(first, tb.axis.x, tb.axis.y, tb.turn, hips);
+          }
+          continue;
+        }
       }
       const frame = obj.frame;
       const tw = frame.source.width;
@@ -2317,7 +2440,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; close: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; close: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
@@ -2729,6 +2852,16 @@ export class WorldScene extends Phaser.Scene {
     this.game.canvas.parentElement?.appendChild(rush);
     this.speedCanvas = rush;
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { rush.remove(); this.speedCanvas = null; });
+    // A replay is framed as one: bars top and bottom, and what it is in the corner.
+    const tag = document.createElement('div');
+    tag.className = 'replay-frame';
+    tag.setAttribute('aria-live', 'polite');
+    tag.hidden = true;
+    tag.innerHTML = '<div class="replay-frame__bar replay-frame__bar--top"></div><div class="replay-frame__bar replay-frame__bar--bottom"></div>'
+      + '<div class="replay-frame__tag"><b><i></i>Replay</b><span class="replay-frame__what"></span><small>A · back to the run</small></div>';
+    this.game.canvas.parentElement?.appendChild(tag);
+    this.replayTag = tag;
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { tag.remove(); this.replayTag = null; });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { veil.remove(); this.flurryCanvas = null; });
   }
 
@@ -4698,7 +4831,11 @@ export class WorldScene extends Phaser.Scene {
 
   /** The Lead on a tour: the body, the skis or the board, the track and the plume, all from the ride the rules step. */
   private syncLead(s: MissionState, dt: number, gk: number, budget: { spacing: number; points: number; perBite: number }, cap: number, fx: boolean): void {
-    const p = s.player;
+    // A replay on screen: the Lead as the tape has them, not as the held day has them.
+    const shown = this.replayNow?.pose ?? null;
+    const p = shown ? { ...s.player, pos: shown.pos, facing: shown.facing, gear: shown.gear, mode: 'ski' as const, ride: shown.ride, hike: null } : s.player;
+    const tumbling = shown ? shown.tumble : this.app.heli?.hd.tumble ?? null;
+    this.leadTumbleNow = null;
     const rider = this.leadRider;
     if (s.dayOff?.rescue) {
       // The patient or their sled is drawn by syncActors. A buried Lead has no surface figure.
@@ -4788,8 +4925,27 @@ export class WorldScene extends Phaser.Scene {
       press: air || ride.down > 0 ? 0 : motion.compression,
       ...(air && trick ? { grab: trick.grab, spread: trick.spread, tweak: trick.tweak } : {}),
     };
-    this.poseRider(rider, pose, 'lead', k, Math.max(k, gk), 1, action, ride.lean,
-      ride.down > 0 ? clamp(1 - ride.down / 0.3, 0, 1) : pushing ? motion.push : undefined, true, shape, air && !onMap ? air.height : 0);
+    if (tumbling) {
+      // Tumbling: spread-eagled for a cartwheel, balled up head over heels, laid out for a roll, and the whole
+      // figure turned over as the tumble has it (see mirrorScene), bouncing off the snow.
+      const tp = tumblePose(tumbling.kind, tumbling.t, tumbling.seconds, tumbling.spin);
+      const along = tumbling.dir;
+      const across = { x: -along.y, y: along.x };
+      this.leadTumbleNow = { axis: tp.axis === 'along' ? along : across, turn: tp.turn, lie: tumbling.kind === 'barrel' ? across : null, lift: tp.lift };
+      const tumbleShape: RiderMotionFit = { tuck: 0, side: 1, pitch: 0, gather: tumbling.kind === 'tomahawk' ? 1 : 0.3, press: 0, spread: tumbling.kind === 'cartwheel' || tumbling.kind === 'yard-sale' ? 1 : 0.4 };
+      this.poseRider(rider, pose, 'lead', k, Math.max(k, gk), 1, tp.flat > 0.99 && tumbling.kind !== 'barrel' ? 'fall' : 'air', 0, undefined, true, tumbleShape, onMap ? 0 : tp.lift);
+      // The skis stay on for all but a yard sale, where they are left lying where the Lead went down.
+      const lying = tumbling.kind === 'yard-sale' && tumbling.gear;
+      rider.gear.setVisible(!!lying);
+      rider.gear2.setVisible(!!lying && ride.kind === 'ski');
+      if (lying && tumbling.gear) {
+        rider.gear.setPosition(tumbling.gear.x - 6, tumbling.gear.y + 3).setRotation(0.9);
+        rider.gear2.setPosition(tumbling.gear.x + 9, tumbling.gear.y - 4).setRotation(-0.4);
+      }
+    } else {
+      this.poseRider(rider, pose, 'lead', k, Math.max(k, gk), 1, action, ride.lean,
+        ride.down > 0 ? clamp(1 - ride.down / 0.3, 0, 1) : pushing ? motion.push : undefined, true, shape, air && !onMap ? air.height : 0);
+    }
     if (onMap) {
       this.player.setDepth(DEPTH.marker + 1 + this.player.y / 10000);
       rider.gear.setDepth(this.player.depth - 0.0001);
@@ -4810,8 +4966,9 @@ export class WorldScene extends Phaser.Scene {
         y: p.pos.y + (p.facing.y * at.along + p.facing.x * at.across) * k,
       }, p.facing, -(10 + ride.speed * 0.3), KICKED.push, 1);
     }
-    if (ride.speed < 1.5 || s.phase === 'muster' || ride.down > 0 || air) {
+    if (ride.speed < 1.5 || s.phase === 'muster' || ride.down > 0 || air || shown || tumbling) {
       // In the air nothing is cut into the snow and nothing comes off an edge: the line starts again where they land.
+      // A replay cuts nothing either: the snow has the track the run itself left.
       this.breakTrack(rider);
       rider.edge = ride.edge;
       rider.owed = 0;
@@ -5122,15 +5279,48 @@ export class WorldScene extends Phaser.Scene {
     const feel = SNOW[pose.surface];
     const board = pose.kind === 'board';
     const drive = pose.intensity > PLUME.from ? (pose.intensity - PLUME.from) / (1 - PLUME.from) : 0;
-    const pace = clamp(pose.speed / 90, 0, 1.2);
-    const carving = drive * pace * feel.spray * (board ? PLUME.rate.board : PLUME.rate.ski);
-    const stopping = pose.braking * clamp(pose.speed / 50, 0, 1) * PLUME.brake * Math.sqrt(feel.spray);
+    const { carving, stopping, wake } = plumeRates({ intensity: pose.intensity, speed: pose.speed, braking: pose.braking, spray: feel.spray, kind: pose.kind === 'board' ? 'board' : 'ski' });
     rider.owed = Math.min(4, rider.owed + (carving + stopping) * share * this.quality * dt);
     if (bite > 0 && drive > 0) rider.owed += (bite + (board ? 1 : 0)) * feel.spray * (0.5 + drive) * share;
+    // The wake of a straight run in soft snow: a few puffs up and back from between the skis.
+    rider.wake = Math.min(3, (rider.wake ?? 0) + wake * share * this.quality * dt);
+    const wakes = Math.floor(rider.wake);
+    if (wakes > 0) {
+      rider.wake -= wakes;
+      this.wakeSnow(pose, wakes, cap);
+    }
     const count = Math.floor(rider.owed);
     if (count <= 0) return;
     rider.owed -= count;
     this.throwSnow(pose, count, cap, 0.45 + 0.55 * Math.max(drive, pose.braking));
+  }
+
+  /** Snow ploughed up by skis running straight through powder: low, up and back off the tails, and it hangs. */
+  private wakeSnow(g: Pose, count: number, cap: number): void {
+    const feel = SNOW[g.surface];
+    const rx = -g.facing.y;
+    const ry = g.facing.x;
+    for (let made = 0; made < count; made++) {
+      const drop = this.freeSpray(cap);
+      if (!drop) return;
+      const fan = ((g.id * 3 + made * 7 + Math.round(this.animT * 53)) % 9) / 9 - 0.5;
+      this.setFrame(drop.img, 'plume');
+      drop.age = 0;
+      drop.life = PLUME.life * (0.8 + 0.4 * Math.abs(fan)) * feel.billow;
+      drop.size = (g.kind === 'board' ? PLUME.size.board : PLUME.size.ski) * (0.6 + 0.3 * feel.billow);
+      drop.drag = PLUME.drag / Math.sqrt(feel.billow);
+      drop.grow = 0.5 + 0.4 * feel.billow;
+      drop.alpha = 0.6 + 0.25 * Math.min(1, feel.spray);
+      // Back along the track at a share of the speed, spread a little to either side.
+      const back = -(14 + g.speed * 0.18);
+      drop.vx = g.facing.x * back + rx * fan * 40;
+      drop.vy = g.facing.y * back + ry * fan * 40 - 16 * feel.billow;
+      drop.img
+        .setPosition(g.pos.x - g.facing.x * 6 + rx * fan * 6, g.pos.y - g.facing.y * 6 + ry * fan * 6 - 1)
+        .setRotation(0)
+        .setDepth(g.pos.y + 1)
+        .setVisible(true);
+    }
   }
 
   /** Puffs off the outside of the turn, or ahead of a skidded stop. `power` is 0..1: how hard they are thrown. */
@@ -6583,8 +6773,8 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /**
-   * The snow rushing past: on the Valley Road the sled drives into it, only while the road is being driven; on Titan
-   * Mountain the Lead rides into it once they are going fast. Only from the follow camera, on the Lead.
+   * The snow rushing past: on the Valley Road the sled drives into it, only while the road is being driven; on skis or
+   * a board, on any mountain, the Lead rides into it once they are going fast. Only from the follow camera, on the Lead.
    */
   private drawSpeedSnow(dt: number, reduced: boolean): void {
     const canvas = this.speedCanvas;
@@ -6595,11 +6785,11 @@ export class WorldScene extends Phaser.Scene {
     const motion = s.snowmobile.motion;
     const ride = s.player.ride;
     const driving = !!road && !!motion && (hd?.stage === 'road-out' || hd?.stage === 'road-back') && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
-    const titanRide = !driving && !!hd?.titan && hd.heli.region === 'titan' && !hd.titan.scene && !!ride && s.player.mode === 'ski' && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
-    const fast = titanRide && ride ? smoothstep(TITAN_SPEED_SNOW.from, TITAN_SPEED_SNOW.to, ride.speed) * (ride.air ? 0.6 : 1) : 0;
-    const want = driving ? this.chaseMix * (1 - this.underRoof) : titanRide ? this.chaseMix * fast : 0;
-    this.speedShow += (want - this.speedShow) * Math.min(1, dt * 4 + (driving || titanRide ? 0 : 1));
-    const on = this.speedShow > 0.01 && ((!!road && !!motion) || titanRide);
+    const skiRide = !driving && !hd?.titan?.scene && !this.replaying && !!ride && s.player.mode === 'ski' && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
+    const fast = skiRide && ride ? smoothstep(SKI_SPEED_SNOW.from, SKI_SPEED_SNOW.to, ride.speed) * (ride.air ? 0.6 : 1) : 0;
+    const want = driving ? this.chaseMix * (1 - this.underRoof) : skiRide ? this.chaseMix * fast : 0;
+    this.speedShow += (want - this.speedShow) * Math.min(1, dt * 4 + (driving || skiRide ? 0 : 1));
+    const on = this.speedShow > 0.01 && ((!!road && !!motion) || skiRide);
     if ((canvas.style.display !== 'none') !== on) canvas.style.display = on ? 'block' : 'none';
     if (!on) return;
     const w = Math.max(240, Math.round(this.scale.width / 2));
@@ -6611,12 +6801,12 @@ export class WorldScene extends Phaser.Scene {
     const c = canvas.getContext('2d');
     if (!c) return;
     const rig = this.chase?.rig;
-    const heading = road && motion && !titanRide ? motion.heading : ride?.heading ?? 0;
+    const heading = road && motion && !skiRide ? motion.heading : ride?.heading ?? 0;
     let off = rig ? heading - rig.viewYaw : 0;
     while (off > Math.PI) off -= Math.PI * 2;
     while (off < -Math.PI) off += Math.PI * 2;
-    const pace = titanRide ? (ride?.speed ?? 0) / TITAN_SPEED_SNOW.top : road ? road.speed / SNOWMOBILE_MODE.sport.topSpeed : 0;
-    const accel = titanRide ? Math.max(0, this.app.rideHud.accel) : road?.accel ?? 0;
+    const pace = skiRide ? (ride?.speed ?? 0) / SKI_SPEED_SNOW.top : road ? road.speed / SNOWMOBILE_MODE.sport.topSpeed : 0;
+    const accel = skiRide ? Math.max(0, this.app.rideHud.accel) : road?.accel ?? 0;
     this.speedSnow.step(s.paused ? 0 : dt, { pace, accel, off, show: this.speedShow, reduced });
     this.speedSnow.draw(c, w, h);
   }
@@ -6749,8 +6939,16 @@ export class WorldScene extends Phaser.Scene {
           this.rideSnow(cue, event.at);
           break;
         }
+        // A tumble at speed: the snow goes up at every bounce, carried on the way they are going.
+        if (cue === 'tumble-bounce') {
+          const tb = this.app.heli?.hd.tumble;
+          this.kickSnow(event.at, tb?.dir ?? this.app.sim.state.player.facing, (tb?.speed ?? 80) * 0.1, KICKED.crash, 1.1);
+          if (!this.app.settings.reducedMotion) this.shake(0.0022, 120);
+          break;
+        }
         // Into a tree, a boulder or the rock: snow off whatever was hit, and a jolt for a real fall.
         if (this.app.settings.reducedMotion || event.cue === 'hike' || event.cue === 'clip-in') break;
+        if (event.cue === 'tumble') this.kickSnow(event.at, this.app.sim.state.player.facing, 20, KICKED.crash, 1);
         this.burst(event.at, event.cue === 'tumble' ? 6 : 2, event.cue === 'tumble' ? 54 : 26, event.cue === 'tumble' ? 1.5 : 0.9);
         if (event.cue === 'tumble') this.shake(0.003, 180);
         break;

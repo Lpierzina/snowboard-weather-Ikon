@@ -49,12 +49,15 @@ export const TIP = { most: 0.34, rate: 14, foot: 0.03, step: 0.2 } as const;
  */
 const MOMENTUM = { rush: [104, 172], boom: 30, lens: 0.035, above: 0.03, lag: 0.45, still: 0.75, hop: 36, tuck: 4, dip: 4.5 } as const;
 /**
- * Riding fast on Titan Mountain (`lead.close`): between `from` and `to` the camera comes in on the Lead instead of
- * standing back. It gives up the distance that speed adds, then comes in by up to `boom` of the standing boom,
- * nearer than with the Lead stood still. The Lead is drawn nearer the `middle` of the picture, from low in it, so they
- * still fit. The lens opens by up to `lens` radians, so speed is felt as the snow rushing past close in. It comes in over about half a second and goes back out more slowly.
+ * Riding fast on skis or a board, on any mountain (`lead.close`): between `from` and `to` the camera comes in on the
+ * Lead instead of standing back. It gives up the distance that speed adds, then comes in by up to `boom` of the
+ * standing boom, nearer than with the Lead stood still. The Lead is drawn nearer the `middle` of the picture, from low
+ * in it, so they still fit. The lens opens by up to `lens` radians, so speed is felt as the snow rushing past close in.
+ * It comes in over about half a second and goes back out more slowly. Flat out the picture shivers as the skis
+ * chatter: up to `chatter` radians of roll and half that of pitch, `rate` times a second; none with reduced motion.
+ * A Lead flat out on the Wild Mountain runs about 115–160, on Titan Mountain up to 230.
  */
-export const CLOSE_IN = { from: 95, to: 205, boom: 0.42, lens: 0.16, middle: 0.6, in: 2.4, out: 1.3 } as const;
+export const CLOSE_IN = { from: 80, to: 180, boom: 0.5, lens: 0.2, middle: 0.6, in: 2.4, out: 1.3, chatter: 0.006, rate: 13 } as const;
 /**
  * The snow the Lead is riding into, `seconds` ahead at their speed and never nearer than `near` nor further than
  * `far`. When a roll or a lip between the lens and that snow hides it, the shot is raised a `step` at a time, no
@@ -139,7 +142,7 @@ export interface RigInput {
    */
   lead?: {
     groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number; direct?: boolean; vehicle?: number; distance?: number;
-    /** 0..1: let the camera come in on the rider at speed, rather than stand back (Titan Mountain; see CLOSE_IN). */
+    /** 0..1: let the camera come in on the rider at speed, rather than stand back (on skis or a board; see CLOSE_IN). */
     close?: number;
     machine?: { radius: number; height: number; frame?: number };
     ride?: { travel: number; tuck: number; compression: number };
@@ -190,6 +193,9 @@ export class ChaseRig {
   private kick = 0;
   private closeIn = 0;
   private roll = 0;
+  /** The shiver of skis flat out, in radians of roll this frame (see CLOSE_IN), and the clock it runs on. */
+  chatter = 0;
+  private chatterAt = 0;
   private room = 0;
   private side = 0;
   private ahead = 0;
@@ -206,7 +212,7 @@ export class ChaseRig {
    */
   swing = 0;
 
-  /** 0..1: how far the camera has come in on a fast Lead on Titan Mountain (see CLOSE_IN); 0 everywhere else. */
+  /** 0..1: how far the camera has come in on a fast Lead on skis or a board (see CLOSE_IN); 0 on a machine and with reduced motion. */
   get closeness(): number {
     return this.closeIn;
   }
@@ -450,6 +456,11 @@ export class ChaseRig {
     this.tip += (tip - this.tip) * ease(TIP.rate);
     if (Math.abs(tip - this.tip) < 1e-4) this.tip = tip;
     this.roll += ((reduced ? 0 : clamp(lead?.bank ?? 0, -0.035, 0.035)) - this.roll) * ease(4);
+    // The skis chattering flat out: two shakes that never quite line up, so it never settles into a beat.
+    this.chatterAt += dt;
+    const shiver = reduced ? 0 : CLOSE_IN.chatter * this.closeIn * this.closeIn;
+    this.chatter = shiver * (Math.sin(this.chatterAt * CLOSE_IN.rate * 6.283) * 0.6 + Math.sin(this.chatterAt * CLOSE_IN.rate * 4.117 + 1.3) * 0.4);
+    const quiver = shiver * 0.5 * Math.sin(this.chatterAt * CLOSE_IN.rate * 5.3 + 0.7);
     this.yaw = yaw;
     this.fov = fov;
     this.ready = true;
@@ -477,12 +488,12 @@ export class ChaseRig {
     const fy = top ? input.field.y + (pos.y - input.field.y) * e : pos.y;
     const fz = top ? this.ground(input.field.x, input.field.y) * (1 - e) + this.focusH * e : this.focusH;
     const dist = top ? Math.exp(Math.log(high) * (1 - e) + Math.log(Math.max(24, this.boom)) * e) : Math.max(24, this.boom);
-    const p = top ? Math.PI / 2 + (shown - Math.PI / 2) * e : shown;
+    const p = top ? Math.PI / 2 + (shown - Math.PI / 2) * e : shown + quiver;
     const y = top ? TOP_YAW + wrap(yaw - TOP_YAW) * e : yaw;
     const f = top ? base + (fov - base) * e : fov;
     this.anchor.x = top ? w / 2 + (ax - w / 2) * e : ax;
     this.anchor.y = top ? h / 2 + (ay - h / 2) * e : ay;
-    this.place(fx, fy, fz, y, p, dist, f, aspect, reduced ? 0 : this.roll * e, this.tip * e);
+    this.place(fx, fy, fz, y, p, dist, f, aspect, reduced ? 0 : (this.roll + this.chatter) * e, this.tip * e);
   }
 
   /**

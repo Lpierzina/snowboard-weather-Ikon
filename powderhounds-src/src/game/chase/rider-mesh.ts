@@ -80,6 +80,36 @@ export class FigureBatch implements SolidSink {
     return true;
   }
 
+  /** How many vertices are in the batch so far: where the next figure's start. */
+  get vertices(): number {
+    return this.count;
+  }
+
+  /**
+   * Everything added since vertex `from`, turned `angle` radians about a level axis (`ax`, `ay`) through the last
+   * figure's feet, `pivot` world units up: a figure tumbling over, heels over head or wheeling sideways. Normals turn
+   * with it.
+   */
+  turnAbout(from: number, ax: number, ay: number, angle: number, pivot: number): void {
+    const l = Math.hypot(ax, ay) || 1;
+    const kx = ax / l, ky = ay / l;
+    const c = Math.cos(angle), s = Math.sin(angle), t = 1 - c;
+    const d = this.data;
+    const px = this.ox, py = this.oy, pz = this.oz + pivot;
+    const turn = (x: number, y: number, z: number): [number, number, number] => {
+      // Rodrigues, about (kx, ky, 0).
+      const dot = kx * x + ky * y;
+      return [x * c + ky * z * s + kx * dot * t, y * c - kx * z * s + ky * dot * t, z * c + (kx * y - ky * x) * s];
+    };
+    for (let i = from; i < this.count; i++) {
+      const at = i * FIGURE_VERTEX;
+      const [x, y, z] = turn(d[at] - px, d[at + 1] - py, d[at + 2] - pz);
+      d[at] = px + x; d[at + 1] = py + y; d[at + 2] = pz + z;
+      const [nx, ny, nz] = turn(d[at + 3], d[at + 4], d[at + 5]);
+      d[at + 3] = nx; d[at + 4] = ny; d[at + 5] = nz;
+    }
+  }
+
   /**
    * A mesh built already, in its own space with +x the way it faces (chase/squirrel-mesh.ts): set down at (x, y, z)
    * on the map, `size` world units to one of its own, turned `turn` round from the map's east. Nine floats a vertex,

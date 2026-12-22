@@ -852,7 +852,7 @@ export class App {
       case 'bonus-no': result = sim.declineBonus(); closes = true; break;
       case 'end-expedition': result = sim.endExpedition(); closes = true; break;
       case 'titan-skip-scene': result = sim.skipTitanScene(); break;
-      case 'titan-pad': result = sim.chooseTitanPad(a as TitanPadId); closes = true; break;
+      case 'titan-pad': result = sim.chooseTitanPad(a as TitanPadId, b || null); closes = true; break;
       case 'titan-skip-drive': result = sim.skipTitanDrive(); break;
       case 'titan-ski': result = sim.skiFromLodge(); closes = true; break;
       case 'titan-fly': result = sim.flyFromLodge(); closes = true; break;
@@ -949,20 +949,26 @@ export class App {
   }
 
   /**
-   * Titan Mountain's air and snow, each frame, from wherever whoever is played is: the wind, hardest up top and dulled
-   * in the timber; the creek in its ditch as near as it is; and the Lead's edges hissing in the snow at speed, louder
-   * the closer the follow camera has come in. Aboard the aircraft or the snowcat the wind is heard through the shell.
+   * The Lead's edges hissing in the snow at speed, on every mountain, louder the closer the follow camera has come
+   * in; and Titan Mountain's air and snow, each frame, from wherever whoever is played is: the wind, hardest up top
+   * and dulled in the timber, and the creek in its ditch as near as it is. Aboard the aircraft or the snowcat the wind
+   * is heard through the shell. Nothing hisses while a replay is on.
    */
   private titanSounds(): void {
     const s = this.sim.state;
     const hd = this.heli?.hd;
-    const live = !!hd?.titan && hd.heli.region === 'titan' && s.phase !== 'debrief' && s.phase !== 'briefing' && !s.paused && !this.title && this.view === 'field';
+    const field = s.phase !== 'debrief' && s.phase !== 'briefing' && !s.paused && !this.title && this.view === 'field';
+    const riding = field && !this.playingMoxie && s.player.mode === 'ski' && !hd?.leadAboard && !hd?.replay ? s.player.ride : null;
+    this.sound.setCarve(riding ? carveVoice({
+      speed: riding.speed, turn: riding.turnRate, close: this.leadFollowShown ? this.leadCloseIn : 0, air: !!riding.air,
+      soft: riding.surface === 'powder' || riding.surface === 'deep',
+    }) : null);
+    const live = !!hd?.titan && hd.heli.region === 'titan' && field;
     if (!live || !hd) {
       if (hd?.titan) {
         this.sound.setStormWind(0);
         this.sound.setRiver(0);
       }
-      this.sound.setCarve(null);
       return;
     }
     const moxie = this.playingMoxie;
@@ -972,11 +978,6 @@ export class App {
     this.sound.setStormWind(air.windKmh, inside, air.shelter);
     const creek = inside ? null : creekAt(ear, 700);
     this.sound.setRiver(creek ? creekLevel(creek.distance, creek.half) : 0);
-    const ride = !moxie && s.player.mode === 'ski' ? s.player.ride : null;
-    this.sound.setCarve(ride && !inside ? carveVoice({
-      speed: ride.speed, turn: ride.turnRate, close: this.leadFollowShown ? this.leadCloseIn : 0, air: !!ride.air,
-      soft: ride.surface === 'powder' || ride.surface === 'deep',
-    }) : null);
   }
 
   private nightSounds(night: boolean, onRoad: boolean, under: number): void {

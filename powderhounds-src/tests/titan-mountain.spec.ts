@@ -7,7 +7,9 @@ import { TITAN_DAY } from '../src/sim/titan-day';
 import { WILD } from '../src/sim/wild-mountain';
 import { TITAN_BANDS, TITAN_CLIFFS, TITAN_DROPS } from '../src/sim/titan-hazards';
 import {
+  KICKER,
   LODGE,
+  OFF_LINE,
   ROAD_BERM,
   SNOW_BRIDGES,
   SPINE_TOES,
@@ -27,6 +29,7 @@ import {
   TITAN_TERRAIN,
   TITAN_TOP_PADS,
   TITAN_CREEK_LIPS,
+  TITAN_KICKERS,
   bridgeFill,
   creekAt,
   creekDitch,
@@ -34,8 +37,11 @@ import {
   hasWell,
   inCreekWater,
   titanElevation,
+  titanDebris,
   titanForest,
   titanLineFrom,
+  titanLineGap,
+  titanLinesFrom,
   titanRoadAt,
   titanScenery,
   titanSlope,
@@ -73,6 +79,26 @@ function bermLipsCrossed(line: readonly { x: number; y: number }[]): string[] {
     }
   });
   return [...hit];
+}
+
+/** Every jump a line goes over (each kicker on its own, each other jump once: the spines' toes are one), not the moguls. */
+function jumpsOn(line: readonly { x: number; y: number }[]): Set<string> {
+  const out = new Set<string>();
+  for (const f of TITAN_TERRAIN.features) {
+    if (f.mogul || closestPointOnPolyline(f.lip, line).distance > 30 + f.width * 0.5) continue;
+    out.add(f.group?.startsWith('titan-kickers-') ? f.id : jumpKey(f));
+  }
+  return out;
+}
+
+/** Where across the mountain a line runs through the forest, on the average. */
+function forestX(line: readonly { x: number; y: number }[]): number {
+  const xs: number[] = [];
+  for (let s = 0; s < polylineLength(line); s += 50) {
+    const p = pointAlong(line, s);
+    if (p.y > titanTreeline(p.x) + 200 && p.y < 13000) xs.push(p.x);
+  }
+  return xs.reduce((a, b) => a + b, 0) / xs.length;
 }
 
 describe('Titan Mountain: the region', () => {
@@ -197,8 +223,10 @@ describe('Titan Mountain: the region', () => {
       expect(Math.min(...sides) - titanElevation(m.x, m.y), `at ${a}`).toBeGreaterThan(TITAN_CREEK.ditch.depth[0] * 0.8);
       expect(creekDitch(c.half, a, c.half)).toBeGreaterThan(TITAN_CREEK.ditch.depth[0] * 0.5);
     }
-    // Deeper down the forest than at its top.
-    expect(creekDitch(0, TITAN_CREEK.length * 0.8, 15)).toBeGreaterThan(creekDitch(0, 300, 4) * 1.8);
+    // Deeper down the forest than at its top: low down, wherever it is open (no line's bridge over it there).
+    const low = [0.74, 0.77, 0.8, 0.83].map((k) => TITAN_CREEK.length * k).filter((a) => bridgeFill(a) === 0);
+    expect(low.length).toBeGreaterThan(1);
+    for (const a of low) expect(creekDitch(0, a, 15), `at ${a}`).toBeGreaterThan(creekDitch(0, 300, 4) * 1.8);
     // Under a line's bridge the snow has filled it; it opens again past the bridge's ends.
     for (const b of SNOW_BRIDGES) {
       expect(bridgeFill(b.along)).toBe(1);
@@ -290,15 +318,158 @@ describe('Titan Mountain: the region', () => {
     expect(climbs / steps).toBeGreaterThan(0.85);
   });
 
-  it('runs every one of Tomas’s lines from its pad to the snowcat at the foot', () => {
-    expect(TITAN_LINES.length).toBe(6);
+  it('runs every one of Tomas’s lines from its pad to the snowcat at the foot, two from every pad', () => {
+    expect(TITAN_LINES.length).toBe(10);
     for (const l of TITAN_LINES) {
       expect(dist(l.line[0], TITAN_PADS[l.from].pos)).toBeLessThan(l.from === 'lodge-lz' ? 600 : 100);
       expect(dist(l.line[l.line.length - 1], TITAN_FINISH.pos)).toBeLessThan(TITAN_FINISH.reach);
     }
-    for (const id of TITAN_TOP_PADS) expect(titanLineFrom(id, 1).from).toBe(id);
-    // From the lodge, the two lines turn and turn about.
-    expect(titanLineFrom('lodge-lz', 1).id).not.toBe(titanLineFrom('lodge-lz', 2).id);
+    for (const id of [...TITAN_TOP_PADS, 'lodge-lz'] as const) {
+      const two = titanLinesFrom(id);
+      expect(two.length, id).toBe(2);
+      // The one picked, or else the two turn and turn about, run by run.
+      for (const l of two) expect(titanLineFrom(id, 1, l.id)).toBe(l);
+      expect(titanLineFrom(id, 1)).toBe(two[0]);
+      expect(titanLineFrom(id, 2)).toBe(two[1]);
+      expect(titanLineFrom(id, 3)).toBe(two[0]);
+      expect(titanLineFrom(id, 2, 'not-a-line')).toBe(two[1]);
+    }
+  });
+
+  it('sends a line from each top pad down its own side of the mountain below the trees, jump to jump, and a second one too', () => {
+    const lodge = Math.max(...TITAN_LINES.filter((l) => l.from === 'lodge-lz').map((l) => jumpsOn(l.line).size));
+    for (const run of [1, 2]) {
+      const tops = TITAN_TOP_PADS.map((id) => titanLineFrom(id, run));
+      expect(tops.length).toBe(4);
+      // Four sides: west to east, each well over from the next, together most of the way across.
+      const xs = tops.map((l) => forestX(l.line)).sort((a, b) => a - b);
+      for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1], `run ${run}`).toBeGreaterThan(700);
+      expect(xs[xs.length - 1] - xs[0]).toBeGreaterThan(3000);
+      // More to jump down each than down either line from the lodge (the cat road's berm counted once, however many
+      // times a line goes off it).
+      for (const l of tops) {
+        expect(jumpsOn(l.line).size, l.id).toBeGreaterThanOrEqual(13);
+        expect(jumpsOn(l.line).size, l.id).toBeGreaterThan(lodge);
+      }
+    }
+  });
+
+  it('takes a pad’s two lines down the same track off it, then apart: the second on ground of its own', () => {
+    for (const id of TITAN_TOP_PADS) {
+      const [first, second] = titanLinesFrom(id);
+      expect(first.shares).toBe(0);
+      // Off the pad and down the steep top in the first one's track,
+      expect(second.shares, second.id).toBeGreaterThan(1500);
+      for (let s = 0; s <= second.shares; s += 100) expect(closestPointOnPolyline(pointAlong(second.line, s), first.line).distance).toBeLessThan(0.5);
+      // then away from it: in the timber, well off it nearly all the way down.
+      let off = 0;
+      let all = 0;
+      for (let s = second.shares + 400; s < polylineLength(second.line); s += 50) {
+        const p = pointAlong(second.line, s);
+        if (p.y < titanTreeline(p.x) + 200 || p.y > 13000) continue;
+        all++;
+        if (closestPointOnPolyline(p, first.line).distance > 250) off++;
+      }
+      expect(off / all, second.id).toBeGreaterThan(0.8);
+    }
+  });
+
+  it('between them his lines cover the mountain: hardly any of the timber is far from one', () => {
+    const far = (lines: readonly (readonly { x: number; y: number }[])[]): number => {
+      let n = 0;
+      let out = 0;
+      for (let y = 6000; y <= 13000; y += 250) {
+        for (let x = 300; x <= 6300; x += 100) {
+          n++;
+          if (Math.min(...lines.map((l) => closestPointOnPolyline({ x, y }, l).distance)) > 600) out++;
+        }
+      }
+      return out / n;
+    };
+    // The first line from each top pad and the lodge's two leave a quarter of it more than 600 off them all: with the
+    // second ones from the top, a twentieth.
+    const firsts = TITAN_LINES.filter((l) => l.from === 'lodge-lz' || titanLinesFrom(l.from)[0] === l);
+    expect(firsts.length).toBe(6);
+    expect(far(firsts.map((l) => l.line))).toBeGreaterThan(0.2);
+    expect(far(TITAN_LINES.map((l) => l.line))).toBeLessThan(0.06);
+  });
+});
+
+describe('Titan Mountain: the kickers in the timber', () => {
+  it('builds kickers where a line runs long through the trees with nothing on it to send, on every line', () => {
+    expect(TITAN_KICKERS.length).toBeGreaterThan(30);
+    expect(TITAN_TERRAIN.features).toEqual(expect.arrayContaining([...TITAN_KICKERS]));
+    for (const l of TITAN_LINES) expect(TITAN_KICKERS.filter((k) => k.group === `titan-kickers-${l.id}`).length, l.id).toBeGreaterThanOrEqual(5);
+    const others = TITAN_TERRAIN.features.filter((f) => !f.mogul && !f.group?.startsWith('titan-kickers-') && jumpKey(f) !== 'titan-road-berm' && !f.group?.startsWith('titan-spines-'));
+    for (const k of TITAN_KICKERS) {
+      const line = TITAN_LINES.find((l) => k.group === `titan-kickers-${l.id}`)!.line;
+      // On its line, square to it: the way down the line is the way off the lip.
+      expect(closestPointOnPolyline(k.lip, line).distance).toBeLessThan(1);
+      const { t } = lineAt(line, k.lip);
+      expect(t.x * k.forward.x + t.y * k.forward.y).toBeGreaterThan(0.97);
+      expect(k.name).toMatch(/kicker$/);
+      expect(k.dog).toBe(true);
+      // In the trees, above the valley floor; never by the road, the creek, the lodge or another jump.
+      expect(k.lip.y).toBeGreaterThan(titanTreeline(k.lip.x) + KICKER.below - 1);
+      expect(k.lip.y).toBeLessThan(13900);
+      expect(titanRoadAt(k.lip, 400)?.distance ?? Infinity).toBeGreaterThan(TITAN_ROAD.clear + 100);
+      expect(creekAt(k.lip, 400)?.distance ?? Infinity).toBeGreaterThan(TITAN_CREEK.brush + 50);
+      expect(dist(k.lip, LODGE.pos)).toBeGreaterThan(600);
+      for (const f of [...others, ...TITAN_KICKERS]) if (f !== k) expect(dist(f.lip, k.lip), `${k.id} by ${f.id}`).toBeGreaterThan(KICKER.apart - 1);
+      // A roll of snow across the line at the lip.
+      expect(titanTerrainHeight(k.lip.x, k.lip.y) - titanElevation(k.lip.x, k.lip.y)).toBeCloseTo(KICKER.rise, 1);
+    }
+  });
+
+  it('lands every flight off a kicker on snow that takes it, at any speed it is ridden', () => {
+    expect(KICKER.impact).toBeLessThan(45 * TITAN_DAY.absorb);
+    withRegion(TITAN_TERRAIN, () => {
+      for (const k of TITAN_KICKERS) {
+        for (const v of KICKER.speeds) {
+          const flight = forecastFlight(k, v);
+          expect(flight.blocked, `${k.id} at ${v}`).toBe(false);
+          expect(inCreekWater(flight.land), `${k.id} at ${v}`).toBe(false);
+          expect(flight.airtime, `${k.id} at ${v}`).toBeGreaterThan(0.2);
+          expect(flight.impact, `${k.id} at ${v}`).toBeLessThanOrEqual(KICKER.impact);
+        }
+      }
+    });
+  });
+});
+
+describe('Titan Mountain: the backcountry off Tomas’s lines', () => {
+  it('has no tree well in the lane of any of his lines, and thousands off them', () => {
+    const wells = titanScenery().filter(hasWell);
+    expect(wells.length).toBeGreaterThan(2000);
+    for (const q of wells) expect(titanLineGap(q.pos, OFF_LINE.wellsFrom + 10)).toBeGreaterThan(OFF_LINE.wellsFrom);
+    // Plenty a little way off a line: making your own line is where they are.
+    expect(wells.filter((q) => titanLineGap(q.pos, 200) < 200).length).toBeGreaterThan(300);
+  });
+
+  it('lies its downed timber thicker the further from any of his lines, and never across one', () => {
+    let near = 0;
+    let far = 0;
+    let nearArea = 0;
+    let farArea = 0;
+    for (let y = 5600; y < 13600; y += 25) {
+      for (let x = 400; x < TITAN.width - 400; x += 25) {
+        const g = titanLineGap({ x, y }, 400);
+        if (g > 64 && g < OFF_LINE.from) nearArea++;
+        else if (g > OFF_LINE.to) farArea++;
+      }
+    }
+    for (const d of titanDebris()) {
+      // Never in a line's lane.
+      for (let k = 0; k <= 4; k++) {
+        const p = { x: d.a.x + (d.b.x - d.a.x) * (k / 4), y: d.a.y + (d.b.y - d.a.y) * (k / 4) };
+        expect(titanLineGap(p, 60), `debris ${d.id}`).toBeGreaterThan(34);
+      }
+      if (d.a.y < 5600 || d.a.y > 13600) continue;
+      const g = titanLineGap(d.a, 400);
+      if (g > 64 && g < OFF_LINE.from) near++;
+      else if (g > OFF_LINE.to) far++;
+    }
+    expect(far / farArea).toBeGreaterThan(1.8 * (near / nearArea));
   });
 });
 
@@ -340,6 +511,28 @@ describe('Titan Mountain: the cat road’s berm', () => {
     expect(bermLipsCrossed(cathedral.line).length).toBeGreaterThan(0);
     expect(cathedral.says).toMatch(/berm/);
   });
+
+  it('is crossed by the Keyhole on five legs of the switchbacks, square to its lips each time', () => {
+    const keyhole = TITAN_LINES.find((l) => l.id === 'col-keyhole')!;
+    expect(keyhole.says).toMatch(/berm/);
+    // Where the line goes from the road's bed out over its low side, each time.
+    const offs: { x: number; y: number }[] = [];
+    let on = false;
+    for (let s = 0; s < polylineLength(keyhole.line); s += 4) {
+      const p = pointAlong(keyhole.line, s);
+      const road = titanRoadAt(p, 120);
+      const now = !!road && road.distance < ROAD_BERM.edge;
+      if (on && !now) offs.push(p);
+      on = now;
+    }
+    expect(offs.length).toBeGreaterThanOrEqual(5);
+    for (const p of offs) {
+      const lip = TITAN_ROAD_BERM.reduce((b, f) => (dist(f.lip, p) < dist(b.lip, p) ? f : b));
+      expect(dist(lip.lip, p)).toBeLessThan(30);
+      const { t } = lineAt(keyhole.line, p);
+      expect(t.x * lip.forward.x + t.y * lip.forward.y, `${Math.round(p.x)}, ${Math.round(p.y)}`).toBeGreaterThan(0.93);
+    }
+  });
 });
 
 /** The way down a line at the point on it nearest `p`, and how far down it that is. */
@@ -355,6 +548,9 @@ function lineAt(line: readonly { x: number; y: number }[], p: { x: number; y: nu
 
 describe('Titan Mountain: the spines’ toes', () => {
   const THROUGH = ['summit-spines', 'west-flutes', 'col-keyhole', 'shelf-ledges'];
+  // A second line from a top pad runs the first one's track through the spines, over its toes: any it has of its own
+  // are below where it leaves that track.
+  const SECOND = ['west-outer', 'shelf-bank', 'summit-east', 'col-east'];
   const toesOf = (id: string): typeof TITAN_SPINE_TOES => TITAN_SPINE_TOES.filter((f) => f.group === `titan-spines-${id}`);
 
   it('sets small lips down every line through the spines, left and right of its middle in turn, all one jump', () => {
@@ -363,8 +559,12 @@ describe('Titan Mountain: the spines’ toes', () => {
     // The lodge's lines start below the spines: none there.
     expect(toesOf('lodge-cathedral')).toEqual([]);
     expect(toesOf('lodge-creek')).toEqual([]);
-    expect(TITAN_SPINE_TOES.length).toBe(THROUGH.reduce((n, id) => n + toesOf(id).length, 0));
-    for (const id of THROUGH) {
+    expect(TITAN_SPINE_TOES.length).toBe([...THROUGH, ...SECOND].reduce((n, id) => n + toesOf(id).length, 0));
+    for (const id of SECOND) {
+      const l = TITAN_LINES.find((x) => x.id === id)!;
+      for (const f of toesOf(id)) expect(lineAt(l.line, f.lip).along, f.id).toBeGreaterThan(l.shares);
+    }
+    for (const id of [...THROUGH, ...SECOND.filter((x) => toesOf(x).length)]) {
       const line = TITAN_LINES.find((l) => l.id === id)!.line;
       let last: number | null = null;
       let lastAlong = -Infinity;
@@ -402,7 +602,7 @@ describe('Titan Mountain: the spines’ toes', () => {
       const face = titanElevation(f.lip.x, f.lip.y);
       expect(titanTerrainHeight(f.lip.x, f.lip.y) - face).toBeGreaterThan(f.rise * 0.9);
     }
-    for (const id of THROUGH) {
+    for (const id of [...THROUGH, ...SECOND]) {
       const line = TITAN_LINES.find((l) => l.id === id)!.line;
       const crossed = new Set<string>();
       withRegion(TITAN_TERRAIN, () => {

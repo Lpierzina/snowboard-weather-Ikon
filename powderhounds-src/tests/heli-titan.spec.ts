@@ -8,11 +8,15 @@ import { featureAhead, featureById, jumpKey } from '../src/sim/natural-features'
 import { withRegion } from '../src/sim/region';
 import { headingVec, type RideState } from '../src/sim/riding';
 import { HELI_TITAN_SEED, SCENARIOS, isTitanDay, scenarioKind } from '../src/sim/scenario';
-import { TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, TITAN_LUNCH, TITAN_REVEAL, plowedShare, titanRun, titanSays } from '../src/sim/titan-day';
+import { TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, TITAN_LUNCH, TITAN_REVEAL, plowedShare, titanPadStatus, titanRun, titanSays, titanSky } from '../src/sim/titan-day';
 import { TITAN_APRES } from '../src/sim/titan-mountain';
 import {
-  TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_SPINE_TOES, TITAN_TERRAIN, hasWell, inCreekWater, titanScenery, type TitanPadId,
+  TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_SPINE_TOES, TITAN_TERRAIN, TITAN_TOP_PADS, hasWell, inCreekWater, titanLinesFrom, titanScenery,
+  titanTreeline,
+  type TitanPadId,
 } from '../src/sim/titan-mountain';
+import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
+import { BOARD_STEP, boardStepAt } from '../src/game/chase/titan-shot';
 import { expectOk, stepFor } from './heli-drive';
 
 const BERM = 'titan-road-berm';
@@ -28,8 +32,8 @@ function toBoard(): HeliDropSim {
  * A pad off the board, and down to it: the descent begins with Tomas's line under it, once the reveal on a top pad
  * (the camera's look round at the face) has played.
  */
-function dropAt(sim: HeliDropSim, pad: TitanPadId): void {
-  expectOk(sim.chooseTitanPad(pad), `pad ${pad}`);
+function dropAt(sim: HeliDropSim, pad: TitanPadId, line?: string): void {
+  expectOk(sim.chooseTitanPad(pad, line), `pad ${pad}${line ? `, ${line}` : ''}`);
   expect(stepFor(sim, 200, () => sim.hd.stage === 'descent' && !sim.hd.titan?.scene)).toBe(true);
 }
 
@@ -45,6 +49,18 @@ interface ChaseLog {
   spineAirs: { who: 'tomas' | 'lead'; id: string; speed: number; landing: string | null }[];
   /** Whether the HUD offered the trick off the spines. */
   spineHint: boolean;
+  /** Each WHAAHOOO! from Tomas: what he was in the air off when he shouted it, and the trick he had going. */
+  whoops: { feature: string | null; trick: string | null }[];
+  /**
+   * Tomas down his line until he is at the foot: how often he swung from one side of it to the other, how far off it
+   * he ever was in the timber, every jump he left the snow from (the moguls aside), and how often he went down.
+   */
+  tomasSwings: number;
+  tomasOffInTrees: number;
+  tomasJumps: string[];
+  tomasFalls: number;
+  /** How often the Lead went down. */
+  leadFalls: number;
 }
 
 /** Tomas's own ride, read the way the picture reads him: in the air, and what he is doing there. */
@@ -62,11 +78,18 @@ function chase(sim: HeliDropSim, { pop = false, follow = false, cap = 200, spine
   const hd = sim.hd;
   const line = TITAN_LINES.find((l) => l.id === hd.titan?.line)!.line;
   const end = polylineLength(line) - 160;
-  const log: ChaseLog = { tomasBermTricks: 0, tomasBermLandings: [], moxieGaps: [], moxieBermLeaps: [], spineAirs: [], spineHint: false };
+  const log: ChaseLog = {
+    tomasBermTricks: 0, tomasBermLandings: [], moxieGaps: [], moxieBermLeaps: [], spineAirs: [], spineHint: false,
+    whoops: [], tomasSwings: 0, tomasOffInTrees: 0, tomasJumps: [], tomasFalls: 0, leadFalls: 0,
+  };
   const offSpine: Record<'tomas' | 'lead', ChaseLog['spineAirs'][number] | null> = { tomas: null, lead: null };
   let inAir: string | null = null;
   let tricked = false;
   let second = 0;
+  let lastSaid = s.radio[s.radio.length - 1];
+  let side = 0;
+  let down = { tomas: false, lead: false };
+  let tomasUp = false;
   for (let t = 0; t < 900 && hd.stage === 'descent'; t += 1 / 60) {
     const at = closestPointOnPolyline(s.player.pos, line).along;
     const to = at > end ? TITAN_FINISH.pos : pointAlong(line, at + 200);
@@ -104,6 +127,33 @@ function chase(sim: HeliDropSim, { pop = false, follow = false, cap = 200, spine
       inAir = null;
       tricked = false;
     }
+    const said = s.radio[s.radio.length - 1];
+    if (said !== lastSaid) {
+      lastSaid = said;
+      if (said?.from === 'Tomas' && said.text === TITAN_DAY.whoop) log.whoops.push({ feature: his_?.air?.feature ?? null, trick: his_?.trick?.id ?? null });
+    }
+    const g = hd.guests[0];
+    if (hd.tomas?.tomasAt === null) {
+      const c = closestPointOnPolyline(g.pos, line);
+      const a = pointAlong(line, c.along - 10);
+      const b = pointAlong(line, c.along + 10);
+      const cross = (b.x - a.x) * (g.pos.y - c.point.y) - (b.y - a.y) * (g.pos.x - c.point.x);
+      if (c.distance > 2 && Math.sign(cross) !== side) {
+        if (side !== 0) log.tomasSwings++;
+        side = Math.sign(cross);
+      }
+      if (g.pos.y > titanTreeline(g.pos.x) + 200 && g.pos.y < 13000) log.tomasOffInTrees = Math.max(log.tomasOffInTrees, c.distance);
+      const up = !!his_?.air;
+      if (up && !tomasUp && his_?.air?.feature) {
+        const jf = withRegion(TITAN_TERRAIN, () => featureById(his_.air!.feature));
+        if (jf && !jf.mogul) log.tomasJumps.push(jf.group?.startsWith('titan-kickers-') ? jf.id : jumpKey(jf));
+      }
+      tomasUp = up;
+    }
+    const nowDown = { tomas: (his_?.down ?? 0) > 0, lead: (s.player.ride?.down ?? 0) > 0 };
+    if (nowDown.tomas && !down.tomas) log.tomasFalls++;
+    if (nowDown.lead && !down.lead) log.leadFalls++;
+    down = nowDown;
     const leap = moxieMove(sim);
     if (leap?.kind === 'leap' && leap.feature?.startsWith(`${BERM}-`) && !log.moxieBermLeaps.includes(leap.feature)) log.moxieBermLeaps.push(leap.feature);
     if (t >= second) {
@@ -196,6 +246,57 @@ describe('Titan Mountain: the day', () => {
     expect(cues).toContain('intercom');
   });
 
+  it('the boarding: nobody walks through the basket or the skis in it, and each goes in at the door over the skid', () => {
+    const sim = new HeliDropSim(HELI_TITAN_SEED);
+    const hd = sim.hd;
+    const s = sim.state;
+    const C = AIRCRAFT_CABIN;
+    // Into the aircraft's own axes, as the picture has them: x to the nose, y to its left (the door's side).
+    const local = (p: { x: number; y: number }) => {
+      const c = Math.cos(hd.heli.heading);
+      const sn = Math.sin(hd.heli.heading);
+      const dx = p.x - hd.heli.pos.x;
+      const dy = p.y - hd.heli.pos.y;
+      return { x: dx * c + dy * sn, y: dx * sn - dy * c };
+    };
+    // The basket's frame, and the skis in it with their tips out past its front (chase/aircraft.ts).
+    const boxes = [
+      { x0: -28, x1: -4, y0: C.basket.y - 3.9, y1: C.basket.y + 3.9 },
+      { x0: -38, x1: 6, y0: C.basket.y - 2.3, y1: C.basket.y + 2.3 },
+    ];
+    const inBasket = (p: { x: number; y: number }, r: number) =>
+      boxes.some((b) => Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1)) < r);
+    const crossed = { tomas: [] as number[], lead: [] as number[] };
+    let steps = 0;
+    for (let i = 0; i < 60 * TITAN_BOARD.length && hd.titan?.scene?.id === 'board'; i++) {
+      sim.step(1 / 60);
+      const tomas = hd.guests[0];
+      // Carrying their gear to the basket they stand beside it, not in it; nor on the way round to the door.
+      if (tomas.mode !== 'seated') {
+        const at = local(tomas.pos);
+        expect(inBasket(at, 3.5), `Tomas at ${JSON.stringify(at)}`).toBe(false);
+        if (Math.abs(at.y - 17) < 1.5) crossed.tomas.push(at.x);
+        steps += boardStepAt(at.x, at.y) > 10 ? 1 : 0;
+      }
+      if (!hd.leadAboard) {
+        const at = local(s.player.pos);
+        expect(inBasket(at, 3.5), `the Lead at ${JSON.stringify(at)}`).toBe(false);
+        if (Math.abs(at.y - 17) < 1.5) crossed.lead.push(at.x);
+      }
+      if (!hd.moxieAboard) expect(inBasket(local(s.moxie.pos), 3.5)).toBe(false);
+    }
+    // Over the skid in the doorway, and up the step into the cabin.
+    for (const xs of [crossed.tomas, crossed.lead]) {
+      expect(xs.length).toBeGreaterThan(0);
+      for (const x of xs) expect(x).toBeGreaterThan(BOARD_STEP.door[0] - BOARD_STEP.reach);
+    }
+    expect(steps).toBeGreaterThan(0);
+    expect(boardStepAt(4, 40)).toBe(0);
+    expect(boardStepAt(4, 17)).toBeCloseTo(BOARD_STEP.skidTop, 6);
+    expect(boardStepAt(4, 13)).toBeCloseTo(BOARD_STEP.floor, 6);
+    expect(boardStepAt(-30, 13)).toBe(0);
+  });
+
   it('on a top pad the group stands a moment while the camera looks round at the face, then the run is on; Skip cuts it short', () => {
     for (const skip of [false, true]) {
       const sim = toBoard();
@@ -243,7 +344,13 @@ describe('Titan Mountain: the day', () => {
     expect(open.length).toBeGreaterThanOrEqual(3);
     for (const id of TITAN_DROP_PADS) if (!open.includes(id)) expect(t.pads[id]).toBeTruthy();
     expect(sim.checkTitanPad('titan-base-lz')).toBe('Not a pad to drop from');
+    // Two of Tomas's lines under every pad: the Lead picks which, and not one from another pad.
+    for (const id of TITAN_DROP_PADS) expect(titanLinesFrom(id).length, id).toBe(2);
+    expect(sim.checkTitanPad('glacier-col-lz', 'west-outer')).toMatch(/Not one of Tomas’s lines/);
+    expect(sim.chooseTitanPad('glacier-col-lz', 'west-outer').ok).toBe(false);
+    expect(t.pad).toBeNull();
     dropAt(sim, 'glacier-col-lz');
+    // None picked: his first from there on the first run.
     expect(t.line).toBe('col-keyhole');
     expect(t.lineName).toBe('The Keyhole');
     expect(dist(sim.state.player.pos, TITAN_PADS['glacier-col-lz'].pos)).toBeLessThan(200);
@@ -500,12 +607,21 @@ describe('Titan Mountain: the day', () => {
       } else {
         expectOk(sim.flyFromLodge(), 'fly to the top');
         expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
+        // None picked: on the second run, his second line from the Summit, the Transept.
         dropAt(sim, 'titan-summit-lz');
       }
       expect(hd.titan?.run).toBe(2);
       expect(hd.hunt?.goal).toBe(35);
       expect(hd.hunt?.limit).toBe(480);
-      chase(sim, {});
+      const run2 = chase(sim, {});
+      // From the top again, down the Summit's spines and off them with the shout too, then the Transept's own way.
+      // Off the lodge, no spines.
+      if (second === 'fly') {
+        expect(hd.titan?.line).toBe('summit-east');
+        expect(run2.whoops.length).toBe(1);
+        expect(run2.whoops[0].feature).toMatch(/^titan-spine-/);
+        expect(run2.tomasFalls).toBe(0);
+      } else expect(run2.whoops.length).toBe(0);
       huntAsMoxie(sim);
       expect(hd.stage).toBe('complete');
       expect(hd.titan?.last?.run).toBe(2);
@@ -607,6 +723,54 @@ describe('Titan Mountain: the day', () => {
     expectOk(sim.declineBonus(), 'home');
     expect(stepFor(sim, 400, () => hd.stage === 'results')).toBe(true);
   }, 120_000);
+});
+
+/**
+ * The board as it stands on the second run, the dawn wind dropped off the Summit and its pad open, without riding the
+ * first: for a ride down the Summit's lines.
+ */
+function toSecondBoard(): HeliDropSim {
+  const sim = toBoard();
+  const t = sim.hd.titan!;
+  t.run = 2;
+  t.pads = titanPadStatus(titanSky(2, sim.hd.tripSeconds));
+  expect(sim.checkTitanPad('titan-summit-lz')).toBeNull();
+  return sim;
+}
+
+describe('Titan Mountain: Tomas’s ways down from the top', () => {
+  // Two from every top pad. The Summit's pad is shut in the dawn wind on the first run: its two are ridden on the
+  // second.
+  const ways = TITAN_TOP_PADS.flatMap((pad) => titanLinesFrom(pad).map((l) => [pad, l] as const));
+  it('rides both of his lines from all four top pads', () => {
+    expect(ways.length).toBe(8);
+  });
+  for (const [pad, line] of ways) {
+    it(`from ${TITAN_PADS[pad].name}, ${line.name}: he swishes down jump to jump, and throws one off the spines with a WHAAHOOO!, the Lead on his tail and fine`, () => {
+      const sim = pad === 'titan-summit-lz' ? toSecondBoard() : toBoard();
+      dropAt(sim, pad, line.id);
+      expect(sim.hd.titan?.line).toBe(line.id);
+      const log = chase(sim, { pop: true, follow: true });
+      // His side of the mountain, jump to jump (a dozen airs and more, the berm each time he goes off it), and never down.
+      expect(log.tomasFalls).toBe(0);
+      expect(log.tomasJumps.length).toBeGreaterThanOrEqual(12);
+      expect(new Set(log.tomasJumps).size).toBeGreaterThanOrEqual(8);
+      // Swishing: from one side of his line to the other and back, all the way down, but in its lane in the timber.
+      expect(log.tomasSwings).toBeGreaterThan(30);
+      expect(log.tomasOffInTrees).toBeLessThan(40);
+      // Off the spines once with a trick going and the shout, and landed.
+      expect(log.whoops.length).toBe(1);
+      expect(log.whoops[0].feature).toMatch(/^titan-spine-/);
+      expect(log.whoops[0].trick).toBeTruthy();
+      const whoop = log.spineAirs.find((a) => a.who === 'tomas' && a.id === log.whoops[0].feature);
+      expect(whoop?.landing).not.toBe('fall');
+      // In his track the timber holds nothing for the Lead: no tree well, no tree, no fall.
+      expect(sim.hd.titan?.wells).toBe(0);
+      expect(log.leadFalls).toBe(0);
+      stepFor(sim, 120, () => sim.hd.tomas?.result != null);
+      expect(sim.hd.tomas?.result?.keptUp).toBe(true);
+    }, 60_000);
+  }
 });
 
 describe('Titan Mountain: the timber’s hazards', () => {

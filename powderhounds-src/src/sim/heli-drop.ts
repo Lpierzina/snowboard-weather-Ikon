@@ -48,7 +48,7 @@ import { plantVictims, slideSiteAt } from './point-rescue';
 import { OBSTACLE, allObstacles, clearAt, moveThrough, nearestClear, nearestObstacle, obstaclesIn } from './obstacles';
 import type { RegionId, RegionTerrain } from './region';
 import { activeTerrain, enterRegion, withRegion } from './region';
-import { elevation } from './relief';
+import { elevation, smoothstep } from './relief';
 import type { RideResult, RideState } from './riding';
 import { RIDE, RIDE_RULES, carveLine, haltRide, headingVec, newRide, stepRide } from './riding';
 import { terrainHeight } from './terrain-height';
@@ -58,7 +58,7 @@ import { EVAC } from './evacuation';
 import { HELI_DROP_TRANSITIONS, OK, no } from './types';
 import type { AbilityId, AbilityStatus, Interaction, PatientState, Phase, Result, RiderKind } from './types';
 import type { ZoneId } from './resort';
-import { metresText, toMetres } from './units';
+import { kmh, metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { FANG, GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest, wildWhere } from './wild-mountain';
 import { cliffMargin, cliffRelief, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
@@ -67,6 +67,7 @@ import { crossedFeature, featureAhead, featureById, featureCoordinates, jumpKey,
 import { type DogMove, diveClear, leapClear, moveHeight, moveSpeedCap, startDive, startLeap, stepMove } from './dog-moves';
 import { TRICKS, TRICK_SET, canStartTrick, pickTrick, scoreTrick, startTrick, type TrickId, type TrickState } from './tricks';
 import { stream } from './rng';
+import { REPLAY_RULES, heroRoll, replayLength, tumbleRoll, type LeadTumble, type ReplayCue } from './replay-rules';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
 import { isCatDay, isMoxieDay, isNightDay, isPointDay, isRoadDay, isTitanDay, isTomasDay } from './scenario';
@@ -92,7 +93,7 @@ import {
   type TomasLine, type TomasResult, type TomasRun,
 } from './heli-tomas';
 import { pointInPolygon } from './geometry';
-import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanRoadAt, titanRoadPoint, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
+import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanLinesFrom, titanRoadAt, titanRoadPoint, titanTreeline, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
 import { TITAN_CLIFFS } from './titan-hazards';
 import {
   TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanPadHold, titanPadStatus, titanRun, titanRunDone,
@@ -438,6 +439,12 @@ export interface HeliDropState {
   cat: CatNightState | null;
   /** Titan Mountain (see titan-day.ts): the pads, the two missions, the snowcat up to the lodge. Null on any other day. */
   titan: TitanDayState | null;
+  /** A replay of the Lead asked for or playing (see replay-rules.ts): while it plays, the day holds still. */
+  replay: ReplayCue | null;
+  /** The Lead tumbling down the snow after a crash at speed. */
+  tumble: LeadTumble | null;
+  /** How many replays, landings worth one and crashes at speed there have been today: each rolls its own dice. */
+  replays: { played: number; landings: number; crashes: number };
 }
 
 export interface HeliFreeride {
@@ -605,7 +612,7 @@ const TITAN_HOVER: Vec = { x: 3300, y: 2700 };
 /** Where it comes into the picture over Titan Mountain after the cut, low over the timber, and where it leaves from. */
 const TITAN_APPROACH: Vec = { x: 5900, y: 7600 };
 const TITAN_EXIT: Vec = { x: 6000, y: 9000 };
-/** Down the mountain to the pad at its foot, out over the timber east of every line. */
+/** Down the mountain to the pad at its foot, high over the east timber between the Keyhole and the East Edge. */
 const TITAN_DOWN: readonly Vec[] = [{ x: 5700, y: 6000 }, { x: 5600, y: 11000 }, { x: 4500, y: 14250 }];
 
 /** A drop's route: the Wild Mountain's, or a line of Tomas's on Titan Mountain, by its own id. */
@@ -617,6 +624,17 @@ function titanRoute(l: TitanLine): DropRoute {
     id: l.id, name: l.name, difficulty: l.rating === 'extreme' ? 'extreme' : 'expert', rating: l.rating === 'extreme' ? 'Extreme' : 'Expert', summary: l.says,
     hazards: ['Cliff bands', 'Tree wells', 'The creek'], line: l.line, stops: [], corridor: 140, minAbility: 'expert',
   };
+}
+
+/** How far down a Titan line each jump on it is, in order: every lip near enough it for Tomas to go for, but the moguls. */
+function jumpsAlong(line: readonly Vec[]): number[] {
+  const out: number[] = [];
+  for (const f of TITAN_TERRAIN.features) {
+    if (f.mogul) continue;
+    const c = closestPointOnPolyline(f.lip, line);
+    if (c.distance <= TOMAS.jumpReach + f.width * 0.5) out.push(c.along);
+  }
+  return out.sort((a, b) => a - b);
 }
 
 /** His Titan line in the shape his chase is kept in. */
@@ -821,6 +839,10 @@ export class HeliDropSim extends MissionSim {
   private tomasDropAt = 0;
   private tomasStuck = 0;
   private tomasSkate: Vec | null = null;
+  /** Whether Tomas has thrown his trick off the spines this run, and shouted about it. */
+  private tomasWhooped = false;
+  /** How far down his Titan line each jump on it is (TITAN_DAY.swish dies away into each one). */
+  private tomasJumps: number[] = [];
   /**
    * Titan Mountain: a Tomas day (`tomasDay` is set too) with Moxie's squirrels on it at the same time, on its own
    * mountain, with its own pads, the snowcat up to the lodge, and a second run.
@@ -982,6 +1004,9 @@ export class HeliDropSim extends MissionSim {
       road: null,
       cat: null,
       titan: this.titanDay ? newTitanDay() : null,
+      replay: null,
+      tumble: null,
+      replays: { played: 0, landings: 0, crashes: 0 },
       point: this.catDay ? catPointState(seed, opts.attempt ?? 0) : this.nightDay ? newCarsState(seed, opts.attempt ?? 0) : this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
         : this.pointDay ? newPointState(seed, opts.attempt ?? 0, wildPointWorld(), HELIPAD.pos) : null,
     };
@@ -2457,6 +2482,108 @@ export class HeliDropSim extends MissionSim {
   // --- the Lead's riding: tricks, features shown, cliffs ------------------------------
 
   /** What the Lead's own ride did this step: a takeoff shows the feature, a landing scores the trick. */
+  /**
+   * After the Lead's step: a big clean landing is replayed one time in four, and a crash at speed is a tumble one time
+   * in two, replayed every time (see REPLAY_RULES). `was` is the speed and the time in the air before the step.
+   */
+  private cueReplay(out: RideResult, was: { speed: number; air: number }): void {
+    const hd = this.hd;
+    const s = this.state;
+    const ride = s.player.ride;
+    if (!ride || s.control.owner !== 'lead' || hd.replay || hd.tumble) return;
+    const R = REPLAY_RULES;
+    if (out.tumbled && was.speed >= R.crash.speed) {
+      const roll = tumbleRoll(this.scenario.seed, hd.replays.crashes++);
+      if (!roll.tumble) return;
+      const kind = roll.kind;
+      const dir = tumbleAway(ride.pos, headingVec(ride));
+      hd.tumble = { kind, t: 0, seconds: R.crash.seconds, dir, speed: was.speed, spin: roll.spin, gear: kind === 'yard-sale' ? { ...ride.pos } : null };
+      ride.down = RIDE_RULES.tumbleTime;
+      const clip = R.crash.before + R.crash.seconds + R.crash.after;
+      const shot = roll.shot;
+      const words: Record<typeof kind, string> = { cartwheel: 'Cartwheel', tomahawk: 'Tomahawk', barrel: 'Barrel roll', 'yard-sale': 'Yard sale' };
+      hd.replay = { id: ++hd.replays.played, kind: 'crash', what: `${words[kind]} at ${kmh(was.speed)} km/h`, wait: R.crash.seconds + R.crash.after, on: false, length: replayLength(clip, 'crash'), left: replayLength(clip, 'crash'), clip, ...shot };
+      this.log('tour', `The Lead went down at ${kmh(was.speed)} km/h: a ${words[kind].toLowerCase()}.`);
+      return;
+    }
+    const landing = out.landing;
+    if (!landing || landing.quality !== 'clean' || out.tumbled) return;
+    const feature = featureById(landing.feature);
+    if (feature?.mogul) return;
+    const brought = !!out.trick?.completed;
+    if (landing.height < R.hero.peak && !(brought && landing.height >= R.hero.peak / 2)) return;
+    const roll = heroRoll(this.scenario.seed, hd.replays.landings++);
+    if (!roll.replay) return;
+    const clip = R.hero.before + Math.max(0.3, was.air) + R.hero.wait;
+    const shot = roll.shot;
+    const what = brought && out.trick ? `${out.trick.name}${feature ? ` off ${feature.name}` : ''}` : feature ? `Off ${feature.name}` : 'Big air';
+    hd.replay = { id: ++hd.replays.played, kind: 'jump', what, wait: R.hero.wait, on: false, length: replayLength(clip, 'jump'), left: replayLength(clip, 'jump'), clip, ...shot };
+  }
+
+  /** A replay asked for comes on once its wait is up; it goes if the Lead is not the one being played. */
+  private stepReplayCue(dt: number): void {
+    const r = this.hd.replay;
+    if (!r || r.on) return;
+    if (this.state.control.owner !== 'lead' || this.hd.stage !== 'descent') {
+      this.hd.replay = null;
+      return;
+    }
+    r.wait -= dt;
+    if (r.wait <= 0) r.on = true;
+  }
+
+  /** The trick button during a replay puts the day back, as A does. */
+  override requestRideTrick(stick: Vec, style = false): boolean {
+    if (this.hd.replay?.on) return this.skipReplay();
+    return super.requestRideTrick(stick, style);
+  }
+
+  /** A replay on screen is over at once: A, the trick button or the pause key. */
+  skipReplay(): boolean {
+    const r = this.hd.replay;
+    if (!r?.on) return false;
+    r.left = 0;
+    this.hd.replay = null;
+    return true;
+  }
+
+  /**
+   * The tumble: carried on down the snow the way they were going, slowing as the snow takes it, stopped by a trunk or
+   * a rock and never over the lip of a cliff, the snow knocked up at each bounce. Down the whole way; up once it ends.
+   */
+  private stepLeadTumble(dt: number): boolean {
+    const tb = this.hd.tumble;
+    const s = this.state;
+    const ride = s.player.ride;
+    if (!tb || !ride) return false;
+    tb.t += dt;
+    const T = REPLAY_RULES.tumble;
+    const v = tb.speed * T.carry * T.bleed * Math.exp(-T.bleed * tb.t);
+    const from = { ...s.player.pos };
+    const want = add(from, scale(tb.dir, v * dt));
+    const moved = moveThrough(from, want, OBSTACLE.rider);
+    const edge = cliffMargin(moved.pos);
+    const safe = !lethalCliffAt(moved.pos) && !wentOver(from, moved.pos) && !(edge && edge.gap < 16)
+      && !(this.hd.heli.region === 'titan' && inCreekWater(moved.pos));
+    if (safe) {
+      s.player.pos = { ...moved.pos };
+      ride.pos = { ...moved.pos };
+    }
+    // Into a trunk or a rock it is turned off round it; at the edge of something it ends there, in a heap.
+    if (moved.hit) {
+      tb.dir = tumbleAway(s.player.pos, tb.dir);
+      tb.speed *= 0.5;
+    }
+    if (!safe) tb.speed *= 0.25;
+    ride.speed = 0;
+    ride.air = null;
+    ride.down = RIDE_RULES.tumbleTime;
+    const bounce = Math.floor((tb.t / tb.seconds) * 3);
+    if (bounce !== Math.floor(((tb.t - dt) / tb.seconds) * 3) && bounce < 3) this.emit({ kind: 'ride', cue: 'tumble-bounce', at: { ...s.player.pos } });
+    if (tb.t >= tb.seconds) this.hd.tumble = null;
+    return true;
+  }
+
   private leadRode(out: RideResult): void {
     const hd = this.hd;
     const ride = this.state.player.ride;
@@ -2734,6 +2861,8 @@ export class HeliDropSim extends MissionSim {
    * picked by `stick` as a trick in the air is. The trick goes as soon as the flight has room for it.
    */
   override requestRideA(stick?: Vec): boolean {
+    // A replay on screen: A puts the day back.
+    if (this.hd.replay?.on) return this.skipReplay();
     if ((this.hd.cat || this.hd.titan?.cat) && this.state.player.mode === 'snowcat') return this.toggleCatBlade().ok;
     const c = this.rideAChoice();
     const ride = this.state.player.ride;
@@ -3238,10 +3367,15 @@ export class HeliDropSim extends MissionSim {
     };
     const door = this.door();
     const muster = (dx: number, dy: number): Vec => this.byCraft(44 + dx, -52 + dy);
-    const basket = (dx: number): Vec => this.byCraft(-14 + dx, -27);
+    // Stood clear of the basket's frame and the skis in it, not in them.
+    const basket = (dx: number): Vec => this.byCraft(-14 + dx, -31);
+    // In at the door the long way round: past the front of the basket, where the ski tips stick out, then up over
+    // the skid and in (the picture lifts them over it: see WorldScene.boardStep).
+    const past = this.byCraft(16, -31);
+    const skid = this.byCraft(13, -20);
     const tomas = hd.guests[0];
     if (tomas && tomas.mode !== 'seated') {
-      const w = along([[B.carry[0], muster(0, 0)], [B.carry[1], basket(0)], [B.loaded + 0.6, basket(0)], [B.tomasIn, door]], k);
+      const w = along([[B.carry[0], muster(0, 0)], [B.carry[1], basket(0)], [B.loaded + 0.6, basket(0)], [B.tomasIn - 0.8, past], [B.tomasIn - 0.35, skid], [B.tomasIn, door]], k);
       tomas.pos = w.pos;
       tomas.region = 'resort';
       tomas.mode = w.moving ? 'boarding' : 'waiting';
@@ -3255,7 +3389,7 @@ export class HeliDropSim extends MissionSim {
       }
     }
     if (!hd.leadAboard) {
-      const w = along([[B.carry[0] + 0.3, muster(8, 12)], [B.carry[1] + 0.3, basket(10)], [B.tomasIn + 0.6, basket(10)], [B.leadIn, door]], k);
+      const w = along([[B.carry[0] + 0.3, muster(8, 12)], [B.carry[1] + 0.3, basket(10)], [B.tomasIn + 0.6, basket(10)], [B.leadIn - 1.1, past], [B.leadIn - 0.5, skid], [B.leadIn, door]], k);
       const from = s.player.pos;
       s.player.pos = w.pos;
       s.player.moving = w.moving;
@@ -3269,7 +3403,8 @@ export class HeliDropSim extends MissionSim {
     }
     if (!hd.moxieAboard) {
       // At the Lead's heel to the basket, then in at the door the moment Tomas is in.
-      const w = along([[B.carry[0] + 0.3, muster(2, 22)], [B.carry[1] + 0.3, basket(4)], [B.tomasIn + 0.2, this.byCraft(-2, -30)], [B.moxieIn, door]], k);
+      // Out beside the Lead, not underfoot; then waiting forward of the basket, and up and in after Tomas.
+      const w = along([[B.carry[0] + 0.3, muster(2, 22)], [B.carry[1] + 0.3, this.byCraft(-8, -41)], [B.tomasIn + 0.2, this.byCraft(18, -38)], [B.moxieIn - 0.35, skid], [B.moxieIn, door]], k);
       s.moxie.pos = w.pos;
       s.moxie.moving = w.moving;
       if (w.facing) s.moxie.facing = w.facing;
@@ -3354,7 +3489,7 @@ export class HeliDropSim extends MissionSim {
       const shut = TITAN_DROP_PADS.filter((id) => t.pads[id]);
       const why = shut.length ? ` ${shut.map((id) => TITAN_PADS[id].name).join(' and ')} ${shut.length === 1 ? 'is' : 'are'} shut: ${t.pads[shut[0]]}.` : ' Every pad is open.';
       this.say('Kai', `Titan Mountain. Which pad?${why}`, 'info');
-      if (t.run === 1 && t.attempt === 1) this.say('Tomas', 'Your call, Lead. Every pad has a line of mine under it.', 'info');
+      if (t.run === 1 && t.attempt === 1) this.say('Tomas', 'Your call, Lead. Every pad has two lines of mine under it: pick one.', 'info');
     }
     t.board = open;
     if (t.scene) {
@@ -3395,21 +3530,25 @@ export class HeliDropSim extends MissionSim {
     return sc ? sceneLines(sc).map((l) => ({ speaker: l.speaker, text: l.text, radio: !!l.radio, brief: !!l.brief })) : [];
   }
 
-  checkTitanPad(id: TitanPadId): string | null {
+  checkTitanPad(id: TitanPadId, line?: string | null): string | null {
     const t = this.hd.titan;
     if (!t) return 'Only on Titan Mountain';
     if (!this.routeBoardOpen || t.pad !== null) return 'The pad board opens over the face';
     if (!TITAN_DROP_PADS.includes(id)) return 'Not a pad to drop from';
+    if (line && !titanLinesFrom(id).some((l) => l.id === line)) return 'Not one of Tomas’s lines from that pad';
     return t.pads[id] ?? null;
   }
 
-  /** The pad, and with it Tomas's line: he has one under every pad, and two under the lodge's. */
-  chooseTitanPad(id: TitanPadId): Result {
-    const reason = this.checkTitanPad(id);
+  /**
+   * The pad, and with it Tomas's line: he has two under every pad, and goes down the one picked, or else the two
+   * turn and turn about, run by run.
+   */
+  chooseTitanPad(id: TitanPadId, line?: string | null): Result {
+    const reason = this.checkTitanPad(id, line);
     if (reason) return no(reason);
     const hd = this.hd;
     const t = hd.titan as TitanDayState;
-    this.setTitanLine(id);
+    this.setTitanLine(id, line);
     const pad = TITAN_PADS[id];
     hd.decisions.push({ stop: 'pad', choice: pad.name, at: this.state.clock.shift });
     this.say('Tomas', (this.titanLine as TitanLine).says, 'info');
@@ -3419,15 +3558,17 @@ export class HeliDropSim extends MissionSim {
     return OK;
   }
 
-  private setTitanLine(pad: TitanPadId): void {
+  private setTitanLine(pad: TitanPadId, id?: string | null): void {
     const t = this.hd.titan as TitanDayState;
-    const line = titanLineFrom(pad, t.run);
+    const line = titanLineFrom(pad, t.run, id);
     t.pad = pad;
     t.line = line.id;
     t.lineName = line.name;
     this.titanLine = line;
     this.tomasLine = titanTomasLine(line);
     this.tomasRouteNow = titanRoute(line);
+    this.tomasWhooped = false;
+    this.tomasJumps = jumpsAlong(line.line);
   }
 
   /** The aircraft, once the party is off it: down to the pad at the foot, to wait by the snowcat. */
@@ -4153,7 +4294,7 @@ export class HeliDropSim extends MissionSim {
     // At the copter he pulls up beside it, uphill of the disc, and waits. On Titan Mountain, beside the snowcat.
     const spot = this.titanDay ? add(TITAN_FINISH.pos, { x: -40, y: -50 }) : add(LANDING_ZONES['valley-lz'].pos, { x: -40, y: -60 });
     const end = lineLength(line.line);
-    let aim = done || at > end - 160 ? spot : pointAlong(line.line, at + TOMAS.lookahead + Math.min(90, ride.speed));
+    let aim = done || at > end - 160 ? spot : this.tomasAim(line.line, at + TOMAS.lookahead + Math.min(90, ride.speed));
     // His pace for the ground he is on and the ground just ahead, less while he is easing off for the Lead.
     const heading = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
     const pace = tomasPace(ride, this.titanDay);
@@ -4248,6 +4389,21 @@ export class HeliDropSim extends MissionSim {
     if (this.tomasStuck > GROUP.stuckWalk) this.tomasSkate = aim;
   }
 
+  /**
+   * The point Tomas aims for, `s` down his line. On Titan Mountain it swishes side to side of the line
+   * (TITAN_DAY.swish), and the turns die away coming up to a jump on it, so he goes into the jump square.
+   */
+  private tomasAim(line: readonly Vec[], s: number): Vec {
+    const p = pointAlong(line, s);
+    if (!this.titanDay) return p;
+    const W = TITAN_DAY.swish;
+    const t = normalize(sub(pointAlong(line, s + 10), pointAlong(line, s - 10)));
+    const near = this.tomasJumps.reduce((m, a) => Math.min(m, Math.abs(a - s)), Infinity);
+    const fade = smoothstep(W.clear * 0.4, W.clear, near);
+    const side = (p.y < titanTreeline(p.x) + 40 ? W.open : W.forest) * Math.sin((2 * Math.PI * s) / W.wave) * fade;
+    return { x: p.x - t.y * side, y: p.y + t.x * side };
+  }
+
   /** In the air off one of his jumps, he throws something when the flight has room for it and a beat to spot the landing. */
   private tomasTrick(ride: RideState, lap: number): void {
     const air = ride.air;
@@ -4256,13 +4412,21 @@ export class HeliDropSim extends MissionSim {
     // A powder mogul he just pops and rides on: the tricks are for the lips with the air for them.
     if (!f || f.mogul || !canStartTrick(air.height, air.vertical, false)) return;
     this.trickWeighed.add(air);
-    const pick = pickTrick('ski', { x: 0, y: 0 });
-    const def = TRICKS[pick.id];
     const left = forecastFlight(f, ride.speed).airtime - air.duration;
-    if (left < def.entry + def.execution + def.recovery + 0.2) return;
+    const fits = (id: TrickId): boolean => left >= TRICKS[id].entry + TRICKS[id].execution + TRICKS[id].recovery + 0.2;
+    // On Titan Mountain, the first toe of the spines on a run that gives him the air for anything at all gets one,
+    // the shortest that fits if it has to be: we are up here to have fun.
+    const whoop = this.titanDay && !this.tomasWhooped && !!f.group?.startsWith('titan-spines-');
+    let pick = pickTrick('ski', { x: 0, y: 0 });
+    if (whoop && !fits(pick.id)) pick = { id: (['grab', 'shifty'] as const).find(fits) ?? pick.id, dir: pick.dir };
+    if (!fits(pick.id)) return;
     // Off the cat road's berm, back down into the trees, he always throws one; elsewhere most times.
-    if (jumpKey(f) !== 'titan-road-berm' && stream(this.scenario.seed, `tomas-trick-${lap}-${f.id}`).range(0, 1) > 0.85) return;
+    if (!whoop && jumpKey(f) !== 'titan-road-berm' && stream(this.scenario.seed, `tomas-trick-${lap}-${f.id}`).range(0, 1) > 0.85) return;
     ride.trick = startTrick(pick.id, pick.dir, air.height);
+    if (whoop) {
+      this.tomasWhooped = true;
+      this.say('Tomas', TITAN_DAY.whoop, 'good');
+    }
   }
 
   /**
@@ -8219,6 +8383,15 @@ export class HeliDropSim extends MissionSim {
   }
 
   override step(dt: number): void {
+    // A replay on screen holds the day still: no clock, no riding, nobody moves till it is over.
+    const replay = this.hd.replay;
+    if (replay?.on) {
+      if (!this.state.paused && this.state.phase !== 'debrief') {
+        replay.left -= Math.min(0.5, Math.max(0, dt));
+        if (replay.left <= 0) this.hd.replay = null;
+      }
+      return;
+    }
     // The step runs on the party's mountain; whatever the caller had entered is put back after.
     const before = activeTerrain();
     enterRegion(regionTerrain(this.hd.region));
@@ -8239,6 +8412,7 @@ export class HeliDropSim extends MissionSim {
     s.search.pingCooldown = Math.max(0, s.search.pingCooldown - dt);
     s.search.digCooldown = Math.max(0, s.search.digCooldown - dt);
     hd.tripSeconds += dt;
+    this.stepReplayCue(dt);
     hd.hour = hd.titan ? TITAN_DAY.dawn + hd.tripSeconds * TITAN_DAY.hoursPerSecond : hd.cat ? (hd.cat.morning > 0 ? CAT_NIGHT.dawn + hd.cat.down * CAT_NIGHT.hoursPerSecond : CAT_NIGHT.hour + (hd.point?.seconds ?? 0) * CAT_NIGHT.hoursPerSecond)
       : hd.point ? POINT.hour + hd.tripSeconds * POINT.hoursPerSecond : tripHour(hd.tripSeconds);
     if (hd.cat) this.stepCatClock(dt);
@@ -8460,8 +8634,13 @@ export class HeliDropSim extends MissionSim {
       } else if (s.player.hike) this.hikePlayer(dt);
       else if (this.stepTitanStuck(dt)) {
         // In a tree well or the creek, digging or climbing out.
+      } else if (this.stepLeadTumble(dt)) {
+        // Tumbling down the snow after a crash at speed.
       } else if (!hd.freeride.fatal) {
-        this.leadRode(this.ridePlayer(dt, 1));
+        const was = { speed: s.player.ride?.speed ?? 0, air: s.player.ride?.air?.duration ?? 0 };
+        const out = this.ridePlayer(dt, 1);
+        this.leadRode(out);
+        this.cueReplay(out, was);
         this.watchTitanHazards();
       }
       this.stepChannel(dt);
@@ -8589,3 +8768,21 @@ export function routeRemaining(id: WildRouteId, p: Vec): number {
 }
 
 export { length as vecLength };
+
+/**
+ * Which way a tumble goes on from `at`, going `dir`: straight on over open snow, and off round whatever it went
+ * into, wheeling past the side of it the rider was already leaning toward and on down the hill.
+ */
+function tumbleAway(at: Vec, dir: Vec): Vec {
+  const near = nearestObstacle(at, OBSTACLE.rider + 8);
+  if (!near) return dir;
+  const o = near.obstacle.pos;
+  const d = Math.hypot(at.x - o.x, at.y - o.y) || 1;
+  const n = { x: (at.x - o.x) / d, y: (at.y - o.y) / d };
+  const side = -n.y * dir.x + n.x * dir.y >= 0 ? 1 : -1;
+  const along = { x: -n.y * side, y: n.x * side };
+  // Off round it, a little away from it, and never back up the hill.
+  const out = { x: along.x + n.x * 0.35, y: along.y + n.y * 0.35 + 0.25 };
+  const l = Math.hypot(out.x, out.y) || 1;
+  return { x: out.x / l, y: out.y / l };
+}

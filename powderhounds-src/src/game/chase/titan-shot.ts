@@ -66,6 +66,22 @@ export const TITAN_SHOT = {
   lunch: { eye: [34, 64, 22], at: [-2, -4, 12], drift: 10, fov: 0.78 },
 } as const;
 
+/**
+ * How high someone's feet are, climbing in at the door, at (lx, ly) in the aircraft's own axes: on the snow out past
+ * the skid, on the skid as they cross it, and up the step to the cabin floor in the doorway (the door spans x -6 to
+ * 14 on its side, the skid runs at y 17, the floor stands 15 over the snow at y 15.5 and in).
+ */
+export function boardStepAt(lx: number, ly: number): number {
+  const D = BOARD_STEP;
+  if (lx < D.door[0] - D.reach || lx > D.door[1] + D.reach || ly < 0) return 0;
+  const k = smooth((D.out - ly) / (D.out - D.skid));
+  const up = smooth((D.skid - ly) / (D.skid - D.in));
+  return k * D.skidTop + up * (D.floor - D.skidTop);
+}
+
+/** The door on the left and the step up to it: see boardStepAt. */
+export const BOARD_STEP = { door: [-6, 14], reach: 8, out: 21, skid: 17, in: 13, skidTop: 2.6, floor: 15 } as const;
+
 /** The boarding scene's shot, `k` (0..1) through it. */
 export function boardShot(shot: TitanBoardShot, k: number, craft: CraftFrame, ground: HeightAt, reduced: boolean): TitanShot {
   const s = TITAN_SHOT.board[shot];
