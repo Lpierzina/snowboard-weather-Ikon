@@ -48,7 +48,7 @@ import { plantVictims, slideSiteAt } from './point-rescue';
 import { OBSTACLE, allObstacles, clearAt, moveThrough, nearestClear, nearestObstacle, obstaclesIn } from './obstacles';
 import type { RegionId, RegionTerrain } from './region';
 import { activeTerrain, enterRegion, withRegion } from './region';
-import { elevation } from './relief';
+import { elevation, smoothstep } from './relief';
 import type { RideResult, RideState } from './riding';
 import { RIDE, RIDE_RULES, carveLine, haltRide, headingVec, newRide, stepRide } from './riding';
 import { terrainHeight } from './terrain-height';
@@ -93,7 +93,7 @@ import {
   type TomasLine, type TomasResult, type TomasRun,
 } from './heli-tomas';
 import { pointInPolygon } from './geometry';
-import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanRoadAt, titanRoadPoint, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
+import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanRoadAt, titanRoadPoint, titanTreeline, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
 import { TITAN_CLIFFS } from './titan-hazards';
 import {
   TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanPadHold, titanPadStatus, titanRun, titanRunDone,
@@ -626,6 +626,17 @@ function titanRoute(l: TitanLine): DropRoute {
   };
 }
 
+/** How far down a Titan line each jump on it is, in order: every lip near enough it for Tomas to go for, but the moguls. */
+function jumpsAlong(line: readonly Vec[]): number[] {
+  const out: number[] = [];
+  for (const f of TITAN_TERRAIN.features) {
+    if (f.mogul) continue;
+    const c = closestPointOnPolyline(f.lip, line);
+    if (c.distance <= TOMAS.jumpReach + f.width * 0.5) out.push(c.along);
+  }
+  return out.sort((a, b) => a - b);
+}
+
 /** His Titan line in the shape his chase is kept in. */
 function titanTomasLine(l: TitanLine): TomasLine {
   return { id: l.id, name: l.name, line: l.line, says: l.says };
@@ -828,6 +839,10 @@ export class HeliDropSim extends MissionSim {
   private tomasDropAt = 0;
   private tomasStuck = 0;
   private tomasSkate: Vec | null = null;
+  /** Whether Tomas has thrown his trick off the spines this run, and shouted about it. */
+  private tomasWhooped = false;
+  /** How far down his Titan line each jump on it is (TITAN_DAY.swish dies away into each one). */
+  private tomasJumps: number[] = [];
   /**
    * Titan Mountain: a Tomas day (`tomasDay` is set too) with Moxie's squirrels on it at the same time, on its own
    * mountain, with its own pads, the snowcat up to the lodge, and a second run.
@@ -3548,6 +3563,8 @@ export class HeliDropSim extends MissionSim {
     this.titanLine = line;
     this.tomasLine = titanTomasLine(line);
     this.tomasRouteNow = titanRoute(line);
+    this.tomasWhooped = false;
+    this.tomasJumps = jumpsAlong(line.line);
   }
 
   /** The aircraft, once the party is off it: down to the pad at the foot, to wait by the snowcat. */
@@ -4273,7 +4290,7 @@ export class HeliDropSim extends MissionSim {
     // At the copter he pulls up beside it, uphill of the disc, and waits. On Titan Mountain, beside the snowcat.
     const spot = this.titanDay ? add(TITAN_FINISH.pos, { x: -40, y: -50 }) : add(LANDING_ZONES['valley-lz'].pos, { x: -40, y: -60 });
     const end = lineLength(line.line);
-    let aim = done || at > end - 160 ? spot : pointAlong(line.line, at + TOMAS.lookahead + Math.min(90, ride.speed));
+    let aim = done || at > end - 160 ? spot : this.tomasAim(line.line, at + TOMAS.lookahead + Math.min(90, ride.speed));
     // His pace for the ground he is on and the ground just ahead, less while he is easing off for the Lead.
     const heading = { x: Math.cos(ride.heading), y: Math.sin(ride.heading) };
     const pace = tomasPace(ride, this.titanDay);
@@ -4368,6 +4385,21 @@ export class HeliDropSim extends MissionSim {
     if (this.tomasStuck > GROUP.stuckWalk) this.tomasSkate = aim;
   }
 
+  /**
+   * The point Tomas aims for, `s` down his line. On Titan Mountain it swishes side to side of the line
+   * (TITAN_DAY.swish), and the turns die away coming up to a jump on it, so he goes into the jump square.
+   */
+  private tomasAim(line: readonly Vec[], s: number): Vec {
+    const p = pointAlong(line, s);
+    if (!this.titanDay) return p;
+    const W = TITAN_DAY.swish;
+    const t = normalize(sub(pointAlong(line, s + 10), pointAlong(line, s - 10)));
+    const near = this.tomasJumps.reduce((m, a) => Math.min(m, Math.abs(a - s)), Infinity);
+    const fade = smoothstep(W.clear * 0.4, W.clear, near);
+    const side = (p.y < titanTreeline(p.x) + 40 ? W.open : W.forest) * Math.sin((2 * Math.PI * s) / W.wave) * fade;
+    return { x: p.x - t.y * side, y: p.y + t.x * side };
+  }
+
   /** In the air off one of his jumps, he throws something when the flight has room for it and a beat to spot the landing. */
   private tomasTrick(ride: RideState, lap: number): void {
     const air = ride.air;
@@ -4376,13 +4408,21 @@ export class HeliDropSim extends MissionSim {
     // A powder mogul he just pops and rides on: the tricks are for the lips with the air for them.
     if (!f || f.mogul || !canStartTrick(air.height, air.vertical, false)) return;
     this.trickWeighed.add(air);
-    const pick = pickTrick('ski', { x: 0, y: 0 });
-    const def = TRICKS[pick.id];
     const left = forecastFlight(f, ride.speed).airtime - air.duration;
-    if (left < def.entry + def.execution + def.recovery + 0.2) return;
+    const fits = (id: TrickId): boolean => left >= TRICKS[id].entry + TRICKS[id].execution + TRICKS[id].recovery + 0.2;
+    // On Titan Mountain, the first toe of the spines on a run that gives him the air for anything at all gets one,
+    // the shortest that fits if it has to be: we are up here to have fun.
+    const whoop = this.titanDay && !this.tomasWhooped && !!f.group?.startsWith('titan-spines-');
+    let pick = pickTrick('ski', { x: 0, y: 0 });
+    if (whoop && !fits(pick.id)) pick = { id: (['grab', 'shifty'] as const).find(fits) ?? pick.id, dir: pick.dir };
+    if (!fits(pick.id)) return;
     // Off the cat road's berm, back down into the trees, he always throws one; elsewhere most times.
-    if (jumpKey(f) !== 'titan-road-berm' && stream(this.scenario.seed, `tomas-trick-${lap}-${f.id}`).range(0, 1) > 0.85) return;
+    if (!whoop && jumpKey(f) !== 'titan-road-berm' && stream(this.scenario.seed, `tomas-trick-${lap}-${f.id}`).range(0, 1) > 0.85) return;
     ride.trick = startTrick(pick.id, pick.dir, air.height);
+    if (whoop) {
+      this.tomasWhooped = true;
+      this.say('Tomas', TITAN_DAY.whoop, 'good');
+    }
   }
 
   /**
