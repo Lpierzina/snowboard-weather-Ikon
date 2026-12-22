@@ -157,7 +157,7 @@ export const TITAN_TOP_PADS = TITAN_PAD_IDS.filter((id) => TITAN_PADS[id].top);
 export const LODGE = { pos: { x: 3700, y: 5130 } as Vec, level: { x: 300, y: 160 }, ramp: 220 } as const;
 
 export interface TitanBuilding {
-  id: 'lodge' | 'first-aid' | 'cat-barn';
+  id: 'lodge' | 'first-aid' | 'cat-barn' | 'apres';
   name: string;
   /** Middle of its footprint, its size across (x) and down (y), and its height to the ridge. */
   pos: Vec;
@@ -170,7 +170,42 @@ export const TITAN_BUILDINGS: readonly TitanBuilding[] = [
   { id: 'lodge', name: 'Titan Lodge', pos: { x: 3640, y: 5080 }, w: 150, d: 84, h: 116 },
   { id: 'first-aid', name: 'First Aid Station', pos: { x: 3470, y: 5175 }, w: 54, d: 44, h: 88 },
   { id: 'cat-barn', name: 'Snowcat Barn', pos: { x: 3860, y: 5195 }, w: 84, d: 64, h: 100 },
+  { id: 'apres', name: 'Après Restaurant & Bar', pos: { x: 3515, y: 5058 }, w: 74, d: 52, h: 92 },
 ];
+
+/**
+ * The Après Restaurant & Bar's patio: a timber deck along its south front, in the sun, over the drop of the whole
+ * mountain below the lodge. One table out on it is the lunch scene's: the Lead on its west side and Tomas on its
+ * east, facing each other across it, Moxie lying at their feet on the side toward the building, and the steps down
+ * off the deck's south edge to the snow. Sizes are the people's (drawn at the follow camera's size): a person
+ * stands about 26 tall.
+ */
+export const TITAN_APRES = (() => {
+  const table: Vec = { x: 3522, y: 5108 };
+  return {
+    deck: { minX: 3466, maxX: 3568, minY: 5084, maxY: 5134, h: 3 },
+    table,
+    /** The other tables out on the deck, each with its umbrella. */
+    tables: [{ x: 3484, y: 5100 }, { x: 3554, y: 5100 }, { x: 3484, y: 5124 }] as readonly Vec[],
+    seats: { lead: { x: table.x - 9, y: table.y }, tomas: { x: table.x + 9, y: table.y } } as const,
+    dog: { x: table.x - 2, y: table.y - 9 } as Vec,
+    steps: { x: 3522, y: 5150 } as Vec,
+  } as const;
+})();
+
+/**
+ * The patio deck's top over the snow: level, at the deck's height over the highest snow under its corners and its
+ * middle, so it never dips into the level ground's slight fall. The building and the scene on it both stand on this.
+ */
+export function apresDeckTop(ground: (x: number, y: number) => number): number {
+  const d = TITAN_APRES.deck;
+  let top = -Infinity;
+  for (const [x, y] of [[d.minX, d.minY], [d.maxX, d.minY], [d.minX, d.maxY], [d.maxX, d.maxY], [(d.minX + d.maxX) / 2, (d.minY + d.maxY) / 2]]) top = Math.max(top, ground(x, y));
+  return top + d.h;
+}
+
+/** The patio's furniture, in world units at the size people are drawn at in the follow camera. */
+export const APRES_FURNITURE = { table: { top: 12.5, radius: 7.5 }, chair: { seat: 7.6, back: 16, half: 3.6 }, umbrella: { pole: 34, radius: 17 } } as const;
 
 /** The snowcat: its yard on the valley floor where it waits, and its parking place in front of the barn at the lodge. */
 export const TITAN_CAT = {
@@ -257,7 +292,12 @@ const CREEK_BENDS = pts([2600, 5450], [2700, 6000], [2900, 6700], [2850, 7400], 
 
 export const TITAN_CREEK = (() => {
   const line = smooth(CREEK_BENDS, 10);
-  return { line, length: polylineLength(line), bank: 26, brush: 74 };
+  /**
+   * The ditch it runs in: its walls rise from the water to `wall` beyond the bank, `depth` deep at the top of the
+   * forest and at the foot. Over a snow bridge the snow has filled all but `dip` of it, eased in over `ease` either side.
+   */
+  const ditch = { wall: 30, depth: [7, 17] as const, dip: 0, ease: 45 };
+  return { line, length: polylineLength(line), bank: 26, brush: 74, ditch };
 })();
 const CREEK_INDEX = new LineIndex([TITAN_CREEK.line], 250);
 
@@ -294,6 +334,44 @@ export function creekAt(p: Vec, reach = 700): { distance: number; along: number;
 export function onSnowBridge(along: number): boolean {
   return SNOW_BRIDGES.some((b) => Math.abs(b.along - along) <= b.half);
 }
+
+/** 0..1: how far the snow of a bridge has filled the ditch here, easing out either side of it. */
+export function bridgeFill(along: number): number {
+  let most = 0;
+  for (const b of SNOW_BRIDGES) most = Math.max(most, 1 - smoothstep(b.half, b.half + TITAN_CREEK.ditch.ease, Math.abs(b.along - along)));
+  return most;
+}
+
+/** How deep the creek's ditch is cut a distance from its middle, at `along` down it with its water `half` wide. */
+export function creekDitch(distance: number, along: number, half: number): number {
+  const D = TITAN_CREEK.ditch;
+  const deep = D.depth[0] + (D.depth[1] - D.depth[0]) * smoothstep(0, TITAN_CREEK.length, along);
+  return deep * (1 - smoothstep(half * 0.6, half + D.wall, distance)) * (1 - (1 - D.dip) * bridgeFill(along));
+}
+
+/**
+ * The creek jumps: where a line crosses the creek, a lip in the snow bridge on the uphill bank, `back` short of the
+ * water, to fly the creek rather than ride over it. Either side of the bridge the ditch is open.
+ */
+export const CREEK_JUMP = { back: 6, rise: 4.2, width: 26, runup: 30, tail: 22, minSpeed: 55 } as const;
+export const TITAN_CREEK_LIPS: readonly NaturalFeature[] = SNOW_BRIDGES.map((b) => {
+  const l = TITAN_LINES.find((x) => x.id === b.line) as TitanLine;
+  // Back up the line from the crossing until the bank is `back` behind: the line can cross the creek at a slant.
+  let at = closestPointOnPolyline(b.at, l.line).along;
+  for (let k = 0; k < 200; k++) {
+    const c = CREEK_INDEX.nearest(pointAlong(l.line, at), 200);
+    if (c.distance >= creekHalf(c.along) + CREEK_JUMP.back) break;
+    at -= 1;
+  }
+  const lip = pointAlong(l.line, at);
+  const ahead = pointAlong(l.line, at + 20);
+  const back = pointAlong(l.line, at - 20);
+  const n = dist(ahead, back) || 1;
+  return {
+    id: `titan-creek-jump-${l.id}`, name: 'Creek jump', lip: { x: lip.x, y: lip.y }, forward: { x: (ahead.x - back.x) / n, y: (ahead.y - back.y) / n },
+    width: CREEK_JUMP.width, runup: CREEK_JUMP.runup, tail: CREEK_JUMP.tail, rise: CREEK_JUMP.rise, minSpeed: CREEK_JUMP.minSpeed, dog: false, rock: false,
+  };
+});
 
 /** In the open water, where a rider goes in: inside its banks, off every snow bridge. */
 export function inCreekWater(p: Vec): boolean {
@@ -414,6 +492,8 @@ function rawElevation(x: number, y: number): number {
       const deep = 2.5 + 7 * grow;
       const bank = c.half + 14;
       if (c.distance < bank && !onSnowBridge(c.along)) h -= deep * (1 - smoothstep(c.half * 0.4, bank, c.distance));
+      // The ditch it has cut for itself, with walls you see from the trees, filled to a dip where a line bridges it.
+      if (c.distance < c.half + TITAN_CREEK.ditch.wall) h -= creekDitch(c.distance, c.along, c.half) * smoothstep(5200, 5600, y);
     }
   }
   // The valley floor.
@@ -642,7 +722,7 @@ function titanOpenSnow(p: Vec, margin: number): boolean {
 }
 
 function nearDrop(p: Vec, margin: number): boolean {
-  return TITAN_DROPS.some((d) => dist(p, d.lip) < d.width + d.runup + margin) || TITAN_ROLLS.some((d) => dist(p, d.lip) < d.width + d.runup + margin);
+  return TITAN_DROPS.some((d) => dist(p, d.lip) < d.width + d.runup + margin) || [...TITAN_ROLLS, ...TITAN_CREEK_LIPS].some((d) => dist(p, d.lip) < d.width + d.runup + margin);
 }
 
 function onBand(p: Vec, margin: number): boolean {
@@ -1064,7 +1144,7 @@ const NONE: readonly NaturalFeature[] = [];
 function featuresNear(x: number, y: number): readonly NaturalFeature[] {
   if (!featureBuckets) {
     featureBuckets = new Map();
-    for (const f of [...TITAN_ROLLS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM]) {
+    for (const f of [...TITAN_ROLLS, ...TITAN_CREEK_LIPS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM]) {
       const reach = f.width + Math.max(f.runup, f.tail);
       for (let cx = Math.floor((f.lip.x - reach) / FEATURE_CELL); cx <= Math.floor((f.lip.x + reach) / FEATURE_CELL); cx++) {
         for (let cy = Math.floor((f.lip.y - reach) / FEATURE_CELL); cy <= Math.floor((f.lip.y + reach) / FEATURE_CELL); cy++) {
@@ -1213,7 +1293,7 @@ export const TITAN_TERRAIN: RegionTerrain = {
   openSnow: titanOpenSnow,
   routeClearance: () => -1000,
   baseSurface: titanSurface,
-  features: [...TITAN_ROLLS, ...TITAN_DROPS, ...TITAN_BAND_LIPS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM],
+  features: [...TITAN_ROLLS, ...TITAN_CREEK_LIPS, ...TITAN_DROPS, ...TITAN_BAND_LIPS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM],
   steepAt: () => false,
   debris: titanDebris,
 };

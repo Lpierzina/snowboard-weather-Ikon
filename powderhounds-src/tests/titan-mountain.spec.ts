@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { closestPointOnPolyline, dist, pointAlong, pointInPolygon, polylineLength } from '../src/sim/geometry';
+import { add, closestPointOnPolyline, dist, pointAlong, pointInPolygon, polylineLength, scale } from '../src/sim/geometry';
 import { forecastFlight } from '../src/sim/heli-freeride';
 import { crossedFeature, jumpKey } from '../src/sim/natural-features';
 import { enterRegion, withRegion } from '../src/sim/region';
@@ -26,7 +26,10 @@ import {
   TITAN_SPINE_TOES,
   TITAN_TERRAIN,
   TITAN_TOP_PADS,
+  TITAN_CREEK_LIPS,
+  bridgeFill,
   creekAt,
+  creekDitch,
   creekHalf,
   hasWell,
   inCreekWater,
@@ -181,6 +184,63 @@ describe('Titan Mountain: the region', () => {
     expect(brush.length).toBeGreaterThan(20);
   });
 
+  it('runs the creek in a ditch, open either side of the bridges and filled under them', () => {
+    // Across it, off the bridges, from the top of the forest to above the valley floor: well below its banks.
+    for (let a = 400; a < TITAN_CREEK.length * 0.85; a += 300) {
+      const m = pointAlong(TITAN_CREEK.line, a);
+      if (bridgeFill(a) > 0) continue;
+      const c = creekAt(m)!;
+      // The creek runs down the map, so across it is east and west.
+      const across = { x: 1, y: 0 };
+      const bank = c.half + TITAN_CREEK.ditch.wall + 10;
+      const sides = [titanElevation(m.x - across.x * bank, m.y), titanElevation(m.x + across.x * bank, m.y)];
+      expect(Math.min(...sides) - titanElevation(m.x, m.y), `at ${a}`).toBeGreaterThan(TITAN_CREEK.ditch.depth[0] * 0.8);
+      expect(creekDitch(c.half, a, c.half)).toBeGreaterThan(TITAN_CREEK.ditch.depth[0] * 0.5);
+    }
+    // Deeper down the forest than at its top.
+    expect(creekDitch(0, TITAN_CREEK.length * 0.8, 15)).toBeGreaterThan(creekDitch(0, 300, 4) * 1.8);
+    // Under a line's bridge the snow has filled it; it opens again past the bridge's ends.
+    for (const b of SNOW_BRIDGES) {
+      expect(bridgeFill(b.along)).toBe(1);
+      expect(creekDitch(0, b.along, creekHalf(b.along))).toBe(0);
+      expect(creekDitch(0, b.along + b.half + TITAN_CREEK.ditch.ease + 20, creekHalf(b.along))).toBeGreaterThan(TITAN_CREEK.ditch.depth[0]);
+    }
+  });
+
+  it('puts a creek jump on each line where it crosses the creek: a lip on the uphill bank that flies the water at speed', () => {
+    expect(TITAN_CREEK_LIPS.length).toBe(SNOW_BRIDGES.length);
+    expect(TITAN_TERRAIN.features).toEqual(expect.arrayContaining([...TITAN_CREEK_LIPS]));
+    withRegion(TITAN_TERRAIN, () => {
+      for (const f of TITAN_CREEK_LIPS) {
+        const b = SNOW_BRIDGES.find((x) => f.id === `titan-creek-jump-${x.line}`)!;
+        const line = TITAN_LINES.find((l) => l.id === b.line)!.line;
+        // On the line, short of the water on its uphill side, pointing down the line across the creek.
+        expect(closestPointOnPolyline(f.lip, line).distance).toBeLessThan(1);
+        const c = creekAt(f.lip)!;
+        expect(c.distance).toBeGreaterThan(c.half);
+        expect(c.distance).toBeLessThan(c.half + 12);
+        expect(inCreekWater(f.lip)).toBe(false);
+        expect(titanElevation(f.lip.x, f.lip.y)).toBeGreaterThan(titanElevation(b.at.x, b.at.y));
+        expect(dist(add(f.lip, scale(f.forward, 40)), b.at)).toBeLessThan(dist(f.lip, b.at));
+        // The snow is raised at the lip.
+        expect(titanTerrainHeight(f.lip.x, f.lip.y) - titanElevation(f.lip.x, f.lip.y)).toBeCloseTo(f.rise, 5);
+        for (const v of [80, 100, 120, 150, 180, 210]) {
+          const flight = forecastFlight(f, v);
+          // Never into the water, never into anything, and nothing a Titan rider goes down on.
+          expect(inCreekWater(flight.land), `${f.id} at ${v}`).toBe(false);
+          expect(flight.blocked).toBe(false);
+          expect(flight.impact, `${f.id} at ${v}`).toBeLessThan(45 * TITAN_DAY.absorb);
+          // Fast, right over it: past the water on the far side.
+          if (v >= 150) {
+            const far = creekAt(flight.land)!;
+            expect(dist(flight.land, f.lip), `${f.id} at ${v}`).toBeGreaterThan(dist(b.at, f.lip));
+            expect(far.distance, `${f.id} at ${v}`).toBeGreaterThan(far.half);
+          }
+        }
+      }
+    });
+  });
+
   it('has four pads on the top third to drop from, the lodge’s at the tree line, and the base', () => {
     expect(TITAN_TOP_PADS.length).toBe(4);
     for (const id of TITAN_TOP_PADS) expect(TITAN_PADS[id].pos.y).toBeLessThan(TITAN.height / 3);
@@ -206,7 +266,7 @@ describe('Titan Mountain: the region', () => {
       }
     }
     expect(steepest).toBeLessThan(flattestElsewhere);
-    expect(TITAN_BUILDINGS.map((b) => b.id).sort()).toEqual(['cat-barn', 'first-aid', 'lodge']);
+    expect(TITAN_BUILDINGS.map((b) => b.id).sort()).toEqual(['apres', 'cat-barn', 'first-aid', 'lodge']);
     for (const b of TITAN_BUILDINGS) expect(Math.hypot((b.pos.x - LODGE.pos.x) / LODGE.level.x, (b.pos.y - LODGE.pos.y) / LODGE.level.y)).toBeLessThan(1);
     expect(dist(TITAN_CAT.park, TITAN_BUILDINGS.find((b) => b.id === 'cat-barn')!.pos)).toBeLessThan(120);
     expect(titanWhere(LODGE.pos)).toBe('At Titan Lodge');

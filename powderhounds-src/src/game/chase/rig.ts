@@ -49,6 +49,13 @@ export const TIP = { most: 0.34, rate: 14, foot: 0.03, step: 0.2 } as const;
  */
 const MOMENTUM = { rush: [104, 172], boom: 30, lens: 0.035, above: 0.03, lag: 0.45, still: 0.75, hop: 36, tuck: 4, dip: 4.5 } as const;
 /**
+ * Riding fast on Titan Mountain (`lead.close`): between `from` and `to` the camera comes in on the Lead instead of
+ * standing back. It gives up the distance that speed adds, then comes in by up to `boom` of the standing boom,
+ * nearer than with the Lead stood still. The Lead is drawn nearer the `middle` of the picture, from low in it, so they
+ * still fit. The lens opens by up to `lens` radians, so speed is felt as the snow rushing past close in. It comes in over about half a second and goes back out more slowly.
+ */
+export const CLOSE_IN = { from: 95, to: 205, boom: 0.42, lens: 0.16, middle: 0.6, in: 2.4, out: 1.3 } as const;
+/**
  * The snow the Lead is riding into, `seconds` ahead at their speed and never nearer than `near` nor further than
  * `far`. When a roll or a lip between the lens and that snow hides it, the shot is raised a `step` at a time, no
  * more than `steps` of them, until the line to it clears the snow between by `over` at each of `samples` places;
@@ -132,6 +139,8 @@ export interface RigInput {
    */
   lead?: {
     groupRoom: number; groupSide: number; groupAhead?: number; pitch: number; bank: number; direct?: boolean; vehicle?: number; distance?: number;
+    /** 0..1: let the camera come in on the rider at speed, rather than stand back (Titan Mountain; see CLOSE_IN). */
+    close?: number;
     machine?: { radius: number; height: number; frame?: number };
     ride?: { travel: number; tuck: number; compression: number };
   };
@@ -179,6 +188,7 @@ export class ChaseRig {
   private grade = 0;
   private focusH = 0;
   private kick = 0;
+  private closeIn = 0;
   private roll = 0;
   private room = 0;
   private side = 0;
@@ -195,6 +205,11 @@ export class ChaseRig {
    * shot from straight behind. It is part of `yaw`, so whoever reads a stick against the picture sees it too.
    */
   swing = 0;
+
+  /** 0..1: how far the camera has come in on a fast Lead on Titan Mountain (see CLOSE_IN); 0 everywhere else. */
+  get closeness(): number {
+    return this.closeIn;
+  }
 
   /** Where the camera looks with nothing added: behind the subject, before the orbit and before any swing. */
   get followYaw(): number {
@@ -253,7 +268,9 @@ export class ChaseRig {
     this.ahead += ((lead?.groupAhead ?? 0) - this.ahead) * ease(3);
     const sprint = reduced ? 0 : lead ? (0.105 + 0.03 * sled) * pace + this.room * 0.045 + MOMENTUM.lens * rush : 0.07 * smooth(120, 205, input.speed);
     this.kick += (sprint - this.kick) * ease(2.5);
-    const fov = base + (reduced ? 0 : this.kick);
+    const closing = lead && !reduced && ride ? clamp(lead.close ?? 0, 0, 1) * smooth(CLOSE_IN.from, CLOSE_IN.to, input.speed) : 0;
+    this.closeIn += (closing - this.closeIn) * ease(closing > this.closeIn ? CLOSE_IN.in : CLOSE_IN.out);
+    const fov = base + (reduced ? 0 : this.kick) + CLOSE_IN.lens * this.closeIn;
 
     // The camera swings round behind her as she turns. Running straight at it she is left to come: the view does
     // not whip round through her, it comes round once she has turned away.
@@ -269,14 +286,17 @@ export class ChaseRig {
     const ax = (usable.l + usable.r) / 2 - (lead && !reduced ? this.side * (usable.r - usable.l) * 0.08 : 0);
     // At speed, leave more of the picture above the Lead for the line they are riding into.
     const trail = this.ahead * (this.ahead < 0 ? 1 - pace : 1) * 0.035;
-    const ay = usable.t + (usable.b - usable.t) * (lead ? 0.64 + (reduced ? 0 : pace * 0.08 + trail + MOMENTUM.above * rush) : 0.6);
+    const low = lead ? 0.64 + (reduced ? 0 : pace * 0.08 + trail + MOMENTUM.above * rush) : 0.6;
+    // Come in close and the Lead is drawn nearer the middle, so all of them still fits the clear part of the picture.
+    const ay = usable.t + (usable.b - usable.t) * (low + (CLOSE_IN.middle - low) * this.closeIn);
 
     // Far enough back that all of her is inside what the HUD leaves clear.
     const focal = h / 2 / Math.tan(fov / 2);
     const room = Math.max(40, Math.min(ax - usable.l, usable.r - ax, ay - usable.t, usable.b - ay) - 10);
     const fit = (bound.radius * focal) / room;
-    const want = Math.max(lead ? ((200 + 34 * sled) * (lead.distance ?? 1)
-      + (reduced ? 0 : (58 + 26 * sled) * pace + 36 * this.room + MOMENTUM.boom * rush)) * size : ChaseRig.boomFor(input.distance) * figure, fit);
+    // Come in close at speed: the standing-back that speed adds is given up first, then the standing boom itself.
+    const want = Math.max(lead ? ((200 + 34 * sled) * (lead.distance ?? 1) * (1 - CLOSE_IN.boom * this.closeIn)
+      + (reduced ? 0 : ((58 + 26 * sled) * pace + MOMENTUM.boom * rush) * (1 - this.closeIn) + 36 * this.room)) * size : ChaseRig.boomFor(input.distance) * figure, fit);
 
     const ground = this.ground(pos.x, pos.y);
     const air = ride && input.jump > 0 ? input.jump : 0;

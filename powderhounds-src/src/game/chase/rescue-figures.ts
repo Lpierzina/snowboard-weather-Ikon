@@ -164,6 +164,9 @@ class Build {
   }
 }
 
+/** The same builder, for the other solid props built in the figures' units (titan-props.ts). */
+export { Build as FigureBuild };
+
 const plain = (c: RGB): Paint => () => c;
 /** Lit from above: the colour on top, a deeper one underneath. */
 const shaded = (top: RGB, under: RGB): Paint => (_x, _y, nz) => (nz > -0.15 ? top : under);

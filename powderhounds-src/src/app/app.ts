@@ -34,12 +34,14 @@ import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
 import { WILD_TERRAIN } from '../sim/wild-mountain';
 import { courseOf } from '../sim/road-course';
 import type { WildRouteId } from '../sim/wild-mountain';
-import { TITAN_TERRAIN, type TitanPadId } from '../sim/titan-mountain';
+import { TITAN_TERRAIN, creekAt, type TitanPadId } from '../sim/titan-mountain';
 import { enterRegion } from '../sim/region';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
 import { HAZARD_TICK, PLANKS, planksCrossed, riverLevel, tunnelEcho } from './night-sound';
+import { carveVoice, creekLevel } from './titan-sound';
+import { titanAir } from '../sim/titan-air';
 import { hazardBlink } from '../sim/night-road';
 import { RIVER_ROAD, riverCutAt, riverGap, underRoof } from '../sim/river-road';
 import { Sound } from './audio';
@@ -405,6 +407,8 @@ export class App {
   leadFollowActive = false;
   leadFollowMix = 0;
   leadFollowSwing = 0;
+  /** On Titan Mountain: 0..1, how far the follow camera has come in on the Lead at speed (see `ChaseRig.closeness`). */
+  leadCloseIn = 0;
   leadFollowHold = '';
   leadAwareness = '';
   /** Where the Lead's follow camera looks: behind the Lead, and what the right stick and a rear glance add. The scene draws from it. */
@@ -852,6 +856,9 @@ export class App {
       case 'titan-skip-drive': result = sim.skipTitanDrive(); break;
       case 'titan-ski': result = sim.skiFromLodge(); closes = true; break;
       case 'titan-fly': result = sim.flyFromLodge(); closes = true; break;
+      case 'titan-lunch': result = sim.lunchAtApres(); break;
+      case 'titan-regroup-skip': result = sim.skipTitanRegroup(); break;
+      case 'titan-onward': result = sim.titanOnward(a === 'fly' ? 'fly' : 'cat'); closes = true; break;
       case 'cat-blade': result = sim.toggleCatBlade(); break;
       case 'switch': this.switchCharacter(); this.padHud = false; return;
       default: return;
@@ -917,7 +924,8 @@ export class App {
     const c = hd?.cat;
     if (!hd || !c || s.phase === 'debrief' || s.phase === 'briefing' || s.paused || this.title || c.leg === 'done' && !c.scene) {
       this.sound.setCatEngine(null);
-      this.sound.setStormWind(0);
+      // Titan Mountain's own wind is set by titanSounds.
+      if (!hd?.titan) this.sound.setStormWind(0);
       this.sound.setCabRadio(false);
       this.sound.setChainsaw(null);
       return;
@@ -940,9 +948,41 @@ export class App {
     this.sound.setChainsaw(saw && w ? { cutting: saw.at !== null ? 1 : 0, through: saw.at !== null ? saw.t / CAT_NIGHT.windfall.cut : 0, far: dist(ear, s.player.pos) } : null);
   }
 
+  /**
+   * Titan Mountain's air and snow, each frame, from wherever whoever is played is: the wind, hardest up top and dulled
+   * in the timber; the creek in its ditch as near as it is; and the Lead's edges hissing in the snow at speed, louder
+   * the closer the follow camera has come in. Aboard the aircraft or the snowcat the wind is heard through the shell.
+   */
+  private titanSounds(): void {
+    const s = this.sim.state;
+    const hd = this.heli?.hd;
+    const live = !!hd?.titan && hd.heli.region === 'titan' && s.phase !== 'debrief' && s.phase !== 'briefing' && !s.paused && !this.title && this.view === 'field';
+    if (!live || !hd) {
+      if (hd?.titan) {
+        this.sound.setStormWind(0);
+        this.sound.setRiver(0);
+      }
+      this.sound.setCarve(null);
+      return;
+    }
+    const moxie = this.playingMoxie;
+    const ear = moxie ? s.moxie.pos : s.player.pos;
+    const inside = (moxie ? hd.moxieAboard : hd.leadAboard) || s.player.mode === 'snowcat';
+    const air = titanAir(ear, s.weather.windKmh, this.now);
+    this.sound.setStormWind(air.windKmh, inside, air.shelter);
+    const creek = inside ? null : creekAt(ear, 700);
+    this.sound.setRiver(creek ? creekLevel(creek.distance, creek.half) : 0);
+    const ride = !moxie && s.player.mode === 'ski' ? s.player.ride : null;
+    this.sound.setCarve(ride && !inside ? carveVoice({
+      speed: ride.speed, turn: ride.turnRate, close: this.leadFollowShown ? this.leadCloseIn : 0, air: !!ride.air,
+      soft: ride.surface === 'powder' || ride.surface === 'deep',
+    }) : null);
+  }
+
   private nightSounds(night: boolean, onRoad: boolean, under: number): void {
     if (!night) {
-      this.sound.setRiver(0);
+      // On Titan Mountain the same water is its creek, set by titanSounds.
+      if (!this.heli?.hd.titan) this.sound.setRiver(0);
       this.trestleAt = null;
       return;
     }
@@ -1145,6 +1185,7 @@ export class App {
     this.sound.setSledEngine(onRoad && road && !s.paused && !this.title && !road.fell ? { rev: road.speed / SNOWMOBILE_MODE.sport.topSpeed, throttle: road.throttle, over: road.over, dt: dt * this.speed, tunnel: under } : null);
     this.nightSounds(night, onRoad, under);
     this.catSounds();
+    this.titanSounds();
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();
@@ -2089,6 +2130,10 @@ export class App {
         if (event.cue === 'handover') this.cue('tomas');
         break;
       }
+      case 'titan':
+        // Titan Mountain's scenes: the headsets keying up, the harness buckles, the glasses at lunch.
+        this.sound.play(event.cue === 'intercom' ? 'radio' : event.cue === 'buckle' ? 'buckle' : 'clink');
+        break;
       case 'vehicle':
         if (event.what === 'mount' || event.what === 'cat-called') this.sound.play('engine');
         if (event.what === 'heli-called' || event.what === 'heli-landed' || event.what === 'heli-departed') this.sound.play('rotor');

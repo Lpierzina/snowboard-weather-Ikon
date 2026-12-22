@@ -1,4 +1,4 @@
-// Browser check for TITAN MOUNTAIN, on the live game through the dev fixture. The scenario card, the dawn flight and
+// Browser check for TITAN MOUNTAIN, on the live game through the dev fixture. The scenario card, the boarding and
 // its Skip, the pad board and a pad picked with its button, the Lead after Tomas down the Keyhole with the stick, the
 // brake and A (off the toes of the spines up top, then the cat road's berm), the 2-D map and the Follow camera on the
 // mountain, the hand
@@ -47,11 +47,12 @@ await until(() => window.__powderhounds.view === 'field' && !!document.querySele
 timings.open = Date.now() - t0;
 await page.waitForTimeout(1500);
 const opening = await fixture(() => { const hd = window.__powderhoundsFixture.hd; return { scene: hd.titan?.scene?.id ?? null, guests: hd.guests.map((g) => g.name), stage: hd.stage }; });
-assert.deepEqual(opening, { scene: 'dawn', guests: ['Tomas'], stage: 'flight-out' });
-assert.ok(await page.locator('section.tracker.heli [data-cmd="titan-skip-scene"]').isVisible(), 'the dawn scene has its Skip');
-await shot('ti01-dawn');
+assert.deepEqual(opening, { scene: 'board', guests: ['Tomas'], stage: 'flight-out' });
+assert.ok(await page.locator('section.tracker.heli [data-cmd="titan-skip-scene"]').isVisible(), 'the boarding has its Skip');
+await shot('ti01-boarding');
 
-// Skip: the flight is skipped to the pad board, over Titan Mountain.
+// Skip: the loading-up and the flight are skipped, everyone belted in, to the pad board over Titan Mountain (the
+// scenes check plays them through).
 const t1 = Date.now();
 await page.locator('section.tracker.heli [data-cmd="titan-skip-scene"]').click();
 await until(() => !!window.__powderhoundsFixture.hd.titan?.board && window.__powderhoundsFixture.hd.heli.region === 'titan');
@@ -67,6 +68,10 @@ await shot('ti02-pad-board');
 // Glacier Col's pad, by its button: the Keyhole, down through the spines and off the cat road's berm.
 await page.locator('section.tracker.heli [data-cmd="titan-pad"][data-a="glacier-col-lz"]').click();
 await until(() => window.__powderhoundsFixture.hd.stage === 'descent');
+// The look round at the face from the pad, skipped here (the scenes check plays it through).
+await until(() => window.__powderhoundsFixture.hd.titan?.scene?.id === 'reveal');
+await page.locator('section.tracker.heli [data-cmd="titan-skip-scene"]').click();
+await until(() => !window.__powderhoundsFixture.hd.titan?.scene);
 const line = await fixture(() => window.__powderhoundsFixture.hd.titan.line);
 assert.equal(line, 'col-keyhole');
 await page.waitForTimeout(1500);
@@ -145,8 +150,11 @@ await page.waitForTimeout(1500);
 const done = await fixture(() => window.__powderhoundsFixture.hd.titan.last);
 assert.equal(done.done, true, JSON.stringify(done));
 await shot('ti07-both-missions');
+// Moxie runs back to the Lead; then the snowcat to the lodge, rather than the copter to the top.
 await until(() => window.__powderhoundsFixture.checkContinue() === null, 120_000);
-await page.locator('section.tracker.heli [data-cmd="continue"]').click();
+await page.waitForTimeout(800);
+assert.ok(await page.locator('section.tracker.heli [data-cmd="titan-onward"][data-a="fly"]').isVisible(), 'the copter to the top');
+await page.locator('section.tracker.heli [data-cmd="titan-onward"][data-a="cat"]').click();
 await until(() => window.__powderhoundsFixture.hd.stage === 'cat-up');
 await page.waitForTimeout(2500);
 assert.ok(await page.locator('section.tracker.heli [data-cmd="cat-blade"]').isVisible(), 'the blade button');

@@ -7,7 +7,8 @@ import type { App } from '../app/app';
 import type { HeliDropSim, HeliDropState } from '../sim/heli-drop';
 import { gapText, TOMAS } from '../sim/heli-tomas';
 import { huntClock, scentWords } from '../sim/squirrels';
-import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanRun, type TitanDayState, type TitanRunResult } from '../sim/titan-day';
+import { leadAppearance } from '../game/characters/appearance';
+import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanRun, titanSays, type TitanDayState, type TitanRunResult } from '../sim/titan-day';
 import { TITAN_LINES, TITAN_PADS, titanLineFrom, titanWhere } from '../sim/titan-mountain';
 import { esc } from './morph';
 import { button } from './panels';
@@ -29,13 +30,21 @@ export const TITAN_HEAD: Partial<Record<HeliDropState['stage'], string>> = {
   results: 'Titan Mountain · day over',
 };
 
-/** The scene over the picture, line by line as it plays, and Skip. */
+/**
+ * The scene over the picture, line by line as it plays, and Skip. A line over the aircraft's headsets is marked as
+ * the intercom; the day's missions, as they are given in the flight, stand together as a card under the talk.
+ */
 export function titanScenePanel(app: App, sim: HeliDropSim): string {
   const t = sim.hd.titan;
   if (!t?.scene) return '';
-  const lines = sim.titanSceneLines().slice(-4);
+  const female = leadAppearance() === 'female';
+  const all = sim.titanSceneLines();
+  const talk = all.filter((l) => !l.brief).slice(-4);
+  const brief = all.filter((l) => l.brief);
+  const say = (l: (typeof all)[number]): string => `<p${l.radio ? ' class="heli__comms" data-titan-comms' : ''}>${l.radio ? '<span class="heli__comms-tag" aria-label="Over the headset">COMMS</span> ' : ''}${l.speaker ? `<b>${esc(l.speaker)}:</b> ` : ''}${esc(titanSays(l.text, female))}</p>`;
   return `<div class="heli__scene" role="status" data-titan-scene="${t.scene.id}"><b>${esc(t.scene.title)}</b>
-    ${lines.map((l) => `<p>${l.speaker ? `<b>${esc(l.speaker)}:</b> ` : ''}${esc(l.text)}</p>`).join('')}
+    ${talk.map(say).join('')}
+    ${brief.length ? `<div class="heli__brief" data-titan-brief><b>THE DAY</b>${brief.map((l) => `<p>${esc(titanSays(l.text, female))}</p>`).join('')}</div>` : ''}
     <div class="heli__row">${heli('titan-skip-scene', 'Skip', { primary: true, reason: sim.checkTitanScene(), hint: app.controllerActive ? 'A' : 'Enter' })}</div></div>`;
 }
 
@@ -121,7 +130,8 @@ export function titanLodge(sim: HeliDropSim): string {
   const goals = titanRun(2);
   const lodgeLines = TITAN_LINES.filter((l) => l.from === 'lodge-lz').map((l) => l.name).join(' or ');
   return `<div class="heli__bonus" role="group" aria-label="Titan Lodge"><h2>TITAN LODGE</h2>
-    <p>The one level place on the mountain: the lodge, the first aid station, the snowcat barn and the helipad. Run 2: Tomas goes faster, and Moxie needs ${goals.goal} in ${huntClock(goals.seconds)}.</p>
+    <p>The one level place on the mountain: the lodge, the Après Restaurant &amp; Bar, the first aid station, the snowcat barn and the helipad. Run 2: Tomas goes faster, and Moxie needs ${goals.goal} in ${huntClock(goals.seconds)}.</p>
+    <div class="heli__row">${heli('titan-lunch', t.lunched ? 'Lunch eaten' : 'Lunch at the Après', { reason: sim.checkTitanLunch(), hint: 'Burgers and a beer on the patio, a treat for Moxie' })}</div>
     <div class="heli__row">${heli('titan-ski', 'Ski down from the lodge', { primary: true, reason: sim.checkTitanLodge('ski'), hint: lodgeLines })}${heli('titan-fly', 'Fly to the top', { reason: sim.checkTitanLodge('fly'), hint: 'Kai at the lodge pad, then the pad board' })}</div>
     ${t.results.length ? titanFacts(t.results[t.results.length - 1]) : ''}</div>`;
 }
@@ -158,8 +168,14 @@ export function titanBody(app: App, sim: HeliDropSim): string | null {
     case 'complete': {
       const c = hd.completion;
       const r = t.last;
-      return c ? `<div class="heli__complete" role="status"><h2>${esc(c.title)}</h2>${r ? titanFacts(r) : ''}</div>
-        <div class="heli__row">${heli('continue', 'Continue', { primary: true, reason: sim.checkContinue() })}</div>` : '';
+      if (!c) return '';
+      const back = t.regroup ? `<p class="heli__step" data-titan-regroup>Moxie is running back to you down the mountain…</p>
+        <div class="heli__row">${heli('titan-regroup-skip', 'Skip: she’s back', { reason: sim.checkSkipTitanRegroup(), hint: app.controllerActive ? 'A' : 'Enter' })}</div>` : '';
+      // Both missions done on the first run: the way on is the player's, up the road by snowcat or the copter to the top.
+      const onward = t.run === 1 && r?.done
+        ? `<div class="heli__row" data-titan-onward>${heli('titan-onward', 'Snowcat to the lodge', { primary: true, reason: sim.checkTitanOnward('cat'), hint: 'Plow the road up to Titan Lodge, Tomas and Moxie in the back', data: { a: 'cat' } })}${heli('titan-onward', 'Copter to the top', { reason: sim.checkTitanOnward('fly'), hint: 'Kai at Titan Base, then the pad board', data: { a: 'fly' } })}</div>`
+        : `<div class="heli__row">${heli('continue', 'Continue', { primary: true, reason: sim.checkContinue() })}</div>`;
+      return `<div class="heli__complete" role="status"><h2>${esc(c.title)}</h2>${r ? titanFacts(r) : ''}</div>${back}${onward}`;
     }
     case 'bonus-offer':
       return `<div class="heli__bonus" role="group" aria-label="Another try"><h2>ANOTHER TRY AT RUN 1?</h2>

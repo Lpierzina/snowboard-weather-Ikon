@@ -92,11 +92,11 @@ import {
   type TomasLine, type TomasResult, type TomasRun,
 } from './heli-tomas';
 import { pointInPolygon } from './geometry';
-import { TITAN_CAT, TITAN_FINISH, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanRoadAt, titanRoadPoint, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
+import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanRoadAt, titanRoadPoint, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
 import { TITAN_CLIFFS } from './titan-hazards';
 import {
-  TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanCatAim, titanCatCap, titanPadHold, titanPadStatus, titanRun, titanRunDone, titanScene, titanSky,
-  type TitanDayState, type TitanRunResult,
+  TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanPadHold, titanPadStatus, titanRun, titanRunDone,
+  titanScene, titanSky, type TitanDayState, type TitanRunResult, type TitanScene,
 } from './titan-day';
 import { stepSnowcatDrive, snowcatAssist, SNOWCAT_DRIVE } from './snowcat-drive';
 
@@ -253,6 +253,9 @@ export interface HeliCraftView {
   hold: string | null;
   /** Who is aboard, seat by seat: guest ids, 'lead', 'moxie', 'patient'. */
   seats: (number | 'lead' | 'moxie' | 'patient' | null)[];
+  /** Pairs of skis and boards strapped in the basket on the left skid (Titan Mountain's loading-up), and who is belted in. */
+  basket?: number;
+  belted?: { tomas: boolean; moxie: boolean; lead: boolean };
 }
 
 /**
@@ -812,6 +815,8 @@ export class HeliDropSim extends MissionSim {
   /** A Keep Up with Tomas day, his line this lap, the route it runs as, and when he drops in. */
   private readonly tomasDay: boolean;
   private tomasLine: TomasLine | null = null;
+  /** Titan Mountain, at the foot: the way Moxie runs back to the Lead, down the line the run was skied. */
+  private regroupPath: Vec[] = [];
   private tomasRouteNow: DropRoute | null = null;
   private tomasDropAt = 0;
   private tomasStuck = 0;
@@ -1395,9 +1400,12 @@ export class HeliDropSim extends MissionSim {
     const h = this.hd;
     this.doorClock -= dt;
     const door = this.door();
+    // On Titan Mountain the party skates over to the aircraft together, and takes its turn at the door.
+    const titan = this.titanDay;
+    const pace = titan ? TITAN_DAY.skate : HELI.walk;
     for (const g of h.guests) {
       if (g.mode !== 'boarding') continue;
-      g.pos = this.walk(g.pos, door, dt);
+      g.pos = this.walk(g.pos, door, dt, pace);
       g.facing = normalize(sub(door, g.pos));
       if (dist(g.pos, door) < 4 && this.doorClock <= 0) {
         const seat = this.firstFreeSeat();
@@ -1411,10 +1419,13 @@ export class HeliDropSim extends MissionSim {
     }
     const guestsIn = h.guests.every((g) => g.mode !== 'boarding');
     const s = this.state;
+    if (titan) this.queueForDoor(door, guestsIn, dt);
     if (guestsIn && !h.moxieAboard) {
       const from = s.moxie.pos;
       // Called in from wherever she is: at a run while she is far off, at the party's walk over the last of it.
-      s.moxie.pos = this.walk(from, door, dt, dist(from, door) > HELI.aircraftReach * 1.5 ? HELI.moxieCalled : HELI.walk * 1.2);
+      // On Titan Mountain she trots over at the Lead's side at her run; elsewhere she is called in flat out from far off.
+      const far = dist(from, door) > HELI.aircraftReach * 1.5;
+      s.moxie.pos = this.walk(from, door, dt, titan ? (far ? TITAN_DAY.boardRun : TITAN_DAY.skate) : far ? HELI.moxieCalled : HELI.walk * 1.2);
       s.moxie.moving = dist(from, s.moxie.pos) > 0.01;
       if (s.moxie.moving) s.moxie.facing = normalize(sub(door, from));
       if (dist(s.moxie.pos, door) < 5 && this.doorClock <= 0) {
@@ -1432,7 +1443,7 @@ export class HeliDropSim extends MissionSim {
         s.player.hike = null;
       }
       const from = s.player.pos;
-      s.player.pos = this.walk(from, door, dt);
+      s.player.pos = this.walk(from, door, dt, pace);
       s.player.moving = dist(from, s.player.pos) > 0.01;
       if (s.player.moving) s.player.facing = normalize(sub(door, from));
       if (dist(s.player.pos, door) < 5 && this.doorClock <= 0) {
@@ -1445,6 +1456,37 @@ export class HeliDropSim extends MissionSim {
       }
     }
     return this.allAboard();
+  }
+
+  /**
+   * Titan Mountain: while Tomas is still on his way in, the Lead skates over beside him and Moxie lopes at the Lead's
+   * side, and both stop a step back from the door until it is their turn.
+   */
+  private queueForDoor(door: Vec, guestsIn: boolean, dt: number): void {
+    const h = this.hd;
+    const s = this.state;
+    const wait = TITAN_DAY.queue;
+    if (!h.leadAboard && !(guestsIn && h.moxieAboard) && dist(s.player.pos, door) > wait) {
+      if (s.player.mode === 'ski') {
+        s.player.mode = 'foot';
+        s.player.ride = null;
+        s.player.hike = null;
+      }
+      const from = s.player.pos;
+      const to = add(door, scale(normalize(sub(from, door)), wait));
+      s.player.pos = this.walk(from, to, dt, TITAN_DAY.skate);
+      s.player.moving = dist(from, s.player.pos) > 0.01;
+      if (s.player.moving) s.player.facing = normalize(sub(door, from));
+    }
+    if (!h.moxieAboard && !guestsIn) {
+      const from = s.moxie.pos;
+      const side = add(s.player.pos, scale(normalize(sub(door, s.player.pos)), -10));
+      const to = dist(side, door) < wait ? add(door, scale(normalize(sub(from, door)), wait)) : side;
+      const far = dist(from, to);
+      s.moxie.pos = this.walk(from, to, dt, far > 60 ? TITAN_DAY.boardRun : TITAN_DAY.skate);
+      s.moxie.moving = dist(from, s.moxie.pos) > 0.01;
+      if (s.moxie.moving) s.moxie.facing = normalize(sub(to, from));
+    }
   }
 
   private walk(from: Vec, to: Vec, dt: number, speed: number = HELI.walk): Vec {
@@ -2098,8 +2140,10 @@ export class HeliDropSim extends MissionSim {
       this.tomasSkate = null;
       if (hd.titan) {
         this.say('Kai', 'Lifting. I’ll be on the pad at the foot, by the snowcat.', 'info');
-        this.say('Tomas', hd.titan.run > 1 ? 'Second run, and I’m not holding back. Three, two, one… see you at the snowcat!' : 'Three, two, one… see you at the snowcat!', 'info');
-        this.startHunt(route);
+        const pad = hd.titan.pad;
+        // Out of the aircraft on top: the camera shows them where they are first, and the run starts after it.
+        if (pad && TITAN_PADS[pad].top) hd.titan.scene = titanScene('reveal', TITAN_PADS[pad].name);
+        else this.beginTitanRun();
       } else {
         this.say('Kai', 'Lifting. I’ll be at the valley pickup. Race you both down.', 'info');
         this.say('Tomas', `Lap ${hd.drops}. Three, two, one… see you at the copter!`, 'info');
@@ -3127,8 +3171,8 @@ export class HeliDropSim extends MissionSim {
   }
 
   /**
-   * First light at the resort: everyone in their seats already, doors shut and the rotor turning, and the flight to
-   * Titan Mountain is the scene. Tomas's kit is his own to check and Moxie's harness was seen to over breakfast.
+   * First light at the resort pad: the doors open and the rotor ticking over, and loading up is the first scene
+   * (`stepTitanBoarding`). Tomas's kit is his own to check and Moxie's harness was seen to over breakfast.
    */
   private startTitanDay(): void {
     const hd = this.hd;
@@ -3147,24 +3191,123 @@ export class HeliDropSim extends MissionSim {
         tomas.checks[item] = 'ready';
         tomas.checks.findings[item] = 'Checked by Tomas himself';
       }
-      const seat = this.firstFreeSeat();
-      hd.heli.seats[seat] = tomas.id;
-      tomas.seat = seat;
-      tomas.mode = 'seated';
+      tomas.mode = 'waiting';
     }
-    hd.moxieAboard = true;
-    hd.heli.seats[SEAT.moxie] = 'moxie';
-    hd.leadAboard = true;
-    hd.heli.seats[SEAT.lead] = 'lead';
     s.player.mode = 'foot';
     s.player.ride = null;
-    hd.heli.doorOpen = false;
-    hd.heli.status = 'Doors shut, rotor turning';
+    hd.heli.doorOpen = true;
+    hd.heli.rotor = 0.35;
+    hd.heli.status = 'On the pad at first light, doors open, rotor ticking over';
     hd.stage = 'flight-out';
+    this.stepTitanBoarding(0);
     this.syncGuests();
+    this.log('crew', 'First light on the resort pad: the Lead, Tomas and Moxie loading up for Titan Mountain.');
+  }
+
+  /** A point by the aircraft, from its own frame: `x` toward the nose, `y` toward its right (the door is on its left). */
+  private byCraft(x: number, y: number): Vec {
+    const h = this.hd.heli;
+    return add(h.pos, rotate({ x, y }, h.heading));
+  }
+
+  /**
+   * Loading up on the resort pad, by the scene's clock (`titanBoarding`): Tomas and the Lead carry their gear from the
+   * muster to the basket on the left skid, Moxie at the Lead's heel; then in through the door, Tomas, Moxie and the
+   * Lead, into their seats; then belts, the doors and the spool. Nothing here is the player's to steer.
+   */
+  private stepTitanBoarding(dt: number): void {
+    const hd = this.hd;
+    const s = this.state;
+    const t = hd.titan as TitanDayState;
+    const k = t.scene?.id === 'board' ? t.scene.t : TITAN_BOARD.length;
+    const B = TITAN_BOARD;
+    const b = titanBoarding(k);
+    // Along a path of points, each reached at its time: standing at the first before, at the last after.
+    const along = (path: readonly [number, Vec][], at: number): { pos: Vec; moving: boolean; facing: Vec | null } => {
+      if (at <= path[0][0]) return { pos: { ...path[0][1] }, moving: false, facing: null };
+      for (let i = 1; i < path.length; i++) {
+        const [t1, p1] = path[i];
+        const [t0, p0] = path[i - 1];
+        if (at < t1) {
+          const u = (at - t0) / Math.max(1e-6, t1 - t0);
+          const moving = dist(p0, p1) > 0.5;
+          return { pos: lerp(p0, p1, u), moving, facing: moving ? normalize(sub(p1, p0)) : null };
+        }
+      }
+      return { pos: { ...path[path.length - 1][1] }, moving: false, facing: null };
+    };
+    const door = this.door();
+    const muster = (dx: number, dy: number): Vec => this.byCraft(44 + dx, -52 + dy);
+    const basket = (dx: number): Vec => this.byCraft(-14 + dx, -27);
+    const tomas = hd.guests[0];
+    if (tomas && tomas.mode !== 'seated') {
+      const w = along([[B.carry[0], muster(0, 0)], [B.carry[1], basket(0)], [B.loaded + 0.6, basket(0)], [B.tomasIn, door]], k);
+      tomas.pos = w.pos;
+      tomas.region = 'resort';
+      tomas.mode = w.moving ? 'boarding' : 'waiting';
+      tomas.facing = w.facing ?? (k < B.carry[1] ? normalize(sub(basket(0), tomas.pos)) : k < B.loaded + 0.6 ? normalize(sub(this.byCraft(-14, 0), tomas.pos)) : normalize(sub(door, tomas.pos)));
+      if (b.aboard.tomas) {
+        const seat = this.firstFreeSeat();
+        hd.heli.seats[seat] = tomas.id;
+        tomas.seat = seat;
+        tomas.mode = 'seated';
+        this.emit({ kind: 'heli', cue: 'door', strength: 0.3 });
+      }
+    }
+    if (!hd.leadAboard) {
+      const w = along([[B.carry[0] + 0.3, muster(8, 12)], [B.carry[1] + 0.3, basket(10)], [B.tomasIn + 0.6, basket(10)], [B.leadIn, door]], k);
+      const from = s.player.pos;
+      s.player.pos = w.pos;
+      s.player.moving = w.moving;
+      s.player.facing = w.facing ?? normalize(sub(k < B.carry[1] ? basket(10) : k < B.tomasIn ? this.byCraft(-14, 0) : door, from));
+      if (b.aboard.lead) {
+        s.player.moving = false;
+        hd.leadAboard = true;
+        hd.heli.seats[SEAT.lead] = 'lead';
+        this.emit({ kind: 'heli', cue: 'door', strength: 0.3 });
+      }
+    }
+    if (!hd.moxieAboard) {
+      // At the Lead's heel to the basket, then in at the door the moment Tomas is in.
+      const w = along([[B.carry[0] + 0.3, muster(2, 22)], [B.carry[1] + 0.3, basket(4)], [B.tomasIn + 0.2, this.byCraft(-2, -30)], [B.moxieIn, door]], k);
+      s.moxie.pos = w.pos;
+      s.moxie.moving = w.moving;
+      if (w.facing) s.moxie.facing = w.facing;
+      if (b.aboard.moxie) {
+        s.moxie.moving = false;
+        hd.moxieAboard = true;
+        hd.heli.seats[SEAT.moxie] = 'moxie';
+      }
+    }
+    hd.heli.basket = b.basket;
+    hd.heli.belted = { ...b.belted };
+    if (!b.door && hd.heli.doorOpen) {
+      hd.heli.doorOpen = false;
+      hd.heli.status = 'Doors shut, belts on';
+      if (!this.flying) this.planOutbound();
+    }
+    void dt;
+  }
+
+  /** The end of a Titan scene that has a length: the loading-up becomes the flight, the top hands over to the run, lunch is done. */
+  private endTitanScene(scene: TitanScene): void {
+    const t = this.hd.titan as TitanDayState;
+    if (scene.id === 'board') {
+      this.finishTitanBoarding();
+      t.scene = titanScene('dawn');
+      return;
+    }
+    t.scene = null;
+    if (scene.id === 'reveal') this.beginTitanRun();
+    if (scene.id === 'lunch') this.afterLunch();
+  }
+
+  /** Everyone into their seats, belted, the doors shut and the flight planned: the loading-up done, or skipped. */
+  private finishTitanBoarding(): void {
+    const t = this.hd.titan as TitanDayState;
+    if (t.scene?.id === 'board') t.scene.t = TITAN_BOARD.length;
+    this.stepTitanBoarding(0);
     this.pinAboard();
-    this.planOutbound();
-    this.log('crew', 'First light: the Lead, Tomas and Moxie aboard for Titan Mountain.');
   }
 
   /**
@@ -3215,8 +3358,12 @@ export class HeliDropSim extends MissionSim {
     }
     t.board = open;
     if (t.scene) {
+      const before = t.scene.t;
       t.scene.t += dt;
-      if (t.scene.length !== null && t.scene.t >= t.scene.length) t.scene = null;
+      // A line over the headset comes in with the click of the intercom.
+      if (t.scene.lines.some((l) => l.radio && l.at > before && l.at <= t.scene!.t)) this.emit({ kind: 'titan', cue: 'intercom' });
+      if (t.scene.id === 'board' && Object.values(TITAN_BOARD.belts).some((at) => at > before && at <= t.scene!.t)) this.emit({ kind: 'titan', cue: 'buckle' });
+      if (t.scene.length !== null && t.scene.t >= t.scene.length) this.endTitanScene(t.scene);
     }
   }
 
@@ -3229,16 +3376,23 @@ export class HeliDropSim extends MissionSim {
     const reason = this.checkTitanScene();
     if (reason) return no(reason);
     const t = this.hd.titan as TitanDayState;
-    const dawn = t.scene?.id === 'dawn';
+    const scene = t.scene as TitanScene;
+    // Skipping the loading-up skips the flight too: everyone is belted in and the next thing is the pad board.
+    if (scene.id === 'board') this.finishTitanBoarding();
+    const flight = scene.id === 'dawn' || scene.id === 'board';
+    if (scene.id === 'reveal' || scene.id === 'lunch') {
+      this.endTitanScene(scene);
+      return OK;
+    }
     t.scene = null;
-    if (dawn && !this.checkSkip()) this.skipFlight();
+    if (flight && !this.checkSkip()) this.skipFlight();
     return OK;
   }
 
   /** The lines of the scene that are up so far, for the panel. */
-  titanSceneLines(): { speaker: string | null; text: string }[] {
+  titanSceneLines(): { speaker: string | null; text: string; radio: boolean; brief: boolean }[] {
     const sc = this.hd.titan?.scene;
-    return sc ? sceneLines(sc).map((l) => ({ speaker: l.speaker, text: l.text })) : [];
+    return sc ? sceneLines(sc).map((l) => ({ speaker: l.speaker, text: l.text, radio: !!l.radio, brief: !!l.brief })) : [];
   }
 
   checkTitanPad(id: TitanPadId): string | null {
@@ -3298,6 +3452,159 @@ export class HeliDropSim extends MissionSim {
       { kind: 'fly', path: [{ x: 5600, y: 11000 }, { x: 5700, y: 6000 }, { x: 4300, y: 5000 }], agl: HELI.cruiseAgl * 0.6, speed: HELI.cruise },
       { kind: 'land', at: 'lodge-lz', hold: () => null },
     );
+  }
+
+  /**
+   * The run under way: Tomas counts them in and Moxie's clock starts. Off a top pad this is once the camera has shown
+   * them the mountain (the reveal); everything that runs on the clock was held until then.
+   */
+  private beginTitanRun(): void {
+    const hd = this.hd;
+    if (!hd.titan || hd.stage !== 'descent' || !this.route) return;
+    this.say('Tomas', hd.titan.run > 1 ? 'Second run, and I’m not holding back. Three, two, one… see you at the snowcat!' : 'Three, two, one… see you at the snowcat!', 'info');
+    this.startHunt(this.route as DropRoute);
+  }
+
+  /** The top of the mountain on the screen: nobody moves and no clock runs, and Tomas's drop-in waits for it. */
+  private holdForReveal(dt: number): boolean {
+    const t = this.hd.titan;
+    if (t?.scene?.id !== 'reveal') return false;
+    this.tomasDropAt += dt;
+    this.runStart += dt;
+    const s = this.state;
+    if (s.player.ride) s.player.ride.speed = 0;
+    s.player.moving = false;
+    s.moxie.moving = false;
+    return true;
+  }
+
+  // --- the Après Restaurant & Bar ---------------------------------------------------------------
+
+  checkTitanLunch(): string | null {
+    const hd = this.hd;
+    const t = hd.titan;
+    if (!t?.lodge || hd.stage !== 'lodge') return 'Only at Titan Lodge';
+    if (t.scene) return 'Wait for the scene to finish';
+    if (t.lunched) return 'Lunch is eaten';
+    return null;
+  }
+
+  /** A break at the Après: out on the patio, the Lead and Tomas with a burger and a beer, Moxie at their feet with a treat. */
+  lunchAtApres(): Result {
+    const reason = this.checkTitanLunch();
+    if (reason) return no(reason);
+    const hd = this.hd;
+    const s = this.state;
+    const t = hd.titan as TitanDayState;
+    this.reclaimLeadForTransition(s.control.owner === 'moxie');
+    t.lunched = true;
+    t.scene = titanScene('lunch');
+    const table = TITAN_APRES.table;
+    s.player.mode = 'foot';
+    s.player.ride = null;
+    s.player.moving = false;
+    s.player.pos = { ...TITAN_APRES.seats.lead };
+    s.player.facing = normalize(sub(table, s.player.pos));
+    const tomas = hd.guests[0];
+    if (tomas) {
+      tomas.pos = { ...TITAN_APRES.seats.tomas };
+      tomas.facing = normalize(sub(table, tomas.pos));
+      tomas.mode = 'ready';
+    }
+    s.moxie.pos = { ...TITAN_APRES.dog };
+    s.moxie.facing = normalize(sub(table, s.moxie.pos));
+    s.moxie.moving = false;
+    hd.decisions.push({ stop: 'lodge', choice: 'Lunch at the Après', at: s.clock.shift });
+    this.emit({ kind: 'titan', cue: 'cheers' });
+    this.log('tour', 'Lunch on the Après patio at Titan Lodge: burgers and a beer, and a treat for Moxie.');
+    return OK;
+  }
+
+  /** Up from the table and out on the patio's steps, ready for the second run. */
+  private afterLunch(): void {
+    const hd = this.hd;
+    const s = this.state;
+    s.player.pos = nearestClear({ ...TITAN_APRES.steps });
+    s.player.facing = { x: 0, y: 1 };
+    s.moxie.pos = nearestClear(add(s.player.pos, { x: -14, y: 10 }));
+    const tomas = hd.guests[0];
+    if (tomas) {
+      tomas.pos = nearestClear(add(s.player.pos, { x: 22, y: 4 }));
+      tomas.facing = { x: 0, y: 1 };
+    }
+    this.say('Tomas', 'Good lunch. Now: ski from here, or the copter to the top?', 'info');
+  }
+
+  /**
+   * At the foot with a run done: Moxie comes back to the Lead on her own four feet, round the trees, at her run,
+   * before anyone goes anywhere. She is not carried along by the walk to the aircraft.
+   */
+  private stepTitanRegroup(dt: number): void {
+    const t = this.hd.titan;
+    const s = this.state;
+    if (!t?.regroup) return;
+    const m = s.moxie;
+    if (this.regroupPath.length) {
+      const from = { ...m.pos };
+      let budget = TITAN_DAY.runBack * dt;
+      while (budget > 0 && this.regroupPath.length) {
+        const target = this.regroupPath.length === 1 ? s.player.pos : this.regroupPath[0];
+        const d = dist(m.pos, target);
+        if (d <= budget) {
+          m.pos = { ...target };
+          budget -= d;
+          this.regroupPath.shift();
+        } else {
+          m.pos = add(m.pos, scale(normalize(sub(target, m.pos)), budget));
+          budget = 0;
+        }
+        if (dist(m.pos, s.player.pos) <= TITAN_DAY.regroup * 0.6) this.regroupPath = [];
+      }
+      m.moving = dist(from, m.pos) > 0.01;
+      if (m.moving) m.facing = normalize(sub(m.pos, from));
+      if (!this.regroupPath.length) m.state = 'heel';
+    } else this.stepMoxie(dt);
+    if (s.moxie.state !== 'returning' && dist(s.moxie.pos, s.player.pos) <= TITAN_DAY.regroup && !s.moxie.aboard) {
+      t.regroup = false;
+      s.moxie.moving = false;
+      this.say('Lead', 'Here she is. Good girl, Moxie!', 'good');
+    }
+  }
+
+  /**
+   * Moxie's way back to the Lead at the foot when she is well up the mountain: onto the line the run was skied where it
+   * passes nearest her, down it, and in to the Lead. Nearby, none: she comes in round the trunks by herself.
+   */
+  private runBackPath(from: Vec, line: readonly Vec[], to: Vec): Vec[] {
+    if (line.length < 2 || dist(from, to) < TITAN_DAY.runPath) return [];
+    const at = closestPointOnPolyline(from, line);
+    const path: Vec[] = [{ ...at.point }];
+    let along = 0;
+    for (let i = 0; i < line.length - 1; i++) {
+      along += dist(line[i], line[i + 1]);
+      if (along > at.along) path.push({ ...line[i + 1] });
+    }
+    path.push({ ...to });
+    return path;
+  }
+
+  checkSkipTitanRegroup(): string | null {
+    return this.hd.titan?.regroup && this.hd.stage === 'complete' ? null : 'Moxie is with you';
+  }
+
+  /** Skip her run back: she is at the Lead's heel. */
+  skipTitanRegroup(): Result {
+    const reason = this.checkSkipTitanRegroup();
+    if (reason) return no(reason);
+    const s = this.state;
+    const m = s.moxie;
+    this.regroupPath = [];
+    m.pos = add(s.player.pos, add(scale(s.player.facing, -40), { x: -s.player.facing.y * 24, y: s.player.facing.x * 24 }));
+    m.facing = { ...s.player.facing };
+    m.state = 'heel';
+    m.moving = false;
+    this.stepTitanRegroup(0);
+    return OK;
   }
 
   /** Titan's squirrels: a count for the run, in the timber down Tomas's line, and a few more above the snowcat. */
@@ -3486,28 +3793,79 @@ export class HeliDropSim extends MissionSim {
     hd.current = null;
     s.player.ride = null;
     s.player.mode = 'foot';
-    // The snowcat after a first run with both missions done; the aircraft at the pad at the foot otherwise.
+    // Whoever was played, the Lead has the controls at the foot, and Moxie comes back to them through the trees on
+    // her own four feet, at her run, before anyone goes anywhere.
+    this.reclaimLeadForTransition(s.control.owner === 'moxie');
+    s.player.moving = false;
+    t.regroup = !s.moxie.aboard && !hd.moxieAboard && dist(s.moxie.pos, s.player.pos) > TITAN_DAY.regroup;
+    if (t.regroup) {
+      // Called in: she comes back at a flat-out run. From up the mountain she comes down the line the run was skied,
+      // clear of the cliff bands; from nearby, round the trunks, the way she comes back from a search.
+      this.say('Lead', 'Moxie! Here, girl!', 'info');
+      s.moxie.state = 'returning';
+      s.moxie.cue = 'Running back to the Lead';
+      this.regroupPath = this.runBackPath(s.moxie.pos, TITAN_LINES.find((l) => l.id === t.line)?.line ?? [], s.player.pos);
+    }
+    // The snowcat after a first run with both missions done, or the copter to the top: the player's choice. The
+    // aircraft at the pad at the foot otherwise.
     const byCat = t.run === 1 && result.done;
     if (!byCat) {
       for (const g of this.activeGuests()) g.mode = 'boarding';
       this.doorClock = 0;
     }
-    this.say('Tomas', result.done ? (t.run === 1 ? 'Both done! The snowcat’s right here. Up to the lodge!' : 'That’s Titan Mountain, twice! What a day.')
+    this.say('Tomas', result.done ? (t.run === 1 ? 'Both done! Snowcat up to the lodge, or the copter back to the top? Your call.' : 'That’s Titan Mountain, twice! What a day.')
       : !result.keptUp ? 'Too slow for Titan today. The copter’s waiting.' : 'Moxie came up short. The copter’s waiting.', result.done ? 'good' : 'info');
     this.log('tour', `Titan run ${t.run}${t.attempt > 1 && t.run === 1 ? ` (try ${t.attempt})` : ''}: ${result.gap === null ? 'no gap' : gapText(result.gap)}, ${result.treed} of ${goal} treed${result.treedInTime ? ' in the time' : ''}; ${result.wells} tree ${result.wells === 1 ? 'well' : 'wells'}, ${result.creek} in the creek.`);
     this.emit({ kind: 'tour', cue: 'lodge' });
+  }
+
+  /**
+   * At the foot after a first run with both missions done, the way on: the snowcat up the road to the lodge, plowing
+   * it, or the copter at Titan Base straight back to the top. Either is the second run.
+   */
+  checkTitanOnward(by: 'cat' | 'fly'): string | null {
+    const hd = this.hd;
+    const t = hd.titan;
+    if (!t || hd.stage !== 'complete' || !hd.completion) return 'Only at the foot with a run done';
+    if (t.run !== 1 || !t.last?.done) return 'Both missions first';
+    if (t.regroup) return 'Moxie is running back to you';
+    if (by === 'fly' && (hd.heli.at !== 'titan-base-lz' || (hd.heli.phase !== 'landed' && hd.heli.phase !== 'parked'))) return 'Kai is on his way to the pad at the foot';
+    return null;
+  }
+
+  titanOnward(by: 'cat' | 'fly'): Result {
+    const reason = this.checkTitanOnward(by);
+    if (reason) return no(reason);
+    const hd = this.hd;
+    const t = hd.titan as TitanDayState;
+    hd.completion = null;
+    hd.decisions.push({ stop: 'foot', choice: by === 'cat' ? 'Snowcat to the lodge' : 'Copter to the top', at: this.state.clock.shift });
+    if (by === 'cat') {
+      this.startTitanCat();
+      return OK;
+    }
+    // Run two from the top: everyone walks over to Kai at Titan Base, Moxie at the Lead's heel, and up over the face.
+    t.run = 2;
+    t.pad = null;
+    t.handed = false;
+    t.prompt = null;
+    t.scene = null;
+    hd.stage = 'flight-out';
+    for (const g of this.activeGuests()) g.mode = 'boarding';
+    for (const g of hd.guests) if (g.mode === 'ready') g.mode = 'boarding';
+    this.doorClock = 0;
+    this.say('Kai', 'Climb in. Back up over the face for run two.', 'info');
+    this.log('crew', 'From the foot of Titan Mountain: the copter back to the top for the second run.');
+    return OK;
   }
 
   /** Off the completion screen on Titan Mountain: the snowcat, another try at the first run, or home. */
   private continueTitan(): Result {
     const hd = this.hd;
     const t = hd.titan as TitanDayState;
-    hd.completion = null;
     const last = t.last;
-    if (t.run === 1 && last?.done) {
-      this.startTitanCat();
-      return OK;
-    }
+    if (t.run === 1 && last?.done) return this.titanOnward('cat');
+    hd.completion = null;
     if (t.run === 1) {
       hd.bonus = 'offered';
       hd.bonusReason = null;
@@ -3674,6 +4032,7 @@ export class HeliDropSim extends MissionSim {
   checkTitanLodge(by: 'ski' | 'fly'): string | null {
     const hd = this.hd;
     if (!hd.titan?.lodge || hd.stage !== 'lodge') return 'Only at Titan Lodge';
+    if (hd.titan.scene?.id === 'lunch') return 'At lunch on the patio';
     if (by === 'fly' && (hd.heli.at !== 'lodge-lz' || hd.heli.phase === 'landing')) return 'Kai is on his way up to the lodge pad';
     return null;
   }
@@ -4507,7 +4866,8 @@ export class HeliDropSim extends MissionSim {
     if (this.hd.stage !== 'complete') return 'Nothing to continue';
     // On to the snowcat after Titan Mountain's first run: nobody boards anything.
     const t = this.hd.titan;
-    if (t && t.run === 1 && t.last?.done) return null;
+    if (t?.regroup) return 'Moxie is running back to you';
+    if (t && t.run === 1 && t.last?.done) return this.checkTitanOnward('cat');
     if (!this.allAboard()) return 'Wait for everyone to board';
     return null;
   }
@@ -7872,7 +8232,8 @@ export class HeliDropSim extends MissionSim {
         this.stepHelipad(dt);
         break;
       case 'flight-out':
-        if (!hd.leadAboard || !this.allAboardOrBoarding()) {
+        if (hd.titan?.scene?.id === 'board') this.stepTitanBoarding(dt);
+        else if (!hd.leadAboard || !this.allAboardOrBoarding()) {
           if (this.stepBoarding(dt) && !this.flying) this.planOutbound();
         } else if (!this.flying && hd.heli.at === 'valley-lz') this.planOutbound();
         break;
@@ -7890,7 +8251,7 @@ export class HeliDropSim extends MissionSim {
       case 'descent':
         if (hd.road) this.stepWells(dt);
         else if (hd.point) this.stepRescue(dt);
-        else this.stepDescent(dt);
+        else if (!this.holdForReveal(dt)) this.stepDescent(dt);
         break;
       case 'road-out':
       case 'road-back':
@@ -7902,6 +8263,8 @@ export class HeliDropSim extends MissionSim {
         else this.stepCatDrive(dt);
         break;
       case 'lodge':
+        // At the patio table nobody walks off: lunch is the scene.
+        if (hd.titan?.scene?.id === 'lunch') break;
         this.stepOnFoot(dt);
         this.stepMoxie(dt);
         break;
@@ -7911,7 +8274,9 @@ export class HeliDropSim extends MissionSim {
         if (this.hunting) this.stepHunt(dt);
         break;
       case 'complete':
-        this.stepBoarding(dt);
+        // On Titan Mountain Moxie runs back to the Lead at the foot first; nobody boards anything until she is there.
+        if (hd.titan?.regroup) this.stepTitanRegroup(dt);
+        else this.stepBoarding(dt);
         if (this.moxieDay) this.stepHunt(dt);
         break;
       case 'return-flight':

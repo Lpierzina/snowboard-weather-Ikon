@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DOG_VERTEX, DogMesh } from '../src/game/chase/dog';
 import { SHEET, SpriteList } from '../src/game/chase/renderer';
-import { ChaseRig, DOG_BOUND, LEAD_BOUND, type RigInput } from '../src/game/chase/rig';
+import { CLOSE_IN, ChaseRig, DOG_BOUND, LEAD_BOUND, type RigInput } from '../src/game/chase/rig';
 
 const view = {
   dt: 1 / 60, width: 1280, height: 800, clear: { l: 180, r: 1110, t: 85, b: 708 },
@@ -399,5 +399,65 @@ describe('what the two cameras are sized for', () => {
   it('still holds Moxie in a smaller, lower sphere than the Lead', () => {
     expect(DOG_BOUND.height).toBeLessThan(LEAD_BOUND.height);
     expect(DOG_BOUND.radius).toBeLessThan(LEAD_BOUND.radius);
+  });
+});
+
+describe('Titan Mountain: the camera comes in on a fast Lead', () => {
+  const slope = (x: number): number => 900 - x * 0.35;
+  const at = (speed: number, close: number, reduced = false, frames = 240): ChaseRig => {
+    const rig = new ChaseRig((x) => slope(x));
+    settle(rig, { ...view, speed, reduced, lead: { ...view.lead, close, ride: still } }, frames);
+    return rig;
+  };
+
+  it('is closer in and wider the faster they go, and changes nothing slow, without it, on a machine or with reduced motion', () => {
+    for (const speed of [30, 80, CLOSE_IN.from]) {
+      const asked = at(speed, 1);
+      const plain = at(speed, 0);
+      expect(round(asked.boom)).toBe(round(plain.boom));
+      expect(asked.closeness).toBe(0);
+    }
+    let last = { boom: Infinity, fov: 0 };
+    for (const speed of [120, 150, 180, CLOSE_IN.to, 230]) {
+      const asked = at(speed, 1);
+      const plain = at(speed, 0);
+      expect(asked.boom).toBeLessThan(plain.boom);
+      expect(asked.fov).toBeGreaterThan(plain.fov);
+      expect(asked.boom).toBeLessThanOrEqual(last.boom + 1e-6);
+      expect(asked.fov).toBeGreaterThanOrEqual(last.fov - 1e-6);
+      last = { boom: asked.boom, fov: asked.fov };
+    }
+    const flat = at(230, 1);
+    expect(flat.closeness).toBeCloseTo(1, 3);
+    // Nearer than with the Lead stood still, not only nearer than speed would have stood the camera back.
+    expect(flat.boom).toBeLessThan(at(230, 0).boom * 0.65);
+    expect(flat.boom).toBeLessThan(at(0, 1).boom * 0.8);
+    // Reduced motion, a sled, or no ride: as before.
+    expect(at(230, 1, true).closeness).toBe(0);
+    expect(round(at(230, 1, true).boom)).toBe(round(at(230, 0, true).boom));
+    const sled = new ChaseRig((x) => slope(x));
+    settle(sled, { ...view, speed: 230, lead: { ...view.lead, close: 1, vehicle: 1, ride: still } });
+    expect(sled.closeness).toBe(0);
+  });
+
+  it('comes in over about half a second and goes back out more slowly', () => {
+    const rig = new ChaseRig((x) => slope(x));
+    settle(rig, { ...view, speed: 60, lead: { ...view.lead, close: 1, ride: still } }, 60);
+    let frames = 0;
+    while (rig.closeness < 0.63 && frames < 600) {
+      rig.step({ ...view, speed: 230, lead: { ...view.lead, close: 1, ride: still } });
+      frames++;
+    }
+    const inTime = frames / 60;
+    settle(rig, { ...view, speed: 230, lead: { ...view.lead, close: 1, ride: still } });
+    frames = 0;
+    while (rig.closeness > 0.37 && frames < 600) {
+      rig.step({ ...view, speed: 60, lead: { ...view.lead, close: 1, ride: still } });
+      frames++;
+    }
+    const outTime = frames / 60;
+    expect(inTime).toBeGreaterThan(0.25);
+    expect(inTime).toBeLessThan(0.7);
+    expect(outTime).toBeGreaterThan(inTime * 1.4);
   });
 });

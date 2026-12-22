@@ -23,6 +23,10 @@ export interface AircraftPose {
   speed?: number;
   /** The cabin door slid open. */
   door?: boolean;
+  /** Titan Mountain: the cabin's inside drawn for a camera in it (the bench, the harnesses, the headsets). */
+  interior?: boolean;
+  /** Titan Mountain: how many pairs of skis or boards are in the basket on the left skid (0 to 2). */
+  basket?: number;
   reduced?: boolean;
 }
 
@@ -40,7 +44,7 @@ export const AIRCRAFT = {
 } as const;
 
 export const AIRCRAFT_VERTEX = MACHINE_VERTEX;
-export const AIRCRAFT_MAX_VERTICES = 2400;
+export const AIRCRAFT_MAX_VERTICES = 3600;
 
 // In the colours of its sprite (art/atlas.ts, art/palette.ts).
 const BLUE = rgb('#2f5d9b');
@@ -53,6 +57,31 @@ const BLADE = rgb('#2a2f38');
 const TEAL = rgb('#1f9d8b');
 const BLUR = rgb('#3a4250');
 const LAMP = rgb('#ff4a3a');
+const FLOOR = rgb('#2c333f');
+const CLOTH = rgb('#3c4656');
+const CLOTH_DEEP = rgb('#2a3240');
+const HARNESS = rgb('#ff8a2a');
+const BUCKLE = rgb('#c8ccd4');
+const HEADSET = rgb('#15181f');
+const CUSHION = rgb('#e5484d');
+const SKI = rgb('#e5484d');
+const SKI_TIP = rgb('#f2f5fa');
+const BOARD = rgb('#1f9d8b');
+const BOARD_EDGE = rgb('#14524a');
+
+/** Inside the cabin, in its own axes: the floor, the bench across the back facing the nose, and its three places. */
+export const AIRCRAFT_CABIN = {
+  floor: 15,
+  bench: { x0: -22, x1: -12, top: 22, back: -23 },
+  /** Across the bench (+y is the aircraft's left, the door's side): the Lead by the door, the middle, Tomas. */
+  places: [9, 0, -9],
+  lead: 9,
+  tomas: -9,
+  /** Moxie sits on the floor in front of the bench, by the Lead's knees, facing the door. */
+  dog: { x: -4, y: 4 },
+  /** The basket on the outside of the left skid. */
+  basket: { x: -16, y: 23 },
+} as const;
 
 /** x, half width, half height and middle of the cabin there: the tail cone to the nose. */
 const CABIN: readonly (readonly number[])[] = [
@@ -73,6 +102,8 @@ export interface AircraftBuild {
   tail: number;
   rotor: number;
   door: boolean;
+  interior?: boolean;
+  basket?: number;
   low: boolean;
   /** The snow at a map offset from its middle, relative to the snow under it. */
   ground(dx: number, dy: number): number;
@@ -93,8 +124,10 @@ export class AircraftMesh extends MachineMesh {
     for (const [x, y] of [[40, 16], [40, -16], [-24, 16], [-24, -16]]) lift = Math.max(lift, this.clearance(x, y, 0, b.ground));
     this.raise(Math.max(lift, 0) + Math.max(0, b.agl));
     this.cabin(b);
+    if (b.interior) this.inside();
     this.boom(b);
     this.skids(b);
+    if (b.basket !== undefined) this.basket(b.basket);
     this.head(b);
     this.tailRotor(b);
     this.mark(this.marks.hub, AIRCRAFT.hub.x, 0, AIRCRAFT.hub.z);
@@ -146,6 +179,7 @@ export class AircraftMesh extends MachineMesh {
     for (const side of [1, -1]) {
       const y = side * 17.9;
       if (b.door) {
+        if (b.interior) continue;
         this.paint(INK, FINISH.cloth);
         this.quad(-6, y, 16, 14, y, 16, 14, y, 36, -6, y, 36);
       } else if (!b.low) {
@@ -169,6 +203,77 @@ export class AircraftMesh extends MachineMesh {
     if (!b.low) {
       this.paint(INK, FINISH.metal);
       this.box(-20, -4, 42.5, -16, 4, 47.5);
+    }
+  }
+
+  /**
+   * The inside of the cabin for a camera in it: a dark floor, the bench across the back facing the nose with its
+   * back on the bulkhead, an orange four-point harness at each place, headsets on their hooks over them, and the
+   * pilot's seat and the dash at the front. The door's dark hole is not drawn from in here: it is the way out.
+   */
+  private inside(): void {
+    const C = AIRCRAFT_CABIN;
+    const B = C.bench;
+    this.paint(FLOOR, FINISH.rubber);
+    this.box(-24, -15.5, C.floor - 1.2, 36, 15.5, C.floor);
+    // The bulkhead behind the bench, and the bench.
+    this.paint(CLOTH_DEEP, FINISH.cloth);
+    this.box(B.back - 1.5, -13, C.floor, B.back, 13, 44);
+    this.paint(CLOTH, FINISH.cloth);
+    this.box(B.x0, -13, C.floor, B.x1, 13, B.top);
+    this.box(B.back, -13, B.top, B.back + 2.5, 13, 40);
+    for (const y of C.places) {
+      // A cushion each, and the harness: two shoulder straps down from the bulkhead, the lap belt, the buckle.
+      this.paint(CUSHION, FINISH.cloth);
+      this.box(B.x0 + 0.5, y - 3.6, B.top, B.x1 - 0.5, y + 3.6, B.top + 0.8);
+      this.paint(HARNESS, FINISH.cloth);
+      for (const dy of [-2.4, 2.4]) this.box(B.back + 2.5, y + dy - 0.6, B.top + 2, B.back + 3.1, y + dy + 0.6, 38);
+      this.box(B.x0 + 1, y - 4, B.top + 0.8, B.x0 + 2, y + 4, B.top + 1.8);
+      this.paint(BUCKLE, FINISH.metal);
+      this.box(B.x0 + 0.6, y - 1, B.top + 1, B.x0 + 1.4, y + 1, B.top + 3);
+      // The headset on its hook over the place, the cord down to the jack.
+      this.paint(HEADSET, FINISH.plastic);
+      this.box(B.back + 2.5, y - 2.2, 39.5, B.back + 4.5, y + 2.2, 42);
+      this.box(B.back + 2.5, y - 2.6, 36.5, B.back + 5, y - 1.6, 40);
+      this.box(B.back + 2.5, y + 1.6, 36.5, B.back + 5, y + 2.6, 40);
+    }
+    // The pilot's seat on the right at the front, and the dash under the windscreen.
+    this.paint(CLOTH_DEEP, FINISH.cloth);
+    this.box(24, 3, C.floor, 31, 13, 23);
+    this.box(22, 3, 23, 24.5, 13, 37);
+    this.paint(HEADSET, FINISH.plastic);
+    this.box(34, -12, 20, 40, 12, 27);
+    this.paint(GLASS, FINISH.lamp);
+    this.box(33.6, -8, 22.5, 34.2, 8, 25.5);
+  }
+
+  /**
+   * The basket on the outside of the left skid that the skis and the boards ride in: a steel frame, and in it a pair
+   * of red skis and then a teal board, as they are loaded.
+   */
+  private basket(n: number): void {
+    const y = AIRCRAFT_CABIN.basket.y;
+    this.paint(STEEL, FINISH.metal);
+    this.box(-28, y - 3.5, 4.5, -4, y + 3.5, 5.3);
+    for (const x of [-28, -4]) this.box(x - 0.4, y - 3.5, 5.3, x + 0.4, y + 3.5, 9);
+    this.box(-28, y - 3.9, 8.6, -4, y - 3.1, 9.2);
+    this.box(-28, y + 3.1, 8.6, -4, y + 3.9, 9.2);
+    // Its arms in to the cross tubes of the skid.
+    for (const x of [-24, -8]) this.box(x - 0.5, 17, 4.6, x + 0.5, y - 3.5, 5.4);
+    if (n >= 1) {
+      for (const dy of [-1.4, 1.4]) {
+        this.paint(SKI, FINISH.plastic);
+        this.box(-38, y + dy - 0.9, 5.6, 2, y + dy + 0.9, 6.4);
+        this.paint(SKI_TIP, FINISH.plastic);
+        this.box(2, y + dy - 0.9, 5.8, 6, y + dy + 0.9, 7.6);
+      }
+    }
+    if (n >= 2) {
+      this.paint(BOARD, FINISH.plastic);
+      this.box(-34, y - 2.6, 6.6, -2, y + 2.6, 7.4);
+      this.paint(BOARD_EDGE, FINISH.plastic);
+      this.box(-30, y - 1.8, 7.4, -26, y + 1.8, 8.6);
+      this.box(-12, y - 1.8, 7.4, -8, y + 1.8, 8.6);
     }
   }
 

@@ -524,7 +524,9 @@ export type SimEvent =
    */
   | { kind: 'hunt'; cue: 'dive' | 'surface' | 'flushed' | 'bolt' | 'treed' | 'chirp' | 'flag' | 'frenzy' | 'time'; at: Vec }
   /** Moxie Takes Point. `strength` is how loud a whistle, shout or crackle is to whoever is played, 0..1; 1 for the rest. */
-  | { kind: 'point'; cue: 'whistle' | 'voice' | 'radio' | 'spotted' | 'found' | 'dig' | 'out' | 'staged' | 'lift' | 'saved' | 'minute' | 'time' | 'all-out'; at: Vec; strength: number };
+  | { kind: 'point'; cue: 'whistle' | 'voice' | 'radio' | 'spotted' | 'found' | 'dig' | 'out' | 'staged' | 'lift' | 'saved' | 'minute' | 'time' | 'all-out'; at: Vec; strength: number }
+  /** Titan Mountain's scenes: a line over the aircraft's intercom, a belt clicked shut, a glass set down on the patio table. */
+  | { kind: 'titan'; cue: 'intercom' | 'buckle' | 'cheers' };
 
 export type HeliCue = 'spool' | 'liftoff' | 'cruise' | 'touchdown' | 'shutdown' | 'door' | 'hold' | 'skid' | 'downwash';
 /**
