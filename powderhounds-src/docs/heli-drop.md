@@ -575,6 +575,8 @@ Choose **Titan Mountain** on the scenario board (seed `HELI-DROP-TITAN`). It is 
 - **The forest starts about a third of the way down** (`titanTreeline`, at about 0.33 of the height). It is timber like the Wild Mountain's, with four **glades** (`TITAN_GLADES`) where the trees are less than half as dense and the tall old growth stands. A rider skis through the gaps and under the canopy.
 - **Tree wells.** Small and medium spruce in the timber hold a well; the big old trees, the brush and the krummholz do not (`hasWell`). The HUD warns of a well ahead. Riding into one holds the Lead for 3.2 s of digging out, beside the tree.
 - **The creek** starts as a trickle at the top of the forest and drains out through it, growing to a stream at the foot (`TITAN_CREEK`, `creekHalf`). Its banks are lined with brush and downfall. Where a line crosses it there is a snow bridge (`SNOW_BRIDGES`). Off a bridge, the open water puts the Lead in for 4 s, climbing out on the near bank.
+  - **It runs in a ditch** (`creekDitch`, `TITAN_CREEK.ditch`): the water lies 7 below its banks at the top of the forest and 17 at the foot, with 30-wide walls, then the ditch fades out onto the valley floor. Under a snow bridge the snow has filled it level (`bridgeFill`); it opens again just past the bridge's ends.
+  - **A creek jump on each line** where it crosses (`TITAN_CREEK_LIPS`, `CREEK_JUMP`): a 4.2-high lip in the bridge snow on the uphill bank, 6 short of the water, facing down the line. Ride it with A for a trick. From 150 up it carries a rider clear of the water to the far bank. At every speed from 80 to 210 the landing is under a Titan fall, never in the water and never into a tree. Slower, riders land on the bridge.
 - **Small drops** (`TITAN_DROPS`) are pillows and rock steps of 4.5–6.5 in the timber, on or beside Tomas's lines. Tomas and the Lead send them where the slope below is steep enough to land on. On Titan a landing is ridden away from up to 1.6 times as hard as on the Wild Mountain (`TITAN_DAY.absorb`).
 - **Titan Lodge** stands at the top of the tree line, on the only level spot on the mountain (`LODGE`). Beside it are the First Aid Station, the Snowcat Barn with its parking spot, and the Lodge Helipad.
 - **Six pads** (`TITAN_PADS`): four on the steep top third to drop from (Titan Summit, West Shoulder, Glacier Col, Hanging Shelf), the lodge's, and Titan Base on the valley floor. The dawn wind can shut a pad. At first light on this seed the summit is over its 55 km/h limit, so the board says so and offers the others.
@@ -620,24 +622,42 @@ The lips are one jump: they share `group: 'titan-road-berm'`, and `jumpKey` reco
    - it starts close behind the Lead, swings out over the fall line, drops below the pad and looks back up the face at the group, then comes in behind the Lead again;
    - the run and its clocks start only after that, with Tomas's count-down;
    - **Skip** cuts it short.
-3. **Run 1: chase Tomas to the snowcat at the foot.** The Lead has to be there within five seconds of him (the Keep Up rule), hitting his jumps and the drops he sends. Each one matched counts, and he eases off for it. Meanwhile Moxie trees **30 squirrels in 10 minutes**.
+5. **Run 1: chase Tomas to the snowcat at the foot.** The Lead has to be there within five seconds of him (the Keep Up rule), hitting his jumps and the drops he sends. Each one matched counts, and he eases off for it. Meanwhile Moxie trees **30 squirrels in 10 minutes**.
    - Played as the Lead, Moxie hunts close round the Lead all the way down (`TITAN_DAY.leash`, 240).
    - Most of her count is planted in the bottom 3,600 of the line (`TITAN_DAY.foot`), so a Lead who rides the top fast costs her nothing.
    - When her time runs short, the panel prompts **Play Moxie**. Once the Lead is down at the snowcat with her count still to make, the player is switched to Moxie automatically to finish it.
-5. **At the foot, Moxie runs back.** Wherever she was played or left, the Lead calls her in ("Moxie! Here, girl!"):
+6. **At the foot, Moxie runs back.** Wherever she was played or left, the Lead calls her in ("Moxie! Here, girl!"):
    - From well up the mountain she comes down the line the run was skied at a flat-out 245 (`TITAN_DAY.runBack`). From nearby she comes in round the trunks.
    - Nothing moves until she is at the Lead's heel: the Follow camera runs with her, and the panel offers a **Skip** that puts her there.
    - She is never towed: when the party then goes to the aircraft, they skate across the snow together and wait a few steps back from the door while Tomas climbs in (`TITAN_DAY.skate` and `queue`).
-6. **The player's choice.** Tomas asks: *"Both done! Snowcat up to the lodge, or the copter back to the top? Your call."*
+7. **The player's choice.** Tomas asks: *"Both done! Snowcat up to the lodge, or the copter back to the top? Your call."*
    - **Snowcat to the lodge**: the snowcat waits in the yard at the foot from the start of each run. The Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad to meet it.
    - **Copter to the top**: Kai is on the pad at the foot. Everyone boards, and he flies them back to the pad board for run 2.
-7. **At the lodge**: **Ski down** from it (the other lodge line) or **Fly** to the top again (the pad board).
+8. **At the lodge**: **Ski down** from it (the other lodge line) or **Fly** to the top again (the pad board).
    - **Lunch at the Après** is offered once a day. The Après Restaurant & Bar is a timber hall beside the lodge with a patio deck in front (`TITAN_APRES`).
    - The lunch is a 15-second cut-scene (`TITAN_LUNCH`): the Lead and Tomas sit across a patio table with a beer and a burger each, and the glasses clink. Moxie lies at their feet with a dog treat.
    - Then everyone is back out on the steps, and the choice to ski or fly is offered again.
-8. **Run 2**: Tomas is faster again (pace 1.25 against 1.1), and Moxie needs **35 in 8 minutes**. Then the flight home and the debrief.
+9. **Run 2**: Tomas is faster again (pace 1.25 against 1.1), and Moxie needs **35 in 8 minutes**. Then the flight home and the debrief.
 
-Fail run 1 and Kai offers another try, but only while the fuel covers the try and the flight home (`TITAN_DAY.fuel`). The Lead or Moxie can be played at any time. The 2-D map, the minimap, the Follow camera's ground and the 3-D lodge, first-aid station and barn are drawn from the same sim data (`src/game/titan-view.ts`, `src/game/chase/titan-site.ts`, `raiseTitanBuildings`).
+Fail run 1 and Kai offers another try, but only while the fuel covers the try and the flight home (`TITAN_DAY.fuel`). The Lead or Moxie can be played at any time.
+
+### Wind, snow and speed
+
+- **Light snow, and wind on the summit.** Run 1 is *"First light, light snow, wind on the summit"*; run 2 is *"Light snow, the wind dropping"* (`titanSky`).
+  - Both the wind and the snow are heaviest on top. `titanAir` in `src/sim/titan-air.ts` scales them with height: the full wind on the summit, 45% at the tree line and 16% at the foot. The snow is 2.6 times as thick on top as the day's rate, and 0.85 times as thick in the timber.
+  - The wind gusts by up to a third, slowly (`titanGust`).
+  - **The forest mutes the wind.** In a thick stand it is felt at 38% (`titanShelter`, from the trees round the ear). It is heard lower and duller too: in the trees the storm-wind sound loses most of its howl and is cut off at about 650 Hz (`stormVoice`'s `shelter`).
+  - The Follow camera's flakes and the 2-D map's both follow the same air. The flakes thicken and blow harder on top.
+- **Speed is felt.** Riding as the Lead on Titan in the Follow camera:
+  - **The camera comes in close.** From 95 up to 205 it closes in (`CLOSE_IN` in `src/game/chase/rig.ts`):
+    - first it gives up the distance it used to stand back at speed, then comes in by up to 42% of the standing boom. Flat out it is about 60% as far from the Lead as when they stand still, and under half as far as it used to be at that speed;
+    - the lens widens by up to 0.16, and the Lead is drawn nearer the middle of the picture, so all of them still fits the clear part;
+    - it comes in over about half a second and eases back out more slowly.
+    - Reduced motion, a machine, a scene and Moxie are left as they were.
+  - **The snow streaks past.** From 105 up to 190 the speed-snow overlay comes in (`TITAN_SPEED_SNOW` in `src/game/speed-snow.ts`), streaking along the line of travel, until the Lead leaves the ground.
+  - **The edges hiss.** A carving sound of filtered noise rises with speed from 60, is fullest from 210, is sharper and louder on a hard edge, softer in deep powder, and silent in the air (`carveVoice` in `src/app/titan-sound.ts`). The closer the camera has come in, the louder it is: at 30% far out, full when close.
+- **The creek is heard.** Within 560 of the water it is heard, rising to full at its bank, louder where it is wider (`creekLevel`). Aboard the aircraft or the snowcat it is not.
+- On Titan, `titanSounds` in `src/app/app.ts` drives the wind, the creek and the carve each frame, from the played character's ears. The 2-D map, the minimap, the Follow camera's ground and the 3-D lodge, first-aid station and barn are drawn from the same sim data (`src/game/titan-view.ts`, `src/game/chase/titan-site.ts`, `raiseTitanBuildings`).
 
 ## Weather and flight limits
 
@@ -770,18 +790,30 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 ## Tests
 
 - **`tests/titan-shot.spec.ts`** (4): Titan Mountain's scenes on camera.
+- **`tests/lead-momentum-camera.spec.ts`** adds two cases for the camera coming in on a fast Lead on Titan:
+  - slow, without it asked for, with reduced motion or on a sled it changes nothing;
+  - faster, the camera is ever nearer and the lens wider, and flat out it is nearer than with the Lead stood still;
+  - it comes in over about half a second and goes back out more slowly.
+- **`tests/titan-air.spec.ts`** (7): Titan Mountain's wind, snow and sounds.
+  - The sky snows lightly.
+  - The wind and the snow are stronger the higher up, and the trees shelter a rider from the wind, both felt and heard (lower, with less howl, muffled).
+  - The gusts stay in their range and change slowly.
+  - The carve rises with speed, is louder on an edge, softer in powder, silent in the air, and quieter with the camera far out.
+  - The creek is heard from its bank and fades with distance.
   - The boarding shots: by the basket on the door's side, at the door, and inside the cabin looking at the bench.
   - The reveal: it goes more than 400 out from the pad, at least 14 over the snow all the way, looks back up the face from below the pad, and starts and ends close behind the Lead looking down the fall line.
   - Lunch: the shot looks across the patio at the table.
   - The Après: it is on the lodge's level ground, and the table, seats and Moxie's place are on its deck, out of the building.
 - **`tests/aircraft-visual.spec.ts`** adds one case: the basket hangs off the left skid and nothing is added on the right, and the aircraft with its cabin open and its blades turning still fits its share of the buffer (`AIRCRAFT_MAX_VERTICES`, now 3,600).
-- **`tests/titan-mountain.spec.ts`** (17): Titan Mountain's ground.
+- **`tests/titan-mountain.spec.ts`** (19): Titan Mountain's ground.
   - Half as big again as the Wild Mountain each way, steeper than twice the rest on its top third, and downhill from the summit to the lodge to the foot.
   - The bands high up, and drops of 4 to 6.5 in the timber.
   - The forest starts about a third of the way down, with nothing on the spines above it.
   - The glades are under 60% of the timber's density, each with its old growth (more old spruce than young in the Cathedral).
   - Wells round small and medium spruce only.
   - The creek starts by the tree line, is a trickle that grows to more than four times as wide, runs downhill, has open water with brush on its banks, and has bridges that are not water.
+  - The creek's ditch: off the bridges, from the top of the forest to above the valley floor, the water is well below both banks, and deeper at the foot than at the top. Under each bridge it is filled level, and it is open again past the bridge's ends.
+  - The creek jumps: one on each line that crosses, on the line, on the uphill bank short of the water, pointing across the creek, and raised by its height. From 80 to 210 none lands in the water or in anything, or harder than a Titan fall, and from 150 up each lands past the water on the far side.
   - Four pads on the top third, plus the lodge's and the base.
   - The lodge's ground is flatter everywhere than the flattest ground round the tree line, with its three buildings on it.
   - The road runs from the yard to the barn, switchbacks, and climbs all the way.
@@ -929,8 +961,11 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - It plays the boarding through: the camera's subject is the scene, the Lead and Moxie are aboard, and the basket holds two.
   - It reads Tomas's headset lines and **THE DAY** card in the panel.
   - It plays the reveal at Glacier Col, then into the Follow camera.
+  - On the top pad it reads the sky and the air: light snow, the snow thick and the wind hard up there.
+  - It rides the Lead flat out down Tomas's line. Once past 185, the camera has come in to under 80% of its slow boom and the snow streaks past. Where the page has played sounds, the carve and the wind are among them.
+  - It stands the Lead on the creek's bank in the timber: where sounds are played the creek is heard, and the wind there is lighter than on top.
   - It stages a lunch on the Après patio.
-  - It asserts no page error, and captures each shot (`ts01`–`ts11`).
+  - It asserts no page error, and captures each shot (`ts01`–`ts11`, with `ts09b` flat out and `ts09c` at the creek).
 
   ```bash
   node scripts/titan-scenes-check.mjs --url http://127.0.0.1:5173/powderhounds/ --captures DIR
