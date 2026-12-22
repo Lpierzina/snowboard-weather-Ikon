@@ -609,6 +609,11 @@ The lips are one jump: they share `group: 'titan-road-berm'`, and `jumpKey` reco
 1. **The boarding.** A 17-second cut-scene on the resort pad at first light (`TITAN_BOARD` in `src/sim/titan-day.ts`):
    - The Lead and Tomas carry the skis and the board to the cargo basket on the aircraft's left skid. By 3.9 s they are strapped in.
    - Then Tomas climbs in, Moxie walks in at the Lead's heel, and the Lead follows.
+   - Nobody goes through the basket or the gear in it:
+     - they stand clear of the basket's frame to load it;
+     - they walk round the front of it, past the ski tips, to the door;
+     - they are drawn stepping up on the skid and up into the doorway as they cross it (`boardStepAt` in `src/game/chase/titan-shot.ts`).
+   - Inside, Moxie lies on the floor between the Lead's boots and Tomas's, looking up at them, clear of the bench, the walls and the pilot's seat (`AIRCRAFT_CABIN.dog`). She is longer, tail to nose, than the cabin is wide, so turned to the door she went through its side.
    - The belts click shut one at a time, Tomas, the Lead, then Moxie's harness, each with its own **buckle** sound. Then the door is shut.
    - The Follow camera films it in three shots: by the basket, at the door, and inside the cabin looking at the bench (`boardShot` in `src/game/chase/titan-shot.ts`).
    - **Skip** puts everyone straight in their seats, belted, and skips the flight too, to the pad board.
@@ -649,14 +654,43 @@ Fail run 1 and Kai offers another try, but only while the fuel covers the try an
   - The wind gusts by up to a third, slowly (`titanGust`).
   - **The forest mutes the wind.** In a thick stand it is felt at 38% (`titanShelter`, from the trees round the ear). It is heard lower and duller too: in the trees the storm-wind sound loses most of its howl and is cut off at about 650 Hz (`stormVoice`'s `shelter`).
   - The Follow camera's flakes and the 2-D map's both follow the same air. The flakes thicken and blow harder on top.
-- **Speed is felt.** Riding as the Lead on Titan in the Follow camera:
-  - **The camera comes in close.** From 95 up to 205 it closes in (`CLOSE_IN` in `src/game/chase/rig.ts`):
-    - first it gives up the distance it used to stand back at speed, then comes in by up to 42% of the standing boom. Flat out it is about 60% as far from the Lead as when they stand still, and under half as far as it used to be at that speed;
-    - the lens widens by up to 0.16, and the Lead is drawn nearer the middle of the picture, so all of them still fits the clear part;
+- **Speed is felt, on every mountain.** Riding as the Lead on skis or a board in the Follow camera, on Titan, the Wild Mountain or anywhere else (a Lead flat out runs about 115–160 on the Wild Mountain, up to 230 on Titan):
+  - **The camera comes in close.** From 80 up to 180 it closes in (`CLOSE_IN` in `src/game/chase/rig.ts`):
+    - first it gives up the distance it used to stand back at speed, then comes in by up to 50% of the standing boom. At 140 it is already more than halfway in;
+    - the lens widens by up to 0.2, and the Lead is drawn nearer the middle of the picture, so all of them still fits the clear part;
+    - flat out the picture shivers as the skis chatter: a roll of up to 0.006 radians and a pitch of half that, on two shakes that never line up;
     - it comes in over about half a second and eases back out more slowly.
     - Reduced motion, a machine, a scene and Moxie are left as they were.
-  - **The snow streaks past.** From 105 up to 190 the speed-snow overlay comes in (`TITAN_SPEED_SNOW` in `src/game/speed-snow.ts`), streaking along the line of travel, until the Lead leaves the ground.
-  - **The edges hiss.** A carving sound of filtered noise rises with speed from 60, is fullest from 210, is sharper and louder on a hard edge, softer in deep powder, and silent in the air (`carveVoice` in `src/app/titan-sound.ts`). The closer the camera has come in, the louder it is: at 30% far out, full when close.
+  - **The snow streaks past.** From 80 up to 165 the speed-snow overlay comes in (`SKI_SPEED_SNOW` in `src/game/speed-snow.ts`), streaking along the line of travel, until the Lead leaves the ground.
+  - **The powder flies.** It is a powder day (`src/game/powder-plume.ts`):
+    - a turn throws about half as much again as it did, and the puffs are bigger and hang longer;
+    - running straight through fresh or deep powder from 50 up, the skis plough up a low wake behind them, up to 16 puffs a second;
+    - takeoffs, landings and hard landings throw more, and Tomas throws 70% of the Lead's plume rather than half;
+    - the pool of puffs is 240 on a desktop (64 on a touchscreen).
+  - **The edges hiss, on every mountain.** A carving sound of filtered noise rises with speed from 60, is fullest from 210, is sharper and louder on a hard edge, softer in deep powder, and silent in the air (`carveVoice` in `src/app/titan-sound.ts`). The closer the camera has come in, the louder it is: at 30% far out, full when close. It is quiet while a replay plays.
+- **Hero replays.** One big clean landing in four by the played Lead comes back as a replay (`REPLAY_RULES` in `src/sim/replay-rules.ts`):
+  - It counts as big off a peak of 10 or more, or off 5 or more with a trick landed. Moguls do not count.
+  - The Lead is seen riding away for 0.7 s, then the whole day holds still while the replay plays: the clock, the Lead, Tomas, Moxie, the squirrels and the hunt's countdown.
+  - The clip runs from half a second before takeoff to 0.7 s after the landing, 2.2–2.8 s on screen, slowest round the peak.
+  - The picture side keeps the last 5 s of the Lead on a tape, a frame at a time (`ReplayTape` in `src/game/replay.ts`). It cuts the clip from it and films it from one of three hero angles:
+    - from the side, across the line, by the peak;
+    - low from below the landing, looking back up;
+    - orbiting the rider.
+  - The angle that is picked is the first that can see the rider all the way through (`pickShot`), or else from high above.
+  - Only the Lead is drawn: Tomas, Moxie and the other guests are not where they were then.
+  - The replay is framed with letterbox bars and a **REPLAY** caption naming the trick and the lip. **A** goes straight back to the run.
+  - With no 3-D picture to play it in, the day goes straight back.
+- **Tumbles at speed.** Half of the crashes the played Lead has at 120 or faster are a tumble, replayed (`tumbleRoll`):
+  - The tumble is one of four:
+    - a cartwheel;
+    - a tomahawk, head over heels;
+    - a barrel roll, laid out;
+    - a yard sale, which leaves the skis behind.
+  - It lasts 1.5 s and carries them on down the snow, up to 0.42 of their speed, slowing (`stepLeadTumble`).
+  - It wheels off round a trunk it goes into, never into it, never over a lethal cliff, to within 16 of a cliff's edge, or into the creek.
+  - They bounce three times, each lower, with snow thrown up at each bounce, and end lying flat. They then get up as from any fall.
+  - The replay begins 0.3 s after the heap is still: 3.2 s from a second before the crash. The figure is turned over whole about the hips (`FigureBatch.turnAbout`).
+  - Slower crashes, and those the dice spare, are the plain fall they always were.
 - **The creek is heard.** Within 560 of the water it is heard, rising to full at its bank, louder where it is wider (`creekLevel`). Aboard the aircraft or the snowcat it is not.
 - On Titan, `titanSounds` in `src/app/app.ts` drives the wind, the creek and the carve each frame, from the played character's ears. The 2-D map, the minimap, the Follow camera's ground and the 3-D lodge, first-aid station and barn are drawn from the same sim data (`src/game/titan-view.ts`, `src/game/chase/titan-site.ts`, `raiseTitanBuildings`).
 
@@ -790,7 +824,18 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 
 ## Tests
 
-- **`tests/titan-shot.spec.ts`** (4): Titan Mountain's scenes on camera.
+- **`tests/titan-shot.spec.ts`** (5): Titan Mountain's scenes on camera, and Moxie in the cabin: every part of her inside the cabin's floor, in front of the bench, clear of the pilot's seat and of the Lead's and Tomas's boots, and all of her there.
+- **`tests/replay.spec.ts`** (6): the replay's tape (it keeps 5 s, and starts again if the clock goes back), cutting a clip from it and a frame between two samples, how long a replay runs and its slow middle, and each hero angle: the side shot stands off the peak across the line, the low one is past the landing looking back up, the orbit goes round, and `pickShot` takes the next that can see the rider, or high above.
+- **`tests/replay-rules.spec.ts`** (7): replays and tumbles.
+  - The dice: about one landing in four replayed and one crash at speed in two a tumble, every kind of tumble and every angle coming up, the same seed rolling the same.
+  - A tumble turns them over fast then slower, bounces lower each time, and ends lying flat.
+  - On Titan:
+    - a big clean landing is cued, ridden away from for 0.7 s, then replayed while the clock, the trip, the Lead and Tomas stand still, and the day goes on after;
+    - A ends it at once;
+    - a tumble off a trunk at 175 carries them on, round the trunk and never into one or back up the hill, then is replayed for about 3 s, and they get up;
+    - a crash at speed the dice spare, and any slower crash, is a plain fall with no tumble and no replay;
+    - with Moxie played the day is never held.
+- **`tests/powder-plume.spec.ts`** (4): the wake behind a straight run (only in powder, from 50, less braking and on a hard edge), the carve's plume for skis and a board, the stop, and the snow thrown growing from a takeoff to a crash.
 - **`tests/lead-momentum-camera.spec.ts`** adds two cases for the camera coming in on a fast Lead on Titan:
   - slow, without it asked for, with reduced motion or on a sled it changes nothing;
   - faster, the camera is ever nearer and the lens wider, and flat out it is nearer than with the Lead stood still;
@@ -827,7 +872,8 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
     - the basket is loaded before anyone climbs in;
     - Tomas, Moxie and then the Lead board at the door;
     - three buckle cues, all belted, and the door shut;
-    - Moxie never moves faster than a walk, so she is never pulled across the pad.
+    - Moxie never moves faster than a walk, so she is never pulled across the pad;
+    - nobody walks through the basket's frame or the skis in it, and each crosses the skid in the doorway, up the step.
   - The flight:
     - Tomas's headset lines, with the nickname for each Lead and the order to Moxie about the squirrels;
     - the day's brief;
@@ -970,6 +1016,16 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 
   ```bash
   node scripts/titan-scenes-check.mjs --url http://127.0.0.1:5173/powderhounds/ --captures DIR
+  ```
+
+- **`scripts/ride-feel-check.mjs`**: the feel of a run on skis in the live game, through the dev fixture.
+  - On the Wild Mountain (Keep Up with Tomas), flat out past 150 behind the Lead, the camera has come in by more than half and the snow streams past.
+  - On Titan, the next big landing is made a replay through the rules' own dice, and the Lead rides the Flutes until it plays. The picture is the replay's own camera with the caption up, the clock stands still under it, and then it is back to the run with the clock going again (`rf02`).
+  - It sends the Lead flat out into a trunk with dice that make it a tumble. The figure is drawn going over (`rf03`), the crash is replayed for about 3 s with its speed in the caption (`rf04`), and the Lead gets up after.
+  - It asserts no page error, and captures each (`rf01`–`rf04`).
+
+  ```bash
+  node scripts/ride-feel-check.mjs --url http://127.0.0.1:5173/powderhounds/ --captures DIR
   ```
 
 - **`scripts/heli-titan-check.mjs`**: Titan Mountain's first run in the live game, through the dev fixture. It picks the card, skips the boarding (and with it the flight) and the reveal, and lands at Glacier Col from the pad board's button. The Lead rides the Keyhole with the sim tests' stick, tuck and brake, on Tomas's tail, with A wherever the panel offers **Jump + trick**. It asserts:
