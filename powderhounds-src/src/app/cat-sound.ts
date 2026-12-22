@@ -124,6 +124,8 @@ export const STORM_SOUND = {
   gust: 0.4,
   /** In the cab: the share of it that gets in, and the low-pass the cab is. */
   cab: { gain: 0.3, cutoff: 420 },
+  /** In the timber, at full shelter: the share of the roar and of the howl the trees take, and the low-pass they are. */
+  trees: { roar: 0.6, howl: 0.9, cutoff: 650 },
 } as const;
 
 export interface StormVoice {
@@ -137,18 +139,21 @@ export interface StormVoice {
 }
 
 /** The wind at `windKmh`, outside or from the driver's seat. */
-export function stormVoice(windKmh: number, cab: boolean): StormVoice {
+export function stormVoice(windKmh: number, cab: boolean, shelter = 0): StormVoice {
   const S = STORM_SOUND;
   const k = clamp01((windKmh - S.calm) / (S.full - S.calm));
   const share = cab ? S.cab.gain : 1;
+  // In the timber (Titan Mountain, `titanShelter`): the trees take the howl out of it first, then some of the roar,
+  // and what is left comes through the boughs dulled.
+  const trees = cab ? 0 : clamp01(shelter);
   return {
-    roar: mix(S.roar[0], S.roar[1], k ** 1.3) * share,
+    roar: mix(S.roar[0], S.roar[1], k ** 1.3) * share * (1 - S.trees.roar * trees),
     roarTone: mix(S.roarTone[0], S.roarTone[1], k),
     howl: mix(S.howl[0], S.howl[1], k),
     sweep: mix(S.sweep[0], S.sweep[1], k),
-    howlGain: mix(S.howlGain[0], S.howlGain[1], k ** 1.6) * share,
+    howlGain: mix(S.howlGain[0], S.howlGain[1], k ** 1.6) * share * (1 - S.trees.howl * trees),
     gust: S.gust * k,
-    muffle: cab ? S.cab.cutoff : 18000,
+    muffle: cab ? S.cab.cutoff : trees > 0 ? 18000 * (S.trees.cutoff / 18000) ** trees : 18000,
   };
 }
 

@@ -18,6 +18,7 @@ import { droneAirborne } from '../sim/drone';
 import { findLiftRider, liftAccepting, liftPosition, liftStatusWord, LIFTS, unloadPosition } from '../sim/lifts';
 import type { LiftDefinition, LiftId, LiftOperation, LiftPassenger, LiftRider } from '../sim/lifts';
 import { snowParticleCount } from '../sim/weather';
+import { titanAir, type TitanAir } from '../sim/titan-air';
 import { TUNING } from '../sim/mission';
 import type { EdgeKind, LandmarkId, ManagedZoneId, ZoneId } from '../sim/resort';
 import { slopeAt } from '../sim/relief';
@@ -74,7 +75,7 @@ import { squirrelMesh } from './chase/squirrel-mesh';
 import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
-import { SpeedSnow } from './speed-snow';
+import { SpeedSnow, TITAN_SPEED_SNOW } from './speed-snow';
 import { stepDogRide } from './chase/dog-ride';
 import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
@@ -500,7 +501,7 @@ const CAT_SHOT = { ...SNOWCAT.bound, frame: 104 } as const;
 
 const EMPTY_CHASE = {
   drawMs: 0, gpuMs: null, triangles: 0, drawCalls: 0, chunks: 0, trees: 0, solidTrees: 0, sprites: 0, flakes: 0, figures: 0, morning: 0, noon: 0, night: 0, lamp: 0, beacon: 0, beaconWide: 0, beaconAt: [0, 0] as [number, number], samples: 0, sampleMs: 0, width: 0, height: 0, scale: 1, frames: 0,
-  active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, tip: 0, boom: 0, fov: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
+  active: false, mix: 0, swoop: 0, yaw: 0, pitch: 0, tip: 0, boom: 0, fov: 0, close: 0, buildMs: 0, overlayMs: 0, poseMs: 0,
 };
 /** Height of a closure rope above the snow. */
 const ROPE_HEIGHT = 22;
@@ -640,6 +641,8 @@ export class WorldScene extends Phaser.Scene {
   private speedCanvas: HTMLCanvasElement | null = null;
   private readonly speedSnow = new SpeedSnow();
   private speedShow = 0;
+  /** Titan Mountain's air round whoever the picture is on, worked out once a frame (see titanAirNow). */
+  private titanAirAt: { t: number; air: TitanAir } | null = null;
   /** Moxie on the back of the sled: how far she is leaning with it now (dog-ride.ts), and the speed it was last seen at. */
   private dogRide = { lean: 0, tip: 0, squat: 0 };
   private dogRideSpeed = 0;
@@ -1003,8 +1006,8 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** Developer instrumentation; no simulation state and no hidden mission information. */
-  performanceInfo(): { frameMs: number; updateMs: number; chase: ReturnType<WorldScene['chaseInfo']> } {
-    return { frameMs: this.frameMs, updateMs: this.updateMs, chase: this.chaseInfo() };
+  performanceInfo(): { frameMs: number; updateMs: number; chase: ReturnType<WorldScene['chaseInfo']>; speedSnow: ReturnType<WorldScene['speedSnowInfo']>; air: TitanAir | null } {
+    return { frameMs: this.frameMs, updateMs: this.updateMs, chase: this.chaseInfo(), speedSnow: this.speedSnowInfo(), air: this.titanAirAt?.air ?? null };
   }
 
   characterInfo(): ReturnType<CharacterAtlas['info']> {
@@ -1572,6 +1575,8 @@ export class WorldScene extends Phaser.Scene {
           groupRoom: group.room, groupSide: group.side, groupAhead: group.ahead, pitch: view.pitch - TUNNEL_SHOT.pitch * this.nearRoof,
           bank: driving ? 0 : (p.ride?.lean ?? 0) * 0.028, direct: true, vehicle: driving ? 1 : 0,
           distance: app.settings.gamepad.followDistance * (1 - TUNNEL_SHOT.closer * this.nearRoof),
+          // On Titan Mountain the camera comes in on a fast Lead rather than standing back from them.
+          close: app.heli?.hd.titan && app.heli.hd.heli.region === 'titan' && !driving ? 1 : 0,
           ...(riding && p.ride ? { ride: { travel: p.ride.heading, tuck: riding.tuck, compression: riding.compression } } : {}),
         } : undefined,
         reduced,
@@ -1614,6 +1619,7 @@ export class WorldScene extends Phaser.Scene {
     app.leadFollowActive = on && ((lead && want === 'lead') || (outside && want === 'cat'));
     app.leadFollowMix = app.leadFollowActive ? this.chaseMix : 0;
     app.leadFollowSwing = app.leadFollowActive && chase ? chase.rig.swing : 0;
+    app.leadCloseIn = app.leadFollowActive && chase ? chase.rig.closeness : 0;
     app.catView = on && cat && want === 'cat' && (this.catSeated || outside) ? { mode: this.catSeat, mix: this.chaseMix } : { mode: null, mix: 0 };
     // Why the camera the player picked is not the one on screen, where that is so and is not about to change by itself.
     app.leadFollowHold = c.owner === 'moxie' || app.view !== 'field' ? ''
@@ -1876,7 +1882,9 @@ export class WorldScene extends Phaser.Scene {
     const nose = chase.mesh.nose.x;
     // On the Snowcat Night, until the morning, the storm is the weather: harder snow, and blown flat.
     const catStorm = s.heliDrop?.cat && s.heliDrop.cat.morning <= 0 && s.heliDrop.point && !resort ? s.heliDrop.point.storm : null;
-    const wind = (catStorm ? catBlow(catStorm.windKmh) : 30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
+    // On Titan Mountain the light snow is thicker and blown harder up top, and the timber takes the edge off both.
+    const titanAirHere = resort ? null : this.titanAirNow(at);
+    const wind = (catStorm ? catBlow(catStorm.windKmh) : 30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1) * (titanAirHere?.blow ?? 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     const dt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
     // On the rescue the air fills as the ten minutes go: more flakes, and bigger, until there is little else to see.
@@ -1898,7 +1906,7 @@ export class WorldScene extends Phaser.Scene {
       beacon: this.beaconNow(at, ground),
       haze: craft ? this.heliShot.haze : 1,
       // No snow falls in the tunnel, nor in the back of the snowcat.
-      flakes: snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count * (1 - this.underRoof) * (cabinScene ? 0 : 1),
+      flakes: Math.min(FLAKES * CHASE.flakes, snowParticleCount(FLAKES, s.weather, this.quality, low, reduced, 0) * CHASE.flakes * blizzard.count * (titanAirHere?.snow ?? 1)) * (1 - this.underRoof) * (cabinScene ? 0 : 1),
       // From the snowcat's cameras the eye is well back from what it looks at, and a flake drawn to scale is lost.
       flakeSize: blizzard.size * (catStorm && cat ? 2.3 : 1),
       drift: { x: wind * dt, y: wind * 0.22 * dt, z: -fall * dt },
@@ -2309,13 +2317,13 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; close: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
     const vehicles = chase.renderer.vehicles;
     const sled = { ...vehicles.stats, drawCalls: vehicles.shown.reduce((n, { mesh }) => n + Number(mesh.opaque > 0) + Number(mesh.count > mesh.opaque), 0) };
-    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, sawEye: this.sawEye?.eye ?? null, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
+    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, sawEye: this.sawEye?.eye ?? null, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, close: rig.closeness, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
   }
 
   /**
@@ -6449,8 +6457,9 @@ export class WorldScene extends Phaser.Scene {
 
     // In the follow camera under the tunnel's roof, or in the back of the snowcat, nothing falls across the picture either.
     const indoors = this.chasing && !!s.heliDrop?.cat?.scene && isCabinScene(s.heliDrop.cat.scene.id);
-    const active = snowParticleCount(FLAKES, s.weather, this.quality, this.app.settings.terrain === 'low', reduced, map) * (this.chasing ? 1 - this.underRoof : 1) * (indoors ? 0 : 1);
-    const wind = (30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1);
+    const titanHere = this.titanAirNow(this.app.playingMoxie ? s.moxie.pos : s.player.pos);
+    const active = Math.min(FLAKES, snowParticleCount(FLAKES, s.weather, this.quality, this.app.settings.terrain === 'low', reduced, map) * (titanHere?.snow ?? 1)) * (this.chasing ? 1 - this.underRoof : 1) * (indoors ? 0 : 1);
+    const wind = (30 + (s.weather.windKmh + (s.weather.gustKmh ?? 0)) * 3.2) * (reduced ? 0.35 : 1) * (titanHere?.blow ?? 1);
     const fall = (70 + s.weather.snowRate * 110) * (reduced ? 0.4 : 1);
     this.flakes.forEach((flake, i) => {
       const on = i < active;
@@ -6559,7 +6568,24 @@ export class WorldScene extends Phaser.Scene {
       .setAlpha(0.86 * this.nightShown);
   }
 
-  /** The snow the sled drives into on the Valley Road: only from the follow camera, only while the road is being driven. */
+  /**
+   * Titan Mountain's air round a point this frame: null anywhere else. Worked out once a frame for the place the
+   * picture is on, which both the follow camera's flakes and the overlay's read.
+   */
+  private titanAirNow(at: Vec): TitanAir | null {
+    const hd = this.app.heli?.hd;
+    if (!hd?.titan || hd.heli.region !== 'titan') return null;
+    const cached = this.titanAirAt;
+    if (cached && cached.t === this.animT) return cached.air;
+    const air = titanAir(at, this.app.sim.state.weather.windKmh, this.app.sim.state.clock.shift);
+    this.titanAirAt = { t: this.animT, air };
+    return air;
+  }
+
+  /**
+   * The snow rushing past: on the Valley Road the sled drives into it, only while the road is being driven; on Titan
+   * Mountain the Lead rides into it once they are going fast. Only from the follow camera, on the Lead.
+   */
   private drawSpeedSnow(dt: number, reduced: boolean): void {
     const canvas = this.speedCanvas;
     if (!canvas) return;
@@ -6567,11 +6593,15 @@ export class WorldScene extends Phaser.Scene {
     const hd = this.app.heli?.hd;
     const road = hd?.road;
     const motion = s.snowmobile.motion;
+    const ride = s.player.ride;
     const driving = !!road && !!motion && (hd?.stage === 'road-out' || hd?.stage === 'road-back') && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
-    this.speedShow += ((driving ? this.chaseMix * (1 - this.underRoof) : 0) - this.speedShow) * Math.min(1, dt * 4 + (driving ? 0 : 1));
-    const on = this.speedShow > 0.01 && !!road && !!motion;
+    const titanRide = !driving && !!hd?.titan && hd.heli.region === 'titan' && !hd.titan.scene && !!ride && s.player.mode === 'ski' && this.chasing && this.chaseSubject === 'lead' && s.phase !== 'debrief' && !this.app.title;
+    const fast = titanRide && ride ? smoothstep(TITAN_SPEED_SNOW.from, TITAN_SPEED_SNOW.to, ride.speed) * (ride.air ? 0.6 : 1) : 0;
+    const want = driving ? this.chaseMix * (1 - this.underRoof) : titanRide ? this.chaseMix * fast : 0;
+    this.speedShow += (want - this.speedShow) * Math.min(1, dt * 4 + (driving || titanRide ? 0 : 1));
+    const on = this.speedShow > 0.01 && ((!!road && !!motion) || titanRide);
     if ((canvas.style.display !== 'none') !== on) canvas.style.display = on ? 'block' : 'none';
-    if (!on || !road || !motion) return;
+    if (!on) return;
     const w = Math.max(240, Math.round(this.scale.width / 2));
     const h = Math.max(150, Math.round(this.scale.height / 2));
     if (canvas.width !== w || canvas.height !== h) {
@@ -6581,10 +6611,13 @@ export class WorldScene extends Phaser.Scene {
     const c = canvas.getContext('2d');
     if (!c) return;
     const rig = this.chase?.rig;
-    let off = rig ? motion.heading - rig.viewYaw : 0;
+    const heading = road && motion && !titanRide ? motion.heading : ride?.heading ?? 0;
+    let off = rig ? heading - rig.viewYaw : 0;
     while (off > Math.PI) off -= Math.PI * 2;
     while (off < -Math.PI) off += Math.PI * 2;
-    this.speedSnow.step(s.paused ? 0 : dt, { pace: road.speed / SNOWMOBILE_MODE.sport.topSpeed, accel: road.accel, off, show: this.speedShow, reduced });
+    const pace = titanRide ? (ride?.speed ?? 0) / TITAN_SPEED_SNOW.top : road ? road.speed / SNOWMOBILE_MODE.sport.topSpeed : 0;
+    const accel = titanRide ? Math.max(0, this.app.rideHud.accel) : road?.accel ?? 0;
+    this.speedSnow.step(s.paused ? 0 : dt, { pace, accel, off, show: this.speedShow, reduced });
     this.speedSnow.draw(c, w, h);
   }
 

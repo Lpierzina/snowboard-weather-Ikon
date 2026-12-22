@@ -4,6 +4,7 @@
 import { CAR_HORN, CAR_PHONE, HAZARD_TICK, PLANKS, PLUNGE, RIVER_SOUND, ROOF_BANG, TUNNEL_SOUND, phoneNotes, plankNote, tunnelEcho } from './night-sound';
 import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from './sled-sound';
 import { CAT_RADIO, SAW_SOUND, STORM_SOUND, catRev, catVoice, radioStep, sawVoice, stormVoice, type CatEngineState } from './cat-sound';
+import type { CarveVoice } from './titan-sound';
 
 export type SoundName =
   | 'click'
@@ -55,6 +56,7 @@ export class Sound {
   private noise: AudioBuffer | null = null;
   private chairWind: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
   private river: { source: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
+  private carve: { source: AudioBufferSourceNode; nodes: AudioNode[]; band: BiquadFilterNode; gain: GainNode } | null = null;
   /** Each sound that has been played, once, most recent last: for the browser checks, which cannot hear. */
   readonly heard: string[] = [];
   private note(name: string): void {
@@ -99,6 +101,7 @@ export class Sound {
     if (!on) this.setChairWind(0);
     if (!on) this.setSledEngine(null);
     if (!on) this.setRiver(0);
+    if (!on) this.setCarve(null);
     if (!on) this.setCatEngine(null);
     if (!on) this.setStormWind(0);
     if (!on) this.setCabRadio(false);
@@ -140,6 +143,56 @@ export class Sound {
     this.chairWind.gain.gain.setTargetAtTime(level, now, 0.3);
   }
 
+  /**
+   * The Lead's edges in the snow on Titan Mountain (see titan-sound.ts): a hiss that rises with speed and a swish with
+   * each turn, through a band of noise. Set each frame; null or no gain shuts it off.
+   */
+  setCarve(v: CarveVoice | null): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || !v || v.gain <= 0.0005) {
+      const c = this.carve;
+      if (c) {
+        c.gain.gain.setTargetAtTime(0, now, 0.06);
+        c.source.stop(now + 0.4);
+        this.carve = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.carve) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      source.loop = true;
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = v.hiss;
+      band.Q.value = v.q;
+      // The low thump of the snow under the edge, under the hiss.
+      const body = ctx.createBiquadFilter();
+      body.type = 'lowpass';
+      body.frequency.value = 320;
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.value = 0.35;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      source.connect(band).connect(gain);
+      source.connect(body).connect(bodyGain).connect(gain);
+      gain.connect(this.master);
+      const nodes: AudioNode[] = [source, band, body, bodyGain, gain];
+      source.onended = () => { for (const n of nodes) n.disconnect(); };
+      source.start(now);
+      this.carve = { source, nodes, band, gain };
+    }
+    this.note('carve');
+    const c = this.carve;
+    // Quick, so each turn's swish comes and goes with the edge.
+    c.gain.gain.setTargetAtTime(v.gain, now, 0.05);
+    c.band.frequency.setTargetAtTime(v.hiss, now, 0.08);
+    c.band.Q.setTargetAtTime(v.q, now, 0.08);
+  }
+
   /** The river in its gorge: a low roar and the hiss of white water over it, as loud as it is near. 0 shuts it off. */
   setRiver(level: number): void {
     const ctx = this.ctx;
@@ -176,6 +229,7 @@ export class Sound {
       source.start(now);
       this.river = { source, gain, level: 0 };
     }
+    this.note('river');
     const want = RIVER_SOUND.gain * Math.min(1, level);
     if (Math.abs(want - this.river.level) < 0.002) return;
     this.river.level = want;
@@ -375,7 +429,7 @@ export class Sound {
   }
 
   /** The storm's wind on the Snowcat Night: a roar with a howl in it, and gusts; a moan from inside the cab. 0 shuts it off. */
-  setStormWind(windKmh: number, cab = false): void {
+  setStormWind(windKmh: number, cab = false, shelter = 0): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.noise) return;
     const now = ctx.currentTime;
@@ -432,7 +486,7 @@ export class Sound {
     }
     this.note(cab ? 'storm-wind-cab' : 'storm-wind');
     const w = this.storm;
-    const v = stormVoice(windKmh, cab);
+    const v = stormVoice(windKmh, cab, shelter);
     w.roar.gain.setTargetAtTime(v.roar, now, 0.5);
     w.roarTone.frequency.setTargetAtTime(v.roarTone, now, 0.5);
     w.howl.frequency.setTargetAtTime(v.howl, now, 0.5);

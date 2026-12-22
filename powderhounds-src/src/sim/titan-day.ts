@@ -120,8 +120,8 @@ export function titanSky(run: number, t: number): HeliSky {
   const second = run >= 2;
   const wind = second ? TITAN_DAY.wind.later : TITAN_DAY.wind.dawn - Math.min(4, t / 240);
   return second
-    ? { label: 'Clear, the wind dropping', windKmh: wind, visibility: 0.97, ceiling: 9800, snowRate: 0, cloudCover: 0.12 }
-    : { label: 'First light, wind on the summit', windKmh: wind, visibility: 0.95, ceiling: 9600, snowRate: 0.02, cloudCover: 0.2 };
+    ? { label: 'Light snow, the wind dropping', windKmh: wind, visibility: 0.95, ceiling: 9800, snowRate: 0.1, cloudCover: 0.35 }
+    : { label: 'First light, light snow, wind on the summit', windKmh: wind, visibility: 0.93, ceiling: 9600, snowRate: 0.16, cloudCover: 0.4 };
 }
 
 /** The wind a Titan pad feels, as a Wild Mountain landing zone does: the ridge wind on the summit, a share lower. */

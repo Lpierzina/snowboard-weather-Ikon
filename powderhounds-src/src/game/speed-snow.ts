@@ -26,6 +26,12 @@ export const SPEED_SNOW = {
   swing: 0.55,
 } as const;
 
+/**
+ * On Titan Mountain the same snow rushes past the Lead on skis: it comes in from `from` and is all there by `to`,
+ * in world units a second, and `top` counts as the sled's top speed does on the road.
+ */
+export const TITAN_SPEED_SNOW = { from: 105, to: 190, top: 230 } as const;
+
 export interface SpeedSnowInput {
   /** The sled's speed as a share of its top speed, 0..1. */
   pace: number;
