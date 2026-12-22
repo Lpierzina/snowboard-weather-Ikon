@@ -722,6 +722,61 @@ describe('Titan Mountain: the day', () => {
     expect(hd.hunt?.goal).toBe(35);
   }, 120_000);
 
+  it('Tomas slows only for the hero camera: a matched jump is cheered not eased, a replayed landing eases him, an epic crash has him wait', () => {
+    const sim = toBoard();
+    const hd = sim.hd;
+    const s = sim.state;
+    dropAt(sim, 'glacier-col-lz');
+    const run = hd.tomas!;
+    const line = TITAN_LINES.find((l) => l.id === hd.titan?.line)!.line;
+    const cue = (out: object, was: object): void => (sim as unknown as { cueReplay(o: object, w: object): void }).cueReplay(out, was);
+    // The Lead stays at the top while he rides away and airs the first thing on his line.
+    expect(stepFor(sim, 200, () => run.jumps.length > 0)).toBe(true);
+    // One of his matched: counted and cheered, and he rides on at his pace.
+    s.control.moxie.lastLeap = run.jumps[0].id;
+    sim.step(1 / 60);
+    expect(run.matched).toHaveLength(1);
+    expect(run.easeLeft).toBe(0);
+    expect(s.tomas.status).toMatch(/Riding fast/);
+    // A landing the hero camera replays: he saw it, and eases off.
+    for (let i = 0; i < 40 && !hd.replay; i++) cue({ tumbled: false, landing: { quality: 'clean', feature: 'none', height: 20 }, trick: null }, { speed: 60, air: 1 });
+    expect(hd.replay?.kind).toBe('jump');
+    expect(run.easeLeft).toBeGreaterThan(0);
+    expect(s.radio.some((m) => m.from === 'Tomas' && /saw that/.test(m.text))).toBe(true);
+    expect(stepFor(sim, 5, () => !!hd.replay?.on)).toBe(true);
+    expect(sim.skipReplay()).toBe(true);
+    expect(stepFor(sim, 10, () => run.easeLeft === 0)).toBe(true);
+    // An epic crash, replayed: he pulls up and waits while the Lead is down, and rides on once they are going again.
+    for (let i = 0; i < 40 && !hd.tumble; i++) cue({ tumbled: true, landing: null }, { speed: 130, air: 0 });
+    expect(hd.replay?.kind).toBe('crash');
+    expect(run.waitLeft).toBeGreaterThan(0);
+    expect(s.radio.some((m) => m.from === 'Tomas' && /I’ll wait/.test(m.text))).toBe(true);
+    let stoppedAt: number | null = null;
+    let crept = 0;
+    let resumed = false;
+    for (let i = 0; i < 60 * 12 && !resumed; i++) {
+      if (hd.replay?.on) sim.skipReplay();
+      const ride = s.player.ride;
+      const up = !hd.tumble && !!ride && ride.down <= 0;
+      if (up) sim.setMoveInput(normalize(sub(pointAlong(line, closestPointOnPolyline(s.player.pos, line).along + 200), s.player.pos)), { carve: null, tuck: 1 } as never);
+      const from = { ...hd.guests[0].pos };
+      sim.step(1 / 60);
+      if (!up) {
+        if (stoppedAt === null && hd.guests[0].speed < 1) stoppedAt = i / 60;
+        else if (stoppedAt !== null) crept += dist(from, hd.guests[0].pos);
+        expect(run.waitLeft, `waiting at ${(i / 60).toFixed(2)} s, the Lead still down`).toBeGreaterThan(0);
+      }
+      resumed = run.waitLeft === 0;
+    }
+    expect(stoppedAt).not.toBeNull();
+    expect(stoppedAt!).toBeLessThan(2);
+    expect(crept).toBeLessThan(5);
+    expect(resumed).toBe(true);
+    expect((s.player.ride?.speed ?? 0)).toBeGreaterThanOrEqual(TITAN_DAY.crashWait.moving);
+    expect(s.radio.some((m) => m.from === 'Tomas' && /There you go/.test(m.text))).toBe(true);
+    expect(stepFor(sim, 3, () => hd.guests[0].speed > 10)).toBe(true);
+  }, 60_000);
+
   it('makes Tomas faster on the second run, and Moxie’s count bigger in less time', () => {
     const [one, two] = [titanRun(1), titanRun(2)];
     expect(one).toMatchObject({ goal: 30, seconds: 600 });

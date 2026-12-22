@@ -91,7 +91,7 @@ export function titanChase(app: App, sim: HeliDropSim): string {
       : run.leadAt !== null ? 'The Lead is at the snowcat'
         : late !== null ? `Tomas is at the snowcat · ${late.toFixed(1)} s ago` : gapText(run.gap ?? 0);
     const ok = run.startedAt === null || (late !== null ? late <= TOMAS.keepUp : (run.gap ?? 0) <= TOMAS.keepUp);
-    const ease = run.easeLeft > 0 && !there ? ' <span class="chip chip--open">Tomas easing off for you</span>' : '';
+    const ease = there ? '' : run.waitLeft > 0 ? ' <span class="chip chip--open">Tomas waiting for you</span>' : run.easeLeft > 0 ? ' <span class="chip chip--open">Tomas easing off for you</span>' : '';
     out.push(`<div class="heli__keepup" role="status" data-keep-up="${ok}" data-titan-chase>
       <p class="heli__gap"><b>${esc(head)}</b> · ${esc(t.lineName ?? '')}</p>
       <p>Run ${t.run}${t.run === 1 && t.attempt > 1 ? ` (try ${t.attempt})` : ''} · his jumps matched <b>${run.matched.length}</b> of ${run.jumps.length}${ease}</p>

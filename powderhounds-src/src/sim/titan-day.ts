@@ -40,6 +40,11 @@ export const TITAN_DAY = {
     // The third, for a second run with both missions done: the copter to the Summit, open at last, and her 35 again.
     { goal: 35, seconds: 480, pace: 1.25, tuck: 1.1 },
   ],
+  /**
+   * Tomas on Titan Mountain eases off only for what the hero camera shows: a landing it replays, and an epic crash,
+   * after which he pulls up and waits until the Lead is riding again at `moving` or faster, `max` seconds at most.
+   */
+  crashWait: { max: 30, moving: 6 },
   /** The last run of the day is the Summit's alone, by copter: the other pads have had their turn. */
   finale: { run: 3, pad: 'titan-summit-lz' as const },
   /**

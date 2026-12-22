@@ -2514,6 +2514,7 @@ export class HeliDropSim extends MissionSim {
       const words: Record<typeof kind, string> = { cartwheel: 'Cartwheel', tomahawk: 'Tomahawk', barrel: 'Barrel roll', 'yard-sale': 'Yard sale' };
       hd.replay = { id: ++hd.replays.played, kind: 'crash', what: `${words[kind]} at ${kmh(was.speed)} km/h`, wait: R.crash.seconds + R.crash.after, on: false, length: replayLength(clip, 'crash'), left: replayLength(clip, 'crash'), clip, ...shot };
       this.log('tour', `The Lead went down at ${kmh(was.speed)} km/h: a ${words[kind].toLowerCase()}.`);
+      this.tomasSeesReplay('crash');
       return;
     }
     const landing = out.landing;
@@ -2528,6 +2529,25 @@ export class HeliDropSim extends MissionSim {
     const shot = roll.shot;
     const what = brought && out.trick ? `${out.trick.name}${feature ? ` off ${feature.name}` : ''}` : feature ? `Off ${feature.name}` : 'Big air';
     hd.replay = { id: ++hd.replays.played, kind: 'jump', what, wait: R.hero.wait, on: false, length: replayLength(clip, 'jump'), left: replayLength(clip, 'jump'), clip, ...shot };
+    this.tomasSeesReplay('jump');
+  }
+
+  /**
+   * On Titan Mountain Tomas slows for the Lead only for what the hero camera shows: a landing it replays has him ease
+   * off, and an epic crash has him pull up and wait, if he is ahead and still riding to the snowcat.
+   */
+  private tomasSeesReplay(kind: 'jump' | 'crash'): void {
+    const run = this.hd.tomas;
+    if (!this.titanDay || !run || run.startedAt === null || run.tomasAt !== null) return;
+    if (kind === 'jump') {
+      run.easeLeft = Math.max(run.easeLeft, TOMAS.ease.seconds);
+      this.say('Tomas', 'Huge! I saw that one. Okay, I’ll ease off a bit.', 'good');
+      return;
+    }
+    if (run.gapUnits <= 0) return;
+    run.waitLeft = TITAN_DAY.crashWait.max;
+    run.easeLeft = 0;
+    this.say('Tomas', 'Whoa! Epic wipeout! I’ll wait: shake it off.', 'info');
   }
 
   /** A replay asked for comes on once its wait is up; it goes if the Lead is not the one being played. */
@@ -4395,6 +4415,16 @@ export class HeliDropSim extends MissionSim {
     if (run.tomasAt === null) recordProgress(run, now, at);
     run.easeLeft = Math.max(0, run.easeLeft - dt);
     const done = run.tomasAt !== null;
+    if (run.waitLeft > 0) {
+      run.waitLeft = done ? 0 : Math.max(0, run.waitLeft - dt);
+      const lead = s.player.ride;
+      const going = !this.hd.tumble && !!lead && lead.down <= 0 && lead.speed >= TITAN_DAY.crashWait.moving;
+      if (going || run.waitLeft === 0) {
+        run.waitLeft = 0;
+        if (!done) this.say('Tomas', 'There you go! Let’s ride!', 'good');
+      }
+    }
+    const waiting = run.waitLeft > 0;
     // At the copter he pulls up beside it, uphill of the disc, and waits. On Titan Mountain, beside the snowcat.
     const spot = this.titanDay ? add(TITAN_FINISH.pos, { x: -40, y: -50 }) : add(LANDING_ZONES['valley-lz'].pos, { x: -40, y: -60 });
     const end = lineLength(line.line);
@@ -4446,7 +4476,7 @@ export class HeliDropSim extends MissionSim {
     if (!jump && !ride.air && !done) aim = wayAround(ride.pos, aim);
     const lip = jump && feature?.mogul && !ride.air ? featureCoordinates(feature, ride.pos).along : null;
     const pop = lip !== null && lip > -(ride.speed * Math.max(dt, 1 / 60) + 2) && lip < 0;
-    const stopped = done && dist(g.pos, spot) < 40;
+    const stopped = (done && dist(g.pos, spot) < 40) || waiting;
     if (this.tomasSkate && !stopped) {
       // Skating it out across a flat, as any expert does, until the snow tips down again.
       if (dist(this.tomasSkate, g.pos) < 6 || dist(aim, this.tomasSkate) > 8) this.tomasSkate = aim;
@@ -4615,12 +4645,13 @@ export class HeliDropSim extends MissionSim {
     if (!his || run.matched.some((m) => m.id === id)) return;
     run.matched.push({ id, name: his.name, by, at: this.state.clock.shift });
     const mogul = !!featureById(id)?.mogul;
-    if (run.tomasAt === null) run.easeLeft = Math.max(run.easeLeft, mogul ? TOMAS.ease.mogul : TOMAS.ease.seconds);
+    // On Titan Mountain he slows only for the hero camera (tomasSeesReplay); a matched jump is counted and cheered.
+    if (run.tomasAt === null && !this.titanDay) run.easeLeft = Math.max(run.easeLeft, mogul ? TOMAS.ease.mogul : TOMAS.ease.seconds);
     const named = run.matched.filter((m) => !featureById(m.id)?.mogul).length;
     if (!mogul) this.say('Tomas', TOMAS_CHEERS[(named - 1) % TOMAS_CHEERS.length](his.name, by), 'good');
     // Whoever is played is "you"; the other one is named.
     const who = by === 'moxie' ? (this.state.control.owner === 'moxie' ? 'You (Moxie) matched' : 'Moxie matched') : this.state.control.owner === 'moxie' ? 'The Lead matched' : 'You matched';
-    this.toast(`${who} Tomas off ${his.name}: he eases off`, 'good');
+    this.toast(`${who} Tomas off ${his.name}${this.titanDay ? '' : ': he eases off'}`, 'good');
     this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.5 });
   }
 
@@ -4648,7 +4679,7 @@ export class HeliDropSim extends MissionSim {
     const g = hd.guests[0];
     s.tomas.status = run.startedAt === null ? 'On the bench, about to drop in'
       : run.tomasAt !== null ? (this.titanDay ? 'At the snowcat' : 'At the copter')
-        : `${run.easeLeft > 0 ? 'Easing off for you' : 'Riding fast'} · ${metresText(Math.max(0, dist(g.pos, s.player.pos)))} away`;
+        : `${run.waitLeft > 0 ? 'Pulled up, waiting for you' : run.easeLeft > 0 ? 'Easing off for you' : 'Riding fast'} · ${metresText(Math.max(0, dist(g.pos, s.player.pos)))} away`;
     if (run.leadAt === null && this.atFinish(s.player.pos)) {
       run.leadAt = now;
       if (run.tomasAt === null) this.say('Lead', this.titanDay ? 'Snowcat! Where are you, Tomas?' : 'Copter! Where are you, Tomas?', 'good');

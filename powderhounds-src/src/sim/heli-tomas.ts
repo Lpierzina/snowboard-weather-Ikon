@@ -157,8 +157,12 @@ export interface TomasRun {
   jumps: { id: string; name: string; at: number }[];
   /** His jumps the Lead or Moxie hit after him: each one once. */
   matched: { id: string; name: string; by: 'lead' | 'moxie'; at: number }[];
-  /** Seconds left of easing off after a matched jump. */
+  /**
+   * Seconds left of easing off: after a matched jump; on Titan Mountain only after a landing the hero camera replays.
+   */
   easeLeft: number;
+  /** On Titan Mountain, after an epic crash the camera replays: seconds he will still wait, pulled up, for the Lead. */
+  waitLeft: number;
   /** How far behind him the Lead is: seconds (negative ahead of him) and metres along his line. */
   gap: number | null;
   gapUnits: number;
@@ -179,7 +183,7 @@ export interface TomasResult {
 }
 
 export function newTomasRun(lap: number, line: TomasLine): TomasRun {
-  return { lap, line: line.id, name: line.name, startedAt: null, along: 0, history: [], jumps: [], matched: [], easeLeft: 0, gap: null, gapUnits: 0, tomasAt: null, leadAt: null, result: null };
+  return { lap, line: line.id, name: line.name, startedAt: null, along: 0, history: [], jumps: [], matched: [], easeLeft: 0, waitLeft: 0, gap: null, gapUnits: 0, tomasAt: null, leadAt: null, result: null };
 }
 
 /** Note how far he has got, when. Only progress is kept: the time he first got to each stretch. */
