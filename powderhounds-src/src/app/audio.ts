@@ -44,7 +44,9 @@ export type SoundName =
   | 'car-shout'
   | 'hazard-on'
   | 'hazard-off'
-  | 'plunge';
+  | 'plunge'
+  | 'buckle'
+  | 'clink';
 
 export class Sound {
   enabled = true;
@@ -724,6 +726,18 @@ export class Sound {
       case 'radio':
         this.hiss(0.09, 2400, 1800, 0.18);
         this.tone(1250, 1250, 0.07, 'sine', 0.12, 0.08);
+        break;
+      case 'buckle':
+        // A harness buckle: the tongue goes in with a scrape and latches with a sharp metal click.
+        this.hiss(0.05, 5200, 3000, 0.12);
+        this.tone(2600, 2100, 0.025, 'square', 0.16, 0.06);
+        this.tone(1700, 1500, 0.04, 'triangle', 0.14, 0.075);
+        break;
+      case 'clink':
+        // Two glasses touched together: a bright ring with a short shimmer after it.
+        this.tone(2350, 2330, 0.32, 'sine', 0.14);
+        this.tone(3520, 3490, 0.22, 'sine', 0.08, 0.005);
+        this.tone(2410, 2400, 0.26, 'sine', 0.07, 0.03);
         break;
       case 'bark':
         this.tone(420, 250, 0.11, 'sawtooth', 0.4);

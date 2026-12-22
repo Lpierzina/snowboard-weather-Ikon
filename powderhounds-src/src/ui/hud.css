@@ -1739,6 +1739,32 @@ button:focus-visible {
 .heli__guest.is-here {
   outline-offset: -2px;
 }
+.heli__comms {
+  padding-left: 6px;
+  border-left: 3px solid #ffb02e;
+  font-style: italic;
+}
+.heli__comms-tag {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #ffb02e;
+  color: #1b2233;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+.heli__brief {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 4px solid #49d6c4;
+  background: rgba(73, 214, 196, 0.14);
+}
+.heli__brief p {
+  margin: 3px 0 0;
+  font-weight: 700;
+}
 .heli__warn {
   margin: 4px 0;
   padding: 4px 6px;

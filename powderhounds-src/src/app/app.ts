@@ -852,6 +852,9 @@ export class App {
       case 'titan-skip-drive': result = sim.skipTitanDrive(); break;
       case 'titan-ski': result = sim.skiFromLodge(); closes = true; break;
       case 'titan-fly': result = sim.flyFromLodge(); closes = true; break;
+      case 'titan-lunch': result = sim.lunchAtApres(); break;
+      case 'titan-regroup-skip': result = sim.skipTitanRegroup(); break;
+      case 'titan-onward': result = sim.titanOnward(a === 'fly' ? 'fly' : 'cat'); closes = true; break;
       case 'cat-blade': result = sim.toggleCatBlade(); break;
       case 'switch': this.switchCharacter(); this.padHud = false; return;
       default: return;
@@ -2089,6 +2092,10 @@ export class App {
         if (event.cue === 'handover') this.cue('tomas');
         break;
       }
+      case 'titan':
+        // Titan Mountain's scenes: the headsets keying up, the harness buckles, the glasses at lunch.
+        this.sound.play(event.cue === 'intercom' ? 'radio' : event.cue === 'buckle' ? 'buckle' : 'clink');
+        break;
       case 'vehicle':
         if (event.what === 'mount' || event.what === 'cat-called') this.sound.play('engine');
         if (event.what === 'heli-called' || event.what === 'heli-landed' || event.what === 'heli-departed') this.sound.play('rotor');
