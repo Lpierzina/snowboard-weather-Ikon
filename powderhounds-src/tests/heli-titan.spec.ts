@@ -296,7 +296,8 @@ describe('Titan Mountain: the day', () => {
     for (const k of tricks) expect(k.landing).not.toBe('fall');
     stepFor(sim, 120, () => sim.hd.tomas?.result != null);
     expect(sim.hd.tomas?.result?.keptUp).toBe(true);
-    // A whole run down the Flutes, as the next one: near five seconds alone, more with the rest of the suite.
+    // A whole run down the Flutes: near five seconds alone, more with the rest of the suite. Every test here that
+    // rides a run down a line has the same limit.
   }, 30_000);
 
   it('A at a toe of the spines is not braked for: on Titan the Lead goes into it as fast as they ride the landing away', () => {
@@ -321,7 +322,7 @@ describe('Titan Mountain: the day', () => {
     const tricks = sim.hd.freeride.leadership.tricks.filter((k) => k.feature === 'the spines');
     expect(tricks.length).toBe(lead.length);
     for (const k of tricks) expect(k.landing).not.toBe('fall');
-  });
+  }, 30_000);
 
   it('with no trick at all, the Lead flat out still rides away from every toe, on the Flutes and the Keyhole', () => {
     for (const pad of ['west-shoulder-lz', 'glacier-col-lz'] as const) {
@@ -354,7 +355,7 @@ describe('Titan Mountain: the day', () => {
     expect(sim.state.radio.some((m) => m.from === 'Tomas' && /Cat Road Berm/.test(m.text))).toBe(true);
     stepFor(sim, 120, () => sim.hd.tomas?.result != null);
     expect(sim.hd.tomas?.result?.keptUp).toBe(true);
-  });
+  }, 30_000);
 
   it('out of the lodge, the Cathedral goes off the berm first, back down into the trees', () => {
     const sim = toBoard();
@@ -367,7 +368,7 @@ describe('Titan Mountain: the day', () => {
     expect(run.matched.some((m) => m.id === BERM && m.by === 'lead')).toBe(true);
     expect(sim.hd.freeride.leadership.tricks.some((k) => k.feature === 'Cat Road Berm' && k.landing !== 'fall')).toBe(true);
     expect(fell(sim, 'Tomas')).toBe(0);
-  });
+  }, 30_000);
 
   it('Moxie at the Lead’s heel leaps the berm too, and comes down on the fill below it, not a dive into it', () => {
     const sim = toBoard();
@@ -395,7 +396,7 @@ describe('Titan Mountain: the day', () => {
     expect(log.moxieGaps.length).toBeGreaterThan(30);
     const sorted = [...log.moxieGaps].sort((a, b) => a - b);
     expect(sorted[Math.floor(sorted.length / 2)]).toBeLessThan(TITAN_DAY.leash);
-  });
+  }, 30_000);
 
   it('hands the player Moxie at the snowcat when her count is still to make, and prompts the switch when time runs short', () => {
     const sim = toBoard();
@@ -414,7 +415,7 @@ describe('Titan Mountain: the day', () => {
     expect(stepFor(sim, 20, () => sim.state.control.owner === 'moxie')).toBe(true);
     expect(sim.hd.titan?.handed).toBe(true);
     expect(sim.state.radio.some((m) => m.from === 'Lead' && /Your turn, Moxie/.test(m.text))).toBe(true);
-  });
+  }, 30_000);
 
   for (const second of ['ski', 'fly'] as const) {
     it(`the whole day: both missions, the snowcat up the road plowing, then ${second === 'ski' ? 'ski off the lodge' : 'fly to the top again'}, a faster Tomas, and home`, () => {
@@ -429,20 +430,39 @@ describe('Titan Mountain: the day', () => {
       expect(hd.titan?.last?.treed).toBe(30);
       // Moxie runs back to the Lead before anyone goes anywhere.
       expect(stepFor(sim, 60, () => sim.checkContinue() === null)).toBe(true);
-      expectOk(sim.continueFromCompletion(), 'into the snowcat');
-      // The Lead at the sticks, Tomas and Moxie in the back; Kai flies up to meet it.
+      // Then they wait at the foot for the player's choice, however long it takes: nobody climbs into the copter on
+      // the pad beside them until the copter is chosen.
+      const lead = { ...s.player.pos };
+      for (let i = 0; i < 60 * 30; i++) {
+        sim.step(1 / 60);
+        expect(hd.leadAboard || hd.moxieAboard || hd.guests[0].mode === 'seated' || hd.guests[0].mode === 'boarding', `aboard at ${(i / 60).toFixed(1)} s`).toBe(false);
+      }
+      expect(dist(s.player.pos, lead)).toBeLessThan(1);
+      expect(hd.stage).toBe('complete');
+      if (second === 'ski') expectOk(sim.continueFromCompletion(), 'into the snowcat');
+      else expectOk(sim.titanOnward('cat'), 'into the snowcat');
+      // The Lead at the sticks, Tomas and Moxie in the back; Kai flies up alone to meet it.
       expect(hd.stage).toBe('cat-up');
       expect(s.control.owner).toBe('lead');
       expect(s.player.mode).toBe('snowcat');
       expect(s.moxie.aboard).toBe(true);
+      expect(hd.leadAboard).toBe(false);
+      expect(hd.moxieAboard).toBe(false);
+      expect(hd.heli.seats.every((x) => x === null)).toBe(true);
+      expect(s.tomas.status).toBe('In the back of the snowcat');
       expect(hd.heli.dest).toBe('Lodge Helipad');
-      // Driving by hand, blade down, plows the road; blade up just drives it.
+      // Driving by hand, blade down, plows the road; blade up just drives it. The Lead and the two in the back go
+      // with the snowcat, not with Kai.
       const from = { ...s.cat.pos };
       for (let i = 0; i < 600; i++) {
         sim.setSnowcatInput({ throttle: 1, brake: 0, steer: 0 });
         sim.step(1 / 60);
       }
       expect(dist(s.cat.pos, from)).toBeGreaterThan(60);
+      expect(dist(s.player.pos, s.cat.pos)).toBeLessThan(1);
+      expect(dist(s.moxie.pos, s.cat.pos)).toBeLessThan(1);
+      expect(dist(hd.guests[0].pos, s.cat.pos)).toBeLessThan(1);
+      expect(hd.heli.phase).not.toBe('parked');
       expect(s.cat.status).toMatch(/Plowing the road, blade down/);
       expect(plowedShare(hd.titan!.cat!)).toBeGreaterThan(0);
       expectOk(sim.toggleCatBlade(), 'blade up');
@@ -453,6 +473,7 @@ describe('Titan Mountain: the day', () => {
       expect(hd.stage).toBe('lodge');
       expect(dist(s.cat.pos, TITAN_CAT.park)).toBeLessThanOrEqual(TITAN_CAT.reach);
       expect(s.cat.state).toBe('parked');
+      expect(s.tomas.status).toBe('At Titan Lodge');
       expect(plowedShare(hd.titan!.cat!)).toBeGreaterThan(0.8);
       if (second === 'ski') {
         // A break first: lunch on the Après patio, the two of them at the table and Moxie at their feet, then out.

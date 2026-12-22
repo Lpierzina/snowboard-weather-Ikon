@@ -3833,6 +3833,13 @@ export class HeliDropSim extends MissionSim {
     return null;
   }
 
+  /** At the foot after a first run with both missions done, waiting on the player: the snowcat or the copter. */
+  private titanChoosing(): boolean {
+    const hd = this.hd;
+    const t = hd.titan;
+    return !!t && hd.stage === 'complete' && !!hd.completion && t.run === 1 && !!t.last?.done;
+  }
+
   titanOnward(by: 'cat' | 'fly'): Result {
     const reason = this.checkTitanOnward(by);
     if (reason) return no(reason);
@@ -3905,6 +3912,8 @@ export class HeliDropSim extends MissionSim {
     const t = hd.titan as TitanDayState;
     // The Lead drives: whoever was being played, the controls are the Lead's at the sticks.
     this.reclaimLeadForTransition(s.control.owner === 'moxie');
+    // Nobody is left in the aircraft: Kai flies up to the lodge alone, and the three of them go in the snowcat.
+    this.outOfAircraft();
     t.cat = newTitanCat(this.scenario.seed, t.attempt);
     t.scene = titanScene('snowcat');
     hd.stage = 'cat-up';
@@ -3912,9 +3921,28 @@ export class HeliDropSim extends MissionSim {
     const next = titanRoadPoint(160);
     this.seatCat(at, Math.atan2(next.y - at.y, next.x - at.x));
     s.cat.status = 'At the yard at the foot of Titan Mountain, engine running';
+    s.tomas.status = 'In the back of the snowcat';
     this.titanAutoDrive = false;
     this.planToTitanLodge();
     this.log('crew', 'Into the snowcat at the foot of Titan Mountain: up the road to the lodge.');
+  }
+
+  /** The Lead, Moxie and the guests out of their seats in the aircraft, wherever it is. */
+  private outOfAircraft(): void {
+    const hd = this.hd;
+    if (hd.leadAboard) {
+      hd.leadAboard = false;
+      hd.heli.seats[SEAT.lead] = null;
+    }
+    if (hd.moxieAboard) {
+      hd.moxieAboard = false;
+      hd.heli.seats[SEAT.moxie] = null;
+    }
+    for (const g of this.activeGuests()) {
+      if (g.seat === null) continue;
+      hd.heli.seats[g.seat] = null;
+      g.seat = null;
+    }
   }
 
   /** Drives itself up the road while the picture catches up: the skip of the drive. */
@@ -4010,6 +4038,7 @@ export class HeliDropSim extends MissionSim {
     this.emit({ kind: 'snowcat', cue: 'parked', at: { ...s.cat.pos }, strength: 1 });
     s.cat.state = 'parked';
     s.cat.status = 'Parked by the snowcat barn at Titan Lodge';
+    s.tomas.status = 'At Titan Lodge';
     s.player.mode = 'foot';
     s.player.ride = null;
     s.player.pos = nearestClear(add(TITAN_CAT.park, { x: -40, y: 50 }));
@@ -8275,8 +8304,9 @@ export class HeliDropSim extends MissionSim {
         break;
       case 'complete':
         // On Titan Mountain Moxie runs back to the Lead at the foot first; nobody boards anything until she is there.
+        // Then, with the way on the player's to choose, they wait at the foot: only the copter to the top boards them.
         if (hd.titan?.regroup) this.stepTitanRegroup(dt);
-        else this.stepBoarding(dt);
+        else if (!this.titanChoosing()) this.stepBoarding(dt);
         if (this.moxieDay) this.stepHunt(dt);
         break;
       case 'return-flight':

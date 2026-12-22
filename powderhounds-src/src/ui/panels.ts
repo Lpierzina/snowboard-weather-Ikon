@@ -322,7 +322,7 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
   const moxieClass = m.state === 'alert' ? 'member--alert' : m.state === 'clue' || m.state === 'interest' ? 'member--clue' : m.state === 'recovering' ? 'member--rest' : '';
   const stateIcon = m.state === 'alert' ? '<span class="badge badge--alert">!</span>' : m.state === 'clue' || m.state === 'interest' ? '<span class="badge badge--clue">?</span>' : m.state === 'recovering' ? '<span class="badge badge--rest">z</span>' : '';
   // In the patrol shuttle she is aboard with her handler, not with a patient, and her cue says where she is.
-  const cue = dog ? (m.state === 'alert' ? m.cue : GAIT_WORD[s.control.moxie.gait]) : m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard && s.heliDrop?.cat ? 'In the back of the snowcat' : m.aboard && s.player.mode !== 'snowmobile' ? 'Riding with the patient' : m.cue;
+  const cue = dog ? (m.state === 'alert' ? m.cue : GAIT_WORD[s.control.moxie.gait]) : m.shuttle ? m.cue : m.state === 'recovering' ? `Recovering: ${Math.ceil(m.recoverIn)} s` : m.aboard && (s.heliDrop?.cat || s.player.mode === 'snowcat') ? 'In the back of the snowcat' : m.aboard && s.player.mode !== 'snowmobile' ? 'Riding with the patient' : m.cue;
   const moxie = member('moxie', 'moxie', dog ? 'Moxie (you)' : 'Moxie', cue, bar(m.stamina / 100, m.stamina < 30 ? 'bar--low' : 'bar--teal', 'Stamina') + stateIcon, moxieClass);
 
   const tomas = member('tomas', 'tomas', 'Tomas', s.tomas.status);
