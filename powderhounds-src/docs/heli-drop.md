@@ -573,7 +573,7 @@ Choose **Titan Mountain** on the scenario board (seed `HELI-DROP-TITAN`). It is 
 
 - **The top third is Alaska.** Spines of snow run down from the summit with channels between them. Its cliff bands go from small to large (`TITAN_BANDS`, `TITAN_CLIFFS` in `src/sim/titan-hazards.ts`). The mean fall-line pitch up there is more than twice the pitch below it.
 - **The forest starts about a third of the way down** (`titanTreeline`, at about 0.33 of the height). It is timber like the Wild Mountain's, with four **glades** (`TITAN_GLADES`) where the trees are less than half as dense and the tall old growth stands. A rider skis through the gaps and under the canopy.
-- **Tree wells.** Small and medium spruce in the timber hold a well; the big old trees, the brush and the krummholz do not (`hasWell`). None is within 46 of one of Tomas's lines (see [The backcountry off his lines](#the-backcountry-off-his-lines)). The HUD warns of a well ahead. Riding into one holds the Lead for 3.2 s of digging out, beside the tree.
+- **Tree wells.** Small and medium spruce in the timber hold a well; the big old trees, the brush and the krummholz do not (`hasWell`). None is within 46 of one of Tomas's lines (see [The backcountry off his lines](#the-backcountry-off-his-lines)). The HUD warns of a well ahead. Riding into one puts the Lead in to the shoulders, and nobody gets out of one alone (see [Stuck in a tree well](#stuck-in-a-tree-well)).
 - **The creek** starts as a trickle at the top of the forest and drains out through it, growing to a stream at the foot (`TITAN_CREEK`, `creekHalf`). Its banks are lined with brush and downfall. Where a line crosses it there is a snow bridge (`SNOW_BRIDGES`). Off a bridge, the open water puts the Lead in for 4 s, climbing out on the near bank.
   - **It runs in a ditch** (`creekDitch`, `TITAN_CREEK.ditch`): the water lies 7 below its banks at the top of the forest and 17 at the foot, with 30-wide walls, then the ditch fades out onto the valley floor. Under a snow bridge the snow has filled it level (`bridgeFill`); it opens again just past the bridge's ends.
   - **A creek jump on each line** where it crosses (`TITAN_CREEK_LIPS`, `CREEK_JUMP`): a 4.2-high lip in the bridge snow on the uphill bank, 6 short of the water, facing down the line. Ride it with A for a trick. From 150 up it carries a rider clear of the water to the far bank. At every speed from 80 to 210 the landing is under a Titan fall, never in the water and never into a tree. Slower, riders land on the bridge.
@@ -670,8 +670,10 @@ Read the HUD's warning of a well ahead, brake, and hop the logs.
      - they stand clear of the basket's frame to load it;
      - they walk round the front of it, past the ski tips, to the door;
      - they are drawn stepping up on the skid and up into the doorway as they cross it (`boardStepAt` in `src/game/chase/titan-shot.ts`).
-   - Inside, Moxie lies on the floor between the Lead's boots and Tomas's, looking up at them, clear of the bench, the walls and the pilot's seat (`AIRCRAFT_CABIN.dog`). She is longer, tail to nose, than the cabin is wide, so turned to the door she went through its side.
-   - The belts click shut one at a time, Tomas, the Lead, then Moxie's harness, each with its own **buckle** sound. Then the door is shut.
+   - **The cabin is lined** just inside the hull: a headliner, walls and a floor, windows in both doors, and a real gap where the left door stands open (`src/game/chase/aircraft.ts`). The camera starts well inside it, clear of the walls, the roof and the floor.
+   - **They sit on the bench, not in it.** Three across in a narrow cabin, the Lead and Tomas take the **aboard** pose: knees and boots together, hands on the thighs, elbows in. `cabinSeat` places each from their own body: back on the backrest, then thighs on the cushion or boots on the floor, whichever is higher. The bench sits low and forward, where the roof clears Tomas's helmet, and the places are 7 either side of the middle, inside the curve of the floor.
+   - Moxie lies asleep straight down the middle of the floor, between their knees, clear of the bench, the walls and the pilot's seat (`AIRCRAFT_CABIN.dog`). She is longer, tail to nose, than the cabin is wide, so turned to the door she went through its side.
+   - The belts click shut one at a time, Tomas, the Lead, then Moxie's harness, each with its own **buckle** sound. Then the door slides shut over a second on Kai's word.
    - The Follow camera films it in three shots: by the basket, at the door, and inside the cabin looking at the bench (`boardShot` in `src/game/chase/titan-shot.ts`).
    - **Skip** puts everyone straight in their seats, belted, and skips the flight too, to the pad board.
 2. **The dawn flight.** At 6:21 (`TITAN_DAY.dawn`) Kai lifts off for Titan Mountain. Tomas talks over the headsets, and his lines are tagged **COMMS** on the panel:
@@ -680,11 +682,15 @@ Read the HUD's warning of a well ahead, brake, and hop the logs.
    - Then **THE DAY** card sets out the two missions.
    - **Skip** goes straight to the pad board.
 3. **The pad board.** In the hover over the face, the Lead picks any open pad and one of Tomas's two lines down from it, each a button on the pad's card with where it goes. The run's turn of the two is starred (`titanLineFrom`).
+   - **The flight in swings round the copter.** Once a pad is picked, the flight camera orbits the aircraft all the way down to it, rather than looking at its tail (`titanOrbit` in `src/sim/titan-day.ts`, the orbit in `src/game/chase/heli-shot.ts`). It eases in from where it was, goes round a full turn in about 18 seconds (slower with reduced motion), and rises and dips as it goes. It keeps the copter in the middle of the picture, over a ridge too, and eases back behind the nose as the aircraft sets down.
 4. **The reveal.** On a top pad, the group stands where they got out for 7.5 seconds (`TITAN_REVEAL`) while the camera takes in the face (`revealShot`):
    - it starts close behind the Lead, swings out over the fall line, drops below the pad and looks back up the face at the group, then comes in behind the Lead again;
    - the run and its clocks start only after that, with Tomas's count-down;
    - **Skip** cuts it short.
-5. **Run 1: chase Tomas to the snowcat at the foot.** The Lead has to be there within five seconds of him (the Keep Up rule), hitting his jumps and the drops he sends. Each one matched counts, and he eases off for it. Meanwhile Moxie trees **30 squirrels in 10 minutes**.
+5. **Run 1: chase Tomas to the snowcat at the foot.** The Lead has to be there within five seconds of him (the Keep Up rule), hitting his jumps and the drops he sends. Each one matched counts, and he cheers it. Meanwhile Moxie trees **30 squirrels in 10 minutes**.
+   - **Tomas slows only for the hero camera** (`tomasSeesReplay`). A matched jump no longer eases him off on Titan. A landing the hero camera replays does: *"Huge! I saw that one. Okay, I'll ease off a bit."*
+   - **An epic crash and he waits.** If the camera replays a crash and he is ahead of the Lead, he pulls up: *"Whoa! Epic wipeout! I'll wait: shake it off."* He waits, at most 30 s (`TITAN_DAY.crashWait`), until the Lead is up and riding again at 6 or more, then *"There you go! Let's ride!"* The crew card reads *Pulled up, waiting for you*, and the chase panel says *Tomas waiting for you*.
+   - Keep Up with Tomas on the Wild Mountain is unchanged: there he still eases off for every jump matched.
    - Played as the Lead, Moxie hunts close round the Lead all the way down (`TITAN_DAY.leash`, 240).
    - Most of her count is planted in the bottom 3,600 of the line (`TITAN_DAY.foot`), so a Lead who rides the top fast costs her nothing.
    - When her time runs short, the panel prompts **Play Moxie**. Once the Lead is down at the snowcat with her count still to make, the player is switched to Moxie automatically to finish it.
@@ -692,17 +698,32 @@ Read the HUD's warning of a well ahead, brake, and hop the logs.
    - From well up the mountain she comes down the line the run was skied at a flat-out 245 (`TITAN_DAY.runBack`). From nearby she comes in round the trunks.
    - Nothing moves until she is at the Lead's heel: the Follow camera runs with her, and the panel offers a **Skip** that puts her there.
    - She is never towed: when the party then goes to the aircraft, they skate across the snow together and wait a few steps back from the door while Tomas climbs in (`TITAN_DAY.skate` and `queue`).
-7. **The player's choice.** Tomas asks: *"Both done! Snowcat up to the lodge, or the copter back to the top? Your call."*
+7. **The player's choice, after every run.** Whether both missions were met or not, Tomas states the way on, and the panel offers three (`titanOnwardRow`, `checkTitanOnward`, `titanOnward`):
    - Until the player chooses, the three of them wait at the foot, however long that takes. Nobody climbs into the copter on the pad beside them (`titanChoosing`).
-   - **Snowcat to the lodge**: the snowcat waits in the yard at the foot from the start of each run. The Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad alone to meet it: anyone in the aircraft is out of it first (`outOfAircraft`).
-   - **Copter to the top**: Kai is on the pad at the foot. Everyone boards, and he flies them back to the pad board for run 2.
-8. **At the lodge**: **Ski down** from it (the other lodge line) or **Fly** to the top again (the pad board).
+   - **Snowcat to the lodge**: the snowcat waits in the yard at the foot from the start of each run. The Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad alone to meet it: anyone in the aircraft is out of it first (`outOfAircraft`). After a run short of both, the snowcat is still the player's, and another try is flown or skied from the lodge.
+   - **The copter for the next run**: another try after run 1 short of both, run 2 after run 1, or run 3 to the Summit after run 2 (see below). Kai is on the pad at the foot. Everyone boards, and he flies them to the pad board.
+   - **The copter home.** Everyone climbs in first: the rotor spools on the pad until the last of them is aboard (`boardingHome`). On the way home the crew card says where each is now: the Lead and Moxie *In the copter*, Tomas *In the copter, buckled in*.
+   - **Kai's fuel call.** When the tanks will not cover another lift and the flight home with the reserve left (`titanLowFuel`, the costs measured in `TITAN_DAY.fuel`: 60 for a lift from the foot, 41 from the lodge pad, 18 home), Kai radios the Lead: *"I'm low on fuel: not enough for the Summit and home. It's home now, or take the snowcat up to the lodge while I go and refuel, and I'll come back for you at the lodge pad."* The copter button is then refused with that reason, and the panel shows it.
+   - **Refuelling.** Take the snowcat and Kai flies out to the resort pad (`planTitanRefuel`), tops up to full, radios *"Topped up at the resort. Heading back for you: the lodge pad"*, and flies back to the lodge pad to meet the snowcat (`titanRefuelled`).
+8. **At the lodge**: **Ski down** from it (the other lodge line), **Fly to the top** (the pad board; **Fly to the Summit** for run 3), or **Fly home** (`flyHomeFromLodge`). A plan line says what the next run is. While Kai is away refuelling, flying waits for him to be back on the lodge pad.
    - **Lunch at the Après** is offered once a day. The Après Restaurant & Bar is a timber hall beside the lodge with a patio deck in front (`TITAN_APRES`).
    - The lunch is a 15-second cut-scene (`TITAN_LUNCH`): the Lead and Tomas sit across a patio table with a beer and a burger each, and the glasses clink. Moxie lies at their feet with a dog treat.
    - Then everyone is back out on the steps, and the choice to ski or fly is offered again.
-9. **Run 2**: Tomas is faster again (pace 1.25 against 1.1), and Moxie needs **35 in 8 minutes**. Then the flight home and the debrief.
+9. **Run 2**: Tomas is faster again (pace 1.25 against 1.1), and Moxie needs **35 in 8 minutes**.
+10. **Run 3: the Summit, open at last.** Both missions met on run 2 and the panel's heading is *BOTH MISSIONS DONE AGAIN — THE SUMMIT IS OPEN*. Run 3 is by copter only, from the foot or the lodge pad (`TITAN_DAY.finale`): the pad board offers only Titan Summit, with either of Tomas's two lines off it, and every other pad reads *run 3 is the Summit, open at last* (`titanPadsFor`). Tomas rides at pace 1.25, and Moxie must tree **35 squirrels in 8 minutes**. Then they fly home (*THE SUMMIT — TITAN MOUNTAIN THREE TIMES!*) and the debrief. Turn it down and they fly home after run 2.
 
-Fail run 1 and Kai offers another try, but only while the fuel covers the try and the flight home (`TITAN_DAY.fuel`). The Lead or Moxie can be played at any time.
+Fail run 1 and another try is offered by copter or from the lodge, as long as the fuel covers it (`titanNext`). A run after the first that falls short ends the day: the snowcat or the copter home. The Lead or Moxie can be played at any time.
+
+### Stuck in a tree well
+
+A Lead who rides into a small spruce's well is in it to the shoulders: in the Follow camera only their head and shoulders show over the snow, the skis or the board are under it, and in First-Person their eyes are just over it. Nobody gets out of one alone (`stepTitanStuck`, `stepTitanWell`, `tomasToWell`, `moxieToWell` in `src/sim/heli-drop.ts`; `TITAN_DAY.well`).
+
+1. **The call.** The Lead shouts *"Tree well! I'm stuck! Moxie! Tomas!"* and Tomas radios back *"Hold on, I'm coming back up to dig you out. Moxie, find the Lead!"* The panel's warning reads **TREE WELL** with what is needed now, and the prompt says *switch to Moxie to find the Lead*.
+2. **Moxie has to find them.** Played, run her to the Lead; on her own, she leaves her squirrels and noses in to them round the trunks. Within 26 of the Lead (`find`) she has them: she barks, *"Woof! Woof!"*, the Lead calls *"Good girl, Moxie!"*, and she stays by the well until they are out. Until she does, nobody is dug out, whoever else is there.
+3. **Tomas climbs back up.** He is out of his bindings and boot-packing back to the well at 22, faster from far off so the climb is never more than 25 s (`climb`, `climbMax`). From further off than 300, down at the snowcat say, his climb is taken up from 300 below the well, out of sight. The crew card counts the metres down.
+4. **He digs them out.** Beside the well, with Moxie's find in, he digs: 3.2 s of shovelling (`seconds`), drawn with the shovel and a shovelful of snow every 0.55 s. Then *"There. Out you come! Give those small spruce room."* and the Lead is on the snow beside the tree, and Tomas back on his skis and away down his line.
+
+Moxie's clock keeps running all the while: a well costs the time it takes. The Lead played as Moxie stays in the well too: they do not ride on out of it.
 
 ### Wind, snow and speed
 
