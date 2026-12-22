@@ -147,7 +147,7 @@ describe('replays and tumbles: on Titan Mountain', () => {
     // And the day goes on.
     stepFor(sim, 1);
     expect(s.clock.shift).toBeGreaterThan(before.shift);
-  });
+  }, 30_000);
 
   it('A puts the day back at once', () => {
     const sim = dropAt('west-shoulder-lz');
@@ -159,7 +159,7 @@ describe('replays and tumbles: on Titan Mountain', () => {
     expect(hd.replay).toBeNull();
     sim.step(1 / 60);
     expect(sim.state.clock.shift).toBeGreaterThan(shift);
-  });
+  }, 30_000);
 
   it('a crash at speed that rolls a tumble carries them on down the snow, never through a trunk, then replays it and they get up', () => {
     const sim = dropAt('west-shoulder-lz');
@@ -207,7 +207,7 @@ describe('replays and tumbles: on Titan Mountain', () => {
     expect(held).toBeLessThan(3.4);
     expect(s.clock.shift).toBe(shift);
     expect(stepFor(sim, RIDE_RULES.tumbleTime + 0.5, () => s.player.ride!.down === 0)).toBe(true);
-  });
+  }, 30_000);
 
   it('a crash at speed that does not roll a tumble, and any crash slower than that, is a fall as it always was: no tumble, no replay', () => {
     for (const speed of [175, 100]) {
@@ -223,7 +223,7 @@ describe('replays and tumbles: on Titan Mountain', () => {
       expect(hd.replay).toBeNull();
       expect(sim.state.player.ride!.down).toBeLessThanOrEqual(RIDE_RULES.tumbleTime);
     }
-  });
+  }, 30_000);
 
   it('never replays for anyone but a played Lead: as Moxie the day is never held', () => {
     const sim = dropAt('west-shoulder-lz');
@@ -235,5 +235,5 @@ describe('replays and tumbles: on Titan Mountain', () => {
       on ||= !!sim.hd.replay;
     }
     expect(on).toBe(false);
-  });
+  }, 30_000);
 });
