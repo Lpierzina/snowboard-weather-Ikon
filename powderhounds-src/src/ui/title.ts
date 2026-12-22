@@ -67,6 +67,12 @@ export class TitleScreen {
       if (app.title) this.button?.focus({ preventScroll: true });
     };
 
+    // The copy and Start Patrol are kept on the screen: the poster rises as far as they need (see fit).
+    const refit = (): void => this.fit();
+    window.addEventListener('resize', refit);
+    void document.fonts?.ready.then(refit);
+    requestAnimationFrame(refit);
+
     // The poster may have failed before this script ran, and a turned phone asks for the other file.
     const art = root.querySelector<HTMLImageElement>('.title__img');
     if (art) {
@@ -77,6 +83,25 @@ export class TitleScreen {
       art.addEventListener('load', () => missing(false));
       if (art.complete && art.naturalWidth === 0) missing(true);
     }
+  }
+
+  /**
+   * Lifts the poster, its lettering and the copy under it, as far as Start Patrol needs to stand a margin clear of the
+   * foot of the screen, and no further than a fifth of the poster. The strip it leaves at the foot is the poster's own
+   * snow, carried on (title.css). An upright phone, where the copy is laid out under the picture, is never lifted.
+   */
+  fit(): void {
+    const stage = this.root.querySelector<HTMLElement>('.title__stage');
+    const copy = this.root.querySelector<HTMLElement>('.title__copy');
+    if (!stage || !copy || this.root.hidden) return;
+    stage.style.setProperty('--lift', '0px');
+    if (getComputedStyle(copy).position !== 'absolute') return;
+    const view = window.visualViewport?.height ?? window.innerHeight;
+    const margin = Math.max(24, view * 0.06);
+    const bottom = Math.max(copy.getBoundingClientRect().bottom, this.button?.getBoundingClientRect().bottom ?? 0);
+    const lift = Math.min(Math.max(0, bottom + margin - view), stage.getBoundingClientRect().height * 0.2);
+    stage.style.setProperty('--lift', `${Math.round(lift)}px`);
+    this.root.classList.toggle('is-lifted', lift > 0);
   }
 
   /** The game underneath has drawn its first frame, so there is a briefing to hand over to. */

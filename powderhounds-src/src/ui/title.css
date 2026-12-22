@@ -61,9 +61,29 @@
 }
 
 .title__stage {
+  --lift: 0px;
   position: relative;
   width: var(--stage-w);
   height: calc(var(--stage-w) * 576 / 1024);
+  transform: translateY(calc(-1 * var(--lift)));
+}
+/*
+ * Lifted to keep Start Patrol on the screen (TitleScreen.fit): the poster's foot fades into its own snow, its bottom
+ * strip stretched across the screen as the bands at its sides are.
+ */
+.title.is-lifted {
+  background:
+    linear-gradient(to bottom, var(--storm) 0, var(--storm) 50%, rgba(11, 27, 41, 0) 50%),
+    url('../assets/title/moxie-leads-backdrop.webp') center bottom / 100% 1600% no-repeat,
+    var(--storm);
+}
+@media (min-aspect-ratio: 16/9) {
+  .title.is-lifted .title__art {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 3%, #000 97%, transparent 100%), linear-gradient(to bottom, #000 0, #000 93%, transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 3%, #000 97%, transparent 100%), linear-gradient(to bottom, #000 0, #000 93%, transparent 100%);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+  }
 }
 /* The poster's box, holding its tones in a blur until the poster arrives, and in its place if it never does. */
 .title__art {
