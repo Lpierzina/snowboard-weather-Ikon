@@ -631,7 +631,8 @@ The lips are one jump: they share `group: 'titan-road-berm'`, and `jumpKey` reco
    - Nothing moves until she is at the Lead's heel: the Follow camera runs with her, and the panel offers a **Skip** that puts her there.
    - She is never towed: when the party then goes to the aircraft, they skate across the snow together and wait a few steps back from the door while Tomas climbs in (`TITAN_DAY.skate` and `queue`).
 7. **The player's choice.** Tomas asks: *"Both done! Snowcat up to the lodge, or the copter back to the top? Your call."*
-   - **Snowcat to the lodge**: the snowcat waits in the yard at the foot from the start of each run. The Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad to meet it.
+   - Until the player chooses, the three of them wait at the foot, however long that takes. Nobody climbs into the copter on the pad beside them (`titanChoosing`).
+   - **Snowcat to the lodge**: the snowcat waits in the yard at the foot from the start of each run. The Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad alone to meet it: anyone in the aircraft is out of it first (`outOfAircraft`).
    - **Copter to the top**: Kai is on the pad at the foot. Everyone boards, and he flies them back to the pad board for run 2.
 8. **At the lodge**: **Ski down** from it (the other lodge line) or **Fly** to the top again (the pad board).
    - **Lunch at the Après** is offered once a day. The Après Restaurant & Bar is a timber hall beside the lodge with a patio deck in front (`TITAN_APRES`).
@@ -852,7 +853,7 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - With no trick at all, the Lead flat out lands every toe, on the Flutes and on the Keyhole.
   - Moxie hunts within the leash of the Lead.
   - The Play Moxie prompt when time is short, and the switch to Moxie at the snowcat.
-  - Two whole days, both missions both runs, with the snowcat driven by hand (blade down plows, blade up does not) and the drive skipped to the lodge. One day skis off the lodge, the other flies to the top again, then home to the debrief.
+  - Two whole days, both missions both runs. At the foot they wait 30 s over the choice with nobody boarding the copter beside them, then take the snowcat: the Lead, Tomas and Moxie go up the road in it and nobody is left in the aircraft. The snowcat is driven by hand (blade down plows, blade up does not) and the drive skipped to the lodge. One day skis off the lodge, the other flies to the top again, then home to the debrief.
     - The day that skis has lunch at the Après first. The Lead and Tomas are seated across the table and Moxie is at their feet, with the cheers cue. Nothing else is offered during the scene. Afterwards everyone is back on the steps, and lunch is not offered again.
   - Run 2 is faster with a bigger count.
   - The retry offered only with the fuel for it.
@@ -979,8 +980,9 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - Tomas on the minimap;
   - the hand-over to Moxie at the snowcat;
   - both missions done;
-  - Moxie back at heel, then the copter-or-snowcat choice, with the snowcat taken;
-  - the blade button in the snowcat, Skip to the lodge, and the lodge's two choices;
+  - Moxie back at heel, then ten seconds at the copter-or-snowcat choice with nobody boarding the copter, then the snowcat taken;
+  - the blade button in the snowcat. Four seconds on the throttle (W) move it, with the Lead, Tomas and Moxie in it and nobody in the aircraft;
+  - Skip to the lodge, and the lodge's two choices;
   - no page error.
 
   ```bash

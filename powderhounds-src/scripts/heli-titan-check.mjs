@@ -152,13 +152,31 @@ assert.equal(done.done, true, JSON.stringify(done));
 await shot('ti07-both-missions');
 // Moxie runs back to the Lead; then the snowcat to the lodge, rather than the copter to the top.
 await until(() => window.__powderhoundsFixture.checkContinue() === null, 120_000);
-await page.waitForTimeout(800);
+// A player takes a moment over the choice: the copter is on the pad beside them, and nobody climbs into it.
+await page.waitForTimeout(10_000);
+const waiting = await fixture(() => { const hd = window.__powderhoundsFixture.hd; return { stage: hd.stage, lead: hd.leadAboard, moxie: hd.moxieAboard, tomas: hd.guests[0].mode }; });
+assert.deepEqual(waiting, { stage: 'complete', lead: false, moxie: false, tomas: waiting.tomas }, `waiting at the foot: ${JSON.stringify(waiting)}`);
+assert.ok(waiting.tomas !== 'seated' && waiting.tomas !== 'boarding', `Tomas waits with them: ${JSON.stringify(waiting)}`);
 assert.ok(await page.locator('section.tracker.heli [data-cmd="titan-onward"][data-a="fly"]').isVisible(), 'the copter to the top');
 await page.locator('section.tracker.heli [data-cmd="titan-onward"][data-a="cat"]').click();
 await until(() => window.__powderhoundsFixture.hd.stage === 'cat-up');
 await page.waitForTimeout(2500);
 assert.ok(await page.locator('section.tracker.heli [data-cmd="cat-blade"]').isVisible(), 'the blade button');
 await shot('ti08-snowcat');
+// The Lead drives it: the stick moves the snowcat, with the Lead, Tomas and Moxie in it, and Kai flies up alone.
+const parkedAt = await fixture(() => ({ ...window.__powderhoundsFixture.state.cat.pos }));
+await page.keyboard.down('w');
+await page.waitForTimeout(4000);
+await page.keyboard.up('w');
+const drive = await fixture((from) => {
+  const sim = window.__powderhoundsFixture; const s = sim.state; const hd = sim.hd;
+  const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  return { moved: d(s.cat.pos, from), mode: s.player.mode, lead: hd.leadAboard, moxie: hd.moxieAboard, leadToCat: d(s.player.pos, s.cat.pos), tomasToCat: d(hd.guests[0].pos, s.cat.pos), moxieToCat: d(s.moxie.pos, s.cat.pos), dest: hd.heli.dest };
+}, parkedAt);
+assert.ok(drive.moved > 20 && drive.mode === 'snowcat' && !drive.lead && !drive.moxie, `the Lead drives the snowcat: ${JSON.stringify(drive)}`);
+assert.ok(drive.leadToCat < 1 && drive.tomasToCat < 1 && drive.moxieToCat < 1, `all three in the snowcat: ${JSON.stringify(drive)}`);
+assert.match(await text('section.tracker.heli'), /snowcat/i);
+await shot('ti08b-driving');
 await page.locator('section.tracker.heli [data-cmd="titan-skip-drive"]').click();
 await until(() => window.__powderhoundsFixture.hd.stage === 'lodge');
 await page.waitForTimeout(2500);
@@ -166,7 +184,7 @@ assert.ok(await page.locator('section.tracker.heli [data-cmd="titan-ski"]').isVi
 assert.ok(await page.locator('section.tracker.heli [data-cmd="titan-fly"]').isVisible(), 'fly to the top');
 await shot('ti09-lodge');
 
-console.log(JSON.stringify({ timings, line, shut, handed, spines: toe, berm: landed, perf: perf && { chase: perf.chase && { figures: perf.chase.figures, build: perf.chase.build ?? null } }, minimap: minimap.slice(0, 160) }, null, 1));
+console.log(JSON.stringify({ timings, line, shut, handed, waiting, drive, spines: toe, berm: landed, perf: perf && { chase: perf.chase && { figures: perf.chase.figures, build: perf.chase.build ?? null } }, minimap: minimap.slice(0, 160) }, null, 1));
 assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
 await browser.close();
 console.log('titan check: ok');
