@@ -23,10 +23,12 @@ export const TITAN_DAY = {
   dawn: 6.35,
   hoursPerSecond: 1 / 300,
   /**
-   * Kai's fuel for another try at the first run (up from the foot, the board, the drop and down again) and for the
-   * flight home from the foot, as measured: a try is offered only with both and the reserve left after them.
+   * Kai's fuel for another lift (up from the foot, the board, the drop and down again: 53 as measured, with some over)
+   * or the shorter one up from the lodge pad (42 measured), and for the flight home from the foot: a lift is flown only
+   * with it and the flight home and the reserve left after them. Short of that, he goes to refuel. Tanks fit for a lift
+   * from the foot are still fit for one from the lodge after the hop up to it.
    */
-  fuel: { retry: 60, home: 18 },
+  fuel: { retry: 60, lodge: 41, home: 18 },
   /**
    * Each run's missions: Moxie's count and her clock; Tomas's pace against his Wild Mountain pace, and his tuck
    * against an expert's (`RideInput.tuckBoost`), which is where his speed in the timber comes from: there the snow,
@@ -35,7 +37,16 @@ export const TITAN_DAY = {
   runs: [
     { goal: 30, seconds: 600, pace: 1.1, tuck: 1.1 },
     { goal: 35, seconds: 480, pace: 1.25, tuck: 1.1 },
+    // The third, for a second run with both missions done: the copter to the Summit, open at last, and her 35 again.
+    { goal: 35, seconds: 480, pace: 1.25, tuck: 1.1 },
   ],
+  /**
+   * Tomas on Titan Mountain eases off only for what the hero camera shows: a landing it replays, and an epic crash,
+   * after which he pulls up and waits until the Lead is riding again at `moving` or faster, `max` seconds at most.
+   */
+  crashWait: { max: 30, moving: 6 },
+  /** The last run of the day is the Summit's alone, by copter: the other pads have had their turn. */
+  finale: { run: 3, pad: 'titan-summit-lz' as const },
   /**
    * Squirrels planted in the timber down the whole line for each one she has to tree, and the white ones out on the
    * open snow. Most of her count is near the foot (`foot`), so a Lead who rides the top fast costs her nothing.
@@ -60,10 +71,13 @@ export const TITAN_DAY = {
   steepRun: 1.45,
   steepFrom: 0.42,
   /**
-   * A tree well: how long the Lead is in it, digging out, and how far ahead the HUD warns of one. A small or medium
-   * spruce in the timber holds one; the big old ones and the brush do not.
+   * A tree well: how far ahead the HUD warns of one, and how the Lead is got out. A small or medium spruce in the
+   * timber holds one; the big old ones and the brush do not. Stuck to the shoulders, the Lead cannot dig out alone:
+   * Moxie has to find them (within `find`), and Tomas climbs back up to them at a boot-pack (`climb`, faster when he
+   * is far off, so it is never more than `climbMax` seconds) and digs for `seconds`, a shovelful every `beat`. Further
+   * off than `reach`, already down at the snowcat say, his climb is taken up from `reach` below them, out of sight.
    */
-  well: { seconds: 3.2, warn: 34, speed: 18 },
+  well: { seconds: 3.2, warn: 34, speed: 18, find: 26, climb: 22, climbMax: 25, reach: 300, beat: 0.55 },
   /**
    * Tomas swishes down his line rather than riding it like a rail: his aim weaves this far either side of it, a turn
    * each way every `wave` of it, wide on the open snow up top and tight in his lane through the trees. Into a jump on it
@@ -115,6 +129,24 @@ export type TitanRunNumber = 1 | 2;
 /** Run `run`'s missions. */
 export function titanRun(run: number): (typeof TITAN_DAY.runs)[number] {
   return TITAN_DAY.runs[Math.min(TITAN_DAY.runs.length, Math.max(1, run)) - 1];
+}
+
+/**
+ * What the day has next after a run: with both missions done, the next run while there is one; with the first run's
+ * not done, another try at it; and after a second or third run short of both, nothing: home.
+ */
+export function titanNext(last: Pick<TitanRunResult, 'run' | 'done'> | null): { run: number; retry: boolean } | null {
+  if (!last) return { run: 1, retry: false };
+  if (last.done) return last.run < TITAN_DAY.runs.length ? { run: last.run + 1, retry: false } : null;
+  return last.run === 1 ? { run: 1, retry: true } : null;
+}
+
+/** The pads as a run finds them: the third is the Summit's alone, whatever the wind says of the others. */
+export function titanPadsFor(run: number, sky: HeliSky): Record<TitanPadId, string | null> {
+  const pads = titanPadStatus(sky);
+  if (run < TITAN_DAY.finale.run) return pads;
+  for (const id of Object.keys(pads) as TitanPadId[]) if (id !== TITAN_DAY.finale.pad && !pads[id]) pads[id] = 'run 3 is the Summit, open at last';
+  return pads;
 }
 
 // --- the weather and the pads ---------------------------------------------------------------
@@ -189,8 +221,9 @@ export const TITAN_BOARD = {
   leadIn: 9.2,
   /** Each one belted in: the four-point harnesses, and Moxie's tether to the floor ring. */
   belts: { tomas: 11.2, lead: 12.1, moxie: 13.0 },
-  /** The doors slide shut and Kai spools up. */
+  /** The doors slide shut and Kai spools up, the left one over this long. */
   door: 15.2,
+  slide: 1.1,
   /** The three shots: by the basket, at the door, and inside. */
   shots: [5.4, 10.4],
 } as const;
@@ -220,6 +253,27 @@ export function titanBoarding(t: number): TitanBoarding {
     belted: { tomas: t >= B.belts.tomas, lead: t >= B.belts.lead, moxie: t >= B.belts.moxie },
     door: t < B.door,
   };
+}
+
+/** How far the left door stands open, `t` seconds into the loading-up: wide until Kai's word, then sliding shut. */
+export function titanDoorOpen(t: number): number {
+  const k = Math.min(1, Math.max(0, (t - TITAN_BOARD.door) / TITAN_BOARD.slide));
+  return 1 - k * k * (3 - 2 * k);
+}
+
+/**
+ * Flying in to the pad that was picked: from the board to the pad's snow, the camera goes round the aircraft. Not
+ * while the board is up, a scene is playing, or the aircraft has set down.
+ */
+export function titanOrbit(hd: {
+  region: string;
+  stage: string;
+  heli: { phase: string };
+  titan?: { board: boolean; pad: string | null; scene: unknown } | null;
+}): boolean {
+  const t = hd.titan;
+  if (hd.region !== 'titan' || hd.stage !== 'flight-out' || !t || t.board || !t.pad || t.scene) return false;
+  return hd.heli.phase !== 'landed' && hd.heli.phase !== 'parked' && hd.heli.phase !== 'spindown';
 }
 
 /** What Tomas calls the Lead over the headset: Old Man, or Old Timer for a Lead who is a woman. */
@@ -326,10 +380,17 @@ export function sceneLines(scene: TitanScene): TitanScene['lines'] {
 /** A hazard the Lead is in: a tree well, or the creek. */
 export interface TitanStuck {
   kind: 'well' | 'creek';
-  /** Seconds left in it, and where they are got out to. */
+  /** Seconds left in it (in a tree well, of Tomas's digging), and where they are got out to. */
   left: number;
   out: Vec;
   name: string;
+  /**
+   * A tree well: where the Lead went in; Moxie has found them (played or on her own, she has to get to them); and
+   * Tomas, climbing back up to them or digging them out. Nobody gets out of one alone.
+   */
+  at?: Vec;
+  found?: boolean;
+  tomas?: 'coming' | 'digging';
 }
 
 // --- the snowcat up the road ------------------------------------------------------------------
@@ -494,13 +555,15 @@ export interface TitanDayState {
   lunched: boolean;
   /** At the foot with a run done: Moxie running back to the Lead before the way on is chosen. */
   regroup: boolean;
+  /** Kai away to the resort to refuel while the snowcat goes up, and back to the lodge pad after. */
+  refuel: boolean;
 }
 
 export function newTitanDay(): TitanDayState {
   return {
     run: 1, attempt: 1, scene: titanScene('board'), board: false, pads: titanPadStatus(titanSky(1, 0)), pad: null, line: null, lineName: null,
     stuck: null, warning: null, wells: 0, creek: 0, cat: null, lodge: false, handed: false, prompt: null, results: [], last: null,
-    lunched: false, regroup: false,
+    lunched: false, regroup: false, refuel: false,
   };
 }
 

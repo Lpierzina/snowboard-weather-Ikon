@@ -2,7 +2,11 @@
 // its height, its blades turning with the rotor, its glass disc only while they spin; drawn by both solid views
 // in place of the flat side-on sprite. Numbers only: nothing here needs a browser.
 import { describe, expect, it } from 'vitest';
-import { AIRCRAFT, AIRCRAFT_MAX_VERTICES, AircraftMesh, type AircraftBuild, type AircraftPose } from '../src/game/chase/aircraft';
+import { AIRCRAFT, AIRCRAFT_CABIN, AIRCRAFT_MAX_VERTICES, AircraftMesh, cabinSeat, doorGap, liningHalfWidth, sectionHalfWidth, type AircraftBuild, type AircraftPose } from '../src/game/chase/aircraft';
+import { FIGURE_VERTEX, FigureBatch } from '../src/game/chase/rider-mesh';
+import { riderJoints } from '../src/game/characters/rider-art';
+import { FIGURE } from '../src/game/figure-scale';
+import { TITAN_BOARD, titanDoorOpen } from '../src/sim/titan-day';
 import { MACHINE_VERTEX } from '../src/game/chase/machine-mesh';
 import { MACHINE_SLOTS, MACHINE_VERTICES, MAX_AIRCRAFT, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals } from '../src/game/chase/machine-visuals';
 import { MAP_MACHINE_SLOTS, MapVehicles } from '../src/game/terrain3d/vehicles';
@@ -17,13 +21,75 @@ const build = (over: Partial<AircraftBuild> = {}): AircraftMesh => {
 const pose = (over: Partial<AircraftPose> = {}): AircraftPose => ({ id: 'heli-drop', x: 1000, y: 1000, heading: 0, agl: 0, rotor: 0, ...over });
 
 describe('the helicopter mesh', () => {
+  it('seats the Lead and Tomas aboard: back on the backrest, thighs on the cushion, boots on the floor, clear of the cabin and each other', () => {
+    const C = AIRCRAFT_CABIN;
+    const B = C.bench;
+    const cushion = B.top + B.cushion;
+    // In the boarding cut-scene: their figures seated aboard, knees together, as the follow camera draws them.
+    const size = FIGURE.follow;
+    const widths: Record<string, [number, number]> = {};
+    for (const look of ['lead', 'tomas'] as const) {
+      const place = look === 'lead' ? C.lead : C.tomas;
+      const j = riderJoints(look, 'foot', 0, 'aboard', 0, 0);
+      const [hx, hy, hz] = cabinSeat(place, j.hips.z - Math.min(j.soles[0].z, j.soles[1].z), size);
+      expect(hy).toBe(place);
+      const figure = new FigureBatch();
+      figure.begin(0, 0, 0);
+      figure.add({ look, gear: 'foot', angle: 0, pose: 'aboard', phase: 0, lean: 0 }, 0, 0, 0, size, 0);
+      let low = Infinity;
+      let back = Infinity;
+      let onCushion = Infinity;
+      let min = Infinity;
+      let max = -Infinity;
+      for (let i = 0; i < figure.count; i++) {
+        const at = i * FIGURE_VERTEX;
+        const x = hx + figure.data[at] - j.hips.x * size;
+        const dy = figure.data[at + 1] - j.hips.y * size;
+        const z = hz + figure.data[at + 2] - j.hips.z * size;
+        low = Math.min(low, z);
+        min = Math.min(min, place - Math.abs(dy));
+        max = Math.max(max, place + Math.abs(dy));
+        // Nothing of them in the floor, the bench or its cushion, or the backrest...
+        expect(z).toBeGreaterThan(C.floor - 0.05);
+        if (x > B.x0 && x < B.x1) {
+          const over = Math.abs(dy) < B.half && x > B.back + B.rest && x < B.x1 - 0.5;
+          expect(z).toBeGreaterThan((over ? cushion : B.top) - 0.05);
+          if (over) onCushion = Math.min(onCushion, z);
+        }
+        if (z > B.top) {
+          expect(x).toBeGreaterThan(B.back + B.rest - 0.05);
+          back = Math.min(back, x);
+        }
+        // ...nor in the cabin's sides, roof or the curve down to its floor, either way round.
+        for (const y of [place + dy, place - dy]) {
+          const wall = liningHalfWidth(x, z);
+          expect(wall).toBeGreaterThan(0);
+          expect(Math.abs(y)).toBeLessThan(wall - 0.05);
+        }
+      }
+      widths[look] = [min, max];
+      // And sat in the seat, not over it: boots down to the floor or thighs on the cushion, a finger off the other,
+      // and their back to the backrest, the shoulder straps on it between.
+      expect(Math.min(low - C.floor, onCushion - cushion)).toBeLessThan(0.3);
+      expect(low - C.floor).toBeLessThan(0.8);
+      expect(onCushion - cushion).toBeLessThan(0.8);
+      expect(back - (B.back + B.rest)).toBeGreaterThan(0.4);
+      expect(back - (B.back + B.rest)).toBeLessThan(1);
+    }
+    // Shoulder to shoulder, not through each other: the Lead by the door, Tomas on the other side.
+    expect(widths.lead[0]).toBeGreaterThan(widths.tomas[1] + 1);
+  });
+
   it('on Titan Mountain carries the gear in a basket on its left skid, and opens its cabin to a camera inside', () => {
     const plain = build({ door: true });
     const loaded = build({ door: true, basket: 2 });
     const inside = build({ door: true, basket: 2, interior: true, rotor: 1, agl: 120 });
-    // Every one of them still fits the aircraft's share of the buffer, the blur of the blades included.
-    for (const m of [plain, loaded, inside]) {
-      expect(m.count).toBeLessThanOrEqual(AIRCRAFT_MAX_VERTICES);
+    const shut = build({ door: false, basket: 2, interior: true, rotor: 1, agl: 120 });
+    const sliding = build({ door: true, slide: 0.4, basket: 2, interior: true, rotor: 1, agl: 120 });
+    // Every one of them fits the aircraft's share of the buffer, the blur of the blades included, with room to spare:
+    // a mesh that filled it would have been cut short.
+    for (const m of [plain, loaded, inside, shut, sliding]) {
+      expect(m.count).toBeLessThan(AIRCRAFT_MAX_VERTICES);
       expect(m.count % 3).toBe(0);
     }
     expect(loaded.count).toBeGreaterThan(plain.count);
@@ -38,6 +104,90 @@ describe('the helicopter mesh', () => {
     };
     expect(reach(loaded, 1)).toBeGreaterThan(reach(plain, 1) + 3);
     expect(reach(loaded, -1)).toBeCloseTo(reach(plain, -1), 3);
+  });
+
+  it('from inside is lined: walls, roof and floor just in from the hull, so its paint is never seen from in there', () => {
+    const m = build({ door: false, interior: true });
+    const C = AIRCRAFT_CABIN;
+    // In its own axes (heading 0: the map's y is its right), the lining's own grey and pale.
+    const lining = [[0x4b, 0x56, 0x67], [0x8a, 0x93, 0xa1]].map((c) => c.map((v) => v / 255));
+    let walls = 0;
+    for (let i = 0; i < m.count; i++) {
+      const at = i * MACHINE_VERTEX;
+      const rgb = [m.data[at + 6], m.data[at + 7], m.data[at + 8]];
+      if (!lining.some((c) => c.every((v, k) => Math.abs(v - rgb[k]) < 1e-3))) continue;
+      const x = m.data[at];
+      const y = -m.data[at + 1];
+      const z = m.data[at + 2];
+      // On the lining, which is inside the hull everywhere, from the bulkhead to the dash.
+      expect(x).toBeGreaterThanOrEqual(C.bench.back - 1e-6);
+      expect(x).toBeLessThanOrEqual(C.lining.x1 + 1e-6);
+      expect(Math.abs(y)).toBeLessThan(sectionHalfWidth(x, z, 1) + 1e-6);
+      expect(Math.abs(Math.abs(y) - sectionHalfWidth(x, z, C.lining.scale))).toBeLessThan(0.05);
+      walls++;
+    }
+    // Walls and roof in all three bays behind the windscreen, eight faces round each, six corners a face.
+    expect(walls).toBeGreaterThanOrEqual(3 * 8 * 6);
+  });
+
+  it('from inside opens a real gap where the left door stands open, and closes it from the back as the door slides shut', () => {
+    // Faces across the left door's opening, between the hull's skin and its lining: none while it is open there.
+    const across = (m: AircraftMesh, x0: number, x1: number): number => {
+      let n = 0;
+      for (let i = 0; i < m.opaque; i += 3) {
+        let x = 0;
+        let y = 0;
+        let z = 0;
+        for (let k = 0; k < 3; k++) {
+          const at = (i + k) * MACHINE_VERTEX;
+          x += m.data[at] / 3;
+          y -= m.data[at + 1] / 3;
+          z += m.data[at + 2] / 3;
+        }
+        if (x > x0 && x < x1 && y > 12 && z > 21 && z < 34) n++;
+      }
+      return n;
+    };
+    const D = AIRCRAFT_CABIN.door;
+    const open = build({ door: true, interior: true });
+    expect(across(open, D.x0 + 0.5, D.x1 - 0.5)).toBe(0);
+    // The right door never opens.
+    const right = (m: AircraftMesh): number => {
+      let n = 0;
+      for (let i = 0; i < m.opaque; i++) {
+        const at = i * MACHINE_VERTEX;
+        if (m.data[at] > D.x0 + 0.5 && m.data[at] < D.x1 - 0.5 && m.data[at + 1] > 12 && m.data[at + 2] > 21 && m.data[at + 2] < 34) n++;
+      }
+      return n;
+    };
+    expect(right(open)).toBeGreaterThan(0);
+    // Half shut: the back half is the door again, the front half still open.
+    const half = build({ door: true, slide: 0.5, interior: true });
+    const gap = doorGap(0.5)!;
+    expect(gap[0]).toBeCloseTo((D.x0 + D.x1) / 2, 6);
+    expect(across(half, gap[0] + 0.5, D.x1 - 0.5)).toBe(0);
+    expect(across(half, D.x0 + 0.5, gap[0] - 0.5)).toBeGreaterThan(0);
+    // Shut, it is all wall, and its window, again.
+    const shut = build({ door: false, interior: true });
+    expect(across(shut, D.x0 + 0.5, D.x1 - 0.5)).toBeGreaterThan(0);
+    expect(doorGap(0)).toBe(null);
+    // From outside it is never cut open: the door's dark hole is painted on, as before.
+    expect(across(build({ door: true }), D.x0 + 0.5, D.x1 - 0.5)).toBeGreaterThan(0);
+  });
+
+  it('slides the left door shut over a second on Kai\'s word in the loading-up', () => {
+    expect(titanDoorOpen(0)).toBe(1);
+    expect(titanDoorOpen(TITAN_BOARD.door)).toBe(1);
+    expect(titanDoorOpen(TITAN_BOARD.door + TITAN_BOARD.slide)).toBe(0);
+    expect(titanDoorOpen(TITAN_BOARD.length)).toBe(0);
+    let last = 1;
+    for (let t = TITAN_BOARD.door; t <= TITAN_BOARD.door + TITAN_BOARD.slide; t += 0.05) {
+      const k = titanDoorOpen(t);
+      expect(k).toBeLessThanOrEqual(last + 1e-9);
+      last = k;
+    }
+    // Shut before the scene is over, so the flight starts with it shut.
+    expect(TITAN_BOARD.door + TITAN_BOARD.slide).toBeLessThan(TITAN_BOARD.length);
   });
 
   it('fits its share of the buffer, at full and at low detail, with the blur last', () => {

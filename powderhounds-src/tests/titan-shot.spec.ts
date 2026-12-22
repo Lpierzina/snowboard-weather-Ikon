@@ -1,7 +1,7 @@
 // Titan Mountain's scripted shots for the follow camera: the boarding at the resort pad, the reveal on a top pad and
 // lunch on the Après patio. Numbers only: nothing here needs a browser.
 import { describe, expect, it } from 'vitest';
-import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
+import { AIRCRAFT_CABIN, cabinSection, liningHalfWidth } from '../src/game/chase/aircraft';
 import { DOG_VERTEX, DogMesh } from '../src/game/chase/dog';
 import { FIGURE } from '../src/game/figure-scale';
 import { boardShot, craftPoint, lunchShot, revealShot } from '../src/game/chase/titan-shot';
@@ -33,6 +33,43 @@ describe('Titan Mountain’s scenes on camera', () => {
     expect(Math.abs(side(cabin.eye))).toBeLessThan(16);
     const bench = craftPoint(craft, (AIRCRAFT_CABIN.bench.x0 + AIRCRAFT_CABIN.bench.x1) / 2, 0, AIRCRAFT_CABIN.bench.top + 6);
     expect(along(cabin.eye, cabin.forward, bench)).toBeGreaterThan(0.9);
+  });
+
+  it('films the cabin from well in from its walls, roof and floor, so the lens never cuts one away at the edge of the picture', () => {
+    // Into the aircraft's own axes: x to the nose, y to its left, z up from the skids.
+    const local = (p: number[]) => {
+      const c = Math.cos(craft.heading);
+      const sn = Math.sin(craft.heading);
+      const dx = p[0] - craft.x;
+      const dy = p[1] - craft.y;
+      return { x: dx * c + dy * sn, y: dx * sn - dy * c, z: p[2] - craft.base };
+    };
+    // How far a point is from the lining's twelve faces round the cabin, across it where it is.
+    const clear = (x: number, y: number, z: number): number => {
+      const [hw, hh, mid] = cabinSection(x);
+      const s = AIRCRAFT_CABIN.lining.scale;
+      let near = Infinity;
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const b = ((k + 1) / 12) * Math.PI * 2;
+        const p = [hw * s * Math.cos(a), mid + hh * s * Math.sin(a)];
+        const q = [hw * s * Math.cos(b), mid + hh * s * Math.sin(b)];
+        const d = [q[0] - p[0], q[1] - p[1]];
+        const t = Math.max(0, Math.min(1, ((y - p[0]) * d[0] + (z - p[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1])));
+        near = Math.min(near, Math.hypot(y - p[0] - d[0] * t, z - p[1] - d[1] * t));
+      }
+      return near;
+    };
+    // The lens's near plane is 4 world units out; a wall nearer than that would be cut away and the snow seen through it.
+    const room = 5;
+    for (let k = 0; k <= 1.0001; k += 0.05) {
+      const eye = local(boardShot('cabin', k, craft, flat, false).eye);
+      expect(Math.abs(eye.y), `at ${k.toFixed(2)}: ${JSON.stringify(eye)}`).toBeLessThan(liningHalfWidth(eye.x, eye.z));
+      expect(clear(eye.x, eye.y, eye.z), `at ${k.toFixed(2)}: ${JSON.stringify(eye)}`).toBeGreaterThan(room);
+      expect(eye.z - room).toBeGreaterThan(AIRCRAFT_CABIN.floor);
+      expect(eye.x + room).toBeLessThan(AIRCRAFT_CABIN.lining.x1);
+      expect(eye.x - room).toBeGreaterThan(AIRCRAFT_CABIN.bench.x1);
+    }
   });
 
   it('on the top pad goes from behind the Lead out over the fall line and back up the face, clear of the snow, and ends behind the Lead again', () => {
@@ -108,8 +145,9 @@ describe('Moxie in the cabin', () => {
       const z = mesh.data[at + 2];
       tail = Math.min(tail, x);
       nose = Math.max(nose, x);
-      // Inside the cabin's floor, side to side.
+      // Inside the cabin's floor, side to side, and in from its walls: nothing of her through the lining.
       expect(Math.abs(y)).toBeLessThan(C.room.y);
+      expect(Math.abs(y), `at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(liningHalfWidth(x, C.floor + Math.max(0, z)) - 0.3);
       // In front of the bench, not in it.
       expect(x).toBeGreaterThan(C.bench.x1);
       // Clear of the pilot's seat.

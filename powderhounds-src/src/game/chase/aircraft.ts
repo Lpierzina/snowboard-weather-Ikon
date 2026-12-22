@@ -25,6 +25,11 @@ export interface AircraftPose {
   door?: boolean;
   /** Titan Mountain: the cabin's inside drawn for a camera in it (the bench, the harnesses, the headsets). */
   interior?: boolean;
+  /**
+   * Seen from inside, how far the left door stands open as it slides shut: 1 wide open, 0 shut. Left out, `door`
+   * says. The gap is a real gap then: the pad and the snow are seen through it.
+   */
+  slide?: number;
   /** Titan Mountain: how many pairs of skis or boards are in the basket on the left skid (0 to 2). */
   basket?: number;
   reduced?: boolean;
@@ -44,7 +49,7 @@ export const AIRCRAFT = {
 } as const;
 
 export const AIRCRAFT_VERTEX = MACHINE_VERTEX;
-export const AIRCRAFT_MAX_VERTICES = 3600;
+export const AIRCRAFT_MAX_VERTICES = 4800;
 
 // In the colours of its sprite (art/atlas.ts, art/palette.ts).
 const BLUE = rgb('#2f5d9b');
@@ -57,6 +62,10 @@ const BLADE = rgb('#2a2f38');
 const TEAL = rgb('#1f9d8b');
 const BLUR = rgb('#3a4250');
 const LAMP = rgb('#ff4a3a');
+// The cabin's lining, seen from inside: a pale headliner, grey walls, and daylight in the door windows.
+const HEADLINER = rgb('#8a93a1');
+const WALL = rgb('#4b5667');
+const WINDOW = rgb('#c3d6ea');
 const FLOOR = rgb('#2c333f');
 const CLOTH = rgb('#3c4656');
 const CLOTH_DEEP = rgb('#2a3240');
@@ -72,23 +81,50 @@ const BOARD_EDGE = rgb('#14524a');
 /** Inside the cabin, in its own axes: the floor, the bench across the back facing the nose, and its three places. */
 export const AIRCRAFT_CABIN = {
   floor: 15,
-  bench: { x0: -22, x1: -12, top: 22, back: -23 },
-  /** Across the bench (+y is the aircraft's left, the door's side): the Lead by the door, the middle, Tomas. */
-  places: [9, 0, -9],
-  lead: 9,
-  tomas: -9,
   /**
-   * Moxie lies on the floor in the middle, head up between the Lead's boots and Tomas's, looking up at them: she is
-   * longer, tail to nose, than the cabin is wide, so turned to the door she would go through its side and across both
-   * their legs, and facing the nose she would fill the camera at the front. Her tail lies along the floor toward the
-   * pilot's seat, short of it. `heading` is her turn from the aircraft's own, the way the map turns: round to face
-   * the bench, and a touch more toward the Lead (the cabin's +y, the aircraft's left).
+   * The bench: its box from `x0` to `x1` up to `top`, a `cushion` that thick and `half` wide either side of each
+   * place, and the backrest from `back` forward `rest`. Low enough that a seated rider's boots reach the floor with
+   * their thighs on the cushion, and as far forward as the roof is high enough over the tallest of them.
    */
-  dog: { x: 4.5, y: 0, heading: Math.PI + 0.15, gait: 'down' },
+  bench: { x0: -20.6, x1: -12, top: 20.5, cushion: 0.8, half: 3.3, back: -20.6, rest: 2.5 },
+  /**
+   * A rider seated aboard (the 'aboard' pose), in units of the art (see `cabinSeat`): how far their thighs reach
+   * under the hips, and their back behind them, the shoulder straps on the backrest included. Measured off the
+   * figures; the tests hold them to it.
+   */
+  seat: { thigh: 3.6, back: 8.5 },
+  /**
+   * Across the bench (+y is the aircraft's left, the door's side): the Lead by the door, the middle, Tomas. The cabin
+   * is narrow low down, where its sides curve in to the floor: seated knees together, their boots are inside it at
+   * these places, and their shoulders clear of each other's.
+   */
+  places: [7, 0, -7],
+  lead: 7,
+  tomas: -7,
+  /**
+   * Moxie lies on the floor in the middle, settled with her chin on her paws between the Lead's boots and Tomas's:
+   * she is longer, tail to nose, than the cabin is wide, so turned to the door she would go through its side and
+   * across both their legs, and facing the nose she would fill the camera at the front. Her head down, the camera
+   * over her at the front sees her on the floor before the bench, not standing up against its edge. Her tail lies
+   * along the floor toward the pilot's seat, short of it. `heading` is her turn from the aircraft's own, the way the
+   * map turns: round to face the bench, straight down the middle between their knees.
+   */
+  dog: { x: 6, y: 0, heading: Math.PI, gait: 'sleep' },
   /** The floor's own edges, and how far forward a seated rider's boots reach: what she has to keep inside and clear of. */
-  room: { y: 15.5, boots: -5, pilot: { x: 24, y: 3 } },
+  room: { y: 15.5, boots: -2, pilot: { x: 24, y: 3 } },
   /** The basket on the outside of the left skid. */
   basket: { x: -16, y: 23 },
+  /** The sliding door on either side, along the cabin and up from its floor; it slides aft to open. */
+  door: { x0: -6, x1: 14, z0: 16, z1: 36 },
+  /** The headsets' hooks over each place, low enough to stay under the curve of the roof. */
+  hooks: { z0: 33, z1: 36.5 },
+  /** The window in each door, along the door from its back edge, and up. */
+  window: { from: 3, to: 17, z0: 26, z1: 34 },
+  /**
+   * The lining inside the hull, from the bulkhead to the dash: the hull's own section drawn this much smaller round its
+   * middle, so whatever is inside is seen against the cabin's walls and roof, never the inside of its paint.
+   */
+  lining: { scale: 0.98, x1: 34 },
 } as const;
 
 /** x, half width, half height and middle of the cabin there: the tail cone to the nose. */
@@ -97,6 +133,63 @@ const CABIN: readonly (readonly number[])[] = [
 ];
 /** From here forward the upper half of the cabin is its glass. */
 const GLASS_FROM = 22;
+
+/** The hull's section at `x` along it: half width, half height and middle, straight between the stations of CABIN. */
+export function cabinSection(x: number): [number, number, number] {
+  let i = 1;
+  while (i < CABIN.length - 1 && x > CABIN[i][0]) i++;
+  const [x0, w0, h0, z0] = CABIN[i - 1];
+  const [x1, w1, h1, z1] = CABIN[i];
+  const k = clamp((x - x0) / (x1 - x0), 0, 1);
+  return [w0 + (w1 - w0) * k, h0 + (h1 - h0) * k, z0 + (z1 - z0) * k];
+}
+
+/**
+ * How far out from the middle the cabin's lining is at `x` along it and `z` up: its inside face, where a wall or the
+ * roof is. 0 above the roof or under the belly.
+ */
+export function liningHalfWidth(x: number, z: number): number {
+  return sectionHalfWidth(x, z, AIRCRAFT_CABIN.lining.scale);
+}
+
+/** How far out from the middle the cabin's twelve faces are at `x` and `z`, drawn `s` times its size: 1 the hull. */
+export function sectionHalfWidth(x: number, z: number, s: number): number {
+  const [hw, hh, mid] = cabinSection(x);
+  // Round the twelve faces of one side, from under the belly to over the roof.
+  for (let k = -3; k < 3; k++) {
+    const a0 = (k / 12) * Math.PI * 2;
+    const a1 = ((k + 1) / 12) * Math.PI * 2;
+    const y0 = hw * s * Math.cos(a0);
+    const z0 = mid + hh * s * Math.sin(a0);
+    const y1 = hw * s * Math.cos(a1);
+    const z1 = mid + hh * s * Math.sin(a1);
+    if (z >= z0 && z <= z1) return y0 + ((y1 - y0) * (z - z0)) / Math.max(1e-9, z1 - z0);
+  }
+  return 0;
+}
+
+/**
+ * Where a seated rider's hips go on their place of the bench, in the cabin's axes, for a figure drawn at `size`
+ * (world units to one unit of the art) whose boot soles are `sole` units of the art under its hips: back against the
+ * backrest, and thighs on the cushion or boots on the floor, whichever puts the hips higher, so neither goes into
+ * the bench or the floor. The other sits a little clear of it: the Lead's boots off the floor, Tomas's thighs off the
+ * cushion, by about a finger.
+ */
+export function cabinSeat(place: number, sole: number, size: number): [number, number, number] {
+  const C = AIRCRAFT_CABIN;
+  const B = C.bench;
+  const x = B.back + B.rest + C.seat.back * size;
+  const z = Math.max(B.top + B.cushion + C.seat.thigh * size, C.floor + sole * size);
+  return [x, place, z];
+}
+
+/** The open part of the left door, along the cabin: it slides aft to open, so the gap closes from the back. */
+export function doorGap(open: number): [number, number] | null {
+  const D = AIRCRAFT_CABIN.door;
+  const k = clamp(open, 0, 1);
+  if (k <= 1e-3) return null;
+  return [D.x1 - (D.x1 - D.x0) * k, D.x1];
+}
 
 /** Everything the mesh is drawn from. The same numbers give the same mesh. */
 export interface AircraftBuild {
@@ -111,6 +204,8 @@ export interface AircraftBuild {
   rotor: number;
   door: boolean;
   interior?: boolean;
+  /** See AircraftPose.slide. */
+  slide?: number;
   basket?: number;
   low: boolean;
   /** The snow at a map offset from its middle, relative to the snow under it. */
@@ -120,6 +215,8 @@ export interface AircraftBuild {
 export class AircraftMesh extends MachineMesh {
   /** The hub of the main rotor as built, as a map offset from the snow under it. */
   readonly marks = { hub: new Float64Array(3) };
+  /** The stations a skin is drawn through: CABIN's, or the lining's, with the edges of the door's gap put in. */
+  private readonly stations: number[][] = [];
 
   constructor() {
     super(AIRCRAFT_MAX_VERTICES);
@@ -131,8 +228,10 @@ export class AircraftMesh extends MachineMesh {
     let lift = -Infinity;
     for (const [x, y] of [[40, 16], [40, -16], [-24, 16], [-24, -16]]) lift = Math.max(lift, this.clearance(x, y, 0, b.ground));
     this.raise(Math.max(lift, 0) + Math.max(0, b.agl));
-    this.cabin(b);
-    if (b.interior) this.inside();
+    // From inside, the left door's gap is a gap in the hull and in its lining.
+    const gap = b.interior && b.door ? doorGap(b.slide ?? 1) : null;
+    this.cabin(b, gap);
+    if (b.interior) this.inside(gap);
     this.boom(b);
     this.skids(b);
     if (b.basket !== undefined) this.basket(b.basket);
@@ -145,28 +244,45 @@ export class AircraftMesh extends MachineMesh {
     this.measure();
   }
 
-  /** The cabin, face by face: the glass across the top of the nose, the white band and the dark belly under the blue. */
-  private cabin(b: AircraftBuild): void {
+  /**
+   * The stations from `x0` to `x1` a skin is drawn through: CABIN's own between them, the ends, and the edges of the
+   * door's gap, each with the hull's section there. Put between CABIN's stations, a ring falls on the hull's own faces.
+   */
+  private stationsFor(x0: number, x1: number, gap: [number, number] | null): number[][] {
+    const xs = [x0, x1, ...CABIN.map((r) => r[0]).filter((x) => x > x0 && x < x1)];
+    if (gap) for (const x of gap) if (x > x0 && x < x1) xs.push(x);
+    xs.sort((p, q) => p - q);
+    const out = this.stations;
+    out.length = 0;
+    for (const x of xs) if (!out.length || x - out[out.length - 1][0] > 1e-6) out.push([x, ...cabinSection(x)]);
+    return out;
+  }
+
+  /**
+   * Joins the rings at `stations`, face by face, painted by `tint` (by how high the face is round the cabin, 1 the
+   * top and -1 the belly, and whether it is in the glass at the front); a face it paints nothing is left out. The left
+   * door's gap is left open on the left.
+   */
+  private skinThrough(stations: readonly (readonly number[])[], sides: number, scale: number, gap: [number, number] | null, tint: (v: number, front: boolean) => boolean): void {
     const a = this.ringA;
     const c = this.ringB;
-    const sides = b.low ? 8 : 12;
     const step = 12 / sides;
-    for (let i = 0; i < CABIN.length; i++) {
-      const [x, hw, hh, z] = CABIN[i];
-      this.ring(i % 2 ? c : a, x, 0, z, 0, hw, 0, 0, 0, hh);
+    for (let i = 0; i < stations.length; i++) {
+      const [x, hw, hh, z] = stations[i];
+      this.ring(i % 2 ? c : a, x, 0, z, 0, hw * scale, 0, 0, 0, hh * scale);
       if (i === 0) continue;
       const from = i % 2 ? a : c;
       const to = i % 2 ? c : a;
-      const front = (CABIN[i - 1][0] + x) / 2 >= GLASS_FROM;
+      const front = (stations[i - 1][0] + x) / 2 >= GLASS_FROM;
+      const open = !!gap && stations[i - 1][0] >= gap[0] - 1e-6 && x <= gap[1] + 1e-6;
       for (let f = 0; f < sides; f++) {
         const k0 = Math.round(f * step) % 12;
         const k1 = Math.round((f + 1) * step) % 12;
+        // The two faces either side of the middle of the left: the door's height.
+        if (open && (k0 === 11 || k0 === 0) && sides === 12) continue;
         // How high the face is round the cabin: 1 the top, -1 the belly.
         const v = Math.sin(((k0 + k1 + (k1 < k0 ? 12 : 0)) / 2 / 12) * Math.PI * 2);
-        if (front && v > -0.05) this.paint(GLASS, FINISH.glass);
-        else if (v < -0.55) this.paint(BLUE_DEEP, FINISH.paint);
-        else if (v < -0.3) this.paint(WHITE, FINISH.paint);
-        else this.paint(BLUE, FINISH.paint);
+        if (!tint(v, front)) continue;
         const p = k0 * 6;
         const q = k1 * 6;
         this.put(from[p], from[p + 1], from[p + 2], from[p + 3], from[p + 4], from[p + 5]);
@@ -177,6 +293,20 @@ export class AircraftMesh extends MachineMesh {
         this.put(from[q], from[q + 1], from[q + 2], from[q + 3], from[q + 4], from[q + 5]);
       }
     }
+  }
+
+  /** The cabin, face by face: the glass across the top of the nose, the white band and the dark belly under the blue. */
+  private cabin(b: AircraftBuild, gap: [number, number] | null): void {
+    // From inside it is drawn whole, every face, so no gap opens between it and the lining.
+    const sides = b.low && !b.interior ? 8 : 12;
+    const stations = b.interior ? this.stationsFor(CABIN[0][0], CABIN[CABIN.length - 1][0], gap) : CABIN;
+    this.skinThrough(stations, sides, 1, gap, (v, front) => {
+      if (front && v > -0.05) this.paint(GLASS, FINISH.glass);
+      else if (v < -0.55) this.paint(BLUE_DEEP, FINISH.paint);
+      else if (v < -0.3) this.paint(WHITE, FINISH.paint);
+      else this.paint(BLUE, FINISH.paint);
+      return true;
+    });
     // The tail cone closed off where the boom comes out of it.
     const [tx, tw, th, tz] = CABIN[0];
     this.paint(BLUE_DEEP, FINISH.paint);
@@ -215,13 +345,35 @@ export class AircraftMesh extends MachineMesh {
   }
 
   /**
-   * The inside of the cabin for a camera in it: a dark floor, the bench across the back facing the nose with its
+   * The inside of the cabin for a camera in it: the lining round it (a pale headliner, grey walls, a window in each
+   * door, the left one's gap open while it is), a dark floor, the bench across the back facing the nose with its
    * back on the bulkhead, an orange four-point harness at each place, headsets on their hooks over them, and the
-   * pilot's seat and the dash at the front. The door's dark hole is not drawn from in here: it is the way out.
+   * pilot's seat and the dash at the front.
    */
-  private inside(): void {
+  private inside(gap: [number, number] | null): void {
     const C = AIRCRAFT_CABIN;
     const B = C.bench;
+    // The lining, from the bulkhead to the dash; the windscreen is left as it is, to be looked out through.
+    this.skinThrough(this.stationsFor(B.back, C.lining.x1, gap), 12, C.lining.scale, gap, (v, front) => {
+      if (front && v > -0.05) return false;
+      if (v > 0.55) this.paint(HEADLINER, FINISH.cloth);
+      else if (v > -0.55) this.paint(WALL, FINISH.cloth);
+      else this.paint(FLOOR, FINISH.rubber);
+      return true;
+    });
+    // A window in each door. The left door slides aft to open, its window with it, behind the cabin's side.
+    const D = C.door;
+    const W = C.window;
+    for (const side of [1, -1]) {
+      const edge = side > 0 && gap ? gap[0] : D.x1;
+      const x0 = Math.max(D.x0, edge - (D.x1 - D.x0) + W.from);
+      const x1 = edge - (D.x1 - D.x0) + W.to;
+      if (x1 - x0 < 0.5) continue;
+      this.paint(INK, FINISH.rubber);
+      this.onWall(side, x0 - 0.8, x1 + 0.8, W.z0 - 0.8, W.z1 + 0.8, 0.08);
+      this.paint(WINDOW, FINISH.lamp);
+      this.onWall(side, x0, x1, W.z0, W.z1, 0.16);
+    }
     this.paint(FLOOR, FINISH.rubber);
     this.box(-24, -15.5, C.floor - 1.2, 36, 15.5, C.floor);
     // The bulkhead behind the bench, and the bench.
@@ -229,21 +381,23 @@ export class AircraftMesh extends MachineMesh {
     this.box(B.back - 1.5, -13, C.floor, B.back, 13, 44);
     this.paint(CLOTH, FINISH.cloth);
     this.box(B.x0, -13, C.floor, B.x1, 13, B.top);
-    this.box(B.back, -13, B.top, B.back + 2.5, 13, 40);
+    this.box(B.back, -13, B.top + B.cushion, B.back + B.rest, 13, 40);
     for (const y of C.places) {
       // A cushion each, and the harness: two shoulder straps down from the bulkhead, the lap belt, the buckle.
       this.paint(CUSHION, FINISH.cloth);
-      this.box(B.x0 + 0.5, y - 3.6, B.top, B.x1 - 0.5, y + 3.6, B.top + 0.8);
+      this.box(B.x0 + B.rest, y - B.half, B.top, B.x1 - 0.5, y + B.half, B.top + B.cushion);
       this.paint(HARNESS, FINISH.cloth);
-      for (const dy of [-2.4, 2.4]) this.box(B.back + 2.5, y + dy - 0.6, B.top + 2, B.back + 3.1, y + dy + 0.6, 38);
-      this.box(B.x0 + 1, y - 4, B.top + 0.8, B.x0 + 2, y + 4, B.top + 1.8);
+      const rest = B.back + B.rest;
+      for (const dy of [-2.4, 2.4]) this.box(rest, y + dy - 0.6, B.top + 2, rest + 0.4, y + dy + 0.6, C.hooks.z0 - 0.5);
+      this.box(rest, y - B.half + 0.2, B.top + B.cushion, rest + 1, y + B.half - 0.2, B.top + B.cushion + 1);
       this.paint(BUCKLE, FINISH.metal);
-      this.box(B.x0 + 0.6, y - 1, B.top + 1, B.x0 + 1.4, y + 1, B.top + 3);
-      // The headset on its hook over the place, the cord down to the jack.
+      this.box(rest, y - 1, B.top + B.cushion + 0.2, rest + 0.8, y + 1, B.top + B.cushion + 2.2);
+      // The headset on its hook over the place, under the curve of the roof, the cord down to the jack.
+      const H = C.hooks;
       this.paint(HEADSET, FINISH.plastic);
-      this.box(B.back + 2.5, y - 2.2, 39.5, B.back + 4.5, y + 2.2, 42);
-      this.box(B.back + 2.5, y - 2.6, 36.5, B.back + 5, y - 1.6, 40);
-      this.box(B.back + 2.5, y + 1.6, 36.5, B.back + 5, y + 2.6, 40);
+      this.box(B.back + B.rest, y - 2.2, H.z1 - 2, B.back + B.rest + 2, y + 2.2, H.z1);
+      this.box(B.back + B.rest, y - 2.6, H.z0, B.back + B.rest + 2.5, y - 1.6, H.z1 - 1.5);
+      this.box(B.back + B.rest, y + 1.6, H.z0, B.back + B.rest + 2.5, y + 2.6, H.z1 - 1.5);
     }
     // The pilot's seat on the right at the front, and the dash under the windscreen.
     this.paint(CLOTH_DEEP, FINISH.cloth);
@@ -253,6 +407,27 @@ export class AircraftMesh extends MachineMesh {
     this.box(34, -12, 20, 40, 12, 27);
     this.paint(GLASS, FINISH.lamp);
     this.box(33.6, -8, 22.5, 34.2, 8, 25.5);
+  }
+
+  /**
+   * A panel laid on the lining's wall on one side (`side` 1 the left), from `x0` to `x1` along it and `z0` to `z1` up,
+   * `inset` in from it: broken where the wall's faces meet, so it lies on them.
+   */
+  private onWall(side: number, x0: number, x1: number, z0: number, z1: number, inset: number): void {
+    const [, hh, mid] = cabinSection((x0 + x1) / 2);
+    const s = AIRCRAFT_CABIN.lining.scale;
+    const zs = [z0];
+    for (let k = -2; k <= 2; k++) {
+      const z = mid + hh * s * Math.sin((k / 12) * Math.PI * 2);
+      if (z > z0 + 0.05 && z < z1 - 0.05) zs.push(z);
+    }
+    zs.push(z1);
+    const y = (x: number, z: number): number => side * Math.max(0, liningHalfWidth(x, z) - inset);
+    for (let i = 1; i < zs.length; i++) {
+      const za = zs[i - 1];
+      const zb = zs[i];
+      this.quad(x0, y(x0, za), za, x1, y(x1, za), za, x1, y(x1, zb), zb, x0, y(x0, zb), zb);
+    }
   }
 
   /**
