@@ -76,6 +76,7 @@ import { drawnCraft } from '../sim/heli-drop';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { SKI_SPEED_SNOW, SpeedSnow } from './speed-snow';
+import { KICKED, PLUME, plumeRates } from './powder-plume';
 import { stepDogRide } from './chase/dog-ride';
 import { SNOWMOBILE_MODE } from '../sim/snowmobile';
 import { snowmobileHitch, snowmobileRack, snowmobileTowEye, type SnowmobilePose } from './chase/snowmobile';
@@ -143,29 +144,8 @@ const DETAIL = { from: 0.3, to: 0.52 } as const;
  * spray is a small fixed pool, both smaller on a touchscreen where the GPU is a phone's.
  */
 const TRACKS = {
-  desktop: { spacing: 8, points: 150, life: 8, spray: 150, perBite: 4, ruts: 720, prints: 30 },
-  touch: { spacing: 12, points: 56, life: 5, spray: 48, perBite: 2, ruts: 220, prints: 12 },
-} as const;
-/**
- * Snow coming off an edge. A plume is fed while the edge is working, by how hard the turn is and what the snow is
- * like, so a straight line throws nothing and a hard turn in deep powder throws a cloud. All of it tunable.
- */
-const PLUME = {
-  /** Below this intensity an edge throws nothing. */
-  from: 0.14,
-  /** Puffs a second at full intensity on fresh powder, for skis and for a board; a guest's plume is this share of the Lead's. */
-  rate: { ski: 26, board: 50 },
-  guestShare: 0.5,
-  /** Puffs a second from a full skidded stop. */
-  brake: 44,
-  /** How fast the snow leaves the edge, how quickly it slows, and how long it hangs. */
-  throw: 104,
-  drag: 3.1,
-  life: 0.74,
-  /** Size of one puff, for skis and for a board. */
-  size: { ski: 0.6, board: 0.8 },
-  /** One puff in this many is a thrown chunk: small, fast, and it keeps its shape. */
-  chunkEvery: 3,
+  desktop: { spacing: 8, points: 150, life: 8, spray: 240, perBite: 5, ruts: 720, prints: 30 },
+  touch: { spacing: 12, points: 56, life: 5, spray: 64, perBite: 2, ruts: 220, prints: 12 },
 } as const;
 /** Trees in front of the player thin out: how far to each side and below the player they are looked for, their drawn half-width and height at scale 1, how thin they go and how fast. */
 const COVER = { reach: 46, below: 150, half: 20, tall: 104, thin: 0.72, rate: 5 } as const;
@@ -209,21 +189,6 @@ const DRIFT = { desktop: 16, touch: 7, tint: 0x8aa2da, alpha: 0.9, reach: 1.15 }
 const GULLY_BOUNDS = polygonBounds(ZONES.hourglass.polygon);
 /** How far Moxie wades between the puffs she kicks up in deep snow. */
 const MOXIE_WADE = 26;
-/**
- * Snow knocked up where something comes down or digs in: puffs for a full-strength one on fresh powder, and how
- * fast they leave. A hard landing also jolts the picture. A rider's shadow shrinks to nothing by `shadow` up.
- */
-const KICKED = {
-  takeoff: { count: 3, power: 0.5, out: 26 },
-  land: { count: 6, power: 0.7, out: 44 },
-  hard: { count: 10, power: 1, out: 62, shake: [0.0024, 170] },
-  push: { count: 2, power: 0.35, out: 16 },
-  moxie: { count: 3, power: 0.45, out: 24 },
-  // A shovelful thrown onto the heap beside the hole, and what Moxie's forepaws rake out behind her: both go one way.
-  shovel: { count: 4, power: 0.6, out: 9, carry: 46 },
-  paws: { count: 3, power: 0.4, out: 7, carry: 38 },
-  shadow: 90,
-} as const;
 /** Her prints in soft snow: one every `stride` metres, each fading over `life` seconds. */
 const MOXIE_PRINTS = { stride: 13, life: 7, side: 2.3 } as const;
 /**
@@ -339,6 +304,8 @@ interface RiderView {
   speed: number;
   /** Part of a puff of snow owed to the plume. */
   owed: number;
+  /** Puffs owed to the wake of a straight run in soft snow (see PLUME.wake). */
+  wake?: number;
   /** Which way the skis or the board are thrown in a skidded stop. */
   skid: number;
   /** The tree last brushed, so it shivers once. */
@@ -5124,15 +5091,48 @@ export class WorldScene extends Phaser.Scene {
     const feel = SNOW[pose.surface];
     const board = pose.kind === 'board';
     const drive = pose.intensity > PLUME.from ? (pose.intensity - PLUME.from) / (1 - PLUME.from) : 0;
-    const pace = clamp(pose.speed / 90, 0, 1.2);
-    const carving = drive * pace * feel.spray * (board ? PLUME.rate.board : PLUME.rate.ski);
-    const stopping = pose.braking * clamp(pose.speed / 50, 0, 1) * PLUME.brake * Math.sqrt(feel.spray);
+    const { carving, stopping, wake } = plumeRates({ intensity: pose.intensity, speed: pose.speed, braking: pose.braking, spray: feel.spray, kind: pose.kind === 'board' ? 'board' : 'ski' });
     rider.owed = Math.min(4, rider.owed + (carving + stopping) * share * this.quality * dt);
     if (bite > 0 && drive > 0) rider.owed += (bite + (board ? 1 : 0)) * feel.spray * (0.5 + drive) * share;
+    // The wake of a straight run in soft snow: a few puffs up and back from between the skis.
+    rider.wake = Math.min(3, (rider.wake ?? 0) + wake * share * this.quality * dt);
+    const wakes = Math.floor(rider.wake);
+    if (wakes > 0) {
+      rider.wake -= wakes;
+      this.wakeSnow(pose, wakes, cap);
+    }
     const count = Math.floor(rider.owed);
     if (count <= 0) return;
     rider.owed -= count;
     this.throwSnow(pose, count, cap, 0.45 + 0.55 * Math.max(drive, pose.braking));
+  }
+
+  /** Snow ploughed up by skis running straight through powder: low, up and back off the tails, and it hangs. */
+  private wakeSnow(g: Pose, count: number, cap: number): void {
+    const feel = SNOW[g.surface];
+    const rx = -g.facing.y;
+    const ry = g.facing.x;
+    for (let made = 0; made < count; made++) {
+      const drop = this.freeSpray(cap);
+      if (!drop) return;
+      const fan = ((g.id * 3 + made * 7 + Math.round(this.animT * 53)) % 9) / 9 - 0.5;
+      this.setFrame(drop.img, 'plume');
+      drop.age = 0;
+      drop.life = PLUME.life * (0.8 + 0.4 * Math.abs(fan)) * feel.billow;
+      drop.size = (g.kind === 'board' ? PLUME.size.board : PLUME.size.ski) * (0.6 + 0.3 * feel.billow);
+      drop.drag = PLUME.drag / Math.sqrt(feel.billow);
+      drop.grow = 0.5 + 0.4 * feel.billow;
+      drop.alpha = 0.6 + 0.25 * Math.min(1, feel.spray);
+      // Back along the track at a share of the speed, spread a little to either side.
+      const back = -(14 + g.speed * 0.18);
+      drop.vx = g.facing.x * back + rx * fan * 40;
+      drop.vy = g.facing.y * back + ry * fan * 40 - 16 * feel.billow;
+      drop.img
+        .setPosition(g.pos.x - g.facing.x * 6 + rx * fan * 6, g.pos.y - g.facing.y * 6 + ry * fan * 6 - 1)
+        .setRotation(0)
+        .setDepth(g.pos.y + 1)
+        .setVisible(true);
+    }
   }
 
   /** Puffs off the outside of the turn, or ahead of a skidded stop. `power` is 0..1: how hard they are thrown. */
@@ -6753,6 +6753,7 @@ export class WorldScene extends Phaser.Scene {
         }
         // Into a tree, a boulder or the rock: snow off whatever was hit, and a jolt for a real fall.
         if (this.app.settings.reducedMotion || event.cue === 'hike' || event.cue === 'clip-in') break;
+        if (event.cue === 'tumble') this.kickSnow(event.at, this.app.sim.state.player.facing, 20, KICKED.crash, 1);
         this.burst(event.at, event.cue === 'tumble' ? 6 : 2, event.cue === 'tumble' ? 54 : 26, event.cue === 'tumble' ? 1.5 : 0.9);
         if (event.cue === 'tumble') this.shake(0.003, 180);
         break;
