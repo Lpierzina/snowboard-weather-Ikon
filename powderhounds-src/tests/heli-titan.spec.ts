@@ -296,7 +296,8 @@ describe('Titan Mountain: the day', () => {
     for (const k of tricks) expect(k.landing).not.toBe('fall');
     stepFor(sim, 120, () => sim.hd.tomas?.result != null);
     expect(sim.hd.tomas?.result?.keptUp).toBe(true);
-  });
+    // A whole run down the Flutes, as the next one: near five seconds alone, more with the rest of the suite.
+  }, 30_000);
 
   it('A at a toe of the spines is not braked for: on Titan the Lead goes into it as fast as they ride the landing away', () => {
     // The speed checked to for a trick counts what a Titan landing takes (TITAN_DAY.absorb), and is never slower.

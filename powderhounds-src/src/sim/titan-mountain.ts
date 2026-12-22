@@ -292,7 +292,12 @@ const CREEK_BENDS = pts([2600, 5450], [2700, 6000], [2900, 6700], [2850, 7400], 
 
 export const TITAN_CREEK = (() => {
   const line = smooth(CREEK_BENDS, 10);
-  return { line, length: polylineLength(line), bank: 26, brush: 74 };
+  /**
+   * The ditch it runs in: its walls rise from the water to `wall` beyond the bank, `depth` deep at the top of the
+   * forest and at the foot. Over a snow bridge the snow has filled all but `dip` of it, eased in over `ease` either side.
+   */
+  const ditch = { wall: 30, depth: [7, 17] as const, dip: 0, ease: 45 };
+  return { line, length: polylineLength(line), bank: 26, brush: 74, ditch };
 })();
 const CREEK_INDEX = new LineIndex([TITAN_CREEK.line], 250);
 
@@ -329,6 +334,44 @@ export function creekAt(p: Vec, reach = 700): { distance: number; along: number;
 export function onSnowBridge(along: number): boolean {
   return SNOW_BRIDGES.some((b) => Math.abs(b.along - along) <= b.half);
 }
+
+/** 0..1: how far the snow of a bridge has filled the ditch here, easing out either side of it. */
+export function bridgeFill(along: number): number {
+  let most = 0;
+  for (const b of SNOW_BRIDGES) most = Math.max(most, 1 - smoothstep(b.half, b.half + TITAN_CREEK.ditch.ease, Math.abs(b.along - along)));
+  return most;
+}
+
+/** How deep the creek's ditch is cut a distance from its middle, at `along` down it with its water `half` wide. */
+export function creekDitch(distance: number, along: number, half: number): number {
+  const D = TITAN_CREEK.ditch;
+  const deep = D.depth[0] + (D.depth[1] - D.depth[0]) * smoothstep(0, TITAN_CREEK.length, along);
+  return deep * (1 - smoothstep(half * 0.6, half + D.wall, distance)) * (1 - (1 - D.dip) * bridgeFill(along));
+}
+
+/**
+ * The creek jumps: where a line crosses the creek, a lip in the snow bridge on the uphill bank, `back` short of the
+ * water, to fly the creek rather than ride over it. Either side of the bridge the ditch is open.
+ */
+export const CREEK_JUMP = { back: 6, rise: 4.2, width: 26, runup: 30, tail: 22, minSpeed: 55 } as const;
+export const TITAN_CREEK_LIPS: readonly NaturalFeature[] = SNOW_BRIDGES.map((b) => {
+  const l = TITAN_LINES.find((x) => x.id === b.line) as TitanLine;
+  // Back up the line from the crossing until the bank is `back` behind: the line can cross the creek at a slant.
+  let at = closestPointOnPolyline(b.at, l.line).along;
+  for (let k = 0; k < 200; k++) {
+    const c = CREEK_INDEX.nearest(pointAlong(l.line, at), 200);
+    if (c.distance >= creekHalf(c.along) + CREEK_JUMP.back) break;
+    at -= 1;
+  }
+  const lip = pointAlong(l.line, at);
+  const ahead = pointAlong(l.line, at + 20);
+  const back = pointAlong(l.line, at - 20);
+  const n = dist(ahead, back) || 1;
+  return {
+    id: `titan-creek-jump-${l.id}`, name: 'Creek jump', lip: { x: lip.x, y: lip.y }, forward: { x: (ahead.x - back.x) / n, y: (ahead.y - back.y) / n },
+    width: CREEK_JUMP.width, runup: CREEK_JUMP.runup, tail: CREEK_JUMP.tail, rise: CREEK_JUMP.rise, minSpeed: CREEK_JUMP.minSpeed, dog: false, rock: false,
+  };
+});
 
 /** In the open water, where a rider goes in: inside its banks, off every snow bridge. */
 export function inCreekWater(p: Vec): boolean {
@@ -449,6 +492,8 @@ function rawElevation(x: number, y: number): number {
       const deep = 2.5 + 7 * grow;
       const bank = c.half + 14;
       if (c.distance < bank && !onSnowBridge(c.along)) h -= deep * (1 - smoothstep(c.half * 0.4, bank, c.distance));
+      // The ditch it has cut for itself, with walls you see from the trees, filled to a dip where a line bridges it.
+      if (c.distance < c.half + TITAN_CREEK.ditch.wall) h -= creekDitch(c.distance, c.along, c.half) * smoothstep(5200, 5600, y);
     }
   }
   // The valley floor.
@@ -677,7 +722,7 @@ function titanOpenSnow(p: Vec, margin: number): boolean {
 }
 
 function nearDrop(p: Vec, margin: number): boolean {
-  return TITAN_DROPS.some((d) => dist(p, d.lip) < d.width + d.runup + margin) || TITAN_ROLLS.some((d) => dist(p, d.lip) < d.width + d.runup + margin);
+  return TITAN_DROPS.some((d) => dist(p, d.lip) < d.width + d.runup + margin) || [...TITAN_ROLLS, ...TITAN_CREEK_LIPS].some((d) => dist(p, d.lip) < d.width + d.runup + margin);
 }
 
 function onBand(p: Vec, margin: number): boolean {
@@ -1099,7 +1144,7 @@ const NONE: readonly NaturalFeature[] = [];
 function featuresNear(x: number, y: number): readonly NaturalFeature[] {
   if (!featureBuckets) {
     featureBuckets = new Map();
-    for (const f of [...TITAN_ROLLS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM]) {
+    for (const f of [...TITAN_ROLLS, ...TITAN_CREEK_LIPS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM]) {
       const reach = f.width + Math.max(f.runup, f.tail);
       for (let cx = Math.floor((f.lip.x - reach) / FEATURE_CELL); cx <= Math.floor((f.lip.x + reach) / FEATURE_CELL); cx++) {
         for (let cy = Math.floor((f.lip.y - reach) / FEATURE_CELL); cy <= Math.floor((f.lip.y + reach) / FEATURE_CELL); cy++) {
@@ -1248,7 +1293,7 @@ export const TITAN_TERRAIN: RegionTerrain = {
   openSnow: titanOpenSnow,
   routeClearance: () => -1000,
   baseSurface: titanSurface,
-  features: [...TITAN_ROLLS, ...TITAN_DROPS, ...TITAN_BAND_LIPS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM],
+  features: [...TITAN_ROLLS, ...TITAN_CREEK_LIPS, ...TITAN_DROPS, ...TITAN_BAND_LIPS, ...TITAN_MOGULS, ...TITAN_SPINE_TOES, ...TITAN_ROAD_BERM],
   steepAt: () => false,
   debris: titanDebris,
 };
