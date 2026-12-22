@@ -11,7 +11,7 @@
 
 import type { Entrance, EntranceKind, GroundAt, PlanShape, Rect, Side, TerminalPlan } from '../../sim/buildings';
 import { APRON, BUILDING_PLANS, SIDE_NORMAL, doorCentre, entranceApron, floorLevel, massRect, sillLevel } from '../../sim/buildings';
-import { TITAN_BUILDINGS, type TitanBuilding } from '../../sim/titan-mountain';
+import { APRES_FURNITURE, TITAN_APRES, TITAN_BUILDINGS, apresDeckTop, type TitanBuilding } from '../../sim/titan-mountain';
 import { PAL } from '../art/palette';
 import { CABLE_OFFSET } from './lift-model';
 import type { Point, RGB, SolidMesh } from './mesh';
@@ -517,6 +517,9 @@ export function titanPlan(b: TitanBuilding): PlanShape {
       );
     case 'first-aid':
       return plan([{ ...hall, ridge: 'y' }], [titanDoor('medical', 'east', 0, 30, 64), titanDoor('main', 'south', 0, 26, 62)]);
+    case 'apres':
+      // Its long front to the south and the patio; the bar's door onto the deck, and the kitchen's at the back.
+      return plan([hall], [titanDoor('main', 'south', 6, 30, 60), titanDoor('service', 'north', -20, 22, 56)]);
     default:
       return plan([{ ...hall, ridge: 'y' }], [titanDoor('service', 'south', 0, 58, 60)]);
   }
@@ -585,7 +588,122 @@ function catBarn(site: Site): void {
   for (const side of ['east', 'west'] as const) site.window(0, side, 0, 16, 30, 20, TIMBER_DARK);
 }
 
-const TITAN_RAISE: Record<TitanBuilding['id'], (site: Site) => void> = { lodge: titanLodge, 'first-aid': titanAid, 'cat-barn': catBarn };
+const CANVAS_RED = rgb('#c2413a');
+const CANVAS_CREAM = rgb('#efe3c4');
+const HEATER = rgb('#6b7480');
+const FLAME = rgb('#ff8a3c');
+const BULB = rgb('#ffd27a');
+
+/** A round table on its post, with a chair either side of it east and west, as the lunch table has. */
+function patioTable(mesh: SolidMesh, x: number, y: number, deck: number, chairs: boolean): void {
+  const F = APRES_FURNITURE;
+  const r = F.table.radius;
+  const top = deck + F.table.top;
+  const ring: Point[] = [];
+  for (let k = 0; k < 10; k++) ring.push([x + Math.cos((k / 10) * Math.PI * 2) * r, y + Math.sin((k / 10) * Math.PI * 2) * r, top]);
+  mesh.face(ring, TIMBER_LIGHT, 0, [0, 0, 1]);
+  for (let k = 0; k < 10; k++) {
+    const a = ring[k], b = ring[(k + 1) % 10];
+    mesh.face([[a[0], a[1], top - 1.2], [b[0], b[1], top - 1.2], b, a], TIMBER);
+  }
+  mesh.box(x, y, 1.6, 1.6, deck, top - 1.2, STEEL_DARK, 0, false);
+  mesh.box(x, y, 7, 7, deck, deck + 0.6, STEEL_DARK, 0, false);
+  if (!chairs) return;
+  for (const side of [-1, 1]) {
+    const cx = x + side * 9.4;
+    const c = F.chair;
+    mesh.box(cx, y, c.half * 2, c.half * 2, deck + c.seat - 1, deck + c.seat, TIMBER_DARK, 0, false);
+    for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) mesh.box(cx + dx * (c.half - 0.6), y + dy * (c.half - 0.6), 0.9, 0.9, deck, deck + c.seat - 1, TIMBER_DARK, 0, false);
+    // The back on the far side from the table.
+    mesh.box(cx + side * (c.half - 0.4), y, 0.9, c.half * 2, deck + c.seat, deck + c.back, TIMBER_DARK, 0, false);
+  }
+}
+
+/**
+ * The Après Restaurant & Bar: a timber hall with its long front and glass to the south, the bar's door onto the
+ * patio under a lit amber sign, and the patio itself, a deck along the front in the sun with a rail round it and
+ * steps down to the snow, tables and chairs, red umbrellas, two heaters, and a string of lights along the rail.
+ */
+function apres(site: Site): void {
+  const [front, back] = site.plan.entrances;
+  const m = site.plan.masses[0];
+  const r = site.rect(0);
+  site.raise(0, { siding: TIMBER, gable: TIMBER_LIGHT, footing: STONE_DARK, trim: TIMBER_DARK, eave: 8, rake: [5, 5] });
+  site.doorway(front, { ...GLAZED, canopy: 0, lamps: [-1, 1] });
+  site.doorway(back, { leaf: TIMBER_DARK, glow: 0, frame: TIMBER, canopy: 8, lamps: [1] });
+  const eave = site.floor + m.wall;
+  const south = site.wall(0, 'south');
+  // The bar's glass wall onto the patio, either side of the door, and the sign over it.
+  for (const at of [-27, -15, 21, 31]) site.window(0, 'south', at, 9, 14, 34, TIMBER_DARK);
+  const a = site.along('south', 6);
+  south.panel(a - 22, a + 22, eave - 13, eave - 3, 2.2, AMBER, 0.75);
+  site.mesh.detail(() => south.panel(a - 24, a + 24, eave - 14.5, eave - 1.5, 1.4, TIMBER_DARK));
+  for (const side of ['east', 'west'] as const) site.window(0, side, 0, 16, 26, 24, TIMBER_DARK);
+  site.window(0, 'north', 14, 14, 26, 22, TIMBER_DARK);
+  site.stack(0, 24, -10, 10, 10, 22, STONE);
+
+  // The deck, on posts down to the snow.
+  const mesh = site.mesh;
+  const d = TITAN_APRES.deck;
+  const deck = apresDeckTop(site.ground);
+  const low = Math.min(site.ground(d.minX, d.maxY), site.ground(d.maxX, d.maxY)) - 3;
+  mesh.box((d.minX + d.maxX) / 2, (d.minY + d.maxY) / 2, d.maxX - d.minX, d.maxY - d.minY, deck - 1.6, deck, TIMBER_LIGHT, 0, false);
+  mesh.walls(d.minX + 1, d.maxX - 1, r.maxY, d.maxY - 1, low, deck - 1.6, TIMBER_DARK, 0, 'north');
+  // The steps down off the south edge, in the middle, to the snow.
+  const sx = TITAN_APRES.steps.x;
+  for (let i = 0; i < 3; i++) {
+    const h = deck - 1.6 - (i + 1) * ((deck - 1.6 - low - 3) / 3);
+    mesh.box(sx, d.maxY + 2.5 + i * 4, 22, 4, low, h, TIMBER_LIGHT, 0, false);
+  }
+  // The rail round the deck, open at the steps, and the lights along it.
+  const railTop = deck + 10;
+  const rail = (x0: number, y0: number, x1: number, y1: number): void => {
+    mesh.beam([x0, y0, railTop], [x1, y1, railTop], 1.2, TIMBER_DARK);
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 12));
+    for (let i = 0; i <= n; i++) {
+      const x = x0 + ((x1 - x0) * i) / n, y = y0 + ((y1 - y0) * i) / n;
+      mesh.box(x, y, 1.4, 1.4, deck, railTop, TIMBER_DARK, 0, false);
+      if (i < n) mesh.detail(() => {
+        // A sagging string of bulbs to the next post.
+        for (let k = 1; k < 4; k++) {
+          const u = k / 4;
+          const bx = x + ((x1 - x0) / n) * u, by = y + ((y1 - y0) / n) * u;
+          mesh.box(bx, by, 0.9, 0.9, railTop + 6 - Math.sin(u * Math.PI) * 3, railTop + 6.9 - Math.sin(u * Math.PI) * 3, BULB, 1, false);
+        }
+      });
+    }
+  };
+  rail(d.minX + 1, r.maxY + 1, d.minX + 1, d.maxY - 1);
+  rail(d.maxX - 1, r.maxY + 1, d.maxX - 1, d.maxY - 1);
+  rail(d.minX + 1, d.maxY - 1, sx - 12, d.maxY - 1);
+  rail(sx + 12, d.maxY - 1, d.maxX - 1, d.maxY - 1);
+  mesh.detail(() => {
+    for (const x of [d.minX + 1, sx - 12, sx + 12, d.maxX - 1]) mesh.box(x, d.maxY - 1, 1.6, 1.6, railTop, railTop + 7, TIMBER_DARK, 0, false);
+  });
+
+  // The lunch table in the sun with nothing over it, and the others under their umbrellas.
+  patioTable(mesh, TITAN_APRES.table.x, TITAN_APRES.table.y, deck, true);
+  const U = APRES_FURNITURE.umbrella;
+  for (const [i, t] of TITAN_APRES.tables.entries()) {
+    patioTable(mesh, t.x, t.y, deck, true);
+    mesh.box(t.x, t.y, 0.9, 0.9, deck + APRES_FURNITURE.table.top, deck + U.pole, STEEL, 0, false);
+    const apex: Point = [t.x, t.y, deck + U.pole + 4];
+    for (let k = 0; k < 8; k++) {
+      const a0 = (k / 8) * Math.PI * 2, a1 = ((k + 1) / 8) * Math.PI * 2;
+      mesh.face([apex, [t.x + Math.cos(a0) * U.radius, t.y + Math.sin(a0) * U.radius, deck + U.pole - 3], [t.x + Math.cos(a1) * U.radius, t.y + Math.sin(a1) * U.radius, deck + U.pole - 3]],
+        (k + i) % 2 ? CANVAS_RED : CANVAS_CREAM, 0, [0, 0, 1]);
+    }
+  }
+  // Two heaters, lit: a post with the glow under its hood.
+  for (const [hx, hy] of [[d.minX + 14, r.maxY + 10], [d.maxX - 14, r.maxY + 10]]) {
+    mesh.box(hx, hy, 1.6, 1.6, deck, deck + 30, HEATER, 0, false);
+    mesh.box(hx, hy, 6, 6, deck, deck + 1.2, HEATER, 0, false);
+    mesh.box(hx, hy, 3, 3, deck + 26, deck + 30, FLAME, 0.9, false);
+    mesh.box(hx, hy, 10, 10, deck + 30, deck + 31.5, HEATER, 0, false);
+  }
+}
+
+const TITAN_RAISE: Record<TitanBuilding['id'], (site: Site) => void> = { lodge: titanLodge, 'first-aid': titanAid, 'cat-barn': catBarn, apres };
 
 /** Titan Lodge's three buildings, on the level ground at the top of the tree line, where the rules wall them in. */
 export function raiseTitanBuildings(mesh: SolidMesh, ground: GroundAt, shadows: StructureShadow[], lights: StructureLight[]): void {

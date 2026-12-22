@@ -17,6 +17,29 @@ const build = (over: Partial<AircraftBuild> = {}): AircraftMesh => {
 const pose = (over: Partial<AircraftPose> = {}): AircraftPose => ({ id: 'heli-drop', x: 1000, y: 1000, heading: 0, agl: 0, rotor: 0, ...over });
 
 describe('the helicopter mesh', () => {
+  it('on Titan Mountain carries the gear in a basket on its left skid, and opens its cabin to a camera inside', () => {
+    const plain = build({ door: true });
+    const loaded = build({ door: true, basket: 2 });
+    const inside = build({ door: true, basket: 2, interior: true, rotor: 1, agl: 120 });
+    // Every one of them still fits the aircraft's share of the buffer, the blur of the blades included.
+    for (const m of [plain, loaded, inside]) {
+      expect(m.count).toBeLessThanOrEqual(AIRCRAFT_MAX_VERTICES);
+      expect(m.count % 3).toBe(0);
+    }
+    expect(loaded.count).toBeGreaterThan(plain.count);
+    expect(inside.opaque).toBeGreaterThan(loaded.count);
+    // The basket hangs off the left side (+y in its own axes, the door's side: north on the map, heading east),
+    // outside the skid; nothing is added on the right.
+    const reach = (m: AircraftMesh, side: 1 | -1): number => {
+      let most = -Infinity;
+      // Down at the skids, under the blades that reach out over everything.
+      for (let i = 0; i < m.opaque; i++) if (m.data[i * MACHINE_VERTEX + 2] < 12) most = Math.max(most, -side * m.data[i * MACHINE_VERTEX + 1]);
+      return most;
+    };
+    expect(reach(loaded, 1)).toBeGreaterThan(reach(plain, 1) + 3);
+    expect(reach(loaded, -1)).toBeCloseTo(reach(plain, -1), 3);
+  });
+
   it('fits its share of the buffer, at full and at low detail, with the blur last', () => {
     for (const low of [false, true]) {
       const still = build({ low });

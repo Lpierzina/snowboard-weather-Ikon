@@ -49,7 +49,11 @@ import { PointView, drawPointGround, type PointSolid } from './point-view';
 import { flagFigure } from './chase/rescue-figures';
 import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
-import { TITAN, TITAN_PADS, TITAN_PLAY } from '../sim/titan-mountain';
+import { APRES_FURNITURE, TITAN, TITAN_APRES, TITAN_LINES, TITAN_PADS, TITAN_PLAY, apresDeckTop } from '../sim/titan-mountain';
+import { TITAN_BOARD, titanBoarding, titanSceneShot } from '../sim/titan-day';
+import { boardShot, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
+import { titanProp, type TitanProp } from './chase/titan-props';
+import { AIRCRAFT_CABIN } from './chase/aircraft';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
@@ -241,6 +245,16 @@ const SHIVER = 0.7;
 type Img = Phaser.GameObjects.Image;
 
 /** One point of a rider's track: where they were, which way is their right, and how hard they were on the edge. */
+/** Who a Titan Mountain scene draws seated or lying where it puts them, and what is in their hands or on the table. */
+interface TitanCast {
+  /** The people's size, as the Lead is drawn on the snow, and the props' (in the figures' units). */
+  size: number;
+  prop: number;
+  seats: { look: RiderLook; x: number; y: number; z: number; facing: number; harness: boolean }[];
+  dog: { x: number; y: number; z: number; heading: number; gait: DogGait; shadow: number } | null;
+  props: { kind: TitanProp; x: number; y: number; z: number; yaw: number }[];
+}
+
 interface TrackPoint {
   x: number;
   y: number;
@@ -775,6 +789,14 @@ export class WorldScene extends Phaser.Scene {
   catPose: Partial<SnowcatPose> | null = null;
   /** In a scene in the back of the snowcat: the machine as this frame draws it, and who is aboard where. */
   private cabinAboard: { cat: Pick<SnowcatPose, 'x' | 'y' | 'heading' | 'pitch' | 'roll'> & { ground: number }; cast: ReturnType<typeof cabinCast> } | null = null;
+  /**
+   * A Titan Mountain scene shot by its own camera (the boarding, the reveal on the pad, lunch on the patio): where it
+   * looks, who is drawn seated by the scene rather than where the map has them, and the props in their hands.
+   */
+  private titanFocus: Vec | null = null;
+  private titanCast: TitanCast | null = null;
+  private readonly titanHidden = new Set<object>();
+  private titanInterior = false;
   /** Where the dome lamp's light is laid in a scene in the back of the snowcat, or null outside one. */
   private cabinLamp: { x: number; y: number; h: number } | null = null;
   private chaseSheet = -1;
@@ -783,7 +805,7 @@ export class WorldScene extends Phaser.Scene {
   private chaseFrame: ChaseFrame | null = null;
   /** `?chase=1` shows the follow camera on Moxie whoever is being played, for the checks. */
   private readonly chaseForced = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).get('chase') === '1';
-  private chaseSubject: 'lead' | 'moxie' | 'cat' | 'heli' = 'moxie';
+  private chaseSubject: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' = 'moxie';
   /** Heli-Drop's camera with the aircraft: outside it or in the front seat, and the wide shot on the way in. */
   private readonly heliShot = new HeliShot();
   /** The camera that rides the chairlift with the Lead, and whether it was the one on screen last frame. */
@@ -1113,9 +1135,14 @@ export class WorldScene extends Phaser.Scene {
   // --- Moxie's follow camera -------------------------------------------------
 
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
-  private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | null {
+  private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | null {
     const m = s.moxie;
     if (this.chaseFailed || !this.terrainProbe.available || this.chase?.renderer.lost) return null;
+    // A scene of Titan Mountain's with a shot of its own is filmed in the 3-D picture, whatever camera was picked.
+    const scene = this.app.heli?.hd.titan?.scene;
+    if (scene && titanSceneShot(scene.id) && this.app.view === 'field') return 'titan';
+    // At the foot, while Moxie runs back down the mountain to the Lead, the camera runs with her.
+    if (this.app.heli?.hd.titan?.regroup && this.app.view === 'field' && this.app.leadCamera === 'follow') return 'moxie';
     // Aboard the helicopter nobody is on the snow: the 3D camera rides with the aircraft, outside it or in the front
     // seat, as the flight camera says. The tactical flight camera is the field view following it from above, and so
     // is the moment between the two mountains, while the aircraft is on neither.
@@ -1190,6 +1217,7 @@ export class WorldScene extends Phaser.Scene {
     const cat = this.chaseSubject === 'cat';
     const cab = cat && seat === 'cab' && !s.heliDrop?.cat?.scene;
     const aloft = this.chaseSubject === 'heli';
+    const scripted = this.chaseSubject === 'titan';
     const detail = app.settings.terrain === 'low' ? 'low' : 'high';
     this.prebuildWildChase(detail);
     if (want && !this.chase) {
@@ -1228,7 +1256,7 @@ export class WorldScene extends Phaser.Scene {
     const ready = want && chase !== null && !held;
     if (chase?.renderer.lost) this.chaseMix = this.chaseSwoop = 0;
     // The seat is never flown to: a camera coming down into the cab would come through its roof.
-    else if (reduced || cab || aloft || (!ready && (app.view !== 'field' || m.aboard || !!m.shuttle))) {
+    else if (reduced || cab || aloft || scripted || (!ready && (app.view !== 'field' || m.aboard || !!m.shuttle))) {
       // No flight: one picture gives way to the other.
       this.chaseMix = ready ? Math.min(1, this.chaseMix + dt * 4) : Math.max(0, this.chaseMix - dt * (reduced ? 4 : 6));
       this.chaseSwoop = ready || this.chaseMix > 0 ? 1 : 0;
@@ -1284,7 +1312,26 @@ export class WorldScene extends Phaser.Scene {
     this.catSeated = false;
     const rodeLift = this.liftShown;
     this.liftShown = false;
-    if (chase && catScene && night && (ready || this.chaseMix > 0)) {
+    this.titanCast = null;
+    this.titanFocus = null;
+    this.titanInterior = false;
+    this.titanHidden.clear();
+    const titanScene = scripted ? app.heli?.hd.titan?.scene ?? null : null;
+    if (chase && titanScene && (ready || this.chaseMix > 0)) {
+      const rigStart = performance.now();
+      chase.renderer.setDetail(detail);
+      chase.renderer.adapt(this.frameMs);
+      const shot = this.titanShot(titanScene.id, titanScene.t, titanScene.length ?? 10, chase.ground, reduced);
+      chase.rig.seat({
+        width: this.scale.width, height: this.scale.height, clear: app.clear,
+        eye: shot.eye, forward: shot.forward, up: [0, 0, 1], yaw: 0, pitch: 0,
+        rest: 0, fov: shot.fov, far: shot.far,
+      });
+      this.chaseOpen = 1;
+      this.chaseBlockedFor = 0;
+      this.chaseClearFor = Infinity;
+      this.chaseRigMs = performance.now() - rigStart;
+    } else if (chase && catScene && night && (ready || this.chaseMix > 0)) {
       // A scene: the camera is the scene's own, and nothing is asked of the follow rig. Most are outside the
       // machine; two are in the back of it, with the machine posed first so the camera sits in it as it lies.
       const rigStart = performance.now();
@@ -1589,6 +1636,84 @@ export class WorldScene extends Phaser.Scene {
     if (played && app.view === 'field') app.reportDogCamera(lead ? -Math.PI / 2 : chaseCamera.yaw);
   }
 
+  /**
+   * A Titan Mountain scene's camera for this frame, and whatever it draws itself: on the resort pad the gear going
+   * into the basket, everyone climbing in and buckling up on the bench; on the top pad the swing out over the fall
+   * line and back; on the Après patio the two of them at lunch with Moxie at their feet.
+   */
+  private titanShot(id: string, t: number, length: number, ground: (x: number, y: number) => number, reduced: boolean): TitanShot {
+    const app = this.app;
+    const sim = app.heli!;
+    const hd = sim.hd;
+    const s = app.sim.state;
+    const size = Math.abs(this.player.scaleY) * CHARACTER_ATLAS.resolution || 1;
+    const prop = this.actorScale() * this.figureSize();
+    const cast: TitanCast = { size, prop, seats: [], dog: null, props: [] };
+    this.titanCast = cast;
+    const tomasIndex = s.guests.findIndex((g) => g.look === 'tomas');
+    const tomasView = tomasIndex >= 0 ? this.guests[tomasIndex] : undefined;
+    const tomas = hd.guests.find((g) => g.name === 'Tomas');
+    if (id === 'board') {
+      const drawn = drawnCraft(hd.heli, hd.region);
+      const craft: CraftFrame = { x: drawn?.x ?? hd.heli.pos.x, y: drawn?.y ?? hd.heli.pos.y, heading: drawn?.heading ?? hd.heli.heading, base: ground(drawn?.x ?? hd.heli.pos.x, drawn?.y ?? hd.heli.pos.y) };
+      const b = titanBoarding(t);
+      const C = AIRCRAFT_CABIN;
+      const hipX = (C.bench.x0 + C.bench.x1) / 2;
+      const hipZ = C.bench.top + 0.8;
+      for (const who of ['tomas', 'lead'] as const) {
+        if (!b.aboard[who]) continue;
+        const [x, y, z] = craftPoint(craft, hipX, who === 'lead' ? C.lead : C.tomas, hipZ);
+        cast.seats.push({ look: who, x, y, z, facing: craft.heading, harness: b.belted[who] });
+      }
+      if (b.aboard.moxie) {
+        const [x, y, z] = craftPoint(craft, C.dog.x, C.dog.y, C.floor);
+        cast.dog = { x, y, z, heading: craft.heading - Math.PI / 2, gait: 'sit', shadow: 0 };
+      }
+      // Carried to the basket: Tomas's skis on his shoulder, the Lead's board under the arm.
+      if (b.carrying.tomas && tomas) cast.props.push({ kind: 'skis', x: tomas.pos.x, y: tomas.pos.y, z: ground(tomas.pos.x, tomas.pos.y), yaw: Math.atan2(tomas.facing.y, tomas.facing.x) });
+      if (b.carrying.lead) cast.props.push({ kind: 'board', x: s.player.pos.x, y: s.player.pos.y, z: ground(s.player.pos.x, s.player.pos.y), yaw: Math.atan2(s.player.facing.y, s.player.facing.x) });
+      const shot = b.shot;
+      const [from, to] = shot === 'gear' ? [0, TITAN_BOARD.shots[0]] : shot === 'door' ? [TITAN_BOARD.shots[0], TITAN_BOARD.shots[1]] : [TITAN_BOARD.shots[1], length];
+      this.titanInterior = shot === 'cabin';
+      this.titanFocus = { x: craft.x, y: craft.y };
+      return boardShot(shot, (t - from) / Math.max(0.1, to - from), craft, ground, reduced);
+    }
+    if (id === 'lunch') {
+      const table = TITAN_APRES.table;
+      const deck = apresDeckTop(ground);
+      const F = APRES_FURNITURE;
+      for (const [look, side] of [['lead', -1], ['tomas', 1]] as const) {
+        cast.seats.push({ look, x: table.x + side * 9.4, y: table.y, z: deck + F.chair.seat, facing: side < 0 ? 0 : Math.PI, harness: false });
+      }
+      const dog = { x: table.x - 2, y: table.y + 10 };
+      cast.dog = { x: dog.x, y: dog.y, z: deck, heading: Math.PI / 2, gait: 'down', shadow: 0.6 };
+      const top = deck + F.table.top;
+      cast.props.push(
+        { kind: 'beer', x: table.x - 4.2, y: table.y - 2.4, z: top, yaw: Math.PI },
+        { kind: 'burger', x: table.x - 3.4, y: table.y + 2.6, z: top, yaw: 0 },
+        { kind: 'beer', x: table.x + 4.2, y: table.y + 2.4, z: top, yaw: 0 },
+        { kind: 'burger', x: table.x + 3.4, y: table.y - 2.6, z: top, yaw: Math.PI },
+        { kind: 'treat', x: dog.x, y: dog.y + 8.5, z: deck, yaw: 0.4 },
+      );
+      for (const img of [this.player, this.playerShadow, this.moxie, this.dogShadow]) this.titanHidden.add(img);
+      if (tomasView) for (const img of [tomasView.body, tomasView.gear, tomasView.gear2, tomasView.shadow]) this.titanHidden.add(img);
+      this.titanFocus = { x: table.x, y: table.y };
+      return lunchShot(t / Math.max(0.1, length), table, deck, reduced);
+    }
+    // The reveal on the top pad: the cast is on the snow where the map has them.
+    this.titanCast = null;
+    const t0 = hd.titan;
+    const pad = t0?.pad ? TITAN_PADS[t0.pad].pos : s.player.pos;
+    const line = TITAN_LINES.find((l) => l.id === t0?.line)?.line;
+    let fall = Math.PI / 2;
+    if (line?.length) {
+      const ahead = line.find((p) => Math.hypot(p.x - line[0].x, p.y - line[0].y) > 150) ?? line[line.length - 1];
+      fall = Math.atan2(ahead.y - line[0].y, ahead.x - line[0].x);
+    }
+    this.titanFocus = { ...s.player.pos };
+    return revealShot(t / Math.max(0.1, length), pad, s.player.pos, fall, ground, reduced);
+  }
+
   /** Her gait for the solid figure: the rules' own while she is played, read off her state while she works by herself. */
   private chaseGait(s: MissionState): DogGait {
     const m = s.moxie;
@@ -1636,7 +1761,7 @@ export class WorldScene extends Phaser.Scene {
     const hdNow = this.chaseSubject === 'heli' ? app.heli?.hd ?? null : null;
     const flownCraft = hdNow ? drawnCraft(hdNow.heli, hdNow.region) : null;
     const craft = flownCraft && this.flightEased ? this.flightEase : flownCraft;
-    const at = craft ? { x: craft.x, y: craft.y } : cat ? s.cat.pos : lead ? s.player.pos : m.pos;
+    const at = this.chaseSubject === 'titan' && this.titanFocus ? this.titanFocus : craft ? { x: craft.x, y: craft.y } : cat ? s.cat.pos : lead ? s.player.pos : m.pos;
     const mounted = s.player.mode === 'snowmobile';
     const motion = s.snowmobile.motion;
     const parked = s.tour?.parkedSled ?? s.dayOff?.rescue?.parked;
@@ -1667,7 +1792,7 @@ export class WorldScene extends Phaser.Scene {
     const heading = rack && pose ? pose.heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
     // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
     // In the back of the snowcat she is drawn where the machine has her (below), not where the map has her.
-    const solid = !this.cabinAboard && (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
+    const solid = !this.cabinAboard && !this.titanCast?.dog && (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
     // Over the snow in a leap, or under it (negative) in a dive: the solid dog is drawn there, and the snow hides her.
     const jump = m.height ?? (played ? d.jumpHeight : 0);
     const rideDt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
@@ -1709,6 +1834,15 @@ export class WorldScene extends Phaser.Scene {
       });
       cabinDog = { x: spot.x, y: spot.y, ground: spot.z, heading: facing, shadow: 0, mesh: chase.mesh };
     }
+    // In a Titan Mountain scene she is where the scene has her: sat on the cabin floor, or lying at their feet on the patio.
+    const castDog = this.titanCast?.dog;
+    if (castDog && !cabinDog) {
+      chase.mesh.build({
+        gait: castDog.gait, phase: 0, speed: 0, jump: 0, rise: 0, time: this.animT, heading: castDog.heading, reduced,
+        ground: () => 0, scale: FIGURE.follow * FIGURE.dog, trick: null, ears: 0, ride: null,
+      });
+      cabinDog = { x: castDog.x, y: castDog.y, ground: castDog.z, heading: castDog.heading, shadow: castDog.shadow, mesh: chase.mesh };
+    }
     // The riders' picture is repainted as they change pose: it goes across again whenever it has been.
     if (this.chaseSheet < 0 || this.characters.info().painted > 0) {
       this.chaseSheet = 1;
@@ -1727,7 +1861,15 @@ export class WorldScene extends Phaser.Scene {
       flownPose.x = e.x; flownPose.y = e.y; flownPose.heading = e.heading; flownPose.agl = e.agl;
     }
     const resort = chase.region === 'resort';
-    this.mirrorScene(chase, solid || !!this.cabinAboard, at, pose ? (mounted ? 'ridden' : 'parked') : null);
+    const titanDay = app.heli?.hd.titan;
+    if (titanDay) {
+      const craftPose = machines.aircraft.find((a) => a.id === 'heli-drop');
+      if (craftPose) {
+        craftPose.interior = this.titanInterior;
+        craftPose.basket = app.heli!.hd.stage === 'flight-out' || app.heli!.hd.stage === 'drop' ? app.heli!.hd.heli.basket ?? 0 : 0;
+      }
+    }
+    this.mirrorScene(chase, solid || !!this.cabinAboard || !!castDog, at, pose ? (mounted ? 'ridden' : 'parked') : null);
 
     const cos = Math.cos(heading);
     const sin = Math.sin(heading);
@@ -1947,6 +2089,26 @@ export class WorldScene extends Phaser.Scene {
         figures.add(shape, spot.x - (hips.x * c - hips.y * sn) * size, spot.y - (hips.x * sn + hips.y * c) * size, spot.z - hips.z * size, size, turn);
       }
     }
+    // A Titan Mountain scene's cast: seated on the cabin's bench or the patio's chairs, set down hips on the seat.
+    const titanCast = this.titanCast;
+    if (titanCast) {
+      for (const seat of titanCast.seats) {
+        const shape = { look: seat.look, gear: 'foot' as const, angle: rig.screenAngle(seat.facing), pose: 'seated' as const, phase: 0, lean: 0 };
+        const hips = riderJoints(seat.look, 'foot', 0, 'seated', 0, 0).hips;
+        const c = Math.cos(seat.facing);
+        const sn = Math.sin(seat.facing);
+        const size = titanCast.size;
+        figures.add(shape, seat.x - (hips.x * c - hips.y * sn) * size, seat.y - (hips.x * sn + hips.y * c) * size, seat.z - hips.z * size, size, turn);
+        if (seat.harness) {
+          const h = titanProp('harness');
+          figures.addMesh(h.data, h.count, seat.x, seat.y, seat.z - 12 * titanCast.prop, titanCast.prop, seat.facing);
+        }
+      }
+      for (const p of titanCast.props) {
+        const f = titanProp(p.kind);
+        figures.addMesh(f.data, f.count, p.x, p.y, p.z, titanCast.prop, p.yaw);
+      }
+    }
     const stood = this.stoodSolid;
     stood.clear();
     this.rescueSolids = 0;
@@ -1982,7 +2144,7 @@ export class WorldScene extends Phaser.Scene {
         leftOut++;
         continue;
       }
-      if (this.flat.has(obj) || this.solidArt.has(obj) || meshed.has(obj) || stood.has(obj)) continue;
+      if (this.flat.has(obj) || this.solidArt.has(obj) || meshed.has(obj) || stood.has(obj) || this.titanHidden.has(obj)) continue;
       if (solidDog && (obj === this.moxie || obj === this.dogShadow)) continue;
       if (obj !== this.snowmobile && obj !== this.player && obj !== this.playerShadow && this.machineSprite(obj, this.vehiclePoser.poses.solid, false)) continue;
       if (solidSled === 'parked' && obj === this.snowmobile ||
@@ -2147,7 +2309,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
