@@ -52,7 +52,7 @@ import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { APRES_FURNITURE, TITAN, TITAN_APRES, TITAN_LINES, TITAN_PADS, TITAN_PLAY, apresDeckTop } from '../sim/titan-mountain';
 import { TITAN_BOARD, titanBoarding, titanSceneShot } from '../sim/titan-day';
-import { boardShot, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
+import { boardShot, boardStepAt, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
 import { titanProp, type TitanProp } from './chase/titan-props';
 import { AIRCRAFT_CABIN } from './chase/aircraft';
 import { smoothstep } from './art/noise';
@@ -1106,6 +1106,25 @@ export class WorldScene extends Phaser.Scene {
 
   // --- Moxie's follow camera -------------------------------------------------
 
+  /**
+   * How far up someone is climbing into the helicopter at (x, y) in the boarding scene: nothing out on the snow, up
+   * on the skid as they cross it, and up to the cabin floor in the doorway. They are drawn in the cabin once in.
+   */
+  private boardStep(x: number, y: number): number {
+    const hd = this.app.heli?.hd;
+    if (hd?.titan?.scene?.id !== 'board') return 0;
+    const drawn = drawnCraft(hd.heli, hd.region);
+    if (!drawn || drawn.agl > 1) return 0;
+    const c = Math.cos(drawn.heading);
+    const sn = Math.sin(drawn.heading);
+    const dx = x - drawn.x;
+    const dy = y - drawn.y;
+    // Into the aircraft's own axes (craftPoint's, which are their own inverse): x to the nose, y to its left.
+    const lx = dx * c + dy * sn;
+    const ly = dx * sn - dy * c;
+    return boardStepAt(lx, ly);
+  }
+
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
   private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | null {
     const m = s.moxie;
@@ -1642,7 +1661,7 @@ export class WorldScene extends Phaser.Scene {
       }
       if (b.aboard.moxie) {
         const [x, y, z] = craftPoint(craft, C.dog.x, C.dog.y, C.floor);
-        cast.dog = { x, y, z, heading: craft.heading - Math.PI / 2, gait: 'sit', shadow: 0 };
+        cast.dog = { x, y, z, heading: craft.heading + C.dog.heading, gait: C.dog.gait, shadow: 0 };
       }
       // Carried to the basket: Tomas's skis on his shoulder, the Lead's board under the arm.
       if (b.carrying.tomas && tomas) cast.props.push({ kind: 'skis', x: tomas.pos.x, y: tomas.pos.y, z: ground(tomas.pos.x, tomas.pos.y), yaw: Math.atan2(tomas.facing.y, tomas.facing.x) });
@@ -1763,7 +1782,7 @@ export class WorldScene extends Phaser.Scene {
     } : null;
     const rack = m.aboard && mounted && pose ? snowmobileRack(pose, ground(pose.x, pose.y)) : null;
     const sledDog = !!rack;
-    const base = rack?.z ?? ground(m.pos.x, m.pos.y);
+    const base = rack?.z ?? ground(m.pos.x, m.pos.y) + this.boardStep(m.pos.x, m.pos.y);
     const heading = rack && pose ? pose.heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
     // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
     // In the back of the snowcat she is drawn where the machine has her (below), not where the map has her.
@@ -2139,7 +2158,7 @@ export class WorldScene extends Phaser.Scene {
       const figureFar = sheet === SHEET.characters ? solidFigures.get(obj) : undefined;
       if (figureFar !== undefined) {
         const shape = this.characters.shape(obj);
-        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift, Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) continue;
+        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift + this.boardStep(gx, gy), Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) continue;
       }
       const frame = obj.frame;
       const tw = frame.source.width;

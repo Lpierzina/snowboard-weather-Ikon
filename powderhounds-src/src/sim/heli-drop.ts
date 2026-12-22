@@ -3238,10 +3238,15 @@ export class HeliDropSim extends MissionSim {
     };
     const door = this.door();
     const muster = (dx: number, dy: number): Vec => this.byCraft(44 + dx, -52 + dy);
-    const basket = (dx: number): Vec => this.byCraft(-14 + dx, -27);
+    // Stood clear of the basket's frame and the skis in it, not in them.
+    const basket = (dx: number): Vec => this.byCraft(-14 + dx, -31);
+    // In at the door the long way round: past the front of the basket, where the ski tips stick out, then up over
+    // the skid and in (the picture lifts them over it: see WorldScene.boardStep).
+    const past = this.byCraft(16, -31);
+    const skid = this.byCraft(13, -20);
     const tomas = hd.guests[0];
     if (tomas && tomas.mode !== 'seated') {
-      const w = along([[B.carry[0], muster(0, 0)], [B.carry[1], basket(0)], [B.loaded + 0.6, basket(0)], [B.tomasIn, door]], k);
+      const w = along([[B.carry[0], muster(0, 0)], [B.carry[1], basket(0)], [B.loaded + 0.6, basket(0)], [B.tomasIn - 0.8, past], [B.tomasIn - 0.35, skid], [B.tomasIn, door]], k);
       tomas.pos = w.pos;
       tomas.region = 'resort';
       tomas.mode = w.moving ? 'boarding' : 'waiting';
@@ -3255,7 +3260,7 @@ export class HeliDropSim extends MissionSim {
       }
     }
     if (!hd.leadAboard) {
-      const w = along([[B.carry[0] + 0.3, muster(8, 12)], [B.carry[1] + 0.3, basket(10)], [B.tomasIn + 0.6, basket(10)], [B.leadIn, door]], k);
+      const w = along([[B.carry[0] + 0.3, muster(8, 12)], [B.carry[1] + 0.3, basket(10)], [B.tomasIn + 0.6, basket(10)], [B.leadIn - 1.1, past], [B.leadIn - 0.5, skid], [B.leadIn, door]], k);
       const from = s.player.pos;
       s.player.pos = w.pos;
       s.player.moving = w.moving;
@@ -3269,7 +3274,8 @@ export class HeliDropSim extends MissionSim {
     }
     if (!hd.moxieAboard) {
       // At the Lead's heel to the basket, then in at the door the moment Tomas is in.
-      const w = along([[B.carry[0] + 0.3, muster(2, 22)], [B.carry[1] + 0.3, basket(4)], [B.tomasIn + 0.2, this.byCraft(-2, -30)], [B.moxieIn, door]], k);
+      // Out beside the Lead, not underfoot; then waiting forward of the basket, and up and in after Tomas.
+      const w = along([[B.carry[0] + 0.3, muster(2, 22)], [B.carry[1] + 0.3, this.byCraft(-8, -41)], [B.tomasIn + 0.2, this.byCraft(18, -38)], [B.moxieIn - 0.35, skid], [B.moxieIn, door]], k);
       s.moxie.pos = w.pos;
       s.moxie.moving = w.moving;
       if (w.facing) s.moxie.facing = w.facing;

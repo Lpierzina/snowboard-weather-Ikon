@@ -13,6 +13,8 @@ import { TITAN_APRES } from '../src/sim/titan-mountain';
 import {
   TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_SPINE_TOES, TITAN_TERRAIN, hasWell, inCreekWater, titanScenery, type TitanPadId,
 } from '../src/sim/titan-mountain';
+import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
+import { BOARD_STEP, boardStepAt } from '../src/game/chase/titan-shot';
 import { expectOk, stepFor } from './heli-drive';
 
 const BERM = 'titan-road-berm';
@@ -194,6 +196,57 @@ describe('Titan Mountain: the day', () => {
     expect(brief).toMatch(/30 squirrels/);
     for (const e of sim.drainEvents()) if (e.kind === 'titan') cues.push(e.cue);
     expect(cues).toContain('intercom');
+  });
+
+  it('the boarding: nobody walks through the basket or the skis in it, and each goes in at the door over the skid', () => {
+    const sim = new HeliDropSim(HELI_TITAN_SEED);
+    const hd = sim.hd;
+    const s = sim.state;
+    const C = AIRCRAFT_CABIN;
+    // Into the aircraft's own axes, as the picture has them: x to the nose, y to its left (the door's side).
+    const local = (p: { x: number; y: number }) => {
+      const c = Math.cos(hd.heli.heading);
+      const sn = Math.sin(hd.heli.heading);
+      const dx = p.x - hd.heli.pos.x;
+      const dy = p.y - hd.heli.pos.y;
+      return { x: dx * c + dy * sn, y: dx * sn - dy * c };
+    };
+    // The basket's frame, and the skis in it with their tips out past its front (chase/aircraft.ts).
+    const boxes = [
+      { x0: -28, x1: -4, y0: C.basket.y - 3.9, y1: C.basket.y + 3.9 },
+      { x0: -38, x1: 6, y0: C.basket.y - 2.3, y1: C.basket.y + 2.3 },
+    ];
+    const inBasket = (p: { x: number; y: number }, r: number) =>
+      boxes.some((b) => Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1)) < r);
+    const crossed = { tomas: [] as number[], lead: [] as number[] };
+    let steps = 0;
+    for (let i = 0; i < 60 * TITAN_BOARD.length && hd.titan?.scene?.id === 'board'; i++) {
+      sim.step(1 / 60);
+      const tomas = hd.guests[0];
+      // Carrying their gear to the basket they stand beside it, not in it; nor on the way round to the door.
+      if (tomas.mode !== 'seated') {
+        const at = local(tomas.pos);
+        expect(inBasket(at, 3.5), `Tomas at ${JSON.stringify(at)}`).toBe(false);
+        if (Math.abs(at.y - 17) < 1.5) crossed.tomas.push(at.x);
+        steps += boardStepAt(at.x, at.y) > 10 ? 1 : 0;
+      }
+      if (!hd.leadAboard) {
+        const at = local(s.player.pos);
+        expect(inBasket(at, 3.5), `the Lead at ${JSON.stringify(at)}`).toBe(false);
+        if (Math.abs(at.y - 17) < 1.5) crossed.lead.push(at.x);
+      }
+      if (!hd.moxieAboard) expect(inBasket(local(s.moxie.pos), 3.5)).toBe(false);
+    }
+    // Over the skid in the doorway, and up the step into the cabin.
+    for (const xs of [crossed.tomas, crossed.lead]) {
+      expect(xs.length).toBeGreaterThan(0);
+      for (const x of xs) expect(x).toBeGreaterThan(BOARD_STEP.door[0] - BOARD_STEP.reach);
+    }
+    expect(steps).toBeGreaterThan(0);
+    expect(boardStepAt(4, 40)).toBe(0);
+    expect(boardStepAt(4, 17)).toBeCloseTo(BOARD_STEP.skidTop, 6);
+    expect(boardStepAt(4, 13)).toBeCloseTo(BOARD_STEP.floor, 6);
+    expect(boardStepAt(-30, 13)).toBe(0);
   });
 
   it('on a top pad the group stands a moment while the camera looks round at the face, then the run is on; Skip cuts it short', () => {
