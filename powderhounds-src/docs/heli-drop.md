@@ -604,15 +604,38 @@ The lips are one jump: they share `group: 'titan-road-berm'`, and `jumpKey` reco
 
 ### The day
 
-1. **The dawn cut-scene.** At 6:21 (`TITAN_DAY.dawn`) Kai lifts the Lead, Tomas and Moxie off the resort pad for Titan Mountain. **Skip** goes straight to the pad board.
-2. **The pad board.** In the hover over the face, the Lead picks any open pad. There is a line of Tomas's under every top pad and two under the lodge's, taken in turn (`titanLineFrom`).
+1. **The boarding.** A 17-second cut-scene on the resort pad at first light (`TITAN_BOARD` in `src/sim/titan-day.ts`):
+   - The Lead and Tomas carry the skis and the board to the cargo basket on the aircraft's left skid. By 3.9 s they are strapped in.
+   - Then Tomas climbs in, Moxie walks in at the Lead's heel, and the Lead follows.
+   - The belts click shut one at a time, Tomas, the Lead, then Moxie's harness, each with its own **buckle** sound. Then the door is shut.
+   - The Follow camera films it in three shots: by the basket, at the door, and inside the cabin looking at the bench (`boardShot` in `src/game/chase/titan-shot.ts`).
+   - **Skip** puts everyone straight in their seats, belted, and skips the flight too, to the pad board.
+2. **The dawn flight.** At 6:21 (`TITAN_DAY.dawn`) Kai lifts off for Titan Mountain. Tomas talks over the headsets, and his lines are tagged **COMMS** on the panel:
+   - to the Lead: *"Try to keep up with me today, Old Man!!"* (**Old Timer** for a female Lead, through `titanSays`);
+   - then he laughs and turns to Moxie: *"And you, Moxie: when we get to the bottom you need to get those SQUIRRELS!"*
+   - Then **THE DAY** card sets out the two missions.
+   - **Skip** goes straight to the pad board.
+3. **The pad board.** In the hover over the face, the Lead picks any open pad. There is a line of Tomas's under every top pad and two under the lodge's, taken in turn (`titanLineFrom`).
+4. **The reveal.** On a top pad, the group stands where they got out for 7.5 seconds (`TITAN_REVEAL`) while the camera takes in the face (`revealShot`):
+   - it starts close behind the Lead, swings out over the fall line, drops below the pad and looks back up the face at the group, then comes in behind the Lead again;
+   - the run and its clocks start only after that, with Tomas's count-down;
+   - **Skip** cuts it short.
 3. **Run 1: chase Tomas to the snowcat at the foot.** The Lead has to be there within five seconds of him (the Keep Up rule), hitting his jumps and the drops he sends. Each one matched counts, and he eases off for it. Meanwhile Moxie trees **30 squirrels in 10 minutes**.
    - Played as the Lead, Moxie hunts close round the Lead all the way down (`TITAN_DAY.leash`, 240).
    - Most of her count is planted in the bottom 3,600 of the line (`TITAN_DAY.foot`), so a Lead who rides the top fast costs her nothing.
    - When her time runs short, the panel prompts **Play Moxie**. Once the Lead is down at the snowcat with her count still to make, the player is switched to Moxie automatically to finish it.
-4. **The snowcat is waiting** in the yard at the foot from the start of each run. With both missions done, the Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad to meet it.
-5. **At the lodge**: **Ski down** from it (the other lodge line) or **Fly** to the top again (the pad board).
-6. **Run 2**: Tomas is faster again (pace 1.25 against 1.1), and Moxie needs **35 in 8 minutes**. Then the flight home and the debrief.
+5. **At the foot, Moxie runs back.** Wherever she was played or left, the Lead calls her in ("Moxie! Here, girl!"):
+   - From well up the mountain she comes down the line the run was skied at a flat-out 245 (`TITAN_DAY.runBack`). From nearby she comes in round the trunks.
+   - Nothing moves until she is at the Lead's heel: the Follow camera runs with her, and the panel offers a **Skip** that puts her there.
+   - She is never towed: when the party then goes to the aircraft, they skate across the snow together and wait a few steps back from the door while Tomas climbs in (`TITAN_DAY.skate` and `queue`).
+6. **The player's choice.** Tomas asks: *"Both done! Snowcat up to the lodge, or the copter back to the top? Your call."*
+   - **Snowcat to the lodge**: the snowcat waits in the yard at the foot from the start of each run. The Lead drives it up the road to the lodge, plowing as it goes, with Tomas and Moxie in the back. A toggles the blade, and the drive can be skipped. Kai flies up to the lodge pad to meet it.
+   - **Copter to the top**: Kai is on the pad at the foot. Everyone boards, and he flies them back to the pad board for run 2.
+7. **At the lodge**: **Ski down** from it (the other lodge line) or **Fly** to the top again (the pad board).
+   - **Lunch at the Après** is offered once a day. The Après Restaurant & Bar is a timber hall beside the lodge with a patio deck in front (`TITAN_APRES`).
+   - The lunch is a 15-second cut-scene (`TITAN_LUNCH`): the Lead and Tomas sit across a patio table with a beer and a burger each, and the glasses clink. Moxie lies at their feet with a dog treat.
+   - Then everyone is back out on the steps, and the choice to ski or fly is offered again.
+8. **Run 2**: Tomas is faster again (pace 1.25 against 1.1), and Moxie needs **35 in 8 minutes**. Then the flight home and the debrief.
 
 Fail run 1 and Kai offers another try, but only while the fuel covers the try and the flight home (`TITAN_DAY.fuel`). The Lead or Moxie can be played at any time. The 2-D map, the minimap, the Follow camera's ground and the 3-D lodge, first-aid station and barn are drawn from the same sim data (`src/game/titan-view.ts`, `src/game/chase/titan-site.ts`, `raiseTitanBuildings`).
 
@@ -746,6 +769,12 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 
 ## Tests
 
+- **`tests/titan-shot.spec.ts`** (4): Titan Mountain's scenes on camera.
+  - The boarding shots: by the basket on the door's side, at the door, and inside the cabin looking at the bench.
+  - The reveal: it goes more than 400 out from the pad, at least 14 over the snow all the way, looks back up the face from below the pad, and starts and ends close behind the Lead looking down the fall line.
+  - Lunch: the shot looks across the patio at the table.
+  - The Après: it is on the lodge's level ground, and the table, seats and Moxie's place are on its deck, out of the building.
+- **`tests/aircraft-visual.spec.ts`** adds one case: the basket hangs off the left skid and nothing is added on the right, and the aircraft with its cabin open and its blades turning still fits its share of the buffer (`AIRCRAFT_MAX_VERTICES`, now 3,600).
 - **`tests/titan-mountain.spec.ts`** (17): Titan Mountain's ground.
   - Half as big again as the Wild Mountain each way, steeper than twice the rest on its top third, and downhill from the summit to the lodge to the foot.
   - The bands high up, and drops of 4 to 6.5 in the timber.
@@ -759,8 +788,26 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - Every line runs from its pad to the foot, and the two lodge lines are taken in turn.
   - The berm: over 200 lips, all one jump. Every lip is at the bed's low edge facing out over ground below the bed, and none is at the lodge, the yard or a pad. Each lip rises off the bed and falls away below it. The Keyhole and the Cathedral both go off it.
   - The spines' toes: at least three down each of the four lines through the spines, none on the lodge's lines. All are above the tree line, 8 off the middle of the line, alternating sides, turned back across it, and clear of pads and drops. Each raises the snow at its lip, and its line rides over every one. Every air off one, straight down the line from anywhere across the lip at 100–200, forecasts a landing no harder than 58.
-- **`tests/heli-titan.spec.ts`** (20): the Titan day through the sim, as a player plays it.
-  - The card, the dawn cut-scene at 6:21 with Tomas and Moxie aboard, and skipping it to the board.
+- **`tests/heli-titan.spec.ts`** (23): the Titan day through the sim, as a player plays it.
+  - The card, opening on the boarding with Tomas and Moxie on the manifest. Skipping the boarding (everyone belted, the basket loaded) or the dawn flight goes to the board.
+  - The boarding:
+    - the basket is loaded before anyone climbs in;
+    - Tomas, Moxie and then the Lead board at the door;
+    - three buckle cues, all belted, and the door shut;
+    - Moxie never moves faster than a walk, so she is never pulled across the pad.
+  - The flight:
+    - Tomas's headset lines, with the nickname for each Lead and the order to Moxie about the squirrels;
+    - the day's brief;
+    - the intercom cue.
+  - The reveal on a top pad:
+    - it holds the group still whatever the stick does;
+    - **Skip** cuts it short;
+    - the run's clock starts after it.
+  - At the foot:
+    - Moxie runs back no faster than her run, without standing still;
+    - nothing moves on until she is at heel;
+    - both choices are offered;
+    - the copter boards everyone in under 20 seconds and flies them to run 2's board, with a count of 35.
   - The pad board: shut pads say why, and the base is not offered. Run 1's line, count and clock.
   - The snowcat idling in the yard from the start of the run.
   - Most of Moxie's count is in the bottom 3,600 of the line.
@@ -774,6 +821,7 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - Moxie hunts within the leash of the Lead.
   - The Play Moxie prompt when time is short, and the switch to Moxie at the snowcat.
   - Two whole days, both missions both runs, with the snowcat driven by hand (blade down plows, blade up does not) and the drive skipped to the lodge. One day skis off the lodge, the other flies to the top again, then home to the debrief.
+    - The day that skis has lunch at the Après first. The Lead and Tomas are seated across the table and Moxie is at their feet, with the cheers cue. Nothing else is offered during the scene. Afterwards everyone is back on the steps, and lunch is not offered again.
   - Run 2 is faster with a bigger count.
   - The retry offered only with the fuel for it.
   - A tree well and the creek each hold the Lead and let them out.
@@ -877,14 +925,26 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   ```
 
   The last run passed in about 4 minutes here (251 s).
-- **`scripts/heli-titan-check.mjs`**: Titan Mountain's first run in the live game, through the dev fixture. It picks the card, skips the dawn flight, and lands at Glacier Col from the pad board's button. The Lead rides the Keyhole with the sim tests' stick, tuck and brake, on Tomas's tail, with A wherever the panel offers **Jump + trick**. It asserts:
-  - the dawn scene with Tomas and Moxie aboard, and its Skip;
+- **`scripts/titan-scenes-check.mjs`**: Titan Mountain's cut-scenes in the live game, through the dev fixture.
+  - It plays the boarding through: the camera's subject is the scene, the Lead and Moxie are aboard, and the basket holds two.
+  - It reads Tomas's headset lines and **THE DAY** card in the panel.
+  - It plays the reveal at Glacier Col, then into the Follow camera.
+  - It stages a lunch on the Après patio.
+  - It asserts no page error, and captures each shot (`ts01`–`ts11`).
+
+  ```bash
+  node scripts/titan-scenes-check.mjs --url http://127.0.0.1:5173/powderhounds/ --captures DIR
+  ```
+
+- **`scripts/heli-titan-check.mjs`**: Titan Mountain's first run in the live game, through the dev fixture. It picks the card, skips the boarding (and with it the flight) and the reveal, and lands at Glacier Col from the pad board's button. The Lead rides the Keyhole with the sim tests' stick, tuck and brake, on Tomas's tail, with A wherever the panel offers **Jump + trick**. It asserts:
+  - the boarding with Tomas and Moxie on the manifest, and its Skip to the board;
   - the five pads, with some open;
   - the run's count of 30 on the panel;
   - a trick in the air off a toe of the spines, and then off the berm, each landed;
   - Tomas on the minimap;
   - the hand-over to Moxie at the snowcat;
   - both missions done;
+  - Moxie back at heel, then the copter-or-snowcat choice, with the snowcat taken;
   - the blade button in the snowcat, Skip to the lodge, and the lodge's two choices;
   - no page error.
 
