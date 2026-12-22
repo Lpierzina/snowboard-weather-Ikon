@@ -295,8 +295,13 @@ export function party(app: App, camera: RosterCamera = { pin: null, press: false
   const s = app.sim.state;
   const p = s.player;
   const tour = s.tour;
+  const stuck = p.mode === 'ski' ? s.heliDrop?.titan?.stuck : null;
   const mode =
-    p.mode === 'ski'
+    stuck
+      ? stuck.kind === 'well'
+        ? stuck.tomas === 'digging' && stuck.found ? 'In a tree well: Tomas is digging you out' : stuck.found ? 'In a tree well: Moxie found you' : 'In a tree well, stuck to the shoulders'
+        : 'In the creek, climbing out'
+    : p.mode === 'ski'
       ? s.phase === 'muster'
         ? 'On skis, at the front of the group'
         : s.heliDrop?.tomasDay ? 'On skis, chasing Tomas' : s.heliDrop?.moxieDay ? 'On skis, flagging rocks' : 'On skis, leading the group'

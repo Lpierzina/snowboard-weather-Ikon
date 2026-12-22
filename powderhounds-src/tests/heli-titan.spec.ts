@@ -19,6 +19,9 @@ import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
 import { BOARD_STEP, boardStepAt } from '../src/game/chase/titan-shot';
 import { DT, expectOk, stepFor } from './heli-drive';
 import { FUEL } from '../src/sim/heli-drop-plan';
+import type { App } from '../src/app/app';
+import { party } from '../src/ui/panels';
+import { titanChase } from '../src/ui/titan-panel';
 
 const BERM = 'titan-road-berm';
 
@@ -989,6 +992,15 @@ describe('Titan Mountain: Tomas’s ways down from the top', () => {
 });
 
 describe('Titan Mountain: the timber’s hazards', () => {
+  /** What the Lead's crew card and the chase panel's TREE WELL line say now. */
+  const wellText = (sim: HeliDropSim): { card: string; warn: string } => {
+    const app = { heli: sim, sim, tour: null, dayOff: null, controllerActive: false, padHud: false, touch: false, seed: HELI_TITAN_SEED, playingMoxie: sim.state.control.owner === 'moxie' } as unknown as App;
+    const html = party(app, { pin: null, press: false, play: sim.state.control.owner === 'moxie' ? 'moxie' : 'lead', locked: null });
+    const card = /data-key="lead"[\s\S]*?<\/(?:button|div)>/.exec(html)?.[0] ?? '';
+    const warn = /data-titan-stuck="well"[^>]*>([\s\S]*?)<\/p>/.exec(titanChase(app, sim))?.[1] ?? '';
+    return { card: card.replace(/<[^>]+>/g, ' '), warn: warn.replace(/<[^>]+>/g, ' ') };
+  };
+
   /** Ride the Lead into the tree well of the nearest small spruce below the lodge pad. */
   function intoWell(): { sim: ReturnType<typeof toBoard>; tree: ReturnType<typeof titanScenery>[number]; k: NonNullable<NonNullable<ReturnType<typeof toBoard>['hd']['titan']>['stuck']>; well: { x: number; y: number }; warned: boolean } {
     const sim = toBoard();
@@ -1021,6 +1033,8 @@ describe('Titan Mountain: the timber’s hazards', () => {
     expect(warned).toBe(true);
     expect(k).toMatchObject({ found: false, tomas: 'coming' });
     expect(s.radio.some((m) => m.from === 'Tomas' && /coming back up to dig you out/.test(m.text))).toBe(true);
+    expect(wellText(sim).card).toMatch(/In a tree well, stuck to the shoulders/);
+    expect(wellText(sim).warn).toMatch(/Moxie has to find you/);
     // Moxie played and held well off: Tomas comes back up and is there, but nobody finds the Lead, so nobody gets out.
     expectOk(sim.switchCharacter(), 'Moxie');
     s.moxie.pos = { x: well.x + 160, y: well.y - 160 };
@@ -1044,6 +1058,10 @@ describe('Titan Mountain: the timber’s hazards', () => {
     expect(dist(s.moxie.pos, well)).toBeLessThanOrEqual(TITAN_DAY.well.find);
     expect(s.radio.some((m) => m.from === 'Moxie' && /Woof/.test(m.text))).toBe(true);
     expect(s.moxie.cue).toMatch(/Found the Lead/);
+    // Tomas was there before her: he is digging from the moment she has them.
+    expect(k.tomas).toBe('digging');
+    expect(wellText(sim).card).toMatch(/Tomas is digging you out/);
+    expect(wellText(sim).warn).toMatch(/Tomas digging you out/);
     const t0 = hd.tripSeconds;
     expect(stepFor(sim, 10, () => !hd.titan?.stuck)).toBe(true);
     expect(hd.tripSeconds - t0).toBeGreaterThan(TITAN_DAY.well.seconds - 0.5);
@@ -1051,6 +1069,7 @@ describe('Titan Mountain: the timber’s hazards', () => {
     expect(events.filter((e) => e.kind === 'point' && e.cue === 'dig').length).toBeGreaterThanOrEqual(3);
     expect(dist(s.player.pos, tree.pos)).toBeGreaterThan(8);
     expect(s.radio.some((m) => m.from === 'Tomas' && /Out you come/.test(m.text))).toBe(true);
+    expect(wellText(sim).card).not.toMatch(/tree well/);
     // And Tomas back on his skis, off down his line.
     expect(stepFor(sim, 5, () => hd.guests[0].mode === 'riding' && hd.guests[0].speed > 5)).toBe(true);
   });
