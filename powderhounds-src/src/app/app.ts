@@ -958,7 +958,7 @@ export class App {
     const s = this.sim.state;
     const hd = this.heli?.hd;
     const field = s.phase !== 'debrief' && s.phase !== 'briefing' && !s.paused && !this.title && this.view === 'field';
-    const riding = field && !this.playingMoxie && s.player.mode === 'ski' && !hd?.leadAboard ? s.player.ride : null;
+    const riding = field && !this.playingMoxie && s.player.mode === 'ski' && !hd?.leadAboard && !hd?.replay ? s.player.ride : null;
     this.sound.setCarve(riding ? carveVoice({
       speed: riding.speed, turn: riding.turnRate, close: this.leadFollowShown ? this.leadCloseIn : 0, air: !!riding.air,
       soft: riding.surface === 'powder' || riding.surface === 'deep',
