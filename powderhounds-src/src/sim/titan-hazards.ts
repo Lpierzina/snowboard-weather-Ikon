@@ -118,4 +118,14 @@ export const TITAN_DROPS: readonly WildDrop[] = [
   DROP('titan-bank-pillow', 'Bank Pillow', 3133, 7097, -0.11, 20, 4.5, 30),
   DROP('titan-creek-ledge', 'Creekside Ledge', 3493, 9442, -0.05, 20, 5.5, 32),
   DROP('titan-old-growth-step', 'Old Growth Step', 3806, 11798, -0.09, 22, 6, 32),
+  // On the second lines from the top: the far west timber, the creek's west bank, inside the cat road's bends, and
+  // the mountain's east edge.
+  DROP('titan-hermit-pillow', 'Hermit Pillow', 720, 8200, -0.1, 20, 5, 30),
+  DROP('titan-sentinel-step', 'Sentinel Step', 735, 9800, 0.11, 22, 6, 32),
+  DROP('titan-willow-pillow', 'Willow Pillow', 2695, 9475, 0.12, 20, 4.5, 30),
+  DROP('titan-beaver-step', 'Beaver Step', 2905, 12350, 0.08, 22, 5.5, 32),
+  DROP('titan-transept-pillow', 'Transept Pillow', 4715, 7900, -0.025, 22, 5, 30),
+  DROP('titan-apse-step', 'Apse Step', 4720, 10500, 0, 22, 6, 32),
+  DROP('titan-lookout-pillow', 'Lookout Pillow', 6325, 8400, 0.0125, 20, 5, 30),
+  DROP('titan-edge-step', 'East Edge Step', 6325, 10800, -0.0125, 22, 5.5, 32),
 ];

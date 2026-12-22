@@ -264,68 +264,150 @@ export interface TitanLine {
   /** The way down, pad to the snowcat at the foot. */
   line: readonly Vec[];
   rating: 'expert' | 'extreme';
+  /** Where on the mountain it goes, in a few words, for the pad board. */
+  side: string;
   /** What Tomas says at the top. */
   says: string;
+  /**
+   * How far down it runs in the track of the pad's line before it, before it goes its own way: 0 for a pad's first.
+   * What is placed along a line (kickers, moguls, the spines' toes) is placed along that stretch once, by the first.
+   */
+  shares: number;
 }
 
 const FOOT: [number, number][] = [[4870, 14420]];
 
-export const TITAN_LINES: readonly TitanLine[] = [
+/** Each top line's way down, pad to the foot, before its bends in the timber are rounded. */
+const SUMMIT_SPINES: [number, number][] = [[3300, 1060], [3285, 1400], [3245, 1800], [3205, 2100], [3190, 2400], [3150, 2800], [3100, 3300], [3060, 3800], [3040, 4200], [3060, 4450],
+  [3100, 4700], [3200, 5000], [3330, 5400], [3405, 5960], [3420, 6050], [3430, 6120], [3535, 6710], [3525, 6800], [3515, 6870], [3900, 7350],
+  [4380, 7860], [4390, 7950], [4395, 8020], [4105, 8565], [4095, 8655], [4085, 8725], [3870, 9210], [3860, 9300], [3850, 9370], [4195, 10155],
+  [4205, 10245], [4215, 10310], [4150, 11000], [4115, 11810], [4120, 11900], [4125, 11970], [4250, 12700], [4450, 13300], [4525, 13785], [4560, 13870],
+  [4585, 13935]];
+const WEST_FLUTES: [number, number][] = [[1250, 1810], [1290, 2050], [1330, 2300], [1400, 2700], [1470, 3100], [1560, 3500], [1680, 3900], [1780, 4300], [1830, 4650], [1900, 5200],
+  [2000, 5900], [2100, 6700], [2175, 7310], [2170, 7400], [2165, 7470], [2000, 7900], [1700, 8500], [1450, 9150], [1380, 9800], [1500, 10450],
+  [1750, 11050], [2100, 11650], [2500, 12200], [2900, 12650], [3250, 13000], [3600, 13300], [3950, 13600], [4400, 14050]];
+const COL_KEYHOLE: [number, number][] = [[5340, 1560], [5300, 2000], [5240, 2500], [5190, 3000], [5180, 3300], [5180, 3460], [5180, 3580], [5160, 3900], [5050, 4300], [4900, 4700],
+  [4750, 5100], [4600, 5500], [4720, 6000], [4950, 6600], [5200, 7150], [5480, 7650], [5700, 8100], [5850, 8750], [5690, 9005], [5575, 9100],
+  [5455, 9195], [5450, 9700], [5480, 10150], [5551, 10430], [5662, 10530], [5773, 10630], [5820, 11150], [5820, 11600], [5565, 12035], [5445, 12130], [5330, 12220], [5300, 12700],
+  [5150, 13200], [5000, 13750]];
+const SHELF_LEDGES: [number, number][] = [[2060, 3410], [2090, 3650], [2130, 4000], [2200, 4400], [2300, 4800], [2420, 5200], [2500, 5700], [2450, 6300], [2440, 7000], [2460, 7710],
+  [2455, 7800], [2455, 7870], [2380, 8450], [2280, 8910], [2290, 9000], [2295, 9070], [2550, 9500], [2900, 9800], [3238, 10040], [3400, 10155],
+  [3600, 10450], [3720, 10750], [3800, 11300], [3815, 11710], [3805, 11800], [3800, 11870], [3950, 12600], [4250, 13300], [4525, 13785], [4560, 13870], [4585, 13935]];
+
+/** A pad's second line: down its first line's track to the point `at` on it, then its own way. */
+function branch(first: [number, number][], at: [number, number], ...own: [number, number][]): [number, number][] {
+  const i = first.findIndex(([x, y]) => x === at[0] && y === at[1]);
+  if (i < 0) throw new Error(`no point ${at} on the line`);
+  return [...first.slice(0, i + 1), ...own];
+}
+
+const DRAWN: readonly Omit<TitanLine, 'shares'>[] = [
   // The four from the top each cover their own side of the mountain below the trees, and go jump to jump down it:
   // straight down into each pillow, drop and roll from above it, a traverse to the next, and a kicker in the snow
   // wherever the timber runs long between them (TITAN_KICKERS). Their bends in the timber are rounded (roundBends).
   {
     id: 'summit-spines', name: 'Summit Spines', from: 'titan-summit-lz', rating: 'extreme',
+    side: 'Down the middle, every pillow in the Cathedral',
     says: 'Down the channel between the spines, over the Spine Steps and the Big Step, then every pillow in the Cathedral. Don’t lose me!',
     // The middle: the Lodge parkland's roll and pillow, then the Cathedral's roll, the Choir and Spruce steps and the
     // Organ drop, and the lower forest's roll to the run-out.
-    line: roundBends(pts([3300, 1060], [3285, 1400], [3245, 1800], [3205, 2100], [3190, 2400], [3150, 2800], [3100, 3300], [3060, 3800], [3040, 4200], [3060, 4450],
-      [3100, 4700], [3200, 5000], [3330, 5400], [3405, 5960], [3420, 6050], [3430, 6120], [3535, 6710], [3525, 6800], [3515, 6870], [3900, 7350],
-      [4380, 7860], [4390, 7950], [4395, 8020], [4105, 8565], [4095, 8655], [4085, 8725], [3870, 9210], [3860, 9300], [3850, 9370], [4195, 10155],
-      [4205, 10245], [4215, 10310], [4150, 11000], [4115, 11810], [4120, 11900], [4125, 11970], [4250, 12700], [4450, 13300], [4525, 13785], [4560, 13870],
-      [4585, 13935], ...FOOT)),
+    line: roundBends(pts(...SUMMIT_SPINES, ...FOOT)),
   },
   {
     id: 'west-flutes', name: 'West Face Flutes', from: 'west-shoulder-lz', rating: 'extreme',
+    side: 'Out west through the Ghost Pines',
     says: 'The flutes, then the band. Square to the lip and send it. Then we go wide: out west through the Ghost Pines, and over the creek low down.',
     // The west: the Ghost pillow, then out through the far side of the Ghost Pine glades and down the lower west
     // timber to fly the creek.
-    line: roundBends(pts([1250, 1810], [1290, 2050], [1330, 2300], [1400, 2700], [1470, 3100], [1560, 3500], [1680, 3900], [1780, 4300], [1830, 4650], [1900, 5200],
-      [2000, 5900], [2100, 6700], [2175, 7310], [2170, 7400], [2165, 7470], [2000, 7900], [1700, 8500], [1450, 9150], [1380, 9800], [1500, 10450],
-      [1750, 11050], [2100, 11650], [2500, 12200], [2900, 12650], [3250, 13000], [3600, 13300], [3950, 13600], [4400, 14050], ...FOOT)),
+    line: roundBends(pts(...WEST_FLUTES, ...FOOT)),
   },
   {
     id: 'col-keyhole', name: 'The Keyhole', from: 'glacier-col-lz', rating: 'extreme',
+    side: 'The east timber, off the cat road’s berm',
     says: 'Through the Keyhole. It’s one gap in the Teeth: stay in my track or you’re over the wall. Then the east timber, off the cat road’s berm every time we cross it!',
     // The east: across every leg of the cat road's switchbacks, square to its berm each time to go off it, back into
     // the timber below.
-    line: roundBends(pts([5340, 1560], [5300, 2000], [5240, 2500], [5190, 3000], [5180, 3300], [5180, 3460], [5180, 3580], [5160, 3900], [5050, 4300], [4900, 4700],
-      [4750, 5100], [4600, 5500], [4720, 6000], [4950, 6600], [5200, 7150], [5480, 7650], [5700, 8100], [5850, 8750], [5690, 9005], [5575, 9100],
-      [5455, 9195], [5450, 9700], [5480, 10150], [5551, 10430], [5662, 10530], [5773, 10630], [5820, 11150], [5820, 11600], [5565, 12035], [5445, 12130], [5330, 12220], [5300, 12700],
-      [5150, 13200], [5000, 13750], ...FOOT)),
+    line: roundBends(pts(...COL_KEYHOLE, ...FOOT)),
   },
   {
     id: 'shelf-ledges', name: 'Hanging Shelf Ledges', from: 'hanging-shelf-lz', rating: 'expert',
+    side: 'Into the old growth, over the creek',
     says: 'Off the shelf, over the ledges, into the old growth: the Shelf pillow, the Ghost roll, then the creek. Cross where I cross.',
     // West of the middle: the Shelf pillow and the Ghost roll, over the creek, then the Old-growth step and the
     // run-out's roll.
-    line: roundBends(pts([2060, 3410], [2090, 3650], [2130, 4000], [2200, 4400], [2300, 4800], [2420, 5200], [2500, 5700], [2450, 6300], [2440, 7000], [2460, 7710],
-      [2455, 7800], [2455, 7870], [2380, 8450], [2280, 8910], [2290, 9000], [2295, 9070], [2550, 9500], [2900, 9800], [3238, 10040], [3400, 10155],
-      [3600, 10450], [3720, 10750], [3800, 11300], [3815, 11710], [3805, 11800], [3800, 11870], [3950, 12600], [4250, 13300], [4525, 13785], [4560, 13870], [4585, 13935], ...FOOT)),
+    line: roundBends(pts(...SHELF_LEDGES, ...FOOT)),
   },
   {
     id: 'lodge-cathedral', name: 'Cathedral Glades', from: 'lodge-lz', rating: 'expert',
+    side: 'Down the Cathedral Glades',
     says: 'Out past the barn, off the cat road’s berm and into the Cathedral. Big trees, big gaps: stay off the little ones, they’ve got wells.',
     line: pts([3930, 5150], [4120, 5185], [4320, 5225], [4400, 5285], [4410, 5450], [4320, 5900], [4150, 6600], [4250, 7400], [4150, 8200], [4050, 9000], [4150, 9800], [4250, 10600], [4350, 11400], [4450, 12200],
       [4550, 13000], [4650, 13700], ...FOOT),
   },
   {
     id: 'lodge-creek', name: 'Creekside Old Growth', from: 'lodge-lz', rating: 'expert',
+    side: 'Down the creek’s east bank',
     says: 'Down the creek’s east bank, the whole way. Stay out of the brush, and don’t go swimming.',
     line: pts([3460, 5330], [3330, 5800], [3200, 6500], [3110, 7300], [3290, 8100], [3520, 8900], [3480, 9700], [3650, 10500], [3850, 11300], [3780, 12100],
       [3900, 12900], [4100, 13600], [4500, 14100], ...FOOT),
   },
+  // And a second way down from each top pad: down its first line's track through the steep top third, then off on
+  // ground none of the first lines ride, jump to jump down it.
+  {
+    id: 'west-outer', name: 'Far West Timber', from: 'west-shoulder-lz', rating: 'extreme',
+    side: 'Way out to the far west timber',
+    says: 'The flutes and the band, then we peel off west: way out to the far timber nobody rides, then the long way home over the creek.',
+    // Out past the Ghost Pines to the far west timber, down it, then the lower west to fly the creek low down.
+    line: roundBends(pts(...branch(WEST_FLUTES, [1830, 4650],
+      [1720, 5150], [1500, 5700], [1200, 6350], [930, 7050], [760, 7800], [729, 8110], [720, 8200], [713, 8270], [690, 9000],
+      [725, 9711], [735, 9800], [743, 9870], [960, 10950], [1068, 11193], [1105, 11275], [1134, 11339], [1250, 11600], [1650, 12150],
+      [2100, 12650], [2600, 13050], [3100, 13350], [3600, 13560], [4050, 13820], [4450, 14100]), ...FOOT)),
+  },
+  {
+    id: 'shelf-bank', name: 'West Bank Timber', from: 'hanging-shelf-lz', rating: 'expert',
+    side: 'Down the creek’s west bank',
+    says: 'Off the shelf, over the ledges, the Shelf pillow, then we stay on the creek’s west bank the whole way down and fly it at the bottom.',
+    // Off the Shelf pillow down the creek's west bank, across the Flutes' way home, and over the creek low down.
+    line: roundBends(pts(...branch(SHELF_LEDGES, [2455, 7870],
+      [2640, 8380], [2690, 9000], [2684, 9386], [2695, 9475], [2703, 9544], [2740, 9850], [2800, 10600], [2850, 11350], [2880, 12050],
+      [2898, 12260], [2905, 12350], [2911, 12420], [3050, 12650], [3330, 12830], [3610, 13020], [4100, 13450], [4450, 13950]), ...FOOT)),
+  },
+  {
+    id: 'summit-east', name: 'The Transept', from: 'titan-summit-lz', rating: 'extreme',
+    side: 'Under the lodge, inside the road’s bends',
+    says: 'Same channel, same Spine Steps and Big Step, then we cut east under the lodge and go down inside the cat road’s bends.',
+    // Under the lodge, across the Cathedral's head, and down the timber inside the switchbacks to the run-out.
+    line: roundBends(pts(...branch(SUMMIT_SPINES, [3330, 5400],
+      [3700, 5760], [4100, 6100], [4450, 6450], [4650, 6950], [4717, 7810], [4715, 7900], [4713, 7970], [4700, 8500], [4700, 9300],
+      [4720, 10100], [4720, 10410], [4720, 10500], [4720, 10570], [4720, 10900], [4760, 11700], [4830, 12500], [4841, 12810], [4845, 12900],
+      [4848, 12970], [4860, 13300], [4870, 13900]), ...FOOT)),
+  },
+  {
+    id: 'col-east', name: 'The East Edge', from: 'glacier-col-lz', rating: 'extreme',
+    side: 'Out to the mountain’s east edge',
+    says: 'Through the Keyhole and down its spines, then hard left, out past the cat road’s bends to the east edge of the mountain, and off its berm square to finish.',
+    // Out east under the Teeth, down the mountain's east edge beyond the road's bends, then across its last bend but
+    // one, square to the berm, and home inside the last.
+    line: roundBends(pts(...branch(COL_KEYHOLE, [5050, 4300],
+      [5300, 4900], [5700, 5400], [6050, 5900], [6280, 6400], [6330, 7200], [6324, 8310], [6325, 8400], [6326, 8470], [6330, 8800],
+      [6340, 9600], [6326, 10710], [6325, 10800], [6324, 10870], [6320, 11200], [6300, 11900], [6084, 12395], [5850, 12575], [5655, 12725],
+      [5450, 13150], [5250, 13700], [5000, 14100]), ...FOOT)),
+  },
 ];
+
+/** How far down `l` runs in the track of any of `earlier`, before it leaves it. */
+function sharedRun(l: readonly Vec[], earlier: readonly (readonly Vec[])[]): number {
+  if (!earlier.length) return 0;
+  const length = polylineLength(l);
+  let s = 0;
+  while (s + 5 <= length && earlier.some((o) => closestPointOnPolyline(pointAlong(l, s + 5), o).distance < 0.5)) s += 5;
+  return s;
+}
+
+export const TITAN_LINES: readonly TitanLine[] = DRAWN.map((l, i) => ({
+  ...l,
+  shares: sharedRun(l.line, DRAWN.slice(0, i).filter((o) => o.from === l.from).map((o) => o.line)),
+}));
 
 const LINE_INDEX = new LineIndex(TITAN_LINES.map((l) => l.line), 220);
 
@@ -700,6 +782,8 @@ export const TITAN_ROLLS: readonly NaturalFeature[] = [
   ROLL('titan-creek-roll', 'Creek roll', 3420, 6050, 0.15, 22, 3.2, 30),
   ROLL('titan-lower-roll', 'Lower forest roll', 4120, 11900, 0.05, 22, 3.8, 32),
   ROLL('titan-flats-roll', 'Run-out roll', 4560, 13870, 0.4, 24, 3.4, 30),
+  ROLL('titan-far-west-roll', 'Far West roll', 1105, 11275, 0.42, 22, 3.4, 30),
+  ROLL('titan-cloister-roll', 'Cloister roll', 4845, 12900, 0.04, 22, 3.6, 32),
 ];
 
 /** The bands' lips, side by side along each one: airing a band is going off one of these. */
@@ -1067,7 +1151,8 @@ function placeKickers(): NaturalFeature[] {
   };
   for (const l of TITAN_LINES) {
     const length = polylineLength(l.line);
-    for (let s = KICKER.spacing; s < length - 300; s += 40) {
+    // Along its own stretch: down a track it shares, the first line's kickers are its.
+    for (let s = Math.max(KICKER.spacing, l.shares); s < length - 300; s += 40) {
       const p = pointAlong(l.line, s);
       const t = heading(l.line, s);
       if (!fits(l, s, p, t)) continue;
@@ -1102,6 +1187,7 @@ function placeMoguls(): NaturalFeature[] {
     const rng = stream('titan-mountain', `moguls-${l.id}`);
     const length = polylineLength(l.line);
     for (let at = 360; at < length - 200; at += MOGUL.spacing) {
+      if (at < l.shares) continue;
       for (let k = 0; k < MOGUL.perField; k++) {
         const along = at + k * rng.range(40, 70);
         const side = k === 0 ? rng.range(-10, 10) : (k % 2 ? 1 : -1) * rng.range(36, 64);
@@ -1223,6 +1309,7 @@ function placeSpineToes(): NaturalFeature[] {
     let side = 1;
     let n = 0;
     for (let s = b.step; s < length - b.step; s += b.step) {
+      if (s < l.shares + b.step) continue;
       const id = `titan-spine-${l.id}-${n}`;
       const got = b.slide.map((d) => s + d).filter((at) => at > 60 && at < length - 60)
         .reduce<{ toe: NaturalFeature; t: Vec } | null>((found, at) => found ?? toeAt(at, side, id), null);
@@ -1460,11 +1547,19 @@ export const TITAN_TERRAIN: RegionTerrain = {
   debris: titanDebris,
 };
 
-/** The line Tomas takes from a pad: the pad's own, and from the lodge one of its two, turn and turn about. */
-export function titanLineFrom(pad: TitanPadId, run: number): TitanLine {
-  const from = TITAN_LINES.filter((l) => l.from === pad);
+/** Tomas's lines from a pad, his first from it first. */
+export function titanLinesFrom(pad: TitanPadId): readonly TitanLine[] {
+  return TITAN_LINES.filter((l) => l.from === pad);
+}
+
+/**
+ * His line from a pad: the one of his from it that is asked for, or else his two from it turn and turn about, run
+ * by run.
+ */
+export function titanLineFrom(pad: TitanPadId, run: number, id?: string | null): TitanLine {
+  const from = titanLinesFrom(pad);
   if (!from.length) return TITAN_LINES[0];
-  return from[(Math.max(1, run) - 1) % from.length];
+  return from.find((l) => l.id === id) ?? from[(Math.max(1, run) - 1) % from.length];
 }
 
 /** Where a point on Titan Mountain is, in the guide's words. */

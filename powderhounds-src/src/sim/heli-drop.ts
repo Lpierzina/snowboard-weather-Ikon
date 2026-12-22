@@ -93,7 +93,7 @@ import {
   type TomasLine, type TomasResult, type TomasRun,
 } from './heli-tomas';
 import { pointInPolygon } from './geometry';
-import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanRoadAt, titanRoadPoint, titanTreeline, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
+import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanLinesFrom, titanRoadAt, titanRoadPoint, titanTreeline, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
 import { TITAN_CLIFFS } from './titan-hazards';
 import {
   TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanPadHold, titanPadStatus, titanRun, titanRunDone,
@@ -612,7 +612,7 @@ const TITAN_HOVER: Vec = { x: 3300, y: 2700 };
 /** Where it comes into the picture over Titan Mountain after the cut, low over the timber, and where it leaves from. */
 const TITAN_APPROACH: Vec = { x: 5900, y: 7600 };
 const TITAN_EXIT: Vec = { x: 6000, y: 9000 };
-/** Down the mountain to the pad at its foot, out over the timber east of every line. */
+/** Down the mountain to the pad at its foot, high over the east timber between the Keyhole and the East Edge. */
 const TITAN_DOWN: readonly Vec[] = [{ x: 5700, y: 6000 }, { x: 5600, y: 11000 }, { x: 4500, y: 14250 }];
 
 /** A drop's route: the Wild Mountain's, or a line of Tomas's on Titan Mountain, by its own id. */
@@ -3489,7 +3489,7 @@ export class HeliDropSim extends MissionSim {
       const shut = TITAN_DROP_PADS.filter((id) => t.pads[id]);
       const why = shut.length ? ` ${shut.map((id) => TITAN_PADS[id].name).join(' and ')} ${shut.length === 1 ? 'is' : 'are'} shut: ${t.pads[shut[0]]}.` : ' Every pad is open.';
       this.say('Kai', `Titan Mountain. Which pad?${why}`, 'info');
-      if (t.run === 1 && t.attempt === 1) this.say('Tomas', 'Your call, Lead. Every pad has a line of mine under it.', 'info');
+      if (t.run === 1 && t.attempt === 1) this.say('Tomas', 'Your call, Lead. Every pad has two lines of mine under it: pick one.', 'info');
     }
     t.board = open;
     if (t.scene) {
@@ -3530,21 +3530,25 @@ export class HeliDropSim extends MissionSim {
     return sc ? sceneLines(sc).map((l) => ({ speaker: l.speaker, text: l.text, radio: !!l.radio, brief: !!l.brief })) : [];
   }
 
-  checkTitanPad(id: TitanPadId): string | null {
+  checkTitanPad(id: TitanPadId, line?: string | null): string | null {
     const t = this.hd.titan;
     if (!t) return 'Only on Titan Mountain';
     if (!this.routeBoardOpen || t.pad !== null) return 'The pad board opens over the face';
     if (!TITAN_DROP_PADS.includes(id)) return 'Not a pad to drop from';
+    if (line && !titanLinesFrom(id).some((l) => l.id === line)) return 'Not one of Tomas’s lines from that pad';
     return t.pads[id] ?? null;
   }
 
-  /** The pad, and with it Tomas's line: he has one under every pad, and two under the lodge's. */
-  chooseTitanPad(id: TitanPadId): Result {
-    const reason = this.checkTitanPad(id);
+  /**
+   * The pad, and with it Tomas's line: he has two under every pad, and goes down the one picked, or else the two
+   * turn and turn about, run by run.
+   */
+  chooseTitanPad(id: TitanPadId, line?: string | null): Result {
+    const reason = this.checkTitanPad(id, line);
     if (reason) return no(reason);
     const hd = this.hd;
     const t = hd.titan as TitanDayState;
-    this.setTitanLine(id);
+    this.setTitanLine(id, line);
     const pad = TITAN_PADS[id];
     hd.decisions.push({ stop: 'pad', choice: pad.name, at: this.state.clock.shift });
     this.say('Tomas', (this.titanLine as TitanLine).says, 'info');
@@ -3554,9 +3558,9 @@ export class HeliDropSim extends MissionSim {
     return OK;
   }
 
-  private setTitanLine(pad: TitanPadId): void {
+  private setTitanLine(pad: TitanPadId, id?: string | null): void {
     const t = this.hd.titan as TitanDayState;
-    const line = titanLineFrom(pad, t.run);
+    const line = titanLineFrom(pad, t.run, id);
     t.pad = pad;
     t.line = line.id;
     t.lineName = line.name;

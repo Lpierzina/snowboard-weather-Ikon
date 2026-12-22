@@ -8,10 +8,11 @@ import { featureAhead, featureById, jumpKey } from '../src/sim/natural-features'
 import { withRegion } from '../src/sim/region';
 import { headingVec, type RideState } from '../src/sim/riding';
 import { HELI_TITAN_SEED, SCENARIOS, isTitanDay, scenarioKind } from '../src/sim/scenario';
-import { TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, TITAN_LUNCH, TITAN_REVEAL, plowedShare, titanRun, titanSays } from '../src/sim/titan-day';
+import { TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, TITAN_LUNCH, TITAN_REVEAL, plowedShare, titanPadStatus, titanRun, titanSays, titanSky } from '../src/sim/titan-day';
 import { TITAN_APRES } from '../src/sim/titan-mountain';
 import {
-  TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_SPINE_TOES, TITAN_TERRAIN, hasWell, inCreekWater, titanScenery, titanTreeline,
+  TITAN_CAT, TITAN_CREEK, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_SPINE_TOES, TITAN_TERRAIN, TITAN_TOP_PADS, hasWell, inCreekWater, titanLinesFrom, titanScenery,
+  titanTreeline,
   type TitanPadId,
 } from '../src/sim/titan-mountain';
 import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
@@ -31,8 +32,8 @@ function toBoard(): HeliDropSim {
  * A pad off the board, and down to it: the descent begins with Tomas's line under it, once the reveal on a top pad
  * (the camera's look round at the face) has played.
  */
-function dropAt(sim: HeliDropSim, pad: TitanPadId): void {
-  expectOk(sim.chooseTitanPad(pad), `pad ${pad}`);
+function dropAt(sim: HeliDropSim, pad: TitanPadId, line?: string): void {
+  expectOk(sim.chooseTitanPad(pad, line), `pad ${pad}${line ? `, ${line}` : ''}`);
   expect(stepFor(sim, 200, () => sim.hd.stage === 'descent' && !sim.hd.titan?.scene)).toBe(true);
 }
 
@@ -343,7 +344,13 @@ describe('Titan Mountain: the day', () => {
     expect(open.length).toBeGreaterThanOrEqual(3);
     for (const id of TITAN_DROP_PADS) if (!open.includes(id)) expect(t.pads[id]).toBeTruthy();
     expect(sim.checkTitanPad('titan-base-lz')).toBe('Not a pad to drop from');
+    // Two of Tomas's lines under every pad: the Lead picks which, and not one from another pad.
+    for (const id of TITAN_DROP_PADS) expect(titanLinesFrom(id).length, id).toBe(2);
+    expect(sim.checkTitanPad('glacier-col-lz', 'west-outer')).toMatch(/Not one of Tomas’s lines/);
+    expect(sim.chooseTitanPad('glacier-col-lz', 'west-outer').ok).toBe(false);
+    expect(t.pad).toBeNull();
     dropAt(sim, 'glacier-col-lz');
+    // None picked: his first from there on the first run.
     expect(t.line).toBe('col-keyhole');
     expect(t.lineName).toBe('The Keyhole');
     expect(dist(sim.state.player.pos, TITAN_PADS['glacier-col-lz'].pos)).toBeLessThan(200);
@@ -600,15 +607,17 @@ describe('Titan Mountain: the day', () => {
       } else {
         expectOk(sim.flyFromLodge(), 'fly to the top');
         expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
+        // None picked: on the second run, his second line from the Summit, the Transept.
         dropAt(sim, 'titan-summit-lz');
       }
       expect(hd.titan?.run).toBe(2);
       expect(hd.hunt?.goal).toBe(35);
       expect(hd.hunt?.limit).toBe(480);
       const run2 = chase(sim, {});
-      // From the top again, down the Summit's way: off its spines with the shout too. Off the lodge, no spines.
+      // From the top again, down the Summit's spines and off them with the shout too, then the Transept's own way.
+      // Off the lodge, no spines.
       if (second === 'fly') {
-        expect(hd.titan?.line).toBe('summit-spines');
+        expect(hd.titan?.line).toBe('summit-east');
         expect(run2.whoops.length).toBe(1);
         expect(run2.whoops[0].feature).toMatch(/^titan-spine-/);
         expect(run2.tomasFalls).toBe(0);
@@ -716,12 +725,31 @@ describe('Titan Mountain: the day', () => {
   }, 120_000);
 });
 
+/**
+ * The board as it stands on the second run, the dawn wind dropped off the Summit and its pad open, without riding the
+ * first: for a ride down the Summit's lines.
+ */
+function toSecondBoard(): HeliDropSim {
+  const sim = toBoard();
+  const t = sim.hd.titan!;
+  t.run = 2;
+  t.pads = titanPadStatus(titanSky(2, sim.hd.tripSeconds));
+  expect(sim.checkTitanPad('titan-summit-lz')).toBeNull();
+  return sim;
+}
+
 describe('Titan Mountain: Tomas’s ways down from the top', () => {
-  // The Summit's pad is shut in the dawn wind on the first run: its way down is ridden on the second (the whole day).
-  for (const pad of ['west-shoulder-lz', 'glacier-col-lz', 'hanging-shelf-lz'] as TitanPadId[]) {
-    it(`from ${TITAN_PADS[pad].name}: he swishes down his side of the mountain jump to jump, and throws one off the spines with a WHAAHOOO!, the Lead on his tail and fine`, () => {
-      const sim = toBoard();
-      dropAt(sim, pad);
+  // Two from every top pad. The Summit's pad is shut in the dawn wind on the first run: its two are ridden on the
+  // second.
+  const ways = TITAN_TOP_PADS.flatMap((pad) => titanLinesFrom(pad).map((l) => [pad, l] as const));
+  it('rides both of his lines from all four top pads', () => {
+    expect(ways.length).toBe(8);
+  });
+  for (const [pad, line] of ways) {
+    it(`from ${TITAN_PADS[pad].name}, ${line.name}: he swishes down jump to jump, and throws one off the spines with a WHAAHOOO!, the Lead on his tail and fine`, () => {
+      const sim = pad === 'titan-summit-lz' ? toSecondBoard() : toBoard();
+      dropAt(sim, pad, line.id);
+      expect(sim.hd.titan?.line).toBe(line.id);
       const log = chase(sim, { pop: true, follow: true });
       // His side of the mountain, jump to jump (a dozen airs and more, the berm each time he goes off it), and never down.
       expect(log.tomasFalls).toBe(0);
