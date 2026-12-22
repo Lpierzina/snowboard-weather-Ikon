@@ -1,0 +1,164 @@
+# First-Person, goggles and Moxie's eyes
+
+The Lead and Moxie can each be played from their own eyes. Third-Person Follow is still what a new game opens on. The two views from above come next, then First-Person.
+
+## The rider setup
+
+The title screen has three rows of choices under the Lead cards. Settings has the same choices during play.
+
+| Row | Choices | Default |
+|---|---|---|
+| **Ride** | Skis, Snowboard | Skis |
+| **Lens** | Mirror, Dark, Photochromic, Ice Blue | Mirror |
+| **Goggles** | Down, Up, Auto | Down |
+
+- **Down:** the goggles are over the eyes all the time.
+- **Up:** they sit on the helmet, and the rider's eyes are open to the wind and snow.
+- **Auto:** they are down to ride, drive or saw, and up the rest of the time.
+
+Every choice is saved and comes back after a reload. Each row is a `radiogroup`, so arrow keys, a controller and touch all work as they do on the Lead cards.
+
+**Goggles on the go.** Mid-run, **O** steps the goggles Down → Up → Auto → Down, whoever is being played. On a touchscreen or a controller, the camera strip has a **Goggles** button; on a controller press B for the field HUD, then Goggles. Each change shows one line, for example `Goggles: Up · up on the helmet: your eyes are open to the wind and snow · O to change`.
+
+## The Lead's cameras
+
+**C** (and R3 on a controller) now steps through four cameras:
+
+1. Third-Person Follow (the default)
+2. Elevated Guided View
+3. Tactical Top-Down
+4. First-Person
+
+Then it goes back to Third-Person. First-Person is drawn in the same WebGL picture as Third-Person Follow. Without WebGL 2, the view from above stands in for it and the choice is kept. `?camera=first` opens on it for a check.
+
+First-Person puts the lens at the Lead's eyes (`src/game/chase/eyes.ts`):
+
+- **Height:** about head height over the snow, lower in a tuck, and with the rider through the air.
+- **Looking down the slope:** the view tips down the slope, so the snow about to be ridden is in view. In the air it holds level.
+- **Into a carve:** it rolls a little, never more than 0.2 rad, and not at all with reduced motion.
+- **Speed:** the lens widens a little with speed.
+
+The Lead's own figure and shadow are not drawn, but their skis or board are, as the tips at the foot of the view.
+
+The view stays First-Person while the Lead is riding or walking. It gives way to the usual camera:
+
+- in the copter, on a lift or driving;
+- for a crash tumble;
+- for a hero replay or a cut-scene.
+
+### The view through the goggles
+
+With the goggles down, the picture is seen through the lens:
+
+- **Tint:** the lens colour is laid over the picture (`lensView(tint).multiply`, 72% strength). Mirror is rose, Dark is grey, Ice Blue is blue, and Photochromic goes from pale amber to brown as the light grows.
+- **Frame:** a dark goggle frame, a nose bridge, and a rim catching the light in the lens colour.
+
+With the goggles up there is no tint and no frame.
+
+**The HUD moves into the goggles.** In First-Person, the field HUD steps back. The panels, the dock and the camera strip fade away; the status bar and the top buttons stay faint; the radio stays readable. The goggles carry the rest (`src/game/chase/goggle-marks.ts`, drawn by `drawGoggles` in `goggle-view.ts`):
+
+| Mark | What it shows |
+|---|---|
+| **Tree well** (amber ring) | Wells round trees ahead, up to 4, within 170 units. Titan's wells come from the rules (`titanWellsNear`), the same ones that catch a rider. |
+| **Downfall** (amber diamond) | Logs, leaning trees and branches across the way, and buried logs still standing 1.2 units or more. Stumps and buried logs that are covered do not count. |
+| **Cliff · N m · too big** (red dashed line) | The walls nobody survives (`cliffsHere()`), with their height. The small cliffs the run allows are not marked. |
+| **Jump call** (brackets on the lip, with a lamp) | Lips ahead that the Lead is coming at from the run-in. **Green light** (a pulsing green lamp) when the speed and line suit a clean landing (`forecastFlight` against `CLEAN_IMPACT`). Otherwise it says what is wrong: **Too slow · N km/h**, **Too hot · check speed**, **Square up**, or **Trick to land**. Moguls are left out, and a run of lips is called once. |
+| **Speed** | km/h at the lower left of the lens. |
+| **Tomas, The bottom** | Chevrons with metres. When off the lens, a pointer at its edge. |
+
+Marks look only ahead, in a cone of about 60° each side, and are worked out 8 times a second. Labels that would overlap are moved clear of each other.
+
+The U toggle (the whole HUD) still works. When something urgent comes up (a fall, a pause, a prompt), or the HUD is woken by a hover or a button, the full HUD comes back as before.
+
+### Goggles up: hard to see
+
+With the goggles up, riding the Lead (on skis, a board or a sled) is hard to see out of in **every** camera, not only First-Person. `bareEyes()` in `goggle-view.ts` works out how bad it is:
+
+- It starts at 0.32 once moving.
+- Speed adds up to 0.45 (most at 170 units/s and over).
+- Wind adds up to 0.22 (from 12 to 55 km/h). On Titan this is the wind where the Lead is. Elsewhere it is the scenario's wind plus its gusts.
+- Falling snow adds up to 0.28. On Titan it is heavier toward the top.
+
+The total is capped at 1. It comes on fast and clears more slowly. It is 0 with the goggles down, or when the Lead is standing, walking or aboard something.
+
+At full strength:
+
+- the picture goes up to 50% white and is blurred by up to 4.2 px (a CSS `backdrop-filter` over the game);
+- the edges whiten;
+- flakes fly at the eyes, which reduced motion turns off.
+
+Playing Moxie clears it at once: it is the Lead's eyes.
+
+## Moxie's eyes
+
+Moxie's camera key is **V** (RB on a controller), as before. It now steps through three views:
+
+1. Behind her (Follow)
+2. From above (Tactical, north up)
+3. Her eyes
+
+Then it goes back to Follow. **C** and **Z** still turn her camera. Her eyes are saved as the `moxieEyes` setting, and her **Camera** button on the touch sheet follows the same steps.
+
+Her eyes are low over the snow and forward on her head. The look follows her heading and the stick, and tips up and down as before. Her figure and shadow are not drawn. In the view:
+
+- **Her nose.** Her muzzle and nose are at the foot of the view: shaded, with nostrils and a twitch.
+- **Almost no human HUD.** The status bar and the radio go nearly clear, her scent strip stays faint, and the rest steps back.
+- **Her senses** (`src/game/chase/dog-sense.ts`, drawn by `drawDogEyes`):
+  - **Squirrels:** up to 6 at once, within 760 units, those still on the snow before those treed. Each has scent rings, or a pointer at the edge when it is off to one side.
+  - **People buried in the snow:** those not all the way under, the ones the rules say are showing (`tell`), up to 4, within 1000 units. Someone completely buried is left to her nose, as before.
+  - **The Lead, Tomas and the bottom:** always shown, with metres, or a pointer at the edge.
+
+## Architecture
+
+| Piece | File |
+|---|---|
+| Camera order, `onTheSnow`, saved choice | `src/app/camera.ts` |
+| Goggle choice on the go (`nextGoggles`), lens colours (`lensView`), Ice Blue | `src/game/characters/appearance.ts` |
+| O key, toast, `moxieEyes`, `toggleDogCamera`, `eyesView`, `bareEyes` | `src/app/app.ts` |
+| The eye: where it is and where it looks (pure) | `src/game/chase/eyes.ts` |
+| What the goggles pick out, jump calls (pure) | `src/game/chase/goggle-marks.ts` |
+| What Moxie senses (pure) | `src/game/chase/dog-sense.ts` |
+| Bare eyes (pure), the lens, nose and pointer drawing (canvas) | `src/game/chase/goggle-view.ts` |
+| Seating the rig, hiding the rider, tint/blur/lens layers, `drawEyes` | `src/game/WorldScene.ts` |
+| HUD stepping back (`hud--eyes`, `hud--eyes-dog`), Goggles button | `src/ui/hud.ts`, `src/ui/hud.css`, `src/ui/panels.ts` |
+| Titan's wells near a point | `src/sim/titan-mountain.ts` (`titanWellsNear`) |
+
+Nothing here changes the rules. The marks read the same features, debris, cliffs, wells, squirrels and victims the rules use. The jump call uses the rules' own flight forecast. Bare eyes is only a picture: it does not make the Lead ride worse.
+
+The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, lens, sense }`. `fieldPerformance.chase` reports `eyes` and the eye's position, pitch, roll and field of view.
+
+## Tests and checks
+
+- `tests/first-person.spec.ts` (21 tests):
+  - the eye's height, tuck, air, slope tip, roll limit and widening with speed;
+  - Moxie's eye;
+  - jump calls for each case;
+  - wells, downfall and cliffs marked ahead only, nearest first, so many of each;
+  - jumps called only from the run-in and once per run of lips;
+  - Titan's wells against the rules;
+  - Moxie's squirrels (on the snow first, so many), victims (showing only), and the Lead, Tomas and the bottom;
+  - Down → Up → Auto;
+  - bare eyes: 0 with goggles down or standing, and worse with speed, wind and snow;
+  - lens colours;
+  - edge pointers and labels kept apart.
+- `tests/lead-follow.spec.ts`: updated for the fourth camera. It checks the order, the step over both cameras on the snow without WebGL, and saving and restoring First-Person.
+- `scripts/first-person-check.mjs` (`npm run first-person-check -- --url …`), in headless Chromium on HELI-DROP-TITAN. It checks:
+  - C steps all four cameras, and First-Person puts the eye at the Lead;
+  - riding with goggles down: the tint is shown and the HUD has stepped back;
+  - a tree well, downfall and the 30 m cliff (too big) are each marked;
+  - Ice Blue from Settings;
+  - O to Up: no tint, blur on;
+  - Third-Person with goggles up is still hazed;
+  - O steps to Auto, then Down;
+  - Tab to Moxie, then V steps behind, above, her eyes;
+  - her senses include the Lead and the bottom;
+  - the HUD steps back for her;
+  - no page errors.
+- `scripts/lead-select-check.mjs` covers the title rows and the four lenses.
+
+## Known limitations
+
+- The ski and board tips in First-Person are the rider's own field sprites laid on the snow, so they are flat, not modelled.
+- Tomas's goggles follow the same Down/Up/Auto choice, but only the Lead's eyes are ever looked through.
+- Moxie's victim marks need a victim the rules say is showing. In a scenario without victims she senses only squirrels and the three guides.
+- Bare eyes is a picture over the screen. It does not change what the rules let the Lead do, so a rider with goggles up is not slowed or made to fall.

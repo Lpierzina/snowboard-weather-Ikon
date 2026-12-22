@@ -24,7 +24,8 @@ existing controls, field camera, and rescue tools are unchanged.
 On keyboard, use WASD or arrows to move, Shift to sprint, X to jump, Q to
 focus, E to investigate, B to bark, and Esc to cancel or sit. Z/C orbit the
 follow camera; Page Up/Page Down (or `]`/`[`) tip it up and down; minus/equal
-adjust distance and V selects Follow or Tactical.
+adjust distance and V steps Follow, Tactical and her own eyes (see
+[first-person.md](first-person.md#moxies-eyes)).
 See the [Xbox guide](../XBOX.md) for controller controls.
 
 ## Looking around
