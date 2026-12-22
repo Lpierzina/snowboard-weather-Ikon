@@ -50,6 +50,26 @@
                 <span class="lead-card__name">Male Lead</span>
               </button>
             </div>
+            <div class="title__kit">
+              <div class="kit-row" role="radiogroup" aria-labelledby="kit-ride" data-kit="gear">
+                <span id="kit-ride" class="kit-row__label">Ride</span>
+                <button type="button" class="kit-chip" role="radio" aria-checked="true" tabindex="0" data-value="ski">Skis</button>
+                <button type="button" class="kit-chip" role="radio" aria-checked="false" tabindex="-1" data-value="board">Snowboard</button>
+              </div>
+              <div class="kit-row" role="radiogroup" aria-labelledby="kit-lens" data-kit="lens">
+                <span id="kit-lens" class="kit-row__label">Lens</span>
+                <button type="button" class="kit-chip kit-chip--lens" role="radio" aria-checked="true" tabindex="0" data-value="mirror"><i class="kit-swatch" aria-hidden="true"></i>Mirror</button>
+                <button type="button" class="kit-chip kit-chip--lens" role="radio" aria-checked="false" tabindex="-1" data-value="dark"><i class="kit-swatch" aria-hidden="true"></i>Dark</button>
+                <button type="button" class="kit-chip kit-chip--lens" role="radio" aria-checked="false" tabindex="-1" data-value="photochromic"><i class="kit-swatch" aria-hidden="true"></i>Photochromic</button>
+                <button type="button" class="kit-chip kit-chip--lens" role="radio" aria-checked="false" tabindex="-1" data-value="blue"><i class="kit-swatch" aria-hidden="true"></i>Ice Blue</button>
+              </div>
+              <div class="kit-row" role="radiogroup" aria-labelledby="kit-goggles" data-kit="goggles">
+                <span id="kit-goggles" class="kit-row__label">Goggles</span>
+                <button type="button" class="kit-chip" role="radio" aria-checked="true" tabindex="0" data-value="on">Down</button>
+                <button type="button" class="kit-chip" role="radio" aria-checked="false" tabindex="-1" data-value="off">Up</button>
+                <button type="button" class="kit-chip" role="radio" aria-checked="false" tabindex="-1" data-value="auto">Auto</button>
+              </div>
+            </div>
           </div>
           <div class="title__action">
             <button type="button" id="start-patrol" class="title__start" disabled>Start Patrol</button>

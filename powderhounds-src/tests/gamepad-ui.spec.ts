@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { XB } from '../src/app/gamepad';
-import { focusKind, locate, padDir, revealDelta, rowNeighbour, signature, stepValue, wrapIndex } from '../src/app/gamepad-ui';
+import { focusKind, locate, padDir, revealDelta, rowNeighbour, signature, stepOverRows, stepValue, wrapIndex } from '../src/app/gamepad-ui';
 import type { Box, ControlLike, FocusMemo } from '../src/app/gamepad-ui';
 
 function control(tag: string, data: Record<string, string> = {}, attrs: Record<string, string> = {}): ControlLike {
@@ -120,5 +120,29 @@ describe('sliders and sheets', () => {
     expect(focusKind(control('a', {}, { href: '#' }))).toBe('link');
     expect(focusKind(control('input'))).toBe('text');
     expect(focusKind(control('button', { act: 'pause' }))).toBe('button');
+  });
+});
+
+describe('Up and down over a row of radio options', () => {
+  // The title screen: two Lead cards, the Ride row (2), the Lens row (4), the Goggles row (3), then Start Patrol.
+  const group = ['lead', 'lead', 'ride', 'ride', 'lens', 'lens', 'lens', 'lens', 'gog', 'gog', 'gog', null];
+  const checked = [true, false, true, false, false, false, true, false, true, false, false, false];
+
+  it('makes each row one stop, landing on its checked option', () => {
+    expect(stepOverRows(group, checked, 11, -1)).toBe(8);
+    expect(stepOverRows(group, checked, 8, -1)).toBe(6);
+    expect(stepOverRows(group, checked, 6, -1)).toBe(2);
+    expect(stepOverRows(group, checked, 2, -1)).toBe(0);
+    expect(stepOverRows(group, checked, 1, 1)).toBe(2);
+    expect(stepOverRows(group, checked, 9, 1)).toBe(11);
+  });
+
+  it('falls off the ends for the caller to run round, and leaves controls outside a row as they were', () => {
+    expect(stepOverRows(group, checked, 0, -1)).toBe(-1);
+    expect(stepOverRows(group, checked, 11, 1)).toBe(12);
+    expect(stepOverRows([null, null, null], [false, false, false], 1, 1)).toBe(2);
+    // A row with nothing checked is entered at its near end.
+    expect(stepOverRows([null, 'r', 'r', null], [false, false, false, false], 0, 1)).toBe(1);
+    expect(stepOverRows([null, 'r', 'r', null], [false, false, false, false], 3, -1)).toBe(2);
   });
 });

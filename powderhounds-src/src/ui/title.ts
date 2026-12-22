@@ -12,10 +12,19 @@
 // Continue and nothing is added between it and the briefing. Arrow keys move the choice between the cards (a radio
 // group), Escape goes back to Start Patrol; on a controller left and right move between the cards, A chooses and B
 // goes back to Start Patrol; a click or a tap chooses.
+//
+// Under the cards, the rest of the Lead's kit, each a row of its own and saved the same way: skis or a snowboard, the
+// tint of the goggles' lenses (each swatch the colour the mountain is seen through from behind it), and the goggles
+// down over the eyes, up on the helmet, or down only on the move.
 
 import type { App } from '../app/app';
 import { characterPortrait } from '../game/characters/atlas';
-import { LEAD_APPEARANCES, leadAppearanceOf } from '../game/characters/appearance';
+import { LEAD_APPEARANCES, gogglesOf, leadAppearanceOf, lensOf, lensView } from '../game/characters/appearance';
+
+type Kit = 'gear' | 'lens' | 'goggles';
+
+/** The screen title.css shows the kit on as one line, a chip a row. */
+const compact = (): boolean => typeof window.matchMedia === 'function' && window.matchMedia('(max-height: 500px) and (orientation: landscape)').matches;
 
 /** Matches the opacity transition in title.css. */
 const FADE_MS = 180;
@@ -23,6 +32,7 @@ const FADE_MS = 180;
 export class TitleScreen {
   private readonly button: HTMLButtonElement | null;
   private readonly cards: HTMLButtonElement[];
+  private readonly kit: { row: HTMLElement; kit: Kit; chips: HTMLButtonElement[] }[];
 
   constructor(
     private readonly app: App,
@@ -34,6 +44,23 @@ export class TitleScreen {
     for (const card of this.cards) {
       card.addEventListener('click', () => this.choose(card, false));
       card.addEventListener('keydown', (e) => this.cardKey(e, card));
+    }
+    this.kit = [...root.querySelectorAll<HTMLElement>('.kit-row')].map((row) => ({
+      row, kit: row.dataset.kit as Kit, chips: [...row.querySelectorAll<HTMLButtonElement>('.kit-chip')],
+    }));
+    for (const group of this.kit) {
+      for (const chip of group.chips) {
+        chip.addEventListener('click', () => this.pick(group.kit, chip, false));
+        chip.setAttribute('aria-label', `${group.row.querySelector('.kit-row__label')?.textContent ?? ''}: ${chip.textContent?.trim() ?? ''}`);
+        chip.addEventListener('keydown', (e) => this.chipKey(e, group.kit, group.chips, chip));
+        // Each lens's swatch is the colour the snow is seen in through it; the photochromic one from clear to dark.
+        const swatch = chip.querySelector<HTMLElement>('.kit-swatch');
+        if (swatch && group.kit === 'lens') {
+          const tint = lensOf(chip.dataset.value);
+          swatch.style.background = tint === 'photochromic'
+            ? `linear-gradient(135deg, ${lensView(tint, 0).multiply} 30%, ${lensView(tint, 1).multiply} 70%)` : lensView(tint).multiply;
+        }
+      }
     }
     this.showChoice();
     app.titleBack = () => {
@@ -83,7 +110,7 @@ export class TitleScreen {
     if (focus) card.focus({ preventScroll: true });
   }
 
-  /** The chosen card is checked and is the group's one stop in the tab order. */
+  /** The chosen card is checked and is the group's one stop in the tab order, and so is each row's chosen chip. */
   private showChoice(): void {
     const chosen = this.app.settings.leadLook;
     for (const card of this.cards) {
@@ -91,6 +118,44 @@ export class TitleScreen {
       card.setAttribute('aria-checked', String(on));
       card.tabIndex = on ? 0 : -1;
       card.classList.toggle('is-chosen', on);
+    }
+    const st = this.app.settings;
+    const now: Record<Kit, string> = { gear: st.gear, lens: st.lens, goggles: st.goggles };
+    for (const group of this.kit) {
+      for (const chip of group.chips) {
+        const on = chip.dataset.value === now[group.kit];
+        chip.setAttribute('aria-checked', String(on));
+        chip.tabIndex = on ? 0 : -1;
+        chip.classList.toggle('is-chosen', on);
+      }
+    }
+  }
+
+  /** Picks the kit on this chip, saved straight away. */
+  private pick(kit: Kit, chip: HTMLButtonElement, focus: boolean): void {
+    if (!this.app.title) return;
+    this.app.sound.unlock();
+    // Too short a screen for whole rows shows each row's chosen chip only: pressing it steps on to the next.
+    const chips = this.kit.find((g) => g.kit === kit)?.chips ?? [];
+    if (!focus && chip.classList.contains('is-chosen') && compact()) chip = chips[(chips.indexOf(chip) + 1) % chips.length] ?? chip;
+    const value = chip.dataset.value;
+    if (kit === 'gear') this.app.chooseGear(value === 'board' ? 'board' : 'ski');
+    else if (kit === 'lens') this.app.chooseLens(lensOf(value));
+    else this.app.chooseGoggles(gogglesOf(value));
+    this.showChoice();
+    if (focus) chip.focus({ preventScroll: true });
+  }
+
+  private chipKey(e: KeyboardEvent, kit: Kit, chips: HTMLButtonElement[], chip: HTMLButtonElement): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0;
+    if (step) {
+      e.preventDefault();
+      const at = chips.indexOf(chip);
+      this.pick(kit, chips[(at + step + chips.length) % chips.length], true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      this.button?.focus({ preventScroll: true });
     }
   }
 

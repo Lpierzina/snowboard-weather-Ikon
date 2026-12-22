@@ -602,6 +602,9 @@ export class Hud {
       case 'lead-camera-next':
         app.cycleLeadCamera();
         break;
+      case 'goggles-flip':
+        app.flipGoggles();
+        break;
       case 'lead-camera': {
         const mode = LEAD_CAMERAS.find((m) => m === d.mode);
         if (mode) app.setLeadCamera(mode);
@@ -622,6 +625,12 @@ export class Hud {
         if (tint) app.chooseLens(tint);
         break;
       }
+      case 'ride-gear':
+        if (d.kind === 'ski' || d.kind === 'board') {
+          if (app.title) app.chooseGear(d.kind);
+          else app.setGear(d.kind);
+        }
+        break;
       case 'sled-vibration':
         app.saveSettings({ sledVibration: app.settings.sledVibration >= .75 ? .5 : app.settings.sledVibration > 0 ? 0 : 1 });
         break;

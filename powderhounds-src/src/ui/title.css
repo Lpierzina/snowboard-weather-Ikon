@@ -330,6 +330,80 @@
   }
 }
 
+/*
+ * The rest of the Lead's kit, under the cards: skis or a snowboard, the lens, the goggles. One row each, a label and
+ * small chips, lit amber like the cards when chosen. Tight enough that the cards and Start Patrol keep their places.
+ */
+.title__kit {
+  margin-top: max(5px, calc(var(--u) * 0.55));
+  display: flex;
+  flex-direction: column;
+  gap: max(4px, calc(var(--u) * 0.32));
+  align-items: center;
+}
+.kit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: max(4px, calc(var(--u) * 0.35));
+}
+.kit-row__label {
+  min-width: clamp(48px, calc(var(--u) * 5), 110px);
+  font: 700 clamp(10px, calc(var(--u) * 0.78), 17px) / 1 var(--title-sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-align: right;
+  color: var(--cream);
+  text-shadow: 0 1px 2px rgba(3, 9, 18, 0.95);
+}
+.kit-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 2px max(8px, calc(var(--u) * 0.7));
+  border: 2px solid rgba(228, 219, 203, 0.34);
+  border-radius: 999px;
+  background: rgba(8, 20, 32, 0.74);
+  color: #c9d3df;
+  font: 700 clamp(11px, calc(var(--u) * 0.82), 18px) / 1 var(--title-sans);
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.kit-chip:hover {
+  border-color: rgba(255, 255, 255, 0.8);
+  color: #fff;
+}
+.kit-chip.is-chosen {
+  border-color: #ffc24f;
+  background: linear-gradient(180deg, rgba(60, 38, 8, 0.9), rgba(26, 18, 6, 0.9));
+  color: #ffe2af;
+}
+.kit-chip:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+.kit-swatch {
+  flex: none;
+  width: 14px;
+  height: 10px;
+  border-radius: 6px 6px 7px 7px / 5px 5px 6px 6px;
+  border: 1px solid rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.5);
+}
+@media (pointer: coarse) {
+  .kit-chip {
+    min-height: 40px;
+  }
+}
+
 .title__action {
   position: relative;
   margin-top: max(9px, calc(var(--u) * 1.25));
@@ -409,6 +483,43 @@
   border-radius: 8px;
   background: rgba(8, 16, 28, 0.9);
   color: #ff8f8f;
+}
+
+/*
+ * Too short for three rows of kit (a phone on its side): one line, each row down to its chosen chip, which steps on to
+ * the next choice when pressed. The arrow keys still move along a row; the others are only out of sight.
+ */
+@media (max-height: 500px) and (orientation: landscape) {
+  /*
+   * The kit's line takes room the copy had, so the copy stands on the foot of the screen, not hangs from a point.
+   * (Without the poster the copy is already high, at 35%.)
+   */
+  .title:not(.is-art-missing) .title__copy {
+    top: auto;
+    bottom: max(22px, 6vh);
+  }
+  .title__kit {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .kit-row__label,
+  .kit-chip:not(.is-chosen) {
+    display: none;
+  }
+  .kit-chip {
+    min-height: 34px;
+  }
+  .kit-row[data-kit='goggles'] .kit-chip.is-chosen::before {
+    content: 'Goggles';
+    margin-right: 1px;
+  }
+  .kit-chip.is-chosen::after {
+    content: '\25B8';
+    margin-left: 2px;
+    opacity: 0.75;
+  }
 }
 
 /* A phone on its side or a small window: the button keeps a thumb's height, so the copy closes up to make room. */
@@ -577,6 +688,20 @@
   }
   .lead-card__portrait {
     width: 42px;
+  }
+  .title__kit {
+    margin-top: 8px;
+    width: min(100%, 340px);
+  }
+  .kit-row__label {
+    min-width: 0;
+    flex-basis: 100%;
+    text-align: center;
+    font-size: 10px;
+  }
+  .kit-chip {
+    min-height: 36px;
+    font-size: 12px;
   }
   /* Without the poster the text is already where it would be: the blur keeps the picture's place above it. */
   .title.is-art-missing .title__name {

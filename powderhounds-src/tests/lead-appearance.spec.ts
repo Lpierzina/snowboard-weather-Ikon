@@ -343,11 +343,11 @@ describe('the patrol\'s faces', () => {
 });
 
 describe('the patrol\'s lenses', () => {
-  it('are a mirror, dark or photochromic, start a mirror, and anything else is a mirror', () => {
-    expect(LENS_TINTS).toEqual(['mirror', 'dark', 'photochromic']);
+  it('are a mirror, dark, photochromic or ice blue, start a mirror, and anything else is a mirror', () => {
+    expect(LENS_TINTS).toEqual(['mirror', 'dark', 'photochromic', 'blue']);
     expect(DEFAULT_LENS).toBe('mirror');
     expect(lens()).toBe('mirror');
-    expect(LENS_NAME).toEqual({ mirror: 'Mirror', dark: 'Dark', photochromic: 'Photochromic' });
+    expect(LENS_NAME).toEqual({ mirror: 'Mirror', dark: 'Dark', photochromic: 'Photochromic', blue: 'Ice Blue' });
     for (const tint of LENS_TINTS) expect(lensOf(tint)).toBe(tint);
     for (const junk of [undefined, null, '', 'MIRROR', 'smoke', 1, true, {}]) expect(lensOf(junk)).toBe('mirror');
     const stamp = appearanceStamp();

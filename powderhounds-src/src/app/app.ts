@@ -64,7 +64,7 @@ import { GameHaptics } from './haptic-events';
 import { HAPTIC_PATTERNS } from './haptic-patterns';
 import { ProbePad, probeTakesA } from './probe-pad';
 import { dismissPadRideHelp } from './pad-ride-help';
-import { DEFAULT_GOGGLES, DEFAULT_LEAD_APPEARANCE, DEFAULT_LENS, GOGGLES_NAME, LEAD_APPEARANCE_NAME, LENS_NAME, gogglesOf, leadAppearanceOf, lensOf, setGoggles, setLeadAppearance, setLens, type GogglesMode, type LeadAppearance, type LensTint } from '../game/characters/appearance';
+import { DEFAULT_GOGGLES, DEFAULT_LEAD_APPEARANCE, DEFAULT_LENS, GOGGLES_NAME, nextGoggles, LEAD_APPEARANCE_NAME, LENS_NAME, gogglesOf, leadAppearanceOf, lensOf, setGoggles, setLeadAppearance, setLens, type GogglesMode, type LeadAppearance, type LensTint } from '../game/characters/appearance';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
@@ -128,7 +128,7 @@ export interface Settings {
    */
   goggles: GogglesMode;
   /**
-   * The tint of the patrol's goggle lenses: a mirror coat on dark smoke (the default), plain smoke, or photochromic,
+   * The tint of the patrol's goggle lenses: a mirror coat on rose-copper (the default), plain smoke, photochromic or ice blue,
    * darker the brighter the light. How they look and nothing else.
    */
   lens: LensTint;
@@ -286,6 +286,13 @@ function loadSettings(): Settings {
   }
   return base;
 }
+
+/** What the toast says of the goggles when they are changed on the go. */
+const GOGGLES_ON_THE_GO: Readonly<Record<GogglesMode, string>> = {
+  on: 'down over your eyes',
+  off: 'up on the helmet: your eyes are open to the wind and snow',
+  auto: 'down to ride, up when you stop',
+};
 
 /** How far off a squirrel's chirp is heard by whoever is played, world units. */
 const CHIRP_EARSHOT = 620;
@@ -544,9 +551,9 @@ export class App {
     const worn = params.get('goggles');
     if (worn === 'auto' || worn === 'on' || worn === 'off') this.settings = { ...this.settings, goggles: worn };
     setGoggles(this.settings.goggles);
-    // ?lens=mirror|dark|photochromic, the same way.
+    // ?lens=mirror|dark|photochromic|blue, the same way.
     const tint = params.get('lens');
-    if (tint === 'mirror' || tint === 'dark' || tint === 'photochromic') this.settings = { ...this.settings, lens: tint };
+    if (tint === 'mirror' || tint === 'dark' || tint === 'photochromic' || tint === 'blue') this.settings = { ...this.settings, lens: tint };
     setLens(this.settings.lens);
     this.sound.enabled = this.settings.sound;
     this.configureHaptics();
@@ -729,7 +736,7 @@ export class App {
     if (next === this.settings.goggles) return;
     this.saveSettings({ goggles: next });
     this.sound.play('click');
-    if (!this.title) this.toast(`Goggles: ${GOGGLES_NAME[next]}`, 'info');
+    if (!this.title) this.toast(`Goggles: ${GOGGLES_NAME[next]} · ${GOGGLES_ON_THE_GO[next]} · O to change`, 'info');
   }
 
   /** The tint of the patrol's lenses, from Settings: saved at once and drawn from the next frame on, like the goggles. */
@@ -739,6 +746,27 @@ export class App {
     this.saveSettings({ lens: next });
     this.sound.play('click');
     if (!this.title) this.toast(`Lens: ${LENS_NAME[next]}`, 'info');
+  }
+
+  /**
+   * Skis or a snowboard, picked on the title screen: saved at once, and every ride from here on is on it. A scenario
+   * already open changes over too where it can (standing still, not on a lift); a patrol shift has nothing to ride.
+   */
+  chooseGear(kind: RiderKind): void {
+    const next: RiderKind = kind === 'board' ? 'board' : 'ski';
+    const changed = next !== this.settings.gear;
+    this.saveSettings({ gear: next });
+    if (scenarioKind(this.seed) !== 'shift' && this.sim.state.player.gear !== next) this.sim.setGear(next);
+    if (changed) this.sound.play('click');
+  }
+
+  /**
+   * Goggles on the go, mid-run: O, or the controller's, steps Down, Up, Auto and round again, whoever is being played
+   * and whatever they are doing. Saved like the choice on the title screen.
+   */
+  flipGoggles(): void {
+    if (this.modal) return;
+    this.chooseGoggles(nextGoggles(this.settings.goggles));
   }
 
   /** B on the title screen: back from the Lead cards to Start Patrol. Set by the title screen. */
@@ -1022,7 +1050,11 @@ export class App {
 
   /** Skis or a snowboard, on a tour and in the playground. Remembered for next time. */
   setGear(kind: RiderKind): void {
-    if (this.sim.state.player.gear === kind) return;
+    // Nothing to change over on the snow (a patrol shift rides nothing, or it is already this): the choice is saved.
+    if (this.sim.state.player.gear === kind || scenarioKind(this.seed) === 'shift') {
+      this.chooseGear(kind);
+      return;
+    }
     if (!this.attempt(this.sim.setGear(kind))) return;
     this.saveSettings({ gear: kind });
     this.toast(kind === 'board' ? 'On the snowboard: wider arcs, deeper lean' : 'On skis: quick turns, tight lines', 'info');
@@ -3138,6 +3170,11 @@ export class App {
         this.keys.add(e.code);
         return;
       }
+    }
+    // O: goggles up or down, whoever is being played, for the Lead's own.
+    if (e.code === 'KeyO' && !this.modal && !this.title) {
+      this.flipGoggles();
+      return;
     }
     if (e.code === 'KeyK' && this.view === 'field' && !this.modal) {
       this.toggleLeadView();

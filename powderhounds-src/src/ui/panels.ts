@@ -1309,6 +1309,7 @@ export function settingsOverlay(app: App): string {
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div class="sheet sheet--narrow">
     <h2 id="settings-title">Settings</h2>
     ${leadLookPicker(app)}
+    ${gearPicker(app)}
     ${gogglesPicker(app)}
     ${lensPicker(app)}
     ${toggle('sound', st.sound, 'Sound', 'Every sound cue also has a visible cue')}
@@ -1348,6 +1349,22 @@ function leadLookPicker(app: App): string {
   </div>`;
 }
 
+/** Skis or a snowboard, in Settings: the same as the title screen's Ride row. */
+function gearPicker(app: App): string {
+  const now = app.settings.gear;
+  const options = (['ski', 'board'] as const).map((kind) => button('ride-gear', kind === 'ski' ? 'Skis' : 'Snowboard', {
+    small: true,
+    selected: kind === now,
+    data: { kind },
+    hint: kind === 'ski' ? 'Quick turns, tight lines' : 'Wider arcs, deeper lean',
+  })).join('');
+  return `<div class="camera-pick" role="group" aria-labelledby="ride-title" data-key="ride-gear">
+    <b id="ride-title">Ride</b>
+    <small>What your Lead rides on every run</small>
+    <div class="camera-pick__row">${options}</div>
+  </div>`;
+}
+
 /** The patrol's goggles, in Settings: down on the move and up otherwise, or always one or the other. */
 function gogglesPicker(app: App): string {
   const now = app.settings.goggles;
@@ -1364,7 +1381,7 @@ function gogglesPicker(app: App): string {
   </div>`;
 }
 
-/** The tint of the patrol's goggle lenses, in Settings: a mirror, smoke, or photochromic. */
+/** The tint of the patrol's goggle lenses, in Settings: a mirror, smoke, photochromic or ice blue. */
 function lensPicker(app: App): string {
   const now = app.settings.lens;
   const options = LENS_TINTS.map((tint) => button('lens', LENS_NAME[tint], {
@@ -1415,6 +1432,8 @@ export function leadCameraStrip(app: App): string {
     app.leadFollowHold ? `<span role="status" data-key="lead-camera-hold">${esc(app.leadFollowHold)}</span>` : '',
     app.touch ? button('lead-camera-next', 'Camera', { small: true, hint: camera }) : '',
     app.touch && (follow || app.catViewShown === 'cab') ? button('lead-rear', 'Look behind', { small: true }) : '',
+    // Goggles up or down, or Auto, on the go: O on a keyboard, this on a touchscreen or from a controller's HUD.
+    app.touch || app.controllerActive ? button('goggles-flip', 'Goggles', { small: true, hint: GOGGLES_NAME[app.settings.goggles] }) : '',
   ].filter(Boolean);
   return parts.length ? `<div class="lead-camera-strip" data-key="lead-camera-strip">${parts.join('')}</div>` : '';
 }

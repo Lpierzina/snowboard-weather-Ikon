@@ -73,13 +73,18 @@ export const GOGGLES_MODES: readonly GogglesMode[] = ['on', 'auto', 'off'];
 
 export const DEFAULT_GOGGLES: GogglesMode = 'on';
 
-/** What Settings calls each, and what it says about it. */
-export const GOGGLES_NAME: Readonly<Record<GogglesMode, string>> = { auto: 'Auto', on: 'On', off: 'Off' };
+/** What Settings and the title call each, and what it says about it: down over the eyes, up on the helmet, or both by turns. */
+export const GOGGLES_NAME: Readonly<Record<GogglesMode, string>> = { auto: 'Auto', on: 'Down', off: 'Up' };
 export const GOGGLES_NOTE: Readonly<Record<GogglesMode, string>> = {
   auto: 'Down to ride, drive or saw; up on the helmet the rest of the time',
   on: 'Down over the eyes all the time',
   off: 'Up on the helmet all the time',
 };
+
+/** On the go, one press steps the goggles on: Down, Up, Auto, and Down again. */
+export function nextGoggles(mode: GogglesMode): GogglesMode {
+  return mode === 'on' ? 'off' : mode === 'off' ? 'auto' : 'on';
+}
 
 /** A saved or asked-for value as a goggles setting: anything that is not one of the three is the default, `on`. */
 export function gogglesOf(value: unknown): GogglesMode {
@@ -103,28 +108,30 @@ export function setGoggles(value: unknown): boolean {
 }
 
 /**
- * The tint of the patrol's goggle lenses. `mirror` is a dark smoke lens with a mirror coat on it, each of them in
+ * The tint of the patrol's goggle lenses. `mirror` is a rose-copper lens with a mirror coat on it, each of them in
  * their own colour (the Lead's orange to pink, Tomas's gold), throwing back the sky at the top and the snow at the
  * foot; `dark` is plain smoke; `photochromic` darkens in bright sun and clears to a pale amber in flat light, a storm
- * or the dark (`setLensLight`). How they look and nothing else.
+ * or the dark (`setLensLight`); `blue` is a cool blue lens under an ice-blue mirror. On the face that is all they are;
+ * from behind them, in the Lead's first-person view, the picture is seen through the lens's own colour (`lensView`).
  */
-export type LensTint = 'mirror' | 'dark' | 'photochromic';
+export type LensTint = 'mirror' | 'dark' | 'photochromic' | 'blue';
 
-export const LENS_TINTS: readonly LensTint[] = ['mirror', 'dark', 'photochromic'];
+export const LENS_TINTS: readonly LensTint[] = ['mirror', 'dark', 'photochromic', 'blue'];
 
 export const DEFAULT_LENS: LensTint = 'mirror';
 
-/** What Settings calls each, and what it says about it. */
-export const LENS_NAME: Readonly<Record<LensTint, string>> = { mirror: 'Mirror', dark: 'Dark', photochromic: 'Photochromic' };
+/** What Settings and the title call each, and what it says about it. */
+export const LENS_NAME: Readonly<Record<LensTint, string>> = { mirror: 'Mirror', dark: 'Dark', photochromic: 'Photochromic', blue: 'Ice Blue' };
 export const LENS_NOTE: Readonly<Record<LensTint, string>> = {
-  mirror: 'Dark smoke with a mirror coat that throws back the light',
-  dark: 'Plain dark smoke',
+  mirror: 'Rose-copper under a mirror coat: warm, and sharp in flat light',
+  dark: 'Plain dark smoke, for bright sun',
   photochromic: 'Dark in bright sun, clearing to amber in flat light, a storm or the dark',
+  blue: 'Cool blue under an ice-blue mirror',
 };
 
-/** A saved or asked-for value as a lens: anything that is not one of the three is the default, `mirror`. */
+/** A saved or asked-for value as a lens: anything that is not one of the four is the default, `mirror`. */
 export function lensOf(value: unknown): LensTint {
-  return value === 'mirror' || value === 'dark' || value === 'photochromic' ? value : DEFAULT_LENS;
+  return value === 'mirror' || value === 'dark' || value === 'photochromic' || value === 'blue' ? value : DEFAULT_LENS;
 }
 
 let lensTint: LensTint = DEFAULT_LENS;
@@ -183,6 +190,8 @@ function mixHex(a: string, b: string, t: number): string {
 const SMOKE = '#25272f';
 /** A photochromic lens at its clearest, in the dark. */
 const CLEAR = '#e9b955';
+/** The ice-blue mirror. */
+const ICE = '#24508f';
 
 /** The shades of a lens with `coat` as its wearer's mirror colour, as the lens is set and the light is now. */
 export function lensShades(coat: string): LensShades {
@@ -193,6 +202,34 @@ export function lensShades(coat: string): LensShades {
     const face = mixHex(CLEAR, mixHex(SMOKE, '#4a3428', 0.3), glare);
     return { face, sky: mixHex(face, '#fff2dc', 0.35), foot: mixHex(face, '#000000', 0.22), glint: '#fff6ea' };
   }
+  if (lensTint === 'blue') {
+    // The same ice-blue mirror whoever wears it: deep blue where it shows the lens, pale where it catches the sky.
+    return { face: ICE, sky: mixHex(ICE, '#e6f4ff', 0.62), foot: mixHex(ICE, '#05122e', 0.4), glint: '#f2fbff' };
+  }
   // The mirror: deep in the middle where it shows the smoke under the coat, bright where it catches the sky.
   return { face: mixHex(coat, '#2e0f22', 0.5), sky: mixHex(coat, '#fff7ea', 0.6), foot: mixHex(coat, '#c02a66', 0.55), glint: '#fff6ea' };
+}
+
+/**
+ * The world as seen from behind the lens, for the Lead's first-person view: the colour the picture is multiplied by
+ * (white would change nothing) and how much of the light the lens keeps, 0..1. A mirror is rose-copper, smoke a
+ * neutral grey, a photochromic lens a pale amber in flat light that darkens to brown smoke in full sun, and the blue
+ * lens cool. Each tint is a real colour cast: the snow, the sky and the trees all take it.
+ */
+export interface LensView { multiply: string; keeps: number }
+
+const VIEW: Readonly<Record<Exclude<LensTint, 'photochromic'>, string>> = { mirror: '#f2b49b', dark: '#9a9da3', blue: '#a7c3ee' };
+/** A photochromic lens from behind: at its clearest, and darkened in full sun. */
+const VIEW_CLEAR = '#ffe39a';
+const VIEW_SUN = '#a48f72';
+
+function luma(c: string): number {
+  const [r, g, b] = hex(c);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+/** The view through the lens as it is set and in the light as it is now (`setLensLight`). */
+export function lensView(tint: LensTint = lensTint, light: number = glare): LensView {
+  const multiply = tint === 'photochromic' ? mixHex(VIEW_CLEAR, VIEW_SUN, Math.min(1, Math.max(0, light))) : VIEW[tint];
+  return { multiply, keeps: luma(multiply) };
 }

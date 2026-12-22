@@ -51,6 +51,13 @@ const cards = (page) => page.evaluate(() => [...document.querySelectorAll('.lead
   rect: c.getBoundingClientRect().toJSON(),
 })));
 const lead = (page) => page.evaluate(() => window.__powderhounds.lead);
+/** Where the focus is: a Lead card (`lead:male`), a chip in a kit row (`goggles:on`), or an element's id. */
+const focusAt = (page) => page.evaluate(() => {
+  const a = document.activeElement;
+  if (a?.classList.contains('kit-chip')) return `${a.closest('.kit-row').dataset.kit}:${a.dataset.value}`;
+  return a?.dataset?.lead ? `lead:${a.dataset.lead}` : a?.id ?? '';
+});
+const kitSaved = (page, key) => page.evaluate(({ k, key }) => JSON.parse(localStorage.getItem(k) ?? 'null')?.[key] ?? null, { k: KEY, key });
 const saved = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null')?.leadLook ?? null, KEY);
 const ready = (page) => page.waitForFunction(() => !document.querySelector('#start-patrol')?.disabled && !!window.__powderhounds, null, { timeout: 180000 });
 
@@ -81,7 +88,13 @@ try {
     check((await saved(page)) === 'female' && (await lead(page)).drawn === 'female', 'a click on the female card, already chosen, saves her', `saved before: ${before}`);
     await page.focus('#start-patrol');
 
-    await page.keyboard.press('Shift+Tab');
+    // Back from Start Patrol: the Goggles, Lens and Ride rows, one stop each on the chosen chip, then the chosen card.
+    const back = [];
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Shift+Tab');
+      back.push(await focusAt(page));
+    }
+    check(back.join() === 'goggles:on,lens:mirror,gear:ski,lead:female', 'Shift+Tab from Start Patrol goes back through the Goggles, Lens and Ride rows to the chosen card', back.join(' > '));
     c = await cards(page);
     check(c[0].focused, 'Shift+Tab from Start Patrol lands on the chosen card');
     await page.keyboard.press('ArrowRight');
@@ -94,6 +107,19 @@ try {
     check(await page.evaluate(() => document.activeElement?.id === 'start-patrol'), 'Escape goes back to Start Patrol');
     await page.click('.lead-card[data-lead="male"]');
     check((await cards(page))[1].checked === 'true' && (await saved(page)) === 'male', 'a click chooses');
+
+    // The kit rows: the arrows step the choice along a row and save it at once; Escape goes back to Start Patrol.
+    await page.focus('.kit-row[data-kit="gear"] .kit-chip.is-chosen');
+    await page.keyboard.press('ArrowRight');
+    check((await kitSaved(page, 'gear')) === 'board' && (await focusAt(page)) === 'gear:board', 'ArrowRight on the Ride row chooses the Snowboard and saves it');
+    await page.keyboard.press('ArrowLeft');
+    check((await kitSaved(page, 'gear')) === 'ski' && (await focusAt(page)) === 'gear:ski', 'ArrowLeft goes back to Skis');
+    await page.keyboard.press('Escape');
+    check((await focusAt(page)) === 'start-patrol', 'Escape on a kit row goes back to Start Patrol');
+    await page.click('.kit-row[data-kit="lens"] .kit-chip[data-value="blue"]');
+    check((await kitSaved(page, 'lens')) === 'blue' && (await lead(page)).lensDrawn === 'blue', 'a click on Ice Blue chooses that lens and the Lead wears it');
+    await page.click('.kit-row[data-kit="lens"] .kit-chip[data-value="mirror"]');
+    check((await kitSaved(page, 'lens')) === 'mirror', 'and Mirror again');
 
     await page.reload();
     await ready(page);
@@ -119,16 +145,16 @@ try {
     check((await saved(page)) === 'female', 'Settings saves the female Lead');
     check(femalePortrait && malePortrait && femalePortrait !== malePortrait, 'the HUD portrait changes with the Lead');
 
-    // Goggles: On, Auto, Off, with On the default; and the Lens: Mirror, Dark, Photochromic, with Mirror the default.
+    // Goggles: Down, Auto, Up, with Down the default; and the Lens: Mirror, Dark, Photochromic, Ice Blue, with Mirror the default.
     const pickerOf = (act, key) => page.evaluate(({ act, key }) => [...document.querySelectorAll(`[data-act="${act}"]`)].map((b) => ({ value: b.dataset[key], text: b.textContent.trim(), pressed: b.getAttribute('aria-pressed') === 'true' })), { act, key });
     const setting = (key) => page.evaluate(({ k, key }) => JSON.parse(localStorage.getItem(k) ?? 'null')?.[key] ?? null, { k: KEY, key });
     const crew = () => page.evaluate(() => ['--portrait-lead', '--portrait-tomas'].map((v) => getComputedStyle(document.querySelector('#hud') ?? document.body).getPropertyValue(v).trim()).join('|'));
     const worn = await pickerOf('goggles', 'mode');
     check(worn.map((b) => b.value).join() === 'on,auto,off' && worn[0].pressed && !worn[1].pressed && !worn[2].pressed && (await lead(page)).gogglesDrawn === 'on',
-      'Settings has Goggles: On / Auto / Off, On by default', worn.map((b) => `${b.text}${b.pressed ? '*' : ''}`).join(' | '));
+      'Settings has Goggles: Down / Auto / Up, Down by default', worn.map((b) => `${b.text}${b.pressed ? '*' : ''}`).join(' | '));
     const tints = await pickerOf('lens', 'tint');
-    check(tints.map((b) => b.value).join() === 'mirror,dark,photochromic' && tints[0].pressed && (await lead(page)).lensDrawn === 'mirror',
-      'Settings has Lens: Mirror / Dark / Photochromic, Mirror by default', tints.map((b) => `${b.text}${b.pressed ? '*' : ''}`).join(' | '));
+    check(tints.map((b) => b.value).join() === 'mirror,dark,photochromic,blue' && tints[0].pressed && (await lead(page)).lensDrawn === 'mirror',
+      'Settings has Lens: Mirror / Dark / Photochromic / Ice Blue, Mirror by default', tints.map((b) => `${b.text}${b.pressed ? '*' : ''}`).join(' | '));
     const goggledFaces = await crew();
     await page.click('[data-act="goggles"][data-mode="off"]');
     await page.waitForFunction(() => window.__powderhounds.lead.gogglesDrawn === 'off', null, { timeout: 5000 });
@@ -187,8 +213,15 @@ try {
     await page.addInitScript(installController);
     await page.goto(base);
     await ready(page);
-    await press(page, 'up');
-    const at = await page.evaluate(() => document.activeElement?.dataset?.lead ?? document.activeElement?.id);
+    // Up from Start Patrol climbs the Goggles, Lens and Ride rows, then reaches the cards.
+    const climbed = [];
+    for (let i = 0; i < 5 && !climbed.at(-1)?.startsWith('lead:'); i++) {
+      await press(page, 'up');
+      climbed.push(await focusAt(page));
+    }
+    const rows = climbed.slice(0, -1).map((f) => f.split(':')[0]);
+    check(rows.join() === 'goggles,lens,gear', 'D-pad Up from Start Patrol climbs the Goggles, Lens and Ride rows', climbed.join(' > '));
+    const at = climbed.at(-1)?.replace('lead:', '');
     check(at === 'male' || at === 'female', 'D-pad Up from Start Patrol reaches the cards', at);
     if (at === 'male') await press(page, 'left');
     check(await page.evaluate(() => document.activeElement?.dataset?.lead === 'female'), 'left and right move between the cards');
@@ -216,6 +249,14 @@ try {
     check(c[1].checked === 'true' && (await saved(page)) === 'male', 'a tap chooses (phone on its side)');
     const button = await page.evaluate(() => document.querySelector('#start-patrol').getBoundingClientRect().toJSON());
     check(c.every((x) => x.rect.height >= 47.5) && button.y + button.height <= 390 - 20, 'cards big enough to tap and Start Patrol still on screen', `${Math.round(c[0].rect.height)} px cards, button ends ${Math.round(button.y + button.height)}`);
+    // On its side there is room for one line of kit: each row's chosen chip, which a tap steps on to the next choice.
+    const shown = await page.evaluate(() => [...document.querySelectorAll('.kit-chip')].filter((b) => b.getBoundingClientRect().width > 0).map((b) => {
+      const r = b.getBoundingClientRect();
+      return { v: b.dataset.value, bottom: r.bottom, height: r.height };
+    }));
+    check(shown.map((x) => x.v).join() === 'ski,mirror,on' && shown.every((x) => x.height >= 33.5 && x.bottom <= button.y), 'one line of kit, each row on its chosen chip, above Start Patrol', JSON.stringify(shown));
+    await page.tap('.kit-row[data-kit="goggles"] .kit-chip.is-chosen');
+    check((await kitSaved(page, 'goggles')) === 'off', 'a tap on the Goggles chip steps Down to Up');
     await context.close();
   }
   {
