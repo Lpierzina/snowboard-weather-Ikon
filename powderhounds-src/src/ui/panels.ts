@@ -1245,8 +1245,9 @@ const PACE_TOUCH: [string, string] = ['Slow', 'Beside Hold and Follow. Eases the
 const CONTROLLER_KEYS: [string, string][] = [
   ['Left stick / L3', 'Steer gently or carve hard; click to Walk / Hike or clip back in. Move in any direction when on foot'],
   ['Right stick', 'Turn and tip the follow camera round the Lead. It stays where you leave it, and goes back behind them by itself once you are moving. It never changes which way the left stick steers'],
-  ['R3 (click)', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. With the view turned, the first click puts it back behind the Lead'],
+  ['R3 (click)', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down, First-Person. With the view turned, the first click puts it back behind the Lead. Moxie’s camera is RB: behind her, from above, her own eyes'],
   ['R3 (hold)', 'Look behind for as long as it is held. From either view above, brings the camera down to Third-Person Follow'],
+  ['B, then Goggles', 'Goggles down, up or Auto on the go, from the field HUD. Up, the wind and snow get in your eyes'],
   ['LT / RT', 'Brake progressively / tuck: less drag where the hill is pulling, never a push of its own (the ride readout says TUCK — Reduced Drag). Zoom out / in on the Operations Map'],
   ['A / B', 'Interact (hold to dig), use a tool or confirm. With no interaction in reach, hold A to pole push (skis) or kick (board) at low speed, or tap A to jump at riding speed. The prompt bar names which before you press. B cancels or browses the field HUD'],
   ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
@@ -1267,7 +1268,8 @@ export function helpOverlay(app: App): string {
   const playground = app.playground !== null;
   const keys: [string, string][] = [
     ...(playground ? [...RIDE_KEYS, ...PLAYGROUND_KEYS] : tour ? [...RIDE_KEYS, ...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G' && k !== 'W A S D / arrows')] : CONTROLS),
-    ['C', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. K goes straight to Third-Person Follow and back'],
+    ['C', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down, First-Person. K goes straight to Third-Person Follow and back. Moxie’s camera is V: behind her, from above, her own eyes'],
+    ['O', 'Goggles on the go: Down, Up, Auto. Up, the wind and snow get in your eyes, worse the faster you go'],
     ['J', 'Look behind in Third-Person Follow: tap for a glance, hold to keep looking. It never changes which way the keys steer'],
   ];
   const taps = playground
@@ -1277,7 +1279,7 @@ export function helpOverlay(app: App): string {
       : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
   const controls = app.controllerActive ? table(CONTROLLER_KEYS) : app.touch
-    ? `${table([...taps, ['Camera', 'Above the prompt line, out on the snow. Tap to step through Third-Person Follow, Elevated Guided View and Tactical Top-Down. Look behind is beside it in Third-Person Follow']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
+    ? `${table([...taps, ['Camera', 'Above the prompt line, out on the snow. Tap to step through Third-Person Follow, Elevated Guided View, Tactical Top-Down and First-Person. Look behind is beside it in Third-Person Follow. Goggles, beside them, puts yours down, up or on Auto']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
     : table(keys);
   const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
   if (playground) {

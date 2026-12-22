@@ -977,6 +977,23 @@ export function titanWellAt(p: Vec, extra = 0): { tree: RegionProp; into: number
   return best;
 }
 
+/** The trees with a well within `reach` of a point, and how far out each well runs: what a pair of goggles picks out. */
+export function titanWellsNear(p: Vec, reach: number): { pos: Vec; r: number }[] {
+  const grid = wellGrid();
+  const span = Math.ceil(reach / WELL_CELL);
+  const cx = Math.floor(p.x / WELL_CELL);
+  const cy = Math.floor(p.y / WELL_CELL);
+  const out: { pos: Vec; r: number }[] = [];
+  for (let gx = cx - span; gx <= cx + span; gx++) {
+    for (let gy = cy - span; gy <= cy + span; gy++) {
+      for (const q of grid.get(gy * 4096 + gx) ?? []) {
+        if (Math.hypot(p.x - q.pos.x, p.y - q.pos.y) <= reach) out.push({ pos: q.pos, r: wellRadius(q) });
+      }
+    }
+  }
+  return out;
+}
+
 // --- downed timber ---------------------------------------------------------------------
 
 let debris: RegionDebris[] | null = null;

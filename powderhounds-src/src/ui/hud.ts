@@ -998,6 +998,7 @@ export class Hud {
     const awake = app.padHud || app.now < app.rideHud.wakeUntil || this.hudHover || this.hudFocus || this.trayOpen || this.camOpen || logOpen || tutorialOpen;
     const calm = rider && app.settings.rideHud;
     const focus = calm && this.cruising && !urgent && !awake && !s.paused;
+    const eyesQuiet = app.view === 'field' && !!app.eyesView && app.settings.rideHud && !urgent && !awake && !s.paused;
     app.rideHud.rider = rider;
     app.rideHud.focus = focus;
     const wide = layout === 'wide';
@@ -1031,6 +1032,10 @@ export class Hud {
       dockOn ? 'hud--dock' : '',
       deckOn ? 'hud--deck' : '',
       dog ? 'hud--moxie' : '',
+      // First-Person: what the HUD said is in the Lead's goggles, or Moxie needs none of it. It steps right back, and
+      // comes up again for anything urgent, a hand on it, or U for the whole HUD.
+      eyesQuiet && app.eyesView !== 'dog' ? 'hud--eyes' : '',
+      eyesQuiet && app.eyesView === 'dog' ? 'hud--eyes hud--eyes-dog' : '',
       // From the snowcat's seat the dash is in the picture: what sits along the foot of the screen keeps off it.
       app.view === 'field' && app.catViewShown === 'cab' && !app.heli?.hd.cat?.scene ? 'hud--cab' : '',
     ]

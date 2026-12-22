@@ -48,7 +48,7 @@ import { Sound } from './audio';
 import type { CameraSubject, HeliShotStage, LeadCameraMode, SnowcatCameraMode } from './camera';
 import {
   ABILITY_SUBJECT, CabLook, ControlFrame, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, LeadFollowRig, NORTH_UP, SNOWCAT_CAMERAS,
-  SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, heliShotOf, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, resolveLeadCamera,
+  SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, heliShotOf, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, onTheSnow, resolveLeadCamera,
   resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
 import { DayOffStore, browserStorage } from './day-off-store';
@@ -89,7 +89,13 @@ export interface Settings {
    * With `camera`, which of the Lead's three cameras is in use: Third-Person Follow, or one of the two views from
    * above (`camera` says which). Read it through `App.leadCamera`, which knows where follow cannot be drawn.
    */
-  leadView: 'elevated' | 'follow';
+  leadView: 'elevated' | 'follow' | 'first';
+  /**
+   * Playing as Moxie, her follow camera is behind her or (true) her own eyes, with her nose in front of them. Her
+   * camera itself, behind her or from above, is the shift's (`control.camera`); this says which of the two down on the
+   * snow it is.
+   */
+  moxieEyes: boolean;
   /** True once the player has picked a camera. Until then it is the one the game opens on. */
   cameraChosen: boolean;
   /**
@@ -246,6 +252,7 @@ function loadSettings(): Settings {
     shake: prefersReduced ? 'off' : 'subtle',
     camera: 'cinematic',
     leadView: 'follow',
+    moxieEyes: false,
     cameraChosen: false,
     catCamera: 'cab',
     gear: 'ski',
@@ -279,6 +286,7 @@ function loadSettings(): Settings {
         leadLook: leadAppearanceOf(saved?.leadLook),
         goggles: gogglesOf(saved?.goggles),
         lens: lensOf(saved?.lens),
+        moxieEyes: saved?.moxieEyes === true,
       };
     }
   } catch {
@@ -416,6 +424,13 @@ export class App {
   leadFollowSwing = 0;
   /** On Titan Mountain: 0..1, how far the follow camera has come in on the Lead at speed (see `ChaseRig.closeness`). */
   leadCloseIn = 0;
+  /**
+   * First-Person, as the scene has it this frame: through the Lead's goggles, through the Lead's bare eyes with the
+   * goggles up, or Moxie's eyes; null for any other camera. The HUD steps back for it: what it said is in the lens.
+   */
+  eyesView: 'goggles' | 'bare' | 'dog' | null = null;
+  /** 0..1: how hard bare eyes in the wind are finding it to see, in any camera (the goggles up and riding). */
+  bareEyes = 0;
   leadFollowHold = '';
   leadAwareness = '';
   /** Where the Lead's follow camera looks: behind the Lead, and what the right stick and a rear glance add. The scene draws from it. */
@@ -430,7 +445,7 @@ export class App {
   readonly cabLook = new CabLook();
   /** The snowcat's speed and direction of travel, for the dash. */
   readonly catGauge = new CatGauge();
-  /** From ?camera=follow|elevated|tactical: open on that camera this visit, whatever is saved. For checks and screenshots. */
+  /** From ?camera=follow|elevated|tactical|first: open on that camera this visit, whatever is saved. For checks and screenshots. */
   readonly cameraPin: LeadCameraMode | null;
   /** From ?cat-camera=cab|exterior: the same for the snowcat's camera. */
   readonly catCameraPin: SnowcatCameraMode | null;
@@ -831,7 +846,8 @@ export class App {
     this.heliShot = shot;
     if (this.cameraPin || !this.dogFollowAvailable) return;
     const down = (was === 'pad' && shot === 'boarding') || (was === 'aboard' && shot === 'snow');
-    if (!down || this.dayOffCamera === 'follow') return;
+    // A Lead who rides in First-Person comes down into their own eyes, not behind themselves.
+    if (!down || (this.dayOffCamera && onTheSnow(this.dayOffCamera))) return;
     this.dayOffCamera = 'follow';
     this.padCameraCenter++;
     this.rearUntil = 0;
@@ -1539,18 +1555,25 @@ export class App {
     this.sound.play('click');
   }
 
-  /** Moxie's camera: behind her, or the tactical view from above with north up. */
+  /**
+   * Moxie's camera, round in turn as the Lead's goes: behind her, then the tactical view from above with north up, then
+   * her own eyes, and behind her again.
+   */
   toggleDogCamera(): void {
     if (!this.playingMoxie || this.modal) return;
     const c = this.sim.state.control;
-    if (c.camera === 'follow') c.camera = 'tactical';
+    if (c.camera === 'follow' && !this.settings.moxieEyes) c.camera = 'tactical';
     else if (!this.dogFollowAvailable) {
       this.deny('The WebGL follow camera is unavailable. The tactical view is in use.');
       return;
+    } else if (c.camera === 'tactical') {
+      c.camera = 'follow';
+      this.saveSettings({ moxieEyes: true });
+    } else {
+      this.saveSettings({ moxieEyes: false });
     }
-    else c.camera = 'follow';
     this.chase.reset();
-    this.toast(c.camera === 'follow' ? 'Camera: Follow Moxie' : 'Camera: Tactical, north up', 'info');
+    this.toast(c.camera === 'tactical' ? 'Camera: Tactical, north up' : this.settings.moxieEyes ? "Camera: Moxie's eyes · her nose knows" : 'Camera: Follow Moxie', 'info');
     this.haptics.sim.input('camera-change');
     this.sound.play('click');
   }
@@ -1587,8 +1610,8 @@ export class App {
 
   /** Pick one of the Lead's cameras. Visual only: no simulation command is issued, and it is remembered. */
   setLeadCamera(mode: LeadCameraMode): boolean {
-    if (mode === 'follow' && !this.dogFollowAvailable) {
-      this.deny('Third-Person Follow needs WebGL 2, which this browser is not providing. The view from above is in use.');
+    if (onTheSnow(mode) && !this.dogFollowAvailable) {
+      this.deny(`${LEAD_CAMERA_NAME[mode]} needs WebGL 2, which this browser is not providing. The view from above is in use.`);
       return false;
     }
     const changed = mode !== this.leadCamera;
@@ -1634,7 +1657,7 @@ export class App {
       this.cycleCatCamera();
       return;
     }
-    this.setLeadCamera(this.leadCamera === 'follow' ? (this.settings.camera === 'classic' ? 'tactical' : 'elevated') : 'follow');
+    this.setLeadCamera(onTheSnow(this.leadCamera) ? (this.settings.camera === 'classic' ? 'tactical' : 'elevated') : 'follow');
   }
 
   /** One line for the camera, replacing the last one: stepping through three cameras leaves one toast, not three. */
@@ -1856,7 +1879,7 @@ export class App {
         press.held = true;
         if (this.leadFollowActive || this.catView.mode === 'cab') press.rear = true;
         // The snowcat's cameras are its own: holding the stick there never changes the Lead's.
-        else if (!this.catCameraOwned && this.leadCamera !== 'follow' && this.dogFollowAvailable) this.setLeadCamera('follow');
+        else if (!this.catCameraOwned && !onTheSnow(this.leadCamera) && this.dogFollowAvailable) this.setLeadCamera('follow');
       }
     }
     if (this.modal || paused || this.padHud) {

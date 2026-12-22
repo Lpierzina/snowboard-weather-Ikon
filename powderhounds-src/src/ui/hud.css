@@ -6317,3 +6317,44 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 }
 .replay-frame__tag small { opacity: 0.7; font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .replay-frame__bar { animation: none; } }
+
+/*
+ * First-Person (`hud--eyes`): the Lead's goggles carry the speed, the hazards, the call on a jump and who to follow,
+ * so the HUD steps right back off the snow; Moxie's eyes (`hud--eyes-dog`) need almost none of it. What is urgent, a
+ * hand on the HUD, or U for the whole HUD brings it back (see hud.ts).
+ */
+.hud--eyes .hud-left,
+.hud--eyes .hud-right,
+.hud--eyes .hud-camera,
+.hud--eyes .hud-dock,
+.hud--eyes .ridepanel,
+.hud--eyes .lead-camera-strip > span {
+  opacity: 0;
+  pointer-events: none;
+}
+.hud--eyes .status,
+.hud--eyes .topbtns {
+  opacity: 0.38;
+}
+.hud--eyes .hud-radio {
+  opacity: 0.72;
+}
+.hud--eyes-dog .status,
+.hud--eyes-dog .hud-radio {
+  opacity: 0.22;
+}
+.hud--eyes-dog .scent-hud {
+  opacity: 0.6;
+}
+.hud--eyes .hud-left,
+.hud--eyes .hud-right,
+.hud--eyes .ridepanel,
+.hud--eyes .status {
+  transition: opacity 0.35s ease;
+}
+.hud--still.hud--eyes .hud-left,
+.hud--still.hud--eyes .hud-right,
+.hud--still.hud--eyes .ridepanel,
+.hud--still.hud--eyes .status {
+  transition: none;
+}

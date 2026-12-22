@@ -208,6 +208,10 @@ try {
     get controller() {
       return { active: app.controllerActive, hud: app.padHud, cursor: app.padCursor, guest: app.selectedGuest };
     },
+    /** First-Person and bare eyes: what is being looked through, how hard bare eyes are finding it, and what is marked. */
+    get eyes() {
+      return { view: app.eyesView, bare: app.bareEyes, ...scene.eyesInfo() };
+    },
     /** Moxie's nose as the HUD is drawing it on the snow round her: whether it shows, and what it says. */
     get scentHud() {
       return { ...app.scentHud };
