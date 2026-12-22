@@ -573,7 +573,7 @@ Choose **Titan Mountain** on the scenario board (seed `HELI-DROP-TITAN`). It is 
 
 - **The top third is Alaska.** Spines of snow run down from the summit with channels between them. Its cliff bands go from small to large (`TITAN_BANDS`, `TITAN_CLIFFS` in `src/sim/titan-hazards.ts`). The mean fall-line pitch up there is more than twice the pitch below it.
 - **The forest starts about a third of the way down** (`titanTreeline`, at about 0.33 of the height). It is timber like the Wild Mountain's, with four **glades** (`TITAN_GLADES`) where the trees are less than half as dense and the tall old growth stands. A rider skis through the gaps and under the canopy.
-- **Tree wells.** Small and medium spruce in the timber hold a well; the big old trees, the brush and the krummholz do not (`hasWell`). The HUD warns of a well ahead. Riding into one holds the Lead for 3.2 s of digging out, beside the tree.
+- **Tree wells.** Small and medium spruce in the timber hold a well; the big old trees, the brush and the krummholz do not (`hasWell`). None is within 46 of one of Tomas's lines (see [The backcountry off his lines](#the-backcountry-off-his-lines)). The HUD warns of a well ahead. Riding into one holds the Lead for 3.2 s of digging out, beside the tree.
 - **The creek** starts as a trickle at the top of the forest and drains out through it, growing to a stream at the foot (`TITAN_CREEK`, `creekHalf`). Its banks are lined with brush and downfall. Where a line crosses it there is a snow bridge (`SNOW_BRIDGES`). Off a bridge, the open water puts the Lead in for 4 s, climbing out on the near bank.
   - **It runs in a ditch** (`creekDitch`, `TITAN_CREEK.ditch`): the water lies 7 below its banks at the top of the forest and 17 at the foot, with 30-wide walls, then the ditch fades out onto the valley floor. Under a snow bridge the snow has filled it level (`bridgeFill`); it opens again just past the bridge's ends.
   - **A creek jump on each line** where it crosses (`TITAN_CREEK_LIPS`, `CREEK_JUMP`): a 4.2-high lip in the bridge snow on the uphill bank, 6 short of the water, facing down the line. Ride it with A for a trick. From 150 up it carries a rider clear of the water to the far bank. At every speed from 80 to 210 the landing is under a Titan fall, never in the water and never into a tree. Slower, riders land on the bridge.
@@ -602,7 +602,54 @@ Anyone riding down across the road goes off the berm and back into the timber:
 - **The Lead**: one A at the berm is a pop and a trick, landed (`landsTricks` on Titan). Played as Moxie, the AI Lead tricks off it too.
 - **Moxie**, at the Lead's heel, leaps it and comes down on the fill. She no longer starts a powder dive with a lip she would leap just ahead (on every mountain). The berm's fill is marked `lee`, so her arc off it is looked at as far as an arc off a powder mogul. Sprinting flat out after a squirrel, her arc would carry her into the trees, so she runs down the fill instead.
 
-The lips are one jump: they share `group: 'titan-road-berm'`, and `jumpKey` records, matches and shows them under that one name. Two lines cross the road and go off the berm: **The Keyhole** from Glacier Col, and **Cathedral Glades** from the lodge, which goes out past the barn and off the berm first.
+The lips are one jump: they share `group: 'titan-road-berm'`, and `jumpKey` records, matches and shows them under that one name. Two lines cross the road and go off the berm:
+
+- **The Keyhole** from Glacier Col crosses it on five legs of the switchbacks. Each time it runs square to the lips, and Tomas goes off it with a trick.
+- **Cathedral Glades** from the lodge goes out past the barn and off the berm first.
+
+### Tomas's ways down
+
+Each of the four pads on the top third has a line of Tomas's down the whole mountain, so the pad the Lead picks is the way he goes (`TITAN_LINES`). The lodge pad keeps its two lines, taken in turn. Above the trees the four are as they were. Below the trees each covers its own side of the mountain, west to east, about 950 apart on the average. Each goes jump to jump down its side:
+
+- straight down into each pillow, drop and roll;
+- a traverse to the next one;
+- a kicker in the snow wherever the timber runs long between them.
+
+| Pad | Line | Below the trees |
+|---|---|---|
+| West Shoulder | West Face Flutes | Out west through the Ghost Pines, then over the creek low down |
+| Hanging Shelf | Hanging Shelf Ledges | The Shelf pillow, the Ghost Pine roll and the creek, then away from its bank into the old growth |
+| Titan Summit | Summit Spines | Down the middle: the Big Step, then every pillow in the Cathedral |
+| Glacier Col | The Keyhole | The east timber, off the cat road's berm on every leg it crosses |
+
+Each of the four has 13 or more jumps to send, more than either lodge line (the berm counted once). The Summit's pad is shut in the dawn wind on run 1, so its way down is ridden on run 2.
+
+- **Kickers** (`TITAN_KICKERS`, `KICKER` in `src/sim/titan-mountain.ts`). There are 46 of them, on every line, five or more to a line.
+  - Each is a roll of snow 3.4 high, square across the line, about one every 650 down it in the trees, where nothing else to jump is within 250.
+  - A kicker goes only where the line runs straight and near the fall line, and the snow below falls away at least as steeply as it comes in above.
+  - Never by the road, the creek, the lodge, a cliff or a band.
+  - Only where a flight straight off it at 60–210 comes down no harder than 62. A Titan landing takes 72.
+  - A line's kickers are one jump of his, like the spines' toes. Each is named for its glade or its side of the timber: *Cathedral kicker*, *East Timber kicker*.
+- **Rounded bends in the timber** (`roundBends`). Each corner of a line below the trees is a curve up to 220 round, with a straight run into and away from each jump. A rider looking a little ahead keeps to the lane rather than cutting the corner into the trees.
+- **Tomas swishes.** He no longer rides his line like a rail:
+  - His aim swings from one side of it to the other and back, a turn every 230 (`TITAN_DAY.swish`): 26 either side in the open on top, 14 in the trees.
+  - It straightens out within 150 of every jump on his line, so he goes into each one square.
+  - Down a run from the top he crosses his line 45–60 times and stays within about 30 of it in the trees, in its lane.
+- **WHAAHOOO!** Once a run, off a toe of the spines on any line through them, Tomas throws a trick and shouts *"WHAAHOOO!"* on the radio (`TITAN_DAY.whoop`).
+  - The first toe with air enough for a trick gets it: a grab where that fits, a shifty where only that does.
+  - Off the berm he always tricks, as before. Elsewhere he tricks most of the time.
+
+### The backcountry off his lines
+
+**Follow Tomas through the forest and the timber is fair.** His line's lane is clear of trees within 34 and lighter out to 110. No tree well is within 46 of it (`OFF_LINE.wellsFrom`), and no downed timber lies across it. A Lead on his tail who hits his jumps and stays in his track does not go down.
+
+**Making your own line is harder, but it can be done with care.**
+
+- All the tree wells, over 3,000 of them, are off his lines.
+- The downed timber lies thicker the further off any line it is: from 120 off, it thickens to 1.8 times as thick from 300 away (`OFF_LINE`). Per area it is about 2.6 times as dense far off his lines as just beside them.
+- The creek bottom keeps its ditch, its open water and the brush and downfall on its banks.
+
+Read the HUD's warning of a well ahead, brake, and hop the logs.
 
 ### The day
 
@@ -851,7 +898,7 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - Lunch: the shot looks across the patio at the table.
   - The Après: it is on the lodge's level ground, and the table, seats and Moxie's place are on its deck, out of the building.
 - **`tests/aircraft-visual.spec.ts`** adds one case: the basket hangs off the left skid and nothing is added on the right, and the aircraft with its cabin open and its blades turning still fits its share of the buffer (`AIRCRAFT_MAX_VERTICES`, now 3,600).
-- **`tests/titan-mountain.spec.ts`** (19): Titan Mountain's ground.
+- **`tests/titan-mountain.spec.ts`** (25): Titan Mountain's ground.
   - Half as big again as the Wild Mountain each way, steeper than twice the rest on its top third, and downhill from the summit to the lodge to the foot.
   - The bands high up, and drops of 4 to 6.5 in the timber.
   - The forest starts about a third of the way down, with nothing on the spines above it.
@@ -864,9 +911,12 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - The lodge's ground is flatter everywhere than the flattest ground round the tree line, with its three buildings on it.
   - The road runs from the yard to the barn, switchbacks, and climbs all the way.
   - Every line runs from its pad to the foot, and the two lodge lines are taken in turn.
-  - The berm: over 200 lips, all one jump. Every lip is at the bed's low edge facing out over ground below the bed, and none is at the lodge, the yard or a pad. Each lip rises off the bed and falls away below it. The Keyhole and the Cathedral both go off it.
+  - The berm: over 200 lips, all one jump. Every lip is at the bed's low edge facing out over ground below the bed, and none is at the lodge, the yard or a pad. Each lip rises off the bed and falls away below it. The Keyhole and the Cathedral both go off it. The Keyhole crosses it on five legs, each time within 30 of a lip and square to it.
+  - The ways down from the top: each of the four top pads' lines covers its own side below the trees, over 700 from the next, all four more than 3,000 across. Each has 13 or more jumps, more than either lodge line.
+  - The kickers: more than 30, five or more on every line, each on its line and square to it. They are in the trees above the valley floor, clear of the road, the creek, the lodge and every other jump, and raised by their height. Off every one at 60–210 the flight is never blocked, never into the water, in the air more than 0.2 s and lands no harder than 62.
+  - The backcountry: no tree well within 46 of any of Tomas's lines, and over 2,000 off them, 300 of them within 200 of a line. No downed timber within 34 of a line. Far off the lines it lies more than 1.8 times as thick as close beside them.
   - The spines' toes: at least three down each of the four lines through the spines, none on the lodge's lines. All are above the tree line, 8 off the middle of the line, alternating sides, turned back across it, and clear of pads and drops. Each raises the snow at its lip, and its line rides over every one. Every air off one, straight down the line from anywhere across the lip at 100–200, forecasts a landing no harder than 58.
-- **`tests/heli-titan.spec.ts`** (23): the Titan day through the sim, as a player plays it.
+- **`tests/heli-titan.spec.ts`** (27): the Titan day through the sim, as a player plays it.
   - The card, opening on the boarding with Tomas and Moxie on the manifest. Skipping the boarding (everyone belted, the basket loaded) or the dawn flight goes to the board.
   - The boarding:
     - the basket is loaded before anyone climbs in;
@@ -891,6 +941,11 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - The snowcat idling in the yard from the start of the run.
   - Most of Moxie's count is in the bottom 3,600 of the line.
   - Tomas goes off the berm on the Keyhole with a trick and lands it. The Lead matches it with a trick landed, and both keep up.
+  - Tomas's ways down from West Shoulder, Glacier Col and the Hanging Shelf, with the Lead on his tail:
+    - he never goes down, and makes 12 or more airs off 8 or more different jumps (the moguls aside);
+    - he swings from one side of his line to the other more than 30 times, never 40 off it in the trees;
+    - he throws one trick off a toe of the spines with a WHAAHOOO! and lands it;
+    - the Lead never goes down or into a tree well, and keeps up.
   - Out of the lodge, the Cathedral's first jump is the berm, with Tomas tricking and the Lead matching.
   - Moxie at heel leaps the berm.
   - Played as Moxie, the AI Lead matches the berm with a trick of its own.
@@ -899,7 +954,7 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
   - With no trick at all, the Lead flat out lands every toe, on the Flutes and on the Keyhole.
   - Moxie hunts within the leash of the Lead.
   - The Play Moxie prompt when time is short, and the switch to Moxie at the snowcat.
-  - Two whole days, both missions both runs. At the foot they wait 30 s over the choice with nobody boarding the copter beside them, then take the snowcat: the Lead, Tomas and Moxie go up the road in it and nobody is left in the aircraft. The snowcat is driven by hand (blade down plows, blade up does not) and the drive skipped to the lodge. One day skis off the lodge, the other flies to the top again, then home to the debrief.
+  - Two whole days, both missions both runs. The day that flies to the top again rides the Summit Spines on run 2, with Tomas's WHAAHOOO! off its spines and no fall; the day off the lodge has no spines and no shout. At the foot they wait 30 s over the choice with nobody boarding the copter beside them, then take the snowcat: the Lead, Tomas and Moxie go up the road in it and nobody is left in the aircraft. The snowcat is driven by hand (blade down plows, blade up does not) and the drive skipped to the lodge. One day skis off the lodge, the other flies to the top again, then home to the debrief.
     - The day that skis has lunch at the Après first. The Lead and Tomas are seated across the table and Moxie is at their feet, with the cheers cue. Nothing else is offered during the scene. Afterwards everyone is back on the steps, and lunch is not offered again.
   - Run 2 is faster with a bigger count.
   - The retry offered only with the fuel for it.
@@ -1394,3 +1449,5 @@ These parts are not done, or are done only in part:
 60. **The night scene in the picture is wherever the camera had got to.** The pictures of the night and the morning were looked at as stills from one run; the moves were not watched as motion at a real frame rate (headless Chromium draws this in software, a few frames a second).
 61. **The East Road changed the Wild Mountain for the other scenarios.** The trees and fallen timber in the cut are gone everywhere, which can move where squirrels live in the timber beside it on the other days. The existing tests of those scenarios pass unchanged.
 62. **Titan Mountain in the browser: run 1 and the way up only, by script.** `scripts/heli-titan-check.mjs` plays the dawn flight's Skip, the pad board, the Keyhole from Glacier Col with a trick off a toe of the spines and off the berm, the hand-over to Moxie, both missions, the snowcat and the lodge's choice, with no page error (opening 3.4 s, Skip to the board 6.5 s, on headless software rendering). Not yet played in a browser: run 2 (off the lodge or from the top again), the snowcat driven by hand, and the trip home. The dawn light was looked at in the captures only. The top bar reads **Incident clock 0:00** on the pad board, before the run's clock starts.
+63. **Tomas's ways down: tuned in the sim, one seen in a browser.** The four routes, the kickers, the swish and the WHAAHOOO! were measured in the sim and its tests. In a browser only the Keyhole was played, by `scripts/heli-titan-check.mjs`, with Tomas's WHAAHOOO! on the radio and no page error. Nobody has ridden the routes by hand or watched the swish as motion. The backcountry is harder off his lines in its numbers (wells, downfall); how hard it feels to ride your own line there was not tried by hand.
+64. **The full test suite times out now and then under load.** Two Wild Mountain tests (`heli-group-flow`'s Black Fang drop on its line and `heli-moguls`' ice at the Black Fang's foot) take 3.3–4.1 s alone against vitest's 5 s default. With the new Titan route tests running alongside, one to three of them timed out in two of three full runs on a 4-core machine; the third run passed all 2,558. Alone they pass, on this change and on the code before it. CI builds the Windows game and does not run this suite.
