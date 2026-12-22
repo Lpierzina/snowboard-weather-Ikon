@@ -989,9 +989,11 @@ describe('Titan Mountain: Tomas’s ways down from the top', () => {
 });
 
 describe('Titan Mountain: the timber’s hazards', () => {
-  it('a small spruce’s tree well holds the Lead a few seconds, and digs out beside it', () => {
+  /** Ride the Lead into the tree well of the nearest small spruce below the lodge pad. */
+  function intoWell(): { sim: ReturnType<typeof toBoard>; tree: ReturnType<typeof titanScenery>[number]; k: NonNullable<NonNullable<ReturnType<typeof toBoard>['hd']['titan']>['stuck']>; well: { x: number; y: number }; warned: boolean } {
     const sim = toBoard();
     dropAt(sim, 'lodge-lz');
+    const hd = sim.hd;
     const s = sim.state;
     const p0 = s.player.pos;
     const tree = titanScenery()
@@ -999,21 +1001,84 @@ describe('Titan Mountain: the timber’s hazards', () => {
       .sort((a, b) => dist(a.pos, p0) - dist(b.pos, p0))[0];
     expect(tree).toBeDefined();
     let warned = false;
-    for (let i = 0; i < 60 * 20 && !sim.hd.titan?.stuck; i++) {
+    for (let i = 0; i < 60 * 20 && !hd.titan?.stuck; i++) {
       sim.setMoveInput(normalize(sub(tree.pos, s.player.pos)));
       sim.setBrake((s.player.ride?.speed ?? 0) > 40);
       sim.step(1 / 60);
-      if (/well/i.test(sim.hd.titan?.warning ?? '')) warned = true;
+      if (/well/i.test(hd.titan?.warning ?? '')) warned = true;
     }
-    expect(sim.hd.titan?.stuck?.kind).toBe('well');
-    expect(sim.hd.titan?.wells).toBe(1);
-    expect(warned).toBe(true);
+    expect(hd.titan?.stuck?.kind).toBe('well');
     sim.setMoveInput({ x: 0, y: 0 });
     sim.setBrake(false);
-    const t0 = sim.hd.tripSeconds;
-    expect(stepFor(sim, 10, () => !sim.hd.titan?.stuck)).toBe(true);
-    expect(sim.hd.tripSeconds - t0).toBeGreaterThan(TITAN_DAY.well.seconds - 0.5);
+    return { sim, tree, k: hd.titan!.stuck!, well: { ...s.player.pos }, warned };
+  }
+
+  it('a small spruce’s tree well holds the Lead fast: Moxie has to find them, and Tomas climbs back up and digs them out beside it', () => {
+    const { sim, tree, k, well, warned } = intoWell();
+    const hd = sim.hd;
+    const s = sim.state;
+    expect(hd.titan?.wells).toBe(1);
+    expect(warned).toBe(true);
+    expect(k).toMatchObject({ found: false, tomas: 'coming' });
+    expect(s.radio.some((m) => m.from === 'Tomas' && /coming back up to dig you out/.test(m.text))).toBe(true);
+    // Moxie played and held well off: Tomas comes back up and is there, but nobody finds the Lead, so nobody gets out.
+    expectOk(sim.switchCharacter(), 'Moxie');
+    s.moxie.pos = { x: well.x + 160, y: well.y - 160 };
+    sim.step(1 / 60);
+    expect(hd.titan?.prompt).toMatch(/find them, Moxie/);
+    expect(stepFor(sim, TITAN_DAY.well.climbMax + 5, () => k.tomas === 'digging')).toBe(true);
+    expect(dist(hd.guests[0].pos, well)).toBeLessThan(20);
+    expect(hd.guests[0].mode).toBe('walking');
+    stepFor(sim, 8);
+    expect(hd.titan?.stuck).toBe(k);
+    expect(k.found).toBe(false);
+    expect(dist(s.player.pos, well)).toBeLessThan(1);
+    expect(s.tomas.status).toMatch(/waiting for Moxie/);
+    // The Lead played again: Moxie on her own comes to them through the trees, finds them and barks it, and then
+    // Tomas digs them out, a few seconds of shovelling, onto the snow beside the tree.
+    expectOk(sim.switchCharacter(), 'the Lead');
+    sim.drainEvents();
+    sim.step(1 / 60);
+    expect(hd.titan?.prompt).toMatch(/switch to Moxie/);
+    expect(stepFor(sim, 60, () => !!k.found)).toBe(true);
+    expect(dist(s.moxie.pos, well)).toBeLessThanOrEqual(TITAN_DAY.well.find);
+    expect(s.radio.some((m) => m.from === 'Moxie' && /Woof/.test(m.text))).toBe(true);
+    expect(s.moxie.cue).toMatch(/Found the Lead/);
+    const t0 = hd.tripSeconds;
+    expect(stepFor(sim, 10, () => !hd.titan?.stuck)).toBe(true);
+    expect(hd.tripSeconds - t0).toBeGreaterThan(TITAN_DAY.well.seconds - 0.5);
+    const events = sim.drainEvents();
+    expect(events.filter((e) => e.kind === 'point' && e.cue === 'dig').length).toBeGreaterThanOrEqual(3);
     expect(dist(s.player.pos, tree.pos)).toBeGreaterThan(8);
+    expect(s.radio.some((m) => m.from === 'Tomas' && /Out you come/.test(m.text))).toBe(true);
+    // And Tomas back on his skis, off down his line.
+    expect(stepFor(sim, 5, () => hd.guests[0].mode === 'riding' && hd.guests[0].speed > 5)).toBe(true);
+  });
+
+  it('played, Moxie is the one to find the Lead in a tree well: run her to them, and Tomas digs them out', () => {
+    const { sim, k, well } = intoWell();
+    const hd = sim.hd;
+    const s = sim.state;
+    // Tomas a long way down the mountain: his climb back is taken up out of sight, the end of it in it.
+    hd.guests[0].pos = { x: well.x, y: well.y + 2400 };
+    sim.step(1 / 60);
+    expect(dist(hd.guests[0].pos, well)).toBeLessThan(TITAN_DAY.well.reach + 30);
+    expect(hd.guests[0].mode).toBe('walking');
+    expectOk(sim.switchCharacter(), 'Moxie');
+    s.moxie.pos = { x: well.x + 160, y: well.y - 160 };
+    let held = true;
+    for (let i = 0; i < 60 * 30 && !k.found; i++) {
+      sim.setDogInput({ ...normalize(sub(s.player.pos, s.moxie.pos)), sprint: true });
+      sim.step(1 / 60);
+      // The Lead, not played, stays down the well while she comes: nobody rides on out of it.
+      if (dist(s.player.pos, well) > 1) held = false;
+    }
+    expect(k.found).toBe(true);
+    expect(held).toBe(true);
+    sim.setDogInput({ x: 0, y: 0 });
+    expect(stepFor(sim, TITAN_DAY.well.climbMax + TITAN_DAY.well.seconds + 5, () => !hd.titan?.stuck)).toBe(true);
+    expect(dist(s.player.pos, well)).toBeGreaterThan(5);
+    expect(s.control.owner).toBe('moxie');
   });
 
   it('the creek’s open water, off the snow bridges, puts the Lead in, and out on the bank', () => {

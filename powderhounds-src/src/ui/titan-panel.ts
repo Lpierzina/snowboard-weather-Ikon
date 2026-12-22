@@ -82,7 +82,12 @@ export function titanChase(app: App, sim: HeliDropSim): string {
   const moxie = s.control.owner === 'moxie';
   const goal = h?.goal ?? titanRun(t.run).goal;
   const out: string[] = [];
-  if (t.stuck) out.push(`<p class="heli__warn" role="alert"><b>${t.stuck.kind === 'well' ? 'TREE WELL' : 'IN THE CREEK'}</b> · ${esc(t.stuck.name)} · ${Math.ceil(t.stuck.left)} s to dig out</p>`);
+  const k = t.stuck;
+  if (k) {
+    const how = k.kind === 'creek' ? `${Math.ceil(k.left)} s to climb out`
+      : !k.found ? 'stuck to the shoulders: Moxie has to find you' : k.tomas === 'digging' ? `Tomas digging you out · ${Math.ceil(k.left)} s` : 'Moxie found you: Tomas is climbing back up';
+    out.push(`<p class="heli__warn" role="alert" data-titan-stuck="${k.kind}"><b>${k.kind === 'well' ? 'TREE WELL' : 'IN THE CREEK'}</b> · ${esc(k.name)} · ${esc(how)}</p>`);
+  }
   else if (t.warning) out.push(`<p class="heli__warn" role="alert">${esc(t.warning)}</p>`);
   if (run) {
     const there = run.tomasAt !== null;

@@ -71,10 +71,13 @@ export const TITAN_DAY = {
   steepRun: 1.45,
   steepFrom: 0.42,
   /**
-   * A tree well: how long the Lead is in it, digging out, and how far ahead the HUD warns of one. A small or medium
-   * spruce in the timber holds one; the big old ones and the brush do not.
+   * A tree well: how far ahead the HUD warns of one, and how the Lead is got out. A small or medium spruce in the
+   * timber holds one; the big old ones and the brush do not. Stuck to the shoulders, the Lead cannot dig out alone:
+   * Moxie has to find them (within `find`), and Tomas climbs back up to them at a boot-pack (`climb`, faster when he
+   * is far off, so it is never more than `climbMax` seconds) and digs for `seconds`, a shovelful every `beat`. Further
+   * off than `reach`, already down at the snowcat say, his climb is taken up from `reach` below them, out of sight.
    */
-  well: { seconds: 3.2, warn: 34, speed: 18 },
+  well: { seconds: 3.2, warn: 34, speed: 18, find: 26, climb: 22, climbMax: 25, reach: 300, beat: 0.55 },
   /**
    * Tomas swishes down his line rather than riding it like a rail: his aim weaves this far either side of it, a turn
    * each way every `wave` of it, wide on the open snow up top and tight in his lane through the trees. Into a jump on it
@@ -377,10 +380,17 @@ export function sceneLines(scene: TitanScene): TitanScene['lines'] {
 /** A hazard the Lead is in: a tree well, or the creek. */
 export interface TitanStuck {
   kind: 'well' | 'creek';
-  /** Seconds left in it, and where they are got out to. */
+  /** Seconds left in it (in a tree well, of Tomas's digging), and where they are got out to. */
   left: number;
   out: Vec;
   name: string;
+  /**
+   * A tree well: where the Lead went in; Moxie has found them (played or on her own, she has to get to them); and
+   * Tomas, climbing back up to them or digging them out. Nobody gets out of one alone.
+   */
+  at?: Vec;
+  found?: boolean;
+  tomas?: 'coming' | 'digging';
 }
 
 // --- the snowcat up the road ------------------------------------------------------------------

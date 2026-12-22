@@ -1723,7 +1723,8 @@ export class WorldScene extends Phaser.Scene {
           who: eyes, x: eyes === 'lead' ? p.pos.x : m.pos.x, y: eyes === 'lead' ? p.pos.y : m.pos.y, ground: chase.ground,
           yaw: this.eyeYaw, tilt: eyes === 'lead' ? -view.pitch : d.cameraPitch ?? 0,
           air: eyes === 'lead' ? riding?.air?.height ?? 0 : Math.max(0, dogJump),
-          tuck: eyes === 'lead' ? riding?.tuck ?? 0 : 0, lean: eyes === 'lead' ? p.ride?.lean ?? 0 : 0,
+          // Down a tree well the eyes are as low as a tuck's, just over the snow.
+          tuck: eyes === 'lead' ? (this.leadSunk() > 0 ? 1 : riding?.tuck ?? 0) : 0, lean: eyes === 'lead' ? p.ride?.lean ?? 0 : 0,
           speed, time: this.animT, reduced,
         });
         this.eyeNow = shot;
@@ -2365,7 +2366,8 @@ export class WorldScene extends Phaser.Scene {
       if (figureFar !== undefined) {
         const shape = this.characters.shape(obj);
         const first = figures.vertices;
-        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift + this.boardStep(gx, gy), Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) {
+        const sunk = obj === this.player ? this.leadSunk() : 0;
+        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift + this.boardStep(gx, gy) - sunk, Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) {
           // The Lead tumbling: the whole figure turned over about the hips, laid out first for a roll.
           const tb = obj === this.player ? this.leadTumbleNow : null;
           if (tb) {
@@ -4224,6 +4226,11 @@ export class WorldScene extends Phaser.Scene {
     return clamp(0.36 / this.cameras.main.zoom, 1, 3.6);
   }
 
+  /** The Lead down a Titan tree well: how far their solid figure is in the snow, to the shoulders. */
+  private leadSunk(): number {
+    return this.app.heli?.hd.titan?.stuck?.kind === 'well' && !this.replaying ? LEAD_HIPS * FIGURE.follow * 1.5 : 0;
+  }
+
   /** People against the mountain: a share of `actorScale`, smaller in the follow camera (see figure-scale.ts). */
   private figureSize(): number {
     return figureSize(this.chasing, this.actorScale());
@@ -5051,6 +5058,12 @@ export class WorldScene extends Phaser.Scene {
       this.player.setDepth(DEPTH.marker + 1 + this.player.y / 10000);
       rider.gear.setDepth(this.player.depth - 0.0001);
       rider.gear2.setDepth(this.player.depth - 0.0001);
+    }
+    if (this.leadSunk() > 0) {
+      // Down a tree well to the shoulders: the skis or the board are under the snow, and so is their shadow.
+      rider.gear.setVisible(false);
+      rider.gear2.setVisible(false);
+      this.playerShadow.setVisible(false);
     }
     if (air && this.playerShadow.visible) {
       // The shadow stays on the snow under them, smaller and fainter the higher they are.

@@ -97,7 +97,7 @@ import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_RO
 import { TITAN_CLIFFS } from './titan-hazards';
 import {
   TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanNext, titanPadHold, titanPadsFor, titanRun, titanRunDone,
-  titanScene, titanSky, type TitanDayState, type TitanRunResult, type TitanScene,
+  titanScene, titanSky, type TitanDayState, type TitanRunResult, type TitanScene, type TitanStuck,
 } from './titan-day';
 import { stepSnowcatDrive, snowcatAssist, SNOWCAT_DRIVE } from './snowcat-drive';
 
@@ -3862,15 +3862,21 @@ export class HeliDropSim extends MissionSim {
     const s = this.state;
     const k = t?.stuck;
     if (!t || !k) return false;
-    k.left -= dt;
+    if (k.kind === 'well') this.stepTitanWell(k);
+    const digging = k.kind === 'well' && k.tomas === 'digging' && !!k.found;
+    if (k.kind !== 'well' || digging) k.left -= dt;
     const ride = s.player.ride;
     if (ride) {
       ride.speed = 0;
       ride.pos = { ...s.player.pos };
     }
     s.player.moving = false;
+    if (k.kind === 'well' && !digging) {
+      this.leadStatus(k.found ? 'In a tree well: Moxie found you, Tomas is on his way back up' : 'In a tree well, stuck to the shoulders: Moxie is looking for you');
+      return true;
+    }
     if (k.left > 0) {
-      this.leadStatus(k.kind === 'well' ? `In a tree well: digging out · ${k.left.toFixed(1)} s` : `In the creek: climbing out · ${k.left.toFixed(1)} s`);
+      this.leadStatus(k.kind === 'well' ? `In a tree well: Tomas is digging you out · ${k.left.toFixed(1)} s` : `In the creek: climbing out · ${k.left.toFixed(1)} s`);
       return true;
     }
     s.player.pos = nearestClear(k.out);
@@ -3880,9 +3886,99 @@ export class HeliDropSim extends MissionSim {
       ride.air = null;
     }
     t.stuck = null;
-    this.toast(k.kind === 'well' ? 'Out of the tree well' : 'Out of the creek, on the bank', 'info');
+    this.toast(k.kind === 'well' ? 'Out of the tree well: Tomas dug you out' : 'Out of the creek, on the bank', 'info');
+    if (k.kind === 'well') {
+      this.say('Tomas', 'There. Out you come! Give those small spruce room.', 'good');
+      if (s.moxie.cue.startsWith('Found the Lead')) s.moxie.cue = '';
+    }
     return false;
   }
+
+  /**
+   * In a tree well: Moxie getting to the Lead is the find (whoever plays her), and she barks it; Tomas's climb back
+   * and his digging are his own step (tomasToWell).
+   */
+  private stepTitanWell(k: TitanStuck): void {
+    const s = this.state;
+    if (k.found || dist(s.moxie.pos, s.player.pos) > TITAN_DAY.well.find) return;
+    k.found = true;
+    s.moxie.cue = 'Found the Lead: barking at the tree well';
+    this.emit({ kind: 'moxie', cue: 'bark' });
+    this.say('Moxie', 'Woof! Woof!', 'dog');
+    this.say('Lead', k.tomas === 'digging' ? 'Good girl, Moxie!' : 'Good girl, Moxie! Over here, Tomas: she’s found me!', 'good');
+    this.log('tour', 'The Lead in a tree well on Titan Mountain: Moxie found them.');
+  }
+
+  /**
+   * Tomas out of his bindings and back up to the Lead in a tree well, at a boot-pack (faster from far off), and once
+   * Moxie has found them, digging. Where he stands is beside them, off the tree.
+   */
+  private tomasToWell(k: TitanStuck, dt: number): void {
+    const s = this.state;
+    const g = this.hd.guests[0];
+    const r = this.riders[0];
+    const W = TITAN_DAY.well;
+    const at = k.at ?? s.player.pos;
+    const out = normalize(sub(k.out, at));
+    const spot = nearestClear(add(at, add(scale(out, 6), scale({ x: -out.y, y: out.x }, 9))));
+    r.ride = null;
+    g.speed = 0;
+    if (k.tomas === 'coming') {
+      if (dist(g.pos, spot) > W.reach) {
+        // From the foot of the run, or far down it: the long part of his climb is out of sight, the end of it is not.
+        g.pos = nearestClear(add(spot, scale(normalize(sub(g.pos, spot)), W.reach)));
+        this.tomasClimb = null;
+      }
+      this.tomasClimb ??= dist(g.pos, spot);
+      const pace = Math.max(W.climb, this.tomasClimb / W.climbMax);
+      const next = this.walk(g.pos, spot, dt, pace);
+      const through = moveThrough(g.pos, next, OBSTACLE.rider, false).pos;
+      // Round a trunk where he can; straight on where the timber has him boxed.
+      g.pos = dist(through, g.pos) > pace * dt * 0.3 ? through : next;
+      g.facing = normalize(sub(spot, g.pos));
+      g.mode = 'walking';
+      s.tomas.status = `Climbing back up to dig you out · ${metresText(dist(g.pos, spot))}`;
+      if (dist(g.pos, spot) < 4) {
+        k.tomas = 'digging';
+        this.tomasClimb = null;
+        this.say('Tomas', k.found ? 'Got you. Digging!' : 'Where are you? Moxie, find the Lead!', 'info');
+      }
+      return;
+    }
+    g.pos = { ...spot };
+    g.facing = normalize(sub(at, g.pos));
+    g.mode = 'walking';
+    if (!k.found) {
+      s.tomas.status = 'At the tree well, waiting for Moxie to find you';
+      return;
+    }
+    s.tomas.status = 'Digging you out of the tree well';
+    this.tomasDigBeat += dt;
+    if (this.tomasDigBeat >= W.beat) {
+      this.tomasDigBeat = 0;
+      this.emit({ kind: 'point', cue: 'dig', at: { ...at }, strength: 0.6 });
+    }
+  }
+
+  /** On her own, with the Lead in a tree well: nose in to them round the trunks, not at heel, and there till they are out. */
+  private moxieToWell(dt: number): void {
+    const s = this.state;
+    const k = this.hd.titan?.stuck;
+    const m = s.moxie;
+    if (!k || k.kind !== 'well' || s.control.owner !== 'lead') return;
+    m.cue = k.found ? 'Found the Lead: barking at the tree well' : 'Nose down for the Lead in the tree well';
+    if (dist(m.pos, s.player.pos) <= TITAN_DAY.well.find * 0.6) return;
+    const from = { ...m.pos };
+    const next = this.walk(m.pos, s.player.pos, dt, TITAN_DAY.skate);
+    const through = moveThrough(m.pos, next, OBSTACLE.rider, false).pos;
+    m.pos = dist(through, from) > TITAN_DAY.skate * dt * 0.3 ? through : next;
+    m.moving = true;
+    m.facing = normalize(sub(m.pos, from));
+  }
+
+  /** How far Tomas had to climb back to a tree well, which sets his pace, and the beat of his shovel there. */
+  private tomasClimb: number | null = null;
+  private tomasDigBeat = 0;
 
   /**
    * After the Lead's ride each step: into a tree well round a small or medium spruce, or into the creek off a snow
@@ -3913,11 +4009,12 @@ export class HeliDropSim extends MissionSim {
     if (well) {
       const from = normalize(sub(p, well.tree.pos));
       const outDir = Number.isFinite(from.x) && length(from) > 0.5 ? from : { x: 0, y: -1 };
-      t.stuck = { kind: 'well', left: TITAN_DAY.well.seconds, out: add(well.tree.pos, scale(outDir, 9 + 5 * well.tree.scale + 10)), name: 'a tree well' };
+      t.stuck = { kind: 'well', left: TITAN_DAY.well.seconds, out: add(well.tree.pos, scale(outDir, 9 + 5 * well.tree.scale + 10)), name: 'a tree well', at: { ...p }, found: false, tomas: 'coming' };
       t.wells++;
       this.emit({ kind: 'tour', cue: 'fall' });
-      this.toast('Tree well! Digging out', 'warn');
-      if (t.wells === 1) this.say('Tomas', 'Tree well! Give the small spruce room. The big old ones are safe to ride under.', 'warn');
+      this.toast('Tree well! Stuck to the shoulders: Moxie has to find you, and Tomas dig you out', 'warn');
+      this.say('Lead', 'Tree well! I’m stuck! Moxie! Tomas!', 'warn');
+      this.say('Tomas', `${t.wells === 1 ? 'Tree well! Give the small spruce room: the big old ones are safe to ride under. ' : ''}Hold on, I’m coming back up to dig you out. Moxie, find the Lead!`, 'warn');
       return;
     }
     const ahead = add(p, scale(headingVec(ride), Math.min(70, TITAN_DAY.well.warn + ride.speed * 0.4)));
@@ -3935,6 +4032,11 @@ export class HeliDropSim extends MissionSim {
     const hunt = hd.hunt;
     const s = this.state;
     if (!t) return;
+    const well = t.stuck?.kind === 'well' ? t.stuck : null;
+    if (well) {
+      t.prompt = well.found ? null : s.control.owner === 'lead' ? 'Stuck in a tree well · switch to Moxie to find the Lead' : 'The Lead is in a tree well · find them, Moxie!';
+      return;
+    }
     const goal = hunt?.goal ?? HUNT.goal;
     const short = !!hunt && !hunt.over && hunt.treed < goal && (hd.stage === 'descent' || hd.stage === 'pickup');
     if (!short || !hunt || s.control.owner !== 'lead') {
@@ -4394,6 +4496,11 @@ export class HeliDropSim extends MissionSim {
     const g = hd.guests[0];
     const r = this.riders[0];
     if (!run || !line || !g || g.mode === 'seated') return;
+    const well = this.titanDay ? hd.titan?.stuck : null;
+    if (well?.kind === 'well' && well.tomas) {
+      this.tomasToWell(well, dt);
+      return;
+    }
     if (!r.ride) {
       r.ride = newRide(g.kind, g.pos, g.facing);
       r.ride.surface = this.snow.surfaceAt(g.pos);
@@ -4677,7 +4784,8 @@ export class HeliDropSim extends MissionSim {
       : run.tomasAt !== null ? now - run.tomasAt
         : secondsBehind(run, at, now);
     const g = hd.guests[0];
-    s.tomas.status = run.startedAt === null ? 'On the bench, about to drop in'
+    // Back up at a tree well, his own step says what he is doing.
+    if (!hd.titan?.stuck?.tomas) s.tomas.status = run.startedAt === null ? 'On the bench, about to drop in'
       : run.tomasAt !== null ? (this.titanDay ? 'At the snowcat' : 'At the copter')
         : `${run.waitLeft > 0 ? 'Pulled up, waiting for you' : run.easeLeft > 0 ? 'Easing off for you' : 'Riding fast'} · ${metresText(Math.max(0, dist(g.pos, s.player.pos)))} away`;
     if (run.leadAt === null && this.atFinish(s.player.pos)) {
@@ -5560,6 +5668,8 @@ export class HeliDropSim extends MissionSim {
     const hunt = this.hd.hunt;
     if (!hunt || !(this.hunting || hunt.bonus) || hunt.over || !hunt.chase || s.control.owner !== 'lead' || s.moxie.state !== 'heel') return null;
     if (this.hd.stage !== 'descent' && this.hd.stage !== 'pickup') return null;
+    // The Lead in a tree well: it is the Lead she goes to, not the squirrel.
+    if (this.hd.titan?.stuck?.kind === 'well') return null;
     const q = hunt.squirrels[hunt.chase.id];
     if (!q || q.mode === 'treed') return null;
     // Under the snow she has it by nose once she is close; until then she goes to where it went down.
@@ -8783,7 +8893,7 @@ export class HeliDropSim extends MissionSim {
         this.watchTitanHazards();
       }
       this.stepChannel(dt);
-    } else {
+    } else if (!this.stepTitanStuck(dt)) {
       this.driveInactiveLead(dt);
     }
     if (s.player.mode === 'ski' || s.player.mode === 'towing') this.pushTrail(s.player.pos);
@@ -8796,6 +8906,7 @@ export class HeliDropSim extends MissionSim {
     if (!this.tomasDay && !this.moxieDay) this.stepStops();
     const moxieBefore = { ...s.moxie.pos };
     this.stepMoxie(dt);
+    if (this.titanDay) this.moxieToWell(dt);
     // Moxie is never hurt and never falls: the lip of a lethal cliff is as far as she goes.
     if (lethalCliffAt(s.moxie.pos)) s.moxie.pos = moxieBefore;
     if (this.tomasDay) {
@@ -8871,7 +8982,7 @@ export class HeliDropSim extends MissionSim {
         ? guestAir(this.riders[g.id].ride as RideState)
         : undefined,
       hiking: g.mode === 'walking' || g.mode === 'waiting' || g.mode === 'arriving' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'ready',
-      work: hd.point ? this.crewWork(hd.point.rescuers.tomas) : undefined,
+      work: hd.point ? this.crewWork(hd.point.rescuers.tomas) : g.id === 0 && hd.titan?.stuck?.tomas === 'digging' && hd.titan.stuck.found ? 'dig' : undefined,
     }));
   }
 
