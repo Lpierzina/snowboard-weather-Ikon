@@ -96,7 +96,7 @@ import { pointInPolygon } from './geometry';
 import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanLinesFrom, titanRoadAt, titanRoadPoint, titanTreeline, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
 import { TITAN_CLIFFS } from './titan-hazards';
 import {
-  TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanPadHold, titanPadStatus, titanRun, titanRunDone,
+  TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanNext, titanPadHold, titanPadsFor, titanRun, titanRunDone,
   titanScene, titanSky, type TitanDayState, type TitanRunResult, type TitanScene,
 } from './titan-day';
 import { stepSnowcatDrive, snowcatAssist, SNOWCAT_DRIVE } from './snowcat-drive';
@@ -1437,6 +1437,7 @@ export class HeliDropSim extends MissionSim {
         h.heli.seats[seat] = g.id;
         g.seat = seat;
         g.mode = 'seated';
+        if (titan && g === h.guests[0]) this.state.tomas.status = 'In the copter, buckled in';
         this.doorClock = HELI.doorEvery;
         this.emit({ kind: 'heli', cue: 'door', strength: 0.3 });
         break;
@@ -1455,6 +1456,7 @@ export class HeliDropSim extends MissionSim {
       if (s.moxie.moving) s.moxie.facing = normalize(sub(door, from));
       if (dist(s.moxie.pos, door) < 5 && this.doorClock <= 0) {
         s.moxie.moving = false;
+        s.moxie.cue = '';
         h.moxieAboard = true;
         h.heli.seats[SEAT.moxie] = 'moxie';
         this.doorClock = HELI.doorEvery;
@@ -1919,7 +1921,15 @@ export class HeliDropSim extends MissionSim {
       return;
     }
     if (at === 'slide-lz') return;
+    if (at === 'helipad' && hd.titan?.refuel && !hd.leadAboard) {
+      this.titanRefuelled();
+      return;
+    }
     if (isTitanPad(at)) {
+      if (at === 'lodge-lz' && hd.titan?.refuel) {
+        hd.titan.refuel = false;
+        this.say('Kai', 'Back on the lodge pad, tanks full.', 'good');
+      }
       if (hd.leadAboard && hd.titan?.pad === at && hd.stage === 'flight-out') {
         hd.stage = 'drop';
         this.doorClock = 0.6;
@@ -1988,7 +1998,7 @@ export class HeliDropSim extends MissionSim {
     this.hd.heli.dest = 'the resort pad';
     this.hd.stage = 'return-flight';
     const titan = this.hd.heli.region === 'titan';
-    if (spool) this.plan({ kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow(titan ? 'titan' : 'wild')) }, { kind: 'climb', agl: HELI.cruiseAgl });
+    if (spool) this.plan({ kind: 'spool', hold: () => (this.boardingHome ? 'everyone climbing in' : transitHold(this.skyNow('resort'), this.skyNow(titan ? 'titan' : 'wild'))) }, { kind: 'climb', agl: HELI.cruiseAgl });
     this.plan(
       { kind: 'fly', path: [{ ...(titan ? TITAN_EXIT : WILD_EXIT) }], agl: HELI.cruiseAgl, speed: HELI.cruise },
       ...crossing('resort', RESORT_ENTRY[1]),
@@ -3474,7 +3484,7 @@ export class HeliDropSim extends MissionSim {
   private openTitanBoard(): void {
     const t = this.hd.titan as TitanDayState;
     t.pad = null;
-    t.pads = titanPadStatus(this.skyNow('titan'));
+    t.pads = titanPadsFor(t.run, this.skyNow('titan'));
     this.plan({ kind: 'hover', why: 'route', until: () => t.pad !== null || this.hd.stage === 'return-flight' });
   }
 
@@ -3482,13 +3492,14 @@ export class HeliDropSim extends MissionSim {
   private stepTitanBoard(dt: number): void {
     const t = this.hd.titan as TitanDayState;
     const open = this.routeBoardOpen && t.pad === null;
-    if (open) t.pads = titanPadStatus(this.skyNow('titan'));
+    if (open) t.pads = titanPadsFor(t.run, this.skyNow('titan'));
     if (open && !t.board) {
       // The dawn flight is over once the face is under the aircraft.
       if (t.scene?.id === 'dawn') t.scene = null;
       const shut = TITAN_DROP_PADS.filter((id) => t.pads[id]);
       const why = shut.length ? ` ${shut.map((id) => TITAN_PADS[id].name).join(' and ')} ${shut.length === 1 ? 'is' : 'are'} shut: ${t.pads[shut[0]]}.` : ' Every pad is open.';
-      this.say('Kai', `Titan Mountain. Which pad?${why}`, 'info');
+      if (t.run >= TITAN_DAY.finale.run) this.say('Kai', 'Titan Summit, open at last. Which of Tomas’s two lines off it?', 'info');
+      else this.say('Kai', `Titan Mountain. Which pad?${why}`, 'info');
       if (t.run === 1 && t.attempt === 1) this.say('Tomas', 'Your call, Lead. Every pad has two lines of mine under it: pick one.', 'info');
     }
     t.board = open;
@@ -3580,6 +3591,38 @@ export class HeliDropSim extends MissionSim {
       { kind: 'climb', agl: HELI.cruiseAgl * 0.6 },
       { kind: 'fly', path: TITAN_DOWN.filter((p) => p.y > h.pos.y + 200).map((p) => ({ ...p })), agl: HELI.cruiseAgl * 0.6, speed: HELI.cruise },
       { kind: 'land', at: 'titan-base-lz', hold: () => null },
+    );
+  }
+
+  /** Low on fuel at the foot: out to the resort pad to refuel while the snowcat goes up, then back to the lodge pad. */
+  private planTitanRefuel(): void {
+    const h = this.hd.heli;
+    (this.hd.titan as TitanDayState).refuel = true;
+    h.dest = 'the resort pad, to refuel';
+    if (h.rotor < 1) this.plan({ kind: 'spool', hold: () => null });
+    this.plan(
+      { kind: 'climb', agl: HELI.cruiseAgl },
+      { kind: 'fly', path: [{ ...TITAN_EXIT }], agl: HELI.cruiseAgl, speed: HELI.cruise },
+      ...crossing('resort', RESORT_ENTRY[1]),
+      { kind: 'fly', path: RESORT_ENTRY.slice(1).map((p) => ({ ...p })), agl: HELI.cruiseAgl * 0.5, speed: HELI.approach },
+      { kind: 'land', at: 'helipad', hold: () => null },
+    );
+  }
+
+  /** Refuelled at the resort pad: tanks full, and back across to the lodge pad. */
+  private titanRefuelled(): void {
+    const h = this.hd.heli;
+    h.fuel = FUEL.capacity;
+    h.dest = 'Lodge Helipad';
+    this.say('Kai', 'Topped up at the resort. Heading back for you: the lodge pad.', 'info');
+    this.log('crew', 'Kai refuelled at the resort pad, back to Titan Lodge.');
+    this.plan(
+      { kind: 'spool', hold: () => transitHold(this.skyNow('resort'), this.skyNow('titan')) },
+      { kind: 'climb', agl: HELI.cruiseAgl },
+      { kind: 'fly', path: RESORT_EXIT.map((p) => ({ ...p })), agl: HELI.cruiseAgl, speed: HELI.cruise },
+      ...crossing('titan', { x: 4600, y: 4600 }),
+      { kind: 'fly', path: [{ x: 4600, y: 4600 }, { x: 4300, y: 5000 }], agl: HELI.cruiseAgl * 0.6, speed: HELI.cruise },
+      { kind: 'land', at: 'lodge-lz', hold: () => null },
     );
   }
 
@@ -3708,6 +3751,7 @@ export class HeliDropSim extends MissionSim {
     if (s.moxie.state !== 'returning' && dist(s.moxie.pos, s.player.pos) <= TITAN_DAY.regroup && !s.moxie.aboard) {
       t.regroup = false;
       s.moxie.moving = false;
+      s.moxie.cue = '';
       this.say('Lead', 'Here she is. Good girl, Moxie!', 'good');
     }
   }
@@ -3925,7 +3969,7 @@ export class HeliDropSim extends MissionSim {
     t.warning = null;
     hd.stage = 'complete';
     hd.completion = {
-      title: result.done ? (t.run === 1 ? 'BOTH MISSIONS DONE — THE SNOWCAT IS WAITING' : 'TITAN MOUNTAIN — BOTH MISSIONS DONE AGAIN!')
+      title: result.done ? (t.run === 1 ? 'BOTH MISSIONS DONE — THE SNOWCAT IS WAITING' : t.run === 2 ? 'BOTH MISSIONS DONE AGAIN — THE SUMMIT IS OPEN' : 'THE SUMMIT — TITAN MOUNTAIN THREE TIMES!')
         : !result.keptUp && !result.treedInTime ? `TOMAS BY ${result.gap === null ? '—' : result.gap.toFixed(1)} S · ${result.treed} OF ${goal} TREED`
           : !result.keptUp ? `TOMAS BY ${result.gap === null ? '—' : result.gap.toFixed(1)} SECONDS` : `${result.treed} OF ${goal} SQUIRRELS TREED`,
       run,
@@ -3947,74 +3991,139 @@ export class HeliDropSim extends MissionSim {
       s.moxie.cue = 'Running back to the Lead';
       this.regroupPath = this.runBackPath(s.moxie.pos, TITAN_LINES.find((l) => l.id === t.line)?.line ?? [], s.player.pos);
     }
-    // The snowcat after a first run with both missions done, or the copter to the top: the player's choice. The
-    // aircraft at the pad at the foot otherwise.
-    const byCat = t.run === 1 && result.done;
-    if (!byCat) {
-      for (const g of this.activeGuests()) g.mode = 'boarding';
-      this.doorClock = 0;
-    }
-    this.say('Tomas', result.done ? (t.run === 1 ? 'Both done! Snowcat up to the lodge, or the copter back to the top? Your call.' : 'That’s Titan Mountain, twice! What a day.')
-      : !result.keptUp ? 'Too slow for Titan today. The copter’s waiting.' : 'Moxie came up short. The copter’s waiting.', result.done ? 'good' : 'info');
+    // Whatever the run, the way on is the player's: the snowcat up the road to the lodge, or the copter on the pad,
+    // for the next run or home. Nobody climbs into anything till it is chosen.
+    const next = titanNext(result);
+    const way = next ? (next.retry ? 'Another go by copter, or the snowcat up to the lodge?' : next.run === TITAN_DAY.finale.run ? 'The copter up to it, or the snowcat to the lodge first?' : 'Snowcat up to the lodge, or the copter back to the top? Your call.')
+      : 'The copter home, or the snowcat up to the lodge for one at the bar?';
+    this.say('Tomas', `${result.done ? (t.run === 1 ? 'Both done!' : t.run === 2 ? 'That’s Titan Mountain, twice! And the Summit’s finally open.' : 'The Summit, and Titan three times! What a day.')
+      : !result.keptUp ? 'Too slow for Titan today.' : 'Moxie came up short.'} ${way}`, result.done ? 'good' : 'info');
+    this.titanFuelCall(next);
     this.log('tour', `Titan run ${t.run}${t.attempt > 1 && t.run === 1 ? ` (try ${t.attempt})` : ''}: ${result.gap === null ? 'no gap' : gapText(result.gap)}, ${result.treed} of ${goal} treed${result.treedInTime ? ' in the time' : ''}; ${result.wells} tree ${result.wells === 1 ? 'well' : 'wells'}, ${result.creek} in the creek.`);
     this.emit({ kind: 'tour', cue: 'lodge' });
   }
 
   /**
-   * At the foot after a first run with both missions done, the way on: the snowcat up the road to the lodge, plowing
-   * it, or the copter at Titan Base straight back to the top. Either is the second run.
+   * At the foot with a run done, the way on, whichever run it was: the snowcat up the road to the lodge, plowing it;
+   * the copter at Titan Base for the next run (the second or third, or the first again); or the copter home.
    */
-  checkTitanOnward(by: 'cat' | 'fly'): string | null {
+  checkTitanOnward(by: 'cat' | 'fly' | 'home'): string | null {
     const hd = this.hd;
     const t = hd.titan;
-    if (!t || hd.stage !== 'complete' || !hd.completion) return 'Only at the foot with a run done';
-    if (t.run !== 1 || !t.last?.done) return 'Both missions first';
+    const foot = hd.stage === 'complete' ? !!hd.completion : hd.stage === 'bonus-offer';
+    if (!t || !foot) return 'Only at the foot with a run done';
     if (t.regroup) return 'Moxie is running back to you';
-    if (by === 'fly' && (hd.heli.at !== 'titan-base-lz' || (hd.heli.phase !== 'landed' && hd.heli.phase !== 'parked'))) return 'Kai is on his way to the pad at the foot';
+    if (by === 'cat') return null;
+    if (hd.heli.at !== 'titan-base-lz' || (hd.heli.phase !== 'landed' && hd.heli.phase !== 'parked')) return 'Kai is on his way to the pad at the foot';
+    if (by === 'home') return null;
+    if (!titanNext(t.last)) return 'That’s the day: the copter home, or the snowcat to the lodge';
+    if (this.titanLowFuel()) return 'Kai is low on fuel: home, or the snowcat while he refuels';
     return null;
   }
 
-  /** At the foot after a first run with both missions done, waiting on the player: the snowcat or the copter. */
+  /** At the foot with a run done, waiting on the player: the snowcat, the copter up, or home. */
   private titanChoosing(): boolean {
     const hd = this.hd;
-    const t = hd.titan;
-    return !!t && hd.stage === 'complete' && !!hd.completion && t.run === 1 && !!t.last?.done;
+    return !!hd.titan && hd.stage === 'complete' && !!hd.completion;
   }
 
-  titanOnward(by: 'cat' | 'fly'): Result {
+  /** Not enough in the tanks for another lift up the face (from the foot or the lodge pad) and home after it, with the reserve left. */
+  private titanLowFuel(from: 'foot' | 'lodge' = 'foot'): boolean {
+    const F = TITAN_DAY.fuel;
+    return this.hd.heli.fuel - (from === 'lodge' ? F.lodge : F.retry) - F.home < FUEL.reserve;
+  }
+
+  /**
+   * Kai on the radio to the Lead at the foot when there is a run to come and not the fuel for it: home now, or the
+   * snowcat up to the lodge while he flies out to refuel and comes back to the lodge pad.
+   */
+  private titanFuelCall(next: { run: number; retry: boolean } | null): void {
+    if (!next || !this.titanLowFuel()) return;
+    const run = next.retry ? 'another go at it' : next.run === TITAN_DAY.finale.run ? 'the Summit' : `run ${next.run}`;
+    this.say('Kai', `Lead, Kai. I’m low on fuel: not enough for ${run} and home. It’s home now, or take the snowcat up to the lodge while I go and refuel, and I’ll come back for you at the lodge pad.`, 'warn');
+    this.log('crew', `Kai low on fuel at the foot of Titan Mountain (${Math.round(this.hd.heli.fuel)} min): home, or the snowcat to the lodge while he refuels.`);
+  }
+
+  titanOnward(by: 'cat' | 'fly' | 'home'): Result {
     const reason = this.checkTitanOnward(by);
     if (reason) return no(reason);
     const hd = this.hd;
     const t = hd.titan as TitanDayState;
+    const next = titanNext(t.last);
     hd.completion = null;
-    hd.decisions.push({ stop: 'foot', choice: by === 'cat' ? 'Snowcat to the lodge' : 'Copter to the top', at: this.state.clock.shift });
+    if (hd.stage === 'bonus-offer') hd.bonus = by === 'fly' ? 'accepted' : 'declined';
+    const up = !next ? '' : next.retry ? 'Copter: another try' : next.run === TITAN_DAY.finale.run ? 'Copter to the Summit' : 'Copter to the top';
+    hd.decisions.push({ stop: 'foot', choice: by === 'cat' ? 'Snowcat to the lodge' : by === 'home' ? 'Copter home' : up, at: this.state.clock.shift });
     if (by === 'cat') {
       this.startTitanCat();
       return OK;
     }
-    // Run two from the top: everyone walks over to Kai at Titan Base, Moxie at the Lead's heel, and up over the face.
-    t.run = 2;
+    if (by === 'home') {
+      this.titanHome();
+      return OK;
+    }
+    // The next run from the top: everyone walks over to Kai at Titan Base, Moxie at the Lead's heel, and up over the face.
+    this.advanceTitanRun(next as { run: number; retry: boolean });
+    hd.stage = 'flight-out';
+    this.boardEveryone();
+    this.say('Kai', t.run >= TITAN_DAY.finale.run ? 'Climb in. Up to the Summit for run three.' : next?.retry ? 'Climb in. Back up over the face for another go.' : 'Climb in. Back up over the face for run two.', 'info');
+    this.log('crew', `From the foot of Titan Mountain: the copter back to the top for ${next?.retry ? `the first run again (try ${t.attempt})` : `run ${t.run}`}.`);
+    return OK;
+  }
+
+  /** The day's next run set up: the next one, or the first again, its pad and line still to choose. */
+  private advanceTitanRun(next: { run: number; retry: boolean }): void {
+    const hd = this.hd;
+    const t = hd.titan as TitanDayState;
+    // Each run starts with the player on the Lead, after Tomas.
+    this.reclaimLeadForTransition(this.state.control.owner === 'moxie');
+    if (next.retry) t.attempt++;
+    else t.run = next.run;
     t.pad = null;
     t.handed = false;
     t.prompt = null;
     t.scene = null;
-    hd.stage = 'flight-out';
-    for (const g of this.activeGuests()) g.mode = 'boarding';
-    for (const g of hd.guests) if (g.mode === 'ready') g.mode = 'boarding';
-    this.doorClock = 0;
-    this.say('Kai', 'Climb in. Back up over the face for run two.', 'info');
-    this.log('crew', 'From the foot of Titan Mountain: the copter back to the top for the second run.');
-    return OK;
+    hd.route = null;
+    hd.hunt = null;
+    this.tomasLine = null;
+    this.tomasRouteNow = null;
+    this.titanLine = null;
   }
 
-  /** Off the completion screen on Titan Mountain: the snowcat, another try at the first run, or home. */
+  /** Everyone still out walked over and in at the aircraft's door, one at a time: the Lead, Moxie and Tomas. */
+  private boardEveryone(): void {
+    for (const g of this.activeGuests()) g.mode = 'boarding';
+    for (const g of this.hd.guests) if (g.mode === 'ready') g.mode = 'boarding';
+    this.doorClock = 0;
+    this.state.tomas.status = 'Skating over to the copter';
+  }
+
+  /** The copter home off Titan Mountain: everyone in at the door first, then across to the resort pad. */
+  private titanHome(): void {
+    const hd = this.hd;
+    const t = hd.titan as TitanDayState;
+    t.lodge = false;
+    t.scene = null;
+    t.prompt = null;
+    this.reclaimLeadForTransition(this.state.control.owner === 'moxie');
+    this.boardEveryone();
+    this.boardingHome = true;
+    this.say('Kai', 'Climb in. What a day on Titan Mountain: taking you all home.', 'good');
+    this.log('crew', 'Home off Titan Mountain.');
+    this.planHome();
+  }
+
+  /** Climbing in for the flight home off Titan Mountain: the rotor holds on the ground until the last is in. */
+  private boardingHome = false;
+
+  /** Off the completion screen on Titan Mountain: the snowcat after a first run done, the offer of the next run, or home. */
   private continueTitan(): Result {
     const hd = this.hd;
     const t = hd.titan as TitanDayState;
-    const last = t.last;
-    if (t.run === 1 && last?.done) return this.titanOnward('cat');
-    hd.completion = null;
-    if (t.run === 1) {
+    const next = titanNext(t.last);
+    if (t.run === 1 && t.last?.done) return this.titanOnward('cat');
+    if (next) {
+      hd.completion = null;
       hd.bonus = 'offered';
       hd.bonusReason = null;
       hd.stage = 'bonus-offer';
@@ -4022,28 +4131,7 @@ export class HeliDropSim extends MissionSim {
     }
     hd.bonus = 'unavailable';
     hd.bonusReason = 'The day is done';
-    this.say('Kai', 'What a day on Titan Mountain. Taking you all home.', 'good');
-    this.planHome();
-    return OK;
-  }
-
-  /** Another try at the first run: back up over the face, the pad board again. */
-  private retryTitan(): Result {
-    const hd = this.hd;
-    const t = hd.titan as TitanDayState;
-    this.reclaimLeadForTransition(this.state.control.owner === 'moxie');
-    t.attempt++;
-    hd.bonus = 'accepted';
-    hd.route = null;
-    hd.stage = 'flight-out';
-    this.tomasLine = null;
-    this.tomasRouteNow = null;
-    this.titanLine = null;
-    hd.hunt = null;
-    this.log('crew', `Titan Mountain, the first run again (try ${t.attempt}).`);
-    this.say('Tomas', 'Again! Up we go.', 'info');
-    this.planTitanOutbound();
-    return OK;
+    return this.titanOnward('home');
   }
 
   /** Into the snowcat at the foot, the Lead at the sticks and Tomas and Moxie in the back; Kai flies up to meet it. */
@@ -4064,8 +4152,11 @@ export class HeliDropSim extends MissionSim {
     s.cat.status = 'At the yard at the foot of Titan Mountain, engine running';
     s.tomas.status = 'In the back of the snowcat';
     this.titanAutoDrive = false;
-    this.planToTitanLodge();
-    this.log('crew', 'Into the snowcat at the foot of Titan Mountain: up the road to the lodge.');
+    if (this.titanLowFuel()) {
+      this.planTitanRefuel();
+      this.say('Kai', 'Copy, snowcat. I’m off to the resort to refuel: see you at the lodge pad.', 'info');
+    } else this.planToTitanLodge();
+    this.log('crew', `Into the snowcat at the foot of Titan Mountain: up the road to the lodge${t.refuel ? ', Kai off to refuel' : ''}.`);
   }
 
   /** The Lead, Moxie and the guests out of their seats in the aircraft, wherever it is. */
@@ -4173,7 +4264,6 @@ export class HeliDropSim extends MissionSim {
     c.parked = true;
     hd.stage = 'lodge';
     t.lodge = true;
-    t.run = 2;
     t.pad = null;
     t.scene = titanScene('lodge');
     this.emit({ kind: 'snowcat', cue: 'parked', at: { ...s.cat.pos }, strength: 1 });
@@ -4194,16 +4284,26 @@ export class HeliDropSim extends MissionSim {
       tomas.pos = nearestClear(add(s.player.pos, { x: 24, y: 6 }));
       tomas.facing = { x: 0, y: 1 };
     }
-    t.pads = titanPadStatus(this.skyNow('titan'));
+    t.pads = titanPadsFor(t.run, this.skyNow('titan'));
     this.say('Lead', `At the lodge: ${Math.round(plowedShare(c) * 100)}% of the road plowed and ${c.driftsCut} of ${c.drifts.length} drifts cut in ${huntClock(c.seconds)}.`, 'good');
     this.log('tour', `Snowcat at Titan Lodge: ${Math.round(plowedShare(c) * 100)}% of the road plowed, ${c.driftsCut} of ${c.drifts.length} drifts cut, ${c.wallowed} wallowed, in ${huntClock(c.seconds)}.`);
   }
 
-  checkTitanLodge(by: 'ski' | 'fly'): string | null {
+  /**
+   * The ways on from the lodge: down one of its lines or up to the top for the day's next run (the third is the
+   * Summit's, by copter), or home off the lodge pad.
+   */
+  checkTitanLodge(by: 'ski' | 'fly' | 'home'): string | null {
     const hd = this.hd;
-    if (!hd.titan?.lodge || hd.stage !== 'lodge') return 'Only at Titan Lodge';
-    if (hd.titan.scene?.id === 'lunch') return 'At lunch on the patio';
-    if (by === 'fly' && (hd.heli.at !== 'lodge-lz' || hd.heli.phase === 'landing')) return 'Kai is on his way up to the lodge pad';
+    const t = hd.titan;
+    if (!t?.lodge || hd.stage !== 'lodge') return 'Only at Titan Lodge';
+    if (t.scene?.id === 'lunch') return 'At lunch on the patio';
+    const next = titanNext(t.last);
+    if (by !== 'home' && !next) return 'That’s the day: Kai flies you home';
+    if (by === 'ski') return next && next.run >= TITAN_DAY.finale.run ? 'Run 3 is off the Summit: the copter' : null;
+    if (t.refuel) return 'Kai is away refuelling, on his way back to the lodge pad';
+    if (hd.heli.at !== 'lodge-lz' || hd.heli.phase === 'landing') return 'Kai is on his way up to the lodge pad';
+    if (by === 'fly' && this.titanLowFuel('lodge')) return 'Kai is low on fuel';
     return null;
   }
 
@@ -4213,14 +4313,12 @@ export class HeliDropSim extends MissionSim {
     if (reason) return no(reason);
     const hd = this.hd;
     const t = hd.titan as TitanDayState;
-    // Each run starts with the player on the Lead, after Tomas.
-    this.reclaimLeadForTransition(this.state.control.owner === 'moxie');
+    this.advanceTitanRun(titanNext(t.last) as { run: number; retry: boolean });
     t.lodge = false;
-    t.scene = null;
     this.setTitanLine('lodge-lz');
     hd.decisions.push({ stop: 'lodge', choice: 'Ski from the lodge', at: this.state.clock.shift });
     this.say('Tomas', (this.titanLine as TitanLine).says, 'info');
-    this.log('crew', `Run 2 on Titan Mountain: from the lodge, ${t.lineName}.`);
+    this.log('crew', `Run ${t.run} on Titan Mountain: from the lodge, ${t.lineName}.`);
     this.startDescent();
     return OK;
   }
@@ -4231,16 +4329,22 @@ export class HeliDropSim extends MissionSim {
     if (reason) return no(reason);
     const hd = this.hd;
     const t = hd.titan as TitanDayState;
-    // Each run starts with the player on the Lead, after Tomas.
-    this.reclaimLeadForTransition(this.state.control.owner === 'moxie');
+    this.advanceTitanRun(titanNext(t.last) as { run: number; retry: boolean });
     t.lodge = false;
-    t.scene = null;
-    hd.decisions.push({ stop: 'lodge', choice: 'Fly to the top', at: this.state.clock.shift });
+    const summit = t.run >= TITAN_DAY.finale.run;
+    hd.decisions.push({ stop: 'lodge', choice: summit ? 'Fly to the Summit' : 'Fly to the top', at: this.state.clock.shift });
     hd.stage = 'flight-out';
-    for (const g of this.activeGuests()) g.mode = 'boarding';
-    for (const g of hd.guests) if (g.mode === 'ready') g.mode = 'boarding';
-    this.doorClock = 0;
-    this.say('Kai', 'Climb in. Back up over the face.', 'info');
+    this.boardEveryone();
+    this.say('Kai', summit ? 'Climb in. Up to the Summit for run three.' : 'Climb in. Back up over the face.', 'info');
+    return OK;
+  }
+
+  /** Home off the lodge pad, after lunch or instead of another run. */
+  flyHomeFromLodge(): Result {
+    const reason = this.checkTitanLodge('home');
+    if (reason) return no(reason);
+    this.hd.decisions.push({ stop: 'lodge', choice: 'Fly home', at: this.state.clock.shift });
+    this.titanHome();
     return OK;
   }
 
@@ -5057,10 +5161,11 @@ export class HeliDropSim extends MissionSim {
 
   checkContinue(): string | null {
     if (this.hd.stage !== 'complete') return 'Nothing to continue';
-    // On to the snowcat after Titan Mountain's first run: nobody boards anything.
+    // On Titan Mountain nobody boards anything at the foot till the way on is chosen.
     const t = this.hd.titan;
     if (t?.regroup) return 'Moxie is running back to you';
     if (t && t.run === 1 && t.last?.done) return this.checkTitanOnward('cat');
+    if (t) return titanNext(t.last) ? null : this.checkTitanOnward('home');
     if (!this.allAboard()) return 'Wait for everyone to board';
     return null;
   }
@@ -5095,7 +5200,7 @@ export class HeliDropSim extends MissionSim {
   checkBonus(): string | null {
     const hd = this.hd;
     if (hd.stage !== 'bonus-offer') return 'Not offered';
-    if (hd.titan) return hd.heli.fuel - TITAN_DAY.fuel.retry - TITAN_DAY.fuel.home < FUEL.reserve ? 'Not enough fuel for another try and the flight home' : null;
+    if (hd.titan) return this.checkTitanOnward('fly');
     return bonusBlock({ drops: hd.drops, fuel: hd.heli.fuel, hour: hd.hour, sky: this.skyNow('wild'), openIncident: false, groupSize: this.ridersAboard(), maxDrops: this.maxDrops });
   }
 
@@ -5121,7 +5226,7 @@ export class HeliDropSim extends MissionSim {
   acceptBonus(): Result {
     const reason = this.checkBonus();
     if (reason) return no(reason);
-    if (this.hd.titan) return this.retryTitan();
+    if (this.hd.titan) return this.titanOnward('fly');
     const hd = this.hd;
     hd.bonus = 'accepted';
     hd.route = null;
@@ -5142,6 +5247,7 @@ export class HeliDropSim extends MissionSim {
 
   declineBonus(): Result {
     if (this.hd.stage !== 'bonus-offer') return no('Not offered');
+    if (this.hd.titan) return this.titanOnward('home');
     this.hd.bonus = 'declined';
     this.planHome();
     return OK;
@@ -8484,6 +8590,8 @@ export class HeliDropSim extends MissionSim {
         if (this.moxieDay) this.stepHunt(dt);
         break;
       case 'return-flight':
+        // Off Titan Mountain they climb in on the pad first; the rotor holds till they are all in.
+        if (this.boardingHome && this.stepBoarding(dt)) this.boardingHome = false;
         if (hd.heli.at === 'helipad' && hd.heli.phase !== 'cruise') {
           this.stepUnloading(dt);
           if (!hd.leadAboard && hd.guests.every((g) => g.mode !== 'unloading' && g.mode !== 'walking')) this.finishTrip();

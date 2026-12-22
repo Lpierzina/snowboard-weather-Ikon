@@ -18,6 +18,7 @@ import {
 import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
 import { BOARD_STEP, boardStepAt } from '../src/game/chase/titan-shot';
 import { DT, expectOk, stepFor } from './heli-drive';
+import { FUEL } from '../src/sim/heli-drop-plan';
 
 const BERM = 'titan-road-berm';
 
@@ -654,7 +655,14 @@ describe('Titan Mountain: the day', () => {
       expect(hd.titan?.last?.run).toBe(2);
       expect(hd.titan?.last?.treed).toBe(35);
       expect(stepFor(sim, 60, () => sim.checkContinue() === null)).toBe(true);
-      expectOk(sim.continueFromCompletion(), 'home');
+      // Both missions done twice: the Summit is offered for a third run, but two lifts have left Kai short of the fuel
+      // for it and home, and he radios the Lead so: home, or the snowcat up to the lodge while he refuels.
+      expect(s.radio.some((m) => m.from === 'Kai' && /low on fuel/.test(m.text) && /snowcat/.test(m.text))).toBe(true);
+      expectOk(sim.continueFromCompletion(), 'on from the foot');
+      expect(hd.stage).toBe('bonus-offer');
+      expect(sim.checkBonus()).toMatch(/fuel/);
+      expect(sim.checkTitanOnward('cat')).toBeNull();
+      expectOk(sim.declineBonus(), 'home');
       expect(stepFor(sim, 400, () => hd.stage === 'results')).toBe(true);
       expect(hd.results?.title).toMatch(/TITAN MOUNTAIN/);
       expect(hd.results?.outcome).toMatch(/Run 1 from Glacier Col/);
@@ -750,6 +758,131 @@ describe('Titan Mountain: the day', () => {
     expectOk(sim.declineBonus(), 'home');
     expect(stepFor(sim, 400, () => hd.stage === 'results')).toBe(true);
   }, 120_000);
+
+  it('after a first run short of both, the snowcat is the player’s too: nobody boards at the foot, up to the lodge, and another try from there', () => {
+    const sim = toBoard();
+    const hd = sim.hd;
+    const s = sim.state;
+    dropAt(sim, 'glacier-col-lz');
+    expectOk(sim.switchCharacter(), 'Moxie');
+    expect(stepFor(sim, 900, () => hd.stage === 'complete')).toBe(true);
+    expect(hd.titan?.last?.done).toBe(false);
+    expect(stepFor(sim, 120, () => sim.checkTitanOnward('cat') === null)).toBe(true);
+    // All three ways on are offered: the snowcat, another go by copter (there is the fuel for it), and home.
+    expect(stepFor(sim, 30, () => sim.checkTitanOnward('fly') === null)).toBe(true);
+    expect(sim.checkTitanOnward('home')).toBeNull();
+    expect(s.radio.some((m) => m.from === 'Tomas' && /snowcat/.test(m.text))).toBe(true);
+    expect(s.radio.some((m) => m.from === 'Kai' && /low on fuel/.test(m.text))).toBe(false);
+    // The game chooses nothing: they wait at the foot, out of the aircraft, for as long as it takes.
+    for (let i = 0; i < 60 * 20; i++) {
+      sim.step(1 / 60);
+      expect(hd.leadAboard || hd.moxieAboard || hd.guests[0].mode === 'seated' || hd.guests[0].mode === 'boarding', `aboard at ${(i / 60).toFixed(1)} s`).toBe(false);
+    }
+    expect(hd.stage).toBe('complete');
+    expect(s.moxie.cue).not.toMatch(/Running back/);
+    expectOk(sim.titanOnward('cat'), 'the snowcat');
+    expect(hd.stage).toBe('cat-up');
+    expect(s.player.mode).toBe('snowcat');
+    expect(hd.heli.dest).toBe('Lodge Helipad');
+    expect(hd.titan?.refuel).toBe(false);
+    expect(hd.decisions.some((d) => d.stop === 'foot' && d.choice === 'Snowcat to the lodge')).toBe(true);
+    expectOk(sim.skipTitanDrive(), 'skip the drive');
+    expect(hd.stage).toBe('lodge');
+    // From the lodge, the first run again: down one of its lines, Moxie's first count.
+    expect(stepFor(sim, 30, () => sim.checkTitanLodge('ski') === null)).toBe(true);
+    expectOk(sim.skiFromLodge(), 'ski off the lodge');
+    expect(hd.titan?.run).toBe(1);
+    expect(hd.titan?.attempt).toBe(2);
+    expect(stepFor(sim, 30, () => hd.stage === 'descent')).toBe(true);
+    expect(hd.titan?.pad).toBe('lodge-lz');
+    expect(stepFor(sim, 30, () => !!hd.hunt && hd.hunt.goal === 30)).toBe(true);
+  }, 120_000);
+
+  it('home off the foot: everyone climbs in before the rotor lifts, and each says where they are, not where they were', () => {
+    const sim = toBoard();
+    const hd = sim.hd;
+    const s = sim.state;
+    dropAt(sim, 'glacier-col-lz');
+    expectOk(sim.switchCharacter(), 'Moxie');
+    expect(stepFor(sim, 900, () => hd.stage === 'complete')).toBe(true);
+    expect(stepFor(sim, 120, () => sim.checkTitanOnward('home') === null)).toBe(true);
+    expect(s.tomas.status).toBe('At the snowcat');
+    expectOk(sim.titanOnward('home'), 'home');
+    expect(hd.stage).toBe('return-flight');
+    let lifted = false;
+    for (let i = 0; i < 60 * 40 && !lifted; i++) {
+      sim.step(1 / 60);
+      lifted = hd.heli.agl > 1;
+      if (lifted) {
+        expect(hd.leadAboard, 'the Lead in before the lift').toBe(true);
+        expect(hd.moxieAboard, 'Moxie in before the lift').toBe(true);
+        expect(hd.guests[0].mode, 'Tomas in before the lift').toBe('seated');
+      }
+    }
+    expect(lifted).toBe(true);
+    expect(s.tomas.status).toMatch(/In the copter/);
+    expect(s.moxie.cue).toBe('');
+    expect(stepFor(sim, 400, () => hd.stage === 'results')).toBe(true);
+  }, 120_000);
+
+  it('both missions twice: Kai radios he is short of fuel, refuels while the snowcat goes up, and from the lodge pad flies the third run to the Summit, Moxie 35, then home', () => {
+    const sim = toBoard();
+    const hd = sim.hd;
+    const s = sim.state;
+    dropAt(sim, 'glacier-col-lz');
+    chase(sim, {});
+    huntAsMoxie(sim);
+    expect(hd.titan?.last?.done).toBe(true);
+    expect(stepFor(sim, 60, () => sim.checkTitanOnward('fly') === null)).toBe(true);
+    expectOk(sim.titanOnward('fly'), 'the copter to the top');
+    expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
+    dropAt(sim, 'west-shoulder-lz');
+    chase(sim, {});
+    huntAsMoxie(sim);
+    expect(hd.titan?.last).toMatchObject({ run: 2, done: true });
+    expect(hd.completion?.title).toMatch(/SUMMIT IS OPEN/);
+    // Short of fuel for the Summit and home: Kai says so, and the ways on are home or the snowcat.
+    expect(s.radio.some((m) => m.from === 'Kai' && /low on fuel/.test(m.text) && /snowcat/.test(m.text) && /lodge pad/.test(m.text))).toBe(true);
+    expect(stepFor(sim, 60, () => sim.checkTitanOnward('cat') === null)).toBe(true);
+    expect(sim.checkTitanOnward('fly')).toMatch(/fuel/);
+    expect(sim.checkTitanOnward('home')).toBeNull();
+    expectOk(sim.titanOnward('cat'), 'the snowcat while Kai refuels');
+    expect(hd.titan?.refuel).toBe(true);
+    expect(hd.heli.dest).toMatch(/refuel/);
+    // Out across to the resort pad while the snowcat waits to climb, the tanks filled there, and back across.
+    expect(stepFor(sim, 400, () => s.radio.some((m) => m.from === 'Kai' && /Topped up/.test(m.text)))).toBe(true);
+    expect(hd.heli.region).toBe('resort');
+    expect(hd.heli.at).toBe('helipad');
+    expect(hd.heli.fuel).toBeGreaterThan(FUEL.capacity - 1);
+    expect(hd.stage).toBe('cat-up');
+    expectOk(sim.skipTitanDrive(), 'skip the drive');
+    expect(hd.stage).toBe('lodge');
+    // The third run is the Summit's, by copter: not down the lodge's lines.
+    expect(sim.checkTitanLodge('ski')).toMatch(/Summit/);
+    expect(stepFor(sim, 900, () => sim.checkTitanLodge('fly') === null)).toBe(true);
+    expect(hd.titan?.refuel).toBe(false);
+    expect(hd.heli.at).toBe('lodge-lz');
+    expect(hd.heli.fuel).toBeGreaterThan(FUEL.capacity - 30);
+    expect(s.radio.some((m) => m.from === 'Kai' && /tanks full/.test(m.text))).toBe(true);
+    expectOk(sim.flyFromLodge(), 'fly to the Summit');
+    expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
+    expect(hd.titan?.run).toBe(3);
+    expect(sim.checkTitanPad('titan-summit-lz')).toBeNull();
+    for (const id of TITAN_DROP_PADS.filter((p) => p !== 'titan-summit-lz')) expect(sim.checkTitanPad(id), id).toMatch(/Summit/);
+    dropAt(sim, 'titan-summit-lz');
+    expect(hd.hunt?.goal).toBe(35);
+    expect(hd.hunt?.limit).toBe(480);
+    chase(sim, {});
+    huntAsMoxie(sim);
+    expect(hd.titan?.last).toMatchObject({ run: 3, treed: 35, done: true });
+    expect(hd.completion?.title).toMatch(/THREE TIMES/);
+    // Then home: that's the day.
+    expect(stepFor(sim, 60, () => sim.checkContinue() === null)).toBe(true);
+    expect(sim.checkTitanOnward('fly')).toMatch(/day/);
+    expectOk(sim.continueFromCompletion(), 'home');
+    expect(stepFor(sim, 400, () => hd.stage === 'results')).toBe(true);
+    expect(hd.results?.outcome).toMatch(/Run 3 from Titan Summit/);
+  }, 180_000);
 });
 
 /**

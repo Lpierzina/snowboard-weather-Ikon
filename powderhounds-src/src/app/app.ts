@@ -902,7 +902,8 @@ export class App {
       case 'titan-fly': result = sim.flyFromLodge(); closes = true; break;
       case 'titan-lunch': result = sim.lunchAtApres(); break;
       case 'titan-regroup-skip': result = sim.skipTitanRegroup(); break;
-      case 'titan-onward': result = sim.titanOnward(a === 'fly' ? 'fly' : 'cat'); closes = true; break;
+      case 'titan-onward': result = sim.titanOnward(a === 'fly' ? 'fly' : a === 'home' ? 'home' : 'cat'); closes = true; break;
+      case 'titan-home': result = sim.flyHomeFromLodge(); closes = true; break;
       case 'cat-blade': result = sim.toggleCatBlade(); break;
       case 'switch': this.switchCharacter(); this.padHud = false; return;
       default: return;

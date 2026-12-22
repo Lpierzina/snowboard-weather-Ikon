@@ -8,7 +8,7 @@ import type { HeliDropSim, HeliDropState } from '../sim/heli-drop';
 import { gapText, TOMAS } from '../sim/heli-tomas';
 import { huntClock, scentWords } from '../sim/squirrels';
 import { leadAppearance } from '../game/characters/appearance';
-import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanRun, titanSays, type TitanDayState, type TitanRunResult } from '../sim/titan-day';
+import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanNext, titanRun, titanSays, type TitanDayState, type TitanRunResult } from '../sim/titan-day';
 import { TITAN_LINES, TITAN_PADS, titanLineFrom, titanLinesFrom, titanWhere } from '../sim/titan-mountain';
 import { esc } from './morph';
 import { button } from './panels';
@@ -133,13 +133,39 @@ export function titanDrive(app: App, sim: HeliDropSim): string {
 /** At the lodge: ski down again from here, or fly up for the top. */
 export function titanLodge(sim: HeliDropSim): string {
   const t = sim.hd.titan as TitanDayState;
-  const goals = titanRun(2);
+  const next = titanNext(t.last);
+  const goals = next ? titanRun(next.run) : null;
   const lodgeLines = TITAN_LINES.filter((l) => l.from === 'lodge-lz').map((l) => l.name).join(' or ');
+  const summit = !!next && next.run >= TITAN_DAY.finale.run;
+  const plan = !next || !goals ? 'That’s the day on Titan Mountain: lunch on the patio if you like, then Kai flies you all home off the lodge pad.'
+    : summit ? `Run 3: the Summit, open at last, by copter from the lodge pad. Moxie needs ${goals.goal} in ${huntClock(goals.seconds)}.`
+      : next.retry ? `Another try at run 1: ski down from here or fly to the top. Moxie needs ${goals.goal} in ${huntClock(goals.seconds)}.`
+        : `Run ${next.run}: Tomas goes faster, and Moxie needs ${goals.goal} in ${huntClock(goals.seconds)}.`;
+  const kai = t.refuel ? '<p class="heli__step" data-titan-refuel>Kai is away refuelling at the resort, on his way back to the lodge pad.</p>' : '';
+  const ways = [
+    next && !summit ? heli('titan-ski', 'Ski down from the lodge', { primary: true, reason: sim.checkTitanLodge('ski'), hint: lodgeLines }) : '',
+    next ? heli('titan-fly', summit ? 'Fly to the Summit' : 'Fly to the top', { primary: summit, reason: sim.checkTitanLodge('fly'), hint: summit ? 'Kai at the lodge pad, then the Summit’s two lines' : 'Kai at the lodge pad, then the pad board' }) : '',
+    heli('titan-home', 'Fly home', { primary: !next, reason: sim.checkTitanLodge('home'), hint: 'Kai at the lodge pad, everyone aboard' }),
+  ].join('');
   return `<div class="heli__bonus" role="group" aria-label="Titan Lodge"><h2>TITAN LODGE</h2>
-    <p>The one level place on the mountain: the lodge, the Après Restaurant &amp; Bar, the first aid station, the snowcat barn and the helipad. Run 2: Tomas goes faster, and Moxie needs ${goals.goal} in ${huntClock(goals.seconds)}.</p>
+    <p>The one level place on the mountain: the lodge, the Après Restaurant &amp; Bar, the first aid station, the snowcat barn and the helipad. ${plan}</p>${kai}
     <div class="heli__row">${heli('titan-lunch', t.lunched ? 'Lunch eaten' : 'Lunch at the Après', { reason: sim.checkTitanLunch(), hint: 'Burgers and a beer on the patio, a treat for Moxie' })}</div>
-    <div class="heli__row">${heli('titan-ski', 'Ski down from the lodge', { primary: true, reason: sim.checkTitanLodge('ski'), hint: lodgeLines })}${heli('titan-fly', 'Fly to the top', { reason: sim.checkTitanLodge('fly'), hint: 'Kai at the lodge pad, then the pad board' })}</div>
+    <div class="heli__row" data-titan-lodge-ways>${ways}</div>
     ${t.results.length ? titanFacts(t.results[t.results.length - 1]) : ''}</div>`;
+}
+
+/** The ways on from the foot, whichever run it was: the snowcat to the lodge, the copter for the next run, or home. */
+function titanOnwardRow(sim: HeliDropSim, t: TitanDayState): string {
+  const next = titanNext(t.last);
+  const up = !next ? null : next.retry ? 'Copter: another try' : next.run >= TITAN_DAY.finale.run ? 'Copter to the Summit' : 'Copter to the top';
+  const fly = sim.checkTitanOnward('fly');
+  // Short of fuel for the run, the snowcat is the way to it: Kai refuels while it goes up.
+  const lowFuel = !!fly && /fuel/.test(fly);
+  const cat = heli('titan-onward', 'Snowcat to the lodge', { primary: !up || lowFuel || (t.run === 1 && !!t.last?.done), reason: sim.checkTitanOnward('cat'), hint: lowFuel ? 'Up the road while Kai refuels and comes back to the lodge pad' : 'Plow the road up to Titan Lodge, Tomas and Moxie in the back', data: { a: 'cat' } });
+  const copter = up ? heli('titan-onward', up, { primary: !lowFuel && !(t.run === 1 && t.last?.done), reason: fly, hint: next?.run === TITAN_DAY.finale.run ? 'Kai at Titan Base, then the Summit’s two lines' : 'Kai at Titan Base, then the pad board', data: { a: 'fly' } }) : '';
+  const home = heli('titan-onward', 'Copter home', { reason: sim.checkTitanOnward('home'), hint: 'Everyone in at Titan Base, and across to the resort', data: { a: 'home' } });
+  const radio = lowFuel ? `<p class="heli__step" data-titan-fuel>Kai: low on fuel, ${Math.round(sim.hd.heli.fuel)} min. Home now, or the snowcat up to the lodge while he refuels and comes back.</p>` : '';
+  return `${radio}<div class="heli__row" data-titan-onward>${cat}${copter}${home}</div>`;
 }
 
 /** One run's two missions, as the sim scored them. */
@@ -177,16 +203,17 @@ export function titanBody(app: App, sim: HeliDropSim): string | null {
       if (!c) return '';
       const back = t.regroup ? `<p class="heli__step" data-titan-regroup>Moxie is running back to you down the mountain…</p>
         <div class="heli__row">${heli('titan-regroup-skip', 'Skip: she’s back', { reason: sim.checkSkipTitanRegroup(), hint: app.controllerActive ? 'A' : 'Enter' })}</div>` : '';
-      // Both missions done on the first run: the way on is the player's, up the road by snowcat or the copter to the top.
-      const onward = t.run === 1 && r?.done
-        ? `<div class="heli__row" data-titan-onward>${heli('titan-onward', 'Snowcat to the lodge', { primary: true, reason: sim.checkTitanOnward('cat'), hint: 'Plow the road up to Titan Lodge, Tomas and Moxie in the back', data: { a: 'cat' } })}${heli('titan-onward', 'Copter to the top', { reason: sim.checkTitanOnward('fly'), hint: 'Kai at Titan Base, then the pad board', data: { a: 'fly' } })}</div>`
-        : `<div class="heli__row">${heli('continue', 'Continue', { primary: true, reason: sim.checkContinue() })}</div>`;
-      return `<div class="heli__complete" role="status"><h2>${esc(c.title)}</h2>${r ? titanFacts(r) : ''}</div>${back}${onward}`;
+      // Whatever the run, the way on is the player's: up the road by snowcat, the copter for the next run, or home.
+      return `<div class="heli__complete" role="status"><h2>${esc(c.title)}</h2>${r ? titanFacts(r) : ''}</div>${back}${titanOnwardRow(sim, t)}`;
     }
-    case 'bonus-offer':
-      return `<div class="heli__bonus" role="group" aria-label="Another try"><h2>ANOTHER TRY AT RUN 1?</h2>
-        <p>Fuel ${Math.round(hd.heli.fuel)} min. Both missions done takes the snowcat up to the lodge; another try is back up over the face.</p>
-        ${heli('bonus-yes', 'Yes: back over the face', { primary: true, reason: sim.checkBonus() })}${heli('bonus-no', 'No: fly home')}</div>`;
+    case 'bonus-offer': {
+      const next = titanNext(t.last);
+      const summit = !!next && next.run >= TITAN_DAY.finale.run;
+      const goals = titanRun(next?.run ?? t.run);
+      return `<div class="heli__bonus" role="group" aria-label="${summit ? 'A third run' : 'Another try'}"><h2>${summit ? 'THE SUMMIT IS OPEN — A THIRD RUN?' : 'ANOTHER TRY AT RUN 1?'}</h2>
+        <p>Fuel ${Math.round(hd.heli.fuel)} min. ${summit ? `The copter up to Titan Summit, open at last: Moxie needs ${goals.goal} in ${huntClock(goals.seconds)}, then home.` : 'Both missions done takes the day on to run 2; another try is back up over the face.'} Or the snowcat up to the lodge${sim.checkBonus()?.includes('fuel') ? ' while Kai refuels' : ''}.</p>
+        ${heli('bonus-yes', summit ? 'Yes: the copter to the Summit' : 'Yes: back over the face', { primary: true, reason: sim.checkBonus() })}${heli('titan-onward', 'Snowcat to the lodge', { reason: sim.checkTitanOnward('cat'), data: { a: 'cat' } })}${heli('bonus-no', 'No: fly home', { reason: sim.checkTitanOnward('home') })}</div>`;
+    }
     default:
       return null;
   }
