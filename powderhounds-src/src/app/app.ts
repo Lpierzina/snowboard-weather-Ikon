@@ -48,7 +48,7 @@ import { Sound } from './audio';
 import type { CameraSubject, HeliShotStage, LeadCameraMode, SnowcatCameraMode } from './camera';
 import {
   ABILITY_SUBJECT, CabLook, ControlFrame, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, LeadFollowRig, NORTH_UP, SNOWCAT_CAMERAS,
-  SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, heliShotOf, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, resolveLeadCamera,
+  SNOWCAT_CAMERA_NAME, SNOWCAT_CAMERA_NOTE, carveSide, heliShotOf, leadCameraPatch, nextLeadCamera, nextSnowcatCamera, onTheSnow, resolveLeadCamera,
   resolveSnowcatCamera, savedLeadCamera, savedSnowcatCamera, steerToWorld,
 } from './camera';
 import { DayOffStore, browserStorage } from './day-off-store';
@@ -64,7 +64,7 @@ import { GameHaptics } from './haptic-events';
 import { HAPTIC_PATTERNS } from './haptic-patterns';
 import { ProbePad, probeTakesA } from './probe-pad';
 import { dismissPadRideHelp } from './pad-ride-help';
-import { DEFAULT_GOGGLES, DEFAULT_LEAD_APPEARANCE, DEFAULT_LENS, GOGGLES_NAME, LEAD_APPEARANCE_NAME, LENS_NAME, gogglesOf, leadAppearanceOf, lensOf, setGoggles, setLeadAppearance, setLens, type GogglesMode, type LeadAppearance, type LensTint } from '../game/characters/appearance';
+import { DEFAULT_GOGGLES, DEFAULT_LEAD_APPEARANCE, DEFAULT_LENS, GOGGLES_NAME, nextGoggles, LEAD_APPEARANCE_NAME, LENS_NAME, gogglesOf, leadAppearanceOf, lensOf, setGoggles, setLeadAppearance, setLens, type GogglesMode, type LeadAppearance, type LensTint } from '../game/characters/appearance';
 
 export type View = 'field' | 'ops';
 export type Targeting = null | 'moxie' | 'cannon';
@@ -89,7 +89,13 @@ export interface Settings {
    * With `camera`, which of the Lead's three cameras is in use: Third-Person Follow, or one of the two views from
    * above (`camera` says which). Read it through `App.leadCamera`, which knows where follow cannot be drawn.
    */
-  leadView: 'elevated' | 'follow';
+  leadView: 'elevated' | 'follow' | 'first';
+  /**
+   * Playing as Moxie, her follow camera is behind her or (true) her own eyes, with her nose in front of them. Her
+   * camera itself, behind her or from above, is the shift's (`control.camera`); this says which of the two down on the
+   * snow it is.
+   */
+  moxieEyes: boolean;
   /** True once the player has picked a camera. Until then it is the one the game opens on. */
   cameraChosen: boolean;
   /**
@@ -128,7 +134,7 @@ export interface Settings {
    */
   goggles: GogglesMode;
   /**
-   * The tint of the patrol's goggle lenses: a mirror coat on dark smoke (the default), plain smoke, or photochromic,
+   * The tint of the patrol's goggle lenses: a mirror coat on rose-copper (the default), plain smoke, photochromic or ice blue,
    * darker the brighter the light. How they look and nothing else.
    */
   lens: LensTint;
@@ -246,6 +252,7 @@ function loadSettings(): Settings {
     shake: prefersReduced ? 'off' : 'subtle',
     camera: 'cinematic',
     leadView: 'follow',
+    moxieEyes: false,
     cameraChosen: false,
     catCamera: 'cab',
     gear: 'ski',
@@ -279,6 +286,7 @@ function loadSettings(): Settings {
         leadLook: leadAppearanceOf(saved?.leadLook),
         goggles: gogglesOf(saved?.goggles),
         lens: lensOf(saved?.lens),
+        moxieEyes: saved?.moxieEyes === true,
       };
     }
   } catch {
@@ -286,6 +294,13 @@ function loadSettings(): Settings {
   }
   return base;
 }
+
+/** What the toast says of the goggles when they are changed on the go. */
+const GOGGLES_ON_THE_GO: Readonly<Record<GogglesMode, string>> = {
+  on: 'down over your eyes',
+  off: 'up on the helmet: your eyes are open to the wind and snow',
+  auto: 'down to ride, up when you stop',
+};
 
 /** How far off a squirrel's chirp is heard by whoever is played, world units. */
 const CHIRP_EARSHOT = 620;
@@ -409,6 +424,13 @@ export class App {
   leadFollowSwing = 0;
   /** On Titan Mountain: 0..1, how far the follow camera has come in on the Lead at speed (see `ChaseRig.closeness`). */
   leadCloseIn = 0;
+  /**
+   * First-Person, as the scene has it this frame: through the Lead's goggles, through the Lead's bare eyes with the
+   * goggles up, or Moxie's eyes; null for any other camera. The HUD steps back for it: what it said is in the lens.
+   */
+  eyesView: 'goggles' | 'bare' | 'dog' | null = null;
+  /** 0..1: how hard bare eyes in the wind are finding it to see, in any camera (the goggles up and riding). */
+  bareEyes = 0;
   leadFollowHold = '';
   leadAwareness = '';
   /** Where the Lead's follow camera looks: behind the Lead, and what the right stick and a rear glance add. The scene draws from it. */
@@ -423,7 +445,7 @@ export class App {
   readonly cabLook = new CabLook();
   /** The snowcat's speed and direction of travel, for the dash. */
   readonly catGauge = new CatGauge();
-  /** From ?camera=follow|elevated|tactical: open on that camera this visit, whatever is saved. For checks and screenshots. */
+  /** From ?camera=follow|elevated|tactical|first: open on that camera this visit, whatever is saved. For checks and screenshots. */
   readonly cameraPin: LeadCameraMode | null;
   /** From ?cat-camera=cab|exterior: the same for the snowcat's camera. */
   readonly catCameraPin: SnowcatCameraMode | null;
@@ -544,9 +566,9 @@ export class App {
     const worn = params.get('goggles');
     if (worn === 'auto' || worn === 'on' || worn === 'off') this.settings = { ...this.settings, goggles: worn };
     setGoggles(this.settings.goggles);
-    // ?lens=mirror|dark|photochromic, the same way.
+    // ?lens=mirror|dark|photochromic|blue, the same way.
     const tint = params.get('lens');
-    if (tint === 'mirror' || tint === 'dark' || tint === 'photochromic') this.settings = { ...this.settings, lens: tint };
+    if (tint === 'mirror' || tint === 'dark' || tint === 'photochromic' || tint === 'blue') this.settings = { ...this.settings, lens: tint };
     setLens(this.settings.lens);
     this.sound.enabled = this.settings.sound;
     this.configureHaptics();
@@ -729,7 +751,7 @@ export class App {
     if (next === this.settings.goggles) return;
     this.saveSettings({ goggles: next });
     this.sound.play('click');
-    if (!this.title) this.toast(`Goggles: ${GOGGLES_NAME[next]}`, 'info');
+    if (!this.title) this.toast(`Goggles: ${GOGGLES_NAME[next]} · ${GOGGLES_ON_THE_GO[next]} · O to change`, 'info');
   }
 
   /** The tint of the patrol's lenses, from Settings: saved at once and drawn from the next frame on, like the goggles. */
@@ -739,6 +761,27 @@ export class App {
     this.saveSettings({ lens: next });
     this.sound.play('click');
     if (!this.title) this.toast(`Lens: ${LENS_NAME[next]}`, 'info');
+  }
+
+  /**
+   * Skis or a snowboard, picked on the title screen: saved at once, and every ride from here on is on it. A scenario
+   * already open changes over too where it can (standing still, not on a lift); a patrol shift has nothing to ride.
+   */
+  chooseGear(kind: RiderKind): void {
+    const next: RiderKind = kind === 'board' ? 'board' : 'ski';
+    const changed = next !== this.settings.gear;
+    this.saveSettings({ gear: next });
+    if (scenarioKind(this.seed) !== 'shift' && this.sim.state.player.gear !== next) this.sim.setGear(next);
+    if (changed) this.sound.play('click');
+  }
+
+  /**
+   * Goggles on the go, mid-run: O, or the controller's, steps Down, Up, Auto and round again, whoever is being played
+   * and whatever they are doing. Saved like the choice on the title screen.
+   */
+  flipGoggles(): void {
+    if (this.modal) return;
+    this.chooseGoggles(nextGoggles(this.settings.goggles));
   }
 
   /** B on the title screen: back from the Lead cards to Start Patrol. Set by the title screen. */
@@ -803,7 +846,8 @@ export class App {
     this.heliShot = shot;
     if (this.cameraPin || !this.dogFollowAvailable) return;
     const down = (was === 'pad' && shot === 'boarding') || (was === 'aboard' && shot === 'snow');
-    if (!down || this.dayOffCamera === 'follow') return;
+    // A Lead who rides in First-Person comes down into their own eyes, not behind themselves.
+    if (!down || (this.dayOffCamera && onTheSnow(this.dayOffCamera))) return;
     this.dayOffCamera = 'follow';
     this.padCameraCenter++;
     this.rearUntil = 0;
@@ -1022,7 +1066,11 @@ export class App {
 
   /** Skis or a snowboard, on a tour and in the playground. Remembered for next time. */
   setGear(kind: RiderKind): void {
-    if (this.sim.state.player.gear === kind) return;
+    // Nothing to change over on the snow (a patrol shift rides nothing, or it is already this): the choice is saved.
+    if (this.sim.state.player.gear === kind || scenarioKind(this.seed) === 'shift') {
+      this.chooseGear(kind);
+      return;
+    }
     if (!this.attempt(this.sim.setGear(kind))) return;
     this.saveSettings({ gear: kind });
     this.toast(kind === 'board' ? 'On the snowboard: wider arcs, deeper lean' : 'On skis: quick turns, tight lines', 'info');
@@ -1507,18 +1555,25 @@ export class App {
     this.sound.play('click');
   }
 
-  /** Moxie's camera: behind her, or the tactical view from above with north up. */
+  /**
+   * Moxie's camera, round in turn as the Lead's goes: behind her, then the tactical view from above with north up, then
+   * her own eyes, and behind her again.
+   */
   toggleDogCamera(): void {
     if (!this.playingMoxie || this.modal) return;
     const c = this.sim.state.control;
-    if (c.camera === 'follow') c.camera = 'tactical';
+    if (c.camera === 'follow' && !this.settings.moxieEyes) c.camera = 'tactical';
     else if (!this.dogFollowAvailable) {
       this.deny('The WebGL follow camera is unavailable. The tactical view is in use.');
       return;
+    } else if (c.camera === 'tactical') {
+      c.camera = 'follow';
+      this.saveSettings({ moxieEyes: true });
+    } else {
+      this.saveSettings({ moxieEyes: false });
     }
-    else c.camera = 'follow';
     this.chase.reset();
-    this.toast(c.camera === 'follow' ? 'Camera: Follow Moxie' : 'Camera: Tactical, north up', 'info');
+    this.toast(c.camera === 'tactical' ? 'Camera: Tactical, north up' : this.settings.moxieEyes ? "Camera: Moxie's eyes · her nose knows" : 'Camera: Follow Moxie', 'info');
     this.haptics.sim.input('camera-change');
     this.sound.play('click');
   }
@@ -1555,8 +1610,8 @@ export class App {
 
   /** Pick one of the Lead's cameras. Visual only: no simulation command is issued, and it is remembered. */
   setLeadCamera(mode: LeadCameraMode): boolean {
-    if (mode === 'follow' && !this.dogFollowAvailable) {
-      this.deny('Third-Person Follow needs WebGL 2, which this browser is not providing. The view from above is in use.');
+    if (onTheSnow(mode) && !this.dogFollowAvailable) {
+      this.deny(`${LEAD_CAMERA_NAME[mode]} needs WebGL 2, which this browser is not providing. The view from above is in use.`);
       return false;
     }
     const changed = mode !== this.leadCamera;
@@ -1602,7 +1657,7 @@ export class App {
       this.cycleCatCamera();
       return;
     }
-    this.setLeadCamera(this.leadCamera === 'follow' ? (this.settings.camera === 'classic' ? 'tactical' : 'elevated') : 'follow');
+    this.setLeadCamera(onTheSnow(this.leadCamera) ? (this.settings.camera === 'classic' ? 'tactical' : 'elevated') : 'follow');
   }
 
   /** One line for the camera, replacing the last one: stepping through three cameras leaves one toast, not three. */
@@ -1824,7 +1879,7 @@ export class App {
         press.held = true;
         if (this.leadFollowActive || this.catView.mode === 'cab') press.rear = true;
         // The snowcat's cameras are its own: holding the stick there never changes the Lead's.
-        else if (!this.catCameraOwned && this.leadCamera !== 'follow' && this.dogFollowAvailable) this.setLeadCamera('follow');
+        else if (!this.catCameraOwned && !onTheSnow(this.leadCamera) && this.dogFollowAvailable) this.setLeadCamera('follow');
       }
     }
     if (this.modal || paused || this.padHud) {
@@ -3138,6 +3193,11 @@ export class App {
         this.keys.add(e.code);
         return;
       }
+    }
+    // O: goggles up or down, whoever is being played, for the Lead's own.
+    if (e.code === 'KeyO' && !this.modal && !this.title) {
+      this.flipGoggles();
+      return;
     }
     if (e.code === 'KeyK' && this.view === 'field' && !this.modal) {
       this.toggleLeadView();

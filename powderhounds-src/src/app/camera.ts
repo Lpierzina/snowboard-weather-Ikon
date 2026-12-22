@@ -776,24 +776,26 @@ export function leanWithLook(auto: Vec, look: Pick<FieldLook, 'x' | 'y'>, room: 
 // The Lead's field cameras
 // ---------------------------------------------------------------------------
 //
-// Three ways of seeing the Lead out on the snow, stepped through with one button:
+// Four ways of seeing the Lead out on the snow, stepped through with one button, in this order:
 //
-//   follow    Third-Person Follow: down on the snow behind the Lead, drawn in the mountain's own relief.
+//   follow    Third-Person Follow: down on the snow behind the Lead, drawn in the mountain's own relief. The default.
 //   elevated  Elevated Guided View: from above, north up, looking ahead of a rider and easing back with speed.
 //   tactical  Tactical Top-Down: from above, north up, fixed on the Lead and pulled back to show the ground round them.
+//   first     First-Person: from the Lead's own eyes, through their goggles, in the same 3-D picture as follow.
 //
 // The settings keep two older fields and this reads the mode out of them, so everything that already asks "is the
 // follow camera wanted" or "does the field camera look ahead" goes on asking the same question.
 
-export type LeadCameraMode = 'follow' | 'elevated' | 'tactical';
+export type LeadCameraMode = 'follow' | 'elevated' | 'tactical' | 'first';
 
-/** The order one button steps through them. */
-export const LEAD_CAMERAS: readonly LeadCameraMode[] = ['follow', 'elevated', 'tactical'];
+/** The order one button steps through them: Third-Person, then the two from above, then First-Person. */
+export const LEAD_CAMERAS: readonly LeadCameraMode[] = ['follow', 'elevated', 'tactical', 'first'];
 
 export const LEAD_CAMERA_NAME: Record<LeadCameraMode, string> = {
   follow: 'Third-Person Follow',
   elevated: 'Elevated Guided View',
   tactical: 'Tactical Top-Down',
+  first: 'First-Person',
 };
 
 /** A line about each for the toast, the settings and the help. */
@@ -801,26 +803,35 @@ export const LEAD_CAMERA_NOTE: Record<LeadCameraMode, string> = {
   follow: 'Behind the Lead, down on the snow',
   elevated: 'From above, looking ahead as you ride',
   tactical: 'From above, north up, pulled back',
+  first: 'Through your own goggles',
 };
+
+/** The two of the Lead's cameras drawn down on the snow in 3-D: behind them, and from their own eyes. */
+export function onTheSnow(mode: LeadCameraMode): boolean {
+  return mode === 'follow' || mode === 'first';
+}
 
 /** How far the tactical camera pulls back from the field view's own zoom. */
 export const TACTICAL_ZOOM = 0.78;
 
 /** The part of the game's settings that says which camera the Lead has. */
 export interface LeadCameraSettings {
-  leadView: 'elevated' | 'follow';
+  leadView: 'elevated' | 'follow' | 'first';
   camera: FieldCameraMode;
   /** True once the player has picked a camera themselves. Until then the camera is whatever the game opens on. */
   cameraChosen: boolean;
 }
 
 export function leadCameraOf(s: Pick<LeadCameraSettings, 'leadView' | 'camera'>): LeadCameraMode {
-  return s.leadView === 'follow' ? 'follow' : s.camera === 'classic' ? 'tactical' : 'elevated';
+  return s.leadView === 'follow' || s.leadView === 'first' ? s.leadView : s.camera === 'classic' ? 'tactical' : 'elevated';
 }
 
-/** The settings that make `mode` the camera, as a choice the player made. Follow leaves the view from above as it was, for where it stands in. */
+/**
+ * The settings that make `mode` the camera, as a choice the player made. Follow and First-Person leave the view from
+ * above as it was, for where it stands in.
+ */
 export function leadCameraPatch(mode: LeadCameraMode): Partial<LeadCameraSettings> & { cameraChosen: true } {
-  if (mode === 'follow') return { leadView: 'follow', cameraChosen: true };
+  if (mode === 'follow' || mode === 'first') return { leadView: mode, cameraChosen: true };
   return { leadView: 'elevated', camera: mode === 'tactical' ? 'classic' : 'cinematic', cameraChosen: true };
 }
 
@@ -835,8 +846,8 @@ export function leadCameraPatch(mode: LeadCameraMode): Partial<LeadCameraSetting
 export function savedLeadCamera(saved: { leadView?: unknown; camera?: unknown; cameraChosen?: unknown } | null | undefined): LeadCameraSettings {
   const camera: FieldCameraMode = saved?.camera === 'classic' ? 'classic' : 'cinematic';
   const view = saved?.leadView;
-  if (saved?.cameraChosen === true && (view === 'follow' || view === 'elevated')) return { leadView: view, camera, cameraChosen: true };
-  if (view === 'follow') return { leadView: 'follow', camera, cameraChosen: true };
+  if (saved?.cameraChosen === true && (view === 'follow' || view === 'elevated' || view === 'first')) return { leadView: view, camera, cameraChosen: true };
+  if (view === 'follow' || view === 'first') return { leadView: view, camera, cameraChosen: true };
   if (camera === 'classic') return { leadView: 'elevated', camera, cameraChosen: true };
   return { leadView: 'follow', camera, cameraChosen: false };
 }
@@ -854,14 +865,14 @@ export interface LeadCameraSupport {
  */
 export function resolveLeadCamera(s: LeadCameraSettings, support: LeadCameraSupport): LeadCameraMode {
   const mode = leadCameraOf(s);
-  if (mode !== 'follow') return mode;
-  if (support.available && (s.cameraChosen || !support.software)) return 'follow';
+  if (!onTheSnow(mode)) return mode;
+  if (support.available && (s.cameraChosen || !support.software)) return mode;
   return s.camera === 'classic' ? 'tactical' : 'elevated';
 }
 
-/** The camera after this one. Third-Person Follow is stepped over where it cannot be drawn. */
+/** The camera after this one. Third-Person Follow and First-Person are stepped over where they cannot be drawn. */
 export function nextLeadCamera(mode: LeadCameraMode, followAvailable = true): LeadCameraMode {
-  const order = followAvailable ? LEAD_CAMERAS : LEAD_CAMERAS.filter((m) => m !== 'follow');
+  const order = followAvailable ? LEAD_CAMERAS : LEAD_CAMERAS.filter((m) => !onTheSnow(m));
   return order[(order.indexOf(mode) + 1) % order.length];
 }
 

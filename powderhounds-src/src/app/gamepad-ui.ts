@@ -124,6 +124,23 @@ export function rowNeighbour(boxes: readonly Box[], from: number, dir: -1 | 1): 
   return best;
 }
 
+/**
+ * Up or down from control `from`: the next control in order, stepping over the rest of a radio group laid out as one
+ * row and onto the checked option of the next such row, so each row is one stop, as it is one Tab stop. `group[i]`
+ * names the row control i is in, null for none; `checked[i]` is whether it is its row's checked option. The index may
+ * fall off either end, for the caller to run round.
+ */
+export function stepOverRows(group: readonly (string | null)[], checked: readonly boolean[], from: number, step: 1 | -1): number {
+  let to = from + step;
+  const own = group[from];
+  if (own !== null && own !== undefined) while (to >= 0 && to < group.length && group[to] === own) to += step;
+  if (to < 0 || to >= group.length) return to;
+  const land = group[to];
+  if (land === null || land === undefined) return to;
+  const at = checked.findIndex((on, k) => on && group[k] === land);
+  return at >= 0 ? at : to;
+}
+
 /** A slider's value one step along, kept on the step grid, inside the range and free of floating-point dust. */
 export function stepValue(value: number, min: number, max: number, step: number, dir: -1 | 1): number {
   const size = step > 0 ? step : (max - min) / 20 || 1;
@@ -206,6 +223,25 @@ function scrollerOf(el: Element, root: Element): HTMLElement | null {
     if (p === root) break;
   }
   return null;
+}
+
+/**
+ * For each control, the radio group it is an option of when that group is laid out as one row (the title screen's
+ * Lead cards and kit rows), by a name of its own; null otherwise. A group stacked down the page is left as it is.
+ */
+function radioRows(controls: readonly HTMLElement[]): (string | null)[] {
+  const names = new Map<Element, string | null>();
+  return controls.map((el) => {
+    if (el.getAttribute('role') !== 'radio') return null;
+    const group = el.closest('[role="radiogroup"]');
+    if (!group) return null;
+    if (!names.has(group)) {
+      const boxes = controls.filter((c) => c.getAttribute('role') === 'radio' && c.closest('[role="radiogroup"]') === group).map(boxOf);
+      const one = boxes.every((b) => Math.min(b.bottom, boxes[0].bottom) - Math.max(b.top, boxes[0].top) >= 0.5 * Math.min(b.bottom - b.top, boxes[0].bottom - boxes[0].top));
+      names.set(group, one ? `row${names.size}` : null);
+    }
+    return names.get(group) ?? null;
+  });
 }
 
 function usable(el: HTMLElement): boolean {
@@ -326,7 +362,7 @@ export class PadNavigator {
       return true;
     }
     const sheet = scrollerOf(from, root);
-    const to = i + step;
+    const to = stepOverRows(radioRows(controls), controls.map((el) => el.getAttribute('aria-checked') === 'true'), i, step);
     if (to < 0 || to >= controls.length) {
       if (this.page(sheet ?? this.widest(root), step)) return true;
       this.focus(controls, wrapIndex(controls.length, i, step), root);

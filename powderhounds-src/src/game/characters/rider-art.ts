@@ -1209,7 +1209,7 @@ function drawNose(c: CanvasRenderingContext2D, jobs: Job[], rig: Rig, o: Outfit)
 
 /**
  * The patrol's goggles, a piece of their own standing off the face, not painted on it: a thick dark frame, a big lens
- * curved round from temple to temple, tinted as Settings have it (a mirror, smoke or photochromic), its rim, the
+ * curved round from temple to temple, tinted as Settings have it (a mirror, smoke, photochromic or ice blue), its rim, the
  * notch over the nose and the light across it. Down over the eyes, or pushed up on the front of the helmet. The strap round
  * the back is on the helmet (drawFace). Five straight pieces, temple, side, front, side, temple, each a short bar
  * round the head's own section at that height, so they wrap it whichever way it is turned.

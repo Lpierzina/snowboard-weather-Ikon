@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONTROL_RELATCH, ControlFrame, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_FOLLOW, LeadFollowRig, NORTH_UP, carveSide, leadCameraOf, leadCameraPatch,
-  nextLeadCamera, resolveLeadCamera, savedLeadCamera, steerToWorld, wrapAngle,
+  nextLeadCamera, onTheSnow, resolveLeadCamera, savedLeadCamera, steerToWorld, wrapAngle,
 } from '../src/app/camera';
 import type { LeadFollowInput, LeadTravel } from '../src/app/camera';
 import { gamepadSettings } from '../src/app/gamepad';
@@ -14,18 +14,32 @@ const SOFTWARE = { available: true, software: true };
 const NONE = { available: false, software: false };
 const unit = (angle: number) => ({ x: Math.cos(angle), y: Math.sin(angle) });
 
-describe("The Lead's three cameras", () => {
-  it('steps Follow, Elevated, Tactical and round again, and names each', () => {
-    expect(LEAD_CAMERAS).toEqual(['follow', 'elevated', 'tactical']);
+describe("The Lead's four cameras", () => {
+  it('steps Third-Person, the two from above, First-Person and round again, and names each', () => {
+    expect(LEAD_CAMERAS).toEqual(['follow', 'elevated', 'tactical', 'first']);
     expect(nextLeadCamera('follow')).toBe('elevated');
     expect(nextLeadCamera('elevated')).toBe('tactical');
-    expect(nextLeadCamera('tactical')).toBe('follow');
-    expect(LEAD_CAMERA_NAME).toEqual({ follow: 'Third-Person Follow', elevated: 'Elevated Guided View', tactical: 'Tactical Top-Down' });
+    expect(nextLeadCamera('tactical')).toBe('first');
+    expect(nextLeadCamera('first')).toBe('follow');
+    expect(LEAD_CAMERA_NAME).toEqual({ follow: 'Third-Person Follow', elevated: 'Elevated Guided View', tactical: 'Tactical Top-Down', first: 'First-Person' });
   });
 
-  it('steps over Third-Person Follow where it cannot be drawn', () => {
+  it('steps over Third-Person Follow and First-Person where they cannot be drawn', () => {
     expect(nextLeadCamera('elevated', false)).toBe('tactical');
     expect(nextLeadCamera('tactical', false)).toBe('elevated');
+    expect(nextLeadCamera('first', false)).toBe('elevated');
+  });
+
+  it('draws First-Person in the same 3-D picture as Third-Person, and stands a view from above in for it the same way', () => {
+    expect(onTheSnow('follow')).toBe(true);
+    expect(onTheSnow('first')).toBe(true);
+    expect(onTheSnow('elevated')).toBe(false);
+    expect(onTheSnow('tactical')).toBe(false);
+    const first = savedLeadCamera({ leadView: 'first', camera: 'classic' });
+    expect(first).toEqual({ leadView: 'first', camera: 'classic', cameraChosen: true });
+    expect(resolveLeadCamera(first, HARDWARE)).toBe('first');
+    expect(resolveLeadCamera(first, NONE)).toBe('tactical');
+    expect(leadCameraPatch('first')).toEqual({ leadView: 'first', cameraChosen: true });
   });
 
   it('reads the mode out of the two settings older saves already hold, and writes it back as a choice', () => {
@@ -37,8 +51,9 @@ describe("The Lead's three cameras", () => {
       expect(patch.cameraChosen).toBe(true);
       expect(leadCameraOf({ leadView: 'elevated', camera: 'cinematic', ...patch })).toBe(mode);
     }
-    // Picking follow leaves the view from above as it was, for where it has to stand in.
+    // Picking follow or First-Person leaves the view from above as it was, for where it has to stand in.
     expect(leadCameraPatch('follow')).not.toHaveProperty('camera');
+    expect(leadCameraPatch('first')).not.toHaveProperty('camera');
   });
 
   it('opens a new game on Third-Person Follow', () => {

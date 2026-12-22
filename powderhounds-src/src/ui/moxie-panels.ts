@@ -120,7 +120,7 @@ const KEY_HINTS: readonly (readonly [string, string, string])[] = [
   ['E', 'X', 'Investigate'],
   ['B', 'Y', 'Bark'],
   ['Esc', 'B', 'Sit · in the air: Roll'],
-  ['V', 'RB', 'Camera'],
+  ['V', 'RB', 'Camera: behind, above, her eyes'],
   ['PgUp/PgDn', 'RS', 'Look up / down'],
 ];
 
@@ -234,7 +234,7 @@ export function moxieCommandsOverlay(app: App): string {
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="pad-commands"><div class="sheet sheet--narrow">
     <h2 id="pad-commands">Moxie commands</h2>
     <p>${h ? `${h.withGroup} with group · ${h.separated} separated · ${h.awaitingRescue} needing assistance · ${h.total} total<br>` : ''}${c.leadStatus ? `Lead: ${esc(c.leadStatus)}` : 'The Lead is carrying on without you.'}</p>
-    <div class="sheet__row">${sheetButton('switch', 'Switch to the Lead', app.checkSwitch() ?? 'Or hold D-pad Left')}${sheetButton('dog-camera', c.camera === 'follow' ? 'Tactical camera' : 'Follow camera', c.camera === 'follow' ? 'From above, north up' : 'Behind Moxie')}</div>
+    <div class="sheet__row">${sheetButton('switch', 'Switch to the Lead', app.checkSwitch() ?? 'Or hold D-pad Left')}${sheetButton('dog-camera', c.camera === 'tactical' ? "Moxie's eyes" : app.settings.moxieEyes ? 'Follow camera' : 'Tactical camera', c.camera === 'tactical' ? 'First-Person, her nose in front' : app.settings.moxieEyes ? 'Behind Moxie' : 'From above, north up')}</div>
     <h3>Moxie</h3>
     <div class="sheet__row">${sheetButton('dog-bark', next ? 'Bark to continue' : 'Bark', next ?? 'Tell the Lead')}${sheetButton('dog-sit', c.moxie.digProgress > 0 ? 'Stop pawing' : c.moxie.gait === 'sit' ? 'Stand' : 'Sit')}</div>
     <p class="sheet__note">When everyone is gathered, bark to ask the Lead to continue on the approved route. Patrol tools and rescue decisions still need the Lead.</p>

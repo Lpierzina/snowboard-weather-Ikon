@@ -12,7 +12,7 @@ import type { Vec } from '../sim/geometry';
 import { AID_UNLOAD, EVAC } from '../sim/evacuation';
 import { CAT_HULL } from '../sim/snowcat-ground';
 import { approach, clamp, dist, normalize, pointAlong, pointInPolygon, polygonBounds, polylineLength, sub } from '../sim/geometry';
-import { leanWithLook, LookRig, TACTICAL_ZOOM, tourAlerting, type SnowcatCameraMode } from '../app/camera';
+import { leanWithLook, LookRig, onTheSnow, TACTICAL_ZOOM, tourAlerting, type SnowcatCameraMode } from '../app/camera';
 import { catMotion } from '../app/cat-drive';
 import { droneAirborne } from '../sim/drone';
 import { findLiftRider, liftAccepting, liftPosition, liftStatusWord, LIFTS, unloadPosition } from '../sim/lifts';
@@ -61,6 +61,17 @@ import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
+import { EYES, blendAngle, easeLook, eyeShot, type EyeShot, type EyesOf } from './chase/eyes';
+import { GOGGLE_SCAN, goggleMarks, type GoggleMark } from './chase/goggle-marks';
+import { dogSense, type SenseMark } from './chase/dog-sense';
+import { bareEyes, bareEyesLook, drawBareEyes, drawDogEyes, drawGoggles, easeBareEyes, type LensFrame, type Projected } from './chase/goggle-view';
+import { activeTerrain } from '../sim/region';
+import { NATURAL_FEATURES, type NaturalFeature } from '../sim/natural-features';
+import { cliffsHere } from '../sim/wild-hazards';
+import { CLEAN_IMPACT, forecastFlight } from '../sim/heli-freeride';
+import { TITAN_FINISH, titanWellsNear } from '../sim/titan-mountain';
+import { TITAN_DAY } from '../sim/titan-day';
+import { kmh } from '../sim/units';
 import { HeliShot } from './chase/heli-shot';
 import { LiftShot } from './chase/lift-shot';
 import { CAB_LAMP_REACH, lampFor, lensGlare, nightDaylight, rescueDaylight, rescueSight, rescueSnow, rescueVeil, catBlow, catSnow, catVeil, tomasDaylight, type Daylight } from './chase/daylight';
@@ -88,7 +99,7 @@ import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
 import { CABIN_FIGURE, SNOWCAT, cabinCast, snowcatPoint, wiperSweep, type SnowcatPose } from './chase/snowcat';
 import type { MapMachines } from './terrain3d/vehicles';
 import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses';
-import { setLensLight } from './characters/appearance';
+import { lensView, setLensLight } from './characters/appearance';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
 import { dogTrickProgress } from '../sim/dog-tricks';
@@ -636,6 +647,30 @@ export class WorldScene extends Phaser.Scene {
   private replayBounce = -1;
   /** The Lead's tumble, as drawn this frame: how far over, which way, and how high off the snow. */
   private leadTumbleNow: { axis: { x: number; y: number }; turn: number; lie: { x: number; y: number } | null; lift: number } | null = null;
+  /**
+   * First-Person: whose eyes the follow camera is at this frame, the Lead's or Moxie's, or null for the camera behind.
+   * Their own figure is left out of the picture while it is (their shadow stays on the snow), and the overlay draws
+   * what they see of themselves: ski or board tips and the goggles' frame, or her nose.
+   */
+  private eyesOf: EyesOf | null = null;
+  /** Which way those eyes look, eased round as a head turns. Null starts it from where it is wanted. */
+  private eyeYaw: number | null = null;
+  /** The shot the eyes had this frame, for the overlay and a check from outside. */
+  private eyeNow: EyeShot | null = null;
+  /** Over the picture: the lens's colour, the smear of bare eyes in the wind, and the canvas the lens is drawn on. */
+  private eyesTint: HTMLDivElement | null = null;
+  private eyesBlur: HTMLDivElement | null = null;
+  private eyesCanvas: HTMLCanvasElement | null = null;
+  /** 0..1 eased: how hard bare eyes are finding it; and the flakes striking them. */
+  private bareStrength = 0;
+  private bareFlakes: { x: number; y: number; r: number; age: number; life: number }[] = [];
+  /** What the goggles or her nose have picked out, looked for again a few times a second, and when it was last. */
+  private lensMarks: GoggleMark[] = [];
+  private senseMarks: SenseMark[] = [];
+  private lensGuides: SenseMark[] = [];
+  private marksAt = -Infinity;
+  /** The forecast of a landing off a lip at a speed, kept: the same jump at the same speed lands the same way. */
+  private landsAt = new Map<string, boolean>();
   /** Titan Mountain's air round whoever the picture is on, worked out once a frame (see titanAirNow). */
   private titanAirAt: { t: number; air: TitanAir } | null = null;
   /** Moxie on the back of the sled: how far she is leaning with it now (dog-ride.ts), and the speed it was last seen at. */
@@ -1232,7 +1267,7 @@ export class WorldScene extends Phaser.Scene {
     const scene = this.app.heli?.hd.titan?.scene;
     if (scene && titanSceneShot(scene.id) && this.app.view === 'field') return 'titan';
     // At the foot, while Moxie runs back down the mountain to the Lead, the camera runs with her.
-    if (this.app.heli?.hd.titan?.regroup && this.app.view === 'field' && this.app.leadCamera === 'follow') return 'moxie';
+    if (this.app.heli?.hd.titan?.regroup && this.app.view === 'field' && onTheSnow(this.app.leadCamera)) return 'moxie';
     // Aboard the helicopter nobody is on the snow: the 3D camera rides with the aircraft, outside it or in the front
     // seat, as the flight camera says. The tactical flight camera is the field view following it from above, and so
     // is the moment between the two mountains, while the aircraft is on neither.
@@ -1254,7 +1289,7 @@ export class WorldScene extends Phaser.Scene {
     const chair = this.leadTransit?.id === 'summit-express' ? this.leadTransit.passenger : null;
     const chairView = !!s.dayOff && !!chair && chair.elapsed > 1.2;
     if (s.dayOff && !chair && s.dayOff.stage === 'base' && dist(s.player.pos, LIFTS['summit-express'].base) < 100) return null;
-    return this.app.leadCamera === 'follow' && (!this.leadTransit?.passenger || chairView) ? 'lead' : null;
+    return onTheSnow(this.app.leadCamera) && (!this.leadTransit?.passenger || chairView) ? 'lead' : null;
   }
 
   /** The follow camera is in the picture this frame, wholly or on its way in or out. */
@@ -1666,7 +1701,33 @@ export class WorldScene extends Phaser.Scene {
       const onRiver = driving && s.heliDrop?.region === 'river';
       this.underRoof = onRiver ? underRoof(p.pos.x, p.pos.y) : 0;
       this.nearRoof += ((onRiver ? nearRoof(p.pos.x, p.pos.y) : 0) - this.nearRoof) * (1 - Math.exp(-dt * 9));
-      chase.rig.step({
+      // First-Person: the lens at the eyes of whoever is played, on foot, skis or a board, or Moxie on her own feet.
+      // Not on a machine or a chair, not with the saw, and not down in a crash, which the camera behind films.
+      const eyes: EyesOf | null = lead && !outside && !chair && !driving && want === 'lead' && app.leadCamera === 'first' && !this.leadTumbleNow && !(p.ride?.down ?? 0) ? 'lead'
+        : played && !lead && want === 'moxie' && app.settings.moxieEyes && c.camera === 'follow' && !m.aboard ? 'moxie' : null;
+      if (eyes !== this.eyesOf) this.eyeYaw = null;
+      this.eyesOf = eyes;
+      if (eyes) {
+        const rideHeading = p.ride && p.mode === 'ski' && !p.hike ? p.ride.heading : null;
+        const wantYaw = eyes === 'moxie' ? d.heading + d.cameraYaw
+          : (rideHeading !== null ? blendAngle(rideHeading, view.yaw, EYES.lead.toFall) : view.yaw) + view.orbit;
+        this.eyeYaw = this.eyeYaw === null || reduced ? wantYaw : easeLook(this.eyeYaw, wantYaw, dt);
+        const shot = eyeShot({
+          who: eyes, x: eyes === 'lead' ? p.pos.x : m.pos.x, y: eyes === 'lead' ? p.pos.y : m.pos.y, ground: chase.ground,
+          yaw: this.eyeYaw, tilt: eyes === 'lead' ? -view.pitch : d.cameraPitch ?? 0,
+          air: eyes === 'lead' ? riding?.air?.height ?? 0 : Math.max(0, dogJump),
+          tuck: eyes === 'lead' ? riding?.tuck ?? 0 : 0, lean: eyes === 'lead' ? p.ride?.lean ?? 0 : 0,
+          speed, time: this.animT, reduced,
+        });
+        this.eyeNow = shot;
+        chase.rig.seat({
+          width: this.scale.width, height: this.scale.height, clear: app.clear,
+          eye: shot.eye, forward: shot.forward, up: shot.up, yaw: 0, pitch: 0, rest: 0, fov: shot.fov, far: shot.far,
+        });
+      } else {
+        this.eyeNow = null;
+      }
+      if (!eyes) chase.rig.step({
         dt,
         width: this.scale.width,
         height: this.scale.height,
@@ -1723,7 +1784,11 @@ export class WorldScene extends Phaser.Scene {
         return projected.x > rig.width ? 'right' : 'ahead';
       }) : '';
       this.chaseRigMs = performance.now() - rigStart;
-    } else chase?.rig.snap();
+    } else {
+      chase?.rig.snap();
+      this.eyesOf = null;
+      this.eyeNow = null;
+    }
     const on = this.chasing;
     // The view from outside the snowcat is Third-Person Follow on the machine: the right stick orbits it, a look
     // behind looks behind, and what the hands hold is read against it, all as they are for the Lead on foot.
@@ -1737,7 +1802,7 @@ export class WorldScene extends Phaser.Scene {
       : s.player.mode === 'snowcat' ? (want !== 'cat' ? ''
         : !chase && this.chaseBuilder ? "Preparing the snowcat's camera…"
         : held ? 'No room for the camera outside the snowcat here: it is back as soon as there is.' : '')
-      : app.leadCamera !== 'follow' || want === 'heli' || want === 'replay' || want === 'titan' ? ''
+      : !onTheSnow(app.leadCamera) || want === 'heli' || want === 'replay' || want === 'titan' ? ''
       : want !== 'lead' ? (s.dayOff || s.phase === 'briefing' || s.phase === 'debrief' || this.chaseFailed ? '' : 'Riding along: the follow camera is back when you step off.')
       : !chase && this.chaseBuilder ? 'Preparing the follow camera…'
       : held ? 'No room for the follow camera here: it is back as soon as there is.' : '';
@@ -1911,7 +1976,7 @@ export class WorldScene extends Phaser.Scene {
     // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
     // In the back of the snowcat she is drawn where the machine has her (below), not where the map has her.
     // Not in a replay of the Lead: she is wherever she is now, not where she was then.
-    const solid = !this.cabinAboard && !this.titanCast?.dog && !replayed && (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites;
+    const solid = !this.cabinAboard && !this.titanCast?.dog && !replayed && (!m.aboard || sledDog) && !app.heli?.hd.moxieAboard && dist(at, m.pos) < CHASE.sprites && this.eyesOf !== 'moxie';
     // Over the snow in a leap, or under it (negative) in a dive: the solid dog is drawn there, and the snow hides her.
     const jump = m.height ?? (played ? d.jumpHeight : 0);
     const rideDt = s.paused ? 0 : Math.min(0.1, this.game.loop.delta / 1000);
@@ -2267,6 +2332,8 @@ export class WorldScene extends Phaser.Scene {
       }
       if (this.flat.has(obj) || this.solidArt.has(obj) || meshed.has(obj) || stood.has(obj) || this.titanHidden.has(obj)) continue;
       if (solidDog && (obj === this.moxie || obj === this.dogShadow)) continue;
+      // From their own eyes nobody sees themselves: only their shadow on the snow.
+      if ((this.eyesOf === 'lead' && (obj === this.player || obj === this.playerShadow)) || (this.eyesOf === 'moxie' && (obj === this.moxie || obj === this.dogShadow))) continue;
       if (obj !== this.snowmobile && obj !== this.player && obj !== this.playerShadow && this.machineSprite(obj, this.vehiclePoser.poses.solid, false)) continue;
       if (solidSled === 'parked' && obj === this.snowmobile ||
           solidSled === 'ridden' && (obj === this.player || obj === this.playerShadow)) continue;
@@ -2440,13 +2507,13 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; close: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean }) | null {
+  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; close: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean; eyes?: EyesOf | null; eye?: { at: number[]; pitch: number; roll: number; fov: number } | null }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
     const vehicles = chase.renderer.vehicles;
     const sled = { ...vehicles.stats, drawCalls: vehicles.shown.reduce((n, { mesh }) => n + Number(mesh.opaque > 0) + Number(mesh.count > mesh.opaque), 0) };
-    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, sawEye: this.sawEye?.eye ?? null, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, close: rig.closeness, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed };
+    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, sawEye: this.sawEye?.eye ?? null, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, close: rig.closeness, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed, eyes: this.eyesOf, eye: this.eyeNow ? { at: this.eyeNow.eye.map((v) => Math.round(v * 10) / 10), pitch: this.eyeNow.pitch, roll: this.eyeNow.roll, fov: this.eyeNow.fov } : null };
   }
 
   /**
@@ -2852,6 +2919,26 @@ export class WorldScene extends Phaser.Scene {
     this.game.canvas.parentElement?.appendChild(rush);
     this.speedCanvas = rush;
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { rush.remove(); this.speedCanvas = null; });
+    // First-Person and bare eyes: the lens's colour multiplied over the picture, the smear of wind and snow in eyes with
+    // nothing over them, and the lens itself, in that order, over the snow streaming past and under the HUD.
+    const tint = document.createElement('div');
+    tint.className = 'terrain3d eyes-tint';
+    Object.assign(tint.style, { position: 'absolute', inset: '0', pointerEvents: 'none', display: 'none', mixBlendMode: 'multiply' });
+    const blur = document.createElement('div');
+    blur.className = 'terrain3d eyes-blur';
+    Object.assign(blur.style, { position: 'absolute', inset: '0', pointerEvents: 'none', display: 'none' });
+    const lens = document.createElement('canvas');
+    lens.className = 'terrain3d eyes-lens';
+    Object.assign(lens.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', display: 'none' });
+    for (const layer of [tint, blur, lens]) this.game.canvas.parentElement?.appendChild(layer);
+    this.eyesTint = tint;
+    this.eyesBlur = blur;
+    this.eyesCanvas = lens;
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      for (const layer of [tint, blur, lens]) layer.remove();
+      this.eyesTint = this.eyesBlur = null;
+      this.eyesCanvas = null;
+    });
     // A replay is framed as one: bars top and bottom, and what it is in the corner.
     const tag = document.createElement('div');
     tag.className = 'replay-frame';
@@ -6678,6 +6765,7 @@ export class WorldScene extends Phaser.Scene {
       ? (catNight ? catVeil(point.storm.k, this.catSeated) : rescueVeil(point.storm.k)) * (1 - map) : 0;
     this.drawFlurry(Math.max(this.stepFlurry(dt), blown), dt, reduced);
     this.drawSpeedSnow(dt, reduced);
+    this.drawEyes(dt, reduced);
     this.drawNight(map);
   }
 
@@ -6809,6 +6897,174 @@ export class WorldScene extends Phaser.Scene {
     const accel = skiRide ? Math.max(0, this.app.rideHud.accel) : road?.accel ?? 0;
     this.speedSnow.step(s.paused ? 0 : dt, { pace, accel, off, show: this.speedShow, reduced });
     this.speedSnow.draw(c, w, h);
+  }
+
+  /**
+   * What the Lead and Moxie see of their own faces. With the goggles up and riding, in any camera, the wind and snow
+   * get in the Lead's eyes: the picture smears and goes white, worse the faster, the windier and the snowier. In
+   * First-Person the Lead looks through the lens they picked, its colour over everything, with what it picks out on
+   * it and the speed at its foot; with the goggles up there is no lens, only bare eyes. Moxie sees her nose, and what
+   * her nose has.
+   */
+  private drawEyes(dt: number, reduced: boolean): void {
+    const tint = this.eyesTint;
+    const blur = this.eyesBlur;
+    const canvas = this.eyesCanvas;
+    if (!tint || !blur || !canvas) return;
+    const app = this.app;
+    const s = app.sim.state;
+    const hd = app.heli?.hd;
+    const live = !app.title && app.view === 'field' && s.phase !== 'debrief' && s.phase !== 'briefing' && !this.replaying && !hd?.titan?.scene && !hd?.cat?.scene && !hd?.road?.scene;
+    const p = s.player;
+    const motion = s.snowmobile.motion;
+    const skiing = p.mode === 'ski' && !p.hike && !!p.ride && p.ride.speed > 4;
+    const sledding = p.mode === 'snowmobile' && !!motion && Math.abs(motion.forward) > 4;
+    const speed = skiing ? p.ride!.speed : sledding ? Math.abs(motion!.forward) : 0;
+    const air = this.titanAirNow(p.pos);
+    const goggles = app.settings.goggles;
+    const want = live && s.control.owner !== 'moxie' ? bareEyes({
+      up: goggles === 'off', riding: skiing || sledding, speed,
+      windKmh: air?.windKmh ?? s.weather.windKmh + (s.weather.gustKmh ?? 0), snow: clamp(s.weather.snowRate * (air?.snow ?? 1), 0, 1),
+    }) : 0;
+    // Moxie played, or no field view, the Lead's eyes are nobody's to see through.
+    if (!s.paused) this.bareStrength = live && s.control.owner !== 'moxie' ? easeBareEyes(this.bareStrength, want, dt) : 0;
+    app.bareEyes = this.bareStrength;
+    const look = bareEyesLook(this.bareStrength);
+    const blurOn = look.blur > 0;
+    if ((blur.style.display !== 'none') !== blurOn) blur.style.display = blurOn ? 'block' : 'none';
+    if (blurOn) {
+      const filter = `blur(${look.blur.toFixed(1)}px)`;
+      blur.style.backdropFilter = filter;
+      blur.style.setProperty('-webkit-backdrop-filter', filter);
+      blur.style.background = `rgba(242,247,255,${look.haze.toFixed(3)})`;
+    }
+
+    const fade = this.chasing ? this.chaseMix : 0;
+    const eyes = live && fade > 0.02 ? this.eyesOf : null;
+    // Down over the eyes: always, or on Auto with skis or a board on. Up, there is no lens to look through.
+    const down = goggles === 'on' || (goggles === 'auto' && p.mode === 'ski' && !p.hike);
+    const lensOn = eyes === 'lead' && down;
+    app.eyesView = eyes === 'lead' ? (lensOn ? 'goggles' : 'bare') : eyes === 'moxie' ? 'dog' : null;
+    if ((tint.style.display !== 'none') !== lensOn) tint.style.display = lensOn ? 'block' : 'none';
+    if (lensOn) {
+      tint.style.background = lensView(app.settings.lens).multiply;
+      tint.style.opacity = (0.72 * fade).toFixed(3);
+    }
+
+    const drawn = !!eyes || this.bareStrength > 0.01;
+    if ((canvas.style.display !== 'none') !== drawn) canvas.style.display = drawn ? 'block' : 'none';
+    if (!drawn) return;
+    const scale = Math.min(1.5, window.devicePixelRatio || 1);
+    const w = Math.max(240, Math.round(this.scale.width * scale));
+    const h = Math.max(150, Math.round(this.scale.height * scale));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const c = canvas.getContext('2d');
+    if (!c) return;
+    c.clearRect(0, 0, w, h);
+    // Bare eyes first, under whatever else is on them: flakes striking at the speed the Lead is going.
+    if (this.bareStrength > 0.01) {
+      if (!s.paused && !reduced) this.stepBareFlakes(dt, speed);
+      drawBareEyes(c, w, h, this.bareStrength, this.bareFlakes, reduced);
+    }
+    const chase = this.chase;
+    if (!eyes || !chase) return;
+    if (app.now - this.marksAt > 0.12) {
+      this.marksAt = app.now;
+      this.lookAround(eyes);
+    }
+    const rig = chase.rig;
+    const k = w / Math.max(1, rig.width);
+    const out: Projected = { x: 0, y: 0, depth: 0, visible: false };
+    const frame: LensFrame = {
+      width: w, height: h, scale, time: this.animT, reduced,
+      project: (x, y, over) => {
+        const q = rig.project(x, y, chase.ground(x, y) + over);
+        out.x = q.x * k; out.y = q.y * k; out.depth = q.depth; out.visible = q.visible;
+        return out;
+      },
+    };
+    if (eyes === 'moxie') drawDogEyes(c, frame, this.senseMarks, fade);
+    else if (lensOn) {
+      const ride = p.ride;
+      const note = !ride ? '' : ride.air ? 'AIR' : app.rideHud.accel > 0 && ride.speed > 60 ? '' : '';
+      drawGoggles(c, frame, this.lensMarks, lensView(app.settings.lens).multiply, fade, this.lensGuides, { kmh: kmh(ride?.speed ?? 0), note });
+    }
+  }
+
+  /** The flakes striking bare eyes: more and bigger the faster the Lead goes, each melting off in a moment. */
+  private stepBareFlakes(dt: number, speed: number): void {
+    const flakes = this.bareFlakes;
+    for (let i = flakes.length - 1; i >= 0; i--) {
+      const f = flakes[i];
+      f.age += dt / f.life;
+      if (f.age >= 1) flakes.splice(i, 1);
+    }
+    const rate = (2 + 14 * this.bareStrength) * (0.4 + Math.min(1, speed / 150));
+    let n = rate * dt;
+    while (n > 0 && flakes.length < 40) {
+      if (n < 1 && Math.random() > n) break;
+      n -= 1;
+      // Mostly towards the edges of the eyes, where the wind curls round them.
+      const a = Math.random() * Math.PI * 2;
+      const r = 0.2 + 0.35 * Math.sqrt(Math.random());
+      flakes.push({ x: 0.5 + Math.cos(a) * r, y: 0.5 + Math.sin(a) * r * 0.9, r: 0.004 + 0.012 * Math.random() * (0.5 + this.bareStrength), age: 0, life: 0.25 + 0.5 * Math.random() });
+    }
+  }
+
+  /** What the goggles pick out ahead of the Lead, or what Moxie's nose has, and who each of them keeps track of. */
+  private lookAround(eyes: EyesOf): void {
+    const s = this.app.sim.state;
+    const hd = this.app.heli?.hd;
+    const terrain = activeTerrain();
+    const titan = terrain?.id === 'titan';
+    const tomasGuest = hd?.tomasDay ? hd.guests[0] : undefined;
+    const tomas = tomasGuest && tomasGuest.mode !== 'seated' && tomasGuest.mode !== 'boarding' ? tomasGuest.pos : null;
+    const bottom = titan ? TITAN_FINISH.pos : terrain?.id === 'wild' && hd?.tomasDay ? LANDING_ZONES['valley-lz'].pos : s.dayOff && !terrain ? LIFTS['summit-express'].base : null;
+    if (eyes === 'lead') {
+      const p = s.player;
+      const ride = p.ride;
+      const absorb = hd?.titan ? TITAN_DAY.absorb : 1;
+      const lands = (f: NaturalFeature, v: number): boolean => {
+        const key = `${f.id}:${Math.round(v / 2)}`;
+        let ok = this.landsAt.get(key);
+        if (ok === undefined) {
+          const flight = forecastFlight(f, v);
+          ok = !flight.blocked && flight.impact <= CLEAN_IMPACT * absorb;
+          if (this.landsAt.size > 400) this.landsAt.clear();
+          this.landsAt.set(key, ok);
+        }
+        return ok;
+      };
+      const look = this.eyeYaw ?? this.chase?.rig.viewYaw ?? 0;
+      this.lensMarks = goggleMarks({
+        at: p.pos, look, heading: ride?.heading ?? look, speed: ride?.speed ?? 0,
+        wells: titan ? titanWellsNear(p.pos, GOGGLE_SCAN.reach.well) : [],
+        debris: terrain?.debris?.() ?? [],
+        cliffs: terrain?.id === 'wild' || titan ? cliffsHere() : [],
+        features: terrain ? terrain.features : NATURAL_FEATURES,
+        lands, kmh,
+      });
+      this.lensGuides = dogSense({ at: p.pos, squirrels: [], victims: [], lead: null, tomas, bottom });
+      return;
+    }
+    const m = s.moxie;
+    const hunt = hd?.hunt;
+    const victims = hd?.point?.victims ?? [];
+    this.senseMarks = dogSense({
+      at: m.pos,
+      squirrels: (hunt?.squirrels ?? []).filter((q) => q.mode !== 'tunnel').map((q) => ({ id: q.id, pos: q.pos, treed: q.mode === 'treed', height: q.tree ? 40 * q.up * q.climbed : Math.max(0, q.height) })),
+      victims: victims.filter((v) => v.status === 'buried' && !v.car).map((v) => ({ id: v.id, pos: v.pos, showing: !!v.tell, name: v.name })),
+      lead: s.player.pos, tomas, bottom,
+    });
+  }
+
+  /** What the goggles and Moxie's nose have picked out, for a check from outside. */
+  eyesInfo(): { lens: { kind: string; label: string; far: number }[]; sense: { kind: string; label: string; far: number }[] } {
+    const brief = (m: { kind: string; label: string; far: number }) => ({ kind: m.kind, label: m.label, far: Math.round(m.far) });
+    return { lens: [...this.lensMarks, ...this.lensGuides].map(brief), sense: this.senseMarks.map(brief) };
   }
 
   /** What the snow over the road is showing, for a check from outside. */

@@ -1245,8 +1245,9 @@ const PACE_TOUCH: [string, string] = ['Slow', 'Beside Hold and Follow. Eases the
 const CONTROLLER_KEYS: [string, string][] = [
   ['Left stick / L3', 'Steer gently or carve hard; click to Walk / Hike or clip back in. Move in any direction when on foot'],
   ['Right stick', 'Turn and tip the follow camera round the Lead. It stays where you leave it, and goes back behind them by itself once you are moving. It never changes which way the left stick steers'],
-  ['R3 (click)', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. With the view turned, the first click puts it back behind the Lead'],
+  ['R3 (click)', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down, First-Person. With the view turned, the first click puts it back behind the Lead. Moxie’s camera is RB: behind her, from above, her own eyes'],
   ['R3 (hold)', 'Look behind for as long as it is held. From either view above, brings the camera down to Third-Person Follow'],
+  ['B, then Goggles', 'Goggles down, up or Auto on the go, from the field HUD. Up, the wind and snow get in your eyes'],
   ['LT / RT', 'Brake progressively / tuck: less drag where the hill is pulling, never a push of its own (the ride readout says TUCK — Reduced Drag). Zoom out / in on the Operations Map'],
   ['A / B', 'Interact (hold to dig), use a tool or confirm. With no interaction in reach, hold A to pole push (skis) or kick (board) at low speed, or tap A to jump at riding speed. The prompt bar names which before you press. B cancels or browses the field HUD'],
   ['X / Y', 'Field: Hold / Regroup; Follow Me. Map: browse HUD controls; set waypoint'],
@@ -1267,7 +1268,8 @@ export function helpOverlay(app: App): string {
   const playground = app.playground !== null;
   const keys: [string, string][] = [
     ...(playground ? [...RIDE_KEYS, ...PLAYGROUND_KEYS] : tour ? [...RIDE_KEYS, ...tourKeys, ...CONTROLS.filter(([k]) => k !== 'G' && k !== 'W A S D / arrows')] : CONTROLS),
-    ['C', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down. K goes straight to Third-Person Follow and back'],
+    ['C', 'Next camera: Third-Person Follow, Elevated Guided View, Tactical Top-Down, First-Person. K goes straight to Third-Person Follow and back. Moxie’s camera is V: behind her, from above, her own eyes'],
+    ['O', 'Goggles on the go: Down, Up, Auto. Up, the wind and snow get in your eyes, worse the faster you go'],
     ['J', 'Look behind in Third-Person Follow: tap for a glance, hold to keep looking. It never changes which way the keys steer'],
   ];
   const taps = playground
@@ -1277,7 +1279,7 @@ export function helpOverlay(app: App): string {
       : TOUCH_CONTROLS;
   // A touchscreen gets the touch controls first; the keyboard list follows only where there is a keyboard to use.
   const controls = app.controllerActive ? table(CONTROLLER_KEYS) : app.touch
-    ? `${table([...taps, ['Camera', 'Above the prompt line, out on the snow. Tap to step through Third-Person Follow, Elevated Guided View and Tactical Top-Down. Look behind is beside it in Third-Person Follow']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
+    ? `${table([...taps, ['Camera', 'Above the prompt line, out on the snow. Tap to step through Third-Person Follow, Elevated Guided View, Tactical Top-Down and First-Person. Look behind is beside it in Third-Person Follow. Goggles, beside them, puts yours down, up or on Auto']])}${app.hybrid ? `<h3>Keyboard and mouse</h3>${table(keys)}` : ''}`
     : table(keys);
   const text = (id: AbilityId): string => tourAbilityText(app, id) ?? ABILITY_INFO[id].text;
   if (playground) {
@@ -1309,6 +1311,7 @@ export function settingsOverlay(app: App): string {
   return `<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div class="sheet sheet--narrow">
     <h2 id="settings-title">Settings</h2>
     ${leadLookPicker(app)}
+    ${gearPicker(app)}
     ${gogglesPicker(app)}
     ${lensPicker(app)}
     ${toggle('sound', st.sound, 'Sound', 'Every sound cue also has a visible cue')}
@@ -1348,6 +1351,22 @@ function leadLookPicker(app: App): string {
   </div>`;
 }
 
+/** Skis or a snowboard, in Settings: the same as the title screen's Ride row. */
+function gearPicker(app: App): string {
+  const now = app.settings.gear;
+  const options = (['ski', 'board'] as const).map((kind) => button('ride-gear', kind === 'ski' ? 'Skis' : 'Snowboard', {
+    small: true,
+    selected: kind === now,
+    data: { kind },
+    hint: kind === 'ski' ? 'Quick turns, tight lines' : 'Wider arcs, deeper lean',
+  })).join('');
+  return `<div class="camera-pick" role="group" aria-labelledby="ride-title" data-key="ride-gear">
+    <b id="ride-title">Ride</b>
+    <small>What your Lead rides on every run</small>
+    <div class="camera-pick__row">${options}</div>
+  </div>`;
+}
+
 /** The patrol's goggles, in Settings: down on the move and up otherwise, or always one or the other. */
 function gogglesPicker(app: App): string {
   const now = app.settings.goggles;
@@ -1364,7 +1383,7 @@ function gogglesPicker(app: App): string {
   </div>`;
 }
 
-/** The tint of the patrol's goggle lenses, in Settings: a mirror, smoke, or photochromic. */
+/** The tint of the patrol's goggle lenses, in Settings: a mirror, smoke, photochromic or ice blue. */
 function lensPicker(app: App): string {
   const now = app.settings.lens;
   const options = LENS_TINTS.map((tint) => button('lens', LENS_NAME[tint], {
@@ -1415,6 +1434,8 @@ export function leadCameraStrip(app: App): string {
     app.leadFollowHold ? `<span role="status" data-key="lead-camera-hold">${esc(app.leadFollowHold)}</span>` : '',
     app.touch ? button('lead-camera-next', 'Camera', { small: true, hint: camera }) : '',
     app.touch && (follow || app.catViewShown === 'cab') ? button('lead-rear', 'Look behind', { small: true }) : '',
+    // Goggles up or down, or Auto, on the go: O on a keyboard, this on a touchscreen or from a controller's HUD.
+    app.touch || app.controllerActive ? button('goggles-flip', 'Goggles', { small: true, hint: GOGGLES_NAME[app.settings.goggles] }) : '',
   ].filter(Boolean);
   return parts.length ? `<div class="lead-camera-strip" data-key="lead-camera-strip">${parts.join('')}</div>` : '';
 }

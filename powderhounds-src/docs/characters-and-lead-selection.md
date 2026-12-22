@@ -6,21 +6,23 @@ This round brings the playable cast closer to the PowderHounds character sheets:
 
 - **Choose Your Lead** on the title screen: two cards, *Female Lead* and *Male Lead*, each with a portrait drawn by the game's own character painter. The chosen card is marked in amber with a check mark. **Start Patrol** is the Continue button: it opens the scenario board with the chosen Lead. On the board, and in *Play another scenario* on every results screen, one click on a scenario's card starts that scenario. The board's **Open the operations map** button starts the one already dealt.
 - **Settings → Lead Appearance: Female / Male**, available during play. Changing it redraws the Lead everywhere at once: the field figure, the follow camera's 3D figure, the snowmobile and snowcat drivers, the cut-scenes and the HUD portrait. A short message confirms the change.
-- **Settings → Goggles: On / Auto / Off** for the Leads and Tomas (and Ines). **On** is the default: the patrol work out in the snow, so the goggles are down over the eyes all the time. **Auto** has them down to ride, drive or saw and up on the helmet the rest of the time. **Off** keeps them up on the helmet.
-- **Settings → Lens: Mirror / Dark / Photochromic**, the tint of those goggles:
+- **Ride: Skis / Snowboard**, **Lens** and **Goggles** rows under the cards on the title screen, the same choices as Settings. See [first-person.md](first-person.md) for how the lens and the goggles look from the Lead's own eyes.
+- **Settings → Goggles: Down / Up / Auto** for the Leads and Tomas (and Ines). **Down** is the default: the patrol work out in the snow, so the goggles are over the eyes all the time. **Auto** has them down to ride, drive or saw and up on the helmet the rest of the time. **Up** keeps them up on the helmet. **O** steps through the three mid-run. (The saved values are still `on`, `off` and `auto`.)
+- **Settings → Lens: Mirror / Dark / Photochromic / Ice Blue**, the tint of those goggles:
   - **Mirror** (the default) is dark smoke with a mirror coat in each wearer's colour: the Lead's orange to pink, Tomas's gold.
   - **Dark** is plain smoke.
   - **Photochromic** is dark smoke in bright sun and clears to pale amber in flat light, a storm or the dark.
-- All three choices are saved and come back after a reload. `?lead=`, `?goggles=` and `?lens=` set them for one visit without saving, for the browser checks.
+  - **Ice Blue** is cool blue under an ice-blue mirror.
+- All of these choices are saved and come back after a reload. `?lead=`, `?goggles=` and `?lens=` set them for one visit without saving, for the browser checks.
 
 | Input | Title screen |
 | --- | --- |
 | Mouse | Click a card to choose it, then Start Patrol. |
-| Keyboard | Tab to the cards. Left/Right (or Up/Down) move between the cards and choose the one they land on. Enter or Space chooses the focused card. Escape goes back to Start Patrol. |
-| Touch | Tap a card. The cards are at least 48 px tall on touch screens, and they stay above Start Patrol on a phone held either way. |
-| Controller | D-pad or stick Up from Start Patrol reaches the cards. Left/Right move between them, A chooses, and B goes back to Start Patrol. A on Start Patrol continues. |
+| Keyboard | Tab to the cards. Left/Right (or Up/Down) move between the cards and choose the one they land on. Enter or Space chooses the focused card. Escape goes back to Start Patrol. Each kit row (Ride, Lens, Goggles) is one more Tab stop, on its chosen chip, between the cards and Start Patrol, and the arrows choose along it the same way. |
+| Touch | Tap a card or a chip. The cards are at least 48 px tall on touch screens, and they stay above Start Patrol on a phone held either way. On a phone on its side the kit is one line, each row showing its chosen chip, and a tap steps it on to the next choice. |
+| Controller | D-pad or stick Up from Start Patrol climbs the Goggles, Lens and Ride rows, one stop a row on its chosen chip, to the chosen card. Left/Right move along a row or between the cards, A chooses, and B goes back to Start Patrol. A on Start Patrol continues. |
 
-The cards are a `radiogroup` of two `radio` buttons with a roving `tabindex`. The controller's focus mover (`app/gamepad-ui.ts`) reaches a radio whose `tabindex` is −1, as a keyboard user does with the arrow keys.
+The cards are a `radiogroup` of two `radio` buttons with a roving `tabindex`, and so is each kit row. The controller's focus mover (`app/gamepad-ui.ts`) reaches a radio whose `tabindex` is −1, as a keyboard user does with the arrow keys. Up and down treat a radio group laid out in one row as one stop and land on its checked option (`stepOverRows`), so climbing from Start Patrol to the cards takes four presses, not ten.
 
 ## What the choice changes, and what it does not
 

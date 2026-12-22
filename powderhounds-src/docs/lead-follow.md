@@ -1,12 +1,13 @@
 # Lead follow camera
 
-The Lead has three cameras, stepped through in this order with one control:
+The Lead has four cameras, stepped through in this order with one control:
 
 | Camera | What it is |
 |---|---|
 | **Third-Person Follow** | Down on the snow behind the Lead, drawn in the mountain's own relief. What a new game opens on. |
 | **Elevated Guided View** | From above, north up, looking ahead of a rider and easing back with speed. |
 | **Tactical Top-Down** | From above, north up, fixed on the Lead and pulled back to show the ground round them. |
+| **First-Person** | Through the Lead's own goggles, with the in-goggle HUD. See [first-person.md](first-person.md). |
 
 | | Next camera | Look behind | Turn the view | Put it back |
 |---|---|---|---|---|
@@ -14,13 +15,13 @@ The Lead has three cameras, stepped through in this order with one control:
 | Xbox | click **R3** | hold **R3** (from above, a hold goes straight to Follow) | right stick | click **R3** once |
 | Touch | **Camera**, top of the field view | **Look behind**, beside it | — | — |
 
-Pause → Settings → **Camera** has all three. Each change shows one line, `Camera: <name>`, replacing the last. The Operations Map (**M**, **View**) and Moxie's own camera are separate from these. The gear swap that used to be on **C** is on **N**.
+Pause → Settings → **Camera** has all four. Each change shows one line, `Camera: <name>`, replacing the last. The Operations Map (**M**, **View**) and Moxie's own camera are separate from these. The gear swap that used to be on **C** is on **N**.
 
 ## What is saved, and what an older save gets
 
 The choice is saved with the other settings. A save that shows a camera the player picked comes back with it: Third-Person Follow, the top-down classic camera (now Tactical Top-Down), and anything picked since this change, which is recorded as a choice (`cameraChosen`). One case is not kept. Every older save wrote `leadView: "elevated"` with the riding camera untouched, whether or not anyone had picked it, because it was the default; that pair says nothing about what the player wants, so it gets the new default once. Picking the Elevated Guided View again keeps it from then on.
 
-Where Third-Person Follow cannot be drawn (no WebGL 2, or a lost context) the view from above last in use stands in for it, and the choice is not forgotten. Where WebGL runs on the processor, with no graphics hardware, the game does not open on Third-Person Follow by itself: it is still there to be picked, and is kept once picked. `?camera=follow|elevated|tactical` opens on that camera for a check or a screenshot.
+Where Third-Person Follow or First-Person cannot be drawn (no WebGL 2, or a lost context) the view from above last in use stands in for it, and the choice is not forgotten. Where WebGL runs on the processor, with no graphics hardware, the game does not open on Third-Person Follow by itself: it is still there to be picked, and is kept once picked. `?camera=follow|elevated|tactical|first` opens on that camera for a check or a screenshot.
 
 ## Which way the camera looks
 
