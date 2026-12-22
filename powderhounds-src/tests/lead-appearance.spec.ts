@@ -245,7 +245,7 @@ describe('the patrol\'s goggles', () => {
 
   it('are down all the time on, up all the time off, and on auto down to ride and saw and up the rest of the time', () => {
     const riding: RiderPose[] = ['ready', 'ride', 'tuck', 'push', 'kick', 'air', 'turn', 'carve', 'brake', 'stop', 'fall', 'recover', 'saw'];
-    const still: RiderPose[] = ['stand', 'walk', 'regroup', 'assist', 'probe', 'shovel', 'radio', 'sled', 'inspect', 'seated', 'drive', 'doze'];
+    const still: RiderPose[] = ['stand', 'walk', 'regroup', 'assist', 'probe', 'shovel', 'radio', 'sled', 'inspect', 'seated', 'aboard', 'drive', 'doze'];
     for (const pose of [...riding, ...still]) expect(gogglesDown(pose), pose).toBe(true);
     setGoggles('auto');
     for (const pose of riding) expect(gogglesDown(pose), pose).toBe(true);

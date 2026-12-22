@@ -502,8 +502,8 @@ export class AircraftActor implements SolidMachine {
   seenAt = -Infinity;
   frame = -1;
   private fresh = true;
-  private readonly built = new Float64Array(14).fill(NaN);
-  private readonly now = new Float64Array(14);
+  private readonly built = new Float64Array(15).fill(NaN);
+  private readonly now = new Float64Array(15);
   private readonly input: AircraftBuild = { heading: 0, pitch: 0, roll: 0, agl: 0, blades: 0, tail: 0, rotor: 0, door: false, low: false, ground: () => 0 };
 
   take(id: string): void {
@@ -555,13 +555,14 @@ export class AircraftActor implements SolidMachine {
     b.rotor = this.rotor;
     b.door = !!pose.door;
     b.interior = !!pose.interior;
+    b.slide = pose.slide;
     b.basket = pose.basket;
     b.low = low;
     b.ground = (dx, dy) => groundAt(x + dx, y + dy) - base;
     const now = this.now;
     now[0] = x; now[1] = y; now[2] = heading; now[3] = b.pitch; now[4] = b.roll; now[5] = b.agl; now[6] = base;
     now[7] = b.blades; now[8] = b.tail; now[9] = b.rotor; now[10] = b.door ? 1 : 0; now[11] = low ? 1 : 0;
-    now[12] = b.interior ? 1 : 0; now[13] = b.basket ?? -1;
+    now[12] = b.interior ? 1 : 0; now[13] = b.basket ?? -1; now[14] = b.slide ?? -1;
     let same = true;
     for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
     if (!same) {

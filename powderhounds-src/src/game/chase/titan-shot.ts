@@ -52,8 +52,13 @@ export const TITAN_SHOT = {
     gear: { from: [-44, 156, 42], to: [-34, 132, 36], at: [6, 36, 12], fov: 0.95 },
     /** Off the nose on the left, the door and whoever is climbing in. */
     door: { from: [70, 92, 34], to: [58, 80, 30], at: [4, 18, 24], fov: 0.8 },
-    /** Inside at the front, looking back at the bench: the harnesses going on. */
-    cabin: { from: [30, -11, 38], to: [27, -9, 37], at: [-18, 3, 27], fov: 1.0 },
+    /**
+     * Inside, up under the roof behind the pilot's seat, looking back and down the cabin at the bench: the harnesses
+     * going on, Moxie on the floor between their boots, a door window on one side and the pad out through the open
+     * door on the other. Kept well in from the walls, further than the lens's near plane, so none is cut away at the
+     * edge of the picture.
+     */
+    cabin: { from: [24, -3.5, 35.5], to: [21, -2.5, 35.8], at: [-16, 1, 24], fov: 1.2 },
   },
   reveal: {
     /** Behind the Lead at the pad, as the follow camera would be, and looking this far down the fall line. */

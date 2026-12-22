@@ -189,8 +189,9 @@ export const TITAN_BOARD = {
   leadIn: 9.2,
   /** Each one belted in: the four-point harnesses, and Moxie's tether to the floor ring. */
   belts: { tomas: 11.2, lead: 12.1, moxie: 13.0 },
-  /** The doors slide shut and Kai spools up. */
+  /** The doors slide shut and Kai spools up, the left one over this long. */
   door: 15.2,
+  slide: 1.1,
   /** The three shots: by the basket, at the door, and inside. */
   shots: [5.4, 10.4],
 } as const;
@@ -220,6 +221,12 @@ export function titanBoarding(t: number): TitanBoarding {
     belted: { tomas: t >= B.belts.tomas, lead: t >= B.belts.lead, moxie: t >= B.belts.moxie },
     door: t < B.door,
   };
+}
+
+/** How far the left door stands open, `t` seconds into the loading-up: wide until Kai's word, then sliding shut. */
+export function titanDoorOpen(t: number): number {
+  const k = Math.min(1, Math.max(0, (t - TITAN_BOARD.door) / TITAN_BOARD.slide));
+  return 1 - k * k * (3 - 2 * k);
 }
 
 /** What Tomas calls the Lead over the headset: Old Man, or Old Timer for a Lead who is a woman. */

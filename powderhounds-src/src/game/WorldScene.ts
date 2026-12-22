@@ -51,10 +51,10 @@ import { flagFigure } from './chase/rescue-figures';
 import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { APRES_FURNITURE, TITAN, TITAN_APRES, TITAN_LINES, TITAN_PADS, TITAN_PLAY, apresDeckTop } from '../sim/titan-mountain';
-import { TITAN_BOARD, titanBoarding, titanSceneShot } from '../sim/titan-day';
+import { TITAN_BOARD, titanBoarding, titanDoorOpen, titanSceneShot } from '../sim/titan-day';
 import { boardShot, boardStepAt, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
 import { titanProp, type TitanProp } from './chase/titan-props';
-import { AIRCRAFT_CABIN } from './chase/aircraft';
+import { AIRCRAFT_CABIN, cabinSeat } from './chase/aircraft';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
@@ -232,7 +232,8 @@ interface TitanCast {
   /** The people's size, as the Lead is drawn on the snow, and the props' (in the figures' units). */
   size: number;
   prop: number;
-  seats: { look: RiderLook; x: number; y: number; z: number; facing: number; harness: boolean }[];
+  /** Each at their hips: 'aboard' on the aircraft's bench, three across, and 'seated' on a chair. */
+  seats: { look: RiderLook; x: number; y: number; z: number; facing: number; harness: boolean; pose: 'seated' | 'aboard' }[];
   dog: { x: number; y: number; z: number; heading: number; gait: DogGait; shadow: number } | null;
   props: { kind: TitanProp; x: number; y: number; z: number; yaw: number }[];
 }
@@ -830,6 +831,8 @@ export class WorldScene extends Phaser.Scene {
   private titanCast: TitanCast | null = null;
   private readonly titanHidden = new Set<object>();
   private titanInterior = false;
+  /** In the boarding's cabin shot, how far the left door stands open as it slides shut: 1 open, 0 shut. */
+  private titanDoor = 1;
   /** Where the dome lamp's light is laid in a scene in the back of the snowcat, or null outside one. */
   private cabinLamp: { x: number; y: number; h: number } | null = null;
   private chaseSheet = -1;
@@ -1840,12 +1843,13 @@ export class WorldScene extends Phaser.Scene {
       const craft: CraftFrame = { x: drawn?.x ?? hd.heli.pos.x, y: drawn?.y ?? hd.heli.pos.y, heading: drawn?.heading ?? hd.heli.heading, base: ground(drawn?.x ?? hd.heli.pos.x, drawn?.y ?? hd.heli.pos.y) };
       const b = titanBoarding(t);
       const C = AIRCRAFT_CABIN;
-      const hipX = (C.bench.x0 + C.bench.x1) / 2;
-      const hipZ = C.bench.top + 0.8;
       for (const who of ['tomas', 'lead'] as const) {
         if (!b.aboard[who]) continue;
-        const [x, y, z] = craftPoint(craft, hipX, who === 'lead' ? C.lead : C.tomas, hipZ);
-        cast.seats.push({ look: who, x, y, z, facing: craft.heading, harness: b.belted[who] });
+        // Back on the backrest, thighs on the cushion, boots on the floor: placed by their own seated body.
+        const j = riderJoints(who, 'foot', 0, 'aboard', 0, 0);
+        const [hx, hy, hz] = cabinSeat(who === 'lead' ? C.lead : C.tomas, j.hips.z - Math.min(j.soles[0].z, j.soles[1].z), size);
+        const [x, y, z] = craftPoint(craft, hx, hy, hz);
+        cast.seats.push({ look: who, x, y, z, facing: craft.heading, harness: b.belted[who], pose: 'aboard' });
       }
       if (b.aboard.moxie) {
         const [x, y, z] = craftPoint(craft, C.dog.x, C.dog.y, C.floor);
@@ -1857,6 +1861,7 @@ export class WorldScene extends Phaser.Scene {
       const shot = b.shot;
       const [from, to] = shot === 'gear' ? [0, TITAN_BOARD.shots[0]] : shot === 'door' ? [TITAN_BOARD.shots[0], TITAN_BOARD.shots[1]] : [TITAN_BOARD.shots[1], length];
       this.titanInterior = shot === 'cabin';
+      this.titanDoor = titanDoorOpen(t);
       this.titanFocus = { x: craft.x, y: craft.y };
       return boardShot(shot, (t - from) / Math.max(0.1, to - from), craft, ground, reduced);
     }
@@ -1865,7 +1870,7 @@ export class WorldScene extends Phaser.Scene {
       const deck = apresDeckTop(ground);
       const F = APRES_FURNITURE;
       for (const [look, side] of [['lead', -1], ['tomas', 1]] as const) {
-        cast.seats.push({ look, x: table.x + side * 9.4, y: table.y, z: deck + F.chair.seat, facing: side < 0 ? 0 : Math.PI, harness: false });
+        cast.seats.push({ look, x: table.x + side * 9.4, y: table.y, z: deck + F.chair.seat, facing: side < 0 ? 0 : Math.PI, harness: false, pose: 'seated' });
       }
       const dog = { x: table.x - 2, y: table.y + 10 };
       cast.dog = { x: dog.x, y: dog.y, z: deck, heading: Math.PI / 2, gait: 'down', shadow: 0.6 };
@@ -2050,6 +2055,11 @@ export class WorldScene extends Phaser.Scene {
       const craftPose = machines.aircraft.find((a) => a.id === 'heli-drop');
       if (craftPose) {
         craftPose.interior = this.titanInterior;
+        // Seen from inside, the left door slides shut on Kai's word, and until then the pad is out through its gap.
+        if (this.titanInterior) {
+          craftPose.door = this.titanDoor > 0;
+          craftPose.slide = this.titanDoor;
+        }
         craftPose.basket = app.heli!.hd.stage === 'flight-out' || app.heli!.hd.stage === 'drop' ? app.heli!.hd.heli.basket ?? 0 : 0;
       }
     }
@@ -2279,8 +2289,8 @@ export class WorldScene extends Phaser.Scene {
     const titanCast = this.titanCast;
     if (titanCast) {
       for (const seat of titanCast.seats) {
-        const shape = { look: seat.look, gear: 'foot' as const, angle: rig.screenAngle(seat.facing), pose: 'seated' as const, phase: 0, lean: 0 };
-        const hips = riderJoints(seat.look, 'foot', 0, 'seated', 0, 0).hips;
+        const shape = { look: seat.look, gear: 'foot' as const, angle: rig.screenAngle(seat.facing), pose: seat.pose, phase: 0, lean: 0 };
+        const hips = riderJoints(seat.look, 'foot', 0, seat.pose, 0, 0).hips;
         const c = Math.cos(seat.facing);
         const sn = Math.sin(seat.facing);
         const size = titanCast.size;
