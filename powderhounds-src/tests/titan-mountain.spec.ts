@@ -206,7 +206,7 @@ describe('Titan Mountain: the region', () => {
       }
     }
     expect(steepest).toBeLessThan(flattestElsewhere);
-    expect(TITAN_BUILDINGS.map((b) => b.id).sort()).toEqual(['cat-barn', 'first-aid', 'lodge']);
+    expect(TITAN_BUILDINGS.map((b) => b.id).sort()).toEqual(['apres', 'cat-barn', 'first-aid', 'lodge']);
     for (const b of TITAN_BUILDINGS) expect(Math.hypot((b.pos.x - LODGE.pos.x) / LODGE.level.x, (b.pos.y - LODGE.pos.y) / LODGE.level.y)).toBeLessThan(1);
     expect(dist(TITAN_CAT.park, TITAN_BUILDINGS.find((b) => b.id === 'cat-barn')!.pos)).toBeLessThan(120);
     expect(titanWhere(LODGE.pos)).toBe('At Titan Lodge');

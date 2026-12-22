@@ -73,6 +73,16 @@ export const TITAN_DAY = {
   leash: 240,
   /** With this little of her time left and her count still to make, a played Lead is told to go and be her. */
   hurry: 150,
+  /** At the foot with a run done, Moxie is back with the Lead within this of them. */
+  regroup: 90,
+  /** Her flat-out run back to the Lead at the foot, and how far off she comes down the line the run was skied. */
+  runBack: 245,
+  runPath: 600,
+  /** Over the snow at the foot to the aircraft the party skates, not walks; and waits this far back from the door. */
+  skate: 64,
+  queue: 14,
+  /** Her run, coming in to the aircraft beside the Lead: not the flat-out dash that carries her across a valley. */
+  boardRun: 135,
   /** The morning wind in the pads, at dawn and once it has dropped for the second run. */
   wind: { dawn: 49, later: 28 },
   /** The snowcat up the road: the pace blade down, and the snow on the road's bed blade up and blade down. */
@@ -139,30 +149,137 @@ export function titanPadStatus(sky: HeliSky): Record<TitanPadId, string | null> 
 
 // --- the scenes ---------------------------------------------------------------------------------
 
-export type TitanSceneId = 'dawn' | 'snowcat' | 'lodge';
+export type TitanSceneId = 'board' | 'dawn' | 'reveal' | 'snowcat' | 'lodge' | 'lunch';
 
 /** A scene over the live picture: a title, lines that come up one by one, and when it is over. */
 export interface TitanScene {
   id: TitanSceneId;
   title: string;
-  lines: { at: number; speaker: string | null; text: string }[];
+  /**
+   * `radio` marks a line spoken over the headsets in the aircraft, `brief` a line of the day's missions; `{old}` in a
+   * line is what Tomas calls the Lead, filled in by whoever shows it.
+   */
+  lines: { at: number; speaker: string | null; text: string; radio?: boolean; brief?: boolean }[];
   /** Seconds it has played, and how long it plays before it closes by itself (null: until the moment it is for). */
   t: number;
   length: number | null;
 }
 
-export function titanScene(id: TitanSceneId): TitanScene {
+/**
+ * Loading up on the resort pad at first light, seconds into the scene: Tomas and the Lead carry their skis and board
+ * to the basket on the left skid and strap them in; Tomas climbs in, then Moxie, then the Lead; belts on and
+ * Moxie's harness clipped to the floor ring; the doors slide shut and the rotor spools up.
+ */
+export const TITAN_BOARD = {
+  length: 17,
+  /** Carried from the muster to the basket, and strapped in it from `loaded`. */
+  carry: [0.8, 3.4],
+  loaded: 3.9,
+  /** Each one into the cabin. */
+  tomasIn: 6.4,
+  moxieIn: 7.7,
+  leadIn: 9.2,
+  /** Each one belted in: the four-point harnesses, and Moxie's tether to the floor ring. */
+  belts: { tomas: 11.2, lead: 12.1, moxie: 13.0 },
+  /** The doors slide shut and Kai spools up. */
+  door: 15.2,
+  /** The three shots: by the basket, at the door, and inside. */
+  shots: [5.4, 10.4],
+} as const;
+
+export type TitanBoardShot = 'gear' | 'door' | 'cabin';
+
+/** Who is where in the loading-up, `t` seconds into it. Pure: the sim moves everyone by it, the picture draws it. */
+export interface TitanBoarding {
+  shot: TitanBoardShot;
+  /** Carrying their skis or board, and how many of the three pairs are strapped in the basket. */
+  carrying: { tomas: boolean; lead: boolean };
+  basket: number;
+  /** In the cabin, and belted in. */
+  aboard: { tomas: boolean; moxie: boolean; lead: boolean };
+  belted: { tomas: boolean; moxie: boolean; lead: boolean };
+  door: boolean;
+}
+
+export function titanBoarding(t: number): TitanBoarding {
+  const B = TITAN_BOARD;
+  const aboard = { tomas: t >= B.tomasIn, moxie: t >= B.moxieIn, lead: t >= B.leadIn };
+  return {
+    shot: t < B.shots[0] ? 'gear' : t < B.shots[1] ? 'door' : 'cabin',
+    carrying: { tomas: t < B.loaded, lead: t < B.loaded },
+    basket: t >= B.loaded ? 2 : 0,
+    aboard,
+    belted: { tomas: t >= B.belts.tomas, lead: t >= B.belts.lead, moxie: t >= B.belts.moxie },
+    door: t < B.door,
+  };
+}
+
+/** What Tomas calls the Lead over the headset: Old Man, or Old Timer for a Lead who is a woman. */
+export function titanNickname(female: boolean): string {
+  return female ? 'Old Timer' : 'Old Man';
+}
+
+/** A line as it is shown, with what Tomas calls the Lead filled in. */
+export function titanSays(text: string, female: boolean): string {
+  return text.replace(/\{old\}/g, titanNickname(female));
+}
+
+/** The top pads a drop is flown to: the group gets out on the snow over the face, and the camera shows them it. */
+export const TITAN_REVEAL = { length: 7.5 } as const;
+
+/** Lunch on the Après patio at the lodge, and how long it is. */
+export const TITAN_LUNCH = { length: 15 } as const;
+
+export function titanScene(id: TitanSceneId, place?: string): TitanScene {
+  if (id === 'board') {
+    return {
+      id, t: 0, length: TITAN_BOARD.length, title: 'FIRST LIGHT — LOADING UP',
+      lines: [
+        { at: 0, speaker: null, text: 'Six twenty in the morning on the resort pad. The rotor ticking over, the doors open, the resort still asleep under its lights.' },
+        { at: 0.8, speaker: 'Kai', text: 'Skis and boards to the basket. Strap them down tight: it’s windy up there.' },
+        { at: TITAN_BOARD.loaded, speaker: 'Tomas', text: 'Basket’s loaded. Strapped down.' },
+        { at: 5.6, speaker: 'Kai', text: 'In you get. Tomas, then Moxie, then the Lead.' },
+        { at: TITAN_BOARD.shots[1] + 0.4, speaker: 'Kai', text: 'Belts on: all four straps, click it and pull it tight. Headsets on.' },
+        { at: TITAN_BOARD.belts.moxie, speaker: 'Lead', text: 'Moxie’s harness to the floor ring… clipped. Good girl.' },
+        { at: TITAN_BOARD.door, speaker: 'Kai', text: 'Doors shut. Spooling up.' },
+      ],
+    };
+  }
   if (id === 'dawn') {
+    const run = titanRun(1);
     return {
       id, t: 0, length: null, title: 'FIRST LIGHT — TO TITAN MOUNTAIN',
       lines: [
-        { at: 0, speaker: null, text: 'Six twenty in the morning. The resort is still asleep under its lights.' },
-        { at: 3, speaker: 'Kai', text: 'Doors shut, everyone strapped in. Lifting.' },
-        { at: 7, speaker: null, text: 'East over the resort, then two valleys on, into the sun coming up.' },
-        { at: 11, speaker: 'Tomas', text: 'Titan Mountain. Half as big again as the Wild one, and the top third is all spines and cliff bands.' },
-        { at: 16, speaker: 'Tomas', text: 'Extreme day. Hit what I hit. On the steep stuff, small cliffs are fine: the slope catches you.' },
-        { at: 21, speaker: 'Lead', text: 'Moxie’s nose is on the window. Thirty squirrels in ten minutes, she says.' },
-        { at: 26, speaker: 'Kai', text: 'The snowcat’s waiting at the bottom for you. Pick a pad when we’re over the face.' },
+        { at: 0, speaker: 'Kai', radio: true, text: 'Off the pad. East over the resort, then two valleys on, into the sun coming up.' },
+        { at: 3.5, speaker: 'Tomas', radio: true, text: 'Try to keep up with me today, {old}!!' },
+        { at: 6, speaker: null, text: 'Tomas laughs over the headset, then turns round in his seat to Moxie.' },
+        { at: 8, speaker: 'Tomas', radio: true, text: 'And you, Moxie: when we get to the bottom you need to get those SQUIRRELS!' },
+        { at: 12, speaker: 'Today', brief: true, text: `Run 1: chase Tomas down Titan Mountain to the snowcat at the foot. Hit the jumps he hits, and be there within five seconds of him.` },
+        { at: 15.5, speaker: 'Today', brief: true, text: `Moxie: tree ${run.goal} squirrels in ${run.seconds / 60} minutes. Switch between the Lead and Moxie any time.` },
+        { at: 19, speaker: 'Tomas', radio: true, text: 'Top third’s all spines and cliff bands. On the steep stuff small cliffs are fine: the slope catches you.' },
+        { at: 23, speaker: 'Kai', radio: true, text: 'The snowcat’s waiting at the bottom. Pick a pad when we’re over the face.' },
+      ],
+    };
+  }
+  if (id === 'reveal') {
+    return {
+      id, t: 0, length: TITAN_REVEAL.length, title: 'THE TOP OF TITAN MOUNTAIN',
+      lines: [
+        { at: 0, speaker: null, text: `${place ?? 'The pad'}: the rotor wash dies away down the face.` },
+        { at: 2.2, speaker: 'Tomas', text: 'Look at it. Spines, cliff bands, and the forest way down there.' },
+        { at: 5, speaker: 'Tomas', text: 'Steep enough for you? Don’t lose me.' },
+      ],
+    };
+  }
+  if (id === 'lunch') {
+    return {
+      id, t: 0, length: TITAN_LUNCH.length, title: 'LUNCH ON THE APRÈS PATIO',
+      lines: [
+        { at: 0, speaker: null, text: 'Out on the patio of the Après Restaurant & Bar, in the sun, with all of Titan Mountain falling away below.' },
+        { at: 3, speaker: 'Tomas', text: 'Burger and a cold one. We earned it.' },
+        { at: 6, speaker: 'Lead', text: 'Cheers. To the spines.' },
+        { at: 8.5, speaker: null, text: 'Moxie lies at their feet, a dog treat between her paws.' },
+        { at: 11.5, speaker: 'Tomas', text: 'Right. Back out there?' },
       ],
     };
   }
@@ -179,11 +296,16 @@ export function titanScene(id: TitanSceneId): TitanScene {
   return {
     id, t: 0, length: 8, title: 'TITAN LODGE — AT THE TREE LINE',
     lines: [
-      { at: 0, speaker: null, text: 'The one level place on the mountain: the lodge, the first aid station, the heli pad and the snowcat barn.' },
-      { at: 3, speaker: 'Tomas', text: 'Second run. I’m going faster this time, Lead. Ski from here, or fly to the top?' },
+      { at: 0, speaker: null, text: 'The one level place on the mountain: the lodge, the Après Restaurant & Bar, the first aid station, the heli pad and the snowcat barn.' },
+      { at: 3, speaker: 'Tomas', text: 'Second run. I’m going faster this time, Lead. Lunch first? Then ski from here, or fly to the top.' },
       { at: 6, speaker: 'Lead', text: 'Thirty-five this time, Moxie, in eight minutes.' },
     ],
   };
+}
+
+/** The scenes with a camera of their own, which hold the riders where they are while they play. */
+export function titanSceneShot(id: TitanSceneId): boolean {
+  return id === 'board' || id === 'reveal' || id === 'lunch';
 }
 
 /** The lines of a scene up to now. */
@@ -360,12 +482,17 @@ export interface TitanDayState {
   /** Every run so far, and the one the completion screen shows. */
   results: TitanRunResult[];
   last: TitanRunResult | null;
+  /** Lunch eaten on the Après patio this visit to the lodge. */
+  lunched: boolean;
+  /** At the foot with a run done: Moxie running back to the Lead before the way on is chosen. */
+  regroup: boolean;
 }
 
 export function newTitanDay(): TitanDayState {
   return {
-    run: 1, attempt: 1, scene: titanScene('dawn'), board: false, pads: titanPadStatus(titanSky(1, 0)), pad: null, line: null, lineName: null,
+    run: 1, attempt: 1, scene: titanScene('board'), board: false, pads: titanPadStatus(titanSky(1, 0)), pad: null, line: null, lineName: null,
     stuck: null, warning: null, wells: 0, creek: 0, cat: null, lodge: false, handed: false, prompt: null, results: [], last: null,
+    lunched: false, regroup: false,
   };
 }
 

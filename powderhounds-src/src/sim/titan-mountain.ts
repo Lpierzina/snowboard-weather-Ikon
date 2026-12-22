@@ -157,7 +157,7 @@ export const TITAN_TOP_PADS = TITAN_PAD_IDS.filter((id) => TITAN_PADS[id].top);
 export const LODGE = { pos: { x: 3700, y: 5130 } as Vec, level: { x: 300, y: 160 }, ramp: 220 } as const;
 
 export interface TitanBuilding {
-  id: 'lodge' | 'first-aid' | 'cat-barn';
+  id: 'lodge' | 'first-aid' | 'cat-barn' | 'apres';
   name: string;
   /** Middle of its footprint, its size across (x) and down (y), and its height to the ridge. */
   pos: Vec;
@@ -170,7 +170,42 @@ export const TITAN_BUILDINGS: readonly TitanBuilding[] = [
   { id: 'lodge', name: 'Titan Lodge', pos: { x: 3640, y: 5080 }, w: 150, d: 84, h: 116 },
   { id: 'first-aid', name: 'First Aid Station', pos: { x: 3470, y: 5175 }, w: 54, d: 44, h: 88 },
   { id: 'cat-barn', name: 'Snowcat Barn', pos: { x: 3860, y: 5195 }, w: 84, d: 64, h: 100 },
+  { id: 'apres', name: 'Après Restaurant & Bar', pos: { x: 3515, y: 5058 }, w: 74, d: 52, h: 92 },
 ];
+
+/**
+ * The Après Restaurant & Bar's patio: a timber deck along its south front, in the sun, over the drop of the whole
+ * mountain below the lodge. One table out on it is the lunch scene's: the Lead on its west side and Tomas on its
+ * east, facing each other across it, Moxie lying at their feet on the side toward the building, and the steps down
+ * off the deck's south edge to the snow. Sizes are the people's (drawn at the follow camera's size): a person
+ * stands about 26 tall.
+ */
+export const TITAN_APRES = (() => {
+  const table: Vec = { x: 3522, y: 5108 };
+  return {
+    deck: { minX: 3466, maxX: 3568, minY: 5084, maxY: 5134, h: 3 },
+    table,
+    /** The other tables out on the deck, each with its umbrella. */
+    tables: [{ x: 3484, y: 5100 }, { x: 3554, y: 5100 }, { x: 3484, y: 5124 }] as readonly Vec[],
+    seats: { lead: { x: table.x - 9, y: table.y }, tomas: { x: table.x + 9, y: table.y } } as const,
+    dog: { x: table.x - 2, y: table.y - 9 } as Vec,
+    steps: { x: 3522, y: 5150 } as Vec,
+  } as const;
+})();
+
+/**
+ * The patio deck's top over the snow: level, at the deck's height over the highest snow under its corners and its
+ * middle, so it never dips into the level ground's slight fall. The building and the scene on it both stand on this.
+ */
+export function apresDeckTop(ground: (x: number, y: number) => number): number {
+  const d = TITAN_APRES.deck;
+  let top = -Infinity;
+  for (const [x, y] of [[d.minX, d.minY], [d.maxX, d.minY], [d.minX, d.maxY], [d.maxX, d.maxY], [(d.minX + d.maxX) / 2, (d.minY + d.maxY) / 2]]) top = Math.max(top, ground(x, y));
+  return top + d.h;
+}
+
+/** The patio's furniture, in world units at the size people are drawn at in the follow camera. */
+export const APRES_FURNITURE = { table: { top: 12.5, radius: 7.5 }, chair: { seat: 7.6, back: 16, half: 3.6 }, umbrella: { pole: 34, radius: 17 } } as const;
 
 /** The snowcat: its yard on the valley floor where it waits, and its parking place in front of the barn at the lodge. */
 export const TITAN_CAT = {
