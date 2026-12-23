@@ -5,6 +5,7 @@ import { CAR_HORN, CAR_PHONE, HAZARD_TICK, PLANKS, PLUNGE, RIVER_SOUND, ROOF_BAN
 import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from './sled-sound';
 import { CAT_RADIO, SAW_SOUND, STORM_SOUND, catRev, catVoice, radioStep, sawVoice, stormVoice, type CatEngineState } from './cat-sound';
 import type { CarveVoice } from './titan-sound';
+import { rotorVoice, type RotorState } from './heli-sound';
 
 export type SoundName =
   | 'click'
@@ -103,6 +104,7 @@ export class Sound {
     if (!on) this.setRiver(0);
     if (!on) this.setCarve(null);
     if (!on) this.setCatEngine(null);
+    if (!on) this.setRotor(null);
     if (!on) this.setStormWind(0);
     if (!on) this.setCabRadio(false);
     if (!on) this.setChainsaw(null);
@@ -240,6 +242,11 @@ export class Sound {
     sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; a: OscillatorNode; b: OscillatorNode; sub: OscillatorNode; tone: BiquadFilterNode; body: GainNode;
     knock: OscillatorNode; knockDepth: GainNode; rumble: GainNode; rumbleTone: BiquadFilterNode; whistle: OscillatorNode; whistleGain: GainNode;
     muffle: BiquadFilterNode; out: GainNode;
+  } | null = null;
+  private rotor: {
+    sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; slapTone: BiquadFilterNode; slap: GainNode; beat: OscillatorNode; beatDepth: GainNode;
+    whine: OscillatorNode; whineLow: OscillatorNode; whineGain: GainNode; tail: OscillatorNode; tailGain: GainNode; washTone: BiquadFilterNode;
+    wash: GainNode; muffle: BiquadFilterNode; out: GainNode;
   } | null = null;
   private storm: {
     sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; roar: GainNode; roarTone: BiquadFilterNode; howl: BiquadFilterNode; howlGain: GainNode;
@@ -426,6 +433,102 @@ export class Sound {
     e.whistle.frequency.setTargetAtTime(v.whistle, now, 0.25);
     e.whistleGain.gain.setTargetAtTime(v.whistleGain, now, 0.08);
     e.muffle.frequency.setTargetAtTime(v.muffle, now, 0.12);
+  }
+
+  /**
+   * The helicopter, set each frame (see heli-sound.ts): the beat of its blades as they come round, the turbine's
+   * whine, the tail rotor's buzz and the wash on the snow, as near as it is, or through the shell from its cabin.
+   * `null`, or the rotor stopped, shuts it off.
+   */
+  setRotor(state: RotorState | null): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const now = ctx.currentTime;
+    if (!this.enabled || !state || state.rotor <= 0) {
+      const r = this.rotor;
+      if (r) {
+        r.out.gain.setTargetAtTime(0, now, 0.15);
+        for (const node of r.sources) node.stop(now + 0.8);
+        this.rotor = null;
+      }
+      return;
+    }
+    if (ctx.state !== 'running') return;
+    if (!this.rotor) {
+      // A band of noise beaten by a saw at the blades' rate: the beat. Noise under a low-pass: the wash. Two sines: the
+      // turbine. A buzzing saw through a band: the tail rotor.
+      const slapNoise = ctx.createBufferSource();
+      slapNoise.buffer = this.noise;
+      slapNoise.loop = true;
+      const slapTone = ctx.createBiquadFilter();
+      slapTone.type = 'bandpass';
+      slapTone.Q.value = 1.3;
+      const slap = ctx.createGain();
+      slap.gain.value = 0;
+      const beat = ctx.createOscillator();
+      beat.type = 'sawtooth';
+      const beatDepth = ctx.createGain();
+      beatDepth.gain.value = 0;
+      const washNoise = ctx.createBufferSource();
+      washNoise.buffer = this.noise;
+      washNoise.loop = true;
+      washNoise.playbackRate.value = 0.83;
+      const washTone = ctx.createBiquadFilter();
+      washTone.type = 'lowpass';
+      const wash = ctx.createGain();
+      wash.gain.value = 0;
+      const whine = ctx.createOscillator();
+      whine.type = 'sine';
+      const whineLow = ctx.createOscillator();
+      whineLow.type = 'triangle';
+      const whineGain = ctx.createGain();
+      whineGain.gain.value = 0;
+      const tail = ctx.createOscillator();
+      tail.type = 'sawtooth';
+      const tailTone = ctx.createBiquadFilter();
+      tailTone.type = 'bandpass';
+      tailTone.frequency.value = 520;
+      tailTone.Q.value = 2.2;
+      const tailGain = ctx.createGain();
+      tailGain.gain.value = 0;
+      const muffle = ctx.createBiquadFilter();
+      muffle.type = 'lowpass';
+      muffle.frequency.value = 18000;
+      const out = ctx.createGain();
+      out.gain.value = 0;
+      slapNoise.connect(slapTone).connect(slap).connect(muffle);
+      beat.connect(beatDepth).connect(slap.gain);
+      washNoise.connect(washTone).connect(wash).connect(muffle);
+      whine.connect(whineGain);
+      whineLow.connect(whineGain);
+      whineGain.connect(muffle);
+      tail.connect(tailTone).connect(tailGain).connect(muffle);
+      muffle.connect(out).connect(this.master);
+      const sources = [slapNoise, beat, washNoise, whine, whineLow, tail];
+      const nodes = [...sources, slapTone, slap, beatDepth, washTone, wash, whineGain, tailTone, tailGain, muffle, out];
+      for (const node of sources) node.start(now);
+      beat.onended = () => { for (const n of nodes) n.disconnect(); };
+      out.gain.setTargetAtTime(1, now, 0.25);
+      this.rotor = { sources, nodes, slapTone, slap, beat, beatDepth, whine, whineLow, whineGain, tail, tailGain, washTone, wash, muffle, out };
+      this.note('rotor-loop');
+    }
+    const r = this.rotor;
+    const v = rotorVoice(state);
+    this.note(state.cabin ? 'rotor-cabin' : 'rotor-out');
+    if (state.agl < 70) this.note('rotor-wash');
+    // The beat: a saw at the blades' rate swings the band's loudness round its middle, sharp as `slapDepth`.
+    r.beat.frequency.setTargetAtTime(Math.max(0.5, v.slapRate), now, 0.2);
+    r.slapTone.frequency.setTargetAtTime(v.slapTone, now, 0.2);
+    r.slap.gain.setTargetAtTime(v.slapGain, now, 0.12);
+    r.beatDepth.gain.setTargetAtTime(v.slapGain * v.slapDepth, now, 0.12);
+    r.whine.frequency.setTargetAtTime(v.whine, now, 0.3);
+    r.whineLow.frequency.setTargetAtTime(v.whine * 0.5, now, 0.3);
+    r.whineGain.gain.setTargetAtTime(v.whineGain, now, 0.15);
+    r.tail.frequency.setTargetAtTime(Math.max(1, v.tail), now, 0.2);
+    r.tailGain.gain.setTargetAtTime(v.tailGain, now, 0.15);
+    r.wash.gain.setTargetAtTime(v.washGain, now, 0.2);
+    r.washTone.frequency.setTargetAtTime(v.washTone, now, 0.2);
+    r.muffle.frequency.setTargetAtTime(v.muffle, now, 0.15);
   }
 
   /** The storm's wind on the Snowcat Night: a roar with a howl in it, and gusts; a moan from inside the cab. 0 shuts it off. */

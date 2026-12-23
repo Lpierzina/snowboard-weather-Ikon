@@ -56,6 +56,7 @@ import { boardShot, boardStepAt, craftLocal, craftPoint, lunchShot, revealShot, 
 import { CRAFT } from '../sim/craft';
 import { titanProp, type TitanProp } from './chase/titan-props';
 import { AIRCRAFT_CABIN, cabinSeat } from './chase/aircraft';
+import { rotorHeard } from '../app/heli-sound';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
 import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
@@ -1927,6 +1928,7 @@ export class WorldScene extends Phaser.Scene {
     if ((renderer.canvas.style.visibility !== 'hidden') !== showing) renderer.canvas.style.visibility = showing ? 'visible' : 'hidden';
     if (!showing) {
       this.chaseFrame = null;
+      this.app.rotorEar = undefined;
       return;
     }
     const frame = this.composeChase(chase);
@@ -2070,6 +2072,12 @@ export class WorldScene extends Phaser.Scene {
       }
     }
     this.mirrorScene(chase, solid || !!this.cabinAboard || !!castDog, at, pose ? (mounted ? 'ridden' : 'parked') : null);
+    // The helicopter as heard from where the picture is taken: through the shell when the eye is in its cabin.
+    const heard = machines.aircraft[0];
+    const eye = chase.rig.eye;
+    app.rotorEar = rotorHeard(heard ? {
+      x: heard.x, y: heard.y, z: ground(heard.x, heard.y) + heard.agl + AIRCRAFT_CABIN.floor * 2 * CRAFT.size, agl: heard.agl, rotor: heard.rotor,
+    } : null, { x: eye[0], y: eye[1], z: eye[2] }, !!heard?.interior);
 
     const cos = Math.cos(heading);
     const sin = Math.sin(heading);
