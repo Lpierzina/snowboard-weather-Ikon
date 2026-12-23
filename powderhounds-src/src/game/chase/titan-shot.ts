@@ -4,6 +4,7 @@
 // are in the picture, then swoops down in behind the Lead), and lunch on the Après patio.
 // Pure numbers: no Phaser, no DOM, no WebGL. The scene hands the result to `ChaseRig.seat`.
 
+import { CRAFT } from '../../sim/craft';
 import type { TitanBoardShot } from '../../sim/titan-day';
 import type { HeightAt } from './rig';
 
@@ -19,11 +20,25 @@ export interface TitanShot {
 /** The aircraft as it sits: the point under it, its heading (map angle), and the snow under it. */
 export interface CraftFrame { x: number; y: number; heading: number; base: number }
 
-/** A point in the aircraft's own axes (x to the nose, +y its left, z up from the skids) on the map. */
+/**
+ * A point in the aircraft's own axes and units (x to the nose, +y its left, z up from the skids) on the map: the
+ * aircraft is drawn CRAFT.size times its own units.
+ */
 export function craftPoint(c: CraftFrame, lx: number, ly: number, lz: number): P3 {
   const cos = Math.cos(c.heading);
   const sin = Math.sin(c.heading);
-  return [c.x + lx * cos + ly * sin, c.y + lx * sin - ly * cos, c.base + lz];
+  const k = CRAFT.size;
+  return [c.x + (lx * cos + ly * sin) * k, c.y + (lx * sin - ly * cos) * k, c.base + lz * k];
+}
+
+/** The other way: a point of the map, (x, y) and `z` over the snow under the aircraft, in its own axes and units. */
+export function craftLocal(c: { x: number; y: number; heading: number }, x: number, y: number, z = 0): { x: number; y: number; z: number } {
+  const cos = Math.cos(c.heading);
+  const sin = Math.sin(c.heading);
+  const dx = x - c.x;
+  const dy = y - c.y;
+  const k = CRAFT.size;
+  return { x: (dx * cos + dy * sin) / k, y: (dx * sin - dy * cos) / k, z: z / k };
 }
 
 const smooth = (t: number): number => {
@@ -72,9 +87,10 @@ export const TITAN_SHOT = {
 } as const;
 
 /**
- * How high someone's feet are, climbing in at the door, at (lx, ly) in the aircraft's own axes: on the snow out past
- * the skid, on the skid as they cross it, and up the step to the cabin floor in the doorway (the door spans x -6 to
- * 14 on its side, the skid runs at y 17, the floor stands 15 over the snow at y 15.5 and in).
+ * How high someone's feet are, climbing in at the door, at (lx, ly) in the aircraft's own axes and units: on the snow
+ * out past the skid, on the skid as they cross it, and up the step to the cabin floor in the doorway (the door spans
+ * x -6 to 14 on its side, the skid runs at y 17, the floor stands 15 over the snow at y 15.5 and in). In the
+ * aircraft's units too: times CRAFT.size on the map.
  */
 export function boardStepAt(lx: number, ly: number): number {
   const D = BOARD_STEP;

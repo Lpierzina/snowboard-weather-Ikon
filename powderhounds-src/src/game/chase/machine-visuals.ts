@@ -10,6 +10,7 @@ import { appearanceStamp, leadAppearance } from '../characters/appearance';
 import { RESCUE_SLED, RESCUE_SLED_MAX_VERTICES, RescueSledMesh, rescueSledLook, type RescueSledBuild, type RescueSledPose } from './rescue-sled';
 import { CAT_MAX_VERTICES, SNOWCAT, SnowcatMesh, type SnowcatBuild, type SnowcatPose } from './snowcat';
 import { FX, FX_GROUND, FX_SHEET, FxTrace, SnowmobileEffects, type FxList, type FxShape, type FxSource } from './snowmobile-effects';
+import { CRAFT } from '../../sim/craft';
 
 /** The most drawn solid at once. Any more are left to the scene's sprites. */
 export const MAX_SNOWCATS = 1;
@@ -477,6 +478,23 @@ export class RescueSledActor implements SolidMachine {
   }
 }
 
+/**
+ * The dust-off: the rotor's wash tearing the snow up under a helicopter. It reaches the snow from `reach` (its skids that
+ * high over it) and is the more the lower it is; a climb or a descent at `rate` is all of it, hovering low a good part,
+ * and sat on its skids with the rotor turning, `idle` of it. So it is thickest as it lifts off and as it settles.
+ */
+export const DUST_OFF = { reach: 110, rate: 40, hover: 0.75, idle: 0.35 } as const;
+
+/** How much snow the rotor is throwing up (0..1), turning at `rotor` (0..1), `agl` over the snow and climbing at `climb` a second. */
+export function dustOff(rotor: number, agl: number, climb: number): number {
+  const D = DUST_OFF;
+  const h = Math.max(0, Number.isFinite(agl) ? agl : Infinity);
+  const near = h >= D.reach ? 0 : 1 - (h / D.reach) * (h / D.reach) * (3 - 2 * (h / D.reach));
+  const moving = Math.max(clamp(Math.abs(Number.isFinite(climb) ? climb : 0) / D.rate, 0, 1), h > 2 ? D.hover : 0);
+  const r = Number.isFinite(rotor) ? clamp(rotor, 0, 1) : 0;
+  return r * r * near * (D.idle + (1 - D.idle) * moving);
+}
+
 /** The helicopter, kept under its id while the scene goes on drawing it. */
 export class AircraftActor implements SolidMachine {
   id = '';
@@ -499,11 +517,15 @@ export class AircraftActor implements SolidMachine {
   blades = 0;
   tail = 0;
   rotor = 0;
+  /** How fast it is climbing (or, less than 0, coming down), and how much snow its rotor is throwing up now (see `dustOff`). */
+  climb = 0;
+  dust = 0;
   seenAt = -Infinity;
   frame = -1;
   private fresh = true;
-  private readonly built = new Float64Array(15).fill(NaN);
-  private readonly now = new Float64Array(15);
+  private readonly washed = new FxTrace();
+  private readonly built = new Float64Array(16).fill(NaN);
+  private readonly now = new Float64Array(16);
   private readonly input: AircraftBuild = { heading: 0, pitch: 0, roll: 0, agl: 0, blades: 0, tail: 0, rotor: 0, door: false, low: false, ground: () => 0 };
 
   take(id: string): void {
@@ -512,7 +534,8 @@ export class AircraftActor implements SolidMachine {
     this.built.fill(NaN);
   }
 
-  step(pose: AircraftPose, dt: number, time: number, low: boolean, groundAt: (x: number, y: number) => number): boolean {
+  /** Moves it on to this frame's pose. True when the mesh had to be rebuilt. With `effects` its rotor blows the snow up under it. */
+  step(pose: AircraftPose, dt: number, time: number, low: boolean, groundAt: (x: number, y: number) => number, effects: SnowmobileEffects | null = null): boolean {
     const jumped = Math.hypot(pose.x - this.x, pose.y - this.y) > 600;
     const fresh = this.fresh || jumped || time - this.seenAt > 1.5;
     this.fresh = false;
@@ -528,8 +551,10 @@ export class AircraftActor implements SolidMachine {
     const y = (this.y = pose.y);
     const heading = (this.heading = pose.heading);
     const base = (this.ground = groundAt(x, y));
+    const was = this.agl;
     this.agl = Math.max(0, pose.agl);
     const flying = this.agl > 2;
+    this.climb = fresh || dt <= 0 ? 0 : toward(this.climb, clamp((this.agl - was) / dt, -400, 400), ease(6));
     // Nose down as it goes forward, banked into a turn; level on its skids.
     this.pitch = toward(this.pitch, flying ? -clamp(this.speed / 1400, -0.06, 0.2) : 0, ease(3));
     this.roll = toward(this.roll, flying ? clamp(this.yawRate * 0.35 * clamp(Math.abs(this.speed) / 200, 0, 1), -0.35, 0.35) : 0, ease(3));
@@ -537,6 +562,10 @@ export class AircraftActor implements SolidMachine {
     const turn = Math.PI * 2 * AIRCRAFT.spin * this.rotor * (pose.reduced ? 0.25 : 1) * Math.max(0, dt);
     this.blades = (this.blades + turn) % (Math.PI * 2);
     this.tail = (this.tail + turn * 3.2) % (Math.PI * 2);
+    // The dust-off: snow torn up under the disc and blown out, low over the snow.
+    this.dust = dustOff(this.rotor, this.agl, this.climb);
+    if (effects && this.dust > 0.02) effects.wash(this.washed, x, y, AIRCRAFT.rotor * CRAFT.size, this.dust, !!pose.reduced, dt, groundAt);
+    else this.washed.reset();
     // Its shadow lies on the snow under it.
     const under = (lx: number, ly: number): number => groundAt(x + lx * cos + ly * sin, y + lx * sin - ly * cos) - base;
     const climb = (under(40, 0) - under(-40, 0)) / 80;
@@ -547,14 +576,16 @@ export class AircraftActor implements SolidMachine {
 
     const b = this.input;
     b.heading = heading;
-    b.pitch = this.pitch;
-    b.roll = this.roll;
+    // Held level for a camera riding in its cockpit, which keeps the horizon level: it is drawn round the camera.
+    b.pitch = pose.cockpit ? 0 : this.pitch;
+    b.roll = pose.cockpit ? 0 : this.roll;
     b.agl = this.agl;
     b.blades = this.blades;
     b.tail = this.tail;
     b.rotor = this.rotor;
     b.door = !!pose.door;
     b.interior = !!pose.interior;
+    b.cockpit = !!pose.cockpit;
     b.slide = pose.slide;
     b.basket = pose.basket;
     b.low = low;
@@ -562,7 +593,7 @@ export class AircraftActor implements SolidMachine {
     const now = this.now;
     now[0] = x; now[1] = y; now[2] = heading; now[3] = b.pitch; now[4] = b.roll; now[5] = b.agl; now[6] = base;
     now[7] = b.blades; now[8] = b.tail; now[9] = b.rotor; now[10] = b.door ? 1 : 0; now[11] = low ? 1 : 0;
-    now[12] = b.interior ? 1 : 0; now[13] = b.basket ?? -1; now[14] = b.slide ?? -1;
+    now[12] = b.interior ? 1 : 0; now[13] = b.basket ?? -1; now[14] = b.slide ?? -1; now[15] = b.cockpit ? 1 : 0;
     let same = true;
     for (let i = 0; i < now.length && same; i++) same = Math.abs(now[i] - this.built[i]) <= 1e-4;
     if (!same) {
@@ -675,7 +706,7 @@ export class MachineVisuals {
       const actor = claim(this.aircraft, pose.id, this.frame);
       if (!actor) continue;
       actor.frame = this.frame;
-      if (actor.step(pose, dt, time, low || away > AIRCRAFT_RANGE.detail, groundAt)) rebuilt++;
+      if (actor.step(pose, dt, time, low || away > AIRCRAFT_RANGE.detail, groundAt, effects)) rebuilt++;
       vertices += actor.mesh.count;
       this.shownAircraft.push(actor);
       this.shown.push({ slot: MAX_SNOWCATS + MAX_RESCUE_SLEDS + this.aircraft.indexOf(actor), machine: actor });

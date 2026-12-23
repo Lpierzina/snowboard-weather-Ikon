@@ -16,7 +16,7 @@ import {
   type TitanPadId,
 } from '../src/sim/titan-mountain';
 import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
-import { BOARD_STEP, boardStepAt } from '../src/game/chase/titan-shot';
+import { BOARD_STEP, boardStepAt, craftLocal } from '../src/game/chase/titan-shot';
 import { DT, expectOk, stepFor } from './heli-drive';
 import { FUEL } from '../src/sim/heli-drop-plan';
 import { TOMAS } from '../src/sim/heli-tomas';
@@ -256,18 +256,13 @@ describe('Titan Mountain: the day', () => {
     const hd = sim.hd;
     const s = sim.state;
     const C = AIRCRAFT_CABIN;
-    // Into the aircraft's own axes, as the picture has them: x to the nose, y to its left (the door's side).
-    const local = (p: { x: number; y: number }) => {
-      const c = Math.cos(hd.heli.heading);
-      const sn = Math.sin(hd.heli.heading);
-      const dx = p.x - hd.heli.pos.x;
-      const dy = p.y - hd.heli.pos.y;
-      return { x: dx * c + dy * sn, y: dx * sn - dy * c };
-    };
-    // The basket's frame, and the skis in it with their tips out past its front (chase/aircraft.ts).
+    // Into the aircraft's own axes and units, as the picture has them: x to the nose, y to its left (the door's side).
+    const local = (p: { x: number; y: number }) => craftLocal({ ...hd.heli.pos, heading: hd.heli.heading }, p.x, p.y);
+    // The basket's frame, and the skis and the board in it with their tips out past its front (chase/aircraft.ts).
+    const K = C.basket;
     const boxes = [
-      { x0: -28, x1: -4, y0: C.basket.y - 3.9, y1: C.basket.y + 3.9 },
-      { x0: -38, x1: 6, y0: C.basket.y - 2.3, y1: C.basket.y + 2.3 },
+      { x0: K.x0, x1: K.x1, y0: K.y - K.half, y1: K.y + K.half },
+      { x0: K.gear.x0, x1: K.gear.x1, y0: K.y - K.gear.wide, y1: K.y + K.gear.wide },
     ];
     const inBasket = (p: { x: number; y: number }, r: number) =>
       boxes.some((b) => Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1)) < r);

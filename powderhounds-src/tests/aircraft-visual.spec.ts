@@ -2,12 +2,13 @@
 // its height, its blades turning with the rotor, its glass disc only while they spin; drawn by both solid views
 // in place of the flat side-on sprite. Numbers only: nothing here needs a browser.
 import { describe, expect, it } from 'vitest';
-import { AIRCRAFT, AIRCRAFT_CABIN, AIRCRAFT_MAX_VERTICES, AircraftMesh, cabinSeat, doorGap, liningHalfWidth, sectionHalfWidth, type AircraftBuild, type AircraftPose } from '../src/game/chase/aircraft';
+import { AIRCRAFT, AIRCRAFT_CABIN, AIRCRAFT_MAX_VERTICES, AircraftMesh, aircraftLift, cabinSeat, doorGap, liningHalfWidth, sectionHalfWidth, cabinScale, type AircraftBuild, type AircraftPose } from '../src/game/chase/aircraft';
 import { FIGURE_VERTEX, FigureBatch } from '../src/game/chase/rider-mesh';
 import { riderJoints } from '../src/game/characters/rider-art';
 import { FIGURE } from '../src/game/figure-scale';
 import { TITAN_BOARD, titanDoorOpen } from '../src/sim/titan-day';
-import { MACHINE_VERTEX } from '../src/game/chase/machine-mesh';
+import { FINISH, MACHINE_VERTEX, rgb } from '../src/game/chase/machine-mesh';
+import { CRAFT } from '../src/sim/craft';
 import { MACHINE_SLOTS, MACHINE_VERTICES, MAX_AIRCRAFT, MAX_RESCUE_SLEDS, MAX_SNOWCATS, MachineVisuals } from '../src/game/chase/machine-visuals';
 import { MAP_MACHINE_SLOTS, MapVehicles } from '../src/game/terrain3d/vehicles';
 import { VehiclePoser } from '../src/game/vehicle-poses';
@@ -18,15 +19,32 @@ const build = (over: Partial<AircraftBuild> = {}): AircraftMesh => {
   mesh.build({ heading: 0, pitch: 0, roll: 0, agl: 0, blades: 0, tail: 0, rotor: 0, door: false, low: false, ground: () => 0, ...over });
   return mesh;
 };
+/** The mesh is drawn CRAFT.size times the aircraft's own units: a vertex of it back in those units. */
+const own = (m: AircraftMesh, i: number, axis: 0 | 1 | 2): number => m.data[i * MACHINE_VERTEX + axis] / CRAFT.size;
 const pose = (over: Partial<AircraftPose> = {}): AircraftPose => ({ id: 'heli-drop', x: 1000, y: 1000, heading: 0, agl: 0, rotor: 0, ...over });
+/** The vertices painted `hex` (and `finish`, if given), in the aircraft's own axes and units: +y its left. */
+const painted = (m: AircraftMesh, hex: string, finish?: number): [number, number, number][] => {
+  const c = rgb(hex);
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < m.count; i++) {
+    const at = i * MACHINE_VERTEX;
+    if (Math.abs(m.data[at + 6] - c[0]) > 1e-3 || Math.abs(m.data[at + 7] - c[1]) > 1e-3 || Math.abs(m.data[at + 8] - c[2]) > 1e-3) continue;
+    if (finish !== undefined && Math.abs(m.data[at + 9] - finish) > 1e-6) continue;
+    // Heading 0: the map's y is its right.
+    out.push([own(m, i, 0), -own(m, i, 1), own(m, i, 2)]);
+  }
+  return out;
+};
 
 describe('the helicopter mesh', () => {
   it('seats the Lead and Tomas aboard: back on the backrest, thighs on the cushion, boots on the floor, clear of the cabin and each other', () => {
     const C = AIRCRAFT_CABIN;
     const B = C.bench;
     const cushion = B.top + B.cushion;
-    // In the boarding cut-scene: their figures seated aboard, knees together, as the follow camera draws them.
+    // In the boarding cut-scene: their figures seated aboard, knees together, as the follow camera draws them; in the
+    // cabin's own units, which the aircraft is drawn CRAFT.size times on the map.
     const size = FIGURE.follow;
+    const art = cabinScale(size);
     const widths: Record<string, [number, number]> = {};
     for (const look of ['lead', 'tomas'] as const) {
       const place = look === 'lead' ? C.lead : C.tomas;
@@ -35,7 +53,7 @@ describe('the helicopter mesh', () => {
       expect(hy).toBe(place);
       const figure = new FigureBatch();
       figure.begin(0, 0, 0);
-      figure.add({ look, gear: 'foot', angle: 0, pose: 'aboard', phase: 0, lean: 0 }, 0, 0, 0, size, 0);
+      figure.add({ look, gear: 'foot', angle: 0, pose: 'aboard', phase: 0, lean: 0 }, 0, 0, 0, art, 0);
       let low = Infinity;
       let back = Infinity;
       let onCushion = Infinity;
@@ -43,9 +61,9 @@ describe('the helicopter mesh', () => {
       let max = -Infinity;
       for (let i = 0; i < figure.count; i++) {
         const at = i * FIGURE_VERTEX;
-        const x = hx + figure.data[at] - j.hips.x * size;
-        const dy = figure.data[at + 1] - j.hips.y * size;
-        const z = hz + figure.data[at + 2] - j.hips.z * size;
+        const x = hx + figure.data[at] - j.hips.x * art;
+        const dy = figure.data[at + 1] - j.hips.y * art;
+        const z = hz + figure.data[at + 2] - j.hips.z * art;
         low = Math.min(low, z);
         min = Math.min(min, place - Math.abs(dy));
         max = Math.max(max, place + Math.abs(dy));
@@ -99,7 +117,7 @@ describe('the helicopter mesh', () => {
     const reach = (m: AircraftMesh, side: 1 | -1): number => {
       let most = -Infinity;
       // Down at the skids, under the blades that reach out over everything.
-      for (let i = 0; i < m.opaque; i++) if (m.data[i * MACHINE_VERTEX + 2] < 12) most = Math.max(most, -side * m.data[i * MACHINE_VERTEX + 1]);
+      for (let i = 0; i < m.opaque; i++) if (own(m, i, 2) < 12) most = Math.max(most, -side * own(m, i, 1));
       return most;
     };
     expect(reach(loaded, 1)).toBeGreaterThan(reach(plain, 1) + 3);
@@ -116,9 +134,9 @@ describe('the helicopter mesh', () => {
       const at = i * MACHINE_VERTEX;
       const rgb = [m.data[at + 6], m.data[at + 7], m.data[at + 8]];
       if (!lining.some((c) => c.every((v, k) => Math.abs(v - rgb[k]) < 1e-3))) continue;
-      const x = m.data[at];
-      const y = -m.data[at + 1];
-      const z = m.data[at + 2];
+      const x = own(m, i, 0);
+      const y = -own(m, i, 1);
+      const z = own(m, i, 2);
       // On the lining, which is inside the hull everywhere, from the bulkhead to the dash.
       expect(x).toBeGreaterThanOrEqual(C.bench.back - 1e-6);
       expect(x).toBeLessThanOrEqual(C.lining.x1 + 1e-6);
@@ -139,10 +157,9 @@ describe('the helicopter mesh', () => {
         let y = 0;
         let z = 0;
         for (let k = 0; k < 3; k++) {
-          const at = (i + k) * MACHINE_VERTEX;
-          x += m.data[at] / 3;
-          y -= m.data[at + 1] / 3;
-          z += m.data[at + 2] / 3;
+          x += own(m, i + k, 0) / 3;
+          y -= own(m, i + k, 1) / 3;
+          z += own(m, i + k, 2) / 3;
         }
         if (x > x0 && x < x1 && y > 12 && z > 21 && z < 34) n++;
       }
@@ -155,8 +172,7 @@ describe('the helicopter mesh', () => {
     const right = (m: AircraftMesh): number => {
       let n = 0;
       for (let i = 0; i < m.opaque; i++) {
-        const at = i * MACHINE_VERTEX;
-        if (m.data[at] > D.x0 + 0.5 && m.data[at] < D.x1 - 0.5 && m.data[at + 1] > 12 && m.data[at + 2] > 21 && m.data[at + 2] < 34) n++;
+        if (own(m, i, 0) > D.x0 + 0.5 && own(m, i, 0) < D.x1 - 0.5 && own(m, i, 1) > 12 && own(m, i, 2) > 21 && own(m, i, 2) < 34) n++;
       }
       return n;
     };
@@ -207,13 +223,16 @@ describe('the helicopter mesh', () => {
     expect(build({ low: true }).count).toBeLessThan(build().count);
   });
 
-  it('is as big as an aircraft: nose to tail, blades round, standing on its skids', () => {
+  it('is as big as an aircraft: nose to tail, blades round, standing on its skids, and drawn bigger than its own units', () => {
     const m = build();
+    const k = CRAFT.size;
+    expect(k).toBeGreaterThan(1.1);
     expect(m.extent.low).toBeGreaterThanOrEqual(-0.5);
     expect(m.extent.low).toBeLessThan(1.5);
-    expect(m.extent.high).toBeGreaterThan(AIRCRAFT.hub.z);
-    expect(m.extent.reach).toBeGreaterThan(AIRCRAFT.rotor);
-    expect(m.extent.reach).toBeLessThan(AIRCRAFT.length);
+    expect(m.extent.high).toBeGreaterThan(AIRCRAFT.hub.z * k);
+    expect(m.extent.reach).toBeGreaterThan(AIRCRAFT.rotor * k);
+    expect(m.extent.reach).toBeLessThan(AIRCRAFT.length * k);
+    expect(m.marks.hub[2]).toBeCloseTo(AIRCRAFT.hub.z * k, 0);
   });
 
   it('flies at its height, and on a slope stands on the higher snow', () => {
@@ -232,13 +251,122 @@ describe('the helicopter mesh', () => {
       for (let i = 0; i < m.opaque; i++) lo = Math.min(lo, m.data[i * MACHINE_VERTEX + axis]);
       return lo;
     };
-    expect(reachTo(east, 0)).toBeLessThan(-110);
-    expect(reachTo(south, 1)).toBeLessThan(-110);
+    expect(reachTo(east, 0)).toBeLessThan(-110 * CRAFT.size);
+    expect(reachTo(south, 1)).toBeLessThan(-110 * CRAFT.size);
     const a = build({ blades: 0 });
     const b = build({ blades: 0.5 });
     let moved = 0;
     for (let i = 0; i < a.count * MACHINE_VERTEX; i++) moved = Math.max(moved, Math.abs(a.data[i] - b.data[i]));
     expect(moved).toBeGreaterThan(10);
+  });
+});
+
+describe('a working aircraft, inside and out', () => {
+  it('is fitted out: red light on the left of the tail\'s wing and green on the right, its registration on both sides of the boom, antennas and lamps', () => {
+    const m = build();
+    const green = painted(m, '#3cf07a');
+    expect(green.length).toBeGreaterThan(0);
+    for (const [, y] of green) expect(y).toBeLessThan(-15);
+    const red = painted(m, '#ff4a3a').filter(([x, , z]) => Math.abs(x + 90.5) < 1.5 && z > 38 && z < 40.5);
+    expect(red.length).toBeGreaterThan(0);
+    for (const [, y] of red) expect(y).toBeGreaterThan(15);
+    // The letters on the boom's sides, as many on the one as on the other, just off its faces.
+    const letters = painted(m, '#f2f5fa').filter(([x, y, z]) => x < -36 && x > -49 && z > 30 && z < 40 && Math.abs(y) > 3 && Math.abs(y) < 7);
+    const left = letters.filter(([, y]) => y > 0).length;
+    expect(left).toBeGreaterThan(60);
+    expect(letters.length - left).toBe(left);
+    // The landing light under the nose, the lamps lit.
+    expect(painted(m, '#fff4d6', FINISH.lamp).some(([x, , z]) => x > 40 && z < 14)).toBe(true);
+    // Left off at low detail, with everything else small.
+    const low = build({ low: true });
+    expect(painted(low, '#3cf07a')).toHaveLength(0);
+  });
+
+  it('is worn: soot back from the exhaust, oil down its sides, paint chipped to the metal, grime along the belly; low detail leaves it clean', () => {
+    const m = build();
+    const soot = painted(m, '#15171b');
+    expect(soot.length).toBeGreaterThan(0);
+    for (const [x] of soot) expect(x).toBeLessThan(-19);
+    expect(painted(m, '#7d5c3e').length).toBeGreaterThan(0);
+    expect(painted(m, '#191c21').length).toBeGreaterThan(0);
+    // The chips and the grime lie on the hull's own skin, not off it or under it.
+    for (const hex of ['#c3c9d1', '#2b2c30', '#3a3a3c']) {
+      const on = painted(m, hex).filter(([x]) => x > -24 && x < 50);
+      expect(on.length, hex).toBeGreaterThan(0);
+      for (const [x, y, z] of on) {
+        const skin = sectionHalfWidth(x, z, 1);
+        expect(Math.abs(y), `${hex} at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeGreaterThan(skin);
+        expect(Math.abs(y) - skin).toBeLessThan(0.6);
+      }
+    }
+    const low = build({ low: true });
+    for (const hex of ['#15171b', '#191c21', '#c3c9d1', '#7d5c3e']) expect(painted(low, hex), hex).toHaveLength(0);
+  });
+
+  it('carries the gear in a rack: its frame there empty, skis, poles and bindings then the board in it, strapped down, and all of it inside the basket the boarding keeps clear of', () => {
+    const K = AIRCRAFT_CABIN.basket;
+    const G = K.gear;
+    for (const n of [0, 1, 2]) {
+      const m = build({ basket: n, door: true });
+      // Out past the skid's step and its shoes, below the blades: only the rack and what is in it.
+      const out: [number, number, number][] = [];
+      for (let i = 0; i < m.opaque; i++) {
+        const v: [number, number, number] = [own(m, i, 0), -own(m, i, 1), own(m, i, 2)];
+        if (v[1] > 21 && v[2] < 20) out.push(v);
+      }
+      expect(out.length).toBeGreaterThan(200);
+      for (const [x, y, z] of out) {
+        const frame = x > K.x0 - 0.5 && x < K.x1 + 0.5 && Math.abs(y - K.y) < K.half + 0.5 && z > K.low - 0.6 && z < K.high + 0.6;
+        const gear = x >= G.x0 - 0.5 && x <= G.x1 + 0.5 && Math.abs(y - K.y) <= G.wide + 0.05 && z < K.high;
+        expect(frame || gear, `${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)} with ${n} loaded`).toBe(true);
+      }
+      const rack = (hex: string): number => painted(m, hex).filter(([, y]) => y > 21).length;
+      expect(rack('#b4bcc7')).toBeGreaterThan(100);
+      expect(rack('#e5484d') > 0).toBe(n >= 1);
+      expect(rack('#20252e') > 0).toBe(n >= 1);
+      expect(rack('#1f9d8b') > 0).toBe(n >= 2);
+      expect(rack('#ff8a2a') > 0).toBe(n >= 1);
+    }
+  });
+
+  it('from the cockpit: the windscreen open to look out through and its frame round it, the dash, and Kai flying, hands on the stick and the lever', () => {
+    const C = AIRCRAFT_CABIN;
+    const P = C.pilot;
+    // On its skids, so its heights are its own; the rotor turning, the blur of its blades drawn too.
+    const outside = build({ rotor: 1 });
+    const cabin = build({ rotor: 1, interior: true, basket: 2 });
+    const cockpit = build({ rotor: 1, interior: true, cockpit: true, basket: 2 });
+    // The windscreen's glass, seen from outside and from the cabin behind it; not from the cockpit, looking out.
+    const glass = (m: AircraftMesh) => painted(m, '#6f9fc8', FINISH.glass).length;
+    expect(glass(outside)).toBeGreaterThan(0);
+    expect(glass(cabin)).toBe(glass(outside));
+    expect(glass(cockpit)).toBe(0);
+    expect(cockpit.count).toBeLessThan(AIRCRAFT_MAX_VERTICES * 0.95);
+    // Kai only inside, in the pilot's seat and inside the cabin's lining.
+    expect(painted(outside, '#34445e')).toHaveLength(0);
+    const suit = painted(cockpit, '#34445e');
+    expect(suit.length).toBeGreaterThan(200);
+    for (const [x, y, z] of [...suit, ...painted(cockpit, '#1a2230'), ...painted(cockpit, '#b98262')]) {
+      // From the seat's back to his boots on the pedals, under the dash (which runs to x 40).
+      expect(x).toBeGreaterThan(20);
+      expect(x).toBeLessThan(40);
+      expect(y).toBeGreaterThan(1);
+      expect(z).toBeGreaterThan(C.floor);
+      expect(Math.abs(y), `Kai at ${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(liningHalfWidth(x, z));
+    }
+    // His gloves on the grips.
+    const gloves = painted(cockpit, '#15181e');
+    const near = (p: readonly number[]) => Math.min(...gloves.map(([x, y, z]) => Math.hypot(x - p[0], y - p[1], z - p[2])));
+    expect(near(P.stick)).toBeLessThan(1);
+    expect(near(P.lever)).toBeLessThan(1);
+  });
+
+  it('stands on its skids where a camera riding in it reckons it does', () => {
+    for (const heading of [0, 0.9, -2.2]) {
+      const ground = (dx: number, dy: number) => dx * 0.15 - dy * 0.08;
+      const m = build({ heading, ground });
+      expect(aircraftLift(heading, ground)).toBeCloseTo(m.lift, 6);
+    }
   });
 });
 

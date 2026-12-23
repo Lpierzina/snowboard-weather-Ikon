@@ -1,7 +1,7 @@
 import { DEFAULT_GOGGLES, DEFAULT_LENS, goggles, leadAppearance, lens as lensTint, lensLight, lensShades } from './appearance';
 import { TWEAK_TURN, pushStroke } from './ride-motion';
 
-export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'aboard' | 'drive' | 'doze' | 'saw';
+export type RiderPose = 'stand' | 'walk' | 'ready' | 'ride' | 'tuck' | 'push' | 'kick' | 'air' | 'turn' | 'carve' | 'brake' | 'stop' | 'regroup' | 'assist' | 'probe' | 'shovel' | 'fall' | 'recover' | 'radio' | 'sled' | 'inspect' | 'seated' | 'aboard' | 'drive' | 'doze' | 'saw' | 'duck' | 'crouch';
 export type RiderLook = 'lead' | 'tomas' | 'ines' | number;
 
 /** Momentum and air, as the scene reads them off the ride (`ride-motion.ts`). Each only shapes the pose it belongs to. */
@@ -436,6 +436,10 @@ const POSTURES: Record<RiderPose, Posture> = {
   doze:    [13.9, -0.1, 0.06, 2.6, 0.9, 11.5],
   // Working a chainsaw into a trunk at his feet: knees bent, bent over it, both hands low on its two handles.
   saw:     [8.6, 0.62, 0.05, 10, 1.2, 15.5],
+  // Under a helicopter's turning rotor: walked through low and quick, knees bent, bent at the waist, head down and a
+  // hand on the helmet; `crouch` is the same held still, waiting at the door or for it to go.
+  duck:    [6.6, 0.46, 0.1, 6, 2.6, 12],
+  crouch:  [7.4, 0.4, 0.08, 6.5, 2.4, 12.5],
 };
 
 interface Leg {
@@ -536,7 +540,8 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const tweak = airborne ? clamp(motion?.tweak ?? 0, -1, 1) : 0;
   const gather = airborne ? clamp(Math.max(motion?.gather ?? 0.6, grab, 0.6 * Math.abs(tweak)) - 0.5 * wide, 0, 1) : 0;
   const fly = airborne ? clamp(motion?.pitch ?? 0, -0.7, 0.7) : 0;
-  const walking = pose === 'walk';
+  const ducking = pose === 'duck' || pose === 'crouch';
+  const walking = pose === 'walk' || pose === 'duck';
   const recovering = pose === 'recover';
   const fall = pose === 'fall';
   const driving = pose === 'drive';
@@ -580,7 +585,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
   const head = put(add(chest, mul(body.up, 6.05 * h)), body.front, 1, body.side, 0, 0);
   const glance = pose === 'regroup' ? stride * 0.43 : pose === 'radio' ? -0.24 : carving ? lean * 0.17 : 0;
   const faceDirection = ground(bodyAngle + glance - (board ? stance * (carving ? 0.96 - (kicking ? 0.5 * engaged : 0) : 0.72) : 0));
-  const headDip = dozing ? 0.78 : pose === 'inspect' || pose === 'probe' || pose === 'saw' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
+  const headDip = dozing ? 0.78 : ducking ? 0.62 : pose === 'inspect' || pose === 'probe' || pose === 'saw' || shoveling || kneeling ? 0.43 : carving ? 0.08 : -0.07;
   const face = frame(unit(put(EMPTY, faceDirection, fall ? 0.63 : headDip, across, lean * bank * 0.23, fall ? 0.75 : 1)), faceDirection);
   const legs: Leg[] = [];
   const arms: Arm[] = [];
@@ -632,6 +637,10 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
     if (search && probe) hand = add(probeGrip, s > 0 ? EMPTY : v(front.x * 0.4, front.y * 0.4, -3.0));
     if (shovel) hand = mix(shovel[0], shovel[1], s > 0 ? 0.42 : 0.04);
     if (pose === 'radio' && s > 0) hand = put(head, front, 3.15, side, 3.6 * w, -4.6);
+    // Ducking under the blades: one hand flat on top of the helmet, holding it down. A skier keeps both on the poles,
+    // planted either side, and stays low over them.
+    const helmet = ducking && s < 0 && !ski;
+    if (helmet) hand = put(head, front, 1.2, side, -1.6 * w, 4.4);
     if (pose === 'regroup' && s > 0) hand = put(shoulder, front, ski ? 5.7 : 6.8, side, 2.5, ski ? -10.6 : -8.0);
     if (pose === 'inspect') hand = put(shoulder, front, s > 0 ? 8.1 : 9.2, side, -s * 2.15, s > 0 ? -9.5 : -11.2);
     if (kneeling && s < 0) hand = put(shoulder, front, 5.9, side, -3, -13.1);
@@ -657,7 +666,7 @@ function buildRig(o: Outfit, equipment: Equipment, angle: number, pose: RiderPos
       hand = mix(hand, within(shoulder, put(plant, travel, Math.sin(rake) * POLE, across, -s * 2.4, Math.cos(rake) * POLE), 16 * h), engaged);
     }
     const elbow = hinge(shoulder, hand, 8.5 * h, 7.9 * h,
-      put(EMPTY, front, -0.64, side, s * (aboard ? 0.12 : 0.61), pose === 'radio' && s > 0 ? -0.94 : -0.55));
+      put(EMPTY, front, -0.64, side, s * (aboard ? 0.12 : helmet ? 0.9 : 0.61), pose === 'radio' && s > 0 ? -0.94 : helmet ? 0.35 : -0.55));
     let tip: V | undefined;
     if (ski && !search) {
       if (fall) tip = put(hand, travel, -7, across, -s * 13, -hand.z + 0.5);

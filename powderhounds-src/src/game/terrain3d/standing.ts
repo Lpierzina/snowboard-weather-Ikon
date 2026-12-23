@@ -2,15 +2,15 @@
 // gameplay scenery are never moved. Buildings, the lift and boulders are handled by structures.ts.
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
-import { closestPointOnPolyline, dist } from '../../sim/geometry';
+import { dist } from '../../sim/geometry';
 import type { Vec } from '../../sim/geometry';
 import { fbm, forestDensity, hash2, smoothstep } from '../../sim/relief';
 import { DRONE_PAD, LANDMARKS, LIFT, NODES, WORLD, inBuilding, openSnow, routeClearance, treelineY } from '../../sim/resort';
 import { signClearing } from '../../sim/wayfinding';
 import type { Prop } from '../../sim/scenery';
 import { treeFrame } from '../art/species';
-import { TIMBERLINE } from '../../sim/timberline';
 import { OBSTACLE, trunkRadius } from '../../sim/obstacles';
+import { GIANTS, STAND, giantGrowth, standSeed, standSize, type TreeRegion } from '../../sim/canopy';
 import { FIGURE } from '../figure-scale';
 import { CROWN_FORMS, GIANT, crownFamily, tallName } from './crowns';
 import { SKIRT, type Heightfield } from './heightfield';
@@ -31,42 +31,23 @@ export interface Standing {
   fill: 0 | 1 | 2;
 }
 
-/** Which map a tree stands on, for how many of its trees are giants and how tall they grow. */
-export type TreeRegion = 'resort' | 'wild' | 'valley' | 'river' | 'titan';
-
-/**
- * The giants in each map's timber: about `share` of its trees (of the kinds that grow giants, GIANT.families in
- * crowns.ts), `grow` times as tall as the tree they stand in place of. A giant grows `spread` of that in girth and
- * crown, the rest straight up: it stands as tall as `grow` says and stays slender, its trunk no thicker than the
- * trunk a rider hits there (the rules' own, sim/obstacles.ts, which a giant does not change). Every tree on the
- * Spruce Line is one, and the timber either side of the Hourglass Timberline, the double black, holds `hourglass`
- * of them within `near` of its line.
- */
-export const GIANTS = {
-  share: { resort: 0.31, wild: 0.29, valley: 0.33, river: 0.33, titan: 0.33 },
-  grow: { resort: [1.5, 2], wild: [1.5, 3], valley: [1.5, 2], river: [1.5, 2], titan: [1.6, 3] },
-  spread: 0.35,
-  spruceLine: [1.7, 2],
-  hourglass: 0.55,
-  near: 300,
-} as const satisfies { share: Record<TreeRegion, number>; grow: Record<TreeRegion, readonly [number, number]> } & Record<string, unknown>;
+export type { TreeRegion } from '../../sim/canopy';
+export { GIANTS } from '../../sim/canopy';
 
 /**
  * Whether the tree a map stands at a point is a giant, and if it is, the giant: the same everywhere it is asked
- * (the follow camera, the Dimensional Map, the squirrels' perches), by where it stands. `line` marks a Spruce Line
- * tree. The rules' trees are where they were; only how one is drawn changes.
+ * (the follow camera, the Dimensional Map, the squirrels' perches, the aircraft flying over it), by where it stands
+ * (sim/canopy.ts decides). `line` marks a Spruce Line tree. A giant grows `GIANTS.spread` of its growth in girth
+ * and crown, the rest straight up: it stands as tall as it grows and stays slender, its trunk no thicker than the
+ * trunk a rider hits there (the rules' own, sim/obstacles.ts, which a giant does not change). The rules' trees are
+ * where they were; only how one is drawn changes.
  */
 export function giantOf(tree: { name: string; x: number; y: number; scale: number }, region: TreeRegion, line = false, hit = OBSTACLE.trunk * 0.85): { name: string; scale: number; rise: number } {
   const plain = { name: tree.name, scale: tree.scale, rise: 1 };
   const family = crownFamily(tree.name);
   if (!GIANT.families.includes(family)) return plain;
-  const ix = Math.round(tree.x * 7 + 11);
-  const iy = Math.round(tree.y * 5 + 3);
-  const roll = hash2(ix, iy + 401);
-  const share = line ? 1 : region === 'resort' && closestPointOnPolyline(tree, TIMBERLINE.line).distance < GIANTS.near ? GIANTS.hourglass : GIANTS.share[region];
-  if (roll >= share) return plain;
-  const [lo, hi] = line ? GIANTS.spruceLine : GIANTS.grow[region];
-  const grow = lo + (hi - lo) * hash2(iy + 77, ix + 5);
+  const grow = giantGrowth(tree, region, line);
+  if (grow === null) return plain;
   // No wider at the roots, in the follow camera, than the trunk the rules have a rider hit (`hit`): what growth
   // that leaves out of its girth goes into its height.
   const roots = Math.max(1.1, CROWN_FORMS[family].height * 0.022) * GIANT.trunk * GIANT.flare * FIGURE.trees;
@@ -108,11 +89,11 @@ export function buildStanding(props: readonly Prop[], field: Heightfield): Stand
   const key = (x: number, y: number): number => Math.floor(x / cell) * 4096 + Math.floor(y / cell);
   for (const p of props) {
     if (p.kind === 'rock') continue;
-    const seed = hash2(Math.round(p.pos.x * 17), Math.round(p.pos.y * 13));
+    const seed = standSeed(p.pos);
     const name = p.kind === 'old-spruce' ? 'old-spruce'
       : p.kind === 'krummholz' ? `alpine-${p.variant}`
-      : seed < 0.14 ? `young-${p.variant}` : treeFrame(p.pos, p.variant);
-    const tree = { name, x: p.pos.x, y: p.pos.y, scale: p.scale * (0.87 + 0.46 * seed) };
+      : seed < STAND.young ? `young-${p.variant}` : treeFrame(p.pos, p.variant);
+    const tree = { name, x: p.pos.x, y: p.pos.y, scale: p.scale * standSize(seed) };
     out.push({ ...tree, ...giantOf(tree, 'resort', p.kind === 'old-spruce', trunkRadius(p)), fill: 0 });
     if (p.kind === 'krummholz') continue;
     const k = key(p.pos.x, p.pos.y);

@@ -28,7 +28,7 @@ import { resetRideTuning, RIDE_RULES, tuneRide } from '../sim/riding';
 import { DEFAULT_SEED, canonicalSeed, isPointDay, isRoadDay, scenarioKind } from '../sim/scenario';
 import { TourSim, isTour } from '../sim/tour';
 import { SNOWMOBILE_MODE } from '../sim/snowmobile';
-import { HeliDropSim } from '../sim/heli-drop';
+import { HeliDropSim, drawnCraft } from '../sim/heli-drop';
 import type { GroupOrder } from '../sim/heli-drop';
 import type { ExplanationId, GearCheck } from '../sim/heli-drop-plan';
 import { WILD_TERRAIN } from '../sim/wild-mountain';
@@ -41,6 +41,8 @@ import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
 import { HAZARD_TICK, PLANKS, planksCrossed, riverLevel, tunnelEcho } from './night-sound';
 import { carveVoice, creekLevel } from './titan-sound';
+import { rotorHeard, type RotorState } from './heli-sound';
+import { medevacCeiling } from '../game/vehicle-poses';
 import { titanAir } from '../sim/titan-air';
 import { hazardBlink } from '../sim/night-road';
 import { RIVER_ROAD, riverCutAt, riverGap, underRoof } from '../sim/river-road';
@@ -425,6 +427,11 @@ export class App {
   /** On Titan Mountain: 0..1, how far the follow camera has come in on the Lead at speed (see `ChaseRig.closeness`). */
   leadCloseIn = 0;
   /**
+   * The helicopter as heard from the 3D picture's eye, set by the scene each frame it draws one (`null` with none
+   * turning); `undefined` while there is no 3D picture, when it is heard where whoever is played stands.
+   */
+  rotorEar: RotorState | null | undefined = undefined;
+  /**
    * First-Person, as the scene has it this frame: through the Lead's goggles, through the Lead's bare eyes with the
    * goggles up, or Moxie's eyes; null for any other camera. The HUD steps back for it: what it said is in the lens.
    */
@@ -596,6 +603,7 @@ export class App {
     this.sound.setChairWind(0);
     this.sound.setSledEngine(null);
     this.sound.setCatEngine(null);
+    this.sound.setRotor(null);
     this.sound.setStormWind(0);
     this.sound.setCabRadio(false);
     this.seed = seed.trim() || DEFAULT_SEED;
@@ -1025,6 +1033,32 @@ export class App {
     this.sound.setRiver(creek ? creekLevel(creek.distance, creek.half) : 0);
   }
 
+  /**
+   * The helicopter, from wherever it is heard: from the 3D picture's eye while there is one, through the shell from
+   * its cabin, and from where whoever is played stands on the map. The resort's medevac as much as the Heli-Drop's.
+   */
+  private rotorSounds(): void {
+    const s = this.sim.state;
+    if (s.phase === 'debrief' || s.phase === 'briefing' || s.paused || this.title) {
+      this.sound.setRotor(null);
+      return;
+    }
+    if (this.rotorEar !== undefined) {
+      this.sound.setRotor(this.rotorEar);
+      return;
+    }
+    const hd = this.heli?.hd;
+    const moxie = this.playingMoxie;
+    const ear = moxie ? s.moxie.pos : s.player.pos;
+    const flying = !!s.heli && (s.heli.state === 'inbound' || s.heli.state === 'landed' || s.heli.state === 'departing');
+    const drawn = hd ? drawnCraft(hd.heli, hd.region) : null;
+    const craft = drawn && hd ? { x: drawn.x, y: drawn.y, z: drawn.agl, agl: drawn.agl, rotor: hd.heli.rotor }
+      : !hd && flying && s.heli ? { x: s.heli.pos.x, y: s.heli.pos.y, z: s.heli.altitude * medevacCeiling(), agl: s.heli.altitude * medevacCeiling(), rotor: 1 }
+        : null;
+    const aboard = !!hd && (moxie ? hd.moxieAboard : hd.leadAboard);
+    this.sound.setRotor(rotorHeard(craft, { x: ear.x, y: ear.y, z: 0 }, aboard));
+  }
+
   private nightSounds(night: boolean, onRoad: boolean, under: number): void {
     if (!night) {
       // On Titan Mountain the same water is its creek, set by titanSounds.
@@ -1236,6 +1270,7 @@ export class App {
     this.nightSounds(night, onRoad, under);
     this.catSounds();
     this.titanSounds();
+    this.rotorSounds();
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();

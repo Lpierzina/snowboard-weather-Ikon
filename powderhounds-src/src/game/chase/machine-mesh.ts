@@ -46,11 +46,15 @@ export class MachineMesh {
 
   protected readonly m = new Float64Array(12);
   private readonly saved = new Float64Array(12 * 8);
+  /** What `grow` had made of the normals at each saved place, given back with it. */
+  private readonly savedNormal = new Float64Array(8);
   private depth = 0;
   private r = 0;
   private g = 0;
   private b = 0;
   private finish = 0;
+  /** What a normal is shortened by when the machine is drawn bigger or smaller than its own numbers (see `grow`). */
+  private normal = 1;
   protected readonly ringA = new Float64Array(SIDES * 6);
   protected readonly ringB = new Float64Array(SIDES * 6);
   private readonly joint = new Float64Array(3);
@@ -64,6 +68,7 @@ export class MachineMesh {
     this.count = 0;
     this.opaque = 0;
     this.depth = 0;
+    this.normal = 1;
     const m = this.m;
     const ch = Math.cos(heading);
     const sh = Math.sin(heading);
@@ -72,6 +77,17 @@ export class MachineMesh {
     m[8] = 0; m[9] = 0; m[10] = 1; m[11] = 0;
     this.rotY(pitch);
     this.rotX(roll);
+  }
+
+  /**
+   * Draws everything from here on `k` times as big as its own numbers say: the whole machine grown, its normals
+   * still unit length. Straight after `begin` for the whole machine, or between `push` and `pop` for a part of it
+   * drawn in units of its own (a person in it).
+   */
+  protected grow(k: number): void {
+    const m = this.m;
+    for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) m[i] *= k;
+    this.normal /= k;
   }
 
   /** Raises the body by `lift` along the map's up. */
@@ -128,12 +144,14 @@ export class MachineMesh {
   }
 
   protected push(): void {
+    this.savedNormal[this.depth] = this.normal;
     this.saved.set(this.m, this.depth++ * 12);
   }
 
   protected pop(): void {
     const at = --this.depth * 12;
     for (let i = 0; i < 12; i++) this.m[i] = this.saved[at + i];
+    this.normal = this.savedNormal[this.depth];
   }
 
   protected translate(x: number, y: number, z: number): void {
@@ -233,9 +251,10 @@ export class MachineMesh {
     d[at] = m[0] * x + m[1] * y + m[2] * z + m[3];
     d[at + 1] = m[4] * x + m[5] * y + m[6] * z + m[7];
     d[at + 2] = m[8] * x + m[9] * y + m[10] * z + m[11];
-    d[at + 3] = m[0] * nx + m[1] * ny + m[2] * nz;
-    d[at + 4] = m[4] * nx + m[5] * ny + m[6] * nz;
-    d[at + 5] = m[8] * nx + m[9] * ny + m[10] * nz;
+    const k = this.normal;
+    d[at + 3] = (m[0] * nx + m[1] * ny + m[2] * nz) * k;
+    d[at + 4] = (m[4] * nx + m[5] * ny + m[6] * nz) * k;
+    d[at + 5] = (m[8] * nx + m[9] * ny + m[10] * nz) * k;
     d[at + 6] = this.r;
     d[at + 7] = this.g;
     d[at + 8] = this.b;

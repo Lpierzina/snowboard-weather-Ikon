@@ -1,10 +1,10 @@
 // Titan Mountain's scripted shots for the follow camera: the boarding at the resort pad, the reveal on a top pad and
 // lunch on the Après patio. Numbers only: nothing here needs a browser.
 import { describe, expect, it } from 'vitest';
-import { AIRCRAFT_CABIN, cabinSection, liningHalfWidth } from '../src/game/chase/aircraft';
+import { AIRCRAFT_CABIN, cabinScale, cabinSection, liningHalfWidth } from '../src/game/chase/aircraft';
 import { DOG_VERTEX, DogMesh } from '../src/game/chase/dog';
 import { FIGURE } from '../src/game/figure-scale';
-import { boardShot, craftPoint, lunchShot, revealShot } from '../src/game/chase/titan-shot';
+import { boardShot, craftLocal, craftPoint, lunchShot, revealShot } from '../src/game/chase/titan-shot';
 import { withRegion } from '../src/sim/region';
 import { TITAN_APRES, TITAN_BUILDINGS, TITAN_PADS, TITAN_TERRAIN, apresDeckTop, inTitanBuilding, titanTerrainHeight } from '../src/sim/titan-mountain';
 
@@ -28,22 +28,17 @@ describe('Titan Mountain’s scenes on camera', () => {
     expect(side(door.eye)).toBeGreaterThan(60);
     // Inside: under the roof, over the floor, and the bench ahead.
     const cabin = boardShot('cabin', 0.5, craft, flat, false);
-    expect(cabin.eye[2] - craft.base).toBeGreaterThan(AIRCRAFT_CABIN.floor + 10);
-    expect(cabin.eye[2] - craft.base).toBeLessThan(44);
-    expect(Math.abs(side(cabin.eye))).toBeLessThan(16);
+    const inside = craftLocal(craft, cabin.eye[0], cabin.eye[1], cabin.eye[2] - craft.base);
+    expect(inside.z).toBeGreaterThan(AIRCRAFT_CABIN.floor + 10);
+    expect(inside.z).toBeLessThan(44);
+    expect(Math.abs(inside.y)).toBeLessThan(16);
     const bench = craftPoint(craft, (AIRCRAFT_CABIN.bench.x0 + AIRCRAFT_CABIN.bench.x1) / 2, 0, AIRCRAFT_CABIN.bench.top + 6);
     expect(along(cabin.eye, cabin.forward, bench)).toBeGreaterThan(0.9);
   });
 
   it('films the cabin from well in from its walls, roof and floor, so the lens never cuts one away at the edge of the picture', () => {
-    // Into the aircraft's own axes: x to the nose, y to its left, z up from the skids.
-    const local = (p: number[]) => {
-      const c = Math.cos(craft.heading);
-      const sn = Math.sin(craft.heading);
-      const dx = p[0] - craft.x;
-      const dy = p[1] - craft.y;
-      return { x: dx * c + dy * sn, y: dx * sn - dy * c, z: p[2] - craft.base };
-    };
+    // Into the aircraft's own axes and units: x to the nose, y to its left, z up from the skids.
+    const local = (p: number[]) => craftLocal(craft, p[0], p[1], p[2] - craft.base);
     // How far a point is from the lining's twelve faces round the cabin, across it where it is.
     const clear = (x: number, y: number, z: number): number => {
       const [hw, hh, mid] = cabinSection(x);
@@ -130,9 +125,9 @@ describe('Moxie in the cabin', () => {
   it('lies on the floor between the two places, every part of her inside the cabin and clear of the bench, their boots and the pilot’s seat', () => {
     const C = AIRCRAFT_CABIN;
     const mesh = new DogMesh();
-    // Built a few times over, so the pose has settled.
+    // Built a few times over, so the pose has settled; at her size as the cabin measures it, in its own units.
     for (let i = 0; i < 90; i++) {
-      mesh.build({ gait: C.dog.gait, phase: 0, speed: 0, jump: 0, rise: 0, time: i / 30, heading: C.dog.heading, reduced: false, ground: () => 0, scale: FIGURE.follow * FIGURE.dog, trick: null, ears: 0, ride: null });
+      mesh.build({ gait: C.dog.gait, phase: 0, speed: 0, jump: 0, rise: 0, time: i / 30, heading: C.dog.heading, reduced: false, ground: () => 0, scale: cabinScale(FIGURE.follow * FIGURE.dog), trick: null, ears: 0, ride: null });
     }
     expect(mesh.count).toBeGreaterThan(500);
     let tail = Infinity;
@@ -150,8 +145,9 @@ describe('Moxie in the cabin', () => {
       expect(Math.abs(y), `at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(liningHalfWidth(x, C.floor + Math.max(0, z)) - 0.3);
       // In front of the bench, not in it.
       expect(x).toBeGreaterThan(C.bench.x1);
-      // Clear of the pilot's seat.
+      // Clear of the pilot's seat, and of the console between the front seats.
       expect(x < C.room.pilot.x || y < C.room.pilot.y).toBe(true);
+      expect(x < C.room.console.x || Math.abs(y) > C.room.console.y || C.floor + z > C.room.console.z).toBe(true);
       // Clear of the Lead's boots and Tomas's: their places, out to the front edge of where their feet are.
       if (x < C.room.boots && z < 12) for (const place of [C.lead, C.tomas]) expect(Math.abs(y - place)).toBeGreaterThan(3.2);
     }
