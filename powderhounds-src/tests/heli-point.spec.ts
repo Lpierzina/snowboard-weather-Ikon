@@ -628,14 +628,39 @@ describe('Moxie Takes Point: the bonus round', () => {
     expect(point(sim).phase).toBe('bonus');
     return sim;
   }
-  /** Moxie after the nearest squirrel that is not up a tree yet, flat out; or sat where she is. */
+  /**
+   * Moxie after the nearest squirrel that is not up a tree yet, flat out; or sat where she is. Pulled up dead against
+   * something with the stick held, as a player would she hops it, and if that does not free her, steps off to one
+   * side for a moment and goes on: the timber has its dead ends, a fallen trunk's root end hard against a tree.
+   */
   function chase(sim: HeliDropSim, opts: { seconds: number; until?: () => boolean; sit?: boolean; onStep?: () => void }): void {
     const m = sim.state.moxie;
+    let mark = { ...m.pos };
+    let stalled = 0;
+    let aside = 0;
+    let side = 1;
     for (let t = 0; t < opts.seconds && sim.hd.stage === 'descent'; t += FRAME) {
       if (opts.until?.()) break;
       const left = (sim.hd.hunt?.squirrels ?? []).filter((q) => q.mode !== 'treed').sort((a, b) => dist(a.pos, m.pos) - dist(b.pos, m.pos));
-      if (opts.sit || !left.length || sim.hd.hunt?.over) sim.setDogInput({ x: 0, y: 0 });
-      else sim.setDogInput({ ...normalize(sub(left[0].pos, m.pos)), sprint: true });
+      if (opts.sit || !left.length || sim.hd.hunt?.over) {
+        sim.setDogInput({ x: 0, y: 0 });
+        stalled = 0;
+      } else {
+        const to = normalize(sub(left[0].pos, m.pos));
+        // Half a second with the stick held and no more than a step made: stalled.
+        if (dist(m.pos, mark) > 3) {
+          mark = { ...m.pos };
+          stalled = 0;
+        } else stalled += FRAME;
+        if (stalled > 1.5 && aside <= 0) {
+          aside = 0.6;
+          side = -side;
+          stalled = 0;
+        }
+        const go = aside > 0 ? { x: -to.y * side - to.x * 0.4, y: to.x * side - to.y * 0.4 } : to;
+        aside -= FRAME;
+        sim.setDogInput({ ...normalize(go), sprint: true, jump: stalled > 0.5 && stalled < 0.5 + FRAME * 1.5 });
+      }
       sim.step(FRAME);
       opts.onStep?.();
     }

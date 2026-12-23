@@ -192,7 +192,8 @@ export function stepSnowcat(cat: SnowcatState, dt: number): boolean {
   return false;
 }
 
-const HELI_HOME: Vec = { x: 2780, y: 4640 };
+/** Where the medevac stands by in the valley, and comes in from. */
+export const HELI_HOME: Vec = { x: 2780, y: 4640 };
 
 export function newHelicopter(): HelicopterState {
   return { state: 'standby', pos: { ...HELI_HOME }, altitude: 1, timer: 0, status: 'On standby in the valley' };
@@ -212,7 +213,9 @@ export function stepHelicopter(heli: HelicopterState, weather: Weather, dt: numb
     case 'inbound': {
       heli.timer += dt;
       const t = Math.min(1, heli.timer / EVAC.heliEta);
-      heli.pos = lerp(HELI_HOME, pad, t);
+      // Over the timber at full height all the way to the pad, then straight down into the clearing: never down
+      // through the trees on a slant.
+      heli.pos = lerp(HELI_HOME, pad, Math.min(1, t / 0.8));
       heli.altitude = t < 0.8 ? 1 : 1 - (t - 0.8) / 0.2;
       heli.status = `Inbound: ${Math.max(0, Math.ceil(EVAC.heliEta - heli.timer))} s to the landing zone`;
       if (t >= 1) {
@@ -227,8 +230,10 @@ export function stepHelicopter(heli: HelicopterState, weather: Weather, dt: numb
     case 'departing': {
       heli.timer += dt;
       const t = Math.min(1, heli.timer / EVAC.heliDepart);
+      // Straight up out of the clearing to full height, and only then away over the timber.
       heli.altitude = Math.min(1, t * 2.5);
-      heli.pos = lerp(pad, HELI_HOME, t * t * 0.35);
+      const away = Math.max(0, (t - 0.4) / 0.6);
+      heli.pos = lerp(pad, HELI_HOME, away * away * 0.35);
       heli.status = 'Lifting off with the patient';
       if (t >= 1) {
         heli.state = 'gone';

@@ -8,7 +8,9 @@ import type { Vec } from '../sim/geometry';
 import type { Surface } from '../sim/snow';
 import type { MissionState } from '../sim/types';
 import type { AircraftPose } from './chase/aircraft';
-import { drawnCraft } from '../sim/heli-drop';
+import { drawnCraft, overTrees, treesAlong } from '../sim/heli-drop';
+import { HELI_HOME } from '../sim/evacuation';
+import { LANDMARKS } from '../sim/resort';
 import { atTheSlide } from '../sim/point-rescue';
 import { RESCUE_SLED, type RescueSledPose } from './chase/rescue-sled';
 import type { SnowcatPose } from './chase/snowcat';
@@ -31,6 +33,19 @@ const GUEST_HATS = [0xf2c14e, 0xe8eef6, 0x5b6f96, 0x3f6ea8, 0x22324e, 0xe58fb1, 
 
 /** How high the field view draws the helicopter at the top of its climb (WorldScene: altitude 1). */
 const AIRCRAFT_DRAWN = 460;
+
+let medevacTop = 0;
+/**
+ * How high the resort's medevac is drawn at the top of its climb in the 3D picture: the field view's height, or
+ * higher where the timber under its way in from the valley stands taller than that (the giants), clear over it.
+ */
+export function medevacCeiling(): number {
+  if (medevacTop > 0) return medevacTop;
+  const pad = LANDMARKS['bench-lz'].pos;
+  const home = HELI_HOME;
+  medevacTop = Math.max(AIRCRAFT_DRAWN, overTrees('resort', home), treesAlong('resort', home, [pad], 0));
+  return medevacTop;
+}
 
 /** How a sled is made fast: how far its middle trails the point it is pulled by, and how high a hand holds a rope. */
 export const TOW = {
@@ -360,7 +375,7 @@ export class VehiclePoser {
       this.heli.follow(h.pos, moving ? { x: dx, y: dy } : { x: Math.cos(this.heli.heading), y: Math.sin(this.heli.heading) }, dt, 1.5);
       was.x = h.pos.x;
       was.y = h.pos.y;
-      out.aircraft.push({ id: 'medevac', x: h.pos.x, y: h.pos.y, heading: this.heli.heading, agl: h.altitude * AIRCRAFT_DRAWN, rotor: 1, reduced });
+      out.aircraft.push({ id: 'medevac', x: h.pos.x, y: h.pos.y, heading: this.heli.heading, agl: h.altitude * medevacCeiling(), rotor: 1, reduced });
     }
     if (!out.aircraft.length) {
       this.heli.drop();

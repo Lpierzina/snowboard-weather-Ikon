@@ -52,6 +52,7 @@ import { elevation, smoothstep } from './relief';
 import type { RideResult, RideState } from './riding';
 import { RIDE, RIDE_RULES, carveLine, haltRide, headingVec, newRide, stepRide } from './riding';
 import { terrainHeight } from './terrain-height';
+import { canopyTop } from './canopy';
 import { CRAFT } from './craft';
 import { walkable } from './resort';
 import { MOXIE } from './search';
@@ -135,6 +136,15 @@ export const HELI = {
   moxieCalled: 320,
   /** Seconds between one passenger and the next at the door. */
   doorEvery: 0.9,
+  /**
+   * Over the timber it flies clear of the trees, the giants too (sim/canopy.ts): its skids `clear` over the highest
+   * tree top within `reach` of its middle, which is as far as its rotor and its tail reach and the widest crown
+   * besides. It looks `ahead` seconds along its way, at least `look` units, and climbs for what is coming; if that is
+   * not enough it holds where it is until it is clear. It climbs gently off the snow and faster the higher it is,
+   * `lift` of its height a second more, up to `climb`; it comes down only over a pad, which is a clearing, again the
+   * faster the higher it is: `settle` of its height a second, up to `descend`.
+   */
+  canopy: { reach: 220, clear: 40, ahead: 6, look: 400, climb: 150, lift: 0.4, descend: 160, settle: 0.45 },
 } as const;
 
 /** The group's order on the hill. Hold, Follow Me and Slow the Pace are the tour's own commands. */
@@ -646,6 +656,47 @@ function titanTomasLine(l: TitanLine): TomasLine {
 function groundUnder(region: RegionId | 'transit', p: Vec): number {
   if (region === 'transit') return 0;
   return withRegion(regionTerrain(region), () => terrainHeight(p.x, p.y));
+}
+
+/** How high over the snow at `p` the aircraft has to be for its skids to clear every tree within its reach. 0 over open snow. */
+export function overTrees(region: RegionId | 'transit', p: Vec, reach: number = HELI.canopy.reach): number {
+  if (region === 'transit') return 0;
+  const top = canopyTop(region, regionTerrain(region), p, reach);
+  return top === -Infinity ? 0 : Math.max(0, top + HELI.canopy.clear - groundUnder(region, p));
+}
+
+/**
+ * The most `overTrees` asks for from `from` on along `path`, as far as `far`: past the path's end, on along its last
+ * leg, for an aircraft that flies on out of the picture or round to the next. Sampled every `STEP`, each sample
+ * reaching half a step further, so nothing between two of them is missed.
+ */
+/** How fast it climbs at `agl` over the snow: gently off it, faster the higher it is (HELI.canopy). */
+function rise(agl: number): number {
+  return clamp(HELI.climbRate + Math.max(0, agl) * HELI.canopy.lift, HELI.climbRate, HELI.canopy.climb);
+}
+
+export function treesAlong(region: RegionId | 'transit', from: Vec, path: readonly Vec[], far: number, past = true): number {
+  const STEP = 60;
+  const reach = HELI.canopy.reach + STEP / 2;
+  let need = overTrees(region, from, reach);
+  let at = from;
+  let left = far;
+  let dir: Vec | null = null;
+  for (let i = 0; i <= path.length && left > 0; i++) {
+    const to: Vec | null = i < path.length ? path[i] : dir && past ? add(at, scale(dir, left)) : null;
+    if (!to) break;
+    const span = dist(at, to);
+    if (span < 1e-6) continue;
+    dir = normalize(sub(to, at));
+    const run = Math.min(span, left);
+    for (let d = Math.min(STEP, run); ; d = Math.min(d + STEP, run)) {
+      need = Math.max(need, overTrees(region, add(at, scale(dir, d)), reach));
+      if (d >= run) break;
+    }
+    at = add(at, scale(dir, run));
+    left -= run;
+  }
+  return need;
 }
 
 interface Rider {
@@ -1613,10 +1664,14 @@ export class HeliDropSim extends MissionSim {
         }
         h.phase = 'climbing';
         h.at = null;
-        h.agl = Math.min(leg.agl, h.agl + HELI.climbRate * dt);
+        // Straight up off the pad, clear of the timber round it and of the first of its way out before it goes
+        // anywhere, so it can fly on from the top of the climb without stopping to climb again.
+        const out = this.legs[1]?.kind === 'fly' ? (this.legs[1] as Extract<Leg, { kind: 'fly' }>).path : [];
+        const want = Math.max(leg.agl, overTrees(h.region, h.pos), out.length ? treesAlong(h.region, h.pos, out, HELI.canopy.look, false) : 0);
+        h.agl = Math.min(want, h.agl + rise(h.agl) * dt);
         h.status = 'Lifting';
         burn(FUEL.flyPerSecond);
-        if (h.agl >= leg.agl - 0.01) this.legs.shift();
+        if (h.agl >= want - 0.01) this.legs.shift();
         break;
       }
       case 'fly': {
@@ -1628,8 +1683,20 @@ export class HeliDropSim extends MissionSim {
         const final = leg.path.length === 1;
         const want = final ? Math.min(leg.speed, Math.sqrt(2 * HELI.accel * gap) + 8) : leg.speed;
         h.speed += clamp(want - h.speed, -HELI.accel * dt, HELI.accel * dt);
-        const step = Math.min(gap, h.speed * dt);
-        if (gap > 0.01) {
+        // Clear of the trees along its way: it climbs for what is coming, and goes no further than it is clear.
+        const C = HELI.canopy;
+        let step = Math.min(gap, h.speed * dt);
+        const next = gap > 0.01 ? overTrees(h.region, add(h.pos, scale(normalize(sub(target, h.pos)), step))) : 0;
+        // Past the end of its way only if it flies on from there: not over a pad it comes down on, or hovers over.
+        const on = this.legs[1]?.kind === 'fly' || this.legs[1]?.kind === 'transit';
+        const high = Math.max(leg.agl, next, treesAlong(h.region, h.pos, leg.path, Math.max(C.look, Math.max(h.speed, leg.speed) * C.ahead), on));
+        h.agl += clamp(high - h.agl, -HELI.climbRate * dt, rise(h.agl) * dt);
+        if (gap > 0.01 && step > 0 && h.agl < next - 0.5) {
+          step = 0;
+          h.speed = Math.max(0, h.speed - HELI.accel * 2 * dt);
+          h.status = 'Climbing over the timber';
+        }
+        if (gap > 0.01 && step > 0) {
           const dir = normalize(sub(target, h.pos));
           h.pos = add(h.pos, scale(dir, step));
           const want = Math.atan2(dir.y, dir.x);
@@ -1638,7 +1705,6 @@ export class HeliDropSim extends MissionSim {
           while (turn < -Math.PI) turn += Math.PI * 2;
           h.heading += clamp(turn, -1.6 * dt, 1.6 * dt);
         }
-        h.agl += clamp(leg.agl - h.agl, -HELI.climbRate * dt, HELI.climbRate * dt);
         if (dist(h.pos, target) < 2) {
           leg.path.shift();
           if (!leg.path.length) {
@@ -1665,7 +1731,8 @@ export class HeliDropSim extends MissionSim {
           h.pos = { ...leg.entry };
           h.heading = leg.heading;
           h.speed = HELI.cruise;
-          h.agl = HELI.cruiseAgl;
+          // It comes into the picture over the timber, clear of the tallest of it ahead.
+          h.agl = Math.max(HELI.cruiseAgl, treesAlong(leg.to, leg.entry, [add(leg.entry, scale({ x: Math.cos(leg.heading), y: Math.sin(leg.heading) }, 1))], HELI.cruise * HELI.canopy.ahead));
           this.legs.shift();
           this.arrivedIn(leg.to);
         }
@@ -1674,7 +1741,8 @@ export class HeliDropSim extends MissionSim {
       case 'hover': {
         h.phase = 'hover';
         h.speed = Math.max(0, h.speed - HELI.accel * dt);
-        h.agl += clamp(HELI.hoverAgl * 2 - h.agl, -HELI.climbRate * dt, HELI.climbRate * dt);
+        const over = overTrees(h.region, h.pos);
+        h.agl += clamp(Math.max(HELI.hoverAgl * 2, over) - h.agl, -HELI.climbRate * dt, rise(h.agl) * dt);
         burn(FUEL.flyPerSecond * 0.8);
         const hold = leg.hold?.() ?? null;
         h.hold = hold;
@@ -1689,7 +1757,8 @@ export class HeliDropSim extends MissionSim {
           h.hold = hold;
           h.phase = 'hover';
           h.status = `Holding off ${leg.at === 'helipad' ? 'the pad' : this.padName(leg.at)}: ${hold}`;
-          h.agl += clamp(HELI.hoverAgl * 2 - h.agl, -HELI.climbRate * dt, HELI.climbRate * dt);
+          const over = overTrees(h.region, h.pos);
+          h.agl += clamp(Math.max(HELI.hoverAgl * 2, over) - h.agl, -HELI.climbRate * dt, rise(h.agl) * dt);
           burn(FUEL.flyPerSecond * 0.8);
           return;
         }
@@ -1698,9 +1767,19 @@ export class HeliDropSim extends MissionSim {
         burn(FUEL.flyPerSecond * 0.7);
         const gap = dist(h.pos, at);
         h.speed = Math.min(30, Math.max(4, gap));
-        if (gap > 0.5) h.pos = add(h.pos, scale(normalize(sub(at, h.pos)), Math.min(gap, h.speed * dt)));
-        // Settle only once over the pad.
-        if (gap < 20) h.agl = Math.max(0, h.agl - HELI.climbRate * 0.8 * dt);
+        // On over the timber to the pad, never into it; then straight down into the clearing, faster from high up.
+        const toward = gap > 0.5 ? add(h.pos, scale(normalize(sub(at, h.pos)), Math.min(gap, h.speed * dt))) : null;
+        const ahead = toward && gap >= 20 ? overTrees(h.region, toward) : 0;
+        // Faster the higher it is, slowing to settle as it nears the snow.
+        const fall = clamp(h.agl * HELI.canopy.settle, HELI.climbRate * 0.8, HELI.canopy.descend);
+        if (gap >= 20) {
+          // Up to what the next step asks as well as this one, or it would wait under it for ever; down to it if
+          // it is higher than that, coming in.
+          const over = Math.max(overTrees(h.region, h.pos), ahead, HELI.hoverAgl);
+          h.agl += clamp(over - h.agl, -fall * dt, rise(h.agl) * dt);
+        }
+        if (toward && (gap < 20 || h.agl >= ahead - 0.5)) h.pos = toward;
+        if (gap < 20) h.agl = Math.max(0, h.agl - fall * dt);
         if (h.agl < 25 && h.agl > 0) this.emit({ kind: 'heli', cue: 'downwash', at: { ...h.pos }, strength: 0.4 * (1 - h.agl / 25) });
         if (h.agl <= 0 && gap < 1) {
           h.pos = { ...at };
