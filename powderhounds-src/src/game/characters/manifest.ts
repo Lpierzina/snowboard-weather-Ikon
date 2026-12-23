@@ -42,6 +42,8 @@ export const RIDER_CLIPS = {
   doze: [0, 0, 0],
   drive: [0, 0, 0],
   saw: [0, 15, 8],
+  duck: [0, 15, 12],
+  crouch: [0, 15, 6],
 } as const;
 
 export const DOG_CLIPS = {
@@ -62,12 +64,12 @@ export const DOG_CLIPS = {
 
 const human = { source: 'src/game/characters/rider-art.ts', lod: ['rig', 'map-icon'], equipmentArt: 'src/game/art/atlas.ts' } as const;
 export const CHARACTERS = {
-  lead: { ...human, id: 'lead', role: 'patrol-lead', appearance: 'red-rescue', equipment: ['foot', 'ski', 'board', 'snowmobile', 'snowcat'], clips: ['stand', 'walk', 'ready', 'ride', 'tuck', 'push', 'kick', 'air', 'turn', 'carve', 'brake', 'stop', 'regroup', 'assist', 'probe', 'shovel', 'fall', 'recover', 'sled', 'inspect', 'drive'] },
+  lead: { ...human, id: 'lead', role: 'patrol-lead', appearance: 'red-rescue', equipment: ['foot', 'ski', 'board', 'snowmobile', 'snowcat'], clips: ['stand', 'walk', 'ready', 'ride', 'tuck', 'push', 'kick', 'air', 'turn', 'carve', 'brake', 'stop', 'regroup', 'assist', 'probe', 'shovel', 'fall', 'recover', 'sled', 'inspect', 'drive', 'duck', 'crouch'] },
   moxie: { id: 'moxie', role: 'rescue-dog', appearance: 'sable-orange-harness', equipment: ['harness'], source: 'src/game/characters/dog-art.ts', clips: DOG_CLIPS, lod: ['rig', 'map-icon'] },
-  tomas: { ...human, id: 'tomas', role: 'patrol-support', appearance: 'blue-technical-patrol', equipment: ['foot', 'snowmobile', 'rescue-sled'], clips: ['stand', 'walk', 'radio', 'inspect', 'assist', 'sled', 'drive', 'saw'] },
+  tomas: { ...human, id: 'tomas', role: 'patrol-support', appearance: 'blue-technical-patrol', equipment: ['foot', 'snowmobile', 'rescue-sled'], clips: ['stand', 'walk', 'radio', 'inspect', 'assist', 'sled', 'drive', 'saw', 'duck', 'crouch'] },
   ines: { ...human, id: 'ines', role: 'snowcat-operator', appearance: 'amber-operations', equipment: ['foot', 'snowcat'], clips: ['seated', 'drive'] },
   // Runtime IDs, equipment and the outfit index come from the scenario or lift-line state.
-  guest: { ...human, id: 'guest', role: 'guest-rider', appearance: 'outfit-0..9', equipment: ['foot', 'ski', 'board'], clips: ['stand', 'walk', 'ready', 'ride', 'turn', 'carve', 'brake', 'regroup', 'seated'] },
+  guest: { ...human, id: 'guest', role: 'guest-rider', appearance: 'outfit-0..9', equipment: ['foot', 'ski', 'board'], clips: ['stand', 'walk', 'ready', 'ride', 'turn', 'carve', 'brake', 'regroup', 'seated', 'duck', 'crouch'] },
 } as const;
 
 export const GUEST_COLORS = ['#8057bd', '#2d9863', '#d06591', '#d39c20', '#db6329', '#4ca8c6', '#d1dce3', '#167e7d', '#a6b936', '#98604a'] as const;

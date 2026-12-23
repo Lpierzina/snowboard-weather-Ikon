@@ -55,7 +55,7 @@ import { TITAN_BOARD, titanBoarding, titanDoorOpen, titanOrbit, titanSceneShot }
 import { boardShot, boardStepAt, craftLocal, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
 import { CRAFT } from '../sim/craft';
 import { titanProp, type TitanProp } from './chase/titan-props';
-import { AIRCRAFT_CABIN, cabinSeat } from './chase/aircraft';
+import { AIRCRAFT_CABIN, cabinSeat, underRotor, type TurningRotor } from './chase/aircraft';
 import { rotorHeard } from '../app/heli-sound';
 import { smoothstep } from './art/noise';
 import { PAL, hex } from './art/palette';
@@ -100,7 +100,7 @@ import { towStrap } from '../sim/snowmobile-recovery';
 import { leadSnowmobileLoad } from './chase/snowmobile-visuals';
 import { CABIN_FIGURE, SNOWCAT, cabinCast, snowcatPoint, wiperSweep, type SnowcatPose } from './chase/snowcat';
 import type { MapMachines } from './terrain3d/vehicles';
-import { SURFACE_POWDER, VehiclePoser, type VehiclePoses } from './vehicle-poses';
+import { SURFACE_POWDER, VehiclePoser, medevacCeiling, type VehiclePoses } from './vehicle-poses';
 import { lensView, setLensLight } from './characters/appearance';
 import { CharacterAtlas } from './characters/atlas';
 import { CHARACTER_ATLAS } from './characters/manifest';
@@ -864,6 +864,9 @@ export class WorldScene extends Phaser.Scene {
   private sawEye: { id: number; eye: [number, number, number] } | null = null;
   /** When the map last blew snow up under the helicopter settling onto it. */
   private washedAt = -Infinity;
+  /** The helicopters with their rotors turning this frame, for anyone on foot to duck under (see `ducked`). */
+  private readonly rotorsTurning: TurningRotor[] = [];
+  private rotorsAt = -1;
   /** Seconds the Lead's follow camera has had room behind them. Short of `CHASE.clearFor`, the view from above stands in. */
   private chaseClearFor = Infinity;
   /** Seconds in a row the follow camera has had no safe shot. */
@@ -4316,7 +4319,7 @@ export class WorldScene extends Phaser.Scene {
       // Out of the snowcat with the chainsaw at a fallen tree, the figure on the snow is Tomas: the Lead is at the sticks.
       const saw = this.app.heli?.hd.cat?.saw;
       if (saw) this.characters.rider(this.player, 'tomas', 'foot', this.actorHeading(p.pos, look), saw.at !== null ? 'saw' : saw.hop ? 'assist' : p.moving ? 'walk' : 'stand');
-      else if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, look), pose);
+      else if (!transit?.passenger) this.characters.rider(this.player, 'lead', 'foot', this.actorHeading(p.pos, look), this.ducked(pose, p.pos));
       // Climbing over the trunk: up onto it and down the far side.
       const hop = saw?.hop ? Math.min(1, saw.hop.t / SAW_FOOT.hop) : 0;
       this.place(this.player, p.pos, fk, false, saw?.hop ? 4 * hop * (1 - hop) * SAW_FOOT.height * fk : 0);
@@ -4405,7 +4408,7 @@ export class WorldScene extends Phaser.Scene {
         || (t.state === 'on-scene' && !!s.search.strike && !s.patient && dist(t.pos, s.search.strike) < 80);
       const pose: RiderPose = hauling ? 'sled' : walked ? 'walk' : working ? 'assist'
         : t.state === 'rechecking' ? 'inspect' : this.animT < this.tomasRadioUntil ? 'radio' : 'stand';
-      this.characters.rider(this.tomas, 'tomas', 'foot', this.actorHeading(t.pos, t.facing), pose);
+      this.characters.rider(this.tomas, 'tomas', 'foot', this.actorHeading(t.pos, t.facing), this.ducked(pose, t.pos));
     }
     const tk = riding && !this.mapActors ? k : fk;
     this.place(this.tomas, t.pos, tk, riding && !this.mapActors && f.tomas < 0);
@@ -4614,7 +4617,7 @@ export class WorldScene extends Phaser.Scene {
         const walking = rider.speed > 3;
         // On a rescue their hands are full or free, never carrying a board: digging, packing a sled, or hauling one.
         const work: RiderPose | null = !g.work ? null : walking ? (g.work === 'tow' ? 'sled' : 'walk') : g.work === 'dig' ? 'shovel' : g.work === 'pack' ? 'assist' : 'stand';
-        if (onScreen) this.characters.rider(rider.body, variant, 'foot', this.actorHeading(g.pos, g.facing), work ?? (walking ? 'walk' : 'stand'));
+        if (onScreen) this.characters.rider(rider.body, variant, 'foot', this.actorHeading(g.pos, g.facing), this.ducked(work ?? (walking ? 'walk' : 'stand'), g.pos));
         this.place(rider.body, g.pos, gk);
         if (this.mapActors) rider.body.setDepth(DEPTH.marker + g.pos.y / 10000);
         if (work) {
@@ -4719,7 +4722,7 @@ export class WorldScene extends Phaser.Scene {
     const fan = action === 'fall' ? 0.8 : -0.34 * pose.wedge;
     // Both boots and equipment rotate into the skid; the position and track still follow real travel.
     const feet = { x: pose.pos.x - rx * lean * 1.4 * gearScale, y: pose.pos.y - ry * lean * 1.4 * gearScale };
-    if (onScreen) this.characters.rider(rider.body, variant, pose.kind, angle, action, bodyLean, fraction, {
+    if (onScreen) this.characters.rider(rider.body, variant, pose.kind, angle, this.ducked(action, pose.pos), bodyLean, fraction, {
       scale: gearScale / bodyScale,
       skiHalf: stance / bodyScale,
       skiLead: lead / bodyScale,
@@ -7197,6 +7200,32 @@ export class WorldScene extends Phaser.Scene {
       });
       made++;
     }
+  }
+
+  /** Every helicopter with its rotor turning, where it is on the map this frame: Heli-Drop's own and the resort's medevac. */
+  private turningRotors(): readonly TurningRotor[] {
+    if (this.rotorsAt === this.animT) return this.rotorsTurning;
+    this.rotorsAt = this.animT;
+    const out = this.rotorsTurning;
+    out.length = 0;
+    const s = this.app.sim.state;
+    const hd = s.heliDrop;
+    const drawn = hd ? drawnCraft(hd.heli, hd.region) : null;
+    if (hd && drawn && hd.heli.rotor > 0) out.push({ x: drawn.x, y: drawn.y, heading: drawn.heading, agl: drawn.agl, rotor: hd.heli.rotor });
+    const h = s.heli;
+    if (!hd && h && (h.state === 'inbound' || h.state === 'landed' || h.state === 'departing')) {
+      out.push({ x: h.pos.x, y: h.pos.y, heading: 0, agl: h.altitude * medevacCeiling(), rotor: 1 });
+    }
+    return out;
+  }
+
+  /**
+   * On foot under a helicopter's turning rotor, walking becomes ducking under it and standing a crouch with a hand on
+   * the helmet; waiting on skis or a board by it, the same crouch. Anything else they are doing goes on as it was.
+   */
+  private ducked(pose: RiderPose, at: Vec): RiderPose {
+    const low = pose === 'walk' ? 'duck' : pose === 'stand' || pose === 'radio' || pose === 'regroup' || pose === 'ready' ? 'crouch' : null;
+    return low && underRotor(at.x, at.y, this.turningRotors()) ? low : pose;
   }
 
   private onSimEvent(event: SimEvent): void {

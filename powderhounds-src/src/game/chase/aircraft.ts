@@ -61,6 +61,26 @@ export const AIRCRAFT = {
 export const AIRCRAFT_FEET: readonly (readonly [number, number])[] = [[40, 16], [40, -16], [-24, 16], [-24, -16]];
 
 /**
+ * Ducking under the blades: anyone on foot under the main rotor's disc, out to `reach` times its radius, while it turns
+ * faster than `rotor` with its skids under `agl` over the snow (so the disc is not far over their heads) goes low.
+ */
+export const DUCK = { reach: 1.15, rotor: 0.25, agl: 40 } as const;
+
+/** One aircraft as `underRotor` needs it: where its middle is on the map, its heading, its skids over the snow, its rotor 0..1. */
+export interface TurningRotor { x: number; y: number; heading: number; agl: number; rotor: number }
+
+/** Whether (x, y) on the map is under the turning rotor of any of `craft`, near enough the snow to duck under (see `DUCK`). */
+export function underRotor(x: number, y: number, craft: readonly TurningRotor[]): boolean {
+  const reach = AIRCRAFT.rotor * CRAFT.size * DUCK.reach;
+  for (const c of craft) {
+    if (!(c.rotor > DUCK.rotor) || !(c.agl < DUCK.agl)) continue;
+    const hub = AIRCRAFT.hub.x * CRAFT.size;
+    if (Math.hypot(x - (c.x + Math.cos(c.heading) * hub), y - (c.y + Math.sin(c.heading) * hub)) < reach) return true;
+  }
+  return false;
+}
+
+/**
  * How far over the snow under its middle it stands on its skids, heading `heading` with the snow at a map offset from
  * its middle `ground` (relative to the snow there): as `AircraftMesh` stands it, for a camera riding in it.
  */
