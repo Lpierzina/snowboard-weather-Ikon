@@ -4673,8 +4673,8 @@ export class HeliDropSim extends MissionSim {
   }
 
   /**
-   * The AI Lead on a Tomas day, while the player is Moxie: after Tomas down his line, at an expert's pace (not his),
-   * off the jumps on it. It waits for nobody: there is nobody to wait for.
+   * The AI Lead on a Tomas day, while the player is Moxie: after Tomas down his line, at near his pace
+   * (`TOMAS.aiShare`), off the jumps on it, to keep up with him. It waits for nobody: there is nobody to wait for.
    */
   private chaseTomas(dt: number): void {
     const s = this.state;

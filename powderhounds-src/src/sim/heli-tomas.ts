@@ -22,8 +22,12 @@ export const TOMAS = {
    * (52, 40, 28) in the open: the Lead tucks to stay with him.
    */
   pace: { open: 115, light: 77, tight: 53, couloir: 64 },
-  /** The AI Lead (while the player is Moxie) chases at this share of his pace, off his jumps. */
-  aiShare: 0.85,
+  /**
+   * The AI Lead (while the player is Moxie) chases at this share of his pace, off his jumps. It was 0.85 while he
+   * eased off for every jump matched; he keeps moving fast now, and at 0.95 the AI Lead comes in close behind him,
+   * inside the keep-up window, without passing him.
+   */
+  aiShare: 0.95,
   /** How much more speed than a standard rider he holds on any pitch: he lets it run. */
   hold: 1.25,
   /** On the ice at the couloir's foot he lets it run this much more, as everyone does. */

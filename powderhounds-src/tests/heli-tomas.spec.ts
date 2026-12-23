@@ -361,33 +361,52 @@ describe('Keep Up with Tomas: the day', () => {
     expect(debrief).not.toMatch(/Leadership/);
   }, 240_000);
 
-  it('played as Moxie, the AI Lead chases him down to the copter at near his pace, and the lap ends there', () => {
+  it('played as Moxie for all three laps, the AI Lead chases him down to the copter close behind him and keeps up every lap', () => {
     const sim = toDescent(`${HELI_TOMAS_SEED}-3`);
+    const hd = sim.hd;
     expectOk(sim.switchCharacter(), 'play as Moxie');
     expect(sim.state.control.owner).toBe('moxie');
     const stamina = sim.state.moxie.stamina;
-    stepFor(sim, 600, () => sim.hd.stage !== 'descent');
-    expect(sim.hd.stage).toBe('pickup');
-    const v = sim.hd.current!.tomas!;
-    expect(v).toBeDefined();
-    // Close behind him, not beside him: the AI Lead on his tail at his pace, Moxie hitting his jumps too.
-    expect(v.gap).toBeGreaterThan(0);
-    expect(v.gap).toBeLessThan(15);
-    expect(v.matched).toBeGreaterThan(0);
-    expect(atCopter(sim.state.player.pos)).toBe(true);
-    expect(sim.state.moxie.stamina).toBeGreaterThan(0);
+    for (let lap = 1; lap <= TOMAS.laps; lap++) {
+      if (lap > 1) expect(stepFor(sim, 500, () => hd.stage === 'descent'), `lap ${lap}`).toBe(true);
+      expect(hd.tomas?.lap).toBe(lap);
+      // The AI Lead rides the whole lap: count each time it goes down.
+      let falls = 0;
+      let down = false;
+      for (let i = 0; i < 60 * 600 && hd.stage === 'descent'; i++) {
+        sim.step(1 / 60);
+        const ride = sim.state.player.ride;
+        const now = !!hd.tumble || (!!ride && ride.down > 0);
+        if (now && !down) falls++;
+        down = now;
+      }
+      expect(hd.stage, `lap ${lap}`).toBe('pickup');
+      const v = hd.current!.tomas!;
+      expect(v).toBeDefined();
+      // Close behind him, not beside him or past him, and inside the window: it keeps up, on its feet all the way.
+      expect(v.gap, `lap ${lap}`).toBeGreaterThan(0);
+      expect(v.gap, `lap ${lap}`).toBeLessThanOrEqual(TOMAS.keepUp);
+      expect(v.keptUp, `lap ${lap}`).toBe(true);
+      expect(falls, `lap ${lap}`).toBe(0);
+      expect(v.matched, `lap ${lap}`).toBeGreaterThan(0);
+      expect(atCopter(sim.state.player.pos)).toBe(true);
+      expect(sim.state.moxie.stamina).toBeGreaterThan(0);
+      // Still Moxie, the lap can be ended from here: the Lead's last steps to the door are not hers to walk, so the
+      // Lead where the riding stopped them is at the aircraft, and boarding is offered once it is down and waiting.
+      expect(sim.state.control.owner).toBe('moxie');
+      expect(stepFor(sim, 120, () => sim.checkBoardPickup() === null)).toBe(true);
+      expect(heliPanel(appFor(sim))).not.toContain('Walk to the helicopter');
+      expectOk(sim.boardPickup(), `board for the flight, played as Moxie, lap ${lap}`);
+      expect(hd.stage).toBe('complete');
+      expect(hd.completion?.title).toBe('YOU KEPT UP WITH TOMAS!');
+      // Everyone gets aboard from there, Moxie too, and the day goes on to the next lap or home.
+      expect(stepFor(sim, 120, () => sim.checkContinue() === null)).toBe(true);
+      expect(hd.moxieAboard && hd.leadAboard).toBe(true);
+      expectOk(sim.continueFromCompletion(), `on from lap ${lap}`);
+      if (lap < TOMAS.laps) expectOk(sim.acceptBonus(), `lap ${lap + 1}`);
+    }
     expect(stamina).toBeGreaterThan(0);
-    // Still Moxie, the day can be ended from here: the Lead's last steps to the door are not hers to walk, so the
-    // Lead where the riding stopped them is at the aircraft, and boarding is offered once it is down and waiting.
-    expect(sim.state.control.owner).toBe('moxie');
-    expect(stepFor(sim, 120, () => sim.checkBoardPickup() === null)).toBe(true);
-    expect(heliPanel(appFor(sim))).not.toContain('Walk to the helicopter');
-    expectOk(sim.boardPickup(), 'board for the flight, played as Moxie');
-    expect(sim.hd.stage).toBe('complete');
-    expect(sim.hd.completion).toBeTruthy();
-    // Everyone gets aboard from there, Moxie too, and the day goes on to the next lap or home.
-    expect(stepFor(sim, 120, () => sim.checkContinue() === null)).toBe(true);
-    expect(sim.hd.moxieAboard && sim.hd.leadAboard).toBe(true);
-    expectOk(sim.continueFromCompletion(), 'on from the lap');
-  }, 120_000);
+    expect(tomasFell(sim)).toBe(0);
+    expect(hd.runs.filter((r) => r.tomas?.keptUp)).toHaveLength(TOMAS.laps);
+  }, 300_000);
 });
