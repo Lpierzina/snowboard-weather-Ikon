@@ -45,7 +45,7 @@ export const HELI_DROP_EXPERT_SEED = 'HELI-DROP-EXPERT';
 export const HELI_DROP_STORM_SEED = 'HELI-DROP-STORM';
 /**
  * KEEP UP WITH TOMAS: a day off. The Lead, Moxie and Tomas fly out to the Wild Mountain and Tomas leads, a different
- * way down each lap, fast. Keep up: be at the valley pickup's aircraft no more than five seconds after him.
+ * way down each lap, fast. Keep up: be at the valley pickup's aircraft no more than ten seconds after him.
  */
 export const HELI_TOMAS_SEED = 'HELI-DROP-TOMAS';
 /**
@@ -175,7 +175,7 @@ export const SCENARIOS: readonly { seed: string; kind: ScenarioKind; title: stri
     kind: 'heli-drop',
     title: 'KEEP UP WITH TOMAS — THE WILD MOUNTAIN',
     label: 'Keep Up with Tomas',
-    blurb: 'A day off with Tomas, Moxie and the helicopter. Tomas skis fast and takes a different way down every lap, airing every jump he finds. Keep up: hit his jumps and he eases off to cheer you, and be at the copter no more than 5 seconds after him. Play the Lead or Moxie at any time.',
+    blurb: 'A day off with Tomas, Moxie and the helicopter. Tomas skis fast and takes a different way down every lap, airing every jump he finds. Keep up: hit his jumps after him, and be at the copter no more than 10 seconds after him. He keeps moving fast: he slows only for a landing the hero camera replays, and waits out an epic wreck. Play the Lead or Moxie at any time.',
   },
   {
     seed: HELI_MOXIE_SEED,

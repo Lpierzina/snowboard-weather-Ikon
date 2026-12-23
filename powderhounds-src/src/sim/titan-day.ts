@@ -41,10 +41,10 @@ export const TITAN_DAY = {
     { goal: 35, seconds: 480, pace: 1.25, tuck: 1.1 },
   ],
   /**
-   * Tomas on Titan Mountain eases off only for what the hero camera shows: a landing it replays, and an epic crash,
-   * after which he pulls up and waits until the Lead is riding again at `moving` or faster, `max` seconds at most.
+   * At the snowcat the Lead has to be no more than this many seconds after Tomas. Titan's own, not Keep Up with
+   * Tomas's ten: here he never eased off for a jump matched, and the rule was set for that.
    */
-  crashWait: { max: 30, moving: 6 },
+  keepUp: 5,
   /** The last run of the day is the Summit's alone, by copter: the other pads have had their turn. */
   finale: { run: 3, pad: 'titan-summit-lz' as const },
   /**

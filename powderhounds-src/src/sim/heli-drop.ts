@@ -2169,7 +2169,7 @@ export class HeliDropSim extends MissionSim {
     this.runStart = s.clock.shift;
     this.moxieLast = { ...s.moxie.pos };
     if (this.tomasDay && this.tomasLine) {
-      hd.tomas = newTomasRun(hd.drops, this.tomasLine);
+      hd.tomas = newTomasRun(hd.drops, this.tomasLine, this.titanDay ? TITAN_DAY.keepUp : TOMAS.keepUp);
       this.tomasDropAt = s.clock.shift + TOMAS.dropIn;
       this.tomasStuck = 0;
       this.tomasSkate = null;
@@ -2533,19 +2533,20 @@ export class HeliDropSim extends MissionSim {
   }
 
   /**
-   * On Titan Mountain Tomas slows for the Lead only for what the hero camera shows: a landing it replays has him ease
-   * off, and an epic crash has him pull up and wait, if he is ahead and still riding to the snowcat.
+   * On every Tomas day, the Wild Mountain's and Titan's, Tomas slows for the Lead only for what the hero camera shows:
+   * a landing it replays has him ease off, and an epic crash has him pull up and wait, if he is ahead and still
+   * riding to the copter or the snowcat.
    */
   private tomasSeesReplay(kind: 'jump' | 'crash'): void {
     const run = this.hd.tomas;
-    if (!this.titanDay || !run || run.startedAt === null || run.tomasAt !== null) return;
+    if (!run || run.startedAt === null || run.tomasAt !== null) return;
     if (kind === 'jump') {
       run.easeLeft = Math.max(run.easeLeft, TOMAS.ease.seconds);
       this.say('Tomas', 'Huge! I saw that one. Okay, I’ll ease off a bit.', 'good');
       return;
     }
     if (run.gapUnits <= 0) return;
-    run.waitLeft = TITAN_DAY.crashWait.max;
+    run.waitLeft = TOMAS.crashWait.max;
     run.easeLeft = 0;
     this.say('Tomas', 'Whoa! Epic wipeout! I’ll wait: shake it off.', 'info');
   }
@@ -4486,7 +4487,8 @@ export class HeliDropSim extends MissionSim {
 
   /**
    * Tomas rides his line: fast, round the trunks, off every jump on it he can land clean, a trick when the air allows,
-   * and easing off a moment when the Lead or Moxie hits one of his jumps after him. All of it on `stepRide`.
+   * easing off only for a landing the hero camera replays and pulled up only for an epic crash it replays (see
+   * tomasSeesReplay). All of it on `stepRide`.
    */
   private rideTomas(dt: number): void {
     const hd = this.hd;
@@ -4525,7 +4527,7 @@ export class HeliDropSim extends MissionSim {
     if (run.waitLeft > 0) {
       run.waitLeft = done ? 0 : Math.max(0, run.waitLeft - dt);
       const lead = s.player.ride;
-      const going = !this.hd.tumble && !!lead && lead.down <= 0 && lead.speed >= TITAN_DAY.crashWait.moving;
+      const going = !this.hd.tumble && !!lead && lead.down <= 0 && lead.speed >= TOMAS.crashWait.moving;
       if (going || run.waitLeft === 0) {
         run.waitLeft = 0;
         if (!done) this.say('Tomas', 'There you go! Let’s ride!', 'good');
@@ -4622,7 +4624,7 @@ export class HeliDropSim extends MissionSim {
     // The copter: he is there, and the clock on the Lead starts.
     if (!done && this.atFinish(g.pos)) {
       run.tomasAt = now;
-      this.say('Tomas', run.leadAt !== null ? 'You beat me down! Okay, okay, that one’s yours.' : this.titanDay ? 'Snowcat! Come on, Lead, five seconds!' : 'Copter! Come on, Lead, five seconds!', 'good');
+      this.say('Tomas', run.leadAt !== null ? 'You beat me down! Okay, okay, that one’s yours.' : this.titanDay ? `Snowcat! Come on, Lead, ${run.keepUp} seconds!` : `Copter! Come on, Lead, ${run.keepUp} seconds!`, 'good');
       this.log('tour', `Tomas at the copter: ${line.name}.`);
     }
     if (!stopped && !ride.air && ride.speed < 4 && dist(aim, g.pos) > 20) this.tomasStuck += dt;
@@ -4740,7 +4742,7 @@ export class HeliDropSim extends MissionSim {
     return f && run.jumps.some((j) => j.id === jumpKey(f)) ? jumpKey(f) : null;
   }
 
-  /** The Lead or Moxie hit a jump: one of Tomas's, after him, and not matched yet? He eases off and cheers it. */
+  /** The Lead or Moxie hit a jump: one of Tomas's, after him, and not matched yet? He cheers it, and rides on fast. */
   private matchJump(taken: string | null | undefined, by: 'lead' | 'moxie'): void {
     const hd = this.hd;
     const run = hd.tomas;
@@ -4752,13 +4754,12 @@ export class HeliDropSim extends MissionSim {
     if (!his || run.matched.some((m) => m.id === id)) return;
     run.matched.push({ id, name: his.name, by, at: this.state.clock.shift });
     const mogul = !!featureById(id)?.mogul;
-    // On Titan Mountain he slows only for the hero camera (tomasSeesReplay); a matched jump is counted and cheered.
-    if (run.tomasAt === null && !this.titanDay) run.easeLeft = Math.max(run.easeLeft, mogul ? TOMAS.ease.mogul : TOMAS.ease.seconds);
+    // He slows only for the hero camera (tomasSeesReplay): a matched jump is counted and cheered, and he rides on.
     const named = run.matched.filter((m) => !featureById(m.id)?.mogul).length;
     if (!mogul) this.say('Tomas', TOMAS_CHEERS[(named - 1) % TOMAS_CHEERS.length](his.name, by), 'good');
     // Whoever is played is "you"; the other one is named.
     const who = by === 'moxie' ? (this.state.control.owner === 'moxie' ? 'You (Moxie) matched' : 'Moxie matched') : this.state.control.owner === 'moxie' ? 'The Lead matched' : 'You matched';
-    this.toast(`${who} Tomas off ${his.name}${this.titanDay ? '' : ': he eases off'}`, 'good');
+    this.toast(`${who} Tomas off ${his.name}`, 'good');
     this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.5 });
   }
 
@@ -4806,8 +4807,8 @@ export class HeliDropSim extends MissionSim {
     current.tomas = v;
     if (v.gap < 0) this.say('Tomas', `You beat me by ${(-v.gap).toFixed(1)} seconds! Who taught you to ski like that?`, 'good');
     else if (v.keptUp) this.say('Tomas', `${v.gap.toFixed(1)} seconds behind me. You kept up! Nice riding.`, 'good');
-    else this.say('Tomas', `${v.gap.toFixed(1)} seconds. Gotta be within ${TOMAS.keepUp}! ${this.titanDay ? 'Hit my jumps and I ease up.' : 'Next lap, hit my jumps and I’ll ease up.'}`, 'info');
-    this.toast(v.keptUp ? `Kept up with Tomas · ${gapText(v.gap)}` : `Tomas by ${v.gap.toFixed(1)} s · within ${TOMAS.keepUp} s keeps up`, v.keptUp ? 'good' : 'warn');
+    else this.say('Tomas', `${v.gap.toFixed(1)} seconds. Gotta be within ${run.keepUp}! I don’t wait: ${this.titanDay ? 'stay on me and ride it out.' : 'next lap, stay on me and let it run.'}`, 'info');
+    this.toast(v.keptUp ? `Kept up with Tomas · ${gapText(v.gap)}` : `Tomas by ${v.gap.toFixed(1)} s · within ${run.keepUp} s keeps up`, v.keptUp ? 'good' : 'warn');
     this.log('tour', `Lap ${run.lap}, ${run.name}: ${gapText(v.gap)} at the ${this.titanDay ? 'snowcat' : 'copter'}; ${v.matched} of ${v.jumps} of his jumps matched.`);
     if (this.titanDay) {
       const hunt = hd.hunt;

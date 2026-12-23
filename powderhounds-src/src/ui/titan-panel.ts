@@ -5,7 +5,7 @@
 
 import type { App } from '../app/app';
 import type { HeliDropSim, HeliDropState } from '../sim/heli-drop';
-import { gapText, TOMAS } from '../sim/heli-tomas';
+import { gapText } from '../sim/heli-tomas';
 import { huntClock, scentWords } from '../sim/squirrels';
 import { leadAppearance } from '../game/characters/appearance';
 import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanNext, titanRun, titanSays, type TitanDayState, type TitanRunResult } from '../sim/titan-day';
@@ -69,7 +69,7 @@ export function titanPadBoard(sim: HeliDropSim): string {
     </li>`;
   }).join('');
   const goals = titanRun(t.run);
-  return `<p class="heli__step">Pick a pad. Run ${t.run}: be at the snowcat within ${TOMAS.keepUp} s of Tomas, and Moxie trees ${goals.goal} squirrels in ${huntClock(goals.seconds)}.</p><ul class="heli__routes">${cards}</ul>`;
+  return `<p class="heli__step">Pick a pad. Run ${t.run}: be at the snowcat within ${TITAN_DAY.keepUp} s of Tomas, and Moxie trees ${goals.goal} squirrels in ${huntClock(goals.seconds)}.</p><ul class="heli__routes">${cards}</ul>`;
 }
 
 /** The chase: the gap to Tomas, his jumps matched, Moxie's count and clock, a hazard ahead, and the hand-off nudge. */
@@ -95,7 +95,7 @@ export function titanChase(app: App, sim: HeliDropSim): string {
     const head = run.startedAt === null ? 'Tomas drops in first. Go with him!'
       : run.leadAt !== null ? 'The Lead is at the snowcat'
         : late !== null ? `Tomas is at the snowcat · ${late.toFixed(1)} s ago` : gapText(run.gap ?? 0);
-    const ok = run.startedAt === null || (late !== null ? late <= TOMAS.keepUp : (run.gap ?? 0) <= TOMAS.keepUp);
+    const ok = run.startedAt === null || (late !== null ? late <= run.keepUp : (run.gap ?? 0) <= run.keepUp);
     const ease = there ? '' : run.waitLeft > 0 ? ' <span class="chip chip--open">Tomas waiting for you</span>' : run.easeLeft > 0 ? ' <span class="chip chip--open">Tomas easing off for you</span>' : '';
     out.push(`<div class="heli__keepup" role="status" data-keep-up="${ok}" data-titan-chase>
       <p class="heli__gap"><b>${esc(head)}</b> · ${esc(t.lineName ?? '')}</p>
