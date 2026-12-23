@@ -52,7 +52,8 @@ import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { APRES_FURNITURE, TITAN, TITAN_APRES, TITAN_LINES, TITAN_PADS, TITAN_PLAY, apresDeckTop } from '../sim/titan-mountain';
 import { TITAN_BOARD, titanBoarding, titanDoorOpen, titanOrbit, titanSceneShot } from '../sim/titan-day';
-import { boardShot, boardStepAt, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
+import { boardShot, boardStepAt, craftLocal, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
+import { CRAFT } from '../sim/craft';
 import { titanProp, type TitanProp } from './chase/titan-props';
 import { AIRCRAFT_CABIN, cabinSeat } from './chase/aircraft';
 import { smoothstep } from './art/noise';
@@ -1182,14 +1183,9 @@ export class WorldScene extends Phaser.Scene {
     if (hd?.titan?.scene?.id !== 'board') return 0;
     const drawn = drawnCraft(hd.heli, hd.region);
     if (!drawn || drawn.agl > 1) return 0;
-    const c = Math.cos(drawn.heading);
-    const sn = Math.sin(drawn.heading);
-    const dx = x - drawn.x;
-    const dy = y - drawn.y;
-    // Into the aircraft's own axes (craftPoint's, which are their own inverse): x to the nose, y to its left.
-    const lx = dx * c + dy * sn;
-    const ly = dx * sn - dy * c;
-    return boardStepAt(lx, ly);
+    // Into the aircraft's own axes and units (craftPoint's): x to the nose, y to its left; and back to the map's.
+    const at = craftLocal(drawn, x, y);
+    return boardStepAt(at.x, at.y) * CRAFT.size;
   }
 
   /** The ground and the clear looks the hero camera needs, from the follow camera's own world. */
@@ -2053,13 +2049,18 @@ export class WorldScene extends Phaser.Scene {
     if (flownPose) {
       const e = this.flightEase;
       flownPose.x = e.x; flownPose.y = e.y; flownPose.heading = e.heading; flownPose.agl = e.agl;
+      // Riding in its cabin, looking forward past Kai: its inside drawn, and the windscreen open to look out through.
+      if (hdNow?.camera === 'cabin') {
+        flownPose.interior = true;
+        flownPose.cockpit = true;
+      }
     }
     const resort = chase.region === 'resort';
     const titanDay = app.heli?.hd.titan;
     if (titanDay) {
       const craftPose = machines.aircraft.find((a) => a.id === 'heli-drop');
       if (craftPose) {
-        craftPose.interior = this.titanInterior;
+        craftPose.interior = this.titanInterior || !!craftPose.cockpit;
         // Seen from inside, the left door slides shut on Kai's word, and until then the pad is out through its gap.
         if (this.titanInterior) {
           craftPose.door = this.titanDoor > 0;
@@ -4419,7 +4420,7 @@ export class WorldScene extends Phaser.Scene {
     this.heliShadow.setVisible(flying);
     if (flying) {
       const lift = h.altitude * 460;
-      const hk = Math.min(k, 2.4);
+      const hk = Math.min(k, 2.4) * CRAFT.size;
       // Drawn from the side, nose first the way it is going: Heli-Drop's aircraft says its heading, the resort's is seen to move.
       const craft = this.app.heli?.hd.heli;
       const east = craft ? Math.cos(craft.heading) : h.pos.x - this.heliSeenX;

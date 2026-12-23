@@ -4,7 +4,8 @@
 // The same vertex layout as the other machines.
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
-import { FINISH, MACHINE_VERTEX, MachineMesh, clamp, rgb } from './machine-mesh';
+import { CRAFT } from '../../sim/craft';
+import { FINISH, MACHINE_VERTEX, MachineMesh, clamp, mix, rgb, type RGB } from './machine-mesh';
 
 /** One aircraft for one frame. Angles are radians; lengths are world units. */
 export interface AircraftPose {
@@ -23,8 +24,13 @@ export interface AircraftPose {
   speed?: number;
   /** The cabin door slid open. */
   door?: boolean;
-  /** Titan Mountain: the cabin's inside drawn for a camera in it (the bench, the harnesses, the headsets). */
+  /** The cabin's inside drawn for a camera in it (the bench, the harnesses, the headsets, the cockpit, Kai flying). */
   interior?: boolean;
+  /**
+   * Seen from the cockpit, looking forward over the console: the windscreen left open to be looked out through (its
+   * frame still there), and the aircraft held level for the camera riding in it. With `interior`.
+   */
+  cockpit?: boolean;
   /**
    * Seen from inside, how far the left door stands open as it slides shut: 1 wide open, 0 shut. Left out, `door`
    * says. The gap is a real gap then: the pad and the snow are seen through it.
@@ -35,7 +41,10 @@ export interface AircraftPose {
   reduced?: boolean;
 }
 
-/** Its own measurements, in its own axes: x toward the nose, z up from the bottom of the skids. */
+/**
+ * Its own measurements, in its own axes and units: x toward the nose, z up from the bottom of the skids. It is drawn
+ * CRAFT.size times these on the map (sim/craft.ts), and so is everything else here measured in the aircraft's axes.
+ */
 export const AIRCRAFT = {
   /** Nose to the tail rotor, and the main rotor's radius. */
   length: 168,
@@ -48,8 +57,23 @@ export const AIRCRAFT = {
   spin: 5,
 } as const;
 
+/** Where it stands on its skids, in its own axes: it sits on the highest snow under these. */
+export const AIRCRAFT_FEET: readonly (readonly [number, number])[] = [[40, 16], [40, -16], [-24, 16], [-24, -16]];
+
+/**
+ * How far over the snow under its middle it stands on its skids, heading `heading` with the snow at a map offset from
+ * its middle `ground` (relative to the snow there): as `AircraftMesh` stands it, for a camera riding in it.
+ */
+export function aircraftLift(heading: number, ground: (dx: number, dy: number) => number): number {
+  const c = Math.cos(heading) * CRAFT.size;
+  const s = Math.sin(heading) * CRAFT.size;
+  let lift = 0;
+  for (const [x, y] of AIRCRAFT_FEET) lift = Math.max(lift, ground(c * x + s * y, s * x - c * y));
+  return lift;
+}
+
 export const AIRCRAFT_VERTEX = MACHINE_VERTEX;
-export const AIRCRAFT_MAX_VERTICES = 4800;
+export const AIRCRAFT_MAX_VERTICES = 14400;
 
 // In the colours of its sprite (art/atlas.ts, art/palette.ts).
 const BLUE = rgb('#2f5d9b');
@@ -77,6 +101,40 @@ const SKI = rgb('#e5484d');
 const SKI_TIP = rgb('#f2f5fa');
 const BOARD = rgb('#1f9d8b');
 const BOARD_EDGE = rgb('#14524a');
+// Fittings: the lights, the tips of the blades, the gear's bindings, the rack's aluminium and the cabin's kit.
+const LAMP_WHITE = rgb('#fff4d6');
+const NAV_GREEN = rgb('#3cf07a');
+const TIP = rgb('#f2c14e');
+const RACK = rgb('#b4bcc7');
+const RACK_DEEP = rgb('#6d7784');
+const BINDING = rgb('#20252e');
+const POLE = rgb('#3a3f48');
+const RED = rgb('#d8342c');
+const NET = rgb('#2b2f36');
+const GAUGE = rgb('#11151b');
+const NEEDLE = rgb('#f2f5fa');
+const GLOW = rgb('#9fe8c0');
+const SCREEN = rgb('#3b8fd0');
+const SNOW = rgb('#aeb9c6');
+// Kai: a flight suit, black gloves and boots, a white helmet with its smoked visor.
+const SUIT = rgb('#34445e');
+const SUIT_DEEP = rgb('#243146');
+const KAI_SKIN = rgb('#b98262');
+const VISOR = rgb('#1a2230');
+const GLOVE_BLACK = rgb('#15181e');
+const BOOT_BLACK = rgb('#1c2129');
+// A working aircraft: sun on the roof, soot from the exhaust, oil from the gearbox, paint chipped to the metal where
+// boots and gear knock it, grime thrown up under the belly, the skid shoes scuffed bright.
+const BLUE_FADED = rgb('#4a73a3');
+const SOOT = rgb('#15171b');
+const SOOT_EDGE = rgb('#2b3442');
+const BLUE_SOOT = rgb('#24395a');
+const OIL = rgb('#191c21');
+const PRIMER = rgb('#c3c9d1');
+const GRIME = rgb('#2b2c30');
+const GRIME_LIGHT = rgb('#3a3a3c');
+const SCUFF = rgb('#d4d8de');
+const BRONZE = rgb('#7d5c3e');
 
 /** Inside the cabin, in its own axes: the floor, the bench across the back facing the nose, and its three places. */
 export const AIRCRAFT_CABIN = {
@@ -86,9 +144,9 @@ export const AIRCRAFT_CABIN = {
    * place, and the backrest from `back` forward `rest`. Low enough that a seated rider's boots reach the floor with
    * their thighs on the cushion, and as far forward as the roof is high enough over the tallest of them.
    */
-  bench: { x0: -20.6, x1: -12, top: 20.5, cushion: 0.8, half: 3.3, back: -20.6, rest: 2.5 },
+  bench: { x0: -20.6, x1: -12, top: 19.6, cushion: 0.8, half: 3.3, back: -20.6, rest: 2.5 },
   /**
-   * A rider seated aboard (the 'aboard' pose), in units of the art (see `cabinSeat`): how far their thighs reach
+   * A rider seated aboard (the 'aboard' pose), in units of the art (see `cabinSeat`, `cabinScale`): how far their thighs reach
    * under the hips, and their back behind them, the shoulder straps on the backrest included. Measured off the
    * figures; the tests hold them to it.
    */
@@ -110,10 +168,23 @@ export const AIRCRAFT_CABIN = {
    * map turns: round to face the bench, straight down the middle between their knees.
    */
   dog: { x: 6, y: 0, heading: Math.PI, gait: 'sleep' },
-  /** The floor's own edges, and how far forward a seated rider's boots reach: what she has to keep inside and clear of. */
-  room: { y: 15.5, boots: -2, pilot: { x: 24, y: 3 } },
-  /** The basket on the outside of the left skid. */
-  basket: { x: -16, y: 23 },
+  /**
+   * The floor's own edges, and how far forward a seated rider's boots reach: what she has to keep inside and clear of;
+   * and the console between the front seats, from `x` forward, `y` either side of the middle, up to `z`.
+   */
+  room: { y: 15.5, boots: -2, pilot: { x: 24, y: 3 }, console: { x: 26, y: 2.5, z: 21 } },
+  /**
+   * The ski basket on the outside of the left skid: its middle, its frame (`x0` to `x1` along, `half` either side of
+   * the middle, `low` to `high` up off the snow), and how far the gear in it reaches (the ski tips out past its front,
+   * the tails out past its back), `wide` either side of the middle. Whoever walks round it keeps clear of both.
+   */
+  basket: { x: -16, y: 23, x0: -28, x1: -4, half: 3.9, low: 4.6, high: 10.2, gear: { x0: -38, x1: 6, wide: 2.6 } },
+  /**
+   * Kai in the pilot's seat (on the left, the door's side): the hips (`x`, `y`, `z`), leaning `lean` forward, drawn
+   * `size` of the aircraft's units to a unit of a figure, as a rider in the back is (see `cabinScale`); the grips of
+   * the stick between the knees and of the lever beside the seat, and the pedals (`x`, either foot's `y`).
+   */
+  pilot: { x: 26.9, y: 6.5, z: 24.4, lean: 0.02, size: 0.5, stick: [30.9, 6.5, 24.2], lever: [30, 11.7, 22.4], pedals: { x: 32.4, y: [8, 5] } },
   /** The sliding door on either side, along the cabin and up from its floor; it slides aft to open. */
   door: { x0: -6, x1: 14, z0: 16, z1: 36 },
   /** The headsets' hooks over each place, low enough to stay under the curve of the roof. */
@@ -131,6 +202,16 @@ export const AIRCRAFT_CABIN = {
 const CABIN: readonly (readonly number[])[] = [
   [-34, 6, 7, 33], [-24, 13, 13, 30], [-10, 17.5, 17, 28], [10, 18, 17.5, 27.5], [26, 16.5, 16, 26], [38, 12, 12.5, 24], [46, 6.5, 7.5, 22], [50, 1, 1.5, 21],
 ];
+/** Its registration, on the boom from `REGISTRATION_AT` back, in letters of 3 by 5 blocks, top row first. */
+const REGISTRATION = 'PWDR';
+const REGISTRATION_AT = -37;
+const GLYPHS: Record<string, readonly string[]> = {
+  P: ['111', '101', '111', '100', '100'],
+  W: ['101', '101', '111', '111', '101'],
+  D: ['110', '101', '101', '101', '110'],
+  R: ['110', '101', '110', '101', '101'],
+};
+
 /** From here forward the upper half of the cabin is its glass. */
 const GLASS_FROM = 22;
 
@@ -169,18 +250,25 @@ export function sectionHalfWidth(x: number, z: number, s: number): number {
 }
 
 /**
- * Where a seated rider's hips go on their place of the bench, in the cabin's axes, for a figure drawn at `size`
- * (world units to one unit of the art) whose boot soles are `sole` units of the art under its hips: back against the
- * backrest, and thighs on the cushion or boots on the floor, whichever puts the hips higher, so neither goes into
- * the bench or the floor. The other sits a little clear of it: the Lead's boots off the floor, Tomas's thighs off the
- * cushion, by about a finger.
+ * Where a seated rider's hips go on their place of the bench, in the cabin's axes and units, for a figure drawn at
+ * `size` (world units to one unit of the art) whose boot soles are `sole` units of the art under its hips: back
+ * against the backrest, and thighs on the cushion or boots on the floor, whichever puts the hips higher, so neither
+ * goes into the bench or the floor. The other sits a little clear of it: the Lead's boots off the floor, Tomas's
+ * thighs off the cushion, by about a finger. People are the size they are, the aircraft CRAFT.size times its own
+ * units: in its units they are that much smaller (see `cabinScale`).
  */
 export function cabinSeat(place: number, sole: number, size: number): [number, number, number] {
   const C = AIRCRAFT_CABIN;
   const B = C.bench;
-  const x = B.back + B.rest + C.seat.back * size;
-  const z = Math.max(B.top + B.cushion + C.seat.thigh * size, C.floor + sole * size);
+  const k = cabinScale(size);
+  const x = B.back + B.rest + C.seat.back * k;
+  const z = Math.max(B.top + B.cushion + C.seat.thigh * k, C.floor + sole * k);
   return [x, place, z];
+}
+
+/** Anyone drawn at `size` on the map (a rider, Moxie), as the cabin measures them: in the aircraft's own units. */
+export function cabinScale(size: number): number {
+  return size / CRAFT.size;
 }
 
 /** The open part of the left door, along the cabin: it slides aft to open, so the gap closes from the back. */
@@ -204,6 +292,8 @@ export interface AircraftBuild {
   rotor: number;
   door: boolean;
   interior?: boolean;
+  /** See AircraftPose.cockpit. */
+  cockpit?: boolean;
   /** See AircraftPose.slide. */
   slide?: number;
   basket?: number;
@@ -224,17 +314,21 @@ export class AircraftMesh extends MachineMesh {
 
   build(b: AircraftBuild): void {
     this.begin(b.heading, b.pitch, b.roll);
+    this.grow(CRAFT.size);
     // On the ground it stands on its skids wherever the snow under them is highest; in the air at its height.
     let lift = -Infinity;
-    for (const [x, y] of [[40, 16], [40, -16], [-24, 16], [-24, -16]]) lift = Math.max(lift, this.clearance(x, y, 0, b.ground));
+    for (const [x, y] of AIRCRAFT_FEET) lift = Math.max(lift, this.clearance(x, y, 0, b.ground));
     this.raise(Math.max(lift, 0) + Math.max(0, b.agl));
     // From inside, the left door's gap is a gap in the hull and in its lining.
     const gap = b.interior && b.door ? doorGap(b.slide ?? 1) : null;
     this.cabin(b, gap);
-    if (b.interior) this.inside(gap);
+    if (!b.low) this.fittings(b);
+    // Its wear is seen from outside; from inside the cabin is seen instead.
+    if (!b.low && !b.interior) this.patina();
+    if (b.interior) this.inside(b, gap);
     this.boom(b);
     this.skids(b);
-    if (b.basket !== undefined) this.basket(b.basket);
+    if (b.basket !== undefined) this.basket(b.basket, b.low);
     this.head(b);
     this.tailRotor(b);
     this.mark(this.marks.hub, AIRCRAFT.hub.x, 0, AIRCRAFT.hub.z);
@@ -301,9 +395,15 @@ export class AircraftMesh extends MachineMesh {
     const sides = b.low && !b.interior ? 8 : 12;
     const stations = b.interior ? this.stationsFor(CABIN[0][0], CABIN[CABIN.length - 1][0], gap) : CABIN;
     this.skinThrough(stations, sides, 1, gap, (v, front) => {
-      if (front && v > -0.05) this.paint(GLASS, FINISH.glass);
+      if (front && v > -0.05) {
+        // From the cockpit the windscreen is looked out through.
+        if (b.cockpit) return false;
+        this.paint(GLASS, FINISH.glass);
+      }
       else if (v < -0.55) this.paint(BLUE_DEEP, FINISH.paint);
       else if (v < -0.3) this.paint(WHITE, FINISH.paint);
+      // The roof, where the sun has been at it for years: faded.
+      else if (v > 0.8 && !b.low) this.paint(BLUE_FADED, FINISH.paint);
       else this.paint(BLUE, FINISH.paint);
       return true;
     });
@@ -314,6 +414,7 @@ export class AircraftMesh extends MachineMesh {
     // The frame between the windscreens, and the sliding door on either side: open, a dark hole; shut, its outline.
     this.paint(INK, FINISH.rubber);
     this.box(38, -0.8, 27, 47, 0.8, 34);
+    if (b.cockpit) this.windscreenFrame();
     for (const side of [1, -1]) {
       const y = side * 17.9;
       if (b.door) {
@@ -350,7 +451,7 @@ export class AircraftMesh extends MachineMesh {
    * back on the bulkhead, an orange four-point harness at each place, headsets on their hooks over them, and the
    * pilot's seat and the dash at the front.
    */
-  private inside(gap: [number, number] | null): void {
+  private inside(b: AircraftBuild, gap: [number, number] | null): void {
     const C = AIRCRAFT_CABIN;
     const B = C.bench;
     // The lining, from the bulkhead to the dash; the windscreen is left as it is, to be looked out through.
@@ -401,12 +502,231 @@ export class AircraftMesh extends MachineMesh {
     }
     // The pilot's seat on the right at the front, and the dash under the windscreen.
     this.paint(CLOTH_DEEP, FINISH.cloth);
-    this.box(24, 3, C.floor, 31, 13, 23);
-    this.box(22, 3, 23, 24.5, 13, 37);
+    this.box(24, 3, C.floor, 31, 11, 22.6);
+    this.box(22, 3, 22.6, 24.5, 11, 34);
     this.paint(HEADSET, FINISH.plastic);
     this.box(34, -12, 20, 40, 12, 27);
     this.paint(GLASS, FINISH.lamp);
     this.box(33.6, -8, 22.5, 34.2, 8, 25.5);
+    this.cockpit(gap);
+    this.pilot(b);
+  }
+
+  /**
+   * The front of the cabin and what is fitted round it: the glare shield over the dash, its dials either side of the
+   * screens (the moving map on one, the horizon on the other), the console down between the front seats with the
+   * radios in it, the pilot's stick and lever and pedals and harness, the panel of switches overhead; the dome light,
+   * a grab handle over each door, the handle inside each door, a cargo net on the right wall behind the bench, the
+   * first-aid kit, the fire extinguisher behind the pilot's seat, the rails along the floor to tie loads to, and
+   * snow trodden in off boots.
+   */
+  private cockpit(gap: [number, number] | null): void {
+    const C = AIRCRAFT_CABIN;
+    const F = C.floor;
+    const P = C.room.console;
+    const hash = (n: number): number => ((Math.imul(n * 2654435761 + 1013904223, 2246822519) >>> 0) % 10007) / 10007;
+    this.paint(HEADSET, FINISH.plastic);
+    this.box(33.2, -12.4, 27, 38, 12.4, 27.8);
+    // Dials: two each side of the screens, their needles at their own angles.
+    for (const y of [10, -10]) {
+      for (const z of [22, 25]) {
+        this.paint(INK, FINISH.plastic);
+        this.box(33.75, y - 1.35, z - 1.35, 34, y + 1.35, z + 1.35);
+        this.paint(GAUGE, FINISH.glass);
+        this.box(33.6, y - 1.05, z - 1.05, 33.75, y + 1.05, z + 1.05);
+        this.paint(NEEDLE, FINISH.lamp);
+        const a = 0.6 + 4 * hash(Math.round(y * 3 + z));
+        this.quad(33.55, y - 0.12, z, 33.55, y + 0.12, z, 33.55, y + 0.12 + 0.9 * Math.cos(a), z + 0.9 * Math.sin(a), 33.55, y - 0.12 + 0.9 * Math.cos(a), z + 0.9 * Math.sin(a));
+      }
+    }
+    // The moving map on the right-hand screen, the horizon on the left.
+    this.paint(SCREEN, FINISH.lamp);
+    this.box(33.5, 0.6, 22.8, 33.6, 7.5, 25.2);
+    this.paint(GLOW, FINISH.lamp);
+    for (const [y0, y1, z] of [[1.2, 4.4, 23.6], [3.2, 6.8, 24.4], [2, 5.6, 23.2]] as const) this.box(33.45, y0, z, 33.5, y1, z + 0.18);
+    this.paint(BLUE, FINISH.lamp);
+    this.box(33.5, -7.5, 24, 33.6, -0.6, 25.2);
+    this.paint(BRONZE, FINISH.lamp);
+    this.box(33.5, -7.5, 22.8, 33.6, -0.6, 24);
+    this.paint(NEEDLE, FINISH.lamp);
+    this.box(33.45, -5.4, 23.94, 33.5, -2.6, 24.06);
+    // The console between the front seats, sloping up to the dash, its radios.
+    this.paint(HEADSET, FINISH.plastic);
+    this.box(P.x, -P.y, F, 34, P.y, P.z);
+    this.paint(GAUGE, FINISH.plastic);
+    for (let i = 0; i < 3; i++) {
+      const x = P.x + 1 + i * 2.4;
+      this.box(x, -P.y + 0.4, P.z, x + 2, P.y - 0.4, P.z + 0.15);
+      this.paint(GLOW, FINISH.lamp);
+      this.box(x + 0.3, -1.2, P.z + 0.15, x + 0.8, 0.6, P.z + 0.2);
+      this.paint(NEEDLE, FINISH.plastic);
+      for (const y of [1.1, 1.7]) this.box(x + 0.9, y - 0.2, P.z + 0.15, x + 1.4, y + 0.2, P.z + 0.45);
+      this.paint(GAUGE, FINISH.plastic);
+    }
+    // The pilot's stick before the seat, the lever beside it, the pedals under the dash, the harness on the seat.
+    this.paint(INK, FINISH.metal);
+    const [cx, cy, cz] = C.pilot.stick;
+    this.tube([cx + 0.6, cy, F, cx, cy, cz - 1.6], [0.45, 0.35], 4);
+    this.paint(HEADSET, FINISH.rubber);
+    this.box(cx - 0.5, cy - 0.6, cz - 1.6, cx + 0.6, cy + 0.6, cz + 0.6);
+    this.paint(INK, FINISH.metal);
+    const [lx, ly, lz] = C.pilot.lever;
+    this.tube([24.2, ly, 17.6, lx - 0.4, ly, lz - 0.6], [0.35, 0.3], 4);
+    this.paint(HEADSET, FINISH.rubber);
+    this.box(lx - 1, ly - 0.35, lz - 0.8, lx + 0.9, ly + 0.35, lz + 0.5);
+    this.paint(STEEL, FINISH.metal);
+    const D = C.pilot.pedals;
+    for (const y of D.y) this.box(D.x - 0.7, y - 0.55, F + 0.6, D.x + 0.7, y + 0.55, F + 2.6);
+    this.paint(HARNESS, FINISH.cloth);
+    for (const y of [4.6, 8.6]) this.box(24.5, y - 0.6, 24, 24.9, y + 0.6, 33.5);
+    this.box(24.5, 3.4, 22.6, 25.2, 10.6, 23.6);
+    this.paint(BUCKLE, FINISH.metal);
+    this.box(24.7, 5.6, 22.8, 25.4, 7.4, 24.6);
+    // Overhead, the panel of switches; the dome light over the bench.
+    this.paint(HEADSET, FINISH.plastic);
+    this.box(22.6, -3, 39.4, 27, 3, 40.5);
+    this.paint(GLOW, FINISH.lamp);
+    for (let i = 0; i < 4; i++) this.box(23 + i * 1.0, -2.2, 39.25, 23.5 + i * 1.0, -1.6, 39.4);
+    this.paint(NEEDLE, FINISH.plastic);
+    for (let i = 0; i < 4; i++) this.box(23 + i * 1.0, 1, 38.9, 23.3 + i * 1.0, 1.4, 39.4);
+    this.paint(LAMP_WHITE, FINISH.lamp);
+    this.box(-8, -1.6, 43.6, -4.4, 1.6, 44.3);
+    // A grab handle over each door, standing off the wall on two brackets; the handle inside each door.
+    for (const side of [1, -1]) {
+      const off = (x: number, z: number, inset: number): number => side * (liningHalfWidth(x, z) - inset);
+      this.paint(INK, FINISH.plastic);
+      this.tube([-1, off(-1, 38.4, 1), 38.4, 9, off(9, 38.4, 1), 38.4], [0.35, 0.35], 4);
+      for (const x of [-1, 9]) this.tube([x, off(x, 38.4, 0.1), 38.4, x, off(x, 38.4, 1), 38.4], [0.3, 0.3], 4);
+      if (side > 0 && gap) continue;
+      this.paint(STEEL, FINISH.metal);
+      this.box(11.2, off(12, 25, 0.9), 24.6, 13, off(12, 25, 0.3), 25.4);
+    }
+    // The cargo net on the right wall behind the bench: its cords across and up, in from the wall.
+    this.paint(NET, FINISH.cloth);
+    for (let x = -19.5; x <= -12.4; x += 1.4) this.onWall(-1, x, x + 0.22, 29, 38, 0.35);
+    for (let z = 29; z <= 38.1; z += 1.5) this.onWall(-1, -19.5, -12.2, z, z + 0.22, 0.38);
+    // The first-aid kit on the right wall in front of the bench, its cross.
+    this.paint(RED, FINISH.plastic);
+    this.onWall(-1, -11, -7.6, 25.4, 29.4, 0.9);
+    this.paint(WHITE, FINISH.plastic);
+    this.onWall(-1, -9.65, -8.95, 26.1, 28.7, 0.95);
+    this.onWall(-1, -10.4, -8.2, 27.05, 27.75, 0.95);
+    // The fire extinguisher, in its bracket on the back of the pilot's seat.
+    this.paint(RED, FINISH.paint);
+    this.drum(21.6, 9, F + 1, F + 7.4, 1.1, 8);
+    this.paint(INK, FINISH.plastic);
+    this.drum(21.6, 9, F + 7.4, F + 8.2, 0.5, 6);
+    this.box(21.2, 8.2, F + 8.2, 22.4, 9.4, F + 8.6);
+    this.paint(STEEL, FINISH.metal);
+    for (const z of [F + 2.2, F + 5.8]) this.box(22.6, 7.6, z, 23.9, 10.4, z + 0.5);
+    // Rails along the floor to tie loads to, and snow trodden in by the door and under the bench.
+    this.paint(RACK_DEEP, FINISH.metal);
+    for (const y of [8.6, -8.6]) this.box(-10, y - 0.22, F, 22, y + 0.22, F + 0.1);
+    // Trodden-in snow, grey with the floor's dirt: clumps off the boots by the door and under the bench.
+    this.paint(SNOW, FINISH.cloth);
+    for (let i = 0; i < 12; i++) {
+      const x = -10 + 20 * hash(i * 17 + 3);
+      const y = (i % 3 === 2 ? -1 : 1) * (2 + 8 * hash(i * 29 + 5));
+      const w = 0.35 + 0.7 * hash(i * 31 + 7);
+      const l = 0.35 + 0.7 * hash(i * 37 + 9);
+      this.box(x, y - l, F, x + w, y + l, F + 0.05);
+    }
+  }
+
+  /**
+   * The windscreen's frame, for a camera looking out through it: round its back edge over the roof, along its top, and
+   * along its bottom edge either side, on the hull's own faces.
+   */
+  private windscreenFrame(): void {
+    const at = (x: number, a: number): [number, number, number] => {
+      const [hw, hh, mid] = cabinSection(x);
+      return [x, hw * Math.cos(a), mid + hh * Math.sin(a)];
+    };
+    this.paint(INK, FINISH.rubber);
+    const arch: number[] = [];
+    for (let k = 0; k <= 6; k++) arch.push(...at(26, (k / 12) * Math.PI * 2));
+    this.tube(arch, [0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7], 4);
+    for (const a of [Math.PI / 2, 0, Math.PI]) {
+      const run: number[] = [];
+      for (const x of [26, 32, 38, 44, 49]) run.push(...at(x, a));
+      this.tube(run, [0.6, 0.6, 0.6, 0.5, 0.4], 4);
+    }
+  }
+
+  /**
+   * Kai in the pilot's seat: a flight suit, gloves on the stick and the lever, boots on the pedals, a white helmet
+   * with its smoked visor down and the headset's microphone at the mouth. Drawn in the units of a figure (`size` of
+   * the aircraft's own), leaning a little into the flying.
+   */
+  private pilot(b: AircraftBuild): void {
+    const P = AIRCRAFT_CABIN.pilot;
+    const k = P.size;
+    const tx = Math.sin(P.lean);
+    const tz = Math.cos(P.lean);
+    const sides = b.low ? 5 : 8;
+    this.push();
+    // Chest forward, across to the left, up the spine.
+    this.basis(P.x, P.y, P.z, tz, 0, -tx, 0, 1, 0, tx, 0, tz);
+    this.grow(k);
+    const torso: readonly (readonly [number, number, number, RGB])[] = [
+      [-1.5, 6, 4.4, SUIT], [4.6, 5.6, 4, SUIT], [11, 6.6, 4.5, SUIT], [15.4, 7, 3.9, SUIT_DEEP], [17.6, 2.9, 2.7, SUIT_DEEP],
+    ];
+    for (let i = 0; i < torso.length; i++) {
+      const [z, hw, hd] = torso[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, 0, 0, z, 0, hw, 0, hd, 0, 0);
+      if (i > 0) {
+        this.paint(torso[i][3], FINISH.cloth);
+        this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, sides);
+      }
+    }
+    // A patch on the left shoulder, and the radio's cord down the chest.
+    this.paint(HARNESS, FINISH.cloth);
+    this.box(-1, 6.4, 11.5, 2.4, 7, 13.6);
+    this.paint(HEADSET, FINISH.plastic);
+    this.box(4.3, -2.2, 6, 4.8, -1.6, 16);
+    this.translate(0.6, 0, 22.6);
+    const skull: readonly (readonly [number, number, RGB])[] = [[-4.6, 2.4, KAI_SKIN], [-1.8, 4.3, KAI_SKIN], [1.2, 4.8, WHITE], [3.6, 3.6, WHITE], [5, 0.6, WHITE]];
+    for (let i = 0; i < skull.length; i++) {
+      const [z, r] = skull[i];
+      this.ring(i % 2 ? this.ringB : this.ringA, 0.3, 0, z, 0, r * 0.95, 0, r * 1.06, 0, 0);
+      if (i > 0) {
+        this.paint(skull[i][2], i > 1 ? FINISH.paint : FINISH.cloth);
+        this.skin(i % 2 ? this.ringA : this.ringB, i % 2 ? this.ringB : this.ringA, b.low ? 5 : 7);
+      }
+    }
+    // The visor down over the eyes, the ear cups, the microphone round to the mouth.
+    this.paint(VISOR, FINISH.glass);
+    this.box(3.6, -3.3, -1.2, 5.4, 3.3, 2.4);
+    this.paint(HEADSET, FINISH.plastic);
+    for (const side of [1, -1]) this.box(-1.4, side * 4.3, -2, 1.4, side * 5.4, 1);
+    this.tube([0.6, -5, -1.4, 3.4, -4, -3.2, 5.4, -1.4, -3.4], [0.35, 0.3, 0.45], 4);
+    this.pop();
+
+    const limbs = b.low ? 4 : 5;
+    const ax = 0;
+    const ay = 1;
+    const az = 0;
+    for (const side of [1, -1]) {
+      // The left hand on the lever by the seat, the right on the stick between the knees.
+      const [gx, gy, gz] = side > 0 ? P.lever : P.stick;
+      const sx = P.x + tx * 14.8 * k + ax * side * 6.4 * k;
+      const sy = P.y + ay * side * 6.4 * k;
+      const sz = P.z + tz * 14.8 * k + az * side * 6.4 * k;
+      const e = this.bend(sx, sy, sz, gx, gy, gz, 10.4 * k, 10.8 * k, ax * side * 0.7, ay * side * 0.7, az * side * 0.7 - 0.8);
+      this.limb([sx, sy, sz, e[0], e[1], e[2], mix(e[0], gx, 0.82), mix(e[1], gy, 0.82), mix(e[2], gz, 0.82), gx, gy, gz], [2.4 * k, 2 * k, 1.7 * k, 1.8 * k], limbs, [SUIT, SUIT, SUIT, GLOVE_BLACK], FINISH.cloth);
+    }
+    // Legs, from the hips to the boots on the pedals.
+    for (const [i, side] of [[0, 1], [1, -1]] as const) {
+      const hx = P.x + 1 * k;
+      const hy = P.y + side * 3.5 * k;
+      const hz = P.z - 1.2 * k;
+      const fx = P.pedals.x - 0.6;
+      const fy = P.pedals.y[i];
+      const fz = AIRCRAFT_CABIN.floor + 2.4;
+      const knee = this.bend(hx, hy, hz, fx, fy, fz, 15.6 * k, 14.6 * k, 0.3, side * 0.2, 1);
+      this.limb([hx, hy, hz, knee[0], knee[1], knee[2], fx, fy, fz], [3.1 * k, 2.6 * k, 2 * k], limbs, [SUIT, SUIT, SUIT], FINISH.cloth);
+      this.limb([fx - 0.2, fy, fz + 0.2, fx - 0.2, fy, fz - 1.4, fx + 1.8, fy, fz - 1.2], [1.9 * k, 2.1 * k, 1.4 * k], limbs, [BOOT_BLACK, BOOT_BLACK, BOOT_BLACK], FINISH.cloth);
+    }
   }
 
   /**
@@ -431,32 +751,288 @@ export class AircraftMesh extends MachineMesh {
   }
 
   /**
-   * The basket on the outside of the left skid that the skis and the boards ride in: a steel frame, and in it a pair
-   * of red skis and then a teal board, as they are loaded.
+   * The ski basket on the outside of the left skid: an aluminium frame of tubes on two arms off the skid, braced up to
+   * its top rail, a floor of slats, mesh along its outer side and across its ends. In it, as they are loaded, a pair
+   * of red skis with their bindings and a pair of poles beside them, then a teal board with its bindings and their
+   * highbacks, the ski tips standing out past its front, and the lot strapped down.
    */
-  private basket(n: number): void {
-    const y = AIRCRAFT_CABIN.basket.y;
-    this.paint(STEEL, FINISH.metal);
-    this.box(-28, y - 3.5, 4.5, -4, y + 3.5, 5.3);
-    for (const x of [-28, -4]) this.box(x - 0.4, y - 3.5, 5.3, x + 0.4, y + 3.5, 9);
-    this.box(-28, y - 3.9, 8.6, -4, y - 3.1, 9.2);
-    this.box(-28, y + 3.1, 8.6, -4, y + 3.9, 9.2);
-    // Its arms in to the cross tubes of the skid.
-    for (const x of [-24, -8]) this.box(x - 0.5, 17, 4.6, x + 0.5, y - 3.5, 5.4);
+  private basket(n: number, low: boolean): void {
+    const K = AIRCRAFT_CABIN.basket;
+    const G = K.gear;
+    const y0 = K.y - K.half;
+    const y1 = K.y + K.half;
+    const sides = low ? 3 : 4;
+    const mid = (K.x0 + K.x1) / 2;
+    this.paint(RACK, FINISH.metal);
+    if (low) {
+      this.box(K.x0, y0, K.low - 0.4, K.x1, y1, K.low + 0.4);
+      for (const x of [K.x0, K.x1]) this.box(x - 0.4, y0, K.low, x + 0.4, y1, K.high);
+      this.box(K.x0, y0 - 0.4, K.high - 0.6, K.x1, y0 + 0.4, K.high);
+      this.box(K.x0, y1 - 0.4, K.high - 0.6, K.x1, y1 + 0.4, K.high);
+    } else {
+      // Rails along both sides at the top and the bottom, posts at its corners and its middle, the ends across.
+      for (const y of [y0, y1]) for (const z of [K.low, K.high]) this.tube([K.x0, y, z, K.x1, y, z], [0.42, 0.42], sides);
+      for (const x of [K.x0, mid, K.x1]) for (const y of [y0, y1]) this.tube([x, y, K.low, x, y, K.high], [0.38, 0.38], sides);
+      for (const x of [K.x0, K.x1]) for (const z of [K.low, K.high]) this.tube([x, y0, z, x, y1, z], [0.38, 0.38], sides);
+      // The floor: slats across, and a spine along the middle.
+      this.paint(RACK_DEEP, FINISH.metal);
+      for (let i = 1; i < 7; i++) {
+        const x = K.x0 + ((K.x1 - K.x0) * i) / 7;
+        this.box(x - 0.5, y0, K.low - 0.25, x + 0.5, y1, K.low + 0.2);
+      }
+      this.box(K.x0, K.y - 0.6, K.low - 0.3, K.x1, K.y + 0.6, K.low + 0.15);
+      // Mesh: wires up the outer side, a rail along its middle, and wires across each end.
+      this.paint(RACK, FINISH.metal);
+      for (let x = K.x0 + 2; x < K.x1 - 0.5; x += 2) this.quad(x - 0.12, y1, K.low, x + 0.12, y1, K.low, x + 0.12, y1, K.high, x - 0.12, y1, K.high);
+      this.tube([K.x0, y1, (K.low + K.high) / 2, K.x1, y1, (K.low + K.high) / 2], [0.25, 0.25], 3);
+      for (const x of [K.x0, K.x1]) for (let y = y0 + 1.6; y < y1 - 0.5; y += 1.6) this.quad(x, y - 0.12, K.low, x, y + 0.12, K.low, x, y + 0.12, K.high, x, y - 0.12, K.high);
+    }
+    // Its arms off the skid, and the braces from the skid up to its inner top rail.
+    this.paint(RACK_DEEP, FINISH.metal);
+    for (const x of [K.x0 + 4, K.x1 - 4]) {
+      this.tube([x, 17, 1.6, x, y0, K.low], [0.55, 0.5], sides);
+      if (!low) this.tube([x - 2, 17.2, 2.2, x + 1, y0, K.high], [0.4, 0.4], sides);
+    }
     if (n >= 1) {
       for (const dy of [-1.4, 1.4]) {
         this.paint(SKI, FINISH.plastic);
-        this.box(-38, y + dy - 0.9, 5.6, 2, y + dy + 0.9, 6.4);
+        this.box(G.x0, K.y + dy - 0.9, 5.6, G.x1 - 4, K.y + dy + 0.9, 6.4);
         this.paint(SKI_TIP, FINISH.plastic);
-        this.box(2, y + dy - 0.9, 5.8, 6, y + dy + 0.9, 7.6);
+        this.box(G.x1 - 4, K.y + dy - 0.9, 5.8, G.x1, K.y + dy + 0.9, 7.6);
+        if (low) continue;
+        // Toe piece and heel piece.
+        this.paint(BINDING, FINISH.plastic);
+        this.box(-21, K.y + dy - 0.7, 6.4, -18.5, K.y + dy + 0.7, 7.5);
+        this.box(-13.5, K.y + dy - 0.7, 6.4, -10.5, K.y + dy + 0.7, 7.7);
+      }
+      if (!low) {
+        this.paint(POLE, FINISH.metal);
+        for (const dy of [-0.3, 0.3]) this.tube([K.x0 + 1, K.y + 2.9 + dy, 6.2, K.x1 - 0.5, K.y + 2.9 + dy, 6.6], [0.22, 0.2], 3);
       }
     }
     if (n >= 2) {
       this.paint(BOARD, FINISH.plastic);
-      this.box(-34, y - 2.6, 6.6, -2, y + 2.6, 7.4);
+      this.box(-34, K.y - 2.6, 6.6, -2, K.y + 2.6, 7.4);
       this.paint(BOARD_EDGE, FINISH.plastic);
-      this.box(-30, y - 1.8, 7.4, -26, y + 1.8, 8.6);
-      this.box(-12, y - 1.8, 7.4, -8, y + 1.8, 8.6);
+      for (const x of [-30, -12]) {
+        this.box(x, K.y - 1.8, 7.4, x + 4, K.y + 1.8, 8.6);
+        // The highback, up off the binding's heel.
+        if (!low) this.quad(x, K.y - 1.8, 7.4, x, K.y + 1.8, 7.4, x - 0.6, K.y + 1.8, 9.8, x - 0.6, K.y - 1.8, 9.8);
+      }
+    }
+    if (n >= 1 && !low) {
+      // Strapped down across the top, a buckle on each strap.
+      const top = n >= 2 ? 8.7 : 7.8;
+      for (const x of [-25, -8]) {
+        this.paint(HARNESS, FINISH.cloth);
+        this.box(x, y0 + 0.2, top, x + 1.2, y1 - 0.2, top + 0.35);
+        this.paint(BUCKLE, FINISH.metal);
+        this.box(x - 0.2, y1 - 1.8, top + 0.3, x + 1.4, y1 - 0.6, top + 0.7);
+      }
+    }
+  }
+
+  /**
+   * What is fitted to its outside: the seam where the tail cone joins the cabin, the outline of each pilot's door, the
+   * door handles, the antennas (a blade on the cowling, another under the belly, a whip back on the boom, the GPS dome),
+   * the lights (a red beacon on the cowling and another under the tail cone, the landing light under the nose, red on
+   * the left of the tail's wing and green on its right, white at the tail), the engine's intakes, the pitot tube, the
+   * wire cutters over and under the windscreen, the tail skid, the cargo hook, and its registration on the boom.
+   */
+  private fittings(b: AircraftBuild): void {
+    this.paint(INK, FINISH.rubber);
+    this.skinThrough([[-24.3, ...cabinSection(-24.3)], [-23.7, ...cabinSection(-23.7)]], 12, 1.012, null, () => true);
+    for (const side of [1, -1]) {
+      this.paint(INK, FINISH.rubber);
+      this.onHull(side, 30.4, 31, 14.6, 27, 0.12);
+      this.onHull(side, 15, 31, 14.6, 15.2, 0.12);
+      this.paint(STEEL, FINISH.metal);
+      // The sliding door's handle, near its front edge (not while it is open), and the pilot's door's.
+      for (const [x, z] of [[11.2, 25], [28, 21.5]] as const) {
+        if (x < 14 && b.door) continue;
+        const w = sectionHalfWidth(x + 1, z + 0.45, 1);
+        this.box(x, side * (w - 0.1), z, x + 2.2, side * (w + 0.55), z + 0.9);
+      }
+    }
+    this.paint(INK, FINISH.plastic);
+    this.quad(17, 0, 49, 19.2, 0, 49, 15.2, 0, 54, 13.8, 0, 54);
+    this.quad(2, 0, 10.7, -1, 0, 10.7, -3, 0, 6.6, -1.4, 0, 6.6);
+    this.tube([-72, 0, 41.6, -76, 0, 49.5], [0.32, 0.18], 3);
+    this.paint(WHITE, FINISH.plastic);
+    this.drum(-10, 0, 49, 50.1, 1.6, 6);
+    this.paint(LAMP, FINISH.lamp);
+    this.drum(12, 0, 49, 50.7, 1.1, 6);
+    this.box(-31.5, -1, 21.8, -29.5, 1, 23.2);
+    this.paint(INK, FINISH.metal);
+    this.box(41.5, -2.6, 13.2, 45.5, 2.6, 14.6);
+    this.paint(LAMP_WHITE, FINISH.lamp);
+    this.box(42, -2, 12.8, 45, 2, 13.2);
+    // A small fin at each tip of the tail's wing, with its light: red on the left, green on the right.
+    this.paint(BLUE_DEEP, FINISH.paint);
+    for (const side of [1, -1]) this.quad(-89, side * 16, 35.5, -99.5, side * 16, 36.5, -100, side * 16, 42.5, -93, side * 16, 42);
+    this.paint(LAMP, FINISH.lamp);
+    this.box(-91.5, 16, 38.8, -89.5, 16.9, 40);
+    this.paint(NAV_GREEN, FINISH.lamp);
+    this.box(-91.5, -16.9, 38.8, -89.5, -16, 40);
+    this.paint(LAMP_WHITE, FINISH.lamp);
+    this.box(-116.4, -0.7, 39.4, -114.4, 0.7, 40.6);
+    // The engine breathes through a grille each side of the cowling and the mouth at its front.
+    for (const side of [1, -1]) {
+      this.paint(INK, FINISH.rubber);
+      this.quad(2, side * 9.06, 43.4, 14, side * 9.06, 43.4, 14, side * 9.06, 47.6, 2, side * 9.06, 47.6);
+      this.paint(STEEL, FINISH.metal);
+      for (const z of [44.3, 45.4, 46.5]) this.quad(2.4, side * 9.12, z, 13.6, side * 9.12, z, 13.6, side * 9.12, z + 0.38, 2.4, side * 9.12, z + 0.38);
+    }
+    this.paint(INK, FINISH.rubber);
+    this.box(17.6, -6, 45.6, 19, 6, 48.4);
+    this.paint(STEEL, FINISH.metal);
+    this.tube([37, -4.5, 35.6, 49.5, -4.5, 35.6], [0.34, 0.26], 4);
+    this.quad(39, 0, 36.6, 40.6, 0, 36.6, 35.6, 0, 44.6, 34.4, 0, 44.6);
+    this.quad(45, 0, 14.4, 46.4, 0, 14.4, 41.6, 0, 6.8, 40.4, 0, 6.8);
+    this.tube([-100, 0, 36.8, -106, 0, 31.5, -112, 0, 30.6], [0.6, 0.6, 0.5], 4);
+    this.paint(INK, FINISH.metal);
+    this.box(2, -1.4, 9.6, 5.4, 1.4, 10.9);
+    this.box(3.3, -0.4, 8.2, 4.1, 0.4, 9.6);
+    this.registration();
+  }
+
+  /**
+   * Its registration in white block letters along each side of the boom, laid on the boom's own faces: from the nose
+   * back on the left, and from the tail forward on the right, so it reads from either side.
+   */
+  private registration(): void {
+    const px = 0.7;
+    const letters = REGISTRATION.length * 4 - 1;
+    this.paint(WHITE, FINISH.paint);
+    for (const side of [1, -1]) {
+      for (let i = 0; i < REGISTRATION.length; i++) {
+        const glyph = GLYPHS[REGISTRATION[i]];
+        for (let row = 0; row < 5; row++) {
+          // From -1.4 to 2.1 over the boom's middle: no row across the edge between its faces at the middle.
+          const z1 = 2.1 - row * px;
+          const z0 = z1 - px;
+          let c = 0;
+          while (c < 3) {
+            if (glyph[row][c] !== '1') {
+              c++;
+              continue;
+            }
+            let e = c;
+            while (e < 3 && glyph[row][e] === '1') e++;
+            // Columns counted along the way it reads.
+            const a = i * 4 + c;
+            const z = e - c;
+            const at = (k: number): number => (side > 0 ? REGISTRATION_AT - k * px : REGISTRATION_AT - letters * px + k * px);
+            const xa = at(a);
+            const xb = at(a + z);
+            this.quad(xa, this.boomSide(side, xa, z0), this.boomMiddle(xa) + z0, xb, this.boomSide(side, xb, z0), this.boomMiddle(xb) + z0, xb, this.boomSide(side, xb, z1), this.boomMiddle(xb) + z1, xa, this.boomSide(side, xa, z1), this.boomMiddle(xa) + z1);
+            c = e;
+          }
+        }
+      }
+    }
+  }
+
+  /** The boom's middle `x` along it, between its first two rings (see `boom`). */
+  private boomMiddle(x: number): number {
+    return 34 + 4 * clamp((-30 - x) / 50, 0, 1);
+  }
+
+  /**
+   * How far out the boom's own faces are on one side (`side` 1 the left), at `x` along it and `dz` over its middle,
+   * just off them: its eight faces are not a circle, and not the same either side (see `tube`).
+   */
+  private boomSide(side: number, x: number, dz: number): number {
+    const r = 6.4 - 2 * clamp((-30 - x) / 50, 0, 1);
+    const out = side > 0 ? (dz >= 0 ? r - 0.577 * dz : r + 0.268 * dz) : dz >= 0 ? r - 0.268 * dz : r + 0.577 * dz;
+    return side * (out + 0.07);
+  }
+
+  /**
+   * Years of work on it, seen from outside: the exhaust's mouth burnt bronze and soot laid back from it over the roof
+   * and along the top of the boom, oil weeping down both sides from under the gearbox, the paint chipped to the metal
+   * low on the doors where boots and gear knock it and under the nose, and grime thrown up along the belly.
+   */
+  private patina(): void {
+    const hash = (n: number): number => ((Math.imul(n * 2654435761 + 1013904223, 2246822519) >>> 0) % 10007) / 10007;
+    this.paint(BRONZE, FINISH.metal);
+    this.box(-21, -4.3, 42.2, -19.8, 4.3, 47.8);
+    // Soot on the roof behind the exhaust, darkest nearest it, and on along the top of the boom.
+    const roof = (x: number, k: number, side: number): [number, number, number] => {
+      const [hw, hh, mid] = cabinSection(x);
+      return [x, side * k * 0.5 * hw, mid + hh * (1 - k * 0.134) + 0.08];
+    };
+    for (const [x0, x1, k, colour] of [[-19.5, -24, 0.9, SOOT], [-24, -29, 0.75, SOOT_EDGE], [-29, -34, 0.5, BLUE_SOOT]] as const) {
+      this.paint(colour, FINISH.paint);
+      for (const side of [1, -1]) {
+        const a = roof(x0, 0, side);
+        const b = roof(x1, 0, side);
+        const c = roof(x1, k * 0.8, side);
+        const d = roof(x0, k, side);
+        this.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+      }
+    }
+    const top = (x: number, k: number): [number, number, number] => {
+      const r = 6.4 - 2 * clamp((-30 - x) / 50, 0, 1);
+      // The boom's top faces either side of its top edge (see `boomSide`): not the same either side.
+      return [x, k * r, this.boomMiddle(x) + r * (k >= 0 ? 1 - 0.27 * k : 1 + 0.577 * k) + 0.07];
+    };
+    for (const [x0, x1, colour] of [[-33, -38, SOOT_EDGE], [-38, -46, BLUE_SOOT]] as const) {
+      this.paint(colour, FINISH.paint);
+      for (const k of [0.3, -0.3]) {
+        const a = top(x0, 0);
+        const b = top(x1, 0);
+        const c = top(x1, k * 0.7);
+        const d = top(x0, k);
+        this.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+      }
+    }
+    for (const side of [1, -1]) {
+      this.paint(OIL, FINISH.plastic);
+      for (const [x, n] of [[-3, 1], [7, 2], [13, 3]] as const) {
+        if (x === 13 && side > 0) continue;
+        this.onHull(side, x, x + 0.6 + 0.3 * hash(n * 7 + side), 32 + 3 * hash(n + 11 * side), 40.6, 0.1);
+      }
+      // Chipped to the metal: low on the doors, and under the nose.
+      this.paint(PRIMER, FINISH.metal);
+      for (let i = 0; i < 6; i++) {
+        const x = -5 + i * 3.2 + 1.6 * hash(i * 5 + side * 3);
+        const z = 17.6 + 2.2 * hash(i * 3 + 40 + side);
+        const w = 0.6 + 0.8 * hash(i + 90 + side);
+        this.onHull(side, x, x + w, z, z + 0.4 + 0.5 * hash(i + 70), 0.11);
+      }
+      for (let i = 0; i < 3; i++) {
+        const x = 43 + 1.6 * i + hash(i + 120 + side);
+        const z = 15.5 + 2 * hash(i + 130 + side);
+        this.onHull(side, x, x + 0.7, z, z + 0.5, 0.11);
+      }
+      // Grime thrown up along the belly, a ragged top to it.
+      for (let i = 0; i < 6; i++) {
+        const x = -20 + i * 9;
+        const t = 14.4 + 1.6 * hash(i * 13 + side * 5);
+        this.paint(i % 2 ? GRIME : GRIME_LIGHT, FINISH.paint);
+        this.onHull(side, x, x + 9, 12.6, t, 0.09);
+      }
+    }
+  }
+
+  /**
+   * A panel laid on the hull's skin on one side (`side` 1 the left), from `x0` to `x1` along it and `z0` to `z1` up,
+   * `out` off it: broken where the skin's faces meet, so it lies on them.
+   */
+  private onHull(side: number, x0: number, x1: number, z0: number, z1: number, out: number): void {
+    const [, hh, mid] = cabinSection((x0 + x1) / 2);
+    const zs = [z0];
+    for (let k = -2; k <= 2; k++) {
+      const z = mid + hh * Math.sin((k / 12) * Math.PI * 2);
+      if (z > z0 + 0.05 && z < z1 - 0.05) zs.push(z);
+    }
+    zs.push(z1);
+    const y = (x: number, z: number): number => side * (sectionHalfWidth(x, z, 1) + out);
+    for (let i = 1; i < zs.length; i++) {
+      const za = zs[i - 1];
+      const zb = zs[i];
+      this.quad(x0, y(x0, za), za, x1, y(x1, za), za, x1, y(x1, zb), zb, x0, y(x0, zb), zb);
     }
   }
 
@@ -480,48 +1056,95 @@ export class AircraftMesh extends MachineMesh {
     }
   }
 
-  /** Two skids on their cross tubes, turned up at the front. */
+  /**
+   * Two skids on their cross tubes, turned up at the front; on each a snow shoe under each cross tube, worn bright on
+   * top, and a step by the door where whoever climbs in puts a boot.
+   */
   private skids(b: AircraftBuild): void {
     const sides = b.low ? 3 : 5;
-    this.paint(STEEL, FINISH.metal);
     for (const side of [1, -1]) {
       const y = side * 17;
+      this.paint(STEEL, FINISH.metal);
       this.tube([-28, y, 1.2, -6, y, 1.2, 34, y, 1.2, 42, y, 4.4, 46, y, 9], [1.3, 1.3, 1.3, 1.3, 1.2], sides);
       for (const x of [-12, 24]) this.tube([x, y, 1.2, x + 1, side * 14, 9, x + 2, side * 9, 13], [1.1, 1.1, 1.1], sides);
+      if (b.low) continue;
+      this.paint(RACK_DEEP, FINISH.metal);
+      for (const x of [-17, 19]) this.box(x, side * 14.2, 0, x + 10, side * 19.8, 0.7);
+      this.paint(SCUFF, FINISH.metal);
+      for (const x of [-17, 19]) this.box(x + 1, side * 15, 0.7, x + 9, side * 19, 0.78);
+      this.paint(STEEL, FINISH.metal);
+      this.box(7, y, 2.2, 13, side * 20.6, 2.7);
+      for (const x of [7.4, 11.8]) this.box(x, side * 17.6, 0.9, x + 0.8, side * 18.4, 2.2);
     }
   }
 
-  /** The mast and the main rotor's head, and its four blades as far round as they have turned. */
+  /**
+   * The mast and the main rotor's head: the swashplate on the mast and the cap over the hub, and its four blades as
+   * far round as they have turned, each in its grip with a pitch link down to the swashplate, the steel strip along
+   * its leading edge, and its tip painted.
+   */
   private head(b: AircraftBuild): void {
     const H = AIRCRAFT.hub;
+    const R = AIRCRAFT.rotor;
     this.paint(INK, FINISH.metal);
     this.tube([H.x, 0, 48, H.x, 0, H.z], [2.4, 2], b.low ? 4 : 6);
     this.box(H.x - 4, -4, H.z - 1, H.x + 4, 4, H.z + 2);
+    if (!b.low) {
+      this.paint(STEEL, FINISH.metal);
+      this.drum(H.x, 0, 50.4, 51.4, 4, 8);
+      this.paint(INK, FINISH.metal);
+      this.drum(H.x, 0, H.z + 2, H.z + 3.2, 2.6, 6);
+    }
     // Each blade droops a little toward its tip when it turns slowly.
     const droop = (1 - clamp(b.rotor, 0, 1)) * 0.05;
-    this.paint(BLADE, FINISH.plastic);
     for (let k = 0; k < 4; k++) {
       this.push();
       this.translate(H.x, 0, H.z + 0.6);
       this.rotZ(b.blades + (k * Math.PI) / 2);
       this.rotY(-droop);
-      this.box(3, -2.4, -0.35, AIRCRAFT.rotor, 2.4, 0.35);
+      this.paint(BLADE, FINISH.plastic);
+      if (b.low) this.box(3, -2.4, -0.35, R, 2.4, 0.35);
+      else {
+        this.box(8, -2.4, -0.35, R - 5, 2.4, 0.35);
+        this.paint(TIP, FINISH.paint);
+        this.box(R - 5, -2.4, -0.36, R, 2.4, 0.36);
+        // It turns toward its left (+y): that edge leads.
+        this.paint(STEEL, FINISH.metal);
+        this.box(14, 2, -0.4, R - 5, 2.55, 0.4);
+        this.box(2.5, -2.9, -0.9, 8, 2.9, 0.9);
+        this.tube([3, 2, 51.4 - (H.z + 0.6), 5, 2.6, -0.8], [0.35, 0.35], 3);
+      }
       this.pop();
     }
   }
 
-  /** The tail rotor on the left of the fin, turned as far as it has gone. */
+  /** The tail rotor on the left of the fin, turned as far as it has gone: its tips painted red and white, and its hub. */
   private tailRotor(b: AircraftBuild): void {
     this.paint(INK, FINISH.metal);
     this.box(-114, 1, 47, -110, 4, 51);
-    this.paint(BLADE, FINISH.plastic);
     for (let k = 0; k < 2; k++) {
       this.push();
       this.translate(-112, 4.6, 49);
       // Its axle is across the aircraft: the blades turn in the plane of the fin.
       this.basis(0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0);
       this.rotZ(b.tail + k * Math.PI);
-      this.box(0, -1.4, -0.3, 13, 1.4, 0.3);
+      this.paint(BLADE, FINISH.plastic);
+      if (b.low) this.box(0, -1.4, -0.3, 13, 1.4, 0.3);
+      else {
+        this.box(0, -1.4, -0.3, 11, 1.4, 0.3);
+        this.paint(RED, FINISH.paint);
+        this.box(11, -1.4, -0.31, 12, 1.4, 0.31);
+        this.paint(WHITE, FINISH.paint);
+        this.box(12, -1.4, -0.31, 13, 1.4, 0.31);
+      }
+      this.pop();
+    }
+    if (!b.low) {
+      this.push();
+      this.translate(-112, 4.6, 49);
+      this.basis(0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0);
+      this.paint(STEEL, FINISH.metal);
+      this.drum(0, 0, -1.4, 0.2, 1.3, 6);
       this.pop();
     }
   }

@@ -1,10 +1,11 @@
 // Heli-Drop's camera through the trip: from above on the pad, down behind the Lead once the group boards, with the
-// aircraft in the flight (outside it, or in the front seat), the wide shot of the whole Wild Mountain on the way in,
+// aircraft in the flight (outside it, or in its cabin behind Kai), the wide shot of the whole Wild Mountain on the way in,
 // and Third-Person Follow again on the snow. The pictures themselves are checked in the browser (scripts/heli-check.mjs);
 // here the shot is checked against where things are.
 import { describe, expect, it } from 'vitest';
 import { heliShotOf } from '../src/app/camera';
-import { AIRCRAFT } from '../src/game/chase/aircraft';
+import { AIRCRAFT_CABIN, aircraftLift, liningHalfWidth } from '../src/game/chase/aircraft';
+import { CRAFT } from '../src/sim/craft';
 import { HELI_SHOT, HeliShot } from '../src/game/chase/heli-shot';
 import { dist } from '../src/sim/geometry';
 import { HeliDropSim } from '../src/sim/heli-drop';
@@ -94,16 +95,46 @@ describe('the camera with the helicopter', () => {
     }
   });
 
-  it('in the front seat: out ahead of the nose glass, looking the way the aircraft flies and a little down', () => {
-    const shot = new HeliShot();
-    const heading = 0.7;
-    shot.step({ dt: 1 / 60, mode: 'cabin', x: 3000, y: 5000, heading, agl: 200, ground, peak: PEAK });
-    const ahead = (shot.eye[0] - 3000) * Math.cos(heading) + (shot.eye[1] - 5000) * Math.sin(heading);
-    expect(ahead).toBeGreaterThan(50);
-    expect(ahead).toBeLessThan(AIRCRAFT.length / 2);
-    expect(Math.atan2(shot.forward[1], shot.forward[0])).toBeCloseTo(heading, 6);
-    expect(shot.forward[2]).toBeLessThan(0);
-    expect(shot.grand).toBe(0);
+  it('in the cabin: behind the front seats, inside its walls and under its roof, looking the way it flies and a little down over the dash', () => {
+    const C = AIRCRAFT_CABIN;
+    for (const [x, y, agl] of [[3000, 5000, 200], [2400, 7000, 0], [3900, 6000, 35]] as const) {
+      for (const heading of [0.7, -2.4, Math.PI]) {
+        const shot = new HeliShot();
+        shot.step({ dt: 1 / 60, mode: 'cabin', x, y, heading, agl, ground, peak: PEAK });
+        // In the aircraft's own axes: x toward the nose, y its left (the map's turned the other way), z up off its skids.
+        const dx = shot.eye[0] - x;
+        const dy = shot.eye[1] - y;
+        const base = ground(x, y);
+        const lift = aircraftLift(heading, (ox, oy) => ground(x + ox, y + oy) - base);
+        const ahead = (dx * Math.cos(heading) + dy * Math.sin(heading)) / CRAFT.size;
+        const left = (dx * Math.sin(heading) - dy * Math.cos(heading)) / CRAFT.size;
+        const up = (shot.eye[2] - base - lift - agl) / CRAFT.size;
+        // Between the bench and the pilot's seat, not in either.
+        expect(ahead).toBeGreaterThan(C.bench.x1 + 10);
+        expect(ahead).toBeLessThan(22);
+        // A seated rider's eye: over the floor, under the roof, in from the walls.
+        expect(up).toBeGreaterThan(C.floor + 15);
+        expect(Math.abs(left)).toBeLessThan(liningHalfWidth(ahead, up) - 4);
+        // The roof at least a head over it, there.
+        expect(Math.abs(left)).toBeLessThan(liningHalfWidth(ahead, up + 4));
+        // Clear of Kai's seat, on the far side of the console from him.
+        expect(left).toBeLessThan(C.pilot.y - 6);
+        expect(Math.atan2(shot.forward[1], shot.forward[0])).toBeCloseTo(heading, 6);
+        expect(shot.forward[2]).toBeLessThan(-0.1);
+        expect(shot.grand).toBe(0);
+        // The dash is in the picture, low down, and the windscreen over it.
+        const dash = (u: number, v: number, w: number) => {
+          const c = Math.cos(heading);
+          const s = Math.sin(heading);
+          return view(shot, x + (c * u + s * v) * CRAFT.size, y + (s * u - c * v) * CRAFT.size, base + lift + agl + w * CRAFT.size);
+        };
+        const panel = dash(34, 0, 24);
+        expect(panel.ahead).toBeGreaterThan(0);
+        expect(panel.up).toBeLessThan(-0.2);
+        expect(panel.up).toBeGreaterThan(-Math.tan(HELI_SHOT.cabin.fov / 2));
+        expect(dash(50, 0, 36).up).toBeGreaterThan(panel.up);
+      }
+    }
   });
 
   it('coming in up the Wild Mountain’s valley: well back, the aircraft low in the picture and the summit in it above', () => {

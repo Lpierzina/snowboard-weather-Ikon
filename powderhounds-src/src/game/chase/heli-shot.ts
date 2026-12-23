@@ -1,8 +1,10 @@
 // The camera that rides with Heli-Drop's helicopter in the 3D picture: outside it, a little behind and above, or in
-// the front seat looking out through the windscreen. Coming in to the Wild Mountain from far down its valley it
+// the cabin behind the front seats, looking out through the windscreen past Kai flying it. Coming in to the Wild Mountain from far down its valley it
 // stands well back, with the whole mountain rising beyond the aircraft, and closes in as the summit comes nearer.
 // Pure numbers: no Phaser, no DOM, no WebGL. The scene hands the result to `ChaseRig.seat`.
 
+import { CRAFT } from '../../sim/craft';
+import { aircraftLift } from './aircraft';
 import type { HeightAt, V2 } from './rig';
 
 export type HeliShotMode = 'exterior' | 'cabin';
@@ -55,7 +57,7 @@ export const HELI_SHOT = {
   catch: 0.6,
   /** How quickly the camera swings round behind the nose after a turn, per second. */
   turn: 1.3,
-  /** The middle of the cabin over the bottom of the skids. */
+  /** The middle of the cabin over the bottom of the skids, in the aircraft's own units (times CRAFT.size on the map). */
   body: 28,
   /** Never closer to the snow than this. */
   clearance: 40,
@@ -78,8 +80,12 @@ export const HELI_SHOT = {
    * toward its side when the turn starts. `ease` is how fast it comes in and goes out, per second.
    */
   orbit: { radius: 250, above: 55, swoop: 45, turn: 18, reduced: 0.35, lead: 0.4, ease: 0.9, fov: 0.95 },
-  /** The front seat: just ahead of the nose glass, at the height of the windscreen, looking a little down. */
-  cabin: { ahead: 56, up: 24, pitch: -0.08, fov: 1.05 },
+  /**
+   * In the cabin behind the front seats, on the right of the console, at a seated rider's eye: `ahead` of its middle,
+   * `across` it (+ its left, where Kai sits), `up` from the bottom of its skids, looking out through the windscreen
+   * and a little down, over the dash. In the aircraft's own units, as `body` is.
+   */
+  cabin: { ahead: 16, across: -2, up: 35, pitch: -0.2, fov: 1.15 },
 } as const;
 
 const smooth = (t: number): number => {
@@ -129,7 +135,7 @@ export class HeliShot {
     const ease = (rate: number): number => (fresh ? 1 : 1 - Math.exp(-Math.max(0, dt) * rate));
     const ax = input.x;
     const ay = input.y;
-    const az = ground(ax, ay) + Math.max(0, input.agl) + HELI_SHOT.body;
+    const az = ground(ax, ay) + Math.max(0, input.agl) + HELI_SHOT.body * CRAFT.size;
     const e = this.eye;
     const f = this.forward;
     this.far = HELI_SHOT.far;
@@ -138,9 +144,13 @@ export class HeliShot {
       const c = HELI_SHOT.cabin;
       const cos = Math.cos(input.heading);
       const sin = Math.sin(input.heading);
-      e[0] = ax + cos * c.ahead;
-      e[1] = ay + sin * c.ahead;
-      e[2] = ground(ax, ay) + Math.max(0, input.agl) + c.up;
+      // The aircraft's own +y is the map's turned the other way (see MachineMesh.begin).
+      e[0] = ax + (cos * c.ahead + sin * c.across) * CRAFT.size;
+      e[1] = ay + (sin * c.ahead - cos * c.across) * CRAFT.size;
+      // Riding in it, as it stands: on its skids on the highest snow under them, or in the air over the snow there.
+      const base = ground(ax, ay);
+      const lift = aircraftLift(input.heading, (dx, dy) => ground(ax + dx, ay + dy) - base);
+      e[2] = base + lift + Math.max(0, input.agl) + c.up * CRAFT.size;
       f[0] = cos * Math.cos(c.pitch);
       f[1] = sin * Math.cos(c.pitch);
       f[2] = Math.sin(c.pitch);

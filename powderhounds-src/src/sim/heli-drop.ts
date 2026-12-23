@@ -52,6 +52,7 @@ import { elevation, smoothstep } from './relief';
 import type { RideResult, RideState } from './riding';
 import { RIDE, RIDE_RULES, carveLine, haltRide, headingVec, newRide, stepRide } from './riding';
 import { terrainHeight } from './terrain-height';
+import { CRAFT } from './craft';
 import { walkable } from './resort';
 import { MOXIE } from './search';
 import { EVAC } from './evacuation';
@@ -1401,12 +1402,12 @@ export class HeliDropSim extends MissionSim {
 
   private seatPos(seat: number): Vec {
     const h = this.hd.heli;
-    return add(h.pos, rotate(SEAT_OFFSETS[seat], h.heading));
+    return add(h.pos, rotate(scale(SEAT_OFFSETS[seat], CRAFT.size), h.heading));
   }
 
   private door(): Vec {
     const h = this.hd.heli;
-    return add(h.pos, rotate({ x: 0, y: -13 }, h.heading));
+    return add(h.pos, rotate({ x: 0, y: -13 * CRAFT.size }, h.heading));
   }
 
   private firstFreeSeat(): number {
@@ -3367,7 +3368,7 @@ export class HeliDropSim extends MissionSim {
   /** A point by the aircraft, from its own frame: `x` toward the nose, `y` toward its right (the door is on its left). */
   private byCraft(x: number, y: number): Vec {
     const h = this.hd.heli;
-    return add(h.pos, rotate({ x, y }, h.heading));
+    return add(h.pos, rotate({ x: x * CRAFT.size, y: y * CRAFT.size }, h.heading));
   }
 
   /**
@@ -5574,7 +5575,7 @@ export class HeliDropSim extends MissionSim {
     const hd = this.hd;
     if (hd.stage !== 'helipad') return;
     if (s.control.owner === 'moxie') {
-      const spot = add(this.door(), rotate({ x: 12, y: -16 }, hd.heli.heading));
+      const spot = add(this.door(), rotate(scale({ x: 12, y: -16 }, CRAFT.size), hd.heli.heading));
       const from = s.player.pos;
       s.player.pos = this.walk(from, spot, dt);
       s.player.moving = dist(from, s.player.pos) > 0.01;
@@ -5586,7 +5587,7 @@ export class HeliDropSim extends MissionSim {
     // On a call-out Tomas is at the door with the sleds already.
     const tomas = this.pointDay ? hd.guests[0] : null;
     if (tomas) {
-      const spot = add(this.door(), rotate({ x: -14, y: -18 }, hd.heli.heading));
+      const spot = add(this.door(), rotate(scale({ x: -14, y: -18 }, CRAFT.size), hd.heli.heading));
       if (dist(tomas.pos, spot) > 1) {
         tomas.facing = normalize(sub(spot, tomas.pos));
         tomas.pos = this.walk(tomas.pos, spot, dt);
