@@ -1057,6 +1057,16 @@ export class WorldScene extends Phaser.Scene {
     return this.characters.info();
   }
 
+  /** For the browser checks: the pose each figure was drawn in this frame. */
+  riderPoses(): string[] {
+    const out: string[] = [];
+    for (const img of this.characters.posed()) {
+      const shape = this.characters.shape(img);
+      if (shape) out.push(shape.pose);
+    }
+    return out;
+  }
+
   private terrainView(): { x: number; y: number; zoom: number; t: number; width: number; height: number; storm: number; machines: MapMachines | null } {
     const cam = this.cameras.main;
     return { x: cam.midPoint.x, y: cam.midPoint.y, zoom: cam.zoom, t: this.tilt, width: this.scale.width, height: this.scale.height, storm: this.storm, machines: this.mapMachines() };
@@ -2537,13 +2547,15 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the follow camera is doing, for the performance panel and the browser checks. Null until it has been built. */
-  chaseInfo(): (ChaseStats & { active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; close: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean; eyes?: EyesOf | null; eye?: { at: number[]; pitch: number; roll: number; fov: number } | null }) | null {
+  chaseInfo(): (ChaseStats & { heli?: Chase['renderer']['machines']['stats'] & { dust: number; rotor: number }; active: boolean; subject?: 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay'; seat?: SnowcatCameraMode; sawEye?: [number, number, number] | null; rigMs?: number; mix: number; swoop: number; yaw: number; pitch: number; tip: number; boom: number; fov: number; close: number; buildMs: number; overlayMs: number; poseMs: number; sled?: Chase['renderer']['vehicles']['stats'] & { drawCalls: number }; failed: boolean; eyes?: EyesOf | null; eye?: { at: number[]; pitch: number; roll: number; fov: number } | null }) | null {
     const chase = this.chase;
     if (!chase) return this.chaseFailed ? { ...EMPTY_CHASE, failed: true } : null;
     const rig = chase.rig;
     const vehicles = chase.renderer.vehicles;
     const sled = { ...vehicles.stats, drawCalls: vehicles.shown.reduce((n, { mesh }) => n + Number(mesh.opaque > 0) + Number(mesh.count > mesh.opaque), 0) };
-    return { ...chase.renderer.stats, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, sawEye: this.sawEye?.eye ?? null, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, close: rig.closeness, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed, eyes: this.eyesOf, eye: this.eyeNow ? { at: this.eyeNow.eye.map((v) => Math.round(v * 10) / 10), pitch: this.eyeNow.pitch, roll: this.eyeNow.roll, fov: this.eyeNow.fov } : null };
+    const machines = chase.renderer.machines;
+    const heli = { ...machines.stats, dust: machines.shownAircraft[0]?.dust ?? 0, rotor: machines.shownAircraft[0]?.rotor ?? 0 };
+    return { ...chase.renderer.stats, heli, active: this.chasing, subject: this.chaseSubject, seat: this.chaseSubject === 'cat' ? this.catSeat : undefined, sawEye: this.sawEye?.eye ?? null, rigMs: this.chaseRigMs, mix: this.chaseMix, swoop: this.chaseSwoop, yaw: rig.viewYaw, pitch: rig.pitch, tip: rig.tip, boom: rig.boom, fov: rig.fov, close: rig.closeness, buildMs: chase.buildMs, overlayMs: chase.overlay.drawMs, poseMs: chase.mesh.poseMs, sled, failed: this.chaseFailed, eyes: this.eyesOf, eye: this.eyeNow ? { at: this.eyeNow.eye.map((v) => Math.round(v * 10) / 10), pitch: this.eyeNow.pitch, roll: this.eyeNow.roll, fov: this.eyeNow.fov } : null };
   }
 
   /**

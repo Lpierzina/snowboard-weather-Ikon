@@ -54,7 +54,53 @@ The flight is the aircraft flying in real time. It does not wait at the resort. 
 
 Flown at 60 frames a second in `tests/heli-ride.spec.ts`, the camera's vertical acceleration on the ride in peaks at about 80 units/s². Before, it was 3,295 at lift-off and 14,064 over the face under the summit. That is measured in the test and in headless Chromium, not on a phone or with a real GPU. Not changed: the cabin and tactical cameras, and how the camera swings sideways in a turn.
 
-Nothing in the rules changed: the flight, its timing, fuel and landing zones are as they were. The view from above and the minimap show the aircraft where the rules have it.
+The easing changed nothing in the rules. The view from above and the minimap show the aircraft where the rules have it. The rules' own flying did change later, to keep it over the timber: see *Over the timber* under *The aircraft*.
+
+### The aircraft
+
+The helicopter is drawn **1.2 times** the size it was (`CRAFT.size` in `src/sim/craft.ts`), in the rules as well as on screen: the seats, the door, the boarding spots and where people stand round it all scale with it. It is built in `src/game/chase/aircraft.ts`.
+
+- **Outside.** It is a working machine, not a new one:
+  - **Patina:** sun-faded and chipped paint, scuffed and rubbed edges, exhaust soot down the tail boom, oil streaks under the engine deck, rivet lines and panel seams.
+  - **Fittings:** grab handles and step plates; the registration **PWDR** on the boom; a pitot tube and antennas; skid shoes; the rotor head's links and the tail rotor's gearbox.
+  - **The ski rack** on the left skid is a proper basket: rails, uprights and straps, with the party's skis and boards standing in it.
+- **Inside.** It has a cabin and a cockpit:
+  - **The cabin:** benches and belts, the floor ring Moxie's harness clips to, a padded lining and the doors' frames.
+  - **The cockpit:** the instrument console and its screens, the windscreen frame, and **Kai**, the pilot. Kai is helmeted, with a headset and mic and the harness done up. One hand is on the cyclic stick and the other on the collective lever, feet on the pedals.
+  - `tests/aircraft-visual.spec.ts` checks that every part of Kai and the cockpit is inside the shell.
+- **Sound** (`src/app/heli-sound.ts`, played in `src/app/audio.ts`). A turning rotor is heard as four layers:
+  - the slap of its blades, as fast as they pass;
+  - the turbine's whine, which leads the rotor up as it spools and falls behind it as it stops;
+  - the buzz of the tail rotor;
+  - the roar of its wash on the snow, loud only when it is low over the ground.
+
+  The sound is loudest close up and dies away with distance, the high parts first. From inside the cabin it is heard through the shell, muffled and lower. Nothing is heard once the rotor stops, or on the results, briefing, title or pause screens.
+- **Dust-off.** On lift-off and as it settles, its downwash tears loose snow up off the ground under the disc in a cloud that blows outward and hangs. The cloud thickens the lower and faster it climbs or settles, and fades out by about 110 over the snow. The rotor idling on the pad raises a little; a stopped rotor raises none (`DUST_OFF` in `src/game/chase/machine-visuals.ts`, `wash` in `src/game/chase/snowmobile-effects.ts`). The map view puffs snow round it at lift-off and touchdown too, but not with reduced motion.
+- **Heads down under the rotor.** Anyone on foot under a turning rotor goes in bent low:
+  - walking, they **duck** with a hand on the helmet;
+  - standing, waiting or on the radio, they **crouch**;
+  - on skis they keep both poles planted.
+
+  This covers the Lead, Tomas, the guests and whoever the player is not playing. It happens only within the disc's reach while the rotor turns faster than a slow idle and the aircraft is near the ground (`underRotor` and `DUCK` in `src/game/chase/aircraft.ts`; the `duck` and `crouch` poses in `src/game/characters/rider-art.ts`).
+
+#### Over the timber
+
+The aircraft flies **clear of every tree**, the giant ones too (task #77 made a quarter of the trees on every map one and a half to three times the usual size). How tall each tree is drawn is in `src/sim/canopy.ts`, and the rules fly by it (`HELI.canopy`, `overTrees` and `treesAlong` in `src/sim/heli-drop.ts`):
+
+- **Off the pad it goes straight up** until its skids are 40 over the highest tree within 220 of its middle, which covers its rotor, its tail and the widest crown. It also climbs high enough for the first stretch of its way out, so it never has to stop and climb again.
+- **On the way** it looks six seconds ahead, at least 400 units, and climbs for what is coming. It climbs faster the higher it is, up to 150 a second. If it is still not clear it holds where it is until it is, and the panel says *Climbing over the timber*.
+- **Onto a pad it comes over the timber**, then **straight down** into the clearing: fast from high up, slowing as it nears the snow.
+- The medevac does the same at its own pad.
+
+The flights take a little longer than they did. In Moxie Takes Point the four are all out about 17 s later, so the bonus round has that much less weather (4:02 rather than 4:19 on the test seed). The hunt still ends on time.
+
+`tests/heli-canopy.spec.ts` checks:
+
+- that every tree is reckoned at least as tall as it is drawn, on every map;
+- that the resort's filler timber past its edges is reckoned;
+- that the aircraft's reach covers its rotor and tail;
+- that it goes straight down and up on every pad without touching a crown;
+- three whole flights (Keep Up with Tomas out to the Wild Mountain, Moxie Takes Point's air search low along the tree line, and Titan Mountain). In those it builds the aircraft as drawn every half second and checks its points against the follow camera's own crowns.
 
 #### The camera through the trip
 
@@ -62,7 +108,7 @@ Nothing in the rules changed: the flight, its timing, fuel and landing zones are
 - **Board: down into Follow.** Pressing **Board the helicopter** brings the camera down behind the Lead in Third-Person Follow. The guests, Moxie and then the Lead are seen walking to the door and in.
 - **Aboard: the 3D picture rides with the helicopter.** The flight camera (the **Camera** button on the panel, or R3 while aboard) steps through three views:
   - **exterior** (the default): behind and a little above the aircraft, looking out ahead, with the country and the sky beyond it;
-  - **cabin**: the front seat, out through the windscreen;
+  - **cabin**: in the cockpit, just behind and beside Kai, looking out through the windscreen past the console, Kai's helmet and hands on the controls, and the windscreen's frame (`HELI_SHOT.cabin` in `src/game/chase/heli-shot.ts`). It used to be a camera in the nose;
   - **tactical**: the view from above, following the aircraft.
 - **The crossing.** The aircraft is seen flying on from the resort for the 1.2 s between the mountains. The picture then cuts straight to the Wild Mountain, with no fade through the map.
 - **Coming in to the Wild Mountain, from far off.** The aircraft comes in at the far end of the valley, about 8,600 units from the summit. The camera stands well back, about 900 units behind the aircraft and 380 above it. The aircraft sits low in the picture, and the whole mountain rises beyond it to the summit. The eye carries further than usual in this shot, so the summit is not lost in haze. As the aircraft climbs within about 5,600 to 2,600 units of the summit, the camera closes in to the usual exterior shot (`src/game/chase/heli-shot.ts`).
@@ -1139,6 +1185,45 @@ One solid figure is about 5,200 vertices with its trim and takes about 1 ms to b
 
   The last run passed in about 4 minutes here.
 
+- **The aircraft, inside and out:**
+  - **`tests/aircraft-visual.spec.ts`** (*a working aircraft, inside and out*, 5) checks:
+    - the larger aircraft with its basket of skis and boards;
+    - the patina and fittings;
+    - the cockpit with Kai, every part of Kai inside the shell, and his hands at the stick and the lever;
+    - that it still fits its share of the buffer, now 14,400 vertices.
+  - **`tests/heli-camera.spec.ts`**: the cabin camera is in the cockpit, behind Kai, with the console and windscreen frame in front of it.
+- **`tests/heli-sound.spec.ts`** (8): the rotor's sound.
+  - The slap goes as fast as the blades pass.
+  - The turbine leads the rotor up and lags it down.
+  - The tail rotor and the wash are heard, the wash only near the snow.
+  - Distance thins the high parts first and then the whole.
+  - The cabin is muffled.
+  - A stopped rotor is silent, and no aircraft is silent.
+- **`tests/heli-dust.spec.ts`** (5): the dust-off.
+  - It is thickest low down and climbing or settling hard, gone by about 110 up, a little at idle, and none with the rotor stopped.
+  - Through a whole lift-off flown in the test, the snow comes up off the pad and is all down once it is high.
+- **`tests/heli-duck.spec.ts`** (6):
+  - the duck is lower than a walk, head forward, a hand on the helmet, and stepping;
+  - the crouch is still;
+  - a skier's crouch keeps both poles planted;
+  - the atlas has both clips;
+  - who counts as under the rotor: all round the disc, out to its edge, not with it stopped or idling slowly, and not with it high overhead.
+- **`tests/heli-canopy.spec.ts`** (8): over the timber. See *Over the timber*.
+- **`tests/heli-point.spec.ts`**: in the bonus round the test's Moxie now plays a little more like a player. Stopped dead against something with the stick held, she hops it, and if that does not free her she steps aside for a moment. With the flights over the timber the day runs about 17 s later. The run then put her nose-first into a dead end: a fallen trunk whose root end lies hard against a tree, too close for her to pass and with the stick held straight into it. She stood there until the weather shut. What the test asks of the bonus round is unchanged.
+- **`scripts/heli-copter-check.mjs`**: the aircraft in the live game, through the dev fixture, on Keep Up with Tomas. It asserts:
+  - someone crouches with the rotor turning over the pad, and stands again out from under it;
+  - the rotor is heard turning on the pad and through the shell from the cabin;
+  - the follow camera is on the aircraft as it lifts off, with snow torn up round it, and none once it is up over the timber;
+  - the cabin camera;
+  - the snow coming up again as it settles on the Wild Mountain;
+  - no page error.
+
+  It captures each step (`c01`–`c05`).
+
+  ```bash
+  node scripts/heli-copter-check.mjs --url http://127.0.0.1:5173/powderhounds/ --captures DIR
+  ```
+
 ## Gameplay captures
 
 The captures were taken from the live game by `scripts/heli-check.mjs` and are in `docs/heli-drop/`.
@@ -1488,3 +1573,6 @@ These parts are not done, or are done only in part:
 62. **Titan Mountain in the browser: run 1 and the way up only, by script.** `scripts/heli-titan-check.mjs` plays the dawn flight's Skip, the pad board, the Keyhole from Glacier Col with a trick off a toe of the spines and off the berm, the hand-over to Moxie, both missions, the snowcat and the lodge's choice, with no page error (opening 3.4 s, Skip to the board 6.5 s, on headless software rendering). Not yet played in a browser: run 2 (off the lodge or from the top again), the snowcat driven by hand, and the trip home. The dawn light was looked at in the captures only. The top bar reads **Incident clock 0:00** on the pad board, before the run's clock starts.
 63. **Tomas's ways down: tuned in the sim, one seen in a browser.** The eight routes from the top, the kickers, the swish and the WHAAHOOO! were measured in the sim and its tests. In a browser only the Keyhole was played, by `scripts/heli-titan-check.mjs`, with Tomas's WHAAHOOO! on the radio and no page error; the board's two lines under every pad were counted there. Nobody has ridden the routes by hand or watched the swish as motion. The backcountry is harder off his lines in its numbers (wells, downfall); how hard it feels to ride your own line there was not tried by hand.
 64. **The full test suite times out now and then under load.** Two Wild Mountain tests (`heli-group-flow`'s Black Fang drop on its line and `heli-moguls`' ice at the Black Fang's foot) take 3.3–4.1 s alone against vitest's 5 s default. With the new Titan route tests running alongside, one to three of them timed out in two of three full runs on a 4-core machine; the third run passed all 2,558. Alone they pass, on this change and on the code before it. CI builds the Windows game and does not run this suite.
+65. **The aircraft's sound has been played, not heard.** The blade slap, turbine, tail rotor and wash are built from oscillators and filtered noise, and the tests check their numbers. The browser check sees the sound notes but cannot hear them, and nobody has listened to it on speakers or a phone.
+66. **The dust-off, the cockpit and the ducking were looked at on headless Chromium's software renderer only.** On it the dust cloud is sparse and dotted where a GPU would draw it soft. The crouch is checked by the pose the atlas draws; on the map it is too small to see.
+67. **Over the timber is reckoned from the trees as they stand at the start.** The rules fly over every tree the follow camera draws. A tree that only the map draws, or one moved by a later change to the scenery, is not seen until `tests/heli-canopy.spec.ts` is run.
