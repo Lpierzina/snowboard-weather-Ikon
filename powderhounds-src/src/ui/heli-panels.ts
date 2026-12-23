@@ -324,7 +324,7 @@ function routeBoard(sim: HeliDropSim): string {
 
 /**
  * A Tomas day on the way down: how far behind him the Lead is, in seconds and metres, his jumps matched, and the rule:
- * at the copter within five seconds of him. No group, so no group commands.
+ * at the copter within ten seconds of him. No group, so no group commands.
  */
 function keepUp(app: App, sim: HeliDropSim): string {
   const hd = sim.hd;
@@ -339,13 +339,13 @@ function keepUp(app: App, sim: HeliDropSim): string {
     : run.leadAt !== null ? 'At the copter'
       : late !== null ? `Tomas is at the copter · ${late.toFixed(1)} s ago`
         : gapText(gap);
-  const ok = run.startedAt === null || (late !== null ? late <= TOMAS.keepUp : gap <= TOMAS.keepUp);
+  const ok = run.startedAt === null || (late !== null ? late <= run.keepUp : gap <= run.keepUp);
   const away = tomas && run.startedAt !== null && !there ? ` · ${metresText(Math.hypot(tomas.pos.x - s.player.pos.x, tomas.pos.y - s.player.pos.y))} away` : '';
-  const ease = run.easeLeft > 0 && !there ? '<span class="chip chip--open">Tomas easing off for you</span>' : '';
+  const ease = there ? '' : run.waitLeft > 0 ? '<span class="chip chip--open">Tomas waiting for you</span>' : run.easeLeft > 0 ? '<span class="chip chip--open">Tomas easing off for you</span>' : '';
   return `<div class="heli__keepup" role="status" data-keep-up="${ok}">
     <p class="heli__gap"><b>${esc(head)}</b>${esc(away)}</p>
     <p>Lap ${run.lap} of ${TOMAS.laps} · his jumps matched: <b>${run.matched.length}</b> of ${run.jumps.length} ${ease}</p>
-    <p class="panel__note">Be at the copter within ${TOMAS.keepUp} s of Tomas. Hit the jumps he hits, after him, and he eases off for you.</p>
+    <p class="panel__note">Be at the copter within ${run.keepUp} s of Tomas. Hit the jumps he hits, after him: he cheers them, but he keeps moving fast. He slows only for a landing the hero camera replays, and waits out an epic wreck.</p>
   </div>`;
 }
 
@@ -463,7 +463,7 @@ export function runFacts(run: HeliRunStats): string {
     return `<dl class="stats">
     <div><dt>Tomas’s line</dt><dd>${esc(t.line)}</dd></div>
     <div><dt>At the copter</dt><dd>${esc(t.gap < 0 ? `${(-t.gap).toFixed(1)} s ahead of him` : `${t.gap.toFixed(1)} s after him`)}</dd></div>
-    <div><dt>Kept up</dt><dd>${t.keptUp ? 'Yes' : `No: within ${TOMAS.keepUp} s keeps up`}</dd></div>
+    <div><dt>Kept up</dt><dd>${t.keptUp ? 'Yes' : `No: within ${t.keepUp} s keeps up`}</dd></div>
     <div><dt>His jumps matched</dt><dd>${t.matched} of ${t.jumps}</dd></div>
     <div><dt>Vertical</dt><dd>${metresText(run.vertical)}</dd></div>
     <div><dt>Distance</dt><dd>${metresText(run.distance)}</dd></div>

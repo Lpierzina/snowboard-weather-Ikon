@@ -19,6 +19,7 @@ import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
 import { BOARD_STEP, boardStepAt } from '../src/game/chase/titan-shot';
 import { DT, expectOk, stepFor } from './heli-drive';
 import { FUEL } from '../src/sim/heli-drop-plan';
+import { TOMAS } from '../src/sim/heli-tomas';
 import type { App } from '../src/app/app';
 import { party } from '../src/ui/panels';
 import { titanChase } from '../src/ui/titan-panel';
@@ -731,6 +732,9 @@ describe('Titan Mountain: the day', () => {
     const s = sim.state;
     dropAt(sim, 'glacier-col-lz');
     const run = hd.tomas!;
+    // Titan's own window, not Keep Up with Tomas's ten.
+    expect(run.keepUp).toBe(TITAN_DAY.keepUp);
+    expect(run.keepUp).toBe(5);
     const line = TITAN_LINES.find((l) => l.id === hd.titan?.line)!.line;
     const cue = (out: object, was: object): void => (sim as unknown as { cueReplay(o: object, w: object): void }).cueReplay(out, was);
     // The Lead stays at the top while he rides away and airs the first thing on his line.
@@ -775,7 +779,7 @@ describe('Titan Mountain: the day', () => {
     expect(stoppedAt!).toBeLessThan(2);
     expect(crept).toBeLessThan(5);
     expect(resumed).toBe(true);
-    expect((s.player.ride?.speed ?? 0)).toBeGreaterThanOrEqual(TITAN_DAY.crashWait.moving);
+    expect((s.player.ride?.speed ?? 0)).toBeGreaterThanOrEqual(TOMAS.crashWait.moving);
     expect(s.radio.some((m) => m.from === 'Tomas' && /There you go/.test(m.text))).toBe(true);
     expect(stepFor(sim, 3, () => hd.guests[0].speed > 10)).toBe(true);
   }, 60_000);

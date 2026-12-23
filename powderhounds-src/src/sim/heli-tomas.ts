@@ -1,7 +1,8 @@
 // KEEP UP WITH TOMAS: a day off on the Wild Mountain. The Lead, Moxie and Tomas fly out from the resort helipad,
 // and Tomas leads: fast, sure of himself, a different way down each lap, airing whatever he finds on it. The Lead's
-// job is to keep up. Hit a jump he hit and he eases off a moment to cheer it, which gives a little time back. At the
-// valley pickup the Lead has to be at the aircraft no more than five seconds after him.
+// job is to keep up. Hit a jump he hit and he cheers it, but he does not wait: he slows only for what the hero camera
+// shows (a landing it replays) and pulls up only for an epic crash it replays, until the Lead is riding again. At
+// the valley pickup the Lead has to be at the aircraft no more than ten seconds after him.
 //
 // Pure rules: his lines, his pace, how far behind the Lead is, and the verdict. The riding itself is the game's own
 // (`stepRide`), in heli-drop.ts, as every other rider's is.
@@ -21,8 +22,12 @@ export const TOMAS = {
    * (52, 40, 28) in the open: the Lead tucks to stay with him.
    */
   pace: { open: 115, light: 77, tight: 53, couloir: 64 },
-  /** The AI Lead (while the player is Moxie) chases at this share of his pace, off his jumps. */
-  aiShare: 0.85,
+  /**
+   * The AI Lead (while the player is Moxie) chases at this share of his pace, off his jumps. It was 0.85 while he
+   * eased off for every jump matched; he keeps moving fast now, and at 0.95 the AI Lead comes in close behind him,
+   * inside the keep-up window, without passing him.
+   */
+  aiShare: 0.95,
   /** How much more speed than a standard rider he holds on any pitch: he lets it run. */
   hold: 1.25,
   /** On the ice at the couloir's foot he lets it run this much more, as everyone does. */
@@ -41,14 +46,24 @@ export const TOMAS = {
   /** A pop this far short of one of his lips counts as hitting that jump. */
   popReach: 30,
   /**
-   * A jump he hit, hit by the Lead or Moxie after him: he eases to this share of his pace for this long, and says
-   * so. A powder mogul is a smaller thing: a shorter ease, and a nod rather than a call on the radio.
+   * A landing the hero camera replays: he saw it, and eases to this share of his pace for this long. A jump of his
+   * matched is cheered (a powder mogul with a nod rather than a call on the radio) but never slows him: he keeps
+   * moving fast, on every mountain.
    */
-  ease: { share: 0.55, seconds: 7, mogul: 3 },
+  ease: { share: 0.55, seconds: 7 },
+  /**
+   * An epic crash the camera replays, with him ahead: he pulls up and waits until the Lead is riding again at
+   * `moving` or faster, `max` seconds at most.
+   */
+  crashWait: { max: 30, moving: 6 },
   /** Within this of the valley pickup's pad is "at the copter": beside the aircraft, off its rotor disc. */
   copter: 110,
-  /** The Lead has to be at the copter no more than this many seconds after Tomas. */
-  keepUp: 5,
+  /**
+   * Keep Up with Tomas: the Lead has to be at the copter no more than this many seconds after him. It was five while
+   * he eased off for every jump matched; he keeps moving fast now, and a Lead on his tail who hits his jumps comes in
+   * about two to eight seconds behind him, so the window is ten. Titan Mountain keeps its own (`TITAN_DAY.keepUp`).
+   */
+  keepUp: 10,
   /** Laps in the day: each a different way down. */
   laps: 3,
 } as const;
@@ -157,12 +172,12 @@ export interface TomasRun {
   jumps: { id: string; name: string; at: number }[];
   /** His jumps the Lead or Moxie hit after him: each one once. */
   matched: { id: string; name: string; by: 'lead' | 'moxie'; at: number }[];
-  /**
-   * Seconds left of easing off: after a matched jump; on Titan Mountain only after a landing the hero camera replays.
-   */
+  /** Seconds left of easing off, after a landing the hero camera replays. */
   easeLeft: number;
-  /** On Titan Mountain, after an epic crash the camera replays: seconds he will still wait, pulled up, for the Lead. */
+  /** After an epic crash the camera replays: seconds he will still wait, pulled up, for the Lead. */
   waitLeft: number;
+  /** Seconds after him at the finish that still keep up: `TOMAS.keepUp`, or Titan Mountain's own. */
+  keepUp: number;
   /** How far behind him the Lead is: seconds (negative ahead of him) and metres along his line. */
   gap: number | null;
   gapUnits: number;
@@ -177,13 +192,15 @@ export interface TomasResult {
   /** Seconds the Lead was behind Tomas at the copter; negative is ahead of him. */
   gap: number;
   keptUp: boolean;
+  /** The window it was judged by, in seconds. */
+  keepUp: number;
   matched: number;
   jumps: number;
   line: string;
 }
 
-export function newTomasRun(lap: number, line: TomasLine): TomasRun {
-  return { lap, line: line.id, name: line.name, startedAt: null, along: 0, history: [], jumps: [], matched: [], easeLeft: 0, waitLeft: 0, gap: null, gapUnits: 0, tomasAt: null, leadAt: null, result: null };
+export function newTomasRun(lap: number, line: TomasLine, keepUp: number = TOMAS.keepUp): TomasRun {
+  return { lap, line: line.id, name: line.name, startedAt: null, along: 0, history: [], jumps: [], matched: [], easeLeft: 0, waitLeft: 0, keepUp, gap: null, gapUnits: 0, tomasAt: null, leadAt: null, result: null };
 }
 
 /** Note how far he has got, when. Only progress is kept: the time he first got to each stretch. */
@@ -221,11 +238,11 @@ export function atCopter(p: Vec, finish: Vec = LANDING_ZONES['valley-lz'].pos, r
   return Math.hypot(p.x - finish.x, p.y - finish.y) < reach;
 }
 
-/** The verdict at the copter: kept up when the Lead got there no more than `TOMAS.keepUp` seconds after him. */
+/** The verdict at the copter: kept up when the Lead got there no more than the run's `keepUp` seconds after him. */
 export function tomasVerdict(run: TomasRun): TomasResult | null {
   if (run.tomasAt === null || run.leadAt === null) return null;
   const gap = run.leadAt - run.tomasAt;
-  return { gap, keptUp: gap <= TOMAS.keepUp, matched: run.matched.length, jumps: run.jumps.length, line: run.name };
+  return { gap, keptUp: gap <= run.keepUp, keepUp: run.keepUp, matched: run.matched.length, jumps: run.jumps.length, line: run.name };
 }
 
 /** The gap as the HUD says it. */
@@ -236,8 +253,8 @@ export function gapText(gap: number): string {
 
 /** What Tomas says when the Lead or Moxie hits a jump he hit: a few lines, in turn. */
 export const TOMAS_CHEERS: readonly ((name: string, by: 'lead' | 'moxie') => string)[] = [
-  (name, by) => by === 'moxie' ? `Ha! Moxie took ${name} too! Easing off a sec.` : `Yes! You hit ${name}! I’ll ease off a sec.`,
-  (name, by) => by === 'moxie' ? `Go, Moxie! ${name}! Okay, okay, I’ll wait up.` : `Nice air off ${name}! Catch your breath, I’ll slow up.`,
-  (name, by) => by === 'moxie' ? `Moxie off ${name}! That dog sends it.` : `That’s how you ride ${name}! Easing up for you.`,
+  (name, by) => by === 'moxie' ? `Ha! Moxie took ${name} too! Keep coming!` : `Yes! You hit ${name}! Don’t stop now!`,
+  (name, by) => by === 'moxie' ? `Go, Moxie! ${name}! Now catch me!` : `Nice air off ${name}! Stay on me!`,
+  (name, by) => by === 'moxie' ? `Moxie off ${name}! That dog sends it.` : `That’s how you ride ${name}! Keep it rolling!`,
   (name, by) => by === 'moxie' ? `Look at Moxie fly off ${name}!` : `${name}, right in my track! Love it.`,
 ];
