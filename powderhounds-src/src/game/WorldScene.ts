@@ -862,6 +862,8 @@ export class WorldScene extends Phaser.Scene {
   private catSeated = false;
   /** Where the saw shot's camera stands, for the trunk it was chosen for. */
   private sawEye: { id: number; eye: [number, number, number] } | null = null;
+  /** When the map last blew snow up under the helicopter settling onto it. */
+  private washedAt = -Infinity;
   /** Seconds the Lead's follow camera has had room behind them. Short of `CHASE.clearFor`, the view from above stands in. */
   private chaseClearFor = Infinity;
   /** Seconds in a row the follow camera has had no safe shot. */
@@ -7199,6 +7201,17 @@ export class WorldScene extends Phaser.Scene {
 
   private onSimEvent(event: SimEvent): void {
     switch (event.kind) {
+      case 'heli': {
+        // The dust-off on the map: snow blown out from under the rotor as it lifts off and as it settles.
+        const hd = this.app.sim.state.heliDrop;
+        if (!event.at || !hd || hd.heli.region !== hd.region || this.app.settings.reducedMotion) break;
+        if (event.cue === 'liftoff' || event.cue === 'touchdown') this.burst(event.at, 10, 150, 2.4);
+        else if (event.cue === 'downwash' && this.animT - this.washedAt > 0.35) {
+          this.washedAt = this.animT;
+          this.burst(event.at, 4, 50 + 90 * event.strength, 1.5);
+        }
+        break;
+      }
       case 'radio':
         if (event.message.from === 'Tomas') this.tomasRadioUntil = this.animT + 1.4;
         break;

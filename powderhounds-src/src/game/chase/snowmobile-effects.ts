@@ -91,8 +91,8 @@ export interface FxList {
 
 /** How much the pools hold, at full detail and at low. */
 export const FX_BUDGET = {
-  high: { particles: 72, trail: 64, roost: 40, spray: 22, burst: 12, life: 16 },
-  low: { particles: 28, trail: 24, roost: 15, spray: 8, burst: 6, life: 9 },
+  high: { particles: 72, trail: 64, roost: 40, spray: 22, burst: 12, life: 16, wash: 34 },
+  low: { particles: 28, trail: 24, roost: 15, spray: 8, burst: 6, life: 9, wash: 12 },
 } as const;
 
 /** Where on a machine the snow comes from, in its own axes, for one that is not a snowmobile. */
@@ -158,7 +158,7 @@ const PRESSED = 0x9db1cf;
 const GRAVITY = 150;
 
 export class SnowmobileEffects {
-  /** x, y, z, vx, vy, vz, age, life, size, growth, alpha, kind (0 puff, 1 clod). */
+  /** x, y, z, vx, vy, vz, age, life, size, growth, alpha, kind (0 puff, 1 clod, 2 powder blown on the air). */
   private readonly particles = new Float32Array(FX_BUDGET.high.particles * PARTICLE);
   /** Six points (left, middle, right at the old end, then at the new), when it was laid, how strongly, and its kind (`FX_GROUND`). */
   private readonly segments = new Float32Array(FX_BUDGET.high.trail * SEGMENT);
@@ -308,6 +308,30 @@ export class SnowmobileEffects {
     g[at + 20] = kind;
   }
 
+  /**
+   * A helicopter's rotor wash on the snow under it (see `dustOff`): snow torn up from under its disc, `radius` round
+   * (x, y), and blown out and up in a low billowing ring, as much of it as `strength` (0..1) says. What is owed to it
+   * between frames is kept on `trace`.
+   */
+  wash(trace: FxTrace, x: number, y: number, radius: number, strength: number, reduced: boolean, dt: number, groundAt: (x: number, y: number) => number): void {
+    const k = clamp(strength, 0, 1);
+    trace.roost = Math.min(4, trace.roost + this.budget.wash * k * (reduced ? 0.4 : 1) * Math.max(0, dt));
+    while (trace.roost >= 1) {
+      trace.roost--;
+      const a = this.random() * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const r = radius * (0.2 + 0.65 * this.random());
+      const px = x + c * r;
+      const py = y + s * r;
+      const out = (60 + 120 * k) * (0.7 + 0.6 * this.random());
+      this.spawn(
+        px, py, groundAt(px, py) + 3, c * out, s * out, 10 + (14 + 26 * this.random()) * k,
+        1.1 + this.random() * 0.8, 8 + this.random() * 6, 3.4, 0.3 + 0.32 * k, 2,
+      );
+    }
+  }
+
   /** A landing or a blow: one ring of snow thrown outward, and the hollow it leaves. `groundAt` is asked four times. */
   burst(s: FxSource, strength: number, time: number, groundAt: (x: number, y: number) => number): void {
     const budget = this.budget;
@@ -358,7 +382,8 @@ export class SnowmobileEffects {
           p[o + 7] = 0;
           continue;
         }
-        const heavy = p[o + 11] === 1 ? 1.5 : 1;
+        // A clod falls hard; snow blown up by a rotor hangs on the air.
+        const heavy = p[o + 11] === 1 ? 1.5 : p[o + 11] === 2 ? 0.06 : 1;
         p[o + 5] -= GRAVITY * heavy * dt;
         p[o + 3] *= drag;
         p[o + 4] *= drag;
