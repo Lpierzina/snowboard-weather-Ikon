@@ -5,7 +5,7 @@ import { add, clamp, dist, length, scale, sub } from './geometry';
 import { crossedFeature } from './natural-features';
 import { DOG_TRICKS, dogAirLeft, dogTrickKick, dogTrickThatFits, pickDogTrick } from './dog-tricks';
 import { type DogDive, diveClear, leapClear, moveSpeedCap, startDive, stepMove } from './dog-moves';
-import { clearAt, moveThrough, terrainAt } from './obstacles';
+import { clearAt, logAcross, moveThrough, terrainAt } from './obstacles';
 import { slopeAt } from './relief';
 import { zoneAt } from './resort';
 import { groundAt } from './ride-air';
@@ -23,6 +23,19 @@ const DIG_SECONDS = 1.35;
 const ALERT_REACH = 34;
 const FOCUS_SPEED = 45;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/**
+ * How she turns under the player's hand: no faster than `most` (less at speed, as before), eased onto the new line
+ * over the last of the turn (`settle`, per second) rather than stopped dead on it, and her rate of turn itself taken up
+ * and let go over a few hundredths of a second (`take`, per second), so a turn starts and ends in her shoulders.
+ */
+export const DOG_TURN = { most: 8.5, atSpeed: 4.5, settle: 16, take: 22 } as const;
+
+/**
+ * Pushed hard (`push` of the stick) against a fallen trunk she can clear (`most` high), and getting nowhere for
+ * `pinned` seconds, she hops it, high enough to clear it by `over`. In the air she passes over anything lower than
+ * she is.
+ */
+export const DOG_HOP = { push: 0.6, pinned: 0.25, most: 6, over: 0.9 } as const;
 const axis = (n: number | undefined) => Number.isFinite(n) ? clamp(n!, -1, 1) : 0;
 
 /** Direct-driving mechanics; the dog, weather, obstacles, and search all belong to MissionSim. */
@@ -44,6 +57,10 @@ export class MoxiePlayer {
   private dug = 0;
   private nextDigBeat = 0;
   private sitting = false;
+  /** Her rate of turn, radians a second: carried from step to step so a turn is taken up and let go smoothly. */
+  private spin = 0;
+  /** Seconds she has been pushed against a fallen trunk she could hop, getting nowhere. */
+  private pinned = 0;
 
   setInput(input: DogInput): void {
     for (const action of ACTIONS) if (input[action] && !this.input[action]) this.pressed[action] = true;
@@ -58,7 +75,7 @@ export class MoxiePlayer {
   /** Clear direct locomotion when the mission itself takes over the party (not on an ordinary switch). */
   settleForTransition(s: MissionState): void {
     this.release();
-    this.handoff = this.jumpSpeed = 0;
+    this.handoff = this.jumpSpeed = this.spin = this.pinned = 0;
     this.featureFlight = null;
     this.dive = null;
     s.moxie.height = 0;
@@ -81,6 +98,7 @@ export class MoxiePlayer {
       s.moxie.height = 0;
     }
     const c = s.control.moxie;
+    this.spin = this.pinned = 0;
     if (s.control.owner === 'moxie') {
       c.heading = Math.atan2(s.moxie.facing.y, s.moxie.facing.x);
       this.handoff = 0;
@@ -296,10 +314,18 @@ export class MoxiePlayer {
     const top = (focus ? FOCUS_SPEED : sprint ? 208 : 135)
       * (powder ? 0.73 : surface === 'powder' ? 0.89 : 1)
       * clamp(1 + grade * (grade < 0 ? 0.72 : 0.2), 0.54, 1.14);
-    if (steering) {
-      const desired = Math.atan2(forward.y, forward.x);
-      const turn = 8.5 - 4.5 * Math.min(1, c.speed / 190);
-      c.heading = wrap(c.heading + clamp(wrap(desired - c.heading), -turn * dt, turn * dt));
+    {
+      // The rate she wants: flat out until near the new line, then less and less onto it. Let go of the stick and
+      // she stops turning, as quickly as she took the turn up.
+      const turn = DOG_TURN.most - DOG_TURN.atSpeed * Math.min(1, c.speed / 190);
+      const off = steering ? wrap(Math.atan2(forward.y, forward.x) - c.heading) : 0;
+      const want = clamp(off * DOG_TURN.settle, -turn, turn);
+      this.spin += (want - this.spin) * (1 - Math.exp(-dt * DOG_TURN.take));
+      // Coming onto the line she turns no faster than what is left of it allows, so she slows onto it and never
+      // swings past; and never past it in one step, however long the step.
+      if (steering && Math.sign(this.spin) === Math.sign(off)) this.spin = Math.sign(off) * Math.min(Math.abs(this.spin), Math.abs(off) * DOG_TURN.settle);
+      const step = this.spin * dt;
+      c.heading = wrap(c.heading + (steering && Math.abs(step) > Math.abs(off) && Math.sign(step) === Math.sign(off) ? off : step));
     }
     m.facing = { x: Math.cos(c.heading), y: Math.sin(c.heading) };
     const v = scale(m.facing, steering ? strength * top : 0);
@@ -361,13 +387,16 @@ export class MoxiePlayer {
       for (let i = 0; i < steps; i++) {
         const at = m.pos;
         const want = add(at, scale(c.velocity, dt / steps));
-        const { pos: next, hit } = moveThrough(at, want, MOXIE.girth, true);
+        // Off the snow in a hop she passes over whatever is lower than she is (not in a leap or a dive, which keep
+        // their own checks).
+        const over = this.featureFlight || this.dive ? 0 : c.jumpHeight;
+        const { pos: next, hit } = moveThrough(at, want, MOXIE.girth, true, over);
         if (this.featureFlight && (hit || !allowed(next) || terrainAt(next) === 'cliff-edge'
           || Math.abs(groundAt(next) - groundAt(at)) > Math.max(0.7, dist(next, at) * 0.84))) {
           flightBlocked = true;
           break;
         }
-        if (!clearAt(next, MOXIE.girth - 0.02) && clearAt(at, MOXIE.girth - 0.02)) break;
+        if (!clearAt(next, MOXIE.girth - 0.02, true, over) && clearAt(at, MOXIE.girth - 0.02, true, over)) break;
         if (!allowed(next) && (allowed(at) || zoneAt(at)?.id !== zoneAt(next)?.id)) break;
         if (dist(at, next) > 0.001) {
           const bankGrade = (snowFeatureHeight(next.x, next.y) - snowFeatureHeight(at.x, at.y)) / dist(at, next);
@@ -376,6 +405,17 @@ export class MoxiePlayer {
         }
         m.pos = next;
       }
+    }
+    // Pushed hard into a fallen trunk low enough to clear, and getting nowhere: after a moment she hops it.
+    const stuck = steering && strength >= DOG_HOP.push && c.jumpHeight <= 0 && this.jumpSpeed <= 0 && !this.featureFlight
+      && !this.dive && !this.digTarget && !focus && dist(from, m.pos) < strength * top * dt * 0.25;
+    const log = stuck ? logAcross(m.pos, forward, MOXIE.girth + 3, DOG_HOP.most, MOXIE.girth) : null;
+    this.pinned = log ? this.pinned + dt : 0;
+    if (log && this.pinned >= DOG_HOP.pinned) {
+      this.jumpSpeed = Math.sqrt(2 * JUMP_GRAVITY * (log.height + DOG_HOP.over));
+      // A hop, not the start of a dive: the sprint held through it does not turn it into one.
+      this.hopSprint = true;
+      this.pinned = 0;
     }
     c.velocity = scale(sub(m.pos, from), 1 / dt);
     c.speed = length(c.velocity);
