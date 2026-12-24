@@ -11,6 +11,7 @@
 // anyone is buried.
 
 import type { Vec } from '../sim/geometry';
+import type { Heard } from '../sim/moxie-hearing';
 import { toMetres } from '../sim/units';
 
 export const SCENT_HUD = {
@@ -163,6 +164,11 @@ export interface ScentHudInput {
   } | null;
   /** What her ears are turned to (HeliDropSim.moxieEars): someone calling from under the snow, or a squirrel. Left out, nothing. */
   ears?: { toward: Vec; on: 'human' | 'squirrel' } | null;
+  /**
+   * Everything she can hear, from moxie-hearing.ts: her hearing is far better than her crew's, so the ring carries
+   * a compass of it, a ripple on the rim for each squirrel she hears and the last call from under the snow.
+   */
+  heard?: readonly Heard[];
   memory: ScentMemory;
 }
 
@@ -196,11 +202,14 @@ export interface ScentHudModel {
   dig: number;
   /** Which way her ears are turned and to what: a pair of ears on the rim, on that side. Null with nothing to listen to. */
   ears: { toward: Vec; on: 'human' | 'squirrel' } | null;
+  /** What she hears, a ripple on the rim each: the call from under the snow first, then squirrels nearest first. */
+  heard: Heard[];
   title: string;
   detail: string;
 }
 
 const earsOf = (input: ScentHudInput): ScentHudModel['ears'] => (input.ears ? { toward: { x: input.ears.toward.x, y: input.ears.toward.y }, on: input.ears.on } : null);
+const heardOf = (input: ScentHudInput): Heard[] => (input.heard ?? []).map((h) => ({ toward: { x: h.toward.x, y: h.toward.y }, far: h.far, on: h.on, loud: h.loud }));
 
 const clamp01 = (v: number): number => (v > 0 ? (v < 1 ? v : 1) : 0);
 
@@ -235,10 +244,14 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     const how = strength > 0.8 ? 'Very close' : strength > 0.55 ? 'Strong scent' : strength > 0.3 ? 'Squirrel' : 'Faint scent';
     const title = h.over ? 'Back to the copter' : strength <= 0 ? 'Nothing on the air' : input.mixed ? 'Squirrel, not a person' : here ? 'Right here!' : under ? 'Under the snow' : how;
     const where = [toward ? bearingWords(toward, facing) : '', distance !== null && toward ? metresWords(distance) : ''].filter(Boolean).join(' · ');
-    const detail = h.over || strength <= 0 ? (h.over ? '' : 'Head for the trees') : under ? [where, 'dive in beside it'].filter(Boolean).join(' · ') : where;
+    // Nothing on the air, but her ears have one: which way, and how far.
+    const heard = h.over ? [] : heardOf(input);
+    const ear = heard.find((e) => e.on === 'squirrel' && e.far !== null);
+    const hears = ear ? `Hears one ${bearingWords(ear.toward, facing)} · ${metresWords(ear.far!)}` : '';
+    const detail = h.over ? '' : strength <= 0 ? hears || 'Head for the trees' : under ? [where, 'dive in beside it'].filter(Boolean).join(' · ') : where;
     return {
-      mode: 'hunt', subject: 'squirrel', presence: h.over ? 0 : strength > 0 ? 0.6 + 0.4 * strength : 0.3, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
-      toward, sure: toward ? 1 : 0, inferred: false, distance, under, spot, here, trend: null, trail: [], best: null, dig, ears: h.over ? null : earsOf(input), title, detail,
+      mode: 'hunt', subject: 'squirrel', presence: h.over ? 0 : strength > 0 ? 0.6 + 0.4 * strength : ear ? 0.5 : 0.3, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
+      toward, sure: toward ? 1 : 0, inferred: false, distance, under, spot, here, trend: null, trail: [], best: null, dig, ears: h.over ? null : earsOf(input), heard, title, detail,
     };
   }
 
@@ -262,7 +275,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
     return {
       mode: 'rescue', subject: 'human', presence: r.over ? 0 : quiet ? 0.3 : strength > 0 ? 0.6 + 0.4 * strength : 0.34, strength, bars: scentBarsOf(strength), noseDown: input.noseDown,
       toward, sure: toward ? (r.what === 'scent' ? 1 : 0.55) : 0, inferred: toward !== null && r.what !== 'scent', distance, under, spot, here: under, trend: null,
-      trail: [], best: null, dig, ears: r.over ? null : earsOf(input), title, detail,
+      trail: [], best: null, dig, ears: r.over ? null : earsOf(input), heard: quiet ? [] : heardOf(input), title, detail,
     };
   }
 
@@ -289,7 +302,7 @@ export function scentHudModel(input: ScentHudInput): ScentHudModel {
   return {
     mode: 'search', subject: null, presence: noseDown ? 0.62 + 0.38 * strength : remembered > 0 ? 0.34 * Math.min(1, remembered * 3) : 0,
     strength, bars, noseDown, toward: read ? read.toward : null, sure: read ? read.sure : 0, inferred: read !== null, distance: null, under: false,
-    spot: null, here, trend, trail, best, dig, ears: earsOf(input), title, detail,
+    spot: null, here, trend, trail, best, dig, ears: earsOf(input), heard: heardOf(input), title, detail,
   };
 }
 
@@ -503,6 +516,44 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
       if (trace(inner, true)) {
         ctx.fillStyle = rgba([255, 236, 214], 0.85 * show);
         ctx.fill();
+      }
+    }
+  }
+
+  // Her hearing: a ripple coming in to the ring from each thing she hears, beyond her ears, louder the bolder. The
+  // nearest squirrel says how far; a call from under the snow is a bearing only, so it says nothing of distance.
+  let told = false;
+  for (const h of model.heard) {
+    const angle = Math.atan2(h.toward.y, h.toward.x);
+    const tint = scentColour(0.8, h.on);
+    for (let i = 0; i < 3; i++) {
+      const k = view.still ? i / 3 : (t * 1.1 + i / 3) % 1;
+      const r = radius * (2.55 - 0.7 * k);
+      const half = 0.16 + 0.1 * (1 - k);
+      const arc: ({ x: number; y: number } | null)[] = [];
+      for (let n = 0; n <= 6; n++) arc.push(at(angle - half + (2 * half * n) / 6, r));
+      if (!trace(arc)) continue;
+      const a = show * (0.35 + 0.6 * h.loud) * Math.sin(Math.PI * (view.still ? 0.5 : k));
+      ctx.strokeStyle = rgba(ink, 0.45 * a);
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = rgba(tint, a);
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
+    if (!told && h.far !== null) {
+      const p = at(angle, radius * 2.85);
+      if (p) {
+        told = true;
+        ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const words = metresWords(h.far);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = rgba(ink, 0.7 * show);
+        ctx.strokeText(words, p.x, p.y);
+        ctx.fillStyle = rgba(tint, 0.95 * show);
+        ctx.fillText(words, p.x, p.y);
       }
     }
   }

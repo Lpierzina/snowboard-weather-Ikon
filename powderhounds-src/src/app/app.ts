@@ -36,6 +36,8 @@ import { courseOf } from '../sim/road-course';
 import type { WildRouteId } from '../sim/wild-mountain';
 import { TITAN_TERRAIN, creekAt, type TitanPadId } from '../sim/titan-mountain';
 import { enterRegion } from '../sim/region';
+import { assistMove, moxieHears } from '../sim/moxie-hearing';
+import { pointer } from '../sim/point-rescue';
 import type { AbilityId, BonusRunState, Result, RiderKind, SimEvent, StationId, TourCue, TourMarkerKind } from '../sim/types';
 import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
@@ -356,7 +358,7 @@ export class App {
    */
   sight: (world: Vec) => { x: number; y: number; ahead: boolean } = (world) => ({ x: world.x, y: world.y, ahead: true });
   /** What Moxie's scent ring is showing, for the browser check and nobody else. */
-  scentHud: { shown: boolean; mode: 'hunt' | 'search' | 'rescue' | null; presence: number; strength: number; pointing: boolean; inferred: boolean; trail: number; ears?: 'human' | 'squirrel' | null; title: string; detail: string } =
+  scentHud: { shown: boolean; mode: 'hunt' | 'search' | 'rescue' | null; presence: number; strength: number; pointing: boolean; inferred: boolean; trail: number; ears?: 'human' | 'squirrel' | null; heard?: number; title: string; detail: string } =
     { shown: false, mode: null, presence: 0, strength: 0, pointing: false, inferred: false, trail: 0, title: '', detail: '' };
   /** The scene's camera: zoom, the map point at the middle of the screen, how far it has moved from the field view to the map, and how far the map has tilted. */
   camera = { zoom: 1, x: 0, y: 0, blend: 1, tilt: 0 };
@@ -1518,7 +1520,26 @@ export class App {
     // A press from a menu lands on the frame the menu closes, when nothing is read. It is kept for the next one.
     if (this.modal || this.sim.state.paused) this.dogTaps = {};
     // Only the follow camera turns. The tactical camera and the map keep north up, as they do for the Lead.
-    this.sim.setDogInput(dogInput(intent, this.view === 'field' && c.camera === 'follow' ? this.dogView.facing : NORTH));
+    const follow = this.view === 'field' && c.camera === 'follow';
+    let input = dogInput(intent, follow ? this.dogView.facing : NORTH);
+    // North up, a stick held near what she hears or smells is bent the rest of the way to it (moxie-hearing.ts).
+    if (!follow && manual && !intent.focus) input = { ...input, ...assistMove(input, this.dogAims()) };
+    this.sim.setDogInput(input);
+  }
+
+  /** What Moxie is after, as bearings the rules give her: the scent or call of someone under the snow, a squirrel. */
+  private dogAims(): Vec[] {
+    const hd = this.heli?.hd;
+    if (!hd) return [];
+    const aims: Vec[] = [];
+    const point = hd.point?.phase === 'rescue' ? hd.point : null;
+    const nose = point ? pointer(point.sense) : null;
+    if (nose?.toward) aims.push(nose.toward);
+    const hunt = hd.hunt && !hd.hunt.over ? hd.hunt : null;
+    if (hunt && hunt.scent.strength > 0 && hunt.scent.toward) aims.push(hunt.scent.toward);
+    const call = point?.sense.heard ? { toward: point.sense.heard.toward, loud: point.sense.heard.loud } : null;
+    for (const h of moxieHears(this.sim.state.moxie.pos, hunt?.squirrels ?? [], call)) aims.push(h.toward);
+    return aims;
   }
 
   /**

@@ -42,6 +42,7 @@ import { WILD_MINIMAP_ZOOMS, drawWildMinimap, wildMinimapModel, wildMinimapText,
 import { ScentMemory, drawScentHud, scentHudModel } from './scent-hud';
 import { toMetres } from '../sim/units';
 import { atTheSlide, pointer } from '../sim/point-rescue';
+import { moxieHears } from '../sim/moxie-hearing';
 import { navCard, navRow } from './nav-panels';
 import { catDashLine } from './cat-panels';
 import './nav.css';
@@ -1219,6 +1220,8 @@ export class Hud {
         helping: /Digging for/.test(d.interaction),
       } : null,
       ears: app.heli?.moxieEars() ?? null,
+      heard: moxieHears(s.moxie.pos, hunt && !hunt.over ? hunt.squirrels : [],
+        point?.phase === 'rescue' && point.sense.heard ? { toward: point.sense.heard.toward, loud: point.sense.heard.loud } : null),
       memory: this.nose,
     });
     report.shown = model.presence > 0;
@@ -1230,6 +1233,7 @@ export class Hud {
     report.inferred = model.inferred;
     report.trail = model.trail.length;
     report.ears = model.ears ? model.ears.on : null;
+    report.heard = model.heard.length;
     report.title = model.title;
     report.detail = model.detail;
     if (!(model.presence > 0)) {
