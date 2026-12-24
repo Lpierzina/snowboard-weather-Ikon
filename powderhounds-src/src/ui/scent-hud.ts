@@ -694,9 +694,10 @@ export function drawScentHud(ctx: CanvasRenderingContext2D, view: ScentHudView, 
   const high = 24;
   const c = view.clear;
   const x = Math.round(Math.min(Math.max(centre.x - wide / 2, c.l + 6), Math.max(c.l + 6, c.r - wide - 6)));
-  // Under the ring, or as low as the HUD leaves room for; over the ring when that would put it on her.
+  // Under the ring, or as low as the HUD leaves room for. With no room under it, at the top of what the HUD leaves
+  // clear: just over the ring would be across her, standing in it, in a view from behind her.
   const under = Math.min(low + 14, c.b - high - 6);
-  const y = Math.round(Math.min(Math.max(under >= centre.y + 44 ? under : top - 14 - high, c.t + 6), Math.max(c.t + 6, c.b - high - 6)));
+  const y = Math.round(Math.min(Math.max(under >= centre.y + 44 ? under : c.t + 6, c.t + 6), Math.max(c.t + 6, c.b - high - 6)));
   ctx.beginPath();
   const round = 12;
   ctx.moveTo(x + round, y);
