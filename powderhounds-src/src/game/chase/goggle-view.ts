@@ -77,7 +77,7 @@ export const CALL_COLOUR: Record<JumpCall, string> = {
   square: '#ffd04a',
   trick: '#7fd6ff',
 };
-const HAZARD_COLOUR = { well: '#ffb347', downfall: '#ffd04a', cliff: '#ff4a4a' } as const;
+const HAZARD_COLOUR = { well: '#ffb347', downfall: '#ffd04a', cliff: '#ff4a4a', line: '#ff7a3a' } as const;
 const SENSE_COLOUR: Record<SenseKind, string> = { squirrel: '#ffb347', victim: '#ff6aa8', lead: '#7fd6ff', tomas: '#9df0b0', bottom: '#ffffff' };
 
 export interface Projected { x: number; y: number; visible: boolean; depth: number }
@@ -237,10 +237,11 @@ export function drawGoggles(c: CanvasRenderingContext2D, f: LensFrame, marks: re
     const near = clamp(1 - m.far / 460, 0.35, 1);
     const a = fade * (0.55 + 0.45 * near);
     c.globalAlpha = a;
-    if (m.kind === 'jump') {
+    if (m.kind === 'jump' || m.kind === 'pillow') {
       const colour = CALL_COLOUR[m.call ?? 'slow'];
       const pulse = m.call === 'go' && !f.reduced ? 0.5 + 0.5 * Math.sin(f.time * 9) : 1;
-      const r = (10 + 10 * near) * f.scale;
+      // A pillow is a small bracket, the next one up only.
+      const r = (10 + 10 * near) * f.scale * (m.kind === 'pillow' ? 0.6 : 1);
       c.strokeStyle = colour;
       c.fillStyle = colour;
       c.lineWidth = 2.4 * f.scale;
@@ -253,7 +254,7 @@ export function drawGoggles(c: CanvasRenderingContext2D, f: LensFrame, marks: re
       c.arc(p.x, p.y - r * 0.9, 5 * f.scale, 0, Math.PI * 2);
       c.fill();
       c.globalAlpha = a;
-      label(c, m.label, p.x, p.y - r * 1.25, colour, size);
+      label(c, m.label, p.x, p.y - r * 1.25, colour, m.kind === 'pillow' ? size * 0.85 : size);
       continue;
     }
     const colour = HAZARD_COLOUR[m.kind];
@@ -267,6 +268,17 @@ export function drawGoggles(c: CanvasRenderingContext2D, f: LensFrame, marks: re
       c.ellipse(p.x, p.y, r, r * 0.45, 0, 0, Math.PI * 2);
       c.stroke();
       if (m.far < 120) label(c, m.label, p.x, p.y - r * 0.7, colour, size * 0.9);
+    } else if (m.kind === 'line') {
+      // In the line: a warning triangle on it, and what it is. Hold the line and it is hit.
+      const r = (8 + 9 * near) * f.scale;
+      c.lineWidth = 2.6 * f.scale;
+      c.beginPath();
+      c.moveTo(p.x, p.y - r); c.lineTo(p.x + r * 0.95, p.y + r * 0.7); c.lineTo(p.x - r * 0.95, p.y + r * 0.7); c.closePath();
+      c.stroke();
+      c.globalAlpha = a * 0.3;
+      c.fill();
+      c.globalAlpha = a;
+      label(c, `⚠ ${m.label}`, p.x, p.y - r * 1.3, colour, size);
     } else if (m.kind === 'downfall') {
       const r = (6 + 7 * near) * f.scale;
       c.beginPath();

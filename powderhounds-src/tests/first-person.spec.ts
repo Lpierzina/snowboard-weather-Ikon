@@ -137,6 +137,42 @@ describe("First-Person: what the Lead's goggles pick out", () => {
     expect(slow.label).toBe(`Too slow · ${Math.ceil(40 * 0.72)} km/h`);
   });
 
+  it('marks what stands in the line being ridden, a trunk, a boulder or rock, and not what is off to one side or low', () => {
+    const tree = { kind: 'tree' as const, pos: { x: 2, y: 120 }, r: 5.5 };
+    const aside = { kind: 'tree' as const, pos: { x: 40, y: 60 }, r: 5.5 };
+    const stump = { kind: 'stump' as const, pos: { x: 0, y: 50 }, r: 3, height: 0.8 };
+    const boulder = { kind: 'boulder' as const, pos: { x: -6, y: 90 }, r: 12 };
+    const line = (extra: Partial<typeof base> & { obstacles?: { kind: 'tree' | 'stump' | 'boulder'; pos: { x: number; y: number }; r: number; height?: number }[]; rockAt?: (p: { x: number; y: number }) => boolean }) =>
+      goggleMarks({ ...base, ...extra }).filter((m) => m.kind === 'line');
+    // The trunk dead ahead is marked; the one off to the side and the stump low enough to ride over are not.
+    expect(line({ obstacles: [tree, aside, stump] }).map((m) => m.label)).toEqual(['Tree · in your line']);
+    // The nearest of two in the line, and only that one.
+    const both = line({ obstacles: [tree, boulder] });
+    expect(both.map((m) => m.label)).toEqual(['Boulder · in your line']);
+    expect(both[0].far).toBeCloseTo(90 - 12, 5);
+    // Further off than the speed reaches, or barely moving, nothing yet.
+    expect(line({ obstacles: [{ ...tree, pos: { x: 0, y: 250 } }], speed: 60 })).toHaveLength(0);
+    expect(line({ obstacles: [tree], speed: 10 })).toHaveLength(0);
+    // Rock across the way, nearer than the trunk: the rock.
+    const rock = line({ obstacles: [tree], rockAt: (p) => p.y > 70 && p.y < 100 });
+    expect(rock.map((m) => m.label)).toEqual(['Rocks · in your line']);
+    expect(rock[0].far).toBeLessThan(80);
+  });
+
+  it('calls the next powder pillow up, small, and on a Tomas day says which jumps were his', () => {
+    const features = [lip('pillow-1', 0, 60, 10, { mogul: true }), lip('pillow-2', 0, 110, 10, { mogul: true }), lip('pillow-far', 0, 200, 10, { mogul: true }), lip('step', 0, 150, 40)];
+    const marks = goggleMarks({ ...base, features, tomasHit: new Set(['pillow-1', 'step']) });
+    const pillows = marks.filter((m) => m.kind === 'pillow');
+    expect(pillows.map((m) => m.key)).toEqual(['pillow:pillow-1']);
+    expect(pillows[0].label).toBe("Pillow · Green light · Tomas's jump");
+    expect(pillows[0].call).toBe('go');
+    const jumps = marks.filter((m) => m.kind === 'jump');
+    expect(jumps.map((m) => m.label)).toEqual(["Green light · Tomas's jump"]);
+    // Not his, no word of him; and none past the pillows' reach.
+    expect(goggleMarks({ ...base, features: [lip('pillow-2', 0, 110, 10, { mogul: true })] })[0].label).toBe('Pillow · Green light');
+    expect(goggleMarks({ ...base, features: [lip('pillow-far', 0, GOGGLE_SCAN.reach.pillow + 20, 10, { mogul: true })] })).toHaveLength(0);
+  });
+
   it('looks only ahead of the eyes', () => {
     expect(inCone({ x: 0, y: 0 }, 0, { x: 10, y: 1 })).toBe(true);
     expect(inCone({ x: 0, y: 0 }, 0, { x: -10, y: 1 })).toBe(false);

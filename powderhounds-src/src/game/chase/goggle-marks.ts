@@ -1,14 +1,17 @@
 // What the Lead's goggles pick out in First-Person: tree wells, downfall and the cliffs too big to ride, marked where
-// they are on the snow ahead; and the jumps, each with its call: a green light when the speed and the line suit a
-// clean landing, or what is wrong (too slow, too hot, not square, a trick to land). Pure numbers: the scene hands in
-// what the mountain has near the Lead, and a forecast of the landing; the overlay draws what comes back.
+// they are on the snow ahead; whatever stands in the line they are riding, a trunk, a boulder or rock, that they would
+// hit if they held it; and the jumps, each with its call: a green light when the speed and the line suit a clean
+// landing, or what is wrong (too slow, too hot, not square, a trick to land), the powder pillows coming up too, and on
+// a Tomas day which of them he hit. Pure numbers: the scene hands in what the mountain has near the Lead, and a
+// forecast of the landing; the overlay draws what comes back.
 
 import type { Vec } from '../../sim/geometry';
+import type { ObstacleKind } from '../../sim/obstacles';
 import type { NaturalFeature } from '../../sim/natural-features';
 import type { RegionDebris } from '../../sim/region';
 import type { LethalCliff } from '../../sim/wild-hazards';
 
-export type GoggleMarkKind = 'well' | 'downfall' | 'cliff' | 'jump';
+export type GoggleMarkKind = 'well' | 'downfall' | 'cliff' | 'line' | 'jump' | 'pillow';
 /** A jump's call: go, too slow to leave the lip, too hot to land clean, not square to it, or a trick to land. */
 export type JumpCall = 'go' | 'slow' | 'hot' | 'square' | 'trick';
 
@@ -29,9 +32,14 @@ export interface GoggleMark {
 
 export const GOGGLE_SCAN = {
   /** How far ahead each is picked out, world units (5 to a metre). */
-  reach: { well: 170, downfall: 220, cliff: 460, jump: 300 },
+  reach: { well: 170, downfall: 220, cliff: 460, jump: 300, pillow: 160 },
   /** The most of each in the lens at once. */
-  most: { well: 4, downfall: 3, cliff: 2, jump: 2 },
+  most: { well: 4, downfall: 3, cliff: 2, line: 1, jump: 2, pillow: 1 },
+  /**
+   * In the line: what the Lead would hit holding the way they are going, this many seconds ahead at their speed, no
+   * nearer than `near` and no further than `far`, a rider's half-width either side and `slack` more. Not at a crawl.
+   */
+  line: { seconds: 1.8, near: 60, far: 260, slack: 2, moving: 20, step: 8 },
   /** Only what is ahead: within this angle of the way the eyes look, either side. */
   cone: 1.05,
   /** A jump is called only when the Lead is coming at it from its run-in and this near square to it. */
@@ -56,6 +64,11 @@ export interface GoggleScanInput {
   features: readonly NaturalFeature[];
   /** Whether a flight off `f` at `speed` lands clean, by the rules' own forecast. */
   lands: (f: NaturalFeature, speed: number) => boolean;
+  /** Trunks, boulders, stumps, logs and bushes near the Lead, as the rules have them; and whether a point is rock. */
+  obstacles?: readonly { kind: ObstacleKind; pos: Vec; r: number; height?: number }[];
+  rockAt?: (p: Vec) => boolean;
+  /** The jumps Tomas hit on this lap, by id: the ones to match. */
+  tomasHit?: ReadonlySet<string>;
   /** World units a second to km/h, for the words. */
   kmh: (speed: number) => number;
 }
@@ -99,6 +112,47 @@ export function callJump(f: NaturalFeature, speed: number, heading: number, land
   if (speed < f.minSpeed) return 'slow';
   if (!lands(f, speed)) return 'hot';
   return f.trickToLand ? 'trick' : 'go';
+}
+
+/** What stands in the line, in the lens's words. */
+export const LINE_WORDS: Record<ObstacleKind | 'rock', string> = {
+  tree: 'Tree', bush: 'Krummholz', boulder: 'Boulder', log: 'Log', stump: 'Stump', rock: 'Rocks',
+};
+
+/**
+ * What the Lead would hit holding their line: the nearest trunk, boulder or bush whose edge their path at this
+ * heading passes inside a rider's width of, within a reach that grows with their speed; or the first rock it runs
+ * into. Something low enough to ride over is not in the way. Null with nothing there, or barely moving.
+ */
+export function inTheLine(input: GoggleScanInput): GoggleMark | null {
+  const L = GOGGLE_SCAN.line;
+  if (input.speed < L.moving) return null;
+  const reach = Math.max(L.near, Math.min(L.far, input.speed * L.seconds));
+  const dx = Math.cos(input.heading);
+  const dy = Math.sin(input.heading);
+  let best: GoggleMark | null = null;
+  for (const o of input.obstacles ?? []) {
+    if (o.height !== undefined && o.height < GOGGLE_SCAN.standsOver) continue;
+    const rx = o.pos.x - input.at.x;
+    const ry = o.pos.y - input.at.y;
+    const along = rx * dx + ry * dy;
+    if (along <= o.r || along - o.r > reach) continue;
+    const across = Math.abs(rx * dy - ry * dx);
+    if (across > o.r + 5 + L.slack) continue;
+    const far = Math.max(0, along - o.r);
+    if (best && best.far <= far) continue;
+    const over = o.kind === 'tree' ? 10 : o.height !== undefined ? Math.min(8, o.height) : o.kind === 'boulder' ? Math.min(10, o.r * 0.7) : 3;
+    best = { kind: 'line', key: `line:${Math.round(o.pos.x)},${Math.round(o.pos.y)}`, x: o.pos.x, y: o.pos.y, over, far, label: `${LINE_WORDS[o.kind]} · in your line` };
+  }
+  if (input.rockAt) {
+    const until = best ? best.far : reach;
+    for (let d = L.step; d <= until; d += L.step) {
+      const p = { x: input.at.x + dx * d, y: input.at.y + dy * d };
+      if (!input.rockAt(p)) continue;
+      return { kind: 'line', key: `line:rock:${Math.round(p.x / 20)},${Math.round(p.y / 20)}`, x: p.x, y: p.y, over: 2, far: d, label: `${LINE_WORDS.rock} · in your line` };
+    }
+  }
+  return best;
 }
 
 export const JUMP_WORDS: Record<JumpCall, string> = {
@@ -147,25 +201,35 @@ export function goggleMarks(input: GoggleScanInput): GoggleMark[] {
   }
   take(cliffs, GOGGLE_SCAN.most.cliff);
 
+  const line = inTheLine(input);
+  if (line) out.push(line);
+
   const jumps: GoggleMark[] = [];
+  const pillows: GoggleMark[] = [];
   for (const f of input.features) {
-    if (f.mogul) continue;
     const far = Math.hypot(f.lip.x - at.x, f.lip.y - at.y);
-    if (far > R.jump || !inCone(at, look, f.lip)) continue;
+    if (far > (f.mogul ? R.pillow : R.jump) || !inCone(at, look, f.lip)) continue;
     // Coming at it from its run-in: behind its lip, and travelling its way.
     const along = (at.x - f.lip.x) * f.forward.x + (at.y - f.lip.y) * f.forward.y;
     if (along > 0) continue;
     const toward = Math.cos(input.heading) * f.forward.x + Math.sin(input.heading) * f.forward.y;
     if (toward < Math.cos(GOGGLE_SCAN.jumpCone)) continue;
     const call = callJump(f, input.speed, input.heading, input.lands);
+    const his = input.tomasHit?.has(f.id) ? " · Tomas's jump" : '';
+    // A powder pillow is a small thing, one of many: the next one up, called, and Tomas's if it was his.
+    if (f.mogul) {
+      pillows.push({ kind: 'pillow', key: `pillow:${f.id}`, x: f.lip.x, y: f.lip.y, over: f.rise, far, label: `Pillow · ${JUMP_WORDS[call]}${his}`, call });
+      continue;
+    }
     const need = call === 'slow' ? ` · ${Math.ceil(input.kmh(f.minSpeed))} km/h` : '';
     // A run of lips that is one feature to a rider (a berm, a band) is called once, at its nearest.
     const key = `jump:${f.group ?? f.id}`;
     const same = jumps.findIndex((j) => j.key === key || Math.hypot(j.x - f.lip.x, j.y - f.lip.y) < GOGGLE_SCAN.together);
     if (same >= 0 && jumps[same].far <= far) continue;
     if (same >= 0) jumps.splice(same, 1);
-    jumps.push({ kind: 'jump', key, x: f.lip.x, y: f.lip.y, over: f.rise, far, label: `${JUMP_WORDS[call]}${need}`, call });
+    jumps.push({ kind: 'jump', key, x: f.lip.x, y: f.lip.y, over: f.rise, far, label: `${JUMP_WORDS[call]}${need}${his}`, call });
   }
   take(jumps, GOGGLE_SCAN.most.jump);
+  take(pillows, GOGGLE_SCAN.most.pillow);
   return out;
 }

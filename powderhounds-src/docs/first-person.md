@@ -62,7 +62,9 @@ With the goggles up there is no tint and no frame.
 | **Tree well** (amber ring) | Wells round trees ahead, up to 4, within 170 units. Titan's wells come from the rules (`titanWellsNear`), the same ones that catch a rider. |
 | **Downfall** (amber diamond) | Logs, leaning trees and branches across the way, and buried logs still standing 1.2 units or more. Stumps and buried logs that are covered do not count. |
 | **Cliff · N m · too big** (red dashed line) | The walls nobody survives (`cliffsHere()`), with their height. The small cliffs the run allows are not marked. |
-| **Jump call** (brackets on the lip, with a lamp) | Lips ahead that the Lead is coming at from the run-in. **Green light** (a pulsing green lamp) when the speed and line suit a clean landing (`forecastFlight` against `CLEAN_IMPACT`). Otherwise it says what is wrong: **Too slow · N km/h**, **Too hot · check speed**, **Square up**, or **Trick to land**. Moguls are left out, and a run of lips is called once. |
+| **Jump call** (brackets on the lip, with a lamp) | Lips ahead that the Lead is coming at from the run-in. **Green light** (a pulsing green lamp) when the speed and line suit a clean landing (`forecastFlight` against `CLEAN_IMPACT`). Otherwise it says what is wrong: **Too slow · N km/h**, **Too hot · check speed**, **Square up**, or **Trick to land**. A run of lips is called once. On a Tomas day a jump he has hit says so: **· Tomas's jump**. |
+| **Pillow** (small brackets) | The next powder pillow (mogul) ahead, up to 160 units, with the same call, smaller. Most of the Wild Mountain's landings are pillows, and before they were left out, so on Keep Up with Tomas the lens marked a jump only now and then. |
+| **⚠ … · in your line** (orange triangle) | A trunk, krummholz, boulder, log, stump or rock band that the way the Lead is heading passes through or close by, in the next 1.8 seconds (60 to 260 units out). What is off to one side, or low enough to ride over, is not marked (`inTheLine`). |
 | **Speed** | km/h at the lower left of the lens. |
 | **Tomas, The bottom** | Chevrons with metres. When off the lens, a pointer at its edge. |
 
@@ -129,12 +131,14 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
 
 ## Tests and checks
 
-- `tests/first-person.spec.ts` (21 tests):
+- `tests/first-person.spec.ts` (23 tests):
   - the eye's height, tuck, air, slope tip, roll limit and widening with speed;
   - Moxie's eye;
   - jump calls for each case;
   - wells, downfall and cliffs marked ahead only, nearest first, so many of each;
   - jumps called only from the run-in and once per run of lips;
+  - what stands in the line being ridden (a trunk, a boulder, rock), and not what is off to one side or low;
+  - the next pillow called, small, and on a Tomas day which jumps were his;
   - Titan's wells against the rules;
   - Moxie's squirrels (on the snow first, so many), victims (showing only), and the Lead, Tomas and the bottom;
   - Down → Up → Auto;
@@ -155,6 +159,7 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
   - the HUD steps back for her;
   - no page errors.
 - `scripts/lead-select-check.mjs` covers the title rows and the four lenses.
+- `scripts/heli-tomas-check.mjs` rides Keep Up with Tomas in First-Person for a stretch and checks that the lens marks his jumps or the pillows on the Wild Mountain.
 
 ## Known limitations
 

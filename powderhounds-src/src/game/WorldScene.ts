@@ -7099,6 +7099,9 @@ export class WorldScene extends Phaser.Scene {
         cliffs: terrain?.id === 'wild' || titan ? cliffsHere() : [],
         features: terrain ? terrain.features : NATURAL_FEATURES,
         lands, kmh,
+        obstacles: obstaclesIn(p.pos.x - GOGGLE_SCAN.line.far, p.pos.y - GOGGLE_SCAN.line.far, p.pos.x + GOGGLE_SCAN.line.far, p.pos.y + GOGGLE_SCAN.line.far),
+        rockAt: terrain ? (q) => terrain.inRock(q) : undefined,
+        tomasHit: hd?.tomasDay && hd.tomas ? new Set(hd.tomas.jumps.map((j) => j.id)) : undefined,
       });
       this.lensGuides = dogSense({ at: p.pos, squirrels: [], victims: [], lead: null, tomas, bottom });
       return;
