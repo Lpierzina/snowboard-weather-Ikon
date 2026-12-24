@@ -1949,6 +1949,8 @@ export class WorldScene extends Phaser.Scene {
     const barking = m.barkAge < 0.55;
     if (m.state === 'alert') return barking ? 'bark' : 'dig';
     if (m.state === 'interest' || m.state === 'clue') return barking ? 'bark' : 'sniff';
+    // Planted across the Lead's line above a cliff, barking the Lead off it.
+    if (!m.moving && this.app.heli?.hd.guard) return barking ? 'bark' : 'idle';
     if (!m.moving) return this.animT - this.dogLastMoveAt > 1.65 ? 'sit' : 'idle';
     const surface = this.app.sim.snow.surfaceAt(m.pos);
     if (surface === 'deep' && this.moxieSpeed > 42) return 'bound';
@@ -4421,7 +4423,8 @@ export class WorldScene extends Phaser.Scene {
     const dogSide = this.seenFacing(m.facing).x;
     if (Math.abs(dogSide) > 0.2) f.moxie = dogSide > 0 ? 1 : -1;
     const barking = m.barkAge < 0.55;
-    const tourAlert = tourAlerting(s);
+    // Across the Lead's line above a cliff she stands square and barks, the way she does at a find.
+    const tourAlert = tourAlerting(s) || this.app.heli?.hd.guard?.state === 'holding';
     const bubble = m.state === 'alert' || tourAlert ? 'bubble-alert'
       : m.state === 'clue' ? 'bubble-clue'
         : m.state === 'interest' ? 'bubble-nose'
@@ -7437,6 +7440,11 @@ export class WorldScene extends Phaser.Scene {
           const throwOf = style === 'nose' ? 0.45 : style === 'both' ? 1.3 : 0.9;
           this.burst(dog.pos, 1, 26, 0.7);
           this.kickSnow({ x: dog.pos.x + back.x * 6, y: dog.pos.y + back.y * 6 }, back, KICKED.paws.carry * (style === 'nose' ? 0.4 : 1), KICKED.paws, throwOf);
+        }
+        // Barking the Lead off a line over a cliff: the word over her and a red ring, every bark.
+        if (event.cue === 'bark' && this.app.heli?.hd.guard) {
+          this.barkUntil = this.app.now + 1.2;
+          this.rings.push({ pos: { ...this.app.sim.state.moxie.pos }, born: this.app.now, life: 1, color: 0xe5484d, maxRadius: 110 });
         }
         // She is off again on her own: one ring where she leaves from, so the eye finds her.
         if (event.cue === 'resume') this.rings.push({ pos: { ...this.app.sim.state.moxie.pos }, born: this.app.now, life: 1.1, color: hex(PAL.amber), maxRadius: 90 });
