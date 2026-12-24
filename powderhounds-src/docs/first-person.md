@@ -109,6 +109,13 @@ Her eyes are low over the snow and forward on her head. The look follows her hea
   - **Squirrels:** up to 6 at once, within 760 units, those still on the snow before those treed. Each has scent rings, or a pointer at the edge when it is off to one side.
   - **People buried in the snow:** those not all the way under, the ones the rules say are showing (`tell`), up to 4, within 1000 units. Someone completely buried is left to her nose, as before.
   - **The Lead, Tomas and the bottom:** always shown, with metres, or a pointer at the edge.
+  - **The squirrel to go after:** the nearest still on the snow, one ahead of her before one a little nearer behind. It is ringed brightest, with a second ring breathing out, a dashed line to where it is running and the tree it wants, and it is pointed at from the edge however far off it is.
+  - **What she hears:** a chirp, a whistle, a shout or a radio comes in as waves from its bearing.
+  - **The scent of someone under the snow:** it warms the edges of her view, the stronger the warmer. Once the rules give it a bearing it lies out across the snow as a drifting plume. It says warmer or colder as she goes, and "dig" when she is right over them.
+
+  Sounds and scent are drawn only along the bearing the rules already give her, a set way out, never at the place itself.
+
+**Steady eyes.** Her eye bob used to be read off the clock, so every change of speed jumped it, more the longer she ran. It now runs on from frame to frame at her pace, and is smaller. Her eyes also ride on springs with no bounce in them (`SteadyEyes` and `STEADY` in `src/game/chase/eyes.ts`): the turn, her head's height over a bump in the snow, and the tip of her head. Nothing swings past, her eyes are never under the snow, and they keep within 4 units of her head however sharp a hop. With reduced motion they snap, as before. The Lead's eyes are unchanged.
 
 ## Architecture
 
@@ -131,7 +138,7 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
 
 ## Tests and checks
 
-- `tests/first-person.spec.ts` (23 tests):
+- `tests/first-person.spec.ts` (29 tests):
   - the eye's height, tuck, air, slope tip, roll limit and widening with speed;
   - Moxie's eye;
   - jump calls for each case;
@@ -141,10 +148,12 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
   - the next pillow called, small, and on a Tomas day which jumps were his;
   - Titan's wells against the rules;
   - Moxie's squirrels (on the snow first, so many), victims (showing only), and the Lead, Tomas and the bottom;
+  - the squirrel she should go after, sounds and scent drawn on their bearing only, never at the place;
   - Down → Up → Auto;
   - bare eyes: 0 with goggles down or standing, and worse with speed, wind and snow;
   - lens colours;
   - edge pointers and labels kept apart.
+- `tests/moxie-eyes.spec.ts` (4 tests): the bob keeps its stride through a change of speed; a bump in the snow is taken by her neck, never under the snow; a turn starts gently and settles without swinging past; reduced motion snaps.
 - `tests/lead-follow.spec.ts`: updated for the fourth camera. It checks the order, the step over both cameras on the snow without WebGL, and saving and restoring First-Person.
 - `scripts/first-person-check.mjs` (`npm run first-person-check -- --url …`), in headless Chromium on HELI-DROP-TITAN. It checks:
   - C steps all four cameras, and First-Person puts the eye at the Lead;
