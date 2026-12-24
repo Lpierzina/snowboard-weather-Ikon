@@ -6206,10 +6206,17 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 .hud--touch.hud--landscape.hud--field.hud--rider .lead-camera-strip {
   left: -148px;
 }
-/* Riding on a phone held sideways, the left edge has the ride's own two buttons: the camera's stay in the row. */
+/*
+ * Riding on a phone held sideways, the left edge has the ride's own two buttons: the camera's stay in the row. Where
+ * the row is wider than the room between the stick and the deck (a 667 px phone, in First-Person with Look behind and
+ * Goggles beside Camera), it wraps rather than running on under Tools and Jump.
+ */
 .hud--touch.hud--landscape.hud--field.hud--rider .lead-camera-strip {
   position: static;
   flex-direction: row;
+  flex-wrap: wrap;
+  width: auto;
+  max-width: 100%;
   align-self: auto;
 }
 .day-off.heli--fold .tracker__head {

@@ -15,6 +15,8 @@ The Lead has four cameras, stepped through in this order with one control:
 | Xbox | click **R3** | hold **R3** (from above, a hold goes straight to Follow) | right stick | click **R3** once |
 | Touch | **Camera**, top of the field view | **Look behind**, beside it | — | — |
 
+On a phone on its side, riding, **Camera**, **Look behind** and **Goggles** stand in a row between the stick and the deck. Where that row is wider than the room (a 667 px phone in First-Person), it wraps onto a second line instead of running under **Tools** and the jump button. A riding check at that size found it covering both.
+
 Pause → Settings → **Camera** has all four. Each change shows one line, `Camera: <name>`, replacing the last. The Operations Map (**M**, **View**) and Moxie's own camera are separate from these. The gear swap that used to be on **C** is on **N**.
 
 ## What is saved, and what an older save gets
