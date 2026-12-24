@@ -4,6 +4,18 @@
 // Pure numbers: no Phaser, no DOM, no WebGL.
 
 import type { DogGait } from '../../sim/control';
+import { shakeTwist, type DigStyle } from '../characters/dog-acting';
+
+/** The acting over her gait (characters/dog-acting.ts): how low she is, her head, a shake-off, how she digs. */
+export interface DogActPose {
+  crouch: number;
+  wind: number;
+  listen: number;
+  cock: number;
+  look: number;
+  shake: number | null;
+  dig: { style: DigStyle; side: number };
+}
 
 export interface DogPose {
   gait: DogGait;
@@ -35,6 +47,8 @@ export interface DogPose {
    * the mesh (see `earTurn`). Her ears swivel as far as a dog's do and no further. Left out, forward.
    */
   ears?: number | null;
+  /** What she is doing over her gait: creeping, nose up, listening, a shake-off, a way of digging. Left out, none. */
+  act?: DogActPose | null;
 }
 
 type RGB = readonly [number, number, number];
@@ -86,7 +100,14 @@ const EYE = { along: 3.35, out: 3.08, up: 1.0, look: [0.6, 0.72, 0.36] } as cons
  * Digging: rakes of a forepaw a second, how far each reaches along the snow, how high it comes off it going forward
  * and how far into it coming back, and how far her shoulders rock with it.
  */
-const DIG = { rate: 6.2, reach: 4.6, lift: 4.2, bite: 1.4, rock: 0.9 } as const;
+const DIG = {
+  rate: 6.2, reach: 4.6, lift: 4.2, bite: 1.4, rock: 0.9,
+  /** How far round the hole she comes to dig at it from the side, radians. */
+  side: 0.55,
+  /** The pace and the rock of each way of digging, as shares of the rakes above. */
+  pace: { paws: 1, both: 0.72, side: 1.12, nose: 0.5 },
+  heave: { paws: 1, both: 1.8, side: 0.9, nose: 0.7 },
+} as const;
 /** How far up the lower leg a bootie comes, as a share of it. */
 const BOOTIE = { cuff: 0.34 } as const;
 
@@ -152,6 +173,24 @@ export class DogMesh {
   private amp = 0;
   private air = 0;
   private last = -1;
+  /**
+   * The stride she is in, eased from one gait's to the next: a walk turning into a trot, or a trot into a run, moves
+   * each foot along to its new place in the stride instead of jumping it there.
+   */
+  private readonly stride = { stride: WALK.stride, lift: WALK.lift, duty: WALK.duty, bob: WALK.bob, offsets: [...WALK.offsets] as number[] };
+  /** Her head turned on her neck and tipped to one side, set for the vertices of her head as they are written. */
+  private readonly head = { on: false, roll: false, cy: 1, sy: 0, px: 0, cr: 1, sr: 0, ax: 1, az: 0, rx: 0, rz: 0 };
+  /** Scratch for a vertex turned with her head. */
+  private readonly turned = { x: 0, y: 0, z: 0 };
+  private readonly turnedN = { x: 0, y: 0, z: 0 };
+  /** The shake-off's twist along her, for every vertex as it is written; and where she twists about. */
+  private shakeK: number | null = null;
+  /** Round the side of a hole, radians, and how far through her rakes she is: both eased and counted on. */
+  private digTurn = 0;
+  private digBeat = 0;
+  private shakeT = 0;
+  private shakeZ = 0;
+  private calmNow = 1;
   private readonly ringA = new Float64Array(SIDES * 6);
   private readonly ringB = new Float64Array(SIDES * 6);
 
@@ -159,10 +198,23 @@ export class DogMesh {
     const started = performance.now();
     this.count = 0;
     const trick = pose.trick && pose.trick.k > 0 && pose.trick.k < 1 ? pose.trick : null;
+    const act = pose.act ?? null;
+    const gait = pose.gait;
+    const dt = this.last < 0 ? 1 : clamp(pose.time - this.last, 0, 0.1);
+    this.last = pose.time;
+    const ease = (rate: number): number => (dt >= 1 ? 1 : 1 - Math.exp(-dt * rate));
+    const t = pose.time;
+    const calm = pose.reduced ? 0.4 : 1;
+    this.calmNow = calm;
+    const style: DigStyle = gait === 'dig' ? act?.dig.style ?? 'paws' : 'paws';
+    // Come round the hole to dig at it from the side: eased, so she walks her forequarters round it.
+    this.digTurn += ((gait === 'dig' && style === 'side' ? (act?.dig.side ?? 1) * DIG.side : 0) - this.digTurn) * ease(3.5);
+    // Each way of digging has its own pace; the rakes are counted on, so a change of pace does not jump a paw.
+    this.digBeat = (this.digBeat + dt * (gait === 'dig' ? DIG.rate * DIG.pace[style] : 0)) % 1000;
     // Eased in and out, so a turn starts and stops like a body and not like a dial.
     const through = trick ? trick.k * trick.k * (3 - 2 * trick.k) : 0;
     const turn = trick ? through * Math.PI * 2 * (trick.dir < 0 ? -1 : 1) : 0;
-    const heading = pose.heading + (trick?.id === 'helicopter' ? turn : 0);
+    const heading = pose.heading + (trick?.id === 'helicopter' ? turn : 0) + this.digTurn;
     this.cos = Math.cos(heading);
     this.sin = Math.sin(heading);
     const c = this.cos;
@@ -171,13 +223,22 @@ export class DogMesh {
     // ground is read where it will be and given back at full size.
     const size = pose.scale !== undefined && pose.scale > 0 ? pose.scale : 1;
     const ground = (lx: number, ly: number): number => pose.ground((lx * c + ly * s) * size, (lx * s - ly * c) * size) / size;
-    const dt = this.last < 0 ? 1 : clamp(pose.time - this.last, 0, 0.1);
-    this.last = pose.time;
-    const ease = (rate: number): number => (dt >= 1 ? 1 : 1 - Math.exp(-dt * rate));
-    const t = pose.time;
-    const calm = pose.reduced ? 0.4 : 1;
-    const gait = pose.gait;
     const step = STEPS[gait];
+    // The stride eased toward this gait's own, a foot at a time round the stride.
+    const g = this.stride;
+    if (step) {
+      const k = this.amp < 0.02 ? 1 : ease(6);
+      g.stride += (step.stride - g.stride) * k;
+      g.lift += (step.lift - g.lift) * k;
+      g.duty += (step.duty - g.duty) * k;
+      g.bob += (step.bob - g.bob) * k;
+      for (let i = 0; i < 4; i++) {
+        let d = (step.offsets[i] - g.offsets[i]) % 1;
+        if (d > 0.5) d -= 1;
+        if (d < -0.5) d += 1;
+        g.offsets[i] = frac(g.offsets[i] + d * k);
+      }
+    }
     const airborne = clamp(pose.jump / 1.1, 0, 1);
     this.air += (airborne - this.air) * ease(18);
     this.lift = pose.jump;
@@ -211,6 +272,16 @@ export class DogMesh {
     } else if (gait === 'dig') {
       // Forequarters down in a bow and hindquarters up and braced, her nose at the hole and her tail going.
       hip = 18.9; chest = 13.8; neck = -0.42; nod = -1.0; tail = 0.5; wag = 0.85;
+      if (style === 'both') {
+        // Both forepaws at once, a big scoop each time: hindquarters higher still and the tail going hard.
+        hip = 19.7; chest = 12.9; neck = -0.36; nod = -0.95; tail = 0.65; wag = 1.05;
+      } else if (style === 'side') {
+        // Round at the side of the hole, digging across it, a little more upright.
+        hip = 18.3; chest = 14.7; neck = -0.3; nod = -0.88; tail = 0.42; wag = 0.7;
+      } else if (style === 'nose') {
+        // Her nose shoved down into it, pushing the snow aside and pulling back out to breathe.
+        hip = 17.6; chest = 12.0 + Math.sin(this.digBeat * Math.PI * 2) * 0.8 * calm; neck = -0.66; nod = -1.2; tail = 0.32; wag = 0.55;
+      }
     } else if (gait === 'sniff') {
       chest = 17.8; neck = -0.5; nod = -1.0; tail = -0.35; wag = 0.35;
     } else if (gait === 'bark') {
@@ -224,14 +295,40 @@ export class DogMesh {
     } else {
       chest += Math.sin(t * 2.1) * 0.22;
     }
+    if (act) {
+      // Down low on a squirrel: belly near the snow, head out level in front, tail straight out behind and still.
+      const low = act.crouch;
+      if (low > 0.001) {
+        hip -= 5.2 * low; chest -= 6.4 * low;
+        neck = mix(neck, 0.1, low); nod = mix(nod, -0.12, low); tail = mix(tail, -0.22, low); wag *= 1 - low;
+      }
+      // Up into the wind: stood tall, head up and her nose higher, twitching as she reads the air.
+      const air = act.wind;
+      if (air > 0.001) {
+        chest += 1.3 * air;
+        neck = mix(neck, 1.3, air); nod = mix(nod, 0.5 + Math.sin(t * 10.5) * 0.05 * calm, air); tail = mix(tail, -0.4, air);
+      }
+      // Listening: her head up a little, held level, while it tips to the sound.
+      const ear = act.listen;
+      if (ear > 0.001) {
+        neck += 0.18 * ear; nod = mix(nod, -0.08, ear);
+      }
+      // Braced through a shake-off, head level and tail out.
+      if (act.shake !== null) {
+        neck = 0.55; nod = -0.2; tail = -0.5; wag = 0;
+      }
+    }
     const amp = step ? clamp(pose.speed / 18, 0, 1) : 0;
     this.amp += (amp - this.amp) * ease(10);
-    const bob = step ? Math.sin(pose.phase * Math.PI * 4) * step.bob * this.amp * calm : 0;
+    // A creep is short steps, close to the snow.
+    const creep = 1 - 0.4 * (act?.crouch ?? 0);
+    const bob = step ? Math.sin(pose.phase * Math.PI * 4) * g.bob * this.amp * calm * creep : 0;
     this.hipZ += (hip - this.hipZ) * ease(9);
     this.chestZ += (chest - this.chestZ) * ease(9);
     this.neck += (neck - this.neck) * ease(8);
     this.nod += (nod - this.nod) * ease(8);
-    const ears = clamp(pose.ears ?? 0, -EAR_SWING, EAR_SWING);
+    // Her ears are turned on her head, and her head is already turned some of the way.
+    const ears = clamp((pose.ears ?? 0) - (act?.look ?? 0), -EAR_SWING, EAR_SWING);
     this.ears = pose.reduced ? ears : this.ears + (ears - this.ears) * ease(7);
     this.tail += (tail - this.tail) * ease(6);
 
@@ -243,11 +340,15 @@ export class DogMesh {
     const rock = step && (gait === 'run' || gait === 'sprint' || gait === 'bound') ? Math.sin(pose.phase * Math.PI * 2) * 1.5 * this.amp * calm : 0;
     const leap = this.air * (pose.rise >= 0 ? 2.4 : -1.6);
     // Digging, the whole of her rocks with each rake of a paw: shoulders down into it as the hips come up.
-    const heave = gait === 'dig' ? Math.sin(t * DIG.rate * Math.PI * 4) * DIG.rock * calm : 0;
+    const heave = gait === 'dig' ? Math.sin(this.digBeat * Math.PI * 4) * DIG.rock * DIG.heave[style] * calm : 0;
     const hipZ = this.hipZ + mid - tip / 2 + bob - rock - leap * 0.5 - heave * 0.5;
     const chestZ = this.chestZ + mid + tip / 2 + bob + rock + leap + heave;
     const spine = (x: number): number => hipZ + (chestZ - hipZ) * clamp((x - HIP.x) / (CHEST.x - HIP.x), -0.35, 1.3);
 
+    // A shake-off twists her about her own spine, from her head back to the tip of her tail.
+    this.shakeK = act?.shake ?? null;
+    this.shakeT = t;
+    this.shakeZ = (hipZ + chestZ) / 2;
     this.torso(spine);
     this.harness(spine);
 
@@ -259,25 +360,39 @@ export class DogMesh {
       const jointZ = spine(jointX) - (fore ? 3.2 : 2.6);
       let footX: number = fore ? PAW.fore : PAW.hind;
       let raise = 0;
+      let wide = 1;
       if (step && this.amp > 0.01) {
-        const phase = frac(pose.phase + step.offsets[i]);
-        const reach = step.stride * this.amp;
-        if (phase < step.duty) footX += reach / 2 - reach * (phase / step.duty);
+        const phase = frac(pose.phase + g.offsets[i]);
+        const reach = g.stride * this.amp * creep;
+        if (phase < g.duty) footX += reach / 2 - reach * (phase / g.duty);
         else {
-          const swing = (phase - step.duty) / (1 - step.duty);
+          const swing = (phase - g.duty) / (1 - g.duty);
           footX += -reach / 2 + reach * (swing * swing * (3 - 2 * swing));
-          raise = Math.sin(swing * Math.PI) * step.lift * this.amp;
+          raise = Math.sin(swing * Math.PI) * g.lift * this.amp * (1 - 0.45 * (act?.crouch ?? 0));
         }
       } else if (gait === 'dig' && fore) {
         // Her forepaws rake the snow back under her, one and then the other: each reaches forward off the snow, bites
-        // into it and drags back through it.
-        const scrape = (t * DIG.rate + (side > 0 ? 0 : 0.5)) * Math.PI * 2;
+        // into it and drags back through it. Both together for a scoop; harder with the paw on the hole's side when she
+        // digs from the side of it; and with her nose in it, her forepaws are planted and only now and then scrape.
+        const scrape = (this.digBeat + (style === 'both' ? 0 : side > 0 ? 0 : 0.5)) * Math.PI * 2;
         const lifted = Math.cos(scrape);
-        footX += 3.0 + Math.sin(scrape) * DIG.reach * (0.5 + 0.5 * calm);
-        raise = lifted > 0 ? lifted * DIG.lift * calm : lifted * DIG.bite;
+        const strong = style === 'side' ? (side === (act?.dig.side ?? 1) ? 1.2 : 0.65) : style === 'both' ? 1.15 : 1;
+        if (style === 'nose') {
+          footX += 4.4 + Math.max(0, Math.sin(scrape)) * 1.6 * calm;
+          raise = Math.pow(Math.max(0, lifted), 3) * 1.8 * calm;
+          wide = 1.18;
+        } else {
+          footX += 3.0 + Math.sin(scrape) * DIG.reach * strong * (0.5 + 0.5 * calm);
+          raise = lifted > 0 ? lifted * DIG.lift * strong * calm : lifted * DIG.bite;
+          if (style === 'both') wide = 0.82;
+        }
       } else if (gait === 'dig') {
-        // And her hind feet are set back and wide to pull against.
+        // And her hind feet are set back and wide to pull against: wider still coming round the side of the hole.
         footX -= 1.6;
+        wide = style === 'side' ? 1.25 : 1.08;
+      } else if (act?.shake !== null && act?.shake !== undefined) {
+        // Feet planted wide to shake against.
+        wide = 1.22;
       } else if (gait === 'sit' && !fore) {
         footX = -4.6;
       } else if (gait === 'down' || gait === 'sleep') {
@@ -285,7 +400,7 @@ export class DogMesh {
         // under her belly.
         footX = fore ? PAW.fore + (gait === 'sleep' ? 1.2 : 2.1) : HIP.x + 7.5;
       }
-      let footZ = ground(footX, side * PAW.side) + raise;
+      let footZ = ground(footX, side * PAW.side * wide) + raise;
       if (this.air > 0.001) {
         // Off the ground: gathered on the way up, reaching for the landing on the way down.
         const up = pose.rise >= 0;
@@ -302,7 +417,7 @@ export class DogMesh {
         footX = mix(footX, outX, held);
         footZ = mix(footZ, outZ, held);
       }
-      this.leg(jointX, jointZ, footX, footZ, side, fore);
+      this.leg(jointX, jointZ, footX, footZ, side, fore, wide);
     }
 
     // Her breeches: the long cream and tan coat at the back of each thigh.
@@ -313,9 +428,10 @@ export class DogMesh {
       this.tuft({ x: HIP.x - 4.3, y: side * (SIDE - 0.6), z: thigh - 1.2, dx: -1, dy: side * 0.1, dz: -0.6, length: 2.6, root: 1.1, coat: TAN_DEEP });
     }
 
-    this.headAndNeck(chestZ, t, calm, gait === 'bark', gait === 'run' || gait === 'sprint' || gait === 'bound' || gait === 'climb', gait === 'sleep');
+    this.headAndNeck(chestZ, t, calm, gait === 'bark', gait === 'run' || gait === 'sprint' || gait === 'bound' || gait === 'climb', gait === 'sleep', act);
     const lying = gait === 'down' || gait === 'sleep';
     this.brush(spine(-13.6) + 1.6, t, wag * calm, gait === 'sit' ? mid + 1.4 : lying ? mid + 1.2 : -Infinity);
+    this.shakeK = null;
 
     this.extent.front = this.nose.x;
     this.extent.top = Math.max(chestZ, hipZ) + 20 + this.lift;
@@ -426,7 +542,7 @@ export class DogMesh {
     this.point(ax, ay, az, nx, ny, nz, coat); this.point(cx, cy, cz, nx, ny, nz, coat); this.point(dx, dy, dz, nx, ny, nz, coat);
   }
 
-  private leg(jointX: number, jointZ: number, footX: number, footZ: number, side: number, fore: boolean): void {
+  private leg(jointX: number, jointZ: number, footX: number, footZ: number, side: number, fore: boolean, wide = 1): void {
     const upper = fore ? 8.6 : 8.8;
     const lower = fore ? 9.6 : 10.6;
     const ankleZ = footZ + 1.5;
@@ -444,7 +560,7 @@ export class DogMesh {
     const endX = jointX + dx;
     const endZ = jointZ + dz;
     const y0 = side * SIDE;
-    const y1 = side * PAW.side;
+    const y1 = side * PAW.side * wide;
     const pts: number[] = [jointX, y0, jointZ + 1.5, jointX, y0, jointZ, kneeX, mix(y0, y1, 0.5), kneeZ];
     const radii: number[] = [fore ? 2.5 : 3.3, fore ? 2.3 : 3.0, fore ? 1.7 : 1.9];
     const coat: RGB[] = [TAN_DEEP, TAN_DEEP, TAN];
@@ -469,13 +585,19 @@ export class DogMesh {
    * round nose pad, dark brown eyes set in the fur, pricked ears with their lighter insides, and a lower jaw that
    * drops to show her tongue when she pants at a run or barks.
    */
-  private headAndNeck(chestZ: number, t: number, calm: number, barking: boolean, panting: boolean, asleep = false): void {
+  private headAndNeck(chestZ: number, t: number, calm: number, barking: boolean, panting: boolean, asleep = false, act: DogActPose | null = null): void {
     const baseX = 11.6;
     const baseZ = chestZ + 2.2;
     const neck = this.neck;
     const length = 7.6 + (neck < 0 ? -neck * 3.2 : 0);
     const hx = baseX + Math.cos(neck) * length;
     const hz = baseZ + Math.sin(neck) * length;
+    // Her neck turns her head toward what she is on; her head, and only her head, tips over to a sound.
+    const look = clamp(act?.look ?? 0, -1, 1);
+    const h = this.head;
+    h.on = Math.abs(look) > 1e-3;
+    h.cy = Math.cos(look); h.sy = Math.sin(look); h.px = baseX - 2.5;
+    h.roll = false;
     // The neck: the ruff is cream under her throat.
     const throat = (coat: RGB) => (_k: number, up: number): RGB => (up < -0.5 ? CREAM : up > 0.6 ? SABLE_SOFT : coat);
     const neckPts = [baseX - 3.2, 0, baseZ - 2.4, baseX, 0, baseZ, hx - Math.cos(neck) * 2.6, 0, hz - Math.sin(neck) * 2.6];
@@ -504,6 +626,12 @@ export class DogMesh {
     }
 
     const nod = this.nod + (barking ? Math.abs(Math.sin(t * 15)) * 0.3 * calm : 0);
+    const cock = clamp(act?.cock ?? 0, -0.5, 0.5);
+    if (Math.abs(cock) > 1e-3) {
+      h.on = true;
+      h.roll = true;
+      h.cr = Math.cos(cock); h.sr = Math.sin(cock); h.ax = Math.cos(nod); h.az = Math.sin(nod); h.rx = hx; h.rz = hz;
+    }
     const open = barking ? 0.25 + Math.abs(Math.sin(t * 15)) * 0.75 : panting ? 0.5 + Math.sin(t * 9) * 0.14 * calm : 0;
     const ax = Math.cos(nod);
     const az = Math.sin(nod);
@@ -531,6 +659,7 @@ export class DogMesh {
     }
     const [nx, nz] = at(11.3, -1.4);
     this.nose.x = nx; this.nose.y = 0; this.nose.z = nz;
+    if (h.on) this.turnHead(this.nose);
 
     // The lower jaw, hinged under her eyes, and her tongue over it when her mouth is open.
     const drop = open * 2.3;
@@ -590,6 +719,22 @@ export class DogMesh {
       const [c2x, c2z] = at(-4.0, -3.9);
       this.tube([c0x, side * 3.1, c0z, c1x, side * 4.2, c1z, c2x, side * 4.5, c2z], [1.9, 1.9, 0.3], 5, [TAN, CREAM, CREAM]);
     }
+    h.on = false;
+  }
+
+  /** A point of her head where her head is turned and tipped: the roll about her muzzle, then the turn on her neck. */
+  private turnHead(p: { x: number; y: number; z: number }): void {
+    const h = this.head;
+    if (h.roll) {
+      const vx = p.x - h.rx, vy = p.y, vz = p.z - h.rz;
+      const dot = h.ax * vx + h.az * vz;
+      p.x = h.rx + vx * h.cr + -h.az * vy * h.sr + h.ax * dot * (1 - h.cr);
+      p.y = vy * h.cr + (h.az * vx - h.ax * vz) * h.sr;
+      p.z = h.rz + vz * h.cr + h.ax * vy * h.sr + h.az * dot * (1 - h.cr);
+    }
+    const dx = p.x - h.px;
+    p.x = h.px + dx * h.cy - p.y * h.sy;
+    p.y = dx * h.sy + p.y * h.cy;
   }
 
   /** Her tail: a full brush, carried lower at rest and level at a run, with a wag when she is pleased with herself. */
@@ -722,6 +867,37 @@ export class DogMesh {
 
   private point(x: number, y: number, z: number, nx: number, ny: number, nz: number, coat: RGB): void {
     if (this.count >= MAX_VERTICES) return;
+    if (this.head.on) {
+      const p = this.turned;
+      p.x = x; p.y = y; p.z = z;
+      this.turnHead(p);
+      x = p.x; y = p.y; z = p.z;
+      // The normal turns with it, about no point.
+      const h = this.head;
+      const n = this.turnedN;
+      const rx = h.rx, rz = h.rz, px = h.px;
+      h.rx = 0; h.rz = 0; h.px = 0;
+      n.x = nx; n.y = ny; n.z = nz;
+      this.turnHead(n);
+      h.rx = rx; h.rz = rz; h.px = px;
+      nx = n.x; ny = n.y; nz = n.z;
+    }
+    if (this.shakeK !== null) {
+      // The coat twists about her spine; her legs, below her belly, stay planted.
+      const hold = clamp((z - (this.shakeZ - 9)) / 7, 0, 1);
+      const a = shakeTwist(x, this.shakeK, this.shakeT, this.calmNow < 1) * hold;
+      if (a !== 0) {
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const dz = z - this.shakeZ;
+        const y2 = y * ca - dz * sa;
+        z = this.shakeZ + y * sa + dz * ca;
+        y = y2;
+        const ny2 = ny * ca - nz * sa;
+        nz = ny * sa + nz * ca;
+        ny = ny2;
+      }
+    }
     const d = this.data;
     const at = this.count * DOG_VERTEX;
     const c = this.cos;

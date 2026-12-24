@@ -63,6 +63,7 @@ import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
+import { DogActing, type DogAct } from './characters/dog-acting';
 import { EYES, SteadyEyes, blendAngle, easeLook, eyeShot, type EyeShot, type EyesOf } from './chase/eyes';
 import { GOGGLE_SCAN, goggleMarks, type GoggleMark } from './chase/goggle-marks';
 import { dogSense, type SenseMark } from './chase/dog-sense';
@@ -662,6 +663,9 @@ export class WorldScene extends Phaser.Scene {
   private eyeNow: EyeShot | null = null;
   /** Moxie's eyes on their springs: her look, height and tip carried from frame to frame (see eyes.ts). */
   private readonly dogEyes = new SteadyEyes();
+  /** What Moxie is doing over her gait this frame, for her solid figure and her field-view figure alike. */
+  private readonly acting = new DogActing();
+  private dogAct: DogAct | null = null;
   /** Over the picture: the lens's colour, the smear of bare eyes in the wind, and the canvas the lens is drawn on. */
   private eyesTint: HTMLDivElement | null = null;
   private eyesBlur: HTMLDivElement | null = null;
@@ -2034,6 +2038,7 @@ export class WorldScene extends Phaser.Scene {
         trick: d.trick ? { id: d.trick.id, k: dogTrickProgress(d.trick), dir: d.trick.dir } : null,
         // Her ears turn to whoever is calling from under the snow, and to squirrels once the job is done.
         ears: sledDog ? 0 : earTurn(app.heli?.moxieEars()?.toward ?? null, heading),
+        act: sledDog ? null : this.dogAct,
         ride: sledDog && motion ? (this.dogRide = stepDogRide(this.dogRide, {
           steer: motion.steer, pace: Math.abs(motion.forward) / SNOWMOBILE_MODE[motion.mode].topSpeed, roll: clamp(motion.roll, -.68, .68), wheelie: motion.wheelie ?? 0,
           accel: this.dogRideAccel(motion.forward, rideDt), suspension: pose?.suspension ?? 0, airborne: motion.status === 'airborne',
@@ -3665,6 +3670,7 @@ export class WorldScene extends Phaser.Scene {
     if (!frozen) this.animT += dt;
     this.watchFrames(dt);
     this.paceMoxie(s, frozen ? 0 : dt);
+    this.stepActing(s, frozen ? 0 : dt);
     const express = s.lifts['summit-express'];
     if (liftAccepting(express) || express.status === 'closing') {
       const direction = express.passengers.some((p) => p.returning) ? -1 : 1;
@@ -3897,6 +3903,51 @@ export class WorldScene extends Phaser.Scene {
     if (pinned !== 'auto') this.quality = pinned === 'full' ? 1 : QUALITY.floor;
     else if (this.frameMs > QUALITY.slowMs) this.quality = Math.max(QUALITY.floor, this.quality - QUALITY.fall * dt);
     else if (this.frameMs < QUALITY.fastMs) this.quality = Math.min(1, this.quality + QUALITY.rise * dt);
+  }
+
+  /**
+   * Moxie's acting this frame: low on a squirrel that has not seen her, nose up into the wind, head cocked to a sound,
+   * how she digs, and the shake-off once everyone is out of the snow (dog-acting.ts). The rules are untouched.
+   */
+  private stepActing(s: MissionState, dt: number): void {
+    const m = s.moxie;
+    const hd = this.app.heli?.hd ?? null;
+    const played = s.control.owner === 'moxie';
+    const d = s.control.moxie;
+    if (m.aboard || hd?.moxieAboard) {
+      this.acting.reset();
+      this.dogAct = null;
+      return;
+    }
+    const hunt = hd?.hunt && !hd.hunt.over ? hd.hunt : null;
+    let quarry: { pos: Vec; alarmed: boolean } | null = null;
+    let gap = 400;
+    for (const q of hunt?.squirrels ?? []) {
+      if (q.mode === 'treed' || q.mode === 'tunnel') continue;
+      const far = dist(q.pos, m.pos);
+      if (far < gap) {
+        gap = far;
+        quarry = { pos: q.pos, alarmed: q.mode !== 'forage' };
+      }
+    }
+    const point = hd?.point ?? null;
+    const victims = point?.victims ?? [];
+    const allOut = victims.length > 0 && victims.some((v) => v.outAt !== null)
+      && victims.every((v) => v.status !== 'buried' && v.status !== 'found' && v.status !== 'digging');
+    const heard = this.app.heli?.moxieEars()?.toward ?? null;
+    const gait = this.chaseGait(s);
+    this.dogAct = this.acting.step({
+      time: this.animT, dt, reduced: this.app.settings.reducedMotion, gait,
+      speed: played ? d.speed : this.moxieSpeed,
+      heading: played ? d.heading : Math.atan2(m.facing.y, m.facing.x),
+      at: m.pos, quarry, heard,
+      working: !!hunt || point?.phase === 'rescue' || m.state === 'ranging' || m.state === 'clue' || m.state === 'interest',
+      // One hole from another: where she is, to the nearest few metres.
+      hole: gait === 'dig' ? Math.round(m.pos.x / 30) * 7 + Math.round(m.pos.y / 30) * 13 : null,
+      allOut, under: (m.height ?? 0) < -1,
+    });
+    // The snow comes off her coat, all round her.
+    if (this.dogAct.fling) this.kickSnow(m.pos, m.facing, 0, KICKED.shake, 1);
   }
 
   /** How fast Moxie is covering ground, from where the rules put her. Her gait is drawn from it. */
@@ -4376,9 +4427,12 @@ export class WorldScene extends Phaser.Scene {
     const surface = m.moving && !seated ? this.app.sim.snow.surfaceAt(m.pos) : 'groomed';
     if (m.moving) this.dogLastMoveAt = this.animT;
     const settled = s.phase === 'muster' || s.tour?.order === 'hold' || this.animT - this.dogLastMoveAt > 1.65;
-    const dog = dogPose(m.state, m.moving, this.moxieSpeed, surface, barking, tourAlert, settled);
+    const ruled = dogPose(m.state, m.moving, this.moxieSpeed, surface, barking, tourAlert, settled);
+    // Her acting over the pose the rules give: never over a bark, nor over her sitting or resting.
+    const acted = this.dogAct?.drawn ?? null;
+    const dog = acted && ruled !== 'alert' && ruled !== 'rest' && (ruled !== 'sit' || acted === 'shake') ? acted : ruled;
     if (!seated && this.actorInView(m.pos)) {
-      const stepping = m.moving && dog !== 'alert' && dog !== 'investigate' && dog !== 'dig';
+      const stepping = m.moving && (dog === 'stalk' || (dog !== 'alert' && dog !== 'investigate' && !dog.startsWith('dig') && dog !== 'shake' && dog !== 'crouch' && dog !== 'listen' && dog !== 'wind'));
       this.characters.dog(this.moxie, this.actorHeading(m.pos, m.facing), dog, stepping ? this.moxieStride % 1 : undefined);
     }
     // Off her feet: over the snow in a leap, and under it, out of sight, in a dive.
@@ -7343,11 +7397,16 @@ export class WorldScene extends Phaser.Scene {
         break;
       case 'moxie':
         if (event.cue === 'dig') {
-          // What her forepaws rake out goes back between her hind legs.
+          // What her forepaws rake out goes back between her hind legs; digging from the side of the hole it goes
+          // out past her flank, and with her nose in it, it is pushed up and aside, not thrown.
           const dog = this.app.sim.state.moxie;
-          const back = { x: -dog.facing.x, y: -dog.facing.y };
+          const style = this.dogAct?.dig.style ?? 'paws';
+          const side = this.dogAct?.dig.side ?? 1;
+          const across = { x: -dog.facing.y * side, y: dog.facing.x * side };
+          const back = style === 'side' ? normalize({ x: across.x - dog.facing.x * 0.4, y: across.y - dog.facing.y * 0.4 }) : { x: -dog.facing.x, y: -dog.facing.y };
+          const throwOf = style === 'nose' ? 0.45 : style === 'both' ? 1.3 : 0.9;
           this.burst(dog.pos, 1, 26, 0.7);
-          this.kickSnow({ x: dog.pos.x + back.x * 6, y: dog.pos.y + back.y * 6 }, back, KICKED.paws.carry, KICKED.paws, 0.9);
+          this.kickSnow({ x: dog.pos.x + back.x * 6, y: dog.pos.y + back.y * 6 }, back, KICKED.paws.carry * (style === 'nose' ? 0.4 : 1), KICKED.paws, throwOf);
         }
         // She is off again on her own: one ring where she leaves from, so the eye finds her.
         if (event.cue === 'resume') this.rings.push({ pos: { ...this.app.sim.state.moxie.pos }, born: this.app.now, life: 1.1, color: hex(PAL.amber), maxRadius: 90 });
