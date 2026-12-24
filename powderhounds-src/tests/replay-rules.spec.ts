@@ -5,7 +5,7 @@ import { closestPointOnPolyline, dist, normalize, pointAlong, polylineLength, su
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { OBSTACLE, allObstacles, clearAt, nearestObstacle } from '../src/sim/obstacles';
 import { withRegion } from '../src/sim/region';
-import { REPLAY_RULES, TUMBLES, heroRoll, replayLength, tumblePose, tumbleRoll } from '../src/sim/replay-rules';
+import { REPLAY_RULES, TUMBLES, heroDue, heroRoll, heroWorthy, replayLength, tumblePose, tumbleRoll } from '../src/sim/replay-rules';
 import { RIDE_RULES } from '../src/sim/riding';
 import { HELI_TITAN_SEED } from '../src/sim/scenario';
 import { TITAN_FINISH, TITAN_LINES, TITAN_TERRAIN, type TitanPadId } from '../src/sim/titan-mountain';
@@ -88,6 +88,41 @@ describe('replays and tumbles: the dice', () => {
     expect([...kinds].sort()).toEqual([...TUMBLES].sort());
     expect([...shots].sort()).toEqual(['below', 'orbit', 'side']);
     expect(heroRoll('HELI-DROP-TITAN', 7)).toEqual(heroRoll('HELI-DROP-TITAN', 7));
+  });
+
+  it("a trick brought round off a jump is worth a replay, the Wild Mountain's small jumps too; a pillow needs a big one", () => {
+    const clean = (height: number) => ({ quality: 'clean', height });
+    // A big air is worth one whatever it is off, a pillow too, with a trick or without.
+    expect(heroWorthy(clean(REPLAY_RULES.hero.peak), false, false)).toBe(true);
+    expect(heroWorthy(clean(REPLAY_RULES.hero.peak), false, true)).toBe(true);
+    // A trick brought round off one of the Wild Mountain's jumps, a three-metre step: worth one. Without the trick, not.
+    expect(heroWorthy(clean(3.5), true, false)).toBe(true);
+    expect(heroWorthy(clean(3.5), false, false)).toBe(false);
+    // Off a pillow, three metres is every few seconds of a run: only a big one with a trick.
+    expect(heroWorthy(clean(3.5), true, true)).toBe(false);
+    expect(heroWorthy(clean(REPLAY_RULES.hero.pillow), true, true)).toBe(true);
+    // Never a rough landing or a fall, however big.
+    expect(heroWorthy({ quality: 'rough', height: 20 }, true, false)).toBe(false);
+    expect(heroWorthy({ quality: 'fall', height: 20 }, true, false)).toBe(false);
+  });
+
+  it('never lets more than three landings worth a replay in a row go by without one', () => {
+    for (const seed of ['HELI-DROP-TITAN', 'HELI-DROP-TOMAS', 'A', 'B', 'C']) {
+      let dry = 0;
+      let longest = 0;
+      let played = 0;
+      for (let n = 0; n < 200; n++) {
+        if (heroDue(heroRoll(seed, n), dry)) {
+          dry = 0;
+          played++;
+        } else dry++;
+        longest = Math.max(longest, dry);
+      }
+      expect(longest, seed).toBeLessThanOrEqual(REPLAY_RULES.hero.dry);
+      // Still the dice, mostly: about one in four, a little more for the ones made up.
+      expect(played / 200, seed).toBeGreaterThan(0.24);
+      expect(played / 200, seed).toBeLessThan(0.42);
+    }
   });
 
   it('a tumble turns them over fast and then slower, bounces lower each time, and ends lying still', () => {

@@ -69,7 +69,7 @@ import { crossedFeature, featureAhead, featureById, featureCoordinates, jumpKey,
 import { type DogMove, diveClear, leapClear, moveHeight, moveSpeedCap, startDive, startLeap, stepMove } from './dog-moves';
 import { TRICKS, TRICK_SET, canStartTrick, pickTrick, scoreTrick, startTrick, type TrickId, type TrickState } from './tricks';
 import { stream } from './rng';
-import { REPLAY_RULES, heroRoll, replayLength, tumbleRoll, type LeadTumble, type ReplayCue } from './replay-rules';
+import { REPLAY_RULES, heroDue, heroRoll, heroWorthy, replayLength, tumbleRoll, type LeadTumble, type ReplayCue } from './replay-rules';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
 import { isCatDay, isMoxieDay, isNightDay, isPointDay, isRoadDay, isTitanDay, isTomasDay } from './scenario';
@@ -455,7 +455,8 @@ export interface HeliDropState {
   /** The Lead tumbling down the snow after a crash at speed. */
   tumble: LeadTumble | null;
   /** How many replays, landings worth one and crashes at speed there have been today: each rolls its own dice. */
-  replays: { played: number; landings: number; crashes: number };
+  /** Replays so far, landings worth one and crashes at speed, and how many landings worth one in a row went by without. */
+  replays: { played: number; landings: number; crashes: number; dry: number };
 }
 
 export interface HeliFreeride {
@@ -1058,7 +1059,7 @@ export class HeliDropSim extends MissionSim {
       titan: this.titanDay ? newTitanDay() : null,
       replay: null,
       tumble: null,
-      replays: { played: 0, landings: 0, crashes: 0 },
+      replays: { played: 0, landings: 0, crashes: 0, dry: 0 },
       point: this.catDay ? catPointState(seed, opts.attempt ?? 0) : this.nightDay ? newCarsState(seed, opts.attempt ?? 0) : this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
         : this.pointDay ? newPointState(seed, opts.attempt ?? 0, wildPointWorld(), HELIPAD.pos) : null,
     };
@@ -2573,8 +2574,9 @@ export class HeliDropSim extends MissionSim {
 
   /** What the Lead's own ride did this step: a takeoff shows the feature, a landing scores the trick. */
   /**
-   * After the Lead's step: a big clean landing is replayed one time in four, and a crash at speed is a tumble one time
-   * in two, replayed every time (see REPLAY_RULES). `was` is the speed and the time in the air before the step.
+   * After the Lead's step: a clean landing worth it (a big air, or a trick brought round off a jump) is replayed one
+   * time in four, never more than three in a row going by without, and a crash at speed is a tumble one time in two,
+   * replayed every time (see REPLAY_RULES). `was` is the speed and the time in the air before the step.
    */
   private cueReplay(out: RideResult, was: { speed: number; air: number }): void {
     const hd = this.hd;
@@ -2598,13 +2600,16 @@ export class HeliDropSim extends MissionSim {
       return;
     }
     const landing = out.landing;
-    if (!landing || landing.quality !== 'clean' || out.tumbled) return;
+    if (!landing || out.tumbled) return;
     const feature = featureById(landing.feature);
-    if (feature?.mogul) return;
     const brought = !!out.trick?.completed;
-    if (landing.height < R.hero.peak && !(brought && landing.height >= R.hero.peak / 2)) return;
+    if (!heroWorthy(landing, brought, !!feature?.mogul)) return;
     const roll = heroRoll(this.scenario.seed, hd.replays.landings++);
-    if (!roll.replay) return;
+    if (!heroDue(roll, hd.replays.dry)) {
+      hd.replays.dry++;
+      return;
+    }
+    hd.replays.dry = 0;
     const clip = R.hero.before + Math.max(0.3, was.air) + R.hero.wait;
     const shot = roll.shot;
     const what = brought && out.trick ? `${out.trick.name}${feature ? ` off ${feature.name}` : ''}` : feature ? `Off ${feature.name}` : 'Big air';
