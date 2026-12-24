@@ -5,7 +5,7 @@ import { CAR_HORN, CAR_PHONE, HAZARD_TICK, PLANKS, PLUNGE, RIVER_SOUND, ROOF_BAN
 import { SLED_SOUND, backfires, nextCrackle, sledVoice, stepBoost, stepChirp } from './sled-sound';
 import { CAT_RADIO, SAW_SOUND, STORM_SOUND, catRev, catVoice, radioStep, sawVoice, stormVoice, type CatEngineState } from './cat-sound';
 import type { CarveVoice } from './titan-sound';
-import { rotorVoice, type RotorState } from './heli-sound';
+import { HELI_SOUND, rotorVoice, type RotorState } from './heli-sound';
 
 export type SoundName =
   | 'click'
@@ -245,7 +245,7 @@ export class Sound {
   } | null = null;
   private rotor: {
     sources: AudioScheduledSourceNode[]; nodes: AudioNode[]; slapTone: BiquadFilterNode; slap: GainNode; beat: OscillatorNode; beatDepth: GainNode;
-    whine: OscillatorNode; whineLow: OscillatorNode; whineGain: GainNode; tail: OscillatorNode; tailGain: GainNode; washTone: BiquadFilterNode;
+    whine: OscillatorNode; whineBreath: BiquadFilterNode; whinePulse: GainNode; whineGain: GainNode; tail: OscillatorNode; tailGain: GainNode; washTone: BiquadFilterNode;
     wash: GainNode; muffle: BiquadFilterNode; out: GainNode;
   } | null = null;
   private storm: {
@@ -455,8 +455,9 @@ export class Sound {
     }
     if (ctx.state !== 'running') return;
     if (!this.rotor) {
-      // A band of noise beaten by a saw at the blades' rate: the beat. Noise under a low-pass: the wash. Two sines: the
-      // turbine. A buzzing saw through a band: the tail rotor.
+      // A band of noise beaten by a saw at the blades' rate: the beat. Noise under a low-pass: the wash. A sine and a
+      // narrow band of noise at its note, wavering slowly and beaten a little by the blades: the turbine. A buzzing saw
+      // through a band: the tail rotor.
       const slapNoise = ctx.createBufferSource();
       slapNoise.buffer = this.noise;
       slapNoise.loop = true;
@@ -479,10 +480,33 @@ export class Sound {
       wash.gain.value = 0;
       const whine = ctx.createOscillator();
       whine.type = 'sine';
-      const whineLow = ctx.createOscillator();
-      whineLow.type = 'triangle';
+      const whineNoise = ctx.createBufferSource();
+      whineNoise.buffer = this.noise;
+      whineNoise.loop = true;
+      whineNoise.playbackRate.value = 1.17;
+      const whineBreath = ctx.createBiquadFilter();
+      whineBreath.type = 'bandpass';
+      whineBreath.Q.value = 6;
+      const breath = ctx.createGain();
+      breath.gain.value = HELI_SOUND.breath;
       const whineGain = ctx.createGain();
       whineGain.gain.value = 0;
+      // Beaten by the blades: the saw at their rate swings its loudness a little round its middle.
+      const whinePulse = ctx.createGain();
+      whinePulse.gain.value = 0;
+      // Wavering: two slow sines on its pitch, never quite in step.
+      const wobbles: OscillatorNode[] = [];
+      const wobbleGains: GainNode[] = [];
+      for (let i = 0; i < HELI_SOUND.wobble.rate.length; i++) {
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = HELI_SOUND.wobble.rate[i];
+        const depth = ctx.createGain();
+        depth.gain.value = HELI_SOUND.wobble.cents[i];
+        lfo.connect(depth).connect(whine.detune);
+        wobbles.push(lfo);
+        wobbleGains.push(depth);
+      }
       const tail = ctx.createOscillator();
       tail.type = 'sawtooth';
       const tailTone = ctx.createBiquadFilter();
@@ -500,16 +524,17 @@ export class Sound {
       beat.connect(beatDepth).connect(slap.gain);
       washNoise.connect(washTone).connect(wash).connect(muffle);
       whine.connect(whineGain);
-      whineLow.connect(whineGain);
+      whineNoise.connect(whineBreath).connect(breath).connect(whineGain);
+      beat.connect(whinePulse).connect(whineGain.gain);
       whineGain.connect(muffle);
       tail.connect(tailTone).connect(tailGain).connect(muffle);
       muffle.connect(out).connect(this.master);
-      const sources = [slapNoise, beat, washNoise, whine, whineLow, tail];
-      const nodes = [...sources, slapTone, slap, beatDepth, washTone, wash, whineGain, tailTone, tailGain, muffle, out];
+      const sources = [slapNoise, beat, washNoise, whine, whineNoise, ...wobbles, tail];
+      const nodes = [...sources, slapTone, slap, beatDepth, washTone, wash, whineBreath, breath, whinePulse, ...wobbleGains, whineGain, tailTone, tailGain, muffle, out];
       for (const node of sources) node.start(now);
       beat.onended = () => { for (const n of nodes) n.disconnect(); };
       out.gain.setTargetAtTime(1, now, 0.25);
-      this.rotor = { sources, nodes, slapTone, slap, beat, beatDepth, whine, whineLow, whineGain, tail, tailGain, washTone, wash, muffle, out };
+      this.rotor = { sources, nodes, slapTone, slap, beat, beatDepth, whine, whineBreath, whinePulse, whineGain, tail, tailGain, washTone, wash, muffle, out };
       this.note('rotor-loop');
     }
     const r = this.rotor;
@@ -522,8 +547,9 @@ export class Sound {
     r.slap.gain.setTargetAtTime(v.slapGain, now, 0.12);
     r.beatDepth.gain.setTargetAtTime(v.slapGain * v.slapDepth, now, 0.12);
     r.whine.frequency.setTargetAtTime(v.whine, now, 0.3);
-    r.whineLow.frequency.setTargetAtTime(v.whine * 0.5, now, 0.3);
+    r.whineBreath.frequency.setTargetAtTime(v.whine, now, 0.3);
     r.whineGain.gain.setTargetAtTime(v.whineGain, now, 0.15);
+    r.whinePulse.gain.setTargetAtTime(v.whineGain * HELI_SOUND.pulse, now, 0.15);
     r.tail.frequency.setTargetAtTime(Math.max(1, v.tail), now, 0.2);
     r.tailGain.gain.setTargetAtTime(v.tailGain, now, 0.15);
     r.wash.gain.setTargetAtTime(v.washGain, now, 0.2);

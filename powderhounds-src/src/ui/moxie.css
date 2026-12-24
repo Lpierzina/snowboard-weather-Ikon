@@ -286,3 +286,42 @@ html[data-input='gamepad'] .mox__keys {
 .hud--searchmap .minimap--wild .minimap__note {
   display: none;
 }
+
+/* Moxie's job at the foot of a lap with Tomas: the briefing, under NOW PLAYING, for a few seconds. */
+.foot-brief {
+  /* A wide screen puts it in the clear between the roster and the minimap (see `measure` in hud.ts). */
+  position: relative;
+  left: var(--brief-x, 0px);
+  max-width: var(--brief-w, min(460px, 92vw));
+  box-sizing: border-box;
+  padding: 8px 14px 10px;
+  border: 2px solid var(--teal);
+  border-radius: 10px;
+  background: rgba(14, 24, 41, 0.92);
+  color: #e9fffb;
+  box-shadow: 0 6px 18px rgba(4, 8, 18, 0.5);
+  animation: nowplaying 0.3s ease both;
+  pointer-events: none;
+}
+.foot-brief .heli__brief {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+}
+.foot-brief .heli__brief > b {
+  font: 700 17px var(--title);
+  letter-spacing: 0.06em;
+  color: #9ff3e6;
+}
+.hud--still .foot-brief {
+  animation: none;
+}
+.heli__ways {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.heli__ways li {
+  margin: 2px 0;
+  font-weight: 600;
+}

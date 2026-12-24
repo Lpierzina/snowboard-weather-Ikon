@@ -69,7 +69,7 @@ import { crossedFeature, featureAhead, featureById, featureCoordinates, jumpKey,
 import { type DogMove, diveClear, leapClear, moveHeight, moveSpeedCap, startDive, startLeap, stepMove } from './dog-moves';
 import { TRICKS, TRICK_SET, canStartTrick, pickTrick, scoreTrick, startTrick, type TrickId, type TrickState } from './tricks';
 import { stream } from './rng';
-import { REPLAY_RULES, heroRoll, replayLength, tumbleRoll, type LeadTumble, type ReplayCue } from './replay-rules';
+import { REPLAY_RULES, heroDue, heroRoll, heroWorthy, replayLength, tumbleRoll, type LeadTumble, type ReplayCue } from './replay-rules';
 import { AVOID, logAcross, terrainAt, wayAround } from './obstacles';
 import { AIR_GRAVITY, HOP_SPEED, MOGUL_POP, POP_SPEED, groundAt, groundGrade, launchKick } from './ride-air';
 import { isCatDay, isMoxieDay, isNightDay, isPointDay, isRoadDay, isTitanDay, isTomasDay } from './scenario';
@@ -91,7 +91,7 @@ import {
   type HuntResult, type HuntTree, type HuntWorld, type Scent, type Squirrel,
 } from './squirrels';
 import {
-  TOMAS, TOMAS_CHEERS, alongLine, atCopter, gapText, jumpSpeed, lineLength, newTomasRun, recordProgress, secondsBehind, tomasLineFor, tomasRoute, tomasVerdict,
+  TOMAS, TOMAS_CHEERS, TOMAS_HUNT, alongLine, footRing, atCopter, gapText, jumpSpeed, lineLength, newTomasRun, recordProgress, secondsBehind, tomasLineFor, tomasRoute, tomasVerdict,
   type TomasLine, type TomasResult, type TomasRun,
 } from './heli-tomas';
 import { pointInPolygon } from './geometry';
@@ -325,6 +325,8 @@ export interface HeliRunStats {
   tomas?: TomasResult;
   /** A run of Moxie's day off: squirrels treed, rocks flagged, and whether both jobs were done in the time. */
   hunt?: HuntResult;
+  /** Keep Up with Tomas: Moxie's twenty at the foot of the lap, before the next ride. */
+  foot?: HuntResult;
   /** A Moxie Takes Point rescue: who was found, dug out and flown out, and whether the search was called off. */
   point?: PointResult;
   /** A run on Titan Mountain: both missions, Tomas's and Moxie's. */
@@ -374,6 +376,12 @@ export interface HuntState {
   /** A run's own count and clock, where they are not Moxie's day off's (Titan Mountain's runs). */
   goal?: number;
   limit?: number;
+  /**
+   * Keep Up with Tomas, at the foot of a lap: no clock (`seconds` counts up, `left` stays 0); the count opens the
+   * next ride. `briefAt` is the shift clock when Moxie was handed over and told the job, null until then.
+   */
+  gate?: boolean;
+  briefAt?: number | null;
 }
 
 export interface HeliIncident {
@@ -455,7 +463,8 @@ export interface HeliDropState {
   /** The Lead tumbling down the snow after a crash at speed. */
   tumble: LeadTumble | null;
   /** How many replays, landings worth one and crashes at speed there have been today: each rolls its own dice. */
-  replays: { played: number; landings: number; crashes: number };
+  /** Replays so far, landings worth one and crashes at speed, and how many landings worth one in a row went by without. */
+  replays: { played: number; landings: number; crashes: number; dry: number };
 }
 
 export interface HeliFreeride {
@@ -1058,7 +1067,7 @@ export class HeliDropSim extends MissionSim {
       titan: this.titanDay ? newTitanDay() : null,
       replay: null,
       tumble: null,
-      replays: { played: 0, landings: 0, crashes: 0 },
+      replays: { played: 0, landings: 0, crashes: 0, dry: 0 },
       point: this.catDay ? catPointState(seed, opts.attempt ?? 0) : this.nightDay ? newCarsState(seed, opts.attempt ?? 0) : this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
         : this.pointDay ? newPointState(seed, opts.attempt ?? 0, wildPointWorld(), HELIPAD.pos) : null,
     };
@@ -2260,6 +2269,7 @@ export class HeliDropSim extends MissionSim {
         if (pad && TITAN_PADS[pad].top) hd.titan.scene = titanScene('reveal', TITAN_PADS[pad].name);
         else this.beginTitanRun();
       } else {
+        this.startFootHunt();
         this.say('Kai', 'Lifting. I’ll be at the valley pickup. Race you both down.', 'info');
         this.say('Tomas', `Lap ${hd.drops}. Three, two, one… see you at the copter!`, 'info');
       }
@@ -2573,8 +2583,9 @@ export class HeliDropSim extends MissionSim {
 
   /** What the Lead's own ride did this step: a takeoff shows the feature, a landing scores the trick. */
   /**
-   * After the Lead's step: a big clean landing is replayed one time in four, and a crash at speed is a tumble one time
-   * in two, replayed every time (see REPLAY_RULES). `was` is the speed and the time in the air before the step.
+   * After the Lead's step: a clean landing worth it (a big air, or a trick brought round off a jump) is replayed one
+   * time in four, never more than three in a row going by without, and a crash at speed is a tumble one time in two,
+   * replayed every time (see REPLAY_RULES). `was` is the speed and the time in the air before the step.
    */
   private cueReplay(out: RideResult, was: { speed: number; air: number }): void {
     const hd = this.hd;
@@ -2598,13 +2609,16 @@ export class HeliDropSim extends MissionSim {
       return;
     }
     const landing = out.landing;
-    if (!landing || landing.quality !== 'clean' || out.tumbled) return;
+    if (!landing || out.tumbled) return;
     const feature = featureById(landing.feature);
-    if (feature?.mogul) return;
     const brought = !!out.trick?.completed;
-    if (landing.height < R.hero.peak && !(brought && landing.height >= R.hero.peak / 2)) return;
+    if (!heroWorthy(landing, brought, !!feature?.mogul)) return;
     const roll = heroRoll(this.scenario.seed, hd.replays.landings++);
-    if (!roll.replay) return;
+    if (!heroDue(roll, hd.replays.dry)) {
+      hd.replays.dry++;
+      return;
+    }
+    hd.replays.dry = 0;
     const clip = R.hero.before + Math.max(0.3, was.air) + R.hero.wait;
     const shot = roll.shot;
     const what = brought && out.trick ? `${out.trick.name}${feature ? ` off ${feature.name}` : ''}` : feature ? `Off ${feature.name}` : 'Big air';
@@ -3381,9 +3395,9 @@ export class HeliDropSim extends MissionSim {
   // Titan Mountain: an extreme day with Tomas (rules in titan-day.ts)
   // =====================================================================================
 
-  /** Moxie's squirrels are on: her day off, or Titan Mountain's runs. */
+  /** Moxie's squirrels are on: her day off, Titan Mountain's runs, or her twenty at the foot of a lap with Tomas. */
   private get hunting(): boolean {
-    return this.moxieDay || this.titanDay;
+    return this.moxieDay || this.titanDay || !!this.hd.hunt?.gate;
   }
 
   /** Tomas's pace against his Wild Mountain pace: faster on Titan, and faster again on the second run. */
@@ -3397,7 +3411,7 @@ export class HeliDropSim extends MissionSim {
 
   /** How far from the Lead Moxie goes after a squirrel she has chosen herself: close round the Lead on Titan. */
   private get moxieLeash(): number {
-    return this.hd.titan ? TITAN_DAY.leash : HUNT.leash;
+    return this.hd.titan ? TITAN_DAY.leash : this.hd.hunt?.gate ? TOMAS_HUNT.leash : HUNT.leash;
   }
 
   /** How much harder a landing Tomas and the Lead ride away from: on Titan Mountain only. */
@@ -4890,11 +4904,73 @@ export class HeliDropSim extends MissionSim {
     else this.say('Tomas', `${v.gap.toFixed(1)} seconds. Gotta be within ${run.keepUp}! I don’t wait: ${this.titanDay ? 'stay on me and ride it out.' : 'next lap, stay on me and let it run.'}`, 'info');
     this.toast(v.keptUp ? `Kept up with Tomas · ${gapText(v.gap)}` : `Tomas by ${v.gap.toFixed(1)} s · within ${run.keepUp} s keeps up`, v.keptUp ? 'good' : 'warn');
     this.log('tour', `Lap ${run.lap}, ${run.name}: ${gapText(v.gap)} at the ${this.titanDay ? 'snowcat' : 'copter'}; ${v.matched} of ${v.jumps} of his jumps matched.`);
+    // Planted at the drop-in, with a few down his line for the way down (a lap started without them gets them now).
+    if (!this.titanDay && !hd.hunt?.gate) this.startFootHunt();
     if (this.titanDay) {
       const hunt = hd.hunt;
       const goal = hunt?.goal ?? HUNT.goal;
       if (hunt && !hunt.over && hunt.treed < goal) this.say('Lead', `${hunt.treed} of ${goal}, Moxie, and ${huntClock(hunt.left)} on the clock. Go get the rest!`, 'info');
     }
+  }
+
+  /**
+   * Keep Up with Tomas, at the drop-in: Moxie's twenty. Most of her squirrels are in the timber round the valley
+   * pickup, a different spread each lap; a few more are close by his line, for her to tree on the way down if one is
+   * close to the Lead. She sticks to the Lead (TOMAS_HUNT.leash), so the riding is as fast as Tomas rides it.
+   */
+  private startFootHunt(): void {
+    const hd = this.hd;
+    const pad = LANDING_ZONES['valley-lz'].pos;
+    const world = this.huntGround();
+    const squirrels = plantSquirrels(this.scenario.seed, 2000 + hd.drops, footRing(pad), world, TOMAS_HUNT.population, TOMAS_HUNT.onFields);
+    const atFoot = squirrels.length;
+    const line = this.tomasLine?.line;
+    if (line && line.length > 1) {
+      for (const q of plantSquirrels(this.scenario.seed, 2100 + hd.drops, line, world, TOMAS_HUNT.line, 0)) {
+        if (closestPointOnPolyline(q.home, line).distance > TOMAS_HUNT.lineReach) continue;
+        if (squirrels.some((o) => dist(o.home, q.home) < HUNT.home.apart)) continue;
+        q.id = squirrels.length;
+        squirrels.push(q);
+      }
+    }
+    hd.hunt = {
+      lap: hd.drops, bonus: false, seconds: 0, left: 0, over: false, frenzy: false, squirrels, treed: 0, rocks: [], flags: 0,
+      scent: { strength: 0, id: null, toward: null, distance: null, under: false }, chase: null, leadAt: null, called: false,
+      goal: TOMAS_HUNT.goal, gate: true, briefAt: null,
+    };
+    const onFields = squirrels.filter((q) => q.field).length;
+    this.log('tour', `Lap ${hd.drops}: ${atFoot - onFields} squirrels in the timber round the valley pickup, ${onFields} white ones out on the snow, and ${squirrels.length - atFoot} close by Tomas's line. Moxie has ${TOMAS_HUNT.goal} to tree before the next ride.`);
+  }
+
+  /**
+   * The foot of a lap with Tomas: a played Lead, once stopped, is handed Moxie, seen from behind her, and the Lead
+   * tells her the job; the copter waits on the count. Once she has it she is called in, and played, she boards them
+   * by running to the door.
+   */
+  private stepFootHunt(): void {
+    const hd = this.hd;
+    const s = this.state;
+    const hunt = hd.hunt;
+    if (!hunt?.gate || hd.stage !== 'pickup') return;
+    const goal = hunt.goal ?? TOMAS_HUNT.goal;
+    if (hunt.briefAt === null || hunt.briefAt === undefined) {
+      if (s.control.owner === 'lead') {
+        if ((s.player.ride?.speed ?? 0) >= TOMAS_HUNT.handSpeed || this.characterSwitchBlock()) return;
+        if (!this.switchCharacter().ok) return;
+      }
+      s.control.camera = 'follow';
+      hunt.briefAt = s.clock.shift;
+      // Her time is counted from her briefing; what she treed on the way down counts toward her twenty.
+      hunt.seconds = 0;
+      this.toast(`You’re Moxie now: tree ${goal} squirrels for the next ride`, 'info');
+      const early = Math.min(goal, hunt.treed);
+      this.say('Lead', `Your turn, Moxie! ${goal} squirrels up trees round the pickup${early ? `: ${early} on the way down, ${goal - early} to go` : ''}, and then Kai flies us again. Go get ’em!`, 'info');
+      this.say('Kai', `Rotor’s turning, but I’m not lifting till Moxie has her ${goal}.`, 'info');
+      this.emit({ kind: 'moxie', cue: 'bark' });
+      return;
+    }
+    if (!hunt.over && hunt.treed >= goal) this.endHunt();
+    if (hunt.over && s.control.owner === 'moxie' && !this.checkBoardPickup() && dist(s.moxie.pos, hd.heli.pos) <= HUNT.padReach) this.boardPickup();
   }
 
   /** 0..1: how tired a guest is, from their time on the snow against their stamina and their hard landings. */
@@ -5335,6 +5411,9 @@ export class HeliDropSim extends MissionSim {
   checkBoardPickup(): string | null {
     const hd = this.hd;
     if (hd.stage !== 'pickup') return 'Get the group to the valley pickup first';
+    const hunt = hd.hunt;
+    const need = hunt?.gate && !hunt.over ? (hunt.goal ?? TOMAS_HUNT.goal) - hunt.treed : 0;
+    if (need > 0) return `Kai lifts off once Moxie has treed ${hunt!.goal ?? TOMAS_HUNT.goal}: ${need} more to go`;
     if (hd.heli.at !== 'valley-lz' || hd.heli.phase === 'spindown') return hd.heli.at === null ? 'The aircraft is on its way back' : 'Wait for the aircraft';
     if (!this.nearAircraft() && !this.moxieAtPickup()) return 'Walk to the helicopter';
     return null;
@@ -5397,6 +5476,8 @@ export class HeliDropSim extends MissionSim {
     if (reason) return no(reason);
     if (hd.titan) return this.continueTitan();
     hd.completion = null;
+    // Moxie's twenty at the foot are counted: the next lap's squirrels are planted at its own foot.
+    if (hd.hunt?.gate) hd.hunt = null;
     if (hd.point) {
       hd.bonus = 'unavailable';
       hd.bonusReason = 'The storm has shut the mountain';
@@ -5772,10 +5853,11 @@ export class HeliDropSim extends MissionSim {
     const goal = hunt.goal ?? HUNT.goal;
     if (!hunt.over && onSnow) {
       hunt.seconds += dt;
-      hunt.left = Math.max(0, (hunt.limit ?? HUNT.seconds) - hunt.seconds);
+      // The foot of a lap with Tomas has no clock: the copter waits on the count.
+      hunt.left = hunt.gate ? 0 : Math.max(0, (hunt.limit ?? HUNT.seconds) - hunt.seconds);
     }
     // The last minute: they are all out, and the Lead says so.
-    const frenzy = onSnow && !hunt.over && hunt.left <= HUNT.frenzy.last;
+    const frenzy = onSnow && !hunt.over && !hunt.gate && hunt.left <= HUNT.frenzy.last;
     if (frenzy && !hunt.frenzy) {
       this.emit({ kind: 'hunt', cue: 'frenzy', at: { ...m.pos } });
       this.toast('Last minute: every squirrel is out!', 'info');
@@ -5784,6 +5866,10 @@ export class HeliDropSim extends MissionSim {
     hunt.frenzy = frenzy;
     this.stepQuarry(hunt, dt, onSnow, frenzy);
     if (!onSnow) return;
+    if (hunt.gate) {
+      this.stepFootHunt();
+      return;
+    }
     if (hd.titan) {
       // On Titan Mountain the run is over when Tomas's verdict is in and Moxie's count is made or her time is up.
       if (!hunt.over && hunt.left <= 0) this.endHunt();
@@ -5848,7 +5934,7 @@ export class HeliDropSim extends MissionSim {
       const goal = hunt.goal ?? HUNT.goal;
       this.toast(`${played ? 'Treed' : 'Moxie treed'} a ${SQUIRRELS[e.squirrel].name.toLowerCase()} · ${hunt.bonus ? `${hunt.treed} for the bonus` : `${hunt.treed} of ${goal}`}`, 'good');
       if (!hunt.bonus && hunt.treed === goal) {
-        this.say('Lead', `That’s ${goal}, Moxie! Good dog. ${huntClock(hunt.left)} to spare.`, 'good');
+        this.say('Lead', hunt.gate ? `That’s ${goal}, Moxie! Good dog. Back to the copter: Kai’s ready.` : `That’s ${goal}, Moxie! Good dog. ${huntClock(hunt.left)} to spare.`, 'good');
         this.emit({ kind: 'freeride', cue: 'clean-line', strength: 0.6 });
       }
     }
@@ -5863,7 +5949,7 @@ export class HeliDropSim extends MissionSim {
       // Her nose is on squirrels today: the air carries them a long way, the snow only close to and nose down.
       c.clue = Math.round(hunt.scent.strength * 12) / 12;
       c.interaction = hd.road?.chase ? (hunt.scent.strength <= 0 ? 'Nothing on the air • Into the trees beside the road' : scentWords(hunt.scent, m.facing))
-        : hunt.over ? (hd.titan ? 'Time! The Lead is calling: down to the snowcat' : 'Time! The Lead is calling: back to the copter')
+        : hunt.over ? (hunt.gate ? `${hunt.treed} up trees! Back to the copter: Kai is ready` : hd.titan ? 'Time! The Lead is calling: down to the snowcat' : 'Time! The Lead is calling: back to the copter')
         : hunt.scent.strength <= 0 ? 'Nothing on the air • Head for the trees'
           : `${scentWords(hunt.scent, m.facing)}${hunt.scent.under ? ' • Dive in beside it: run, A, then RT' : ''}`;
       hunt.chase = null;
@@ -5889,7 +5975,7 @@ export class HeliDropSim extends MissionSim {
   private endHunt(): void {
     const hunt = this.hd.hunt;
     if (!hunt || hunt.over) return;
-    const timeUp = hunt.left <= 0;
+    const timeUp = !hunt.gate && hunt.left <= 0;
     hunt.over = true;
     hunt.frenzy = false;
     hunt.called = true;
@@ -5909,6 +5995,13 @@ export class HeliDropSim extends MissionSim {
     if (!this.hunting || !hunt) return null;
     this.endHunt();
     if (this.state.control.owner === 'moxie') this.settleDog();
+    if (hunt.gate) {
+      // The foot of a lap with Tomas: Moxie's twenty stand beside the lap's verdict, which is the one shown.
+      const f = huntResult(hunt.lap, hunt.squirrels, 0, hunt.seconds, hunt.goal, 0, Number.MAX_SAFE_INTEGER);
+      run.foot = f;
+      this.log('tour', `Lap ${hunt.lap} at the valley pickup: Moxie treed ${f.treed} (${f.white} white, ${f.gray} gray, ${f.brown} brown) in ${huntClock(f.seconds)}.`);
+      return null;
+    }
     const v = this.hd.titan ? huntResult(hunt.lap, hunt.squirrels, hunt.flags, hunt.seconds, hunt.goal, 0, hunt.limit) : huntResult(hunt.lap, hunt.squirrels, hunt.flags, hunt.seconds);
     run.hunt = v;
     this.log('tour', `Run ${hunt.lap}: ${v.treed} treed (${v.white} white, ${v.gray} gray, ${v.brown} brown), ${v.flags} rocks flagged in ${huntClock(v.seconds)}: ${v.done ? 'done in the time' : 'not done'}.`);
@@ -8992,8 +9085,9 @@ export class HeliDropSim extends MissionSim {
     if (lethalCliffAt(s.moxie.pos)) s.moxie.pos = moxieBefore;
     if (this.tomasDay) {
       this.stepKeepUp();
-      // On Titan Mountain both missions run at once: Tomas's chase, and Moxie's squirrels.
-      if (this.titanDay) this.stepHunt(dt);
+      // Both missions run at once: Tomas's chase, and Moxie's squirrels (on the Wild Mountain, any she trees on the way
+      // down count toward her twenty at the foot).
+      if (this.hunting) this.stepHunt(dt);
     } else if (this.moxieDay) {
       this.stepHunt(dt);
     } else {

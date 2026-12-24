@@ -178,9 +178,12 @@ export function statusBar(app: App): string {
   } else if (app.heli?.hd.hunt && !app.heli.hd.hunt.road && !((app.heli.hd.point?.wells || app.heli.hd.cat) && app.heli.hd.point?.phase === 'rescue')) {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
+    // Keep Up with Tomas on the way down: what she has treed toward her twenty, and no clock till she is told the job.
+    const onTheWay = !!hunt.gate && (hunt.briefAt === null || hunt.briefAt === undefined);
     // The bonus round after a rescue has no count to reach: what is treed, and the weather's clock.
-    const label = hunt.bonus ? (hunt.over ? `${app.heli.hd.point?.cars ? 'All out' : 'All four out'} · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${hunt.goal ?? HUNT.goal}`;
-    clock = `<div class="clock${hunt.over ? '' : hunt.frenzy || (hunt.bonus && hunt.left <= POINT.bonus.warn) ? ' clock--warn is-running' : ' is-running'}" role="timer" aria-label="Squirrel clock">${ICON.clock}<span>${label}</span><b id="hunt-clock">${hunt.over ? (hunt.bonus ? 'go' : 'up') : huntClock(hunt.left)}</b></div>`;
+    const label = hunt.gate ? (hunt.over ? `Treed ${hunt.treed} · to the copter` : `Treed ${hunt.treed} of ${hunt.goal ?? HUNT.goal}`) : hunt.bonus ? (hunt.over ? `${app.heli.hd.point?.cars ? 'All out' : 'All four out'} · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${hunt.goal ?? HUNT.goal}`;
+    clock = onTheWay ? `<div class="clock" role="status" aria-label="Moxie's count">${ICON.clock}<span>Moxie on the way</span><b id="hunt-clock">${hunt.treed}/${hunt.goal ?? HUNT.goal}</b></div>`
+      : `<div class="clock${hunt.over ? '' : hunt.frenzy || (hunt.bonus && hunt.left <= POINT.bonus.warn) ? ' clock--warn is-running' : ' is-running'}" role="timer" aria-label="Squirrel clock">${ICON.clock}<span>${label}</span><b id="hunt-clock">${hunt.gate ? (hunt.over ? 'go' : huntClock(hunt.seconds)) : hunt.over ? (hunt.bonus ? 'go' : 'up') : huntClock(hunt.left)}</b></div>`;
   } else if (app.heli?.hd.point) {
     // A call-out: ten minutes from over the mountain, and nothing else is counted.
     const point = app.heli.hd.point;

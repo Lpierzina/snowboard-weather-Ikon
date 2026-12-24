@@ -155,6 +155,16 @@ const GRIME = rgb('#2b2c30');
 const GRIME_LIGHT = rgb('#3a3a3c');
 const SCUFF = rgb('#d4d8de');
 const BRONZE = rgb('#7d5c3e');
+// A cowling panel put on from another aircraft, not quite its blue; the white gone yellow aft by the exhaust; speed
+// tape over a repair; snow packed onto the skids.
+const BLUE_ODD = rgb('#3b6aa1');
+const YELLOWED = rgb('#ddd3b8');
+const YELLOWED_LIGHT = rgb('#e8e3d4');
+const TAPE = rgb('#c4cbd4');
+const PACKED = rgb('#e6edf5');
+const RIVET = rgb('#22334f');
+// The mirrors at the nose: silvered, the sky in them.
+const MIRROR = rgb('#c7d4e2');
 
 /** Inside the cabin, in its own axes: the floor, the bench across the back facing the nose, and its three places. */
 export const AIRCRAFT_CABIN = {
@@ -343,8 +353,11 @@ export class AircraftMesh extends MachineMesh {
     const gap = b.interior && b.door ? doorGap(b.slide ?? 1) : null;
     this.cabin(b, gap);
     if (!b.low) this.fittings(b);
-    // Its wear is seen from outside; from inside the cabin is seen instead.
-    if (!b.low && !b.interior) this.patina();
+    // Its wear is seen from outside, and the most of what is fitted to it; from inside the cabin is seen instead.
+    if (!b.low && !b.interior) {
+      this.details();
+      this.patina();
+    }
     if (b.interior) this.inside(b, gap);
     this.boom(b);
     this.skids(b);
@@ -420,8 +433,10 @@ export class AircraftMesh extends MachineMesh {
         if (b.cockpit) return false;
         this.paint(GLASS, FINISH.glass);
       }
-      else if (v < -0.55) this.paint(BLUE_DEEP, FINISH.paint);
-      else if (v < -0.3) this.paint(WHITE, FINISH.paint);
+      // The belly dark, and the white band round the lower sides over it: the faces either side of the belly's, on
+      // the eight-sided far one and the twelve-sided near one alike.
+      else if (v < -0.9) this.paint(BLUE_DEEP, FINISH.paint);
+      else if (v < -0.45) this.paint(WHITE, FINISH.paint);
       // The roof, where the sun has been at it for years: faded.
       else if (v > 0.8 && !b.low) this.paint(BLUE_FADED, FINISH.paint);
       else this.paint(BLUE, FINISH.paint);
@@ -1033,6 +1048,134 @@ export class AircraftMesh extends MachineMesh {
         this.paint(i % 2 ? GRIME : GRIME_LIGHT, FINISH.paint);
         this.onHull(side, x, x + 9, 12.6, t, 0.09);
       }
+      // The white band gone yellow aft, nearest the exhaust and the weather, fading forward.
+      const [, bh, bm] = cabinSection(-16);
+      this.paint(YELLOWED, FINISH.paint);
+      this.onHull(side, -24, -15, bm - bh * 0.84, bm - bh * 0.52, 0.06);
+      this.paint(YELLOWED_LIGHT, FINISH.paint);
+      this.onHull(side, -15, -8, bm - bh * 0.84, bm - bh * 0.52, 0.06);
+      // Scratched bright along the rails the door slides back on, and greyed by hands round its handle.
+      this.paint(SCUFF, FINISH.metal);
+      for (const [z, n] of [[35.2, 0], [16.4, 1]] as const) {
+        for (let i = 0; i < 4; i++) {
+          const x = -21 + i * 4 + 2 * hash(i * 17 + n * 31 + side);
+          this.onHull(side, x, x + 1.6 + 1.4 * hash(i + n * 9 + side * 2), z, z + 0.16, 0.115);
+        }
+      }
+      this.paint(GRIME_LIGHT, FINISH.paint);
+      this.onHull(side, 9.6, 14, 23.6, 27.4, 0.085);
+      // Dirt streaked back along the underside of the boom in the slipstream.
+      this.paint(GRIME, FINISH.paint);
+      for (const [x0, x1, dz] of [[-31, -52, -4.2], [-34, -64, -3.4], [-40, -58, -5]] as const) {
+        const a0 = this.boomSide(side, x0, dz);
+        const a1 = this.boomSide(side, x1, dz);
+        const z0 = this.boomMiddle(x0) + dz;
+        const z1 = this.boomMiddle(x1) + dz;
+        this.quad(x0, a0, z0, x1, a1, z1, x1, a1, z1 + 0.35, x0, a0, z0 + 0.5);
+      }
+      // Snow packed onto the skid, round the cross tubes and on the shoes.
+      this.paint(PACKED, FINISH.rime);
+      for (const [x, w] of [[-13.5, 4], [22.6, 4.4], [-22, 2.6], [3, 2.2], [30, 3]] as const) {
+        const y = side * 17;
+        this.block(x, y - 1.45, 0.3, x + w, y + 1.45, 2.1 + 0.4 * hash(Math.round(x * 3) + side));
+      }
+    }
+    // Speed tape over a repair on the fin's leading edge, and oil weeping down the fin from the tail rotor's gearbox.
+    this.paint(TAPE, FINISH.metal);
+    for (const side of [1, -1]) this.quad(-104.6, side * 1.26, 41, -106.4, side * 1.26, 41, -110.4, side * 1.26, 52, -108.6, side * 1.26, 52);
+    this.paint(OIL, FINISH.plastic);
+    this.quad(-111.2, 1.27, 40.5, -112.2, 1.27, 40.5, -112.4, 1.27, 47, -111.4, 1.27, 47);
+  }
+
+  /** A box from one corner to the other, whichever way round they are given, so its faces look out. */
+  private block(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+    this.box(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1), Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1));
+  }
+
+  /**
+   * More of what a working aircraft has on it, seen from outside: the rescue hoist over the right-hand door, the
+   * mirrors on their stalks at the nose for Kai to see the skids and the hook, the searchlight under the chin, panel
+   * seams and their rivets on the cabin and along the boom, an access panel on each side of the cowling with its
+   * fasteners (the left one a replacement, not quite the same blue), and the warning stripes round the boom by the
+   * tail rotor.
+   */
+  private details(): void {
+    // The hoist: two struts off the roof over the right door, the hoist on them with its drum, the cable and hook.
+    const right = -1;
+    this.paint(STEEL, FINISH.metal);
+    for (const x of [-1, 8]) {
+      const w = sectionHalfWidth(x, 39, 1);
+      this.tube([x, right * (w - 0.6), 39, x + 0.6, right * 21.2, 40.6], [0.5, 0.42], 4);
+    }
+    this.paint(INK, FINISH.metal);
+    this.block(-2, right * 23.4, 39.4, 11, right * 19.8, 42.2);
+    this.paint(STEEL, FINISH.metal);
+    this.block(3.6, right * 23.6, 39.2, 6.4, right * 19.6, 42.4);
+    this.paint(LAMP, FINISH.paint);
+    this.block(-2.2, right * 23.5, 41.6, 0.2, right * 19.7, 42.3);
+    this.paint(BLADE, FINISH.metal);
+    this.block(10, right * 21.8, 35.4, 10.5, right * 21.3, 39.4);
+    this.paint(STEEL, FINISH.metal);
+    this.block(9.4, right * 22.3, 34.2, 11.1, right * 20.8, 35.4);
+    // The mirrors on their stalks either side of the nose, and the searchlight under the chin on the right.
+    for (const side of [1, -1]) {
+      const w = sectionHalfWidth(41, 21, 1);
+      this.paint(INK, FINISH.metal);
+      this.tube([41, side * (w - 0.4), 21, 46.5, side * 14.2, 24.2], [0.32, 0.28], 4);
+      this.block(46, side * 12.4, 23, 47, side * 16.4, 26.4);
+      this.paint(MIRROR, FINISH.metal);
+      this.block(47, side * 12.7, 23.3, 47.25, side * 16.1, 26.1);
+    }
+    this.paint(INK, FINISH.metal);
+    this.drum(34, -6, 8.4, 11.4, 2, 8);
+    this.paint(LAMP_WHITE, FINISH.lamp);
+    this.drum(34, -6, 8.1, 8.4, 1.6, 8);
+    // Panel seams on the cabin's sides: where the tail cone joins, either side of the door, and before the nose.
+    for (const side of [1, -1]) {
+      this.paint(INK, FINISH.rubber);
+      for (const x of [-14, 15.5, 31]) this.onHull(side, x, x + 0.22, 12.8, 37, 0.1);
+      // Rivets along the seams, and along the top of the white band.
+      this.paint(RIVET, FINISH.metal);
+      for (const x of [-14, 15.5]) for (let z = 15; z <= 35; z += 2.4) this.onHull(side, x - 0.55, x - 0.15, z, z + 0.4, 0.12);
+      for (let x = -22; x <= 36; x += 2.6) {
+        if (x > -7 && x < 15 && side > 0) continue;
+        const [, hh, mid] = cabinSection(x);
+        const z = mid - hh * 0.5 + 0.4;
+        this.onHull(side, x, x + 0.4, z, z + 0.4, 0.12);
+      }
+      // The access panel on the side of the cowling, behind the grille: the left one a replacement, a shade off.
+      const y = side * 9.09;
+      if (side > 0) {
+        this.paint(BLUE_ODD, FINISH.paint);
+        this.quad(-14, y, 43.2, 0.5, y, 43.2, 0.5, y, 48, -14, y, 48);
+      }
+      this.paint(INK, FINISH.rubber);
+      const y2 = side * 9.12;
+      this.quad(-14, y2, 43, 0.6, y2, 43, 0.6, y2, 43.25, -14, y2, 43.25);
+      this.quad(-14, y2, 47.95, 0.6, y2, 47.95, 0.6, y2, 48.2, -14, y2, 48.2);
+      this.quad(-14, y2, 43, -13.75, y2, 43, -13.75, y2, 48.2, -14, y2, 48.2);
+      this.quad(0.35, y2, 43, 0.6, y2, 43, 0.6, y2, 48.2, 0.35, y2, 48.2);
+      this.paint(STEEL, FINISH.metal);
+      for (const [x, z] of [[-13, 43.7], [-0.4, 43.7], [-13, 47.2], [-0.4, 47.2], [-6.7, 43.7], [-6.7, 47.2]] as const) {
+        this.quad(x, y2 + side * 0.02, z, x + 0.5, y2 + side * 0.02, z, x + 0.5, y2 + side * 0.02, z + 0.5, x, y2 + side * 0.02, z + 0.5);
+      }
+      // A row of rivets along the middle of the boom.
+      this.paint(RIVET, FINISH.metal);
+      for (let x = -33; x >= -100; x -= 3.4) {
+        if (side > 0 && x < REGISTRATION_AT + 1 && x > REGISTRATION_AT - 16) continue;
+        if (side < 0 && x < REGISTRATION_AT + 1 && x > REGISTRATION_AT - 16) continue;
+        const a = this.boomSide(side, x, -2.6);
+        const z = this.boomMiddle(x) - 2.6;
+        this.quad(x, a, z, x - 0.45, a, z, x - 0.45, a, z + 0.45, x, a, z + 0.45);
+      }
+    }
+    // Warning stripes round the boom before the tail rotor: red, white, red.
+    const along = (x: number): [number, number] => [38 + (3 * (-80 - x)) / 32, 4.4 - (1.2 * (-80 - x)) / 32 + 0.08];
+    for (const [x0, x1, colour] of [[-92, -94.5, RED], [-94.5, -97, WHITE], [-97, -99.5, RED]] as const) {
+      const [z0, r0] = along(x0);
+      const [z1, r1] = along(x1);
+      this.paint(colour, FINISH.paint);
+      this.tube([x0, 0, z0, x1, 0, z1], [r0, r1], 8);
     }
   }
 

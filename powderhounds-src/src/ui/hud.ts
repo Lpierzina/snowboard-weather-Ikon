@@ -22,7 +22,7 @@ import type { CameraForm, CameraPlacement } from './camera-view';
 import { CAMERA_CARD_H, CAMERA_SHORT_H, CameraView, cameraPanelHeight } from './camera-view';
 import { bonusDebriefKey, bonusDecisionOverlay } from './bonus-panels';
 import { dayOffDebrief, dayOffDeck, dayOffPanel, dayOffPanelNeeded } from './day-off-panels';
-import { heliDebrief, heliPanel, heliPanelNeeded } from './heli-panels';
+import { footBriefCard, heliDebrief, heliPanel, heliPanelNeeded } from './heli-panels';
 import { roadHud, roadScene } from './road-panel';
 import { catHud, catNav } from './cat-panel';
 import type { DayOffLine } from '../sim/day-off';
@@ -1104,7 +1104,7 @@ export class Hud {
     const wideRadio = playground || (wide && tutorialOpen) ? '' : focus ? (app.now < this.radioFreshUntil ? panels.radioFresh(app) : '') : panels.radio(app, this.radioOpen);
     morph(this.slots.radio, narrow ? (logOpen ? panels.radioLog(app) : '') : mapTools + wideRadio);
     const lines = linesTop ? panels.notices(app) : '';
-    morph(this.slots.toasts, characterNotice(app) + panels.toasts(app) + gamepadStatus(app) + switchHoldStatus(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
+    morph(this.slots.toasts, characterNotice(app) + footBriefCard(app) + panels.toasts(app) + gamepadStatus(app) + switchHoldStatus(app) + (lines ? `<div class="notices">${lines}</div>` : ''));
     morph(this.slots.edges, panels.edgeMarkers(app, width, height));
     morph(this.slots.maptools, narrow ? mapTools : '');
     morph(this.slots.deck, deckOn ? (playground ? playgroundDeck(app) : dog ? moxieDeck(app) : dayOff ? dayOffDeck(app) : panels.deck(app, this.trayOpen)) : '');
@@ -1497,6 +1497,24 @@ export class Hud {
     const deck = rect(this.slots.deck.firstElementChild);
     const stick = this.stick.hidden ? null : rect(this.stick);
     const ops = app.view === 'ops';
+
+    // Moxie's job card at the foot of a lap with Tomas, on a wide screen: in the clear between the roster and the
+    // right-hand column, not over the minimap beside the panel.
+    const footBrief = toasts.querySelector('.foot-brief');
+    let briefW = '';
+    let briefX = '';
+    if (footBrief && layout === 'wide') {
+      const edges = Array.from(this.slots.right.querySelectorAll('.minimap, .minimap__zoom, .panel, .tracker, .targetbar')).map(rect).filter((r): r is DOMRect => !!r);
+      const right = edges.length ? Math.min(...edges.map((r) => r.left)) : frame.right;
+      const room = right - left.right - 24;
+      if (room > 0) {
+        const center = (left.right + right) / 2;
+        briefW = `${Math.round(Math.max(240, Math.min(460, room)))}px`;
+        briefX = `${Math.round(center - (frame.left + frame.width / 2))}px`;
+      }
+    }
+    if (this.root.style.getPropertyValue('--brief-w') !== briefW) this.root.style.setProperty('--brief-w', briefW || null);
+    if (this.root.style.getPropertyValue('--brief-x') !== briefX) this.root.style.setProperty('--brief-x', briefX || null);
 
     // The ride readout's height, so the radio can sit on top of it.
     const rideH = `${Math.round(this.slots.ride.getBoundingClientRect().height)}px`;

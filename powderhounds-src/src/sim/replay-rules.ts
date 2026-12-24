@@ -7,11 +7,13 @@ import { stream } from './rng';
 
 export const REPLAY_RULES = {
   /**
-   * A landing worth a replay: clean, off `peak` or more above the snow, or with a trick done and brought round. One in
-   * `chance` is replayed, `wait` seconds after the landing so they are seen riding away, with `before` seconds of the
-   * run-in to the lip.
+   * A landing worth a replay: clean, and off `peak` or more above the snow, or with a trick done and brought round off
+   * a jump `trick` or more up (a powder pillow `pillow` or more: they are small, and come every few seconds). The Wild
+   * Mountain's jumps are smaller than Titan's, and a trick off one of them is as good as a big air. One in `chance` is
+   * replayed, and never more than `dry` in a row go by without one, `wait` seconds after the landing so they are seen
+   * riding away, with `before` seconds of the run-in to the lip.
    */
-  hero: { chance: 0.25, peak: 10, wait: 0.7, before: 0.5 },
+  hero: { chance: 0.25, peak: 10, trick: 2.5, pillow: 6, dry: 3, wait: 0.7, before: 0.5 },
   /**
    * A crash at `speed` or faster: one in `chance` is a tumble, of `seconds`, and every tumble is replayed with `before`
    * seconds of the ride into it and `after` of the heap at the end. Below `speed` it is a fall as it always was.
@@ -109,13 +111,32 @@ export function tumblePose(kind: TumbleKind, t: number, seconds: number, spin: 1
 
 /**
  * The dice for the `n`th landing of the day worth a replay: whether it is replayed (one in four), and the shot.
- * The same seed rolls the same replays.
+ * The same seed rolls the same replays. See `heroDue` for the ones that go by.
  */
 export function heroRoll(seed: string, n: number): { replay: boolean; shot: ReturnType<typeof replayShot> } {
   return {
     replay: stream(seed, `hero-${n}`).range(0, 1) < REPLAY_RULES.hero.chance,
     shot: replayShot(stream(seed, `hero-shot-${n}`).range(0, 1), 'jump'),
   };
+}
+
+/**
+ * Whether a landing worth a replay is replayed: when the dice say so, or when `dry` of them in a row have gone by
+ * without one, so a run of good landings is never all missed.
+ */
+export function heroDue(roll: { replay: boolean }, dry: number): boolean {
+  return roll.replay || dry >= REPLAY_RULES.hero.dry;
+}
+
+/**
+ * A landing worth a replay: clean, and a big air, or a trick brought round off a jump of some size (a pillow's needs
+ * more: see REPLAY_RULES.hero).
+ */
+export function heroWorthy(landing: { quality: string; height: number }, trickBrought: boolean, mogul: boolean): boolean {
+  const H = REPLAY_RULES.hero;
+  if (landing.quality !== 'clean') return false;
+  if (landing.height >= H.peak) return true;
+  return trickBrought && landing.height >= (mogul ? H.pillow : H.trick);
 }
 
 /** The dice for the `n`th crash at speed of the day: whether it is a tumble (one in two), which, which way round, and the shot. */

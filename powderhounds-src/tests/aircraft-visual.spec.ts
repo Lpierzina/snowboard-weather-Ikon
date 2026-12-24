@@ -2,7 +2,7 @@
 // its height, its blades turning with the rotor, its glass disc only while they spin; drawn by both solid views
 // in place of the flat side-on sprite. Numbers only: nothing here needs a browser.
 import { describe, expect, it } from 'vitest';
-import { AIRCRAFT, AIRCRAFT_CABIN, AIRCRAFT_MAX_VERTICES, AircraftMesh, aircraftLift, cabinSeat, doorGap, liningHalfWidth, sectionHalfWidth, cabinScale, type AircraftBuild, type AircraftPose } from '../src/game/chase/aircraft';
+import { AIRCRAFT, AIRCRAFT_CABIN, AIRCRAFT_MAX_VERTICES, AircraftMesh, aircraftLift, cabinSeat, cabinSection as cabinSectionOf, doorGap, liningHalfWidth, sectionHalfWidth, cabinScale, type AircraftBuild, type AircraftPose } from '../src/game/chase/aircraft';
 import { FIGURE_VERTEX, FigureBatch } from '../src/game/chase/rider-mesh';
 import { riderJoints } from '../src/game/characters/rider-art';
 import { FIGURE } from '../src/game/figure-scale';
@@ -301,6 +301,55 @@ describe('a working aircraft, inside and out', () => {
     }
     const low = build({ low: true });
     for (const hex of ['#15171b', '#191c21', '#c3c9d1', '#7d5c3e']) expect(painted(low, hex), hex).toHaveLength(0);
+  });
+
+  it('has the white band round its lower sides near to as well as far off, over the dark belly', () => {
+    for (const low of [false, true]) {
+      const band = painted(build({ low }), '#f2f5fa', FINISH.paint).filter(([x, , z]) => x > -24 && x < 46 && z < 24);
+      expect(band.length, low ? 'far' : 'near').toBeGreaterThan(0);
+      // On both sides, below the middle of the cabin and above its belly.
+      expect(band.some(([, y]) => y > 5)).toBe(true);
+      expect(band.some(([, y]) => y < -5)).toBe(true);
+      for (const [x, , z] of band) {
+        const [, hh, mid] = cabinSectionOf(x);
+        expect(z).toBeLessThan(mid);
+        expect(z).toBeGreaterThan(mid - hh - 0.01);
+      }
+    }
+  });
+
+  it('has the fittings of a working rescue aircraft: the hoist over the right door, mirrors at the nose, the searchlight, stripes by the tail rotor; and wears it', () => {
+    const m = build();
+    const C = AIRCRAFT_CABIN;
+    // The hoist: dark, out past the right side of the cabin over the door, and its hook below it, above the door's top.
+    const hoist = painted(m, '#0f1a2c', FINISH.metal).filter(([x, y, z]) => y < -19 && z > 38 && x > C.door.x0 - 3 && x < C.door.x1);
+    expect(hoist.length).toBeGreaterThan(0);
+    expect(painted(m, '#0f1a2c', FINISH.metal).filter(([x, y, z]) => y > 19 && z > 38 && x > C.door.x0 && x < C.door.x1)).toHaveLength(0);
+    // The mirrors, either side of the nose, silvered; the searchlight's lamp under the chin, on the right.
+    const mirrors = painted(m, '#c7d4e2');
+    expect(mirrors.some(([x, y]) => x > 45 && y > 12)).toBe(true);
+    expect(mirrors.some(([x, y]) => x > 45 && y < -12)).toBe(true);
+    const lamps = painted(m, '#fff4d6', FINISH.lamp).filter(([x, y, z]) => x > 30 && x < 38 && y < 0 && z < 9);
+    expect(lamps.length).toBeGreaterThan(0);
+    // Red and white round the boom before the tail rotor.
+    const stripes = painted(m, '#d8342c', FINISH.paint).filter(([x]) => x < -90 && x > -101);
+    expect(stripes.length).toBeGreaterThan(0);
+    // The left cowling panel a replacement, a shade off; the white yellowed aft; speed tape on the fin; snow on the skids.
+    expect(painted(m, '#3b6aa1').every(([, y]) => y > 0)).toBe(true);
+    expect(painted(m, '#3b6aa1').length).toBeGreaterThan(0);
+    for (const [x] of painted(m, '#ddd3b8')) expect(x).toBeLessThan(-14);
+    expect(painted(m, '#c4cbd4').every(([x]) => x < -100)).toBe(true);
+    const packed = painted(m, '#e6edf5', FINISH.rime);
+    expect(packed.length).toBeGreaterThan(0);
+    for (const [, y, z] of packed) {
+      expect(Math.abs(Math.abs(y) - 17)).toBeLessThan(1.6);
+      expect(z).toBeLessThan(3);
+    }
+    // None of it far off, and none of the outside's fittings drawn into the cabin for a camera inside it.
+    const low = build({ low: true });
+    for (const hex of ['#c7d4e2', '#3b6aa1', '#ddd3b8', '#e6edf5']) expect(painted(low, hex), hex).toHaveLength(0);
+    const inside = build({ interior: true, door: true });
+    for (const hex of ['#c7d4e2', '#3b6aa1', '#e6edf5']) expect(painted(inside, hex), hex).toHaveLength(0);
   });
 
   it('carries the gear in a rack: its frame there empty, skis, poles and bindings then the board in it, strapped down, and all of it inside the basket the boarding keeps clear of', () => {

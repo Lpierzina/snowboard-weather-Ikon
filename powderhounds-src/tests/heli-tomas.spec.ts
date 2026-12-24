@@ -8,17 +8,19 @@ import { closestPointOnPolyline, dist, normalize, pointAlong, polylineLength, su
 import { HeliDropSim } from '../src/sim/heli-drop';
 import { GEAR_CHECKS } from '../src/sim/heli-drop-plan';
 import {
-  TOMAS, TOMAS_LINES, atCopter, gapText, newTomasRun, recordProgress, secondsBehind, tomasLineFor, tomasVerdict,
+  TOMAS, TOMAS_HUNT, TOMAS_LINES, atCopter, gapText, newTomasRun, recordProgress, secondsBehind, tomasLineFor, tomasVerdict,
 } from '../src/sim/heli-tomas';
 import { featureAhead, featureById } from '../src/sim/natural-features';
+import { REPLAY_RULES } from '../src/sim/replay-rules';
 import { clearAt, terrainAt } from '../src/sim/obstacles';
 import { headingVec } from '../src/sim/riding';
 import { withRegion } from '../src/sim/region';
 import { HELI_DROP_SEED, HELI_TOMAS_SEED, SCENARIOS, isTomasDay, scenarioKind } from '../src/sim/scenario';
 import { TITAN_DAY } from '../src/sim/titan-day';
 import { crossedHuck, lethalCliffAt, wentOver } from '../src/sim/wild-hazards';
-import { WILD_TERRAIN, wildElevation } from '../src/sim/wild-mountain';
-import { heliDebrief, heliPanel } from '../src/ui/heli-panels';
+import { LANDING_ZONES, WILD_TERRAIN, wildElevation } from '../src/sim/wild-mountain';
+import { footBriefCard, heliDebrief, heliPanel, runFacts } from '../src/ui/heli-panels';
+import { statusBar } from '../src/ui/panels';
 import { wildMinimapModel, wildMinimapText } from '../src/ui/wild-minimap';
 import { expectOk, stepFor, walkTo } from './heli-drive';
 
@@ -69,7 +71,28 @@ function chase(sim: HeliDropSim, cap: number, pop: boolean, follow = false): voi
   sim.setBrake(false);
 }
 
+/**
+ * At the foot of a lap: Moxie handed over and told the job, then played after the nearest squirrel not yet treed
+ * until she has her twenty (the test knowing where they are, as a player looking round would).
+ */
+function treeTwenty(sim: HeliDropSim, seconds = 600): void {
+  const hd = sim.hd;
+  const m = sim.state.moxie;
+  expect(stepFor(sim, 30, () => hd.hunt?.briefAt !== null && hd.hunt?.briefAt !== undefined), 'Moxie handed over at the foot').toBe(true);
+  expect(sim.state.control.owner).toBe('moxie');
+  for (let i = 0; i < 60 * seconds && hd.hunt && !hd.hunt.over; i++) {
+    const q = hd.hunt.squirrels.filter((x) => x.mode !== 'treed').sort((a, b) => dist(a.pos, m.pos) - dist(b.pos, m.pos))[0];
+    sim.setDogInput(q ? { ...normalize(sub(q.pos, m.pos)), sprint: true } : { x: 0, y: 0 });
+    sim.step(1 / 60);
+  }
+  sim.setDogInput({ x: 0, y: 0 });
+  expect(hd.hunt?.over, `${hd.hunt?.treed} treed`).toBe(true);
+  expect(hd.hunt!.treed).toBeGreaterThanOrEqual(TOMAS_HUNT.goal);
+}
+
 function boardAtValley(sim: HeliDropSim): void {
+  // Moxie's twenty first: the copter waits on them.
+  if (sim.hd.hunt?.gate && !sim.hd.hunt.over) treeTwenty(sim);
   const ok = stepFor(sim, 400, () => {
     if (sim.checkBoardPickup() === 'Walk to the helicopter') sim.setMoveTarget(sim.hd.heli.pos);
     return sim.checkBoardPickup() === null;
@@ -236,6 +259,39 @@ describe('Keep Up with Tomas: the day', () => {
     expect(run.matched.length).toBe(run.jumps.length);
   });
 
+  it("replays a trick off his jumps, which are smaller than Titan's: riding after him with A at them, the hero camera comes up", () => {
+    // The Lead after Tomas, A at every jump the HUD offers a trick off, pillows and all, as a player doing tricks does.
+    const sim = toDescent();
+    const hd = sim.hd;
+    const s = sim.state;
+    const line = TOMAS_LINES.find((l) => l.id === hd.tomas?.line)!.line;
+    const end = polylineLength(line) - 160;
+    const replays: string[] = [];
+    let trickLandings = 0;
+    let lastId = 0;
+    for (let t = 0; t < 600 && hd.stage === 'descent'; t += 1 / 60) {
+      if (hd.replay?.on) sim.skipReplay();
+      const at = closestPointOnPolyline(s.player.pos, line).along;
+      sim.setMoveInput(normalize(sub(at > end ? hd.heli.pos : pointAlong(line, at + 200), s.player.pos)));
+      sim.setBrake((s.player.ride?.speed ?? 0) > 400 || dist(s.player.pos, hd.heli.pos) < 70);
+      if (/^Jump \+ trick/.test(sim.rideAHint() ?? '') && (s.player.ride?.speed ?? 0) > 25) sim.requestRideA();
+      const before = s.player.ride?.air ? 1 : 0;
+      sim.step(1 / 60);
+      if (before && !s.player.ride?.air && s.player.ride?.lastLanding === 'clean') trickLandings++;
+      if (hd.replay && hd.replay.id !== lastId) {
+        lastId = hd.replay.id;
+        replays.push(hd.replay.what);
+      }
+    }
+    expect(hd.stage).not.toBe('descent');
+    expect(trickLandings).toBeGreaterThan(4);
+    // At least one, a trick off one of the mountain's jumps or a big air, and Tomas saw it.
+    expect(replays.length).toBeGreaterThan(0);
+    expect(replays.some((w) => / off |Big air|Off /.test(w))).toBe(true);
+    expect(hd.replays.landings).toBeGreaterThanOrEqual(replays.length);
+    expect(hd.replays.dry).toBeLessThanOrEqual(REPLAY_RULES.hero.dry);
+  });
+
   it('on the Wild Mountain too he slows only for the hero camera: a replayed landing eases him, an epic crash has him wait', () => {
     const sim = toDescent();
     const hd = sim.hd;
@@ -317,6 +373,135 @@ describe('Keep Up with Tomas: the day', () => {
     expect(heliPanel(appFor(sim))).toMatch(/ahead of him/);
   }, 60_000);
 
+  it('on the way down Moxie sticks close to the Lead, and trees a squirrel by the line when she can: it counts toward her twenty, and the riding never waits', () => {
+    const sim = toDescent();
+    const hd = sim.hd;
+    const s = sim.state;
+    const hunt = hd.hunt!;
+    const pad = LANDING_ZONES['valley-lz'].pos;
+    const line = TOMAS_LINES.find((l) => l.id === hd.tomas?.line)!.line;
+    // A few in the timber close by his line, as well as those round the pickup; none told yet, nothing treed.
+    expect(hunt.briefAt).toBeNull();
+    expect(hunt.treed).toBe(0);
+    const byLine = hunt.squirrels.filter((q) => dist(q.home, pad) > 1100);
+    expect(byLine.length).toBeGreaterThanOrEqual(10);
+    for (const q of byLine) expect(closestPointOnPolyline(q.home, line).distance).toBeLessThanOrEqual(TOMAS_HUNT.lineReach);
+    // The HUD on the way: Moxie's count, no clock yet; the Lead's minimap says she is on the way.
+    const app = appFor(sim);
+    expect(statusBar(app)).toMatch(/Moxie on the way<\/span><b id="hunt-clock">0\/20<\/b>/);
+    const view = () => ({ lead: s.player.pos, leadFacing: s.player.facing, moxie: s.moxie.pos, moxieFacing: s.moxie.facing, playing: 'lead' as const });
+    expect(wildMinimapText(wildMinimapModel(hd, view(), 1, 1.5)).join(' · ')).toMatch(/On the way · treed 0\/20/);
+    // The Lead after Tomas, flat out; Moxie on her own, watched all the way down.
+    let farthest = 0;
+    let chasing = 0;
+    let treedBy = 0;
+    const told: string[] = [];
+    const end = polylineLength(line) - 160;
+    for (let t = 0; t < 600 && hd.stage === 'descent'; t += 1 / 60) {
+      const at = closestPointOnPolyline(s.player.pos, line).along;
+      sim.setMoveInput(normalize(sub(at > end ? hd.heli.pos : pointAlong(line, at + 200), s.player.pos)));
+      sim.setBrake((s.player.ride?.speed ?? 0) > 200 || dist(s.player.pos, hd.heli.pos) < 70);
+      sim.step(1 / 60);
+      for (const e of sim.drainEvents()) if (e.kind === 'toast') told.push(e.text);
+      if (hd.stage !== 'descent' || !hd.tomas?.startedAt) continue;
+      farthest = Math.max(farthest, dist(s.moxie.pos, s.player.pos));
+      if (hunt.chase) chasing += 1 / 60;
+      if (hunt.treed > treedBy) {
+        treedBy = hunt.treed;
+        // Only ever one close by the Lead: never one she would have to cross the mountain for.
+        const up = hunt.squirrels.filter((q) => q.mode === 'treed').map((q) => dist(q.tree?.pos ?? q.pos, s.player.pos));
+        expect(Math.min(...up)).toBeLessThan(TOMAS_HUNT.leash * 1.6);
+      }
+    }
+    sim.setMoveInput({ x: 0, y: 0 });
+    sim.setBrake(false);
+    expect(hd.stage).toBe('pickup');
+    // She treed some on the way, each told as it went up, and never strayed far from the Lead's side.
+    expect(hunt.treed).toBeGreaterThanOrEqual(1);
+    expect(told.some((t) => /^Moxie treed a (white|gray|brown) squirrel · 1 of 20$/.test(t))).toBe(true);
+    expect(farthest).toBeLessThan(TOMAS_HUNT.leash * 1.5);
+    expect(chasing).toBeGreaterThan(0);
+    expect(chasing).toBeLessThan(60);
+    // The riding never waited on her: the Lead flat out behind Tomas is at the copter with him.
+    const v = tomasVerdict(hd.tomas!)!;
+    expect(v.keptUp, `${v.gap} s`).toBe(true);
+    expect(v.gap).toBeLessThan(TOMAS.keepUp / 2);
+  });
+
+  it('at the foot Moxie has a job: the player is handed her, seen from behind, and told it; twenty up trees round the pad, and the copter waits on them', () => {
+    const sim = toDescent();
+    const hd = sim.hd;
+    const s = sim.state;
+    // Planted at the drop-in: most of them round the pickup, the twentieth nearest not far off.
+    const hunt = hd.hunt!;
+    expect(hunt.gate).toBe(true);
+    expect(hunt.goal).toBe(TOMAS_HUNT.goal);
+    const pad = LANDING_ZONES['valley-lz'].pos;
+    const out = hunt.squirrels.map((q) => dist(q.pos, pad)).sort((a, b) => a - b);
+    expect(out.filter((d) => d < 1100).length).toBeGreaterThanOrEqual(30);
+    expect(out[TOMAS_HUNT.goal - 1]).toBeLessThan(850);
+    chase(sim, 200, false);
+    expect(hd.stage).toBe('pickup');
+    expect(hd.hunt).toBe(hunt);
+    const early = hunt.treed;
+    // The Lead pulls up; once stopped, the player is Moxie, behind her, and the Lead and Kai say what the job is.
+    expect(stepFor(sim, 20, () => hunt.briefAt !== null)).toBe(true);
+    expect(s.control.owner).toBe('moxie');
+    expect(s.control.camera).toBe('follow');
+    expect(s.radio.some((m) => m.from === 'Lead' && /20 squirrels up trees/.test(m.text))).toBe(true);
+    // What she treed on the way down counts, and the Lead and the card both say so.
+    if (early) {
+      expect(s.radio.some((m) => m.from === 'Lead' && m.text.includes(`${early} on the way down, ${20 - early} to go`))).toBe(true);
+      expect(footBriefCard(appFor(sim))).toContain(`(${early} treed on the way down: ${20 - early} to go)`);
+    }
+    expect(s.radio.some((m) => m.from === 'Kai' && /not lifting till Moxie has her 20/.test(m.text))).toBe(true);
+    // The card in the middle of the screen: the job and the three ways to hunt, for a few seconds.
+    const app = appFor(sim);
+    const card = footBriefCard(app);
+    expect(card).toContain('MOXIE’S JOB · 20 SQUIRRELS');
+    for (const way of ['Behind her', 'From above (2-D)', 'Her eyes']) expect(card).toContain(way);
+    expect(card).toMatch(/follow her nose to the ones under the snow/);
+    // Her camera key on whatever is in the player's hands: V on a keyboard (C turns her camera), the right stick on a pad.
+    expect(card).toMatch(/From above \(2-D\):<\/b> V: every squirrel/);
+    expect(footBriefCard({ ...app, controllerActive: true } as App)).toMatch(/click the right stick: every squirrel/);
+    const panel = heliPanel(app);
+    // The panel has her count; the job too, once the card in the middle of the screen has gone.
+    expect(panel).toMatch(/Treed <b data-hunt-treed>\d+<\/b> of 20/);
+    expect(panel).not.toContain('data-foot-brief');
+    // Her minimap: the count and the time she has taken, and no rocks to flag.
+    const view = { lead: s.player.pos, leadFacing: s.player.facing, moxie: s.moxie.pos, moxieFacing: s.moxie.facing, playing: 'moxie' as const };
+    const map = wildMinimapText(wildMinimapModel(hd, view, 1, 1.5)).join(' · ');
+    expect(map).toMatch(/\d+:\d\d · treed \d+\/20 · Lead/);
+    expect(map).not.toMatch(/flags/);
+    // Kai waits: no boarding, for her or for the Lead, until she has them; the Lead can be played meanwhile and send her.
+    expect(sim.checkBoardPickup()).toBe(`Kai lifts off once Moxie has treed 20: ${20 - hunt.treed} more to go`);
+    expect(sim.boardPickup().ok).toBe(false);
+    expect(sim.characterSwitchBlock()).toBeNull();
+    stepFor(sim, TOMAS_HUNT.brief + 1);
+    expect(footBriefCard(app)).toBe('');
+    // Then the job in a line in the panel, short enough to stay clear of her card under it.
+    expect(heliPanel(app)).toMatch(/data-foot-brief><b>Moxie’s job:<\/b> 20 up trees for the next ride\. V: behind her, from above \(2-D\), her eyes\./);
+    treeTwenty(sim);
+    expect(s.radio.some((m) => m.from === 'Lead' && /That’s 20, Moxie! Good dog. Back to the copter/.test(m.text))).toBe(true);
+    // Played, she boards them by running to the door.
+    const m = s.moxie;
+    const ran = stepFor(sim, 120, () => {
+      sim.setDogInput({ ...normalize(sub(hd.heli.pos, m.pos)), sprint: true });
+      return hd.stage === 'complete';
+    });
+    sim.setDogInput({ x: 0, y: 0 });
+    expect(ran).toBe(true);
+    // The lap's verdict is the one shown, with her twenty beside it.
+    const run = hd.runs[0];
+    expect(hd.completion?.title).toBe('YOU BEAT TOMAS DOWN!');
+    expect(run.foot?.treed).toBeGreaterThanOrEqual(20);
+    expect(run.hunt).toBeUndefined();
+    expect(runFacts(run)).toMatch(/Moxie at the pickup<\/dt><dd><b>\d+<\/b> treed in \d+:\d\d/);
+    expect(stepFor(sim, 120, () => sim.checkContinue() === null)).toBe(true);
+    expectOk(sim.continueFromCompletion(), 'on from the lap');
+    expect(hd.hunt).toBeNull();
+  }, 120_000);
+
   it('three laps on his tail, hitting his jumps after him: he never slows for them, the Lead keeps up, and the day is laps kept up', () => {
     const sim = toDescent();
     const hd = sim.hd;
@@ -394,6 +579,9 @@ describe('Keep Up with Tomas: the day', () => {
       // Still Moxie, the lap can be ended from here: the Lead's last steps to the door are not hers to walk, so the
       // Lead where the riding stopped them is at the aircraft, and boarding is offered once it is down and waiting.
       expect(sim.state.control.owner).toBe('moxie');
+      // Her twenty at the foot first: until then Kai waits.
+      expect(sim.checkBoardPickup()).toMatch(/Moxie has treed 20/);
+      treeTwenty(sim);
       expect(stepFor(sim, 120, () => sim.checkBoardPickup() === null)).toBe(true);
       expect(heliPanel(appFor(sim))).not.toContain('Walk to the helicopter');
       expectOk(sim.boardPickup(), `board for the flight, played as Moxie, lap ${lap}`);
