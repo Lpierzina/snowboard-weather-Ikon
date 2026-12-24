@@ -87,6 +87,7 @@ import { FlightEase } from './chase/flight-ease';
 import { FigureBatch } from './chase/rider-mesh';
 import { squirrelMesh } from './chase/squirrel-mesh';
 import { drawnCraft } from '../sim/heli-drop';
+import { POINT } from '../sim/point-rescue';
 import type { Chase, ChaseFrame, ChaseRegion, ChaseStats, DrawnLayer } from './chase';
 import { groupAwareness, groupFrame, groupRiders, type NearbyRider } from './chase/group';
 import { SKI_SPEED_SNOW, SpeedSnow } from './speed-snow';
@@ -676,6 +677,9 @@ export class WorldScene extends Phaser.Scene {
   /** What the goggles or her nose have picked out, looked for again a few times a second, and when it was last. */
   private lensMarks: GoggleMark[] = [];
   private senseMarks: SenseMark[] = [];
+  /** The scent of someone under the snow a moment ago, eased, so her view can say warmer or colder. */
+  private scentWas: number | null = null;
+  private scentTrend = 0;
   private lensGuides: SenseMark[] = [];
   private marksAt = -Infinity;
   /** The forecast of a landing off a lip at a speed, kept: the same jump at the same speed lands the same way. */
@@ -7175,12 +7179,38 @@ export class WorldScene extends Phaser.Scene {
     }
     const m = s.moxie;
     const hunt = hd?.hunt;
-    const victims = hd?.point?.victims ?? [];
+    const point = hd?.point;
+    const victims = point?.victims ?? [];
+    // What her ears have, as the rules give it: a bearing, never a place.
+    const ears = this.app.heli?.moxieEars() ?? null;
+    const call = point?.phase === 'rescue' ? point.sense.heard : null;
+    const heard = ears ? {
+      toward: ears.toward,
+      loud: call ? call.loud * (1 - call.age / POINT.hear.hold * 0.6) : 0.6,
+      word: ears.on === 'squirrel' ? 'Chirp' : call?.kind === 'whistle' ? 'Whistle' : call?.kind === 'radio' ? 'Radio' : 'A shout',
+    } : null;
+    // And her nose, on a search: how strong, and a bearing once it is strong enough; warmer or colder as she goes.
+    const sense = point?.phase === 'rescue' ? point.sense : null;
+    const dt = Math.min(0.1, this.game.loop.delta / 1000);
+    if (sense && sense.scent > 0) {
+      if (this.scentWas !== null && dt > 0) this.scentTrend += ((sense.scent - this.scentWas) / dt - this.scentTrend) * Math.min(1, dt * 1.5);
+      this.scentWas = sense.scent;
+    } else {
+      this.scentWas = null;
+      this.scentTrend = 0;
+    }
+    const d = s.control.moxie;
     this.senseMarks = dogSense({
       at: m.pos,
-      squirrels: (hunt?.squirrels ?? []).filter((q) => q.mode !== 'tunnel').map((q) => ({ id: q.id, pos: q.pos, treed: q.mode === 'treed', height: q.tree ? 40 * q.up * q.climbed : Math.max(0, q.height) })),
+      squirrels: (hunt?.squirrels ?? []).filter((q) => q.mode !== 'tunnel').map((q) => ({
+        id: q.id, pos: q.pos, treed: q.mode === 'treed', height: q.tree ? 40 * q.up * q.climbed : Math.max(0, q.height),
+        running: q.mode === 'flee' || q.mode === 'to-tree', goal: q.mode === 'to-tree' && q.tree ? q.tree.pos : q.goal,
+      })),
       victims: victims.filter((v) => v.status === 'buried' && !v.car).map((v) => ({ id: v.id, pos: v.pos, showing: !!v.tell, name: v.name })),
       lead: s.player.pos, tomas, bottom,
+      facing: s.control.owner === 'moxie' ? { x: Math.cos(d.heading), y: Math.sin(d.heading) } : m.facing,
+      heard,
+      scent: sense ? { strength: sense.scent, toward: sense.toward, under: sense.under, trend: this.scentTrend } : null,
     });
   }
 

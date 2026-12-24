@@ -78,7 +78,7 @@ export const CALL_COLOUR: Record<JumpCall, string> = {
   trick: '#7fd6ff',
 };
 const HAZARD_COLOUR = { well: '#ffb347', downfall: '#ffd04a', cliff: '#ff4a4a', line: '#ff7a3a' } as const;
-const SENSE_COLOUR: Record<SenseKind, string> = { squirrel: '#ffb347', victim: '#ff6aa8', lead: '#7fd6ff', tomas: '#9df0b0', bottom: '#ffffff' };
+const SENSE_COLOUR: Record<SenseKind, string> = { squirrel: '#ffb347', victim: '#ff6aa8', lead: '#7fd6ff', tomas: '#9df0b0', bottom: '#ffffff', sound: '#c9b8ff', scent: '#ff8fbf' };
 
 export interface Projected { x: number; y: number; visible: boolean; depth: number }
 export type Project = (x: number, y: number, h: number) => Projected;
@@ -314,47 +314,196 @@ export function drawGoggles(c: CanvasRenderingContext2D, f: LensFrame, marks: re
 
 /**
  * Moxie's eyes: her nose at the bottom of the picture, a squirrel or someone in the snow ringed where she has them,
- * however far, and her people and the bottom pointed at from the edge when they are not in sight.
+ * however far, the squirrel to go after ringed brightest with where it is running to, and her people and the bottom
+ * pointed at from the edge when they are not in sight. What she hears comes in as waves from its bearing, and the
+ * scent of someone under the snow warms her view, lies out across the snow as a plume once it has a bearing, and
+ * says "dig" when she is right over them.
  */
 export function drawDogEyes(c: CanvasRenderingContext2D, f: LensFrame, all: readonly SenseMark[], fade: number): void {
   taken.length = 0;
   const { width: w, height: h } = f;
   const size = Math.round(12 * f.scale);
+  const scent = all.find((m) => m.kind === 'scent');
+  // A scent of someone under the snow warms the edges of her view, the stronger the warmer, before anything else.
+  if (scent) drawWarmth(c, f, scent, fade);
   const marks = all.filter((m) => m.kind === 'squirrel' || m.kind === 'victim');
-  const guides = all.filter((m) => m.kind !== 'squirrel' && m.kind !== 'victim');
-  for (const m of marks) {
-    const colour = SENSE_COLOUR[m.kind];
-    const p = f.project(m.x, m.y, m.over);
-    c.strokeStyle = colour;
-    c.fillStyle = colour;
-    const sniff = f.reduced ? 1 : 0.75 + 0.25 * Math.sin(f.time * 5 + m.far * 0.01);
-    if (p.visible && p.depth > 0) {
-      const near = clamp(1 - m.far / 900, 0.3, 1);
-      c.globalAlpha = fade * (m.treed ? 0.45 : 0.6 + 0.4 * near) * sniff;
-      // Her nose has it: a scent ring where it is, a smaller one inside for one still on the move.
-      const r = (7 + 9 * near) * f.scale;
-      c.lineWidth = 2 * f.scale;
-      c.beginPath();
-      c.arc(p.x, p.y, r, 0, Math.PI * 2);
-      c.stroke();
-      if (!m.treed) {
-        c.beginPath();
-        c.arc(p.x, p.y, r * 0.35, 0, Math.PI * 2);
-        c.fill();
-      }
-      if (m.kind === 'victim' || m.far < 260) label(c, `${m.label} · ${senseMetres(m.far)}`, p.x, p.y - r - 3 * f.scale, colour, size);
-      continue;
-    }
-    // Out of sight: pointed at from the edge of her view, a squirrel only while it is near enough to go after.
-    if (m.kind === 'squirrel' && (m.treed || m.far > 420)) continue;
-    const e = edgePointer(p, w, h, 0.36);
-    c.globalAlpha = fade * 0.85;
-    chevron(c, e.x, e.y, e.angle, 9 * f.scale);
-    if (m.kind === 'victim') label(c, `${m.label} · ${senseMetres(m.far)}`, e.x - Math.cos(e.angle) * 18 * f.scale, e.y - Math.sin(e.angle) * 14 * f.scale, colour, size);
-  }
+  const guides = all.filter((m) => m.kind === 'lead' || m.kind === 'tomas' || m.kind === 'bottom');
+  // The one to go after is drawn last, over the rest.
+  const best = marks.find((m) => m.best);
+  for (const m of marks) if (m !== best) drawScented(c, f, m, fade, size);
+  if (best) drawScented(c, f, best, fade, size);
+  if (scent) drawPlume(c, f, scent, fade, size);
+  const sound = all.find((m) => m.kind === 'sound');
+  if (sound) drawHeard(c, f, sound, fade, size);
   c.globalAlpha = 1;
   drawGuides(c, f, guides, fade, 0.42);
   drawNose(c, w, h, f.time, f.reduced);
+}
+
+/** A squirrel or someone in the snow: ringed where her nose has them, or pointed at from the edge when out of sight. */
+function drawScented(c: CanvasRenderingContext2D, f: LensFrame, m: SenseMark, fade: number, size: number): void {
+  const { width: w, height: h } = f;
+  const colour = SENSE_COLOUR[m.kind];
+  const p = f.project(m.x, m.y, m.over);
+  c.strokeStyle = colour;
+  c.fillStyle = colour;
+  const sniff = f.reduced ? 1 : 0.75 + 0.25 * Math.sin(f.time * 5 + m.far * 0.01);
+  if (p.visible && p.depth > 0) {
+    const near = clamp(1 - m.far / 900, 0.3, 1);
+    c.globalAlpha = fade * (m.treed ? 0.45 : m.best ? 1 : 0.6 + 0.4 * near) * sniff;
+    // Her nose has it: a scent ring where it is, a smaller one inside for one still on the move.
+    const r = (7 + 9 * near) * f.scale;
+    c.lineWidth = (m.best ? 3 : 2) * f.scale;
+    c.beginPath();
+    c.arc(p.x, p.y, r, 0, Math.PI * 2);
+    c.stroke();
+    if (!m.treed) {
+      c.beginPath();
+      c.arc(p.x, p.y, r * 0.35, 0, Math.PI * 2);
+      c.fill();
+    }
+    if (m.best) {
+      // The one to go after: a second ring breathing out from the first, and where it is running to.
+      const k = f.reduced ? 0.5 : (f.time * 0.9) % 1;
+      c.globalAlpha = fade * (1 - k) * 0.8;
+      c.lineWidth = 1.5 * f.scale;
+      c.beginPath();
+      c.arc(p.x, p.y, r * (1.25 + 0.7 * k), 0, Math.PI * 2);
+      c.stroke();
+      if (m.run) drawRun(c, f, p, m.run, colour, fade);
+    }
+    if (m.kind === 'victim' || m.best || m.far < 260) label(c, `${m.label} · ${senseMetres(m.far)}`, p.x, p.y - r - 3 * f.scale, colour, size);
+    return;
+  }
+  // Out of sight: the one to go after is always pointed at, however far; another squirrel only while it is near enough.
+  if (m.kind === 'squirrel' && !m.best && (m.treed || m.far > 420)) return;
+  const e = edgePointer(p, w, h, 0.36);
+  c.globalAlpha = fade * (m.best ? 0.95 : 0.85);
+  chevron(c, e.x, e.y, e.angle, (m.best ? 11 : 9) * f.scale);
+  if (m.kind === 'victim' || m.best) label(c, `${m.label} · ${senseMetres(m.far)}`, e.x - Math.cos(e.angle) * 18 * f.scale, e.y - Math.sin(e.angle) * 14 * f.scale, colour, size);
+}
+
+/** A running squirrel's line: dashes from it to where it is making for, and a small tree there if it is the foot of one. */
+function drawRun(c: CanvasRenderingContext2D, f: LensFrame, from: Projected, to: { x: number; y: number }, colour: string, fade: number): void {
+  const q = f.project(to.x, to.y, 0);
+  if (q.depth <= 0) return;
+  c.save();
+  c.globalAlpha = fade * 0.7;
+  c.strokeStyle = colour;
+  c.lineWidth = 1.5 * f.scale;
+  c.setLineDash([5 * f.scale, 5 * f.scale]);
+  c.lineDashOffset = f.reduced ? 0 : -f.time * 20 * f.scale;
+  c.beginPath();
+  c.moveTo(from.x, from.y);
+  c.lineTo(q.x, q.y);
+  c.stroke();
+  c.setLineDash([]);
+  const s = 6 * f.scale;
+  c.beginPath();
+  c.moveTo(q.x, q.y - s * 1.6);
+  c.lineTo(q.x + s, q.y);
+  c.lineTo(q.x - s, q.y);
+  c.closePath();
+  c.stroke();
+  c.restore();
+}
+
+/**
+ * What she hears: waves coming in from its bearing. In sight, they ripple out from that way on the snow; out of
+ * sight, from the edge of her view. Only the bearing is known, so they are drawn out along it, never on the place.
+ */
+function drawHeard(c: CanvasRenderingContext2D, f: LensFrame, m: SenseMark, fade: number, size: number): void {
+  const { width: w, height: h } = f;
+  const colour = SENSE_COLOUR.sound;
+  const p = f.project(m.x, m.y, m.over);
+  const inSight = p.visible && p.depth > 0;
+  const e = inSight ? { x: p.x, y: p.y, angle: Math.atan2(p.y - h * 0.9, p.x - w / 2) } : edgePointer(p, w, h, 0.4);
+  const loud = m.strength ?? 0.5;
+  c.save();
+  c.strokeStyle = colour;
+  c.lineWidth = 2 * f.scale;
+  // Three arcs facing her, moving in toward her one after another.
+  for (let i = 0; i < 3; i++) {
+    const k = f.reduced ? i / 3 : (f.time * 1.3 + i / 3) % 1;
+    const r = (10 + 22 * (1 - k)) * f.scale;
+    c.globalAlpha = fade * (0.35 + 0.6 * loud) * Math.sin(k * Math.PI);
+    c.beginPath();
+    c.arc(e.x + Math.cos(e.angle) * 26 * f.scale, e.y + Math.sin(e.angle) * 26 * f.scale, r, e.angle + Math.PI - 0.7, e.angle + Math.PI + 0.7);
+    c.stroke();
+  }
+  c.globalAlpha = fade * 0.9;
+  label(c, m.label, e.x - Math.cos(e.angle) * 14 * f.scale, e.y - Math.sin(e.angle) * 10 * f.scale, colour, size);
+  c.restore();
+}
+
+/** The edges of her view warming with the scent of someone under the snow: faint, a blush; strong, a glow. */
+function drawWarmth(c: CanvasRenderingContext2D, f: LensFrame, m: SenseMark, fade: number): void {
+  const { width: w, height: h } = f;
+  const strength = m.strength ?? 0;
+  const beat = f.reduced ? 1 : 0.85 + 0.15 * Math.sin(f.time * (m.dig ? 9 : 3));
+  const g = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.7);
+  g.addColorStop(0, 'rgba(255,120,170,0)');
+  g.addColorStop(1, `rgba(255,120,170,${(0.32 * strength * beat * fade).toFixed(3)})`);
+  c.fillStyle = g;
+  c.fillRect(0, 0, w, h);
+}
+
+/**
+ * The scent itself, once it is strong enough to have a bearing: a drifting plume of it lying out across the snow
+ * that way, and the words for it; right over them, a ring at her feet and "dig".
+ */
+function drawPlume(c: CanvasRenderingContext2D, f: LensFrame, m: SenseMark, fade: number, size: number): void {
+  const { width: w, height: h } = f;
+  const colour = SENSE_COLOUR.scent;
+  const strength = m.strength ?? 0;
+  c.save();
+  c.fillStyle = colour;
+  c.strokeStyle = colour;
+  if (m.dig) {
+    const k = f.reduced ? 0.5 : (f.time * 1.6) % 1;
+    c.globalAlpha = fade * (1 - k);
+    c.lineWidth = 3 * f.scale;
+    c.beginPath();
+    c.ellipse(w / 2, h * 0.86, (40 + 60 * k) * f.scale, (12 + 18 * k) * f.scale, 0, 0, Math.PI * 2);
+    c.stroke();
+    c.globalAlpha = fade;
+    label(c, m.label, w / 2, h * 0.72, colour, Math.round(size * 1.4));
+    c.restore();
+    return;
+  }
+  if (m.run) {
+    // From near her out along the bearing, the plume wavering as the air moves it.
+    const bx = m.run.x, by = m.run.y;
+    const at = { x: m.x - bx * m.far, y: m.y - by * m.far };
+    let shown: Projected | null = null;
+    for (let i = 0; i < 9; i++) {
+      const d = 24 + i * (m.far / 8);
+      const sway = (f.reduced ? 0 : Math.sin(f.time * 2.2 - i * 0.8)) * (4 + i * 2.4);
+      const q = f.project(at.x + bx * d - by * sway, at.y + by * d + bx * sway, 2);
+      if (!q.visible || q.depth <= 0) continue;
+      c.globalAlpha = fade * (0.25 + 0.6 * strength) * (1 - i / 11);
+      c.beginPath();
+      c.arc(q.x, q.y, (3 + 5 * strength) * f.scale * (1 - i / 14), 0, Math.PI * 2);
+      c.fill();
+      shown = q;
+    }
+    const end = f.project(m.x, m.y, 0);
+    if (shown && end.visible && end.depth > 0) {
+      c.globalAlpha = fade;
+      label(c, m.label, end.x, end.y - 12 * f.scale, colour, size);
+    } else {
+      // Behind her or off to one side: the bearing pointed at from the edge of her view.
+      const e = edgePointer(end, w, h, 0.34);
+      c.globalAlpha = fade * 0.9;
+      chevron(c, e.x, e.y, e.angle, 10 * f.scale);
+      label(c, m.label, e.x - Math.cos(e.angle) * 18 * f.scale, e.y - Math.sin(e.angle) * 14 * f.scale, colour, size);
+    }
+  } else {
+    // Only there, no bearing yet: said low on her view, over her nose.
+    c.globalAlpha = fade * (0.5 + 0.5 * strength);
+    label(c, m.label, w / 2, h * 0.76, colour, size);
+  }
+  c.restore();
 }
 
 /** Moxie's muzzle at the bottom of her view: soft, out of focus, the black nose at its tip twitching as she sniffs. */

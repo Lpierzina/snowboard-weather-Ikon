@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EYES, blendAngle, easeLook, eyeShot, gradeAlong } from '../src/game/chase/eyes';
 import { GOGGLE_SCAN, JUMP_WORDS, callJump, goggleMarks, inCone } from '../src/game/chase/goggle-marks';
 import { DOG_SENSE, dogSense, senseMetres } from '../src/game/chase/dog-sense';
-import { BARE_EYES, bareEyes, bareEyesLook, easeBareEyes, edgePointer, placeLabel } from '../src/game/chase/goggle-view';
+import { BARE_EYES, bareEyes, bareEyesLook, drawDogEyes, easeBareEyes, edgePointer, placeLabel, type LensFrame } from '../src/game/chase/goggle-view';
 import { GOGGLES_MODES, lensView, nextGoggles, LENS_TINTS } from '../src/game/characters/appearance';
 import type { NaturalFeature } from '../src/sim/natural-features';
 import type { RegionDebris } from '../src/sim/region';
@@ -215,6 +215,106 @@ describe("First-Person: what Moxie's nose has", () => {
     expect(dogSense({ at: { x: 0, y: 0 }, squirrels: [], victims: [], lead: { x: 3, y: 0 }, tomas: null, bottom: null })).toEqual([]);
     expect(senseMetres(50)).toBe('10 m');
     expect(senseMetres(2591)).toBe('520 m');
+  });
+});
+
+describe("First-Person: Moxie's nose and ears, better at finding", () => {
+  const at = { x: 0, y: 0 };
+  const none = { victims: [], lead: null, tomas: null, bottom: null };
+  const q = (id: number, x: number, y: number, more: { treed?: boolean; running?: boolean; goal?: { x: number; y: number } } = {}) =>
+    ({ id, pos: { x, y }, treed: !!more.treed, height: 0, running: more.running, goal: more.goal ?? null });
+
+  it('picks the squirrel to go after: the nearest on the snow, one ahead of her before one a little nearer behind', () => {
+    const marks = dogSense({ at, ...none, facing: { x: 1, y: 0 }, squirrels: [q(1, -100, 0), q(2, 130, 0), q(3, 60, 0, { treed: true })] });
+    const best = marks.filter((m) => m.best);
+    expect(best.map((m) => m.key)).toEqual(['sq:2']);
+    expect(marks[0].key).toBe('sq:2');
+    // Facing the other way it is the other one.
+    expect(dogSense({ at, ...none, facing: { x: -1, y: 0 }, squirrels: [q(1, -100, 0), q(2, 130, 0)] }).find((m) => m.best)?.key).toBe('sq:1');
+    // Never one up a tree, and none at all when every one is treed.
+    expect(dogSense({ at, ...none, squirrels: [q(3, 60, 0, { treed: true })] }).some((m) => m.best)).toBe(false);
+  });
+
+  it("always has the one to go after, however far: a squirrel past her nose's reach is still pointed at", () => {
+    const marks = dogSense({ at, ...none, squirrels: [q(1, 0, DOG_SENSE.reach.squirrel + 900), q(2, 0, 120, { treed: true })] });
+    const best = marks.find((m) => m.best);
+    expect(best?.key).toBe('sq:1');
+    expect(best!.far).toBe(DOG_SENSE.reach.squirrel + 900);
+  });
+
+  it('shows where the one she is after is running to, and only while it runs', () => {
+    const running = dogSense({ at, ...none, squirrels: [q(1, 100, 0, { running: true, goal: { x: 180, y: 40 } })] });
+    expect(running[0].run).toEqual({ x: 180, y: 40 });
+    const sitting = dogSense({ at, ...none, squirrels: [q(1, 100, 0, { goal: { x: 180, y: 40 } })] });
+    expect(sitting[0].run).toBeNull();
+  });
+
+  it('marks a sound on its bearing only, a set way out along it, never where it came from', () => {
+    const marks = dogSense({ at, ...none, squirrels: [], heard: { toward: { x: 0, y: -1 }, loud: 0.7, word: 'Whistle' } });
+    const sound = marks.find((m) => m.kind === 'sound')!;
+    expect(sound.x).toBeCloseTo(0, 6);
+    expect(sound.y).toBeCloseTo(-DOG_SENSE.bearing.sound, 6);
+    expect(sound.strength).toBeCloseTo(0.7, 6);
+    expect(sound.label).toBe('Whistle');
+    expect(dogSense({ at, ...none, squirrels: [], heard: null }).some((m) => m.kind === 'sound')).toBe(false);
+    expect(dogSense({ at, ...none, squirrels: [], heard: { toward: { x: 1, y: 0 }, loud: 0, word: 'Chirp' } }).some((m) => m.kind === 'sound')).toBe(false);
+  });
+
+  it('warms to a scent: nothing when faint, a bearing once the rules give one, warmer or colder, and dig right over them', () => {
+    const scent = (strength: number, toward: { x: number; y: number } | null, trend = 0, under = false) =>
+      dogSense({ at, ...none, squirrels: [], scent: { strength, toward, under, trend } }).find((m) => m.kind === 'scent');
+    expect(scent(DOG_SENSE.faint / 2, null)).toBeUndefined();
+    const vague = scent(0.2, null)!;
+    expect([vague.x, vague.y, vague.label]).toEqual([0, 0, 'Scent']);
+    const bearing = scent(0.5, { x: 1, y: 0 }, 0.05)!;
+    // Out along the bearing a set way: the rules give a direction, not a place.
+    expect(bearing.x).toBeCloseTo(DOG_SENSE.bearing.scent, 6);
+    expect(bearing.run).toEqual({ x: 1, y: 0 });
+    expect(bearing.label).toBe('Scent · warmer');
+    expect(scent(0.5, { x: 1, y: 0 }, -0.05)!.label).toBe('Scent · colder');
+    expect(scent(0.5, { x: 1, y: 0 }, DOG_SENSE.steady / 2)!.label).toBe('Scent');
+    const over = scent(0.9, { x: 1, y: 0 }, 0, true)!;
+    expect(over.dig).toBe(true);
+    expect([over.x, over.y]).toEqual([0, 0]);
+    expect(over.label).toMatch(/dig/);
+  });
+
+  it('draws all of it, in sight and out of it, without a throw, and the one to go after gets more than the rest', () => {
+    let arcs = 0;
+    let fills = 0;
+    const target: Record<string, unknown> = {};
+    const c = new Proxy(target, {
+      get(t, key: string) {
+        if (key in t) return t[key];
+        if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop: () => {} });
+        if (key === 'measureText') return (text: string) => ({ width: text.length * 6 });
+        if (key === 'arc') return () => { arcs++; };
+        if (key === 'fill') return () => { fills++; };
+        return () => {};
+      },
+      set(t, key: string, value) { t[key] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    // Looking north (-y): ahead is in sight, behind is not.
+    const frame: LensFrame = {
+      width: 800, height: 500, scale: 1, time: 3.2, reduced: false,
+      project: (x, y, h) => ({ x: 400 + x * 2, y: 250 - h * 2 + Math.max(0, 300 + y) * 0.2, visible: y < 0 && Math.abs(x) < 200, depth: -y }),
+    };
+    const draw = (marks: ReturnType<typeof dogSense>): number => {
+      arcs = 0;
+      drawDogEyes(c, frame, marks, 1);
+      return arcs;
+    };
+    const plain = draw(dogSense({ at, ...none, squirrels: [q(1, 10, -150)] }));
+    expect(draw(dogSense({ at, ...none, squirrels: [q(1, 10, -150, { treed: true })] }))).toBeLessThan(plain);
+    for (const y of [-150, 150]) {
+      expect(() => draw(dogSense({
+        at, ...none, lead: { x: 0, y: 500 }, squirrels: [q(1, 10, y, { running: true, goal: { x: 40, y: y - 60 } }), q(2, -20, y * 2)],
+        heard: { toward: { x: 0, y: Math.sign(y) }, loud: 0.6, word: 'Chirp' },
+        scent: { strength: 0.6, toward: { x: 0, y: Math.sign(y) }, under: false, trend: 0.1 },
+      }))).not.toThrow();
+    }
+    expect(() => draw(dogSense({ at, ...none, squirrels: [], scent: { strength: 1, toward: null, under: true, trend: 0 } }))).not.toThrow();
+    expect(fills).toBeGreaterThan(0);
   });
 });
 
