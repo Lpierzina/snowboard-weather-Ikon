@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EYES, blendAngle, easeLook, eyeShot, gradeAlong } from '../src/game/chase/eyes';
+import { FIGURE } from '../src/game/figure-scale';
 import { GOGGLE_SCAN, JUMP_WORDS, callJump, goggleMarks, inCone } from '../src/game/chase/goggle-marks';
 import { DOG_SENSE, dogSense, senseMetres } from '../src/game/chase/dog-sense';
 import { BARE_EYES, bareEyes, bareEyesLook, drawDogEyes, easeBareEyes, edgePointer, placeLabel, type LensFrame } from '../src/game/chase/goggle-view';
@@ -26,6 +27,13 @@ describe('First-Person: the eyes', () => {
     expect(shot.forward[0]).toBeGreaterThan(0.95);
     expect(shot.forward[2]).toBeLessThan(0);
     expect(shot.roll).toBe(0);
+  });
+
+  it("has the Lead's eyes a fifth higher than they first were, upright and in a tuck", () => {
+    // A play-test on a phone found the view too low at 31 and 21 (follow-size units): they are raised by a fifth.
+    expect(EYES.lead.stand).toBeGreaterThanOrEqual(31 * FIGURE.follow * 1.19);
+    expect(EYES.lead.tuck).toBeGreaterThanOrEqual(21 * FIGURE.follow * 1.19);
+    expect(EYES.lead.tuck).toBeLessThan(EYES.lead.stand);
   });
 
   it('comes down in a tuck, rises in the air, and is never under the snow', () => {
