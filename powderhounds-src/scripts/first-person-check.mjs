@@ -89,9 +89,12 @@ await page.waitForTimeout(500);
 const riding = await chase();
 console.log(JSON.stringify({ riding, speed: await fixture(() => window.__powderhoundsFixture.state.player.ride?.speed) }));
 await shot('fp02-lead-first-riding');
-const lens = await fixture(() => ({ view: window.__powderhounds.eyes?.view, tint: getComputedStyle(document.querySelector('.eyes-tint')).display, hud: document.querySelector('.hud').className }));
+const lens = await fixture(() => ({ view: window.__powderhounds.eyes?.view, tips: window.__powderhounds.eyes?.tips, gear: window.__powderhoundsFixture.state.player.gear, tint: getComputedStyle(document.querySelector('.eyes-tint')).display, hud: document.querySelector('.hud').className }));
 console.log(JSON.stringify({ lens }));
 assert.equal(lens.view, 'goggles', 'through the goggles');
+// On skis (the default), the Lead sees two ski tips at the foot of the view, not a board.
+assert.equal(lens.gear, 'ski', 'riding on skis');
+assert.equal(lens.tips, 'ski', 'the ski tips are drawn at the foot of the view');
 assert.equal(lens.tint, 'block', 'the lens colour is over the picture');
 assert.match(lens.hud, /hud--eyes/, 'the HUD steps back');
 

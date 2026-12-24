@@ -3,7 +3,7 @@ import { EYES, blendAngle, easeLook, eyeShot, gradeAlong } from '../src/game/cha
 import { FIGURE } from '../src/game/figure-scale';
 import { GOGGLE_SCAN, JUMP_WORDS, callJump, goggleMarks, inCone } from '../src/game/chase/goggle-marks';
 import { DOG_SENSE, dogSense, senseMetres } from '../src/game/chase/dog-sense';
-import { BARE_EYES, bareEyes, bareEyesLook, drawDogEyes, easeBareEyes, edgePointer, placeLabel, type LensFrame } from '../src/game/chase/goggle-view';
+import { BARE_EYES, BRIDGE, TIPS, bareEyes, bareEyesLook, drawDogEyes, drawTips, easeBareEyes, edgePointer, placeLabel, tipsLayout, type LensFrame } from '../src/game/chase/goggle-view';
 import { GOGGLES_MODES, lensView, nextGoggles, LENS_TINTS } from '../src/game/characters/appearance';
 import type { NaturalFeature } from '../src/sim/natural-features';
 import type { RegionDebris } from '../src/sim/region';
@@ -378,5 +378,109 @@ describe('The lens: pointers and words', () => {
     const second = placeLabel(80, 14, 110, 200);
     expect(first).toBe(200);
     expect(second).toBeLessThanOrEqual(200 - 14);
+  });
+});
+
+describe("First-Person: the Lead's own skis or board", () => {
+  const still = { lean: 0, tuck: 0, air: 0, speed: 0 };
+  // Phones held upright and on their side, and a desktop window.
+  const screens: [number, number][] = [[412, 915], [915, 412], [1280, 720]];
+
+  it('shows two ski tips with skis on, one each side of the middle, a boot apart and closing toward their tips', () => {
+    for (const [w, h] of screens) {
+      const skis = tipsLayout(w, h, { gear: 'ski', ...still });
+      expect(skis).toHaveLength(2);
+      const [left, right] = skis;
+      expect(left.base.x).toBeLessThan(w / 2);
+      expect(right.base.x).toBeGreaterThan(w / 2);
+      expect(left.tip.x).toBeLessThan(w / 2);
+      expect(right.tip.x).toBeGreaterThan(w / 2);
+      // They close in toward the tips, and the tips are narrower than where the skis leave the view.
+      expect(right.tip.x - left.tip.x).toBeLessThan(right.base.x - left.base.x);
+      for (const ski of skis) {
+        expect(ski.tip.half).toBeLessThan(ski.base.half);
+        // Up from the foot of the view, by the same share of the short side however the phone is held.
+        expect(ski.base.y).toBeGreaterThanOrEqual(h);
+        expect((h - ski.tip.y) / Math.min(w, h)).toBeCloseTo(TIPS.ski.up, 5);
+      }
+    }
+  });
+
+  it('shows one board, across the foot of the view, its nose up to one side, with a board on', () => {
+    for (const [w, h] of screens) {
+      const board = tipsLayout(w, h, { gear: 'board', ...still });
+      expect(board).toHaveLength(1);
+      const [deck] = board;
+      // Regular: the tail off to the right, the nose up on the left; goofy the other way round.
+      expect(deck.base.x).toBeGreaterThan(w / 2);
+      expect(deck.tip.x).toBeLessThan(w / 2);
+      expect(deck.tip.y).toBeLessThan(h);
+      const goofy = tipsLayout(w, h, { gear: 'board', ...still, goofy: true })[0];
+      expect(goofy.tip.x).toBeGreaterThan(w / 2);
+      // A board is wider than a ski.
+      expect(deck.tip.half).toBeGreaterThan(tipsLayout(w, h, { gear: 'ski', ...still })[0].tip.half);
+    }
+  });
+
+  it('reaches the tips up past the nose bridge, so the bridge cannot be taken for a board nose', () => {
+    for (const [w, h] of screens) {
+      const bridgeTop = h - BRIDGE.high * Math.min(w, h);
+      // The bridge is a low bump at the foot of the lens: on an upright phone it rises less than 3% of the height.
+      if (h > w) expect(bridgeTop).toBeGreaterThan(h * 0.97);
+      for (const ski of tipsLayout(w, h, { gear: 'ski', ...still })) expect(ski.tip.y).toBeLessThan(bridgeTop - 0.1 * Math.min(w, h));
+      // The skis stand either side of it.
+      const [left, right] = tipsLayout(w, h, { gear: 'ski', ...still });
+      expect(left.base.x + left.base.half).toBeLessThan(w / 2);
+      expect(right.base.x - right.base.half).toBeGreaterThan(w / 2);
+    }
+  });
+
+  it('moves the tips with the ride: up in a tuck and in the air, across the view in a carve with the inside ski leading', () => {
+    const [w, h] = [412, 915];
+    const at = (input: Partial<Parameters<typeof tipsLayout>[2]>) => tipsLayout(w, h, { gear: 'ski', ...still, ...input });
+    const stand = at({});
+    expect(at({ tuck: 1 })[0].tip.y).toBeLessThan(stand[0].tip.y);
+    expect(at({ air: TIPS.airFull })[0].tip.y).toBeLessThan(stand[0].tip.y);
+    // Leaning right: the eyes look into the turn, so the tips swing left, and the right (inside) ski leads.
+    const right = at({ lean: 1 });
+    expect(right[0].tip.x).toBeLessThan(stand[0].tip.x);
+    expect(right[1].tip.x).toBeLessThan(stand[1].tip.x);
+    expect(right[1].tip.y).toBeLessThan(right[0].tip.y);
+    // Even leaning all the way over, the skis do not cross.
+    for (const lean of [-1, 1]) {
+      const [l, r] = at({ lean, tuck: 1 });
+      expect(r.tip.x - r.tip.half).toBeGreaterThan(l.tip.x + l.tip.half);
+    }
+    // Fast, they chatter a little; with reduced motion they hold still.
+    const fast = { speed: TIPS.chatterFrom + 200 };
+    expect(tipsLayout(w, h, { gear: 'ski', ...still, ...fast }, 0.37, true)[0].tip.y).toBe(stand[0].tip.y);
+  });
+
+  it('draws skis and a board without a throw, and takes the lens colour over them with the goggles down', () => {
+    const calls: string[] = [];
+    const target: Record<string, unknown> = {};
+    const c = new Proxy(target, {
+      get(t, key: string) {
+        if (key in t) return t[key];
+        if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop: () => {} });
+        return () => { calls.push(key); };
+      },
+      set(t, key: string, value) {
+        if (key === 'globalCompositeOperation') calls.push(`mode:${value}`);
+        t[key] = value;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    const frame: LensFrame = { width: 412, height: 915, scale: 1, time: 1, reduced: false, project: () => ({ x: 0, y: 0, depth: 0, visible: false }) };
+    for (const gear of ['ski', 'board'] as const) {
+      calls.length = 0;
+      expect(() => drawTips(c, frame, { gear, lean: 0.4, tuck: 0.5, air: 0, speed: 120 }, null)).not.toThrow();
+      // Each ski: its topsheet, the shovel at its tip and the binding's toe; the board: its deck.
+      expect(calls.filter((k) => k === 'fill').length).toBe(gear === 'ski' ? 6 : 1);
+      expect(calls).not.toContain('mode:multiply');
+      calls.length = 0;
+      drawTips(c, frame, { gear, lean: 0, tuck: 0, air: 0, speed: 0 }, 'rgb(255,190,120)');
+      expect(calls).toContain('mode:multiply');
+    }
   });
 });

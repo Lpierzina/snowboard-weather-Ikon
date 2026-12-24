@@ -38,7 +38,18 @@ First-Person puts the lens at the Lead's eyes (`src/game/chase/eyes.ts`):
 - **Into a carve:** it rolls a little, never more than 0.2 rad, and not at all with reduced motion.
 - **Speed:** the lens widens a little with speed.
 
-The Lead's own figure and shadow are not drawn, but their skis or board are, as the tips at the foot of the view.
+The Lead's own figure and shadow are not drawn. Their skis or board are, at the foot of the view (`drawTips` and `tipsLayout` in `goggle-view.ts`):
+
+- **Skis** (the default): two ski tips come up from the bottom of the view, one each side of the middle, a boot's width apart and closing toward their tips. Each has a white topsheet, a red stripe, a dark shovel at the tip and the binding's toe at the foot.
+- **Board:** one red patrol board crosses the bottom of the view, with its tail off to one side and its nose up on the other. It has the white patrol cross and the front binding's straps. The Lead rides regular, so the nose is on the left.
+- **Moving with the ride:**
+  - The tips come up in a tuck and in the air.
+  - In a carve they swing to the outside of the view, because the eyes look into the turn ahead of the skis, and the inside ski leads.
+  - They chatter a little above 150 units a second, but not with reduced motion.
+- **Sizes:** everything is sized on the short side of the screen, so the skis look the same on a phone held either way and on a desktop.
+- **Lens colour:** with the goggles down the skis take the lens's colour, as the snow does. With the goggles up they are drawn under bare eyes, untinted.
+
+A play-test on a phone in first person found skis showing as a snowboard. No tips were drawn at all. The goggles' nose bridge was sized on the screen's height, so on an upright phone it stood up as a tall dark point in the middle of the foot of the view, which read as the nose of a board. The bridge is now a low, wide bump sized on the short side (`BRIDGE`), and the skis stand either side of it and reach well past it.
 
 The view stays First-Person while the Lead is riding or walking. It gives way to the usual camera:
 
@@ -138,7 +149,7 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
 
 ## Tests and checks
 
-- `tests/first-person.spec.ts` (29 tests):
+- `tests/first-person.spec.ts` (35 tests):
   - the eye's height, tuck, air, slope tip, roll limit and widening with speed;
   - Moxie's eye;
   - jump calls for each case;
@@ -152,7 +163,8 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
   - Down → Up → Auto;
   - bare eyes: 0 with goggles down or standing, and worse with speed, wind and snow;
   - lens colours;
-  - edge pointers and labels kept apart.
+  - edge pointers and labels kept apart;
+  - the Lead's own skis or board: two tips either side of the middle with skis, one board with its nose to one side, the nose bridge kept low under the tips on an upright phone, the tips moving with a tuck, the air and a carve without crossing, and the lens colour over them with goggles down.
 - `tests/moxie-eyes.spec.ts` (4 tests): the bob keeps its stride through a change of speed; a bump in the snow is taken by her neck, never under the snow; a turn starts gently and settles without swinging past; reduced motion snaps.
 - `tests/lead-follow.spec.ts`: updated for the fourth camera. It checks the order, the step over both cameras on the snow without WebGL, and saving and restoring First-Person.
 - `scripts/first-person-check.mjs` (`npm run first-person-check -- --url …`), in headless Chromium on HELI-DROP-TITAN. It checks:
@@ -172,7 +184,7 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
 
 ## Known limitations
 
-- The ski and board tips in First-Person are the rider's own field sprites laid on the snow, so they are flat, not modelled.
+- The ski and board tips in First-Person are drawn flat on the lens canvas, not modelled in the 3-D picture. They do not dip into powder or hide behind a mogul.
 - Tomas's goggles follow the same Down/Up/Auto choice, but only the Lead's eyes are ever looked through.
 - Moxie's victim marks need a victim the rules say is showing. In a scenario without victims she senses only squirrels and the three guides.
 - Bare eyes is a picture over the screen. It does not change what the rules let the Lead do, so a rider with goggles up is not slowed or made to fall.

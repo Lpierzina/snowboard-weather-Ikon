@@ -100,6 +100,223 @@ export function edgePointer(p: Projected, w: number, h: number, inset = 0.4): { 
   return { x: cx + Math.cos(angle) * w * inset, y: cy + Math.sin(angle) * h * inset, angle };
 }
 
+/** The nose bridge at the foot of the lens, in shares of the screen's short side: how far up it reaches, half its width. */
+export const BRIDGE = { high: 0.055, half: 0.12 } as const;
+
+// --- the Lead's own skis or board -------------------------------------------------------------------------------------
+
+/**
+ * What a rider sees of their own skis or board, looking down the hill: the two ski tips coming up from the foot of the
+ * view, a boot's width apart and closing in toward their tips, or the nose of the board across the bottom of it, out
+ * to the side the front foot is on. Sizes are shares of the screen's short side, so it is the same on a phone held
+ * either way and on a desktop.
+ */
+export const TIPS = {
+  ski: {
+    /** Across from the middle, where each ski leaves the foot of the view and where its tip is. */
+    base: 0.2,
+    tip: 0.115,
+    /** How far up from the foot the tips reach standing, and how much more in a full tuck (lower, leaning over them). */
+    up: 0.27,
+    tuck: 0.06,
+    /** Half widths at the foot and at the tip. */
+    wide: 0.05,
+    narrow: 0.032,
+  },
+  board: {
+    /** The tail off the screen to the back-foot side, the nose up the other side; how far up the nose is. */
+    tail: 0.6,
+    nose: 0.24,
+    up: 0.17,
+    tuck: 0.05,
+    wide: 0.11,
+    narrow: 0.095,
+  },
+  /** In the air the tips come up, by this much at `airFull` units off the snow. */
+  air: 0.05,
+  airFull: 20,
+  /** The eyes look into a turn ahead of the skis: leaning into a carve the tips swing to the outside of the view, and
+   *  the inside ski leads. */
+  swing: 0.07,
+  lead: 0.03,
+  /** Fast enough for the skis to chatter, units a second, and how much. */
+  chatterFrom: 150,
+  chatter: 0.003,
+} as const;
+
+export interface TipsInput {
+  gear: 'ski' | 'board';
+  /** The rider's lean into a carve, as the eyes roll with it: positive is to the right. */
+  lean: number;
+  /** 0..1: how far into a tuck. */
+  tuck: number;
+  /** Height off the snow, world units. */
+  air: number;
+  speed: number;
+  /** Right foot forward: the board's nose is to the right. */
+  goofy?: boolean;
+}
+
+/** One ski or the board on the screen: the middle of its end at the foot of the view and of its tip, with half widths. */
+export interface TipShape {
+  base: { x: number; y: number; half: number };
+  tip: { x: number; y: number; half: number };
+}
+
+/** Where the skis or the board are on a view `w` by `h`, this moment: two shapes for skis, one for a board. */
+export function tipsLayout(w: number, h: number, input: TipsInput, time = 0, reduced = false): TipShape[] {
+  const u = Math.min(w, h);
+  const cx = w / 2;
+  const lean = clamp(input.lean, -1, 1);
+  const tuck = clamp(input.tuck, 0, 1);
+  const up = clamp(input.air / TIPS.airFull, 0, 1) * TIPS.air;
+  const shake = !reduced && input.speed > TIPS.chatterFrom ? Math.sin(time * 41) * TIPS.chatter * Math.min(1, (input.speed - TIPS.chatterFrom) / 120) : 0;
+  if (input.gear === 'board') {
+    const B = TIPS.board;
+    const side = input.goofy ? 1 : -1;
+    return [{
+      base: { x: cx - side * B.tail * u, y: h + 0.02 * u, half: B.wide * u },
+      tip: { x: cx + side * B.nose * u - lean * TIPS.swing * u * 0.5, y: h - (B.up + B.tuck * tuck + up + lean * side * 0.03 + shake) * u, half: B.narrow * u },
+    }];
+  }
+  const S = TIPS.ski;
+  const reach = S.up + S.tuck * tuck + up;
+  // Turning right the right ski is on the inside, and leads.
+  return [-1, 1].map((side) => {
+    const inside = Math.sign(lean) === side ? Math.abs(lean) : 0;
+    return {
+      base: { x: cx + side * S.base * u, y: h + 0.04 * u, half: S.wide * u },
+      tip: { x: cx + side * S.tip * u - lean * TIPS.swing * u, y: h - (reach + inside * TIPS.lead + shake * side) * u, half: S.narrow * u },
+    };
+  });
+}
+
+const SKI_PAINT = { top: '#e9f1fb', shade: '#b9c6d8', edge: '#8798b5', stripe: '#ad3941', tip: '#416278', binding: '#132237' };
+const BOARD_PAINT = { top: '#e94539', shade: '#8f252b', edge: '#28354b', mark: '#f2f4f8', binding: '#132237' };
+
+/** The outline of one ski or the board: down one edge, round the tip, back up the other. */
+function tipPath(c: CanvasRenderingContext2D, t: TipShape): { dx: number; dy: number; nx: number; ny: number; len: number } {
+  const dx0 = t.tip.x - t.base.x;
+  const dy0 = t.tip.y - t.base.y;
+  const len = Math.hypot(dx0, dy0) || 1;
+  const dx = dx0 / len;
+  const dy = dy0 / len;
+  const nx = -dy;
+  const ny = dx;
+  c.moveTo(t.base.x + nx * t.base.half, t.base.y + ny * t.base.half);
+  c.lineTo(t.tip.x + nx * t.tip.half, t.tip.y + ny * t.tip.half);
+  // The shovel: the tip rounded off, a little longer than it is wide.
+  c.bezierCurveTo(
+    t.tip.x + nx * t.tip.half + dx * t.tip.half * 1.5, t.tip.y + ny * t.tip.half + dy * t.tip.half * 1.5,
+    t.tip.x - nx * t.tip.half + dx * t.tip.half * 1.5, t.tip.y - ny * t.tip.half + dy * t.tip.half * 1.5,
+    t.tip.x - nx * t.tip.half, t.tip.y - ny * t.tip.half,
+  );
+  c.lineTo(t.base.x - nx * t.base.half, t.base.y - ny * t.base.half);
+  c.closePath();
+  return { dx, dy, nx, ny, len };
+}
+
+/** A point `a` of the way from the base to the tip, `b` of the half width across (negative the other edge). */
+function along(t: TipShape, a: number, b: number, nx: number, ny: number): { x: number; y: number } {
+  const x = t.base.x + (t.tip.x - t.base.x) * a;
+  const y = t.base.y + (t.tip.y - t.base.y) * a;
+  const half = t.base.half + (t.tip.half - t.base.half) * a;
+  return { x: x + nx * half * b, y: y + ny * half * b };
+}
+
+/**
+ * The Lead's skis or board at the foot of the view, under the goggles' frame. With the goggles down they take the lens's
+ * colour (`tint`, multiplied at the lens's own strength), as the snow does.
+ */
+export function drawTips(c: CanvasRenderingContext2D, f: LensFrame, input: TipsInput, tint: string | null, fade = 1): void {
+  const shapes = tipsLayout(f.width, f.height, input, f.time, f.reduced);
+  const board = input.gear === 'board';
+  c.save();
+  c.globalAlpha = fade;
+  for (const t of shapes) {
+    c.beginPath();
+    const { nx, ny } = tipPath(c, t);
+    // The topsheet: in the rider's own shadow at the foot, catching the light toward the tip.
+    const g = c.createLinearGradient(t.base.x, t.base.y, t.tip.x, t.tip.y);
+    g.addColorStop(0, board ? BOARD_PAINT.shade : SKI_PAINT.shade);
+    g.addColorStop(0.55, board ? BOARD_PAINT.top : SKI_PAINT.top);
+    g.addColorStop(1, board ? BOARD_PAINT.top : SKI_PAINT.top);
+    c.fillStyle = g;
+    c.fill();
+    c.lineWidth = Math.max(1.5, t.tip.half * 0.12);
+    c.strokeStyle = board ? BOARD_PAINT.edge : SKI_PAINT.edge;
+    c.stroke();
+    c.save();
+    c.clip();
+    if (board) {
+      // The patrol's white cross on the deck, and the front binding's straps across it near the nose.
+      const m = along(t, 0.42, 0, nx, ny);
+      const r = t.tip.half * 0.42;
+      c.fillStyle = BOARD_PAINT.mark;
+      c.fillRect(m.x - r, m.y - r * 0.32, r * 2, r * 0.64);
+      c.fillRect(m.x - r * 0.32, m.y - r, r * 0.64, r * 2);
+      c.fillStyle = BOARD_PAINT.binding;
+      for (const at of [0.62, 0.7]) {
+        const a = along(t, at, -1.1, nx, ny);
+        const b = along(t, at, 1.1, nx, ny);
+        c.beginPath();
+        c.moveTo(a.x, a.y);
+        c.lineTo(b.x, b.y);
+        c.lineWidth = t.tip.half * 0.22;
+        c.strokeStyle = BOARD_PAINT.binding;
+        c.stroke();
+      }
+    } else {
+      // The red stripe down the ski, the dark shovel at its tip, and the binding's toe piece at the foot of the view.
+      const a = along(t, 0.05, 0, nx, ny);
+      const b = along(t, 0.9, 0, nx, ny);
+      c.beginPath();
+      c.moveTo(a.x, a.y);
+      c.lineTo(b.x, b.y);
+      c.lineWidth = Math.max(2, t.tip.half * 0.3);
+      c.strokeStyle = SKI_PAINT.stripe;
+      c.stroke();
+      const s0 = along(t, 0.86, -1.2, nx, ny);
+      const s1 = along(t, 0.86, 1.2, nx, ny);
+      const far = along(t, 1.3, 0, nx, ny);
+      c.beginPath();
+      c.moveTo(s0.x, s0.y);
+      c.lineTo(s1.x, s1.y);
+      c.lineTo(far.x + (s1.x - s0.x), far.y + (s1.y - s0.y));
+      c.lineTo(far.x - (s1.x - s0.x), far.y - (s1.y - s0.y));
+      c.closePath();
+      c.fillStyle = SKI_PAINT.tip;
+      c.fill();
+      const toe = along(t, 0.02, 0, nx, ny);
+      c.fillStyle = SKI_PAINT.binding;
+      c.beginPath();
+      c.ellipse(toe.x, toe.y, t.base.half * 0.8, t.base.half * 0.55, Math.atan2(ny, nx), 0, Math.PI * 2);
+      c.fill();
+    }
+    // The tip turned up: a light along its rim.
+    const rim = along(t, 0.985, 0, nx, ny);
+    c.globalAlpha = fade * 0.5;
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = Math.max(1, t.tip.half * 0.14);
+    c.beginPath();
+    c.arc(rim.x, rim.y, t.tip.half * 0.8, Math.atan2(t.tip.y - t.base.y, t.tip.x - t.base.x) - 1.1, Math.atan2(t.tip.y - t.base.y, t.tip.x - t.base.x) + 1.1);
+    c.stroke();
+    c.globalAlpha = fade;
+    c.restore();
+  }
+  // The lens's colour over them, as over the snow behind them.
+  if (tint) {
+    c.beginPath();
+    for (const t of shapes) tipPath(c, t);
+    c.clip();
+    c.globalCompositeOperation = 'multiply';
+    c.globalAlpha = fade * 0.72;
+    c.fillStyle = tint;
+    c.fillRect(0, 0, f.width, f.height);
+  }
+  c.restore();
+}
+
 /** The goggles' frame: the lens's edge in the strap colour, soft on the inside, the nose bridge at the bottom. */
 function drawFrame(c: CanvasRenderingContext2D, w: number, h: number, tint: string): void {
   c.save();
@@ -113,16 +330,20 @@ function drawFrame(c: CanvasRenderingContext2D, w: number, h: number, tint: stri
   c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2, true);
   c.fillStyle = '#0d1117';
   c.fill('evenodd');
-  // The nose bridge pushing up into the bottom of the lens, out of focus this close to the eyes.
-  const bridge = c.createLinearGradient(0, h * 0.9, 0, h);
+  // The nose bridge pushing up into the bottom of the lens, out of focus this close to the eyes. A low, wide bump sized
+  // on the short side of the screen: on an upright phone a bridge sized on the height stood up as a tall dark point in
+  // the middle of the view, which read as the nose of a snowboard.
+  const u = Math.min(w, h);
+  const top = h - BRIDGE.high * u;
+  const bridge = c.createLinearGradient(0, top, 0, h);
   bridge.addColorStop(0, 'rgba(13,17,23,0)');
-  bridge.addColorStop(0.45, 'rgba(13,17,23,0.85)');
+  bridge.addColorStop(0.5, 'rgba(13,17,23,0.7)');
   bridge.addColorStop(1, '#0d1117');
   c.fillStyle = bridge;
   c.beginPath();
-  c.moveTo(cx - w * 0.07, h);
-  c.quadraticCurveTo(cx - w * 0.035, h * 0.92, cx, h * 0.91);
-  c.quadraticCurveTo(cx + w * 0.035, h * 0.92, cx + w * 0.07, h);
+  c.moveTo(cx - BRIDGE.half * u, h);
+  c.quadraticCurveTo(cx - BRIDGE.half * u * 0.45, top + (h - top) * 0.1, cx, top);
+  c.quadraticCurveTo(cx + BRIDGE.half * u * 0.45, top + (h - top) * 0.1, cx + BRIDGE.half * u, h);
   c.closePath();
   c.fill();
   // The foam's soft edge, and the lens's coat catching the light along its rim.

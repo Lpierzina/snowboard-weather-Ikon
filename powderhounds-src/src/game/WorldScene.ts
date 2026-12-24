@@ -67,7 +67,7 @@ import { DogActing, type DogAct } from './characters/dog-acting';
 import { EYES, SteadyEyes, blendAngle, easeLook, eyeShot, type EyeShot, type EyesOf } from './chase/eyes';
 import { GOGGLE_SCAN, goggleMarks, type GoggleMark } from './chase/goggle-marks';
 import { dogSense, type SenseMark } from './chase/dog-sense';
-import { bareEyes, bareEyesLook, drawBareEyes, drawDogEyes, drawGoggles, easeBareEyes, type LensFrame, type Projected } from './chase/goggle-view';
+import { bareEyes, bareEyesLook, drawBareEyes, drawDogEyes, drawGoggles, drawTips, easeBareEyes, type LensFrame, type Projected } from './chase/goggle-view';
 import { activeTerrain } from '../sim/region';
 import { NATURAL_FEATURES, type NaturalFeature } from '../sim/natural-features';
 import { cliffsHere } from '../sim/wild-hazards';
@@ -676,6 +676,8 @@ export class WorldScene extends Phaser.Scene {
   private bareFlakes: { x: number; y: number; r: number; age: number; life: number }[] = [];
   /** What the goggles or her nose have picked out, looked for again a few times a second, and when it was last. */
   private lensMarks: GoggleMark[] = [];
+  /** What the Lead last saw of their own gear at the foot of the First-Person view: two ski tips, a board, or nothing. */
+  private tipsDrawn: 'ski' | 'board' | null = null;
   private senseMarks: SenseMark[] = [];
   /** The scent of someone under the snow a moment ago, eased, so her view can say warmer or colder. */
   private scentWas: number | null = null;
@@ -7078,6 +7080,7 @@ export class WorldScene extends Phaser.Scene {
       tint.style.opacity = (0.72 * fade).toFixed(3);
     }
 
+    this.tipsDrawn = null;
     const drawn = !!eyes || this.bareStrength > 0.01;
     if ((canvas.style.display !== 'none') !== drawn) canvas.style.display = drawn ? 'block' : 'none';
     if (!drawn) return;
@@ -7113,9 +7116,21 @@ export class WorldScene extends Phaser.Scene {
         return out;
       },
     };
-    if (eyes === 'moxie') drawDogEyes(c, frame, this.senseMarks, fade);
-    else if (lensOn) {
-      const ride = p.ride;
+    if (eyes === 'moxie') {
+      drawDogEyes(c, frame, this.senseMarks, fade);
+      return;
+    }
+    // Looking down the hill on skis or a board, the Lead sees them: two ski tips, or the board's nose, at the foot of the
+    // view, under whatever the lens picks out.
+    const ride = p.ride;
+    if (p.mode === 'ski' && !p.hike && ride) {
+      const gear = p.gear === 'board' ? 'board' : 'ski';
+      drawTips(c, frame, {
+        gear, lean: ride.lean, tuck: this.leadSunk() > 0 ? 1 : ride.tuck, air: ride.air?.height ?? 0, speed: ride.speed,
+      }, lensOn ? lensView(app.settings.lens).multiply : null, fade);
+      this.tipsDrawn = gear;
+    }
+    if (lensOn) {
       const note = !ride ? '' : ride.air ? 'AIR' : app.rideHud.accel > 0 && ride.speed > 60 ? '' : '';
       drawGoggles(c, frame, this.lensMarks, lensView(app.settings.lens).multiply, fade, this.lensGuides, { kmh: kmh(ride?.speed ?? 0), note });
     }
@@ -7218,9 +7233,9 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** What the goggles and Moxie's nose have picked out, for a check from outside. */
-  eyesInfo(): { lens: { kind: string; label: string; far: number }[]; sense: { kind: string; label: string; far: number }[] } {
+  eyesInfo(): { lens: { kind: string; label: string; far: number }[]; sense: { kind: string; label: string; far: number }[]; tips: 'ski' | 'board' | null } {
     const brief = (m: { kind: string; label: string; far: number }) => ({ kind: m.kind, label: m.label, far: Math.round(m.far) });
-    return { lens: [...this.lensMarks, ...this.lensGuides].map(brief), sense: this.senseMarks.map(brief) };
+    return { lens: [...this.lensMarks, ...this.lensGuides].map(brief), sense: this.senseMarks.map(brief), tips: this.tipsDrawn };
   }
 
   /** What the snow over the road is showing, for a check from outside. */
