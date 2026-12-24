@@ -732,8 +732,70 @@
     margin: 11px 0 0;
   }
 }
+/*
+ * An upright phone shorter than the whole page (most of them, once the browser's bars are counted): Start Patrol must
+ * be on the screen without a scroll, the whole of it, clear of the home bar. The kit folds to one line of chips as it
+ * does on a phone on its side, the picture gives up more of its height, and below 640 the line goes. Should a screen
+ * still be too short, the button stays at the foot of it over whatever scrolls under it.
+ */
+@media (max-width: 600px) and (orientation: portrait) and (max-height: 859px) {
+  .title__art {
+    min-height: min(calc(100vw * 470 / 568), 40vh);
+  }
+  .title__kit {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .kit-row__label,
+  .kit-chip:not(.is-chosen) {
+    display: none;
+  }
+  .kit-chip {
+    min-height: 40px;
+  }
+  .kit-row[data-kit='lens'] .kit-chip.is-chosen::before {
+    content: 'Lens';
+    margin-right: 1px;
+  }
+  .kit-row[data-kit='goggles'] .kit-chip.is-chosen::before {
+    content: 'Goggles';
+    margin-right: 1px;
+  }
+  .kit-chip.is-chosen::after {
+    content: '\25B8';
+    margin-left: 2px;
+    opacity: 0.75;
+  }
+  .title__leads {
+    margin-top: 12px;
+  }
+  .title__copy {
+    padding-bottom: 0;
+  }
+  .title__action {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: auto 0 0;
+    padding: 12px 0 calc(22px + var(--safe-b));
+    background: linear-gradient(to top, #08141f 0, #08141f 78%, rgba(8, 20, 31, 0));
+  }
+  .title__status {
+    margin-top: 3px;
+  }
+}
+@supports (height: 100svh) {
+  @media (max-width: 600px) and (orientation: portrait) and (max-height: 859px) {
+    .title__art {
+      min-height: min(calc(100vw * 470 / 568), 40svh);
+    }
+  }
+}
 /* An upright phone with its toolbars showing: the line goes before the picture loses the Lead. */
-@media (max-width: 600px) and (orientation: portrait) and (max-height: 500px) {
+@media (max-width: 600px) and (orientation: portrait) and (max-height: 640px) {
   .title__line {
     display: none;
   }

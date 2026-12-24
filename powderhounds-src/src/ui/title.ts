@@ -23,8 +23,12 @@ import { LEAD_APPEARANCES, gogglesOf, leadAppearanceOf, lensOf, lensView } from 
 
 type Kit = 'gear' | 'lens' | 'goggles';
 
-/** The screen title.css shows the kit on as one line, a chip a row. */
-const compact = (): boolean => typeof window.matchMedia === 'function' && window.matchMedia('(max-height: 500px) and (orientation: landscape)').matches;
+/**
+ * The screens title.css shows the kit on as one line, a chip a row: a phone on its side, and an upright phone shorter
+ * than the three rows and Start Patrol need under the picture.
+ */
+export const COMPACT_KIT = '(max-height: 500px) and (orientation: landscape), (max-width: 600px) and (orientation: portrait) and (max-height: 859px)';
+const compact = (): boolean => typeof window.matchMedia === 'function' && window.matchMedia(COMPACT_KIT).matches;
 
 /** Matches the opacity transition in title.css. */
 const FADE_MS = 180;
