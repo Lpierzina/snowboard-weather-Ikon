@@ -178,7 +178,7 @@ export function statusBar(app: App): string {
   } else if (app.heli?.hd.hunt && !app.heli.hd.hunt.road && !((app.heli.hd.point?.wells || app.heli.hd.cat) && app.heli.hd.point?.phase === 'rescue')) {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
-    // Keep Up with Tomas on the way down: what she has treed toward her twenty, and no clock till she is told the job.
+    // Keep Up with Tomas on the way down: what she has treed toward her fifteen, and no clock till she is told the job.
     const onTheWay = !!hunt.gate && (hunt.briefAt === null || hunt.briefAt === undefined);
     // The bonus round after a rescue has no count to reach: what is treed, and the weather's clock.
     const label = hunt.gate ? (hunt.over ? `Treed ${hunt.treed} · to the copter` : `Treed ${hunt.treed} of ${hunt.goal ?? HUNT.goal}`) : hunt.bonus ? (hunt.over ? `${app.heli.hd.point?.cars ? 'All out' : 'All four out'} · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${hunt.goal ?? HUNT.goal}`;
