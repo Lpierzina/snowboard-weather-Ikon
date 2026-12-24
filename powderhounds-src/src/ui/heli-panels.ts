@@ -17,6 +17,7 @@ import { LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES } from '../sim/wild-mounta
 import { clockText } from '../sim/scoring';
 import { kmh, metresText } from '../sim/units';
 import { esc } from './morph';
+import { moxieGuardLine } from './guard-line';
 import { NIGHT_HEAD, ROAD_HEAD, roadDebrief, roadPanel, roadStatus } from './road-panel';
 import { CAT_HEAD, catDebrief, catLine, catPanel, catStatus } from './cat-panel';
 import { button, otherScenarios } from './panels';
@@ -467,6 +468,8 @@ function freeride(app: App, sim: HeliDropSim): string {
   }
   const out: string[] = [];
   if (f.warning) out.push(`<p class="heli__warn" role="alert">${esc(f.warning)}</p>`);
+  const guard = moxieGuardLine(sim);
+  if (guard) out.push(guard);
   for (const a of f.assist) {
     const g = sim.hd.guests.find((x) => x.id === a.guestId);
     if (g) out.push(`<p class="heli__rescue" aria-live="polite"><b>${esc(g.name)}</b> is down below ${esc(a.feature)}: get to them to help them up (${Math.round(a.waited)} s).</p>`);

@@ -56,6 +56,7 @@ import { canopyTop } from './canopy';
 import { CRAFT } from './craft';
 import { walkable } from './resort';
 import { MOXIE } from './search';
+import { CLIFF_GUARD, canCutOff, driftLine, lineOverCliff } from './cliff-guard';
 import { EVAC } from './evacuation';
 import { HELI_DROP_TRANSITIONS, OK, no } from './types';
 import type { AbilityId, AbilityStatus, Interaction, PatientState, Phase, Result, RiderKind } from './types';
@@ -63,7 +64,7 @@ import type { ZoneId } from './resort';
 import { kmh, metresText, toMetres } from './units';
 import type { LandingZoneId, WildRoute, WildRouteId, WildStop } from './wild-mountain';
 import { FANG, GHOST_GLADES, LANDING_ZONES, LANDING_ZONE_IDS, WILD_ROUTES, WILD_TERRAIN, inCouloir, spineX, wildForest, wildWhere } from './wild-mountain';
-import { cliffMargin, cliffRelief, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, wentOver, type LethalCliff } from './wild-hazards';
+import { cliffMargin, cliffRelief, cliffsHere, cliffWarnBand, crossedHuck, huckBypass, lethalCliffAt, readCliff, wentOver, type LethalCliff } from './wild-hazards';
 import { CLEAN_IMPACT, EXPERT, bypassPoint, forecastFlight, hopKick, hopNow, isDrop, judgeJump, newLeadership, scoreLeadership, type JumpRecord, type Leadership, type LeadershipScore } from './heli-freeride';
 import { crossedFeature, featureAhead, featureById, featureCoordinates, jumpKey, type NaturalFeature } from './natural-features';
 import { type DogMove, diveClear, leapClear, moveHeight, moveSpeedCap, startDive, startLeap, stepMove } from './dog-moves';
@@ -462,9 +463,25 @@ export interface HeliDropState {
   replay: ReplayCue | null;
   /** The Lead tumbling down the snow after a crash at speed. */
   tumble: LeadTumble | null;
+  /** Moxie, following on her own, barking the Lead off a line that runs over a lethal cliff (see cliff-guard.ts). */
+  guard: MoxieGuard | null;
   /** How many replays, landings worth one and crashes at speed there have been today: each rolls its own dice. */
   /** Replays so far, landings worth one and crashes at speed, and how many landings worth one in a row went by without. */
   replays: { played: number; landings: number; crashes: number; dry: number };
+}
+
+/** Moxie's cliff guard as it stands: barking only, running to cut him off, or planted across his line. */
+export interface MoxieGuard {
+  /** The cliff, by id and by name. */
+  id: string;
+  cliff: string;
+  state: 'warning' | 'cutting' | 'holding';
+  /** Where she stands, or would, across his line; where his line goes over the lip, and his gap to it. */
+  stand: Vec;
+  lip: Vec;
+  gap: number;
+  /** He has already checked at her on this approach. */
+  checked: boolean;
 }
 
 export interface HeliFreeride {
@@ -960,6 +977,11 @@ export class HeliDropSim extends MissionSim {
   /** Moxie's leap or dive under way while she follows on her own (see dog-moves.ts), and when she may dive again. */
   private dogMove: DogMove | null = null;
   private dogDiveAt = 0;
+  /** The Lead's line as Moxie reads it, when she last barked it, how long it has been clear, and where she has checked him. */
+  private leadDrift: Vec | null = null;
+  private guardBarkAt = -Infinity;
+  private guardClear = 0;
+  private guardChecks = new Map<string, number>();
   private dogDives = 0;
   private legs: Leg[] = [];
   private trail: Vec[] = [];
@@ -1067,6 +1089,7 @@ export class HeliDropSim extends MissionSim {
       titan: this.titanDay ? newTitanDay() : null,
       replay: null,
       tumble: null,
+      guard: null,
       replays: { played: 0, landings: 0, crashes: 0, dry: 0 },
       point: this.catDay ? catPointState(seed, opts.attempt ?? 0) : this.nightDay ? newCarsState(seed, opts.attempt ?? 0) : this.roadDay ? withRegion(WILD_TERRAIN, () => newWellsState(seed, opts.attempt ?? 0, wildPointWorld(), LANDING_ZONES['valley-lz'].pos, WILD_TERRAIN.scenery().filter((q) => q.kind !== 'rock').map((q) => q.pos)))
         : this.pointDay ? newPointState(seed, opts.attempt ?? 0, wildPointWorld(), HELIPAD.pos) : null,
@@ -3118,6 +3141,7 @@ export class HeliDropSim extends MissionSim {
     const name = who === 'lead' ? 'The Lead' : hd.guests[who].name;
     hd.freeride.fatal = { who, name, cliff: cliff.name, where: cliff.where, at: { ...at }, when: s.clock.shift };
     hd.freeride.warning = null;
+    hd.guard = null;
     hd.order = 'hold';
     hd.decision = null;
     hd.bonus = 'unavailable';
@@ -8958,9 +8982,12 @@ export class HeliDropSim extends MissionSim {
     const sweep = this.sweepAnchor();
     // After a squirrel on her day off, it is the squirrel she closes on, the way she closes on a heel.
     const quarry = this.quarryAnchor();
+    // Before either: the Lead on a line over a lethal cliff, and her racing to stand across it.
+    const guard = this.cliffGuard(dt);
+    const anchor = guard ?? quarry;
     const from = { ...s.moxie.pos };
     this.stepMoxieControl(dt, {
-      playerPos: quarry?.pos ?? sweep?.pos ?? p.pos, playerFacing: quarry?.facing ?? sweep?.facing ?? p.facing, playerMode: quarry ? 'foot' : p.mode, catPos: s.cat.pos,
+      playerPos: anchor?.pos ?? sweep?.pos ?? p.pos, playerFacing: anchor?.facing ?? sweep?.facing ?? p.facing, playerMode: anchor ? 'foot' : p.mode, catPos: s.cat.pos,
       truth: this.moxieTruth(),
       emit: (e) => this.emit(e),
       say: (text) => this.say('Moxie', text, 'dog'),
@@ -8977,9 +9004,120 @@ export class HeliDropSim extends MissionSim {
       },
     });
     this.stepMoxieResume();
+    // Her heel step stops short of the slot; cutting the Lead off she takes the last of it, onto his line.
+    const g = this.hd.guard;
+    if (guard && g) {
+      const gap = dist(s.moxie.pos, g.stand);
+      if (gap > 0.5 && gap < 40) {
+        s.moxie.pos = add(s.moxie.pos, scale(sub(g.stand, s.moxie.pos), Math.min(1, (MOXIE.speedHeel * dt) / gap)));
+        s.moxie.moving = true;
+      }
+      if (g.state === 'holding' && dist(s.moxie.pos, p.pos) > 1) s.moxie.facing = normalize(sub(p.pos, s.moxie.pos));
+    }
     this.stepMoxieMoves(from, dt);
     if (sweep && s.moxie.state === 'heel') s.moxie.cue = `Sweeping behind ${sweep.name}`;
     if (quarry && s.moxie.state === 'heel') s.moxie.cue = quarry.cue;
+    if (this.hd.guard && s.moxie.state === 'heel') s.moxie.cue = guard?.cue ?? `Barking: the Lead is heading for ${this.hd.guard.cliff}`;
+  }
+
+  /**
+   * The Lead riding a line that runs over the lip of a lethal cliff, with Moxie following on her own: she barks it,
+   * every second or so, and if she can be there first she runs to stand across his line on the safe side of the lip.
+   * Riding into her there he checks hard, down to a crawl, once at that cliff; at the same lip again soon after, she
+   * barks and stands but the line is his. Returns where she runs to, as a heel anchor, while she cuts him off.
+   */
+  private cliffGuard(dt: number): { pos: Vec; facing: Vec; cue: string } | null {
+    const s = this.state;
+    const hd = this.hd;
+    const p = s.player;
+    const m = s.moxie;
+    const ride = p.ride;
+    const on = hd.stage === 'descent' && s.control.owner === 'lead' && p.mode === 'ski' && !!ride && !hd.freeride.fatal
+      && !hd.replay && !hd.tumble && !hd.titan?.stuck && !m.aboard && !hd.moxieAboard && (m.state === 'heel' || m.state === 'returning');
+    if (!on || !ride) {
+      this.leadDrift = null;
+      this.guardClear = 0;
+      hd.guard = null;
+      return null;
+    }
+    this.leadDrift = driftLine(this.leadDrift, ride.heading, ride.speed, dt);
+    const threat = lineOverCliff(p.pos, this.leadDrift);
+    const was = hd.guard;
+    const now = s.clock.shift;
+    const anchor = (g: MoxieGuard) => g.state === 'warning' ? null : {
+      // The heel slot sits 44 behind and 26 to the side of what she follows, facing east: offset so the slot is the stand.
+      pos: add(g.stand, { x: 44, y: -26 }), facing: { x: 1, y: 0 },
+      cue: g.state === 'holding' ? `Across the Lead's line above ${g.cliff}: barking the Lead off it` : `Racing to cut the Lead off above ${g.cliff}`,
+    };
+    const bark = () => {
+      if (now - this.guardBarkAt < CLIFF_GUARD.bark) return;
+      this.guardBarkAt = now;
+      m.barkAge = 0;
+      this.emit({ kind: 'moxie', cue: 'bark' });
+    };
+    if (!threat) {
+      if (!was) return null;
+      // Slowed to a crawl by her the line reads clear, but the Lead is still at the lip: she stays, and barks, until
+      // the Lead turns away or is clear of it.
+      const held = this.holdBack(was, ride, p.pos, m.pos);
+      this.guardClear = held ? 0 : this.guardClear + dt;
+      if (this.guardClear >= CLIFF_GUARD.clear) {
+        hd.guard = null;
+        this.guardClear = 0;
+        return null;
+      }
+      if (held) bark();
+      return anchor(was);
+    }
+    this.guardClear = 0;
+    const his = Math.max(CLIFF_GUARD.least, Math.hypot(this.leadDrift.x, this.leadDrift.y));
+    const same = was?.id === threat.cliff.id;
+    const keep = same && was?.state === 'holding' && dist(was.stand, threat.stand) < CLIFF_GUARD.shift;
+    const stand = keep && was ? was.stand : threat.stand;
+    const state: MoxieGuard['state'] = keep || dist(m.pos, stand) <= CLIFF_GUARD.planted ? 'holding'
+      : canCutOff(threat, m.pos, MOXIE.speedHeel, his) || (same && was?.state === 'cutting') ? 'cutting' : 'warning';
+    const g: MoxieGuard = { id: threat.cliff.id, cliff: threat.cliff.name, state, stand, lip: threat.lip, gap: dist(p.pos, threat.lip), checked: (same && was?.checked) || false };
+    hd.guard = g;
+    if (!was) {
+      this.say('Moxie', 'WOOF! WOOF! WOOF!', 'dog');
+      this.log('tour', `Moxie barked the Lead off a line over ${threat.cliff.name}.`);
+    }
+    bark();
+    // Planted across the line, she is in the way: riding into her the Lead checks hard, a hockey stop the first time at
+    // this cliff, skis swung across along the lip toward its nearer end, where it rolls out and is the way round.
+    const checkedAt = this.guardChecks.get(threat.cliff.id) ?? -Infinity;
+    if (state === 'holding' && !g.checked && !ride.air && now - checkedAt >= CLIFF_GUARD.again && dist(p.pos, m.pos) <= CLIFF_GUARD.check) {
+      g.checked = true;
+      this.guardChecks.set(threat.cliff.id, now);
+      const edge = threat.cliff.edge;
+      const hit = closestPointOnPolyline(threat.lip, edge);
+      const end = hit.along < polylineLength(edge) / 2 ? edge[0] : edge[edge.length - 1];
+      const across = { x: -threat.cliff.toward.y, y: threat.cliff.toward.x };
+      const way = (end.x - threat.lip.x) * across.x + (end.y - threat.lip.y) * across.y >= 0 ? across : scale(across, -1);
+      ride.heading = Math.atan2(way.y, way.x);
+      ride.speed = Math.min(ride.speed, CLIFF_GUARD.slowTo);
+      ride.braking = 1;
+      this.leadDrift = scale(way, ride.speed);
+      this.emit({ kind: 'freeride', cue: 'cliff', strength: 1 });
+      this.say('Moxie', `Woof! — Moxie cuts across your line above ${threat.cliff.name}: you check hard beside her.`, 'warn');
+      this.log('tour', `Moxie cut the Lead off above ${threat.cliff.name}: the Lead checked hard beside her.`);
+    } else this.holdBack(g, ride, p.pos, m.pos);
+    return anchor(g);
+  }
+
+  /**
+   * Moxie planted across the Lead's line, and the Lead beside her in the strip between where she stands and the lip,
+   * skis pointed at it: she is in the way, and the Lead gets no faster than a crawl. Pointed along the lip or away from
+   * it, or out from beside her, the Lead is free. True when it held the Lead back.
+   */
+  private holdBack(g: MoxieGuard, ride: RideState, lead: Vec, dog: Vec): boolean {
+    if (g.state !== 'holding' || ride.air || dist(lead, dog) > CLIFF_GUARD.reach) return false;
+    const cliff = cliffsHere().find((c) => c.id === g.id);
+    const at = cliff ? readCliff(cliff, lead) : null;
+    if (!cliff || !at || -at.beyond > CLIFF_GUARD.stand + CLIFF_GUARD.check) return false;
+    if (Math.cos(ride.heading) * cliff.toward.x + Math.sin(ride.heading) * cliff.toward.y < CLIFF_GUARD.facing) return false;
+    ride.speed = Math.min(ride.speed, CLIFF_GUARD.slowTo);
+    return true;
   }
 
   /**

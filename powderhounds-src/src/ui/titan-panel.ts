@@ -11,6 +11,7 @@ import { leadAppearance } from '../game/characters/appearance';
 import { TITAN_DAY, TITAN_DROP_PADS, plowedShare, titanNext, titanRun, titanSays, type TitanDayState, type TitanRunResult } from '../sim/titan-day';
 import { TITAN_LINES, TITAN_PADS, titanLineFrom, titanLinesFrom, titanWhere } from '../sim/titan-mountain';
 import { esc } from './morph';
+import { moxieGuardLine } from './guard-line';
 import { button } from './panels';
 
 const heli = (cmd: string, label: string, o: Parameters<typeof button>[2] = {}): string => button('heli', label, { small: true, ...o, data: { cmd, ...(o.data ?? {}) } });
@@ -89,6 +90,8 @@ export function titanChase(app: App, sim: HeliDropSim): string {
     out.push(`<p class="heli__warn" role="alert" data-titan-stuck="${k.kind}"><b>${k.kind === 'well' ? 'TREE WELL' : 'IN THE CREEK'}</b> · ${esc(k.name)} · ${esc(how)}</p>`);
   }
   else if (t.warning) out.push(`<p class="heli__warn" role="alert">${esc(t.warning)}</p>`);
+  const guard = moxieGuardLine(sim);
+  if (guard) out.push(guard);
   if (run) {
     const there = run.tomasAt !== null;
     const late = there ? s.clock.shift - (run.tomasAt as number) : null;

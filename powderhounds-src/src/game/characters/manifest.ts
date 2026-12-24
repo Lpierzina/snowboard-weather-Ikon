@@ -60,6 +60,14 @@ export const DOG_CLIPS = {
   dig: [0, 15, 14],
   return: [0, 15, 14],
   rest: [0, 15, 6],
+  stalk: [0, 15, 8],
+  crouch: [0, 15, 9],
+  wind: [0, 15, 7],
+  listen: [0, 15, 3],
+  'dig-both': [0, 15, 10],
+  'dig-side': [0, 15, 15],
+  'dig-nose': [0, 15, 7],
+  shake: [0, 15, 11],
 } as const;
 
 const human = { source: 'src/game/characters/rider-art.ts', lod: ['rig', 'map-icon'], equipmentArt: 'src/game/art/atlas.ts' } as const;

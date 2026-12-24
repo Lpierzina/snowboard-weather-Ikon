@@ -290,7 +290,24 @@ Five cliffs, 126 to 174 units tall (three times their earlier heights), stand of
 - **Warnings.** The Lead is warned inside a band above the lip: the cliff's name in red on the panel, three short haptic taps with a cooldown, and red ticks along the lip on the minimap and the Wild Mountain map.
 - **Guests.** They steer away from a lip their line would cross. A guest who goes over anyway, carried by their own speed and line, ends the expedition the same way. Nothing random puts anyone there.
 - **Moxie is never at risk.** She is excluded from every lethal check.
+- **Moxie guards the Lead.** See below.
 - **Going over ends the expedition.** The riding stops at once, and nobody rides on. The panel shows **EXPEDITION ENDED** with who, which cliff and where, and one **End the expedition** button. There is no bonus drop, nobody can switch to Moxie (so the AI Lead never moves the fallen Lead), and the run scores zero for safety and style. The debrief records it plainly. The haptic for it is a single short pulse: no long or repeating rumble.
+
+#### Moxie guards the Lead
+
+When you ride as the Lead and Moxie follows on her own, she watches the line you are on (`src/sim/cliff-guard.ts`, `cliffGuard` in `src/sim/heli-drop.ts`).
+
+- **Reading the line.** She reads where your turns have been carrying you, not where the skis point at that instant, and looks four and a half seconds down it. Only a line that runs over the lip of a lethal cliff counts. Riding along above a lip, away from it, or slowly, sets nothing off.
+- **Barking.** She barks it, about once a second, and your panel says so: `MOXIE'S BARKING · your line runs over the Fang Band · 60 m`. When she first sees it, the radio has her WOOF.
+- **Cutting you off.** If she can get there first, she races to stand across your line on the safe side, about nine metres short of the lip (`MOXIE'S CUTTING YOU OFF`). Planted there she stands square to you and barks, with a red ring at each bark in the 2-D and 3-D views (`MOXIE'S ACROSS YOUR LINE · … ahead: turn away`).
+- **A hard check.** Riding into her the first time at that cliff (and again after half a minute), you check hard: a hockey stop, skis swung along the lip toward its nearer end, where it rolls out and is the way round. The radio says so. After that, while she stands between you and the lip and your skis point at it, you get past her only at a crawl. Turned away, you are free at once.
+- **She cannot save you from yourself.** She never steers you and never stops you for good: held at the lip you still go over, seconds later. Too far off to get there first, she can only bark. The guard ends when your line is clear for a moment and you are not held.
+- **When it is off.** It is on only on a descent with you on skis or a board, and only while Moxie is with you, at heel or coming back: off after a squirrel she is busy. It is off while you play Moxie, for the AI Lead, in a replay, a tumble, a tree well, or aboard the copter.
+
+![Moxie racing past the Lead to cut them off above the Fang Band](heli-drop/g01-moxie-cuts-off.jpg)
+![From above: checked hard beside her, above the lip](heli-drop/g02-moxie-across-the-line.jpg)
+
+`tests/moxie-cliff-guard.spec.ts` (11 tests) reads the line at each lip and rides at the Fang Band and the Ghost Drop-off on the real Wild Mountain: cut off and checked, turned away and free, held at the lip and over, too far off and only barked at, never set off riding along a lip or while Moxie is played, and the panel's three lines.
 
 #### Downed timber and boulders
 

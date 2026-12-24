@@ -92,6 +92,52 @@ a picture on every frame (158 frames of that hunt had none before). The code is
 `src/game/chase/collision.ts`, `woodSolids` in `src/game/chase/wild-site.ts`
 and the solid-tree programme in `src/game/chase/shaders.ts`.
 
+## How she moves and acts
+
+**Her turns.** Her heading used to turn at a flat rate right up to where the
+stick points and stop dead there, so every turn started and ended with a jolt,
+in every view. Now her rate of turn is taken up and let go over a few
+hundredths of a second, and as she comes onto the new line she turns no faster
+than what is left of it allows: she slows onto it and never swings past. The
+top rate, and how it falls off with speed, are as before (`DOG_TURN` in
+`src/sim/moxie-player.ts`).
+
+**Fallen logs.** Pushed hard into a fallen trunk she could clear, she used to
+stand there for good until steered away; where two trunks lie in a V she could
+not even slide off. Now, with the stick pushed well over (60% or more) and
+getting nowhere for a quarter of a second, she hops it, high enough to clear it
+(`DOG_HOP`). In the air in any hop she passes over whatever is lower than she
+is at that moment, as riders do. A light hand still only noses up to a log and
+works round it.
+
+**Her acting.** A layer over her gait, in both views, picks what she does from
+what is around her (`src/game/characters/dog-acting.ts`). The rules are not
+touched; this is only how she is drawn.
+
+- **Creeping.** On a squirrel close in front of her that has not seen her, and
+  while she is slow, she creeps low, and stopped she crouches with her
+  hindquarters wriggling.
+- **Listening.** She stops on a sound and listens, her head cocked one way and
+  then the other.
+- **Nose to the wind.** With work to do and nothing to go on, she stands tall
+  with her nose up into the wind, turned toward where it comes from.
+- **Her head.** It turns to what she is on, and leads her round a turn.
+- **Digging, four ways.** The way changes every few seconds and at each hole:
+  forepaws in turn; both together in big scoops; from the side of the hole,
+  the snow thrown out past her flank; and with her nose shoved in.
+- **Shaking off.** Once everyone is dug out, or after she comes up out of the
+  powder, she shakes the snow off when she next stands still: a twist from her
+  head back to her tail, with snow thrown out all round her three times.
+
+In the Follow camera her gaits blend into each other instead of switching, her
+head turns and tips on its own, and the shake twists her coat about her spine
+with her paws planted (`src/game/chase/dog.ts`). The field view has eight new
+drawn poses for these (`src/game/characters/dog-art.ts`).
+
+**Looking after the Lead.** When you play the Lead, Moxie watches the line
+you are on and barks you off a lethal cliff, or runs to cut you off above it:
+see [Moxie guards the Lead](heli-drop.md#moxie-guards-the-lead).
+
 ## Her nose, on the snow
 
 While Moxie is played and out on the snow, her nose is drawn round her: a
@@ -118,6 +164,25 @@ not yet treed: which way, how far and how strong. The ring shows all three.
   When the run is over it is gone.
 
 ![The ring on a squirrel](play-as-moxie/n01-nose-squirrel.jpg)
+
+**Her ears, on the 2-D map.** Her hearing is far better than her crew's, and
+in the Tactical camera the ring carries it (`src/sim/moxie-hearing.ts`):
+
+- A ripple comes in toward her from each squirrel she can hear, up to four at
+  once: one on the move or chirping out to about 160 m, one foraging quietly
+  out to about 80 m, never one treed or tunnelling. The last call of someone
+  under the snow comes in the same way, as a bearing only.
+- The nearest squirrel she hears is labelled with how far it is.
+- With nothing on the air but a squirrel in earshot, the plate says
+  `Hears one ahead left · 40 m` in place of "Head for the trees".
+
+**A steering hand, on the 2-D map.** On the north-up map a stick held within
+about 30 degrees of something she hears or smells is bent most of the way
+toward it, less and less out to the edge of that cone. The speed stays the
+player's own, a stick barely touched (under 20%) is left alone, and the Follow
+camera and her eyes are not helped at all.
+
+![Ripples from the squirrels she hears, the nearest with its metres](play-as-moxie/n09-hearing.jpg)
 
 **A search (patrol, tours, the heli-drop slide, the day-off rescue).** Here
 the rules publish only how strong the scent is under her nose, and only while
@@ -205,7 +270,9 @@ The existing solo Riding Playground does not have Moxie in the field.
 
 The original route, collision, snow, and weather rules remain authoritative.
 The low field camera reads the same visible height model as the Dimensional
-Map. Moxie's jump never disables trunk, boulder, cliff, or boundary collision.
+Map. Moxie's jump never disables cliff or boundary collision, and never lets her
+through a standing tree. In the air she passes over only what is lower than she
+is at that moment, such as a fallen log she hops.
 The added snowbanks and open hollow are authored heightfield features; the
 mountain does not support tunnel or overhang collision, and Moxie cannot cut a
 new passage through it. Scent strength is a fictional local cue tied to the
@@ -238,6 +305,24 @@ compares the ring's reading with where the scent really is, which only the
 check knows. `--captures DIR` saves the six pictures above; `--only hunt` or
 `--only search` runs one half. The unit tests are `tests/moxie-camera-tilt.spec.ts`
 and `tests/scent-hud.spec.ts`.
+
+How she moves and acts is covered by:
+
+- `tests/moxie-movement.spec.ts` (15 tests): each piece of acting and when it
+  comes on, all four ways of digging coming round, the shake-off and when it
+  happens, the gaits blending in the Follow camera, the head cocking without
+  the body, her paws planted in a shake, and the new field-view poses drawn
+  from every side.
+- `tests/moxie-turn.spec.ts` (3 tests): a turn with no snap at the start and no
+  swing past the line; a hop over a real fallen trunk on the Wild Mountain when
+  pushed hard into it, and none with a light hand.
+- `tests/moxie-hearing.spec.ts` (8 tests): what she hears and how far, the
+  nearest first, nothing treed or tunnelling, a call from under the snow as a
+  bearing only; the steering hand inside the cone, easing off toward its edge,
+  and not outside it nor for a light stick; the plate's "Hears one" line, and
+  quiet once the hunt is over.
+- `tests/heli-tomas.spec.ts`: a played Moxie still trees all twenty squirrels on
+  each of the three Keep Up with Tomas laps.
 
 The browser check uses standard Gamepad API snapshots and a simulated vibration
 actuator. In the controlled exercises it drives the characters with normal

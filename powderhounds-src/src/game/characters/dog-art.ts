@@ -1,6 +1,9 @@
 export type DogPose =
   | 'stand' | 'sit' | 'walk' | 'trot' | 'run' | 'bound' | 'scan'
-  | 'search' | 'investigate' | 'alert' | 'dig' | 'return' | 'rest';
+  | 'search' | 'investigate' | 'alert' | 'dig' | 'return' | 'rest'
+  // Her acting (dog-acting.ts): creeping low and crouched still on a squirrel, nose up into the wind, head cocked
+  // to a sound, three more ways of digging, and the shake-off.
+  | 'stalk' | 'crouch' | 'wind' | 'listen' | 'dig-both' | 'dig-side' | 'dig-nose' | 'shake';
 
 type V = readonly [x: number, y: number, z: number];
 type P = readonly [x: number, y: number];
@@ -30,6 +33,8 @@ const TROT: Gait = { stride: 8.6, lift: 5.1, duty: 0.53, offsets: [0, 0.5, 0.5, 
 const RUN: Gait = { stride: 13.4, lift: 7.7, duty: 0.36, offsets: [0, 0.52, 0.14, 0.65] };
 const BOUND: Gait = { stride: 14.6, lift: 9.0, duty: 0.37, offsets: [0, 0.48, 0.07, 0.55] };
 const SNIFF: Gait = { stride: 5.8, lift: 2.7, duty: 0.71, offsets: WALK.offsets };
+// A creep: short, slow steps, each paw set down before the next comes up.
+const CREEP: Gait = { stride: 4.2, lift: 1.5, duty: 0.76, offsets: WALK.offsets };
 
 const clamp = (n: number, a: number, b: number): number => Math.max(a, Math.min(b, n));
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
@@ -155,19 +160,27 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
     c.fill();
   };
 
-  const sit = pose === 'sit', rest = pose === 'rest', dig = pose === 'dig';
+  const sit = pose === 'sit', rest = pose === 'rest';
+  const digBoth = pose === 'dig-both', digSide = pose === 'dig-side', digNose = pose === 'dig-nose';
+  const dig = pose === 'dig' || digBoth || digSide || digNose;
   const alert = pose === 'alert', searching = pose === 'search', investigate = pose === 'investigate';
+  const stalk = pose === 'stalk', crouch = pose === 'crouch', creeping = stalk || crouch;
+  const wind = pose === 'wind', listen = pose === 'listen', shake = pose === 'shake';
   const flight = pose === 'run' || pose === 'bound';
   const gait = pose === 'walk' ? WALK : pose === 'trot' || pose === 'return' ? TROT
-    : pose === 'run' ? RUN : pose === 'bound' ? BOUND : searching ? SNIFF : null;
+    : pose === 'run' ? RUN : pose === 'bound' ? BOUND : searching ? SNIFF : stalk ? CREEP : null;
   const breath = Math.sin(a) * 0.34;
   const bounce = flight ? 1.0 + 1.65 * Math.cos(a - 0.7)
-    : gait ? Math.cos(a * 2 - 0.5) * (gait === TROT ? 0.85 : 0.42) : breath;
-  const rock = flight ? Math.sin(a + 0.45) * 2.7 : gait ? Math.sin(a) * 0.65 : 0;
-  const bodyX = sit ? -1.6 : rest ? -1.1 : dig ? 0.9 : 0;
-  const hipZ = (sit ? 9.3 : rest ? 7.3 : dig ? 15.5 : 17.8) + bounce - rock * 0.65;
-  const chestZ = (sit ? 20.2 : rest ? 8.3 : dig ? 15.1 : searching ? 18.1 : 19.9) + bounce + rock * 0.65;
-  const bodyY = gait ? 0.45 * Math.sin(a) : 0;
+    : creeping ? breath * 0.4 : gait ? Math.cos(a * 2 - 0.5) * (gait === TROT ? 0.85 : 0.42) : breath;
+  const rock = flight ? Math.sin(a + 0.45) * 2.7 : creeping ? 0 : gait ? Math.sin(a) * 0.65 : 0;
+  // A shake-off is a twist that runs from her head down to her tail: her chest goes one way as her hips go the other.
+  const twist = shake ? Math.sin(a * 4) * Math.sin(p * Math.PI) : 0;
+  const bodyX = sit ? -1.6 : rest ? -1.1 : dig ? 0.9 : creeping ? 0.6 : 0;
+  const hipZ = (sit ? 9.3 : rest ? 7.3 : digBoth ? 16.8 : digNose ? 14.6 : dig ? 15.5 : creeping ? 12.4 : 17.8) + bounce - rock * 0.65
+    // Crouched still, her hindquarters wriggle as she gathers to spring.
+    + (crouch ? Math.max(0, Math.sin(a * 3)) * 0.6 : 0);
+  const chestZ = (sit ? 20.2 : rest ? 8.3 : digBoth ? 13.9 : digNose ? 12.6 : dig ? 15.1 : creeping ? 13.2 : wind ? 21.2 : searching ? 18.1 : 19.9) + bounce + rock * 0.65;
+  const bodyY = gait && !creeping ? 0.45 * Math.sin(a) : shake ? twist * 1.4 : crouch ? Math.sin(a * 3) * 0.35 : 0;
 
   const feet: Leg[] = [];
   for (const side of [-1, 1]) {
@@ -189,13 +202,26 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
         x += front ? 0.1 : 2.1; y *= front ? 0.85 : 1.27;
       } else if (rest) {
         x += front ? 6.8 : 2.9; y *= front ? 1.13 : 1.36;
+      } else if (digNose && front) {
+        // Nose in the snow: forepaws planted wide either side of the hole, a scrape now and then.
+        const scrape = Math.max(0, Math.sin(a + (side > 0 ? 0 : Math.PI)));
+        x += 4.6 + 1.4 * scrape; z = scrape * scrape * 1.8; y *= 1.32; curl = z / 3;
       } else if (dig && front) {
-        const beat = loop(p + (side > 0 ? 0.5 : 0));
+        // Both forepaws together for a scoop; from the side of the hole the near paw reaches across it.
+        const beat = loop(p + (digBoth ? 0 : side > 0 ? 0.5 : 0));
         const reach = beat < 0.54;
         const travel = reach ? smooth(beat / 0.54) : 1 - (beat - 0.54) / 0.46;
-        x += -1.5 + travel * 12.5;
-        z = reach ? Math.sin(beat / 0.54 * Math.PI) * 5.4 : 0;
-        y *= 1.13; curl = z / 5.4;
+        const strong = digSide ? (side > 0 ? 1.15 : 0.7) : digBoth ? 1.1 : 1;
+        x += -1.5 + travel * 12.5 * strong;
+        z = reach ? Math.sin(beat / 0.54 * Math.PI) * 5.4 * strong : 0;
+        y *= digSide ? (side > 0 ? 0.7 : 1.3) : digBoth ? 0.9 : 1.13; curl = z / 5.4;
+        if (digSide) y += 2.2 * travel;
+      } else if (creeping && !gait) {
+        // Crouched: elbows out, hind feet drawn up under her ready to go.
+        x += front ? 1.8 : 3.0; y *= front ? 1.18 : 1.1;
+      } else if (shake) {
+        // Braced wide against the twist.
+        x += front ? 0.8 : -0.8; y *= 1.3;
       } else if (dig || alert) {
         x += front ? 2.6 : -2.6; y *= 1.16;
       } else if (investigate && front && side === 1) {
@@ -237,13 +263,14 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
   };
 
   const tailRoot: V = [bodyX - 13.25, bodyY, hipZ + 3.1];
-  const wag = Math.sin(a + 0.95) * (alert || pose === 'return' ? 5.6 : searching ? 3.3 : 2.25);
-  const tailUp = alert ? 14.5 : flight ? 6.7 : sit ? -3.1 : dig ? 8.1 : rest ? -3.1 : -0.2;
+  const wag = shake ? Math.sin(a * 4 - 2.2) * 7.5 * Math.sin(p * Math.PI)
+    : creeping ? Math.sin(a * 3) * 0.6 : Math.sin(a + 0.95) * (alert || pose === 'return' ? 5.6 : searching ? 3.3 : digBoth ? 4.2 : 2.25);
+  const tailUp = alert ? 14.5 : flight ? 6.7 : sit ? -3.1 : dig ? 8.1 : rest ? -3.1 : creeping ? -1.8 : wind ? 3.2 : listen ? 2.4 : -0.2;
   const tail: V[] = [
     tailRoot, offset(tailRoot, -3.2, wag * 0.17, 0.4 + tailUp * 0.23),
     offset(tailRoot, -7.0, wag * 0.52, -1.5 + tailUp * 0.53),
     offset(tailRoot, -10.9, wag * 0.85, -3.15 + tailUp * 0.84),
-    offset(tailRoot, alert ? -11.8 : -15.1, wag, -2.6 + tailUp + Math.sin(a + 0.3)),
+    offset(tailRoot, alert ? -11.8 : creeping ? -16.4 : -15.1, wag, -2.6 + tailUp + (creeping ? 0 : Math.sin(a + 0.3))),
   ];
   const paintTail = (): void => {
     ribbon(tail, [1.5, 2.65, 2.76, 2.0, 0.1], SABLE);
@@ -254,18 +281,27 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
 
   const noseDown = searching || investigate || dig;
   const headCenter: V = [
-    bodyX + (sit ? 13.1 : rest ? 15.9 : noseDown ? 20.2 : 16.8) + (investigate ? Math.sin(a) * 0.65 : 0),
-    bodyY,
-    noseDown ? (dig ? 10.75 : 12.4) + Math.cos(a * 2) * 0.84 : rest ? 10.8 + breath
-      : chestZ + (alert ? 9.0 + 1.1 * Math.sin(a) : sit ? 9.6 : 6.8 - Number(flight) * 2.9),
+    bodyX + (sit ? 13.1 : rest ? 15.9 : digNose ? 21.6 + Math.sin(a) * 0.9 : noseDown ? 20.2 : creeping ? 19.4 : 16.8) + (investigate ? Math.sin(a) * 0.65 : 0),
+    bodyY + (shake ? -twist * 2.4 : 0),
+    digNose ? 7.2 + Math.max(0, Math.sin(a)) * 1.4
+      : noseDown ? (dig ? 10.75 : 12.4) + Math.cos(a * 2) * 0.84 : rest ? 10.8 + breath
+      : creeping ? chestZ + 2.0
+      : chestZ + (alert ? 9.0 + 1.1 * Math.sin(a) : wind ? 10.6 : listen ? 8.6 : sit ? 9.6 : 6.8 - Number(flight) * 2.9),
   ];
-  const pitch = noseDown ? -0.67 + 0.08 * Math.sin(a * 2) : alert ? 0.35 + 0.14 * Math.sin(a)
+  // Nose up into the wind, quivering as she reads it; level and out in front, creeping; level, listening.
+  const pitch = digNose ? -0.92 + 0.06 * Math.sin(a * 2) : noseDown ? -0.67 + 0.08 * Math.sin(a * 2) : alert ? 0.35 + 0.14 * Math.sin(a)
+    : wind ? 0.5 + 0.05 * Math.sin(a * 6) : creeping ? -0.06 : listen ? 0.08
     : rest ? -0.18 : (flight ? -0.12 + Math.sin(a) * 0.1 : 0.03);
   const yaw = pose === 'scan' ? Math.sin(a) * 0.57
     : searching ? Math.sin(a) * 0.27 : investigate ? Math.cos(a) * 0.24
+      : wind ? Math.sin(a) * 0.3 : shake ? -twist * 0.5 : digSide ? 0.42
       : pose === 'return' ? Math.sin(a) * 0.095 : 0;
-  const pc = Math.cos(pitch), ps = Math.sin(pitch), yc = Math.cos(yaw), ys = Math.sin(yaw);
-  const turnHead = ([x, y, z]: V): V => {
+  // Her head tipped to one side listening, then over to the other; shaken side to side in a shake-off.
+  const roll = listen ? (Math.sin(a) > 0 ? 0.36 : -0.36) * Math.min(1, Math.abs(Math.sin(a)) * 3) : shake ? -twist * 0.45 : 0;
+  const pc = Math.cos(pitch), ps = Math.sin(pitch), yc = Math.cos(yaw), ys = Math.sin(yaw), rc = Math.cos(roll), rs = Math.sin(roll);
+  const turnHead = ([x0, y0, z0]: V): V => {
+    // Rolled about her muzzle, then tipped, then turned.
+    const y = y0 * rc - z0 * rs, z = y0 * rs + z0 * rc, x = x0;
     const f = pc * x - ps * z;
     return [f * yc - y * ys, f * ys + y * yc, ps * x + pc * z];
   };
@@ -301,9 +337,11 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
 
     const ears = [-1, 1].sort((l, r) => depth(head(-0.5, l * 3, 4)) - depth(head(-0.5, r * 3, 4)));
     const ear = (side: number): void => {
-      const flick = (pose === 'scan' || noseDown ? Math.sin(a * 2 + side * 1.6) : Math.sin(a + side)) * 0.43;
-      const topX = -2.5 - Number(flight) * 1.3 + flick;
-      const topZ = 11.6 - Number(flight) * 1.4 - Number(rest) * 1.1 + Number(alert) * 0.7;
+      const flick = shake ? Math.sin(a * 4 + side * 2.2) * 2.1 * Math.sin(p * Math.PI)
+        : listen || creeping ? side * 0.25 : (pose === 'scan' || noseDown ? Math.sin(a * 2 + side * 1.6) : Math.sin(a + side)) * 0.43;
+      // Pricked forward and up to listen and to creep; flat back when she is low and stalking close.
+      const topX = -2.5 - Number(flight) * 1.3 + flick + (listen ? 0.9 : 0) - (stalk ? 0.7 : 0);
+      const topZ = 11.6 - Number(flight) * 1.4 - Number(rest) * 1.1 + Number(alert) * 0.7 + (listen || wind ? 0.9 : 0) - (stalk ? 0.6 : 0);
       face([[-4.3, side * 1.8, 2.4], [-4.25, side * 3.0, 6.6], [topX, side * 4.0, topZ],
         [1.1, side * 3.9, 6.3], [1.55, side * 3.3, 2.7]], SABLE);
       const inner = Math.sin(angle + yaw) * 0.6 + side * Math.cos(angle + yaw) * 0.38;
@@ -313,7 +351,7 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
       }
     };
     const faceFront = Math.sin(angle + yaw);
-    const mouth = alert ? 1.9 + 1.6 * Math.max(0, Math.sin(a)) : flight ? 1.35
+    const mouth = alert ? 1.9 + 1.6 * Math.max(0, Math.sin(a)) : flight ? 1.35 : shake ? 0.7
       : pose === 'return' || pose === 'trot' ? 0.65 + 0.44 * Math.sin(a) : 0.12;
     // The lower jaw is its own hinge, under the black muzzle and nose.
     const paintMuzzle = (): void => {
@@ -466,7 +504,43 @@ export function drawDog(c: CanvasRenderingContext2D, angle: number, pose: DogPos
   paintHarness();
   if (tailNear) paintTail();
   if (headNear) paintHead();
+  if (shake) paintFlecks();
+  else if (dig) paintThrown();
   c.restore();
+
+  /** Snow coming off her coat in a shake-off: flecks thrown out sideways from her back, most at the height of it. */
+  function paintFlecks(): void {
+    const swell = Math.sin(p * Math.PI);
+    c.fillStyle = '#f4f8ff';
+    for (let i = 0; i < 14; i++) {
+      const along = -13 + (i % 7) * 4.2;
+      const side = i < 7 ? 1 : -1;
+      const out = 6 + ((i * 37) % 11) * (0.4 + 0.9 * swell) + twist * side * 3;
+      const up = 18 + ((i * 53) % 7) + swell * 4;
+      const [x, y] = project([bodyX + along, bodyY + side * out, up + Math.sin(a * 2 + i) * 1.5]);
+      c.globalAlpha = 0.85 * swell;
+      c.beginPath();
+      c.arc(x, y, 0.75 + ((i * 13) % 5) * 0.18, 0, TAU);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+  }
+
+  /** What her paws rake out: clods flung back between her hind legs, or off to the side when she digs from the side. */
+  function paintThrown(): void {
+    c.fillStyle = '#eef4fb';
+    for (let i = 0; i < 6; i++) {
+      const k = loop(p * 2 + i / 6);
+      const back = digNose ? 4 + k * 6 : digSide ? -4 - k * 6 : -14 - k * 10;
+      const out = digSide ? 6 + k * 10 : (i % 2 ? 1 : -1) * (1 + k * 3);
+      const [x, y] = project([bodyX + back, bodyY + out, 2 + Math.sin(k * Math.PI) * (digBoth ? 10 : 7)]);
+      c.globalAlpha = 0.9 * (1 - k);
+      c.beginPath();
+      c.arc(x, y, 0.9 + (i % 3) * 0.3, 0, TAU);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+  }
 }
 
 /** Three-quarter view for UI crops, at the same scale and paw anchor. */

@@ -43,6 +43,8 @@ export const KICKED = {
   // A shovelful thrown onto the heap beside the hole, and what Moxie's forepaws rake out behind her: both go one way.
   shovel: { count: 4, power: 0.6, out: 9, carry: 46 },
   paws: { count: 3, power: 0.4, out: 7, carry: 38 },
+  // Moxie shaking herself off: the snow off her coat goes out all round her, three times over.
+  shake: { count: 9, power: 0.45, out: 34 },
   // A crash at speed: the snow goes up in a burst where they go down, and again at each bounce of the tumble.
   crash: { count: 18, power: 1, out: 64 },
   shadow: 90,
