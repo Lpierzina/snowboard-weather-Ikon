@@ -94,6 +94,8 @@ export interface WildMinimapHunt {
   goal: number;
   flags: number;
   flagGoal: number;
+  /** Moxie's twenty at the foot of a lap with Tomas: no clock, only the count. */
+  untimed: boolean;
   /** `fresh` is 1 for one in sight now, falling to 0 as a sighting ages; a treed one is always 1. */
   squirrels: { id: number; kind: SquirrelKind; pos: Vec; treed: boolean; fresh: number }[];
   /** Every flag; and, on the Lead's own map, the rocks by the line still wanting one. */
@@ -161,14 +163,17 @@ export function wildMinimapModel(
   const run = hd.hunt;
   // In the tree wells the squirrels are not what she is after, and nothing of them is on her map until the four are out.
   const hunt: WildMinimapHunt | null = run && onRescueGround(hd) && !((hd.point?.wells || hd.cat) && hd.point?.phase === 'rescue') ? {
-    clock: huntClock(run.left),
+    // At the foot of a lap with Tomas there is no clock: the time she has taken, and no rocks to flag.
+    // On the way down with Tomas, before she is told the job, there is no clock yet.
+    clock: run.gate ? (run.briefAt === null || run.briefAt === undefined ? 'On the way' : huntClock(run.seconds)) : huntClock(run.left),
     over: run.over,
     bonus: run.bonus,
     frenzy: run.frenzy,
     treed: run.treed,
     goal: run.goal ?? HUNT.goal,
     flags: run.flags,
-    flagGoal: titan ? 0 : HUNT.flags,
+    flagGoal: titan || run.gate ? 0 : HUNT.flags,
+    untimed: !!run.gate,
     squirrels: run.squirrels.filter((q) => known(q)).map((q) => ({
       id: q.id, kind: q.kind, pos: { ...(q.mode === 'treed' ? q.tree?.pos ?? q.pos : q.lastSeen ?? q.pos) }, treed: q.mode === 'treed',
       fresh: q.mode === 'treed' ? 1 : Math.max(0, 1 - Math.min(q.seenByMoxie, q.seenByLead) / HUNT.remember),
@@ -508,7 +513,7 @@ export function wildMinimapText(m: WildMinimapModel): string[] {
   if (m.hunt) {
     const far = (d: number): string => (metres(d) >= 1000 ? `${(metres(d) / 1000).toFixed(1)} km` : `${Math.round(metres(d))} m`);
     if (m.hunt.bonus) out.push(`${m.hunt.over ? 'Time to go' : `Bonus · ${m.hunt.clock}`} · treed ${m.hunt.treed} · ${m.cars ? 'all three cars open' : 'all four out'}`);
-    else out.push(`${m.hunt.over ? 'Time!' : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal}${m.hunt.flagGoal ? ` · flags ${m.hunt.flags}/${m.hunt.flagGoal}` : ''}`);
+    else out.push(`${m.hunt.over ? (m.hunt.untimed ? 'Done!' : 'Time!') : m.hunt.clock}${m.hunt.frenzy ? ' · last minute' : ''} · treed ${m.hunt.treed}/${m.hunt.goal}${m.hunt.flagGoal ? ` · flags ${m.hunt.flags}/${m.hunt.flagGoal}` : ''}`);
     out.push(`${m.playing === 'moxie' ? 'Lead' : 'Moxie'} · ${far(m.hunt.partner)} · ${m.cars ? 'Sled' : m.hunt.bonus ? 'Landing site' : 'Copter'} · ${far(m.hunt.copter)}`);
     return out;
   }

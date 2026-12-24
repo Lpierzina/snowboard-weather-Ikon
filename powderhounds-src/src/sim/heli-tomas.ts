@@ -69,6 +69,46 @@ export const TOMAS = {
 } as const;
 
 /**
+ * Moxie's job at the foot of every lap: twenty squirrels up trees before Kai flies anyone anywhere, the next lap or
+ * home. They live in the timber round the valley pickup, not down the line, so the riding goes as fast as Tomas rides
+ * it; and there are plenty of them close in, so the last few are not a long hunt. No clock: the copter waits.
+ */
+export const TOMAS_HUNT = {
+  goal: 20,
+  /**
+   * Planted off a ring this far round the pad (squirrels.ts finds homes 40 to 430 either side of it): the pad stands
+   * in open snow, with the timber from about 400 out.
+   */
+  ring: 440,
+  /** Asked for round the ring; the room each home needs plants 38 or 39 of them, the twentieth within about 700. */
+  population: 56,
+  /** White ones out on the open snow round the pad. */
+  onFields: 4,
+  /** A played Lead is handed Moxie once stopped below this. */
+  handSpeed: 12,
+  /** Seconds the briefing card stays up at the top of the screen; then the job is a line in the panel. */
+  brief: 12,
+  /**
+   * On the run down: a few more in the timber close by his line (asked for down it, kept only within `lineReach` of
+   * it), for Moxie to tree on the way if one is close. Any she trees count toward her twenty at the foot.
+   */
+  line: 120,
+  lineReach: 220,
+  /**
+   * On the run down Moxie sticks close to the Lead: following on her own, she goes for a squirrel no further than this
+   * from the Lead and lets it go a quarter past that, back at the Lead's heel; the riding never waits for her.
+   */
+  leash: 200,
+} as const;
+
+/** The ring round the valley pickup that Moxie's squirrels are planted off, closed. */
+export function footRing(center: Vec, radius: number = TOMAS_HUNT.ring): Vec[] {
+  const out: Vec[] = [];
+  for (let a = 0; a <= 18; a++) out.push({ x: center.x + Math.cos((a / 18) * Math.PI * 2) * radius, y: center.y + Math.sin((a / 18) * Math.PI * 2) * radius });
+  return out;
+}
+
+/**
  * The fastest he takes a jump at, up to `pace`, and still lands it clean; null for one he never lands clean, which
  * he rides around. He checks his speed into a big one rather than skip it.
  */

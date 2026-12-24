@@ -8,7 +8,7 @@ import type { App } from '../app/app';
 import type { HeliDropSim, HeliDropState, HeliRunStats } from '../sim/heli-drop';
 import { routeRemaining } from '../sim/heli-drop';
 import { GEAR_CHECKS } from '../sim/heli-drop-plan';
-import { TOMAS, gapText } from '../sim/heli-tomas';
+import { TOMAS, TOMAS_HUNT, gapText } from '../sim/heli-tomas';
 import { HUNT, SQUIRRELS, SQUIRREL_KINDS, huntClock, scentWords, treedCount } from '../sim/squirrels';
 import type { GearCheck } from '../sim/heli-drop-plan';
 import type { PointResult, PointState } from '../sim/point-rescue';
@@ -265,6 +265,77 @@ function hunt(app: App, sim: HeliDropSim): string {
   </div>`;
 }
 
+/** How to change Moxie's camera on whatever is in the player's hands: V on a keyboard (C turns her camera round). */
+function dogCameraKey(app: App): string {
+  return app.controllerActive ? 'click the right stick' : app.touch ? 'the camera button' : 'V';
+}
+
+/**
+ * Moxie's job at the foot of a lap with Tomas, in three short lines: the count, the three cameras and what each is
+ * good for. The same words on the briefing card and in the panel.
+ */
+export function footBriefLines(app: App, goal: number): { head: string; job: string; ways: [string, string][] } {
+  const key = dogCameraKey(app);
+  // What she treed beside the Lead on the way down counts toward them.
+  const early = Math.min(goal, app.heli?.hd.hunt?.gate ? app.heli.hd.hunt.treed : 0);
+  return {
+    head: `MOXIE’S JOB · ${goal} SQUIRRELS`,
+    job: `Tree ${goal} squirrels in the timber round the pickup${early ? ` (${early} treed on the way down: ${goal - early} to go)` : ''}. Kai lifts off for the next ride once you have them.`,
+    ways: [
+      ['Behind her', 'see them dart and cut one off before it reaches a trunk.'],
+      ['From above (2-D)', `${key}: every squirrel near her on one screen. Plan a loop through the trees.`],
+      ['Her eyes', `${key} again: follow her nose to the ones under the snow, and dive in beside them.`],
+    ],
+  };
+}
+
+function footBriefHtml(app: App, goal: number, attrs: string): string {
+  const b = footBriefLines(app, goal);
+  return `<div class="heli__brief heli__brief--foot" ${attrs}><b>${esc(b.head)}</b><p>${esc(b.job)}</p><ul class="heli__ways">${b.ways.map(([w, t]) => `<li><b>${esc(w)}:</b> ${esc(t)}</li>`).join('')}</ul></div>`;
+}
+
+/** The job in a line, once the card in the middle of the screen has gone: the panel stays short beside her card. */
+function footBriefReminder(app: App, goal: number): string {
+  const key = dogCameraKey(app);
+  return `<p class="heli__brief heli__brief--foot heli__brief--short" data-foot-brief><b>Moxie’s job:</b> ${goal} up trees for the next ride. ${esc(key === 'V' ? 'V' : key.charAt(0).toUpperCase() + key.slice(1))}: behind her, from above (2-D), her eyes.</p>`;
+}
+
+/**
+ * The briefing in the middle of the screen, for a few seconds after Moxie is handed over at the foot of a lap with
+ * Tomas. It is the simulation's clock that says how long, so a pause holds it.
+ */
+export function footBriefCard(app: App): string {
+  const sim = app.heli;
+  const h = sim?.hd.hunt;
+  if (!sim || !h?.gate || h.over || h.briefAt === null || h.briefAt === undefined || app.modal) return '';
+  if (app.sim.state.clock.shift - h.briefAt > TOMAS_HUNT.brief) return '';
+  return `<div class="foot-brief" role="status" data-key="foot-brief">${footBriefHtml(app, h.goal ?? TOMAS_HUNT.goal, 'data-foot-card')}</div>`;
+}
+
+/** The foot of a lap with Tomas: Moxie's count, the job, and, played as the Lead, sending her. */
+function footHunt(app: App, sim: HeliDropSim): string {
+  const h = sim.hd.hunt;
+  if (!h) return '';
+  const s = app.sim.state;
+  const moxie = s.control.owner === 'moxie';
+  const goal = h.goal ?? TOMAS_HUNT.goal;
+  const count = treedCount(h.squirrels);
+  const kinds = SQUIRREL_KINDS.map((k) => `<span class="chip heli__sq heli__sq--${k}">${count[k]} ${k}</span>`).join('');
+  const pad = app.controllerActive;
+  const head = h.over ? `${h.treed} up trees: back to the copter` : h.briefAt === null || h.briefAt === undefined ? 'Stopping at the copter' : `${goal - h.treed} to go · ${huntClock(h.seconds)}`;
+  const who = moxie
+    ? `<p class="heli__scent" data-scent="${h.scent.strength.toFixed(2)}"><b>Nose:</b> ${esc(h.over ? 'Kai is ready: run to the copter' : h.scent.strength > 0 ? scentWords(h.scent, s.moxie.facing) : 'Nothing on the air. Head for the trees round the pad.')}</p>`
+    : `<p class="panel__note"><b>Moxie:</b> ${esc(s.moxie.cue || 'At heel')}</p>
+      <div class="heli__row">${heli('send-moxie', 'Send Moxie', { primary: !sim.checkSendMoxie(), reason: sim.checkSendMoxie(), hint: pad ? 'Y' : 'After the squirrel you can see' })}</div>
+      <p class="panel__note">Walk her toward the trees round the pad: she chases what she sees near you. Or switch to Moxie and go yourself.</p>`;
+  return `<div class="heli__keepup heli__hunt" role="status" data-foot-hunt data-hunt-over="${h.over}">
+    <p class="heli__gap"><b data-hunt-clock>${esc(head)}</b></p>
+    <p>Treed <b data-hunt-treed>${h.treed}</b> of ${goal} ${kinds}</p>
+    ${h.over || footBriefCard(app) ? '' : footBriefReminder(app, goal)}
+    ${who}
+  </div>`;
+}
+
 /** The one thing to do now in the aircraft, in a sentence: usually nothing but sit tight, then answer Kai, then pick a line. */
 function flightStep(app: App, sim: HeliDropSim): string {
   const hd = sim.hd;
@@ -465,6 +536,7 @@ export function runFacts(run: HeliRunStats): string {
     <div><dt>At the copter</dt><dd>${esc(t.gap < 0 ? `${(-t.gap).toFixed(1)} s ahead of him` : `${t.gap.toFixed(1)} s after him`)}</dd></div>
     <div><dt>Kept up</dt><dd>${t.keptUp ? 'Yes' : `No: within ${t.keepUp} s keeps up`}</dd></div>
     <div><dt>His jumps matched</dt><dd>${t.matched} of ${t.jumps}</dd></div>
+    ${run.foot ? `<div data-foot-result><dt>Moxie at the pickup</dt><dd><b>${run.foot.treed}</b> treed in ${huntClock(run.foot.seconds)}</dd></div>` : ''}
     <div><dt>Vertical</dt><dd>${metresText(run.vertical)}</dd></div>
     <div><dt>Distance</dt><dd>${metresText(run.distance)}</dd></div>
     <div><dt>Time</dt><dd>${clockText(run.seconds)}</dd></div>
@@ -537,6 +609,7 @@ export function heliLine(app: App): string {
     const out = p.victims.filter((v) => v.status !== 'buried' && v.status !== 'found' && v.status !== 'digging').length;
     return p.cars ? `Cars found ${found} of ${p.victims.length} · dug out ${out}` : p.wells ? `Found ${found} of ${p.victims.length} · out of the snow ${out}` : `Found ${found} of ${p.victims.length} · ${hd.cat ? 'in the snowcat' : 'flown out'} ${p.saved}`;
   }
+  if (hd.hunt?.gate && hd.stage === 'pickup') return hd.hunt.over ? `Moxie treed ${hd.hunt.treed} · back to the copter` : `Moxie’s job: treed ${hd.hunt.treed} of ${hd.hunt.goal ?? TOMAS_HUNT.goal} for the next ride`;
   if (hd.hunt && hd.stage === 'descent') return hd.hunt.over ? `Time! ${hd.hunt.treed} treed` : `Squirrels treed ${hd.hunt.treed} of ${hd.hunt.goal ?? HUNT.goal}`;
   if (hd.tomas && hd.stage === 'descent') return `Lap ${hd.tomas.lap} of ${TOMAS.laps} · jumps matched ${hd.tomas.matched.length}`;
   if (hd.stage === 'descent' && hd.route) {
@@ -582,6 +655,10 @@ export function heliPanel(app: App, open = true): string {
         const moxie = app.sim.state.control.owner === 'moxie';
         const early = hd.hunt && !hd.hunt.over ? `<p class="panel__note">Boarding now ends the run with ${hd.hunt.treed} treed and ${huntClock(hd.hunt.left)} unused.</p>` : '';
         body = `${hunt(app, sim)}${early}<div class="heli__row">${heli('board-pickup', moxie ? 'Run to the copter' : 'Board for the flight', { primary: !!hd.hunt?.over, reason: sim.checkBoardPickup() })}</div>`;
+        break;
+      }
+      if (hd.hunt?.gate) {
+        body = `${footHunt(app, sim)}<div class="heli__row">${heli('board-pickup', app.sim.state.control.owner === 'moxie' ? 'Run to the copter' : 'Board for the flight', { primary: !!hd.hunt.over, reason: sim.checkBoardPickup() })}</div>`;
         break;
       }
       body = `<p>${hd.tomasDay ? 'You and Tomas are at the copter.' : 'Everyone is at the valley pickup.'}</p><div class="heli__row">${heli('board-pickup', 'Board for the flight', { primary: true, reason: sim.checkBoardPickup() })}</div>`;
@@ -636,6 +713,7 @@ export function heliDebrief(app: App): string {
   const trip = titan ? titanDebrief(app.heli!) : tomas ? `<section><h2>The day</h2><dl class="stats">
       <div><dt>Laps kept up</dt><dd>${kept} of ${hd.runs.length}</dd></div>
       <div><dt>His jumps matched</dt><dd>${hd.runs.reduce((n, run) => n + (run.tomas?.matched ?? 0), 0)} of ${hd.runs.reduce((n, run) => n + (run.tomas?.jumps ?? 0), 0)}</dd></div>
+      ${hd.runs.some((run) => run.foot) ? `<div data-foot-day><dt>Squirrels Moxie treed at the pickup</dt><dd>${hd.runs.reduce((n, run) => n + (run.foot?.treed ?? 0), 0)}</dd></div>` : ''}
       <div><dt>Fuel left</dt><dd>${r?.fuelLeft ?? 0} min</dd></div>
       <div><dt>Back at</dt><dd>${hourText(r?.hour ?? hd.hour)}</dd></div>
       <div><dt>Laps</dt><dd>${hd.runs.length} of ${TOMAS.laps}${hd.bonus === 'unavailable' && hd.runs.length < TOMAS.laps ? ` · ${esc(hd.bonusReason ?? '')}` : ''}</dd></div>

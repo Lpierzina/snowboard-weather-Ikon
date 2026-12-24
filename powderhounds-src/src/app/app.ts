@@ -492,6 +492,8 @@ export class App {
   private dogTaps: Partial<Record<DogAction, boolean>> = {};
   private noticeKey = '';
   private ownerSeen: Character = 'lead';
+  /** The briefing at the foot of a lap with Tomas already acted on: its shift time, once a briefing. */
+  private footBriefSeen: number | null = null;
   private dogAirborne = false;
   /** True while the on-screen brake is held down. */
   holdBrake = false;
@@ -1519,6 +1521,21 @@ export class App {
     this.sim.setDogInput(dogInput(intent, this.view === 'field' && c.camera === 'follow' ? this.dogView.facing : NORTH));
   }
 
+  /**
+   * Moxie handed over at the foot of a lap with Tomas: she is seen from behind, whatever camera she had last, and the
+   * picture is the field, not the operations map. Once a briefing.
+   */
+  private noteFootBrief(): void {
+    const at = this.heli?.hd.hunt?.gate ? this.heli.hd.hunt.briefAt ?? null : null;
+    if (at === null || at === this.footBriefSeen) return;
+    this.footBriefSeen = at;
+    if (!this.playingMoxie) return;
+    this.sim.state.control.camera = this.dogFollowAvailable ? 'follow' : 'tactical';
+    if (this.settings.moxieEyes) this.saveSettings({ moxieEyes: false });
+    this.chase.reset();
+    if (this.view !== 'field') this.setView('field');
+  }
+
   /** NOW PLAYING, from the simulation's own notice, for as long as it takes to read on the wall clock. */
   private noteCharacter(): void {
     const c = this.sim.state.control;
@@ -1529,6 +1546,7 @@ export class App {
     }
     // Changed places by the simulation itself, as when the shift ends: nothing of the other's is left held.
     if (c.owner !== this.ownerSeen) this.handOver();
+    this.noteFootBrief();
     // Leaving the snow has no event of its own. The landing does.
     const airborne = c.owner === 'moxie' && c.moxie.jumpHeight > 0;
     if (airborne && !this.dogAirborne) this.sound.play('hop');
