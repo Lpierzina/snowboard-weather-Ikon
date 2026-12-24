@@ -7131,7 +7131,8 @@ export class WorldScene extends Phaser.Scene {
       this.tipsDrawn = gear;
     }
     if (lensOn) {
-      const note = !ride ? '' : ride.air ? 'AIR' : app.rideHud.accel > 0 && ride.speed > 60 ? '' : '';
+      // In the air, or down in a tuck: said small beside the speed, so a rider with only the lens to go by knows.
+      const note = !ride ? '' : ride.air ? 'AIR' : ride.tuck > 0.5 ? 'TUCK' : '';
       drawGoggles(c, frame, this.lensMarks, lensView(app.settings.lens).multiply, fade, this.lensGuides, { kmh: kmh(ride?.speed ?? 0), note });
     }
   }

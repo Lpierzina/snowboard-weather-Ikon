@@ -199,6 +199,8 @@ export interface MapHit {
 const SETTINGS_KEY = 'powderhounds.settings.v1';
 /** Held to brake on skis or a board. Nothing else in the game uses it. */
 export const BRAKE_KEY = 'KeyB';
+/** Held on skis or a board, a tuck: either Shift. */
+export const TUCK_KEYS = ['ShiftLeft', 'ShiftRight'] as const;
 const MOVE_KEYS: Record<string, Vec> = {
   KeyW: { x: 0, y: -1 },
   ArrowUp: { x: 0, y: -1 },
@@ -499,6 +501,8 @@ export class App {
   private dogAirborne = false;
   /** True while the on-screen brake is held down. */
   holdBrake = false;
+  /** True while the on-screen Tuck is held down: on skis or a board, crouched low for less drag. */
+  holdTuck = false;
   /** A search has already put her nose down on this touchscreen: it is the player's to lift after that. */
   private noseSet = false;
   /** The Gas pedal on a touchscreen is held down. */
@@ -1351,7 +1355,10 @@ export class App {
     else if (padSteering) this.padGlide = true;
     else if (this.riding || s.player.moveTarget) this.padGlide = false;
     else if (this.pad.rt > 0) this.padGlide = true;
-    this.sim.setMoveInput(move, padRide ? { carve: this.padGlide ? this.pad.steer * carveSide(facing) : null, tuck: this.pad.rt } : null);
+    // A tuck: RT on a controller, as far as it is pulled; Shift on a keyboard, or the Tuck button under a thumb, all the
+    // way down while held.
+    const handTuck = manual && !padManual && s.player.mode === 'ski' && !s.player.hike && this.tuckHeld();
+    this.sim.setMoveInput(move, padRide ? { carve: this.padGlide ? this.pad.steer * carveSide(facing) : null, tuck: this.pad.rt } : handTuck ? { carve: null, tuck: 1 } : null);
     this.sim.setBrake(padManual ? this.pad.lt > 0 : manual && (this.holdBrake || this.keys.has(BRAKE_KEY)),
       padManual ? this.pad.lt : undefined);
     this.feedRoute(dt);
@@ -2143,10 +2150,16 @@ export class App {
    * Let go of everything a finger or a mouse button is holding: the thumbstick, the action button, a drag on the map.
    * Movement keys are left alone; the keyboard reports its own releases.
    */
+  /** A tuck held by hand: Shift on a keyboard (as RT is on a controller, and Shift is Moxie's sprint), or the Tuck button. */
+  tuckHeld(): boolean {
+    return this.holdTuck || TUCK_KEYS.some((k) => this.keys.has(k));
+  }
+
   releaseHeld(): void {
     this.stick = { x: 0, y: 0 };
     this.holdInteract = false;
     this.holdBrake = false;
+    this.holdTuck = false;
     this.holdGas = false;
     this.padGlide = false;
     this.padPushHeld = false;

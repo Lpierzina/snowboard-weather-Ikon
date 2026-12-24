@@ -76,12 +76,24 @@ With the goggles up there is no tint and no frame.
 | **Jump call** (brackets on the lip, with a lamp) | Lips ahead that the Lead is coming at from the run-in. **Green light** (a pulsing green lamp) when the speed and line suit a clean landing (`forecastFlight` against `CLEAN_IMPACT`). Otherwise it says what is wrong: **Too slow · N km/h**, **Too hot · check speed**, **Square up**, or **Trick to land**. A run of lips is called once. On a Tomas day a jump he has hit says so: **· Tomas's jump**. |
 | **Pillow** (small brackets) | The next powder pillow (mogul) ahead, up to 160 units, with the same call, smaller. Most of the Wild Mountain's landings are pillows, and before they were left out, so on Keep Up with Tomas the lens marked a jump only now and then. |
 | **⚠ … · in your line** (orange triangle) | A trunk, krummholz, boulder, log, stump or rock band that the way the Lead is heading passes through or close by, in the next 1.8 seconds (60 to 260 units out). What is off to one side, or low enough to ride over, is not marked (`inTheLine`). |
-| **Speed** | km/h at the lower left of the lens. |
+| **Speed** | km/h at the lower left of the lens, with **AIR** beside it in the air and **TUCK** down in a tuck. |
 | **Tomas, The bottom** | Chevrons with metres. When off the lens, a pointer at its edge. |
 
 Marks look only ahead, in a cone of about 60° each side, and are worked out 8 times a second. Labels that would overlap are moved clear of each other.
 
 The U toggle (the whole HUD) still works. When something urgent comes up (a fall, a pause, a prompt), or the HUD is woken by a hover or a button, the full HUD comes back as before.
+
+### Tucking
+
+A tuck crouches the rider low over their skis or board. It takes some of the air's drag off and does nothing else, so it is worth the most where the hill is pulling, and it never starts a ride. Held with nothing steered, a rider already going runs straight on instead of gliding to a stop. It works in every camera, not only First-Person:
+
+- **Phone or tablet:** hold **Tuck**, the teal button beside **Brake** on the touch deck. It appears once the Lead is going, and stays under a thumb that is holding it as the speed drops. It lights while held, or while the Lead is down in a tuck.
+- **Keyboard:** hold **Shift**. That matches the controller, where RT is the Lead's tuck and Moxie's sprint, as Shift is Moxie's sprint.
+- **Controller:** RT, as far as it is pulled.
+
+In First-Person a tuck shows three ways: the eye drops from 37 to 25 units, the ski tips rise in the view, and the lens says **TUCK** beside the speed. The ride readout says **TUCK — Reduced Drag**, and the riding hint names the button.
+
+A play-test on a phone, in First-Person on Keep Up with Tomas, could not find how to tuck. A tuck was only ever a controller's RT, with nothing for a thumb or a keyboard. `holdTuck` and `tuckHeld()` in `app.ts` send a held tuck as a full one (`{ carve: null, tuck: 1 }`), the same input RT sends when pulled all the way. On the Tomas run, 8 s down the same line with a tuck held reaches about 151 units a second against 104 standing up. With the stick let go, the tucked rider runs on at about 160 while the upright one stops.
 
 ### Goggles up: hard to see
 
@@ -178,7 +190,9 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
   - Tab to Moxie, then V steps behind, above, her eyes;
   - her senses include the Lead and the bottom;
   - the HUD steps back for her;
-  - no page errors.
+  - no page errors;
+  - on a phone held upright, by touch only, on Keep Up with Tomas: First-Person by the Camera button, ski tips drawn with skis on, no Tuck standing still, Tuck beside Brake once going, a second thumb holding Tuck while the first steers puts the Lead in a full tuck with the button lit, and letting go stands them up.
+- `tests/tuck.spec.ts` (5 tests): the Tuck button is there going on skis or a board, on a tour, a shift or a heli day; it is lit while held or tucked; it is gone standing, hiking, on foot, on a sled, on the map and for Moxie; it stays under a finger as the speed goes. On the Tomas run, a tuck held by hand crouches the Lead and runs faster than standing up, and with the stick let go runs on rather than stopping.
 - `scripts/lead-select-check.mjs` covers the title rows and the four lenses.
 - `scripts/heli-tomas-check.mjs` rides Keep Up with Tomas in First-Person for a stretch and checks that the lens marks his jumps or the pillows on the Wild Mountain.
 

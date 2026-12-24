@@ -1,12 +1,13 @@
 // Browser check for First-Person, on the live game through the dev fixture: on Titan Mountain the Lead's camera steps
 // Third-Person, Elevated, Tactical, First-Person with C, and in First-Person the lens is at the Lead's eyes with their own
 // figure left out; played as Moxie, C steps behind her, from above, and her own eyes. `--captures DIR` saves a picture
-// of each.
+// of each. Then on a phone held upright, touch only, on Keep Up with Tomas: First-Person by the Camera button, ski tips at
+// the foot of the view, and a Tuck button beside the brake that a second thumb holds while the first steers.
 //   node scripts/first-person-check.mjs --url http://127.0.0.1:5173/powderhounds/ [--captures DIR]
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, devices } from 'playwright-core';
 import { arg, CHROME } from './tour-check.mjs';
 
 const captures = arg('captures', null);
@@ -190,6 +191,103 @@ assert.equal(dog.view, 'dog');
 assert.ok(dog.chase.at[2] > 0, 'her eyes are placed');
 assert.ok(dog.sense.some((m) => m.kind === 'lead') && dog.sense.some((m) => m.kind === 'bottom'), `she knows where the Lead and the bottom are: ${JSON.stringify(dog.sense)}`);
 await shot('fp06-moxie-eyes');
+
+// --- a phone, touch only: First-Person on Keep Up with Tomas, and a tuck under a thumb ----------------------------
+// A play-test on a phone in First-Person found skis showing as a snowboard and no way to tuck. Taps only: a key press
+// under touch emulation flips the HUD to its desktop layout.
+{
+  const phone = await browser.newContext({ ...devices['Pixel 7'] });
+  const pp = await phone.newPage();
+  pp.setDefaultTimeout(300_000);
+  pp.on('pageerror', (e) => errors.push(e.message));
+  await pp.routeWebSocket('**', () => {});
+  const at = new URL(devUrl);
+  at.searchParams.set('fixture', 'moxie');
+  await pp.goto(at.href);
+  const run = (fn, a) => pp.evaluate(fn, a);
+  const wait = (fn, timeout = 120_000) => pp.waitForFunction(fn, null, { timeout, polling: 50 });
+  await pp.locator('#start-patrol').tap();
+  await pp.locator('.seed[data-seed="HELI-DROP-TOMAS"]').tap();
+  await wait(() => window.__powderhounds.view === 'field' && !!document.querySelector('.heli'), 300_000);
+  // The helipad's errands done through the fixture; the run itself is played by touch.
+  await run(() => {
+    const sim = window.__powderhoundsFixture; const s = sim.state; const hd = sim.hd;
+    for (let i = 0; i < 5; i++) sim.dismissExplanation();
+    s.player.pos = { x: s.moxie.pos.x + 10, y: s.moxie.pos.y };
+    sim.readyMoxie(); sim.dismissExplanation();
+    s.player.pos = { x: hd.heli.pos.x - 60, y: hd.heli.pos.y + 30 };
+    sim.takeBriefing(); sim.dismissExplanation(); sim.board(); sim.dismissExplanation();
+  });
+  for (let i = 0; i < 400; i++) {
+    const stage = await run(() => { const sim = window.__powderhoundsFixture; sim.dismissExplanation(); if (!sim.checkSkip()) sim.skipFlight(); return sim.hd.stage; });
+    if (stage === 'descent') break;
+    await pp.waitForTimeout(500);
+  }
+  await wait(() => !!window.__powderhoundsFixture.hd.tomas?.startedAt);
+  for (let i = 0; i < 5 && (await run(() => window.__powderhounds.leadCamera.mode)) !== 'first'; i++) {
+    await pp.locator('[data-act="lead-camera-next"]').first().tap();
+    await pp.waitForTimeout(500);
+  }
+  await wait(() => window.__powderhounds.leadCamera.mode === 'first' && window.__powderhounds.eyes?.view === 'goggles', 30_000);
+  await wait(() => window.__powderhounds.eyes?.tips === 'ski', 30_000);
+  const kit = await run(() => ({ gear: window.__powderhoundsFixture.state.player.gear, tips: window.__powderhounds.eyes.tips, hud: document.querySelector('.hud').className }));
+  console.log(JSON.stringify({ phoneKit: kit }));
+  assert.equal(kit.gear, 'ski', 'on skis by default');
+  assert.equal(kit.tips, 'ski', 'two ski tips at the foot of the First-Person view on a phone');
+  assert.match(kit.hud, /hud--touch|hud--compact|hud--eyes/, 'the touch HUD is up');
+  // Standing, there is nothing to tuck for.
+  assert.equal(await pp.locator('.deck [data-act="tuck"]').count(), 0, 'no Tuck standing still');
+
+  // One thumb on the stick, pushed ahead: down the hill.
+  const cdp = await phone.newCDPSession(pp);
+  const fingers = new Map();
+  const touch = (type, leaving) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: (leaving ?? [...fingers.values()]).map((f) => ({ ...f, radiusX: 9, radiusY: 9, force: 1 })) });
+  const box = async (sel) => { const b = await pp.locator(sel).first().boundingBox(); assert.ok(b, `${sel} on screen`); return { x: b.x + b.width / 2, y: b.y + b.height / 2, r: b.width / 2 }; };
+  const stick = await box('.stick');
+  fingers.set(1, { id: 1, x: stick.x, y: stick.y });
+  await touch('touchStart');
+  for (let i = 1; i <= 6; i++) { fingers.get(1).y = stick.y - stick.r * 0.13 * i; await touch('touchMove'); await pp.waitForTimeout(16); }
+  await wait(() => !!document.querySelector('.deck [data-act="tuck"]') && (window.__powderhoundsFixture.state.player.ride?.speed ?? 0) > 30, 60_000);
+  const before = await run(() => ({ speed: window.__powderhoundsFixture.state.player.ride.speed, tuck: window.__powderhoundsFixture.state.player.ride.tuck, quick: [...document.querySelectorAll('.deck__quick [data-act]')].map((e) => e.dataset.act) }));
+  console.log(JSON.stringify({ going: before }));
+  assert.ok(before.quick.includes('tuck') && before.quick.includes('brake'), `Tuck sits beside the brake once going: ${before.quick}`);
+  assert.ok(before.tuck < 0.2, 'standing up before Tuck is held');
+  // A thumb-sized target, on screen, clear of every other one by at least 3.5 px.
+  const room = await run(() => {
+    const boxes = [...document.querySelectorAll('#hud [data-act], #hud .stick')].map((el) => ({ el, r: el.getBoundingClientRect() }))
+      .filter(({ el, r }) => r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden' && r.bottom > 0 && r.top < innerHeight)
+      .map(({ el, r }) => ({ name: el.classList.contains('stick') ? 'stick' : el.dataset.act, x: r.left, y: r.top, w: r.width, h: r.height }));
+    const t = boxes.find((b) => b.name === 'tuck');
+    const near = boxes.filter((b) => b !== t).map((b) => ({ name: b.name, gap: Math.max(b.x - (t.x + t.w), t.x - (b.x + b.w), b.y - (t.y + t.h), t.y - (b.y + b.h)) }));
+    return { w: t.w, h: t.h, inside: t.x >= 0 && t.y >= 0 && t.x + t.w <= innerWidth && t.y + t.h <= innerHeight, closest: near.sort((a, b) => a.gap - b.gap)[0] };
+  });
+  console.log(JSON.stringify({ tuckRoom: room }));
+  assert.ok(room.w >= 48 && room.h >= 48 && room.inside, `Tuck is 48 px or more and on screen: ${room.w} x ${room.h}`);
+  assert.ok(room.closest.gap >= 3.5, `Tuck is clear of ${room.closest.name}: ${room.closest.gap} px`);
+  // A second thumb holds Tuck while the first steers.
+  const tuckAt = await box('.deck [data-act="tuck"]');
+  fingers.set(2, { id: 2, x: tuckAt.x, y: tuckAt.y });
+  await touch('touchStart');
+  await wait(() => (window.__powderhoundsFixture.state.player.ride?.tuck ?? 0) > 0.6, 30_000);
+  await pp.waitForTimeout(400);
+  const held = await run(() => ({ tuck: window.__powderhoundsFixture.state.player.ride.tuck, speed: window.__powderhoundsFixture.state.player.ride.speed, pressed: document.querySelector('.deck [data-act="tuck"]')?.getAttribute('aria-pressed'), eye: window.__powderhounds.fieldPerformance?.chase?.eye?.at?.[2] }));
+  console.log(JSON.stringify({ held }));
+  assert.ok(held.tuck > 0.6, 'held, the Lead is down in a tuck');
+  assert.equal(held.pressed, 'true', 'the Tuck button is lit while held');
+  if (captures) await pp.screenshot({ path: join(captures, 'fp07-phone-tuck.jpg'), type: 'jpeg', quality: 84 });
+  // Let go of Tuck, keep steering: the Lead stands up again.
+  const lift = fingers.get(2);
+  fingers.delete(2);
+  await touch('touchEnd', [lift]);
+  await wait(() => (window.__powderhoundsFixture.state.player.ride?.tuck ?? 1) < 0.2, 30_000);
+  const after = await run(() => ({ tuck: window.__powderhoundsFixture.state.player.ride?.tuck, held: window.__powderhounds.state && document.querySelector('.deck [data-act="tuck"]')?.getAttribute('aria-pressed') }));
+  console.log(JSON.stringify({ released: after }));
+  assert.notEqual(after.held, 'true', 'the Tuck button goes dark when let go');
+  const stickUp = fingers.get(1);
+  fingers.delete(1);
+  await touch('touchEnd', [stickUp]);
+  await phone.close();
+}
 
 console.log(JSON.stringify({ errors }));
 assert.deepEqual(errors, [], 'no page errors');

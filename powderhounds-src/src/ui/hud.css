@@ -4965,6 +4965,16 @@ button.member:hover,
   border-color: #c98a2a;
   background: radial-gradient(circle at 50% 30%, #7a5320, #2b2416 75%);
 }
+/* Tuck: the way to go faster, in the teal of a clear run, lit while held. */
+.qt--tuck {
+  border-color: #37c9b6;
+  background: radial-gradient(circle at 50% 30%, #1f6f6a, #11272b 75%);
+}
+.qt--tuck.is-on {
+  border-color: #7ff0df;
+  background: radial-gradient(circle at 50% 30%, #2aa597, #134843 75%);
+  box-shadow: 0 0 0 3px rgba(55, 201, 182, 0.5);
+}
 .action--now {
   animation: action-now 0.9s ease-in-out infinite alternate;
 }
