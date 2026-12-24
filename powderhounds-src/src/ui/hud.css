@@ -6154,6 +6154,29 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 .hud--touch.hud--narrow .lead-camera-strip .btn small {
   display: none;
 }
+/* The Camera button says which view is on screen, on every touchscreen: a press is the next one round. */
+.hud--touch .lead-camera-strip .btn--camera {
+  flex-wrap: nowrap;
+  gap: 6px;
+  border-color: #ffc24f99;
+}
+.hud--touch .lead-camera-strip .btn--camera > svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.hud--touch .lead-camera-strip .btn--camera .btn__label {
+  display: grid;
+  line-height: 1.1;
+  text-align: left;
+}
+.hud--touch.hud--narrow .lead-camera-strip .btn--camera small.btn__now,
+.hud--touch .lead-camera-strip .btn--camera small.btn__now {
+  display: block;
+  color: #ffc24f;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
 .hud--touch.hud--landscape .lead-camera-strip {
   position: absolute;
   left: 0;
@@ -6188,6 +6211,17 @@ html[data-input='gamepad'] #hud label:has(input[type='range']:focus) output::aft
 }
 .day-off.heli--fold:not(.is-open) .tracker__now {
   white-space: nowrap;
+}
+/*
+ * A short phone on its side has no height for the Lead's buttons one over another between the folded panel and the
+ * stick (two of them reached up under the panel's fold at 375 px tall): they stand in a row over the stick instead.
+ */
+@media (max-height: 420px) {
+  .hud--touch.hud--landscape:not(.hud--rider) .lead-camera-strip:not(.lead-camera-strip--moxie) {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
 }
 /* With a panel open down the left of a phone held sideways, the camera's buttons wait under it. */
 .hud--touch.hud--landscape:has(.heli--fold.is-open) .lead-camera-strip,

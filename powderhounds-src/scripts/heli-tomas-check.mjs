@@ -14,6 +14,8 @@ import { arg, CHROME } from './tour-check.mjs';
 
 const captures = arg('captures', null);
 const devUrl = arg('url', null);
+/** Moxie's job at the foot of each lap (TOMAS_HUNT.goal in src/sim/heli-tomas.ts). */
+const GOAL = 15;
 assert.ok(devUrl, 'Pass --url for the local Vite server (the descent is driven through the dev fixture)');
 const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? (CHROME.startsWith('/usr/local') ? '/opt/pw-browsers/chromium' : CHROME),
@@ -138,8 +140,8 @@ assert.match(await text('.heli__keepup'), /(behind|ahead of|level with) Tomas/);
 assert.match(await page.locator('.party').first().textContent(), /chasing Tomas/);
 assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), /Tomas · \d+ m away/);
 // Moxie's count on the way down, in the top bar and on the minimap: she trees what she can close by the Lead.
-assert.match(await text('.hud-top .clock'), /Moxie on the way\s*\d+\/20/);
-assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), /On the way · treed \d+\/20/);
+assert.match(await text('.hud-top .clock'), new RegExp(`Moxie on the way\\s*\\d+/${GOAL}`));
+assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), new RegExp(`On the way · treed \\d+/${GOAL}`));
 // The Lead and Tomas are solid figures in the Follow camera, as Moxie is.
 const solid = await page.evaluate(() => window.__powderhounds.fieldPerformance?.chase?.figures ?? 0);
 assert.ok(solid >= 1, `people are built solid in the Follow camera: ${solid}`);
@@ -212,12 +214,12 @@ assert.equal(job.owner, 'moxie');
 assert.equal(job.camera, 'follow');
 assert.equal(job.eyes, null, 'behind her, not her eyes');
 assert.equal(job.view, 'field');
-assert.match(job.board, /Moxie has treed 20/);
+assert.match(job.board, new RegExp(`Moxie has treed ${GOAL}`));
 assert.ok(await page.locator('.foot-brief').isVisible(), 'the briefing card is up');
 const card = await text('.foot-brief');
-for (const want of [/MOXIE’S JOB · 20 SQUIRRELS/, /Behind her/, /From above \(2-D\)/, /Her eyes/]) assert.match(card, want);
+for (const want of [new RegExp(`MOXIE’S JOB · ${GOAL} SQUIRRELS`), /Behind her/, /From above \(2-D\)/, /Her eyes/]) assert.match(card, want);
 // One may already be up a tree from her run in.
-assert.match(await text('.heli__body'), /Treed \d+ of 20/);
+assert.match(await text('.heli__body'), new RegExp(`Treed \\d+ of ${GOAL}`));
 // The card sits in the clear: not over the minimap beside the panel, nor over the roster.
 const boxes = await page.evaluate(() => {
   const box = (q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return r ? { l: r.left, r: r.right, t: r.top, b: r.bottom } : null; };
@@ -255,17 +257,17 @@ await fixture(() => {
 });
 await until(() => (window.__powderhoundsFixture.hd.hunt?.treed ?? 0) >= 6, 300_000);
 await page.waitForTimeout(300);
-assert.match(await text('.heli__body'), /Treed \d+ of 20/);
+assert.match(await text('.heli__body'), new RegExp(`Treed \\d+ of ${GOAL}`));
 // The card has gone; the job is a line in the panel, and the panel ends above Moxie's card.
 assert.equal(await page.locator('.foot-brief').count(), 0);
-assert.match(await text('[data-foot-brief]'), /Moxie’s job: 20 up trees for the next ride\. V: behind her, from above \(2-D\), her eyes\./);
+assert.match(await text('[data-foot-brief]'), new RegExp(`Moxie’s job: ${GOAL} up trees for the next ride\\. V: behind her, from above \\(2-D\\), her eyes\\.`));
 const stack = await page.evaluate(() => ({ panel: document.querySelector('section.heli')?.getBoundingClientRect().bottom, dog: document.querySelector('.mox')?.getBoundingClientRect().top }));
 assert.ok(stack.panel && stack.dog && stack.panel <= stack.dog + 1, `the panel ends above Moxie's card: ${JSON.stringify(stack)}`);
 await shot('t06e-moxie-hunting');
 await until(() => window.__powderhoundsFixture.hd.stage === 'complete', 400_000);
 const foot = await fixture(() => window.__powderhoundsFixture.hd.runs.at(-1)?.foot);
 console.log('moxie at the foot', JSON.stringify(foot));
-assert.ok(foot && foot.treed >= 20, JSON.stringify(foot));
+assert.ok(foot && foot.treed >= GOAL, JSON.stringify(foot));
 await page.waitForTimeout(1000);
 assert.match(await text('.heli__complete h2'), /^(YOU KEPT UP WITH TOMAS!|YOU BEAT TOMAS DOWN!|TOMAS BY \d+\.\d SECONDS)$/);
 assert.match(await text('.heli__complete'), /His jumps matched/);

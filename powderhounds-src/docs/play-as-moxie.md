@@ -52,8 +52,21 @@ runs under it. It moves with the hand, without easing. It is Moxie's alone:
 the Lead's camera has its own tilt and takes no notice of hers. The Tactical
 camera and the map are not tipped.
 
-On a touchscreen there is no camera control for Moxie, turn or tilt: this has
-not changed.
+On a touchscreen there is still no turn or tilt for Moxie's camera, but there
+is a **Camera** button for her, at the left over the stick on a phone on its
+side and over her card held upright: the same button, in the same place, as the
+Lead's. It names the view on screen (*Behind her*, *From above*, *Her eyes*),
+says in its label which one a tap gives next, and steps them as V does. Before
+it, her briefing told players to use "the camera button" and only the Lead had
+one.
+
+**On a phone the HUD keeps off her.** The camera frames whoever is played in
+the part of the screen the HUD leaves clear, and on a touchscreen that part now
+stops above the row at the foot (her card, the Camera button, the Lead's camera
+row) as well as clear of the panels at the sides: before, held sideways, it ran
+down behind her card and Moxie was often drawn under it. On a Pixel 7 on its
+side the clear part now ends 60 px higher for Moxie and 52 px higher for the
+Lead (`bar()` in `src/ui/hud.ts`).
 
 ![Tipped up: the treetops, with Moxie low in the picture](play-as-moxie/n02-tilt-up.jpg)
 ![Tipped down: the snow round her, and the ring](play-as-moxie/n03-tilt-down.jpg)
@@ -162,6 +175,11 @@ not yet treed: which way, how far and how strong. The ring shows all three.
   spreading on the snow over it: the place to dive in beside.
 - With nothing on the air the ring is faint and says to head for the trees.
   When the run is over it is gone.
+- **On a phone the words keep off her.** The plate goes under the ring when
+  there is room there, and otherwise to the top of the part of the screen the
+  HUD leaves clear, never over the ring: in the view from behind her, just over
+  the ring is across Moxie herself. The room it is given also keeps out from
+  under the passing messages and the buttons at the foot (`app.markers`).
 
 ![The ring on a squirrel](play-as-moxie/n01-nose-squirrel.jpg)
 

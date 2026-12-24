@@ -269,6 +269,25 @@ try {
     check(c.every((x) => x.rect.x >= 0 && x.rect.x + x.rect.width <= 390 && x.rect.y + x.rect.height <= button.y), 'upright phone: both cards fit across the screen, above Start Patrol');
     await context.close();
   }
+  // Upright phones with the browser's bars showing: a play-test found Start Patrol below the fold, under the browser's bar.
+  for (const [w, h] of [[390, 664], [375, 553], [360, 640]]) {
+    const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    await page.goto(base);
+    await ready(page);
+    const fit = await page.evaluate(() => {
+      const b = document.querySelector('#start-patrol').getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      const chips = [...document.querySelectorAll('.kit-chip')].filter((x) => x.getBoundingClientRect().width > 0).map((x) => x.dataset.value);
+      const cards = [...document.querySelectorAll('.lead-card')].map((x) => x.getBoundingClientRect().bottom);
+      return { top: b.top, bottom: b.bottom, mine: !!hit?.closest('#start-patrol'), chips, cards };
+    });
+    check(fit.top >= 0 && fit.bottom <= h - 12 && fit.mine, `upright phone ${w} x ${h}: the whole of Start Patrol on screen without a scroll, nothing over it`, `button ${Math.round(fit.top)}-${Math.round(fit.bottom)} of ${h}`);
+    check(fit.chips.join() === 'ski,mirror,on' && fit.cards.every((y) => y <= fit.top), `upright phone ${w} x ${h}: one line of kit and the cards, above Start Patrol`, fit.chips.join());
+    await page.tap('.kit-row[data-kit="lens"] .kit-chip.is-chosen');
+    check((await kitSaved(page, 'lens')) !== 'mirror', `upright phone ${w} x ${h}: a tap on the Lens chip steps on to the next tint`);
+    await context.close();
+  }
 } finally {
   await browser.close();
   lives.server.close();

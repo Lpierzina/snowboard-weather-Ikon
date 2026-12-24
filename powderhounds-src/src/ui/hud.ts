@@ -1097,7 +1097,7 @@ export class Hud {
     morph(
       this.slots.bottom,
       dog
-        ? `${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
+        ? `${touch && playing ? panels.leadCameraStrip(app) : ''}${panels.prompt(app, { lines: !linesTop, commands: false })}${dockOn || !playing ? '' : `${moxieHud(app, 'line')}${touch ? '' : switchCommand(app)}`}`
         : `${hint}${!wide && !compactTouch ? tutorial : ''}${wide ? '' : rideLine(app, tutorialOpen)}${catDashLine(app)}${panels.leadCameraStrip(app)}${panels.prompt(app, { lines: !linesTop, commands: !dockOn })}${touch || playground || dayOff || dockOn ? '' : panels.abilityBar(app)}`,
     );
     const mapTools = app.modal ? '' : panels.mapTools(app);
@@ -1251,7 +1251,8 @@ export class Hud {
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScentHud(ctx, {
-      width, height, time: performance.now() / 1000, still: app.settings.reducedMotion, clear: app.clear,
+      // The words keep out from under the passing messages and the buttons as well as the panels.
+      width, height, time: performance.now() / 1000, still: app.settings.reducedMotion, clear: app.markers,
       project: (world) => {
         const on = app.sight(world);
         return on.ahead ? on : null;
@@ -1571,6 +1572,20 @@ export class Hud {
       const c = app.clear;
       app.markers = { l: c.l, t: Math.max(c.t, (fresh?.bottom ?? 0) + 4, (toast?.bottom ?? 0) + 2), r: c.r, b: Math.min(c.b, prompts - 4) };
     };
+    // What runs along the bottom across the middle of the picture (Moxie's card, the ride's readout, the camera's row
+    // of buttons): the one being played is framed above it, not behind it. Narrow buttons at a side, over a thumb, are
+    // left out: the figure is framed in the middle.
+    const bar = (l: number, r: number): number => {
+      const from = l + (r - l) * 0.3;
+      const to = r - (r - l) * 0.3;
+      let at = height;
+      if (ops) return at;
+      for (const el of Array.from(this.slots.bottom.children)) {
+        const b = rect(el);
+        if (b && b.right > from && b.left < to && b.top > height * 0.45) at = Math.min(at, b.top);
+      }
+      return at;
+    };
     const strips = Math.max(top.bottom, left.height > 0 ? left.bottom : 0);
     if (layout === 'portrait') {
       insets.left = 0;
@@ -1579,7 +1594,7 @@ export class Hud {
       insets.top = strips + 4 + (briefing ? 0 : 56);
       insets.bottom = height - frame.bottom + 66;
       const under = headline ? headline.bottom + 4 : strips + 4;
-      const floor = ops ? (panel ? panel.top : height - insets.bottom) : Math.min(panel?.top ?? height, deck?.top ?? height, stick?.top ?? height);
+      const floor = ops ? (panel ? panel.top : height - insets.bottom) : Math.min(panel?.top ?? height, deck?.top ?? height, stick?.top ?? height, bar(frame.left, frame.right));
       app.clear = { l: frame.left, t: under, r: frame.right, b: floor - 4 };
       head(under);
       place(Math.max(under, (fresh?.bottom ?? 0) + 4) + 2, '');
@@ -1595,7 +1610,11 @@ export class Hud {
     const under = headline ? headline.bottom + 4 : insets.top;
     app.clear = ops
       ? { l: frame.left + 6, t: under, r: panel ? panel.left - 6 : frame.right - 6, b: frame.bottom - 6 }
-      : { l: stick ? stick.right + 4 : frame.left, t: under, r: panel ? panel.left - 6 : deck ? deck.left - 4 : frame.right, b: frame.bottom - 6 };
+      : (() => {
+        const l = stick ? stick.right + 4 : frame.left;
+        const r = panel ? panel.left - 6 : deck ? deck.left - 4 : frame.right;
+        return { l, t: under, r, b: Math.min(frame.bottom - 6, bar(l, r) - 4) };
+      })();
     // The sheet has the right-hand side when it is open, so messages move under the objective on the left.
     if (panel) place(under + 2, 'left');
     else place(Math.max(insets.top, (fresh?.bottom ?? 0) + 4) + 2, 'right');

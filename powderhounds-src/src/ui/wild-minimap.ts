@@ -94,7 +94,7 @@ export interface WildMinimapHunt {
   goal: number;
   flags: number;
   flagGoal: number;
-  /** Moxie's twenty at the foot of a lap with Tomas: no clock, only the count. */
+  /** Moxie's fifteen at the foot of a lap with Tomas: no clock, only the count. */
   untimed: boolean;
   /** `fresh` is 1 for one in sight now, falling to 0 as a sighting ages; a treed one is always 1. */
   squirrels: { id: number; kind: SquirrelKind; pos: Vec; treed: boolean; fresh: number }[];

@@ -3,8 +3,8 @@
 
 import type { App } from '../app/app';
 import { ABILITY_ORDER } from '../app/app';
-import type { CameraSubject } from '../app/camera';
-import { ABILITY_SUBJECT, CAMERA, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, ROSTER_SUBJECT, SNOWCAT_CAMERA_NAME } from '../app/camera';
+import type { CameraSubject, LeadCameraMode } from '../app/camera';
+import { ABILITY_SUBJECT, CAMERA, LEAD_CAMERAS, LEAD_CAMERA_NAME, LEAD_CAMERA_NOTE, ROSTER_SUBJECT, SNOWCAT_CAMERA_NAME, nextLeadCamera } from '../app/camera';
 import { dist } from '../sim/geometry';
 import { actionLabel, quickTools, TOOL_SHORT } from '../app/touch';
 import { DRONE_STAGE_LABEL, droneStatus, flightProgress } from '../sim/drone';
@@ -178,7 +178,7 @@ export function statusBar(app: App): string {
   } else if (app.heli?.hd.hunt && !app.heli.hd.hunt.road && !((app.heli.hd.point?.wells || app.heli.hd.cat) && app.heli.hd.point?.phase === 'rescue')) {
     // Moxie's day off: the only clock that matters is how long she has left with the squirrels.
     const hunt = app.heli.hd.hunt;
-    // Keep Up with Tomas on the way down: what she has treed toward her twenty, and no clock till she is told the job.
+    // Keep Up with Tomas on the way down: what she has treed toward her fifteen, and no clock till she is told the job.
     const onTheWay = !!hunt.gate && (hunt.briefAt === null || hunt.briefAt === undefined);
     // The bonus round after a rescue has no count to reach: what is treed, and the weather's clock.
     const label = hunt.gate ? (hunt.over ? `Treed ${hunt.treed} · to the copter` : `Treed ${hunt.treed} of ${hunt.goal ?? HUNT.goal}`) : hunt.bonus ? (hunt.over ? `${app.heli.hd.point?.cars ? 'All out' : 'All four out'} · ${hunt.treed} treed` : `Bonus · treed ${hunt.treed}`) : hunt.over ? 'Time' : `${hunt.frenzy ? 'Last minute · ' : 'Treed '}${hunt.treed} of ${hunt.goal ?? HUNT.goal}`;
@@ -1426,23 +1426,54 @@ function leadCameraPicker(app: App): string {
   </div>`;
 }
 
+/** The Lead's cameras in a word or two, for the face of the Camera button on a touchscreen. */
+const LEAD_CAMERA_SHORT: Record<LeadCameraMode, string> = { follow: 'Behind', elevated: 'Above', tactical: '2-D map', first: 'First person' };
+
+/** Moxie's three cameras in a word or two, in the order a press goes round them, as the briefing names them. */
+export const DOG_CAMERA_SHORT = { follow: 'Behind her', tactical: 'From above', eyes: 'Her eyes' } as const;
+
+/** Which of Moxie's three cameras is on screen. */
+export function dogCameraNow(app: App): keyof typeof DOG_CAMERA_SHORT {
+  const c = app.sim.state.control.camera;
+  return c === 'tactical' ? 'tactical' : app.settings.moxieEyes ? 'eyes' : 'follow';
+}
+
 /**
- * Over the field view, as the Lead: who is out of the picture, why the follow camera is not the one on screen when
- * it is the one picked, and on a touchscreen the two camera controls that a keyboard and a controller have keys for.
+ * The Camera button on a touchscreen: the same button in the same place whoever is played, with the view on screen
+ * written on it, so a thumb can find it and a glance says what a press has done. Each press is the next view round.
+ */
+function cameraButton(now: string, next: string | null): string {
+  return `<button type="button" class="btn btn--small btn--camera" data-act="lead-camera-next" data-key="camera-next" aria-label="Camera: ${esc(now)}. ${next ? `Tap for ${esc(next)}` : 'Tap for the next view'}">${ICON.camera}<span class="btn__label">Camera<small class="btn__now">${esc(now)}</small></span></button>`;
+}
+
+/**
+ * Over the field view: who is out of the picture, why the follow camera is not the one on screen when it is the one
+ * picked, and on a touchscreen the camera controls that a keyboard and a controller have keys for. Played as Moxie,
+ * a touchscreen gets her Camera button in the same place: behind her, from above, her eyes.
  */
 export function leadCameraStrip(app: App): string {
-  if (app.view !== 'field' || app.playingMoxie || app.modal) return '';
+  if (app.view !== 'field' || app.modal) return '';
   const s = app.sim.state;
   if (s.phase === 'briefing' || s.phase === 'debrief') return '';
+  if (app.playingMoxie) {
+    if (!app.touch) return '';
+    const order = app.dogFollowAvailable ? (['follow', 'tactical', 'eyes'] as const) : (['tactical'] as const);
+    const now = dogCameraNow(app);
+    const next = order.length > 1 ? DOG_CAMERA_SHORT[order[(order.indexOf(now as never) + 1) % order.length]] : null;
+    return `<div class="lead-camera-strip lead-camera-strip--moxie" data-key="lead-camera-strip">${cameraButton(DOG_CAMERA_SHORT[now], next)}</div>`;
+  }
   const follow = app.leadFollowActive;
   // At the snowcat's sticks the same two buttons work the machine's own cameras: the seat and the view from outside.
   const driving = app.drivingCat;
   const cat = app.catCamera;
-  const camera = driving ? (cat === 'above' ? LEAD_CAMERA_NAME[app.leadCamera] : SNOWCAT_CAMERA_NAME[cat]) : LEAD_CAMERA_NAME[app.leadCamera];
+  // Aboard the helicopter the same button goes round the flight's own cameras.
+  const aboard = !!app.heli?.hd.leadAboard;
+  const short = aboard ? 'Flight' : driving && cat !== 'above' ? SNOWCAT_CAMERA_NAME[cat] : LEAD_CAMERA_SHORT[app.leadCamera];
+  const next = driving || aboard ? null : LEAD_CAMERA_SHORT[nextLeadCamera(app.leadCamera, app.dogFollowAvailable)];
   const parts = [
     follow && !driving && app.leadAwareness ? `<span aria-label="Off-screen group">${esc(app.leadAwareness)}</span>` : '',
     app.leadFollowHold ? `<span role="status" data-key="lead-camera-hold">${esc(app.leadFollowHold)}</span>` : '',
-    app.touch ? button('lead-camera-next', 'Camera', { small: true, hint: camera }) : '',
+    app.touch ? cameraButton(short, next === short ? null : next) : '',
     app.touch && (follow || app.catViewShown === 'cab') ? button('lead-rear', 'Look behind', { small: true }) : '',
     // Goggles up or down, or Auto, on the go: O on a keyboard, this on a touchscreen or from a controller's HUD.
     app.touch || app.controllerActive ? button('goggles-flip', 'Goggles', { small: true, hint: GOGGLES_NAME[app.settings.goggles] }) : '',

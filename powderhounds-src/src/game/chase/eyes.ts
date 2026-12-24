@@ -13,9 +13,12 @@ export type EyesOf = 'lead' | 'moxie';
 
 export const EYES = {
   lead: {
-    /** Eye height standing and riding upright, and folded into a full tuck, in world units at the follow size. */
-    stand: 31 * FIGURE.follow,
-    tuck: 21 * FIGURE.follow,
+    /**
+     * Eye height standing and riding upright, and folded into a full tuck, in world units at the follow size. Raised
+     * by a fifth from 31 and 21 after a play-test on a phone found the view too low: more of the snow ahead shows.
+     */
+    stand: 37 * FIGURE.follow,
+    tuck: 25 * FIGURE.follow,
     /** How far ahead of the hips the eyes are, riding: over the boots, a little forward. */
     ahead: 2.2,
     /**

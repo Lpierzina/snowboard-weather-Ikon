@@ -33,7 +33,7 @@ Then it goes back to Third-Person. First-Person is drawn in the same WebGL pictu
 
 First-Person puts the lens at the Lead's eyes (`src/game/chase/eyes.ts`):
 
-- **Height:** about head height over the snow, lower in a tuck, and with the rider through the air.
+- **Height:** head height over the snow, lower in a tuck, and with the rider through the air. It is 37 follow-size units upright and 25 in a full tuck (`EYES.lead`), a fifth higher than the 31 and 21 it began at: a play-test on a phone found the first view too low, with too little of the snow ahead in it.
 - **Looking down the slope:** the view tips down the slope, so the snow about to be ridden is in view. In the air it holds level.
 - **Into a carve:** it rolls a little, never more than 0.2 rad, and not at all with reduced motion.
 - **Speed:** the lens widens a little with speed.
@@ -99,7 +99,7 @@ Moxie's camera key is **V** (RB on a controller), as before. It now steps throug
 2. From above (Tactical, north up)
 3. Her eyes
 
-Then it goes back to Follow. **C** and **Z** still turn her camera. Her eyes are saved as the `moxieEyes` setting, and her **Camera** button on the touch sheet follows the same steps.
+Then it goes back to Follow. **C** and **Z** still turn her camera. Her eyes are saved as the `moxieEyes` setting, and on a touchscreen her **Camera** button, in the same place as the Lead's, follows the same steps and names the view on screen.
 
 Her eyes are low over the snow and forward on her head. The look follows her heading and the stick, and tips up and down as before. Her figure and shadow are not drawn. In the view:
 
