@@ -1,7 +1,10 @@
 // Browser check for KEEP UP WITH TOMAS, on the live game through the dev fixture. The scenario button on the board,
 // the helipad with Tomas already checked in, the flight to his drop-in, then the Lead after him down his line with the
-// stick, the brake and A (the driver the sim tests use), a turn as Moxie on the way, the copter, the lap screen, one
-// more lap offered, and the day's debrief. `--captures DIR` saves a screenshot of each.
+// stick, the brake and A (the driver the sim tests use), the goggles in First-Person with his jumps, the pillows and
+// what is in the line marked on them, the hero camera on a trick off one of his jumps, a turn as Moxie on the way,
+// the copter, Moxie's twenty at the foot (handed to the player behind her, the briefing, her three cameras, the hunt,
+// the run to the door), the lap screen, one more lap offered, and the day's debrief. `--captures DIR` saves a
+// screenshot of each.
 //   node scripts/heli-tomas-check.mjs --url http://127.0.0.1:5173/powderhounds/ [--captures DIR]
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -134,6 +137,9 @@ await page.waitForTimeout(1500);
 assert.match(await text('.heli__keepup'), /(behind|ahead of|level with) Tomas/);
 assert.match(await page.locator('.party').first().textContent(), /chasing Tomas/);
 assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), /Tomas · \d+ m away/);
+// Moxie's count on the way down, in the top bar and on the minimap: she trees what she can close by the Lead.
+assert.match(await text('.hud-top .clock'), /Moxie on the way\s*\d+\/20/);
+assert.match(await page.evaluate(() => document.querySelector('.minimap--wild')?.textContent ?? ''), /On the way · treed \d+\/20/);
 // The Lead and Tomas are solid figures in the Follow camera, as Moxie is.
 const solid = await page.evaluate(() => window.__powderhounds.fieldPerformance?.chase?.figures ?? 0);
 assert.ok(solid >= 1, `people are built solid in the Follow camera: ${solid}`);
@@ -146,8 +152,40 @@ const matchedNow = await fixture(() => window.__powderhoundsFixture.hd.tomas.mat
 assert.ok(shown >= 1 && shown <= matchedNow, `panel ${shown}, sim ${matchedNow}`);
 await shot('t04-matched');
 
+// First-Person through the goggles: C round to it, and what the lens marks on the way down his line.
+for (let i = 0; i < 4 && (await fixture(() => window.__powderhounds.leadCamera.mode)) !== 'first'; i++) {
+  await page.keyboard.press('KeyC');
+  await page.waitForTimeout(400);
+}
+assert.equal(await fixture(() => window.__powderhounds.leadCamera.mode), 'first');
+await until(() => window.__powderhounds.fieldPerformance?.chase?.eyes === 'lead', 60_000);
+const marked = new Set();
+let markShot = false;
+for (let i = 0; i < 60 && (await fixture(() => window.__powderhoundsFixture.hd.stage)) === 'descent'; i++) {
+  const lens = await fixture(() => window.__powderhounds.eyes?.lens ?? []);
+  const air = await fixture(() => !!window.__powderhoundsFixture.state.player.ride?.air);
+  for (const m of lens) marked.add(m.kind);
+  const lip = (l) => l.some((m) => m.kind === 'pillow' || m.kind === 'jump');
+  // Its picture on the snow, with the mark still on the lens once the shot is taken.
+  if (!markShot && !air && lip(lens)) {
+    await shot('t04b-goggles-marked');
+    markShot = lip(await fixture(() => window.__powderhounds.eyes?.lens ?? []));
+  }
+  if (marked.size >= 2 && markShot && i > 12) break;
+  await page.waitForTimeout(250);
+}
+console.log('goggle marks', JSON.stringify([...marked]));
+assert.ok(marked.has('pillow') || marked.has('jump'), `the lens marks his jumps and the pillows: ${JSON.stringify([...marked])}`);
+// And back behind the Lead.
+await page.keyboard.press('KeyC');
+await until(() => window.__powderhounds.leadCamera.mode !== 'first', 30_000);
+
+// The hero camera, if a landing has been replayed by now: on screen for its picture.
+if (await fixture(() => !!window.__powderhoundsFixture.hd.replay?.on)) await shot('t04c-hero-replay');
+
 // A turn as Moxie: the AI Lead chases him meanwhile, and the panel says so.
-await fixture(() => window.__powderhoundsFixture.switchCharacter());
+// Not in the air: the switch waits for the Lead to land, as Tab does.
+await until(() => { const sim = window.__powderhoundsFixture; if (sim.state.control.owner !== 'moxie' && !sim.characterSwitchBlock()) sim.switchCharacter(); return sim.state.control.owner === 'moxie'; }, 60_000);
 await page.waitForTimeout(2500);
 assert.equal(await fixture(() => window.__powderhoundsFixture.state.control.owner), 'moxie');
 assert.match(await text('.heli__body'), /AI Lead chasing Tomas/);
@@ -156,14 +194,82 @@ await fixture(() => window.__powderhoundsFixture.switchCharacter());
 
 await until(() => window.__powderhoundsFixture.hd.stage === 'pickup');
 const lap = await fixture(() => window.__powderhoundsFixture.hd.current?.tomas);
+// The hero camera: never more than three landings worth it in a row go by without one.
+const replays = await fixture(() => ({ ...window.__powderhoundsFixture.hd.replays }));
+console.log('replays', JSON.stringify(replays));
+console.log('moxie on the way', await fixture(() => window.__powderhoundsFixture.hd.hunt?.treed ?? null));
+assert.ok(replays.played >= 1 || replays.landings <= 3, `a replay within every four landings worth one: ${JSON.stringify(replays)}`);
 assert.ok(lap && Number.isFinite(lap.gap) && lap.jumps > 0, JSON.stringify(lap));
 await page.waitForTimeout(1000);
 await shot('t06-copter');
-await until(() => { const sim = window.__powderhoundsFixture; const r = sim.checkBoardPickup(); if (r === 'Walk to the helicopter') sim.setMoveTarget(sim.hd.heli.pos); return r === null; });
-await fixture(() => { const sim = window.__powderhoundsFixture; sim.setMoveTarget(null); sim.boardPickup(); });
+
+// Moxie's twenty: once the Lead has stopped, the player is Moxie, behind her, and the job is on the screen.
+await until(() => { const h = window.__powderhoundsFixture.hd.hunt; return !!h?.gate && h.briefAt !== null && h.briefAt !== undefined; }, 60_000);
+await page.waitForTimeout(700);
+const job = await fixture(() => ({ owner: window.__powderhoundsFixture.state.control.owner, camera: window.__powderhoundsFixture.state.control.camera, eyes: window.__powderhounds.fieldPerformance?.chase?.eyes ?? null, view: window.__powderhounds.view, board: window.__powderhoundsFixture.checkBoardPickup(), squirrels: window.__powderhoundsFixture.hd.hunt.squirrels.length }));
+console.log('moxie job', JSON.stringify(job));
+assert.equal(job.owner, 'moxie');
+assert.equal(job.camera, 'follow');
+assert.equal(job.eyes, null, 'behind her, not her eyes');
+assert.equal(job.view, 'field');
+assert.match(job.board, /Moxie has treed 20/);
+assert.ok(await page.locator('.foot-brief').isVisible(), 'the briefing card is up');
+const card = await text('.foot-brief');
+for (const want of [/MOXIE’S JOB · 20 SQUIRRELS/, /Behind her/, /From above \(2-D\)/, /Her eyes/]) assert.match(card, want);
+// One may already be up a tree from her run in.
+assert.match(await text('.heli__body'), /Treed \d+ of 20/);
+// The card sits in the clear: not over the minimap beside the panel, nor over the roster.
+const boxes = await page.evaluate(() => {
+  const box = (q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return r ? { l: r.left, r: r.right, t: r.top, b: r.bottom } : null; };
+  return { card: box('.foot-brief'), map: box('.minimap--wild'), roster: box('.hud-left') };
+});
+assert.ok(boxes.card && boxes.map && boxes.card.r <= boxes.map.l, `the job card clears the minimap: ${JSON.stringify(boxes)}`);
+assert.ok(!boxes.roster || boxes.card.l >= boxes.roster.r, `the job card clears the roster: ${JSON.stringify(boxes)}`);
+await shot('t06b-moxie-job');
+// Her three cameras, V round them, as the card says: from above, her eyes, and behind her again.
+assert.match(card, /From above \(2-D\): V:/);
+await page.keyboard.press('KeyV');
+await until(() => window.__powderhoundsFixture.state.control.camera === 'tactical', 30_000);
+await page.waitForTimeout(800);
+await shot('t06c-moxie-2d');
+await page.keyboard.press('KeyV');
+await until(() => window.__powderhounds.fieldPerformance?.chase?.eyes === 'moxie', 30_000);
+await page.waitForTimeout(800);
+await shot('t06d-moxie-eyes');
+await page.keyboard.press('KeyV');
+await until(() => window.__powderhoundsFixture.state.control.camera === 'follow' && !window.__powderhounds.fieldPerformance?.chase?.eyes, 30_000);
+// The hunt: after the nearest squirrel not yet treed, sprinting, then to the copter's door once she has twenty.
+await fixture(() => {
+  const sim = window.__powderhoundsFixture;
+  const step = sim.step.bind(sim);
+  sim.step = (dt) => {
+    const hd = sim.hd; const s = sim.state; const m = s.moxie;
+    if (hd.stage === 'pickup' && s.control.owner === 'moxie' && hd.hunt?.gate) {
+      const q = hd.hunt.over ? null : hd.hunt.squirrels.filter((x) => x.mode !== 'treed').sort((a, b) => Math.hypot(a.pos.x - m.pos.x, a.pos.y - m.pos.y) - Math.hypot(b.pos.x - m.pos.x, b.pos.y - m.pos.y))[0];
+      const to = q ? q.pos : hd.heli.pos;
+      const dx = to.x - m.pos.x, dy = to.y - m.pos.y; const L = Math.hypot(dx, dy) || 1;
+      sim.setDogInput({ x: dx / L, y: dy / L, sprint: true });
+    } else if (hd.stage !== 'pickup' && s.control.owner === 'moxie') sim.setDogInput({ x: 0, y: 0 });
+    step(dt);
+  };
+});
+await until(() => (window.__powderhoundsFixture.hd.hunt?.treed ?? 0) >= 6, 300_000);
+await page.waitForTimeout(300);
+assert.match(await text('.heli__body'), /Treed \d+ of 20/);
+// The card has gone; the job is a line in the panel, and the panel ends above Moxie's card.
+assert.equal(await page.locator('.foot-brief').count(), 0);
+assert.match(await text('[data-foot-brief]'), /Moxie’s job: 20 up trees for the next ride\. V: behind her, from above \(2-D\), her eyes\./);
+const stack = await page.evaluate(() => ({ panel: document.querySelector('section.heli')?.getBoundingClientRect().bottom, dog: document.querySelector('.mox')?.getBoundingClientRect().top }));
+assert.ok(stack.panel && stack.dog && stack.panel <= stack.dog + 1, `the panel ends above Moxie's card: ${JSON.stringify(stack)}`);
+await shot('t06e-moxie-hunting');
+await until(() => window.__powderhoundsFixture.hd.stage === 'complete', 400_000);
+const foot = await fixture(() => window.__powderhoundsFixture.hd.runs.at(-1)?.foot);
+console.log('moxie at the foot', JSON.stringify(foot));
+assert.ok(foot && foot.treed >= 20, JSON.stringify(foot));
 await page.waitForTimeout(1000);
 assert.match(await text('.heli__complete h2'), /^(YOU KEPT UP WITH TOMAS!|YOU BEAT TOMAS DOWN!|TOMAS BY \d+\.\d SECONDS)$/);
 assert.match(await text('.heli__complete'), /His jumps matched/);
+assert.match(await text('.heli__complete'), /Moxie at the pickup\s*\d+ treed in \d+:\d\d/);
 await shot('t07-lap-complete');
 await until(() => window.__powderhoundsFixture.continueFromCompletion().ok);
 await page.waitForTimeout(500);
