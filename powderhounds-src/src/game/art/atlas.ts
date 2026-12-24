@@ -1185,17 +1185,8 @@ def('snowcat-lit', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, true, 'lead'));
 def('snowcat-occupied', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, false, 'ines'));
 def('snowcat-occupied-lit', 200, 140, 0.45, 132 / 140, (c) => snowcat(c, true, 'ines'));
 
-def('heli', 220, 104, 0.5, 96 / 104, (c) => {
-  // Skids.
-  seg(c, [70, 92, 160, 92, 168, 86], INK, 6);
-  seg(c, [70, 92, 160, 92, 168, 86], PAL.steel, 2.6);
-  seg(c, [92, 78, 88, 92], INK, 5);
-  seg(c, [140, 78, 144, 92], INK, 5);
-  // Tail.
-  poly(c, [84, 48, 10, 40, 8, 48, 80, 66], PAL.heliBlue, 3);
-  poly(c, [16, 44, 4, 14, 16, 14, 28, 44], PAL.heliBlueDark, 3);
-  ell(c, 8, 16, 12, 12, 'rgba(210,225,245,0.5)', 1.5);
-  // Body.
+/** The helicopter's cabin seen side on, nose to the right: the outline it is filled, clipped and stroked by. */
+function heliBodyPath(c: Ctx): void {
   c.beginPath();
   c.moveTo(74, 44);
   c.bezierCurveTo(90, 22, 150, 22, 178, 46);
@@ -1203,19 +1194,167 @@ def('heli', 220, 104, 0.5, 96 / 104, (c) => {
   c.lineTo(92, 82);
   c.bezierCurveTo(74, 80, 66, 60, 74, 44);
   c.closePath();
+}
+
+/** The tail boom seen side on, from the cabin back to the fin. */
+const HELI_BOOM = [84, 48, 10, 40, 8, 48, 80, 66];
+
+/** A dot: a rivet, a fastener, a chip in the paint. */
+function dot(c: Ctx, x: number, y: number, r: number, fill: string): void {
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.fillStyle = fill;
+  c.fill();
+}
+
+// The helicopter on the map: a working aircraft, years on it. The roof faded by the sun and soot laid back from the
+// exhaust along the boom; oil weeping from under the gearbox and grime thrown up along the belly; the paint chipped
+// low on the door and at the nose; panel seams and rivets, the sliding door on its rail, the hoist over it; the
+// cowling with its grille and exhaust, the beacons, the antennas, the pitot and the wire cutters; speed tape on the
+// fin, the warning stripes by the tail rotor, its registration on the boom, and snow packed on the skids.
+def('heli', 220, 104, 0.5, 96 / 104, (c) => {
+  const seam = 'rgba(15,26,44,0.42)';
+  const rivet = 'rgba(15,26,44,0.5)';
+  const chip = 'rgba(214,220,228,0.95)';
+  const oil = 'rgba(20,22,26,0.5)';
+  // Skids, scuffed bright on top, the cross tubes, the step by the door, and snow packed onto them.
+  seg(c, [70, 92, 160, 92, 168, 86], INK, 6);
+  seg(c, [70, 92, 160, 92, 168, 86], PAL.steel, 2.6);
+  seg(c, [73, 91.2, 158, 91.2], 'rgba(236,240,246,0.85)', 0.8);
+  seg(c, [92, 78, 88, 92], INK, 5);
+  seg(c, [140, 78, 144, 92], INK, 5);
+  seg(c, [91.6, 80, 88.6, 90.5], PAL.steel, 1.4);
+  seg(c, [140.4, 80, 143.4, 90.5], PAL.steel, 1.4);
+  seg(c, [112, 86.5, 128, 86.5], INK, 3.6);
+  seg(c, [112, 86.5, 128, 86.5], PAL.steel, 1.4);
+  seg(c, [115, 87, 115, 91], INK, 1.6);
+  seg(c, [125, 87, 125, 91], INK, 1.6);
+  for (const [x, w] of [[78, 9], [101, 5], [148, 8]] as const) rr(c, x, 89.4, w, 3.6, 1.7, '#eef3f9', 1, 'rgba(110,130,158,0.9)');
+  // The boom: the sun on its top, soot laid back from the exhaust, the white band, the warning stripes by the tail
+  // rotor, a row of rivets, a dark streak of grime underneath, its registration.
+  poly(c, HELI_BOOM, PAL.heliBlue, 3);
+  c.save();
+  c.beginPath();
+  c.moveTo(HELI_BOOM[0], HELI_BOOM[1]);
+  for (let i = 2; i < HELI_BOOM.length; i += 2) c.lineTo(HELI_BOOM[i], HELI_BOOM[i + 1]);
+  c.closePath();
+  c.clip();
+  c.fillStyle = 'rgba(255,255,255,0.13)';
+  c.beginPath();
+  c.moveTo(86, 47); c.lineTo(8, 39); c.lineTo(8, 42.5); c.lineTo(86, 51.5);
+  c.closePath();
+  c.fill();
+  const soot = c.createLinearGradient(86, 0, 28, 0);
+  soot.addColorStop(0, 'rgba(18,20,24,0.62)');
+  soot.addColorStop(1, 'rgba(18,20,24,0)');
+  c.fillStyle = soot;
+  c.beginPath();
+  c.moveTo(86, 46); c.lineTo(24, 39.5); c.lineTo(24, 42); c.lineTo(86, 52);
+  c.closePath();
+  c.fill();
+  c.fillStyle = 'rgba(24,26,30,0.3)';
+  c.beginPath();
+  c.moveTo(82, 64); c.lineTo(10, 47); c.lineTo(10, 49); c.lineTo(82, 68);
+  c.closePath();
+  c.fill();
+  c.fillStyle = '#f2f5fa';
+  c.fillRect(33, 30, 4, 40);
+  for (let i = 0; i < 4; i++) {
+    c.fillStyle = i % 2 ? '#f2f5fa' : '#d8342c';
+    c.fillRect(19 + i * 2.6, 30, 2.6, 30);
+  }
+  for (let x = 24; x <= 78; x += 5) {
+    const t = (84 - x) / 74;
+    dot(c, x, 48 - 8 * t + (66 - 18 * ((80 - x) / 72) - (48 - 8 * t)) * 0.5, 0.55, rivet);
+  }
+  label(c, 'PWDR', 54, 53.5, 7.5, 'rgba(242,245,250,0.92)', 900);
+  c.restore();
+  poly(c, HELI_BOOM, null, 3);
+  // The fin, speed tape along its leading edge, oil from the tail rotor's gearbox down it, the stabiliser, the tail
+  // skid and the white light at the tail.
+  poly(c, [16, 44, 4, 14, 16, 14, 28, 44], PAL.heliBlueDark, 3);
+  seg(c, [25.5, 41, 15.6, 16.5], 'rgba(196,203,212,0.95)', 2.2);
+  seg(c, [10.5, 22, 11.4, 33], oil, 1.3);
+  poly(c, [44, 55, 30, 51, 30, 54.5, 44, 58], PAL.heliBlueDark, 1.8);
+  seg(c, [20, 50, 23, 58, 13, 59.5], INK, 2.4);
+  ell(c, 6, 46, 1.6, 1.6, '#fff4d6', 1);
+  // The tail rotor turning: a blur, its tips red and white, and its hub.
+  ell(c, 8, 16, 12, 12, 'rgba(210,225,245,0.5)', 1.5);
+  ell(c, 8, 16, 10.5, 10.5, null, 1, 0, 'rgba(216,52,44,0.55)');
+  ell(c, 8, 16, 11.7, 11.7, null, 0.8, 0, 'rgba(242,245,250,0.7)');
+  ell(c, 8, 16, 2.2, 2.2, PAL.steelDark, 1.2);
+  // The cabin.
+  heliBodyPath(c);
   c.fillStyle = PAL.heliBlue;
   c.fill();
   c.save();
+  heliBodyPath(c);
   c.clip();
+  // The roof, faded by years of sun; the white band, yellowed aft where the exhaust and the weather get at it.
+  const roof = c.createLinearGradient(0, 22, 0, 46);
+  roof.addColorStop(0, 'rgba(255,255,255,0.2)');
+  roof.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = roof;
+  c.fillRect(60, 18, 150, 30);
   c.fillStyle = '#f2f5fa';
   c.fillRect(60, 64, 150, 8);
+  const yellowed = c.createLinearGradient(66, 0, 112, 0);
+  yellowed.addColorStop(0, 'rgba(206,188,140,0.55)');
+  yellowed.addColorStop(1, 'rgba(206,188,140,0)');
+  c.fillStyle = yellowed;
+  c.fillRect(60, 64, 60, 8);
   c.fillStyle = PAL.heliBlueDark;
   c.fillRect(60, 72, 150, 14);
+  // Soot down the tail cone behind the exhaust.
+  const cone = c.createLinearGradient(98, 0, 70, 0);
+  cone.addColorStop(0, 'rgba(18,20,24,0)');
+  cone.addColorStop(0.5, 'rgba(18,20,24,0.32)');
+  cone.addColorStop(1, 'rgba(18,20,24,0.5)');
+  c.fillStyle = cone;
+  c.fillRect(66, 24, 34, 22);
+  // Grime thrown up along the belly, a ragged top to it.
+  c.fillStyle = 'rgba(34,34,38,0.34)';
+  c.beginPath();
+  c.moveTo(66, 86);
+  const ragged = [[70, 73], [78, 75.5], [86, 72.5], [96, 75], [106, 73], [116, 76], [128, 73.5], [140, 75.5], [152, 73], [164, 75], [176, 72.5], [192, 74]];
+  for (const [x, y] of ragged) c.lineTo(x, y);
+  c.lineTo(196, 86);
+  c.closePath();
+  c.fill();
+  // Panel seams: the tail cone's joint, either side of the sliding door, and along the top of the band.
+  seg(c, [84, 34, 82, 80], seam, 0.9);
+  seg(c, [100, 30, 100, 80], seam, 0.9);
+  seg(c, [136, 28, 136, 80], seam, 0.9);
+  seg(c, [68, 63.6, 196, 63.6], seam, 0.7);
+  for (let x = 74; x <= 186; x += 4.5) dot(c, x, 62.4, 0.5, rivet);
+  for (let y = 36; y <= 78; y += 4.5) {
+    dot(c, 98.6, y, 0.5, rivet);
+    dot(c, 137.4, y, 0.5, rivet);
+  }
+  // The sliding door: its outline, its window, the rail it slides back along, its handle; hands have greyed the paint
+  // round the handle, and boots and gear have chipped it along the bottom.
+  rr(c, 102, 33.5, 32, 45.5, 3, null, 1.1, 'rgba(15,26,44,0.72)');
+  rr(c, 106, 38, 24, 14, 3, '#a9d4f5', 1.6);
+  seg(c, [108, 40, 116, 40], 'rgba(255,255,255,0.6)', 1.2);
+  seg(c, [88, 33.5, 136, 33.5], 'rgba(15,26,44,0.75)', 1.6);
+  seg(c, [88, 33.5, 136, 33.5], 'rgba(170,180,195,0.8)', 0.6);
+  ell(c, 129.5, 58, 4.2, 3, 'rgba(34,34,38,0.22)', 0);
+  rr(c, 128, 57, 4, 2, 0.8, PAL.steel, 0.9);
+  for (const [x, y, r] of [[104, 77.5, 0.9], [108.5, 78.2, 0.6], [113, 77.2, 1.1], [119, 78.4, 0.7], [124.5, 77.6, 0.9], [130, 78, 0.6], [172, 70, 0.8], [179, 67.5, 0.6], [183, 72, 0.9], [176, 74.5, 0.6]] as const) dot(c, x, y, r, chip);
+  // Oil weeping down from under the gearbox, and soot from the exhaust over the top behind it.
+  for (const [x, y1] of [[110, 31], [117, 29.5], [124, 30.5]] as const) seg(c, [x, 26, x + 0.4, y1], oil, 1.1);
   c.restore();
+  heliBodyPath(c);
   c.lineWidth = 3;
   c.strokeStyle = INK;
   c.stroke();
-  // Glass.
+  // The operator's mark behind the door: a teal cross on a white square, worn at its corners.
+  rr(c, 78, 40, 20, 20, 2.5, '#f2f5fa', 1.6);
+  rr(c, 85.5, 43, 5, 14, 1.2, PAL.teal, 0);
+  rr(c, 81, 47.5, 14, 5, 1.2, PAL.teal, 0);
+  dot(c, 79.5, 58.5, 0.8, 'rgba(206,188,140,0.8)');
+  dot(c, 96.4, 41.4, 0.7, 'rgba(206,188,140,0.8)');
+  // The glass, the frame between the panes, the glare on it.
   c.beginPath();
   c.moveTo(138, 34);
   c.bezierCurveTo(162, 36, 182, 50, 184, 62);
@@ -1224,14 +1363,37 @@ def('heli', 220, 104, 0.5, 96 / 104, (c) => {
   c.fillStyle = '#a9d4f5';
   c.fill();
   c.lineWidth = 2.5;
+  c.strokeStyle = INK;
   c.stroke();
   seg(c, [160, 40, 160, 62], INK, 2.5);
-  // Teal plus: this is the evacuation ship.
-  rr(c, 104, 40, 8, 22, 2, PAL.teal, 2.2);
-  rr(c, 97, 47, 22, 8, 2, PAL.teal, 2.2);
-  rr(c, 105.5, 41.5, 5, 19, 0, PAL.teal, 0);
-  // Mast.
+  seg(c, [145, 39, 156, 40], 'rgba(255,255,255,0.65)', 1.4);
+  seg(c, [165, 45, 176, 54], 'rgba(255,255,255,0.45)', 1.1);
+  // The nose: the pitot tube, the wire cutters over the windscreen and under the chin, the landing light.
+  seg(c, [186, 60, 197, 59], INK, 1.6);
+  seg(c, [160, 30, 170, 25.5], INK, 2.2);
+  seg(c, [174, 81, 182, 88], INK, 2);
+  ell(c, 170, 82, 3.2, 1.8, '#fff4d6', 1.2);
+  // The cowling on the roof: its access panel and fasteners, the intake grille at the front, the exhaust behind,
+  // burnt bronze, the beacon, the antenna; the mast and the swashplate.
+  rr(c, 96, 17, 56, 12, 4, PAL.heliBlueDark, 2.5);
+  rr(c, 103, 19.5, 18, 7.5, 1.2, null, 0.9, 'rgba(242,245,250,0.35)');
+  for (const [x, y] of [[104.5, 21], [119.5, 21], [104.5, 25.5], [119.5, 25.5]] as const) dot(c, x, y, 0.6, 'rgba(200,206,214,0.8)');
+  for (const y of [20.5, 23, 25.5]) seg(c, [131, y, 147, y], PAL.steel, 1);
+  rr(c, 89, 18.5, 9, 8.5, 2, '#7d5c3e', 2);
+  ell(c, 90, 22.7, 1.6, 3, '#15171b', 0);
+  rr(c, 110, 13.2, 6, 4, 1.5, '#ff4a3a', 1.2);
+  poly(c, [140, 17.5, 143, 17.5, 146.5, 10, 145, 10], INK, 0);
   rr(c, 122, 14, 8, 12, 2, PAL.steelDark, 2.5);
+  rr(c, 117, 18.5, 18, 3, 1.2, PAL.steel, 1.4);
+  // The rescue hoist over the door: its arm off the roof, the drum, the cable and the hook.
+  seg(c, [103, 30, 123, 30], INK, 3.4);
+  seg(c, [103, 30, 123, 30], PAL.steel, 1.3);
+  ell(c, 124.5, 30, 3, 3, PAL.steelDark, 1.4);
+  seg(c, [124.5, 33, 124.5, 35.2], INK, 0.9);
+  seg(c, [123.3, 35.2, 124.5, 36.8, 125.9, 35.6], INK, 1.2);
+  // The antenna under the belly and the cargo hook.
+  seg(c, [120, 83, 117, 88.5], INK, 1.3);
+  rr(c, 130, 82, 4.5, 3, 1, PAL.steelDark, 1.1);
 });
 
 def('rotor-0', 236, 22, 0.5, 0.5, (c) => {
