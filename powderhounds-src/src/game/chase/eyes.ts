@@ -47,8 +47,13 @@ export const EYES = {
     fov: 1.2,
     rush: 0.16,
     fast: 140,
-    /** The bob of her head at a trot and at a run, world units, and how often a stride. */
-    bob: 0.7,
+    /**
+     * The bob of her head at a trot and at a run, world units. A dog carries her head level and lets her body move under
+     * it, so it is small; how fast it goes is `beat` and `beatFast` (radians a second) from a stand to a run.
+     */
+    bob: 0.42,
+    beat: 6,
+    beatFast: 6,
     reach: 30,
   },
   /** Never nearer the snow than this, wherever the drawn snow dips under the eyes. */
@@ -79,6 +84,11 @@ export interface EyeInput {
   speed: number;
   /** Seconds, for the stride's bob. */
   time: number;
+  /**
+   * Moxie: how far through the bob her head is, radians, carried on from frame to frame (see `SteadyEyes`). Left out,
+   * it is worked out from `time`, which only holds while her speed does not change.
+   */
+  bob?: number;
   reduced: boolean;
 }
 
@@ -126,7 +136,8 @@ export function eyeShot(input: EyeInput): EyeShot {
     x += c * EYES.moxie.ahead;
     y += s * EYES.moxie.ahead;
     const stride = input.reduced ? 0 : clamp(input.speed / EYES.moxie.fast, 0, 1);
-    height = EYES.moxie.eye + EYES.moxie.bob * stride * Math.sin(input.time * (6 + 6 * stride));
+    const beat = input.bob ?? input.time * (EYES.moxie.beat + EYES.moxie.beatFast * stride);
+    height = EYES.moxie.eye + EYES.moxie.bob * stride * Math.sin(beat);
   }
   const under = input.ground(x, y);
   const z = Math.max(under + EYES.clear, under + height + Math.max(0, input.air));
@@ -162,4 +173,104 @@ export function blendAngle(a: number, b: number, k: number): number {
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
   return a + d * k;
+}
+
+/**
+ * A spring with no bounce in it (critically damped), stepped exactly: `x` with its speed `v` drawn to `to` at `rate`.
+ * It starts off gently and comes in without overshooting, where an ease that only closes a share of the gap each
+ * frame jumps away at the first frame of a change.
+ */
+export function spring(x: number, v: number, to: number, rate: number, dt: number): [number, number] {
+  const d = x - to;
+  const e = Math.exp(-rate * dt);
+  const k = (v + rate * d) * dt;
+  return [to + (d + k) * e, (v - rate * k) * e];
+}
+
+/** How quickly Moxie's eyes come round to where they are wanted: the turn, the height over the snow, the tip, the lens. */
+export const STEADY = {
+  /** Her look turning to her heading and the stick, a second. */
+  yaw: 8.5,
+  /** Her head over the snow: quick enough to rise with a hop, slow enough to ride over a bump in the snow. */
+  height: 13,
+  /** Tipping down a slope and back. */
+  pitch: 6.5,
+  /** The lens widening as she speeds up. */
+  fov: 3,
+  /** The steadied height is never further than this from where her head is, world units, however sharp the hop. */
+  lag: 4,
+} as const;
+
+/**
+ * Moxie's eyes, steadied: where `eyeShot` puts them this frame is where they are going, and they get there on springs.
+ * The bob is carried on as she runs instead of being read off the clock, so a change of speed does not jolt it, and
+ * a bump in the snow, a gust of turning or a stop at a trunk is taken by her neck, not by the picture.
+ */
+export class SteadyEyes {
+  private on = false;
+  private yaw = 0;
+  private yawV = 0;
+  private z = 0;
+  private zV = 0;
+  private pitch = 0;
+  private pitchV = 0;
+  private fov = 0;
+  private beat = 0;
+
+  reset(): void {
+    this.on = false;
+  }
+
+  shot(input: EyeInput, dt: number): EyeShot {
+    const step = clamp(dt, 0, 0.1);
+    const stride = input.reduced ? 0 : clamp(input.speed / EYES.moxie.fast, 0, 1);
+    this.beat = (this.beat + step * (EYES.moxie.beat + EYES.moxie.beatFast * stride)) % (Math.PI * 2);
+    if (!this.on || input.reduced) {
+      const raw = eyeShot({ ...input, bob: this.beat });
+      this.on = true;
+      this.yaw = input.yaw;
+      this.yawV = 0;
+      this.z = raw.eye[2];
+      this.zV = 0;
+      this.pitch = raw.pitch;
+      this.pitchV = 0;
+      this.fov = raw.fov;
+      return raw;
+    }
+    // The turn, the short way round to where she is wanted to look.
+    let gap = (input.yaw - this.yaw) % (Math.PI * 2);
+    if (gap > Math.PI) gap -= Math.PI * 2;
+    if (gap < -Math.PI) gap += Math.PI * 2;
+    [this.yaw, this.yawV] = spring(this.yaw, this.yawV, this.yaw + gap, STEADY.yaw, step);
+    const raw = eyeShot({ ...input, yaw: this.yaw, bob: this.beat });
+    [this.z, this.zV] = spring(this.z, this.zV, raw.eye[2], STEADY.height, step);
+    // Never under the snow, wherever the spring is: up out of it at once.
+    const floor = input.ground(raw.eye[0], raw.eye[1]) + EYES.clear;
+    if (this.z < floor) {
+      this.z = floor;
+      this.zV = Math.max(0, this.zV);
+    }
+    // And never left far behind a hop or a drop.
+    if (Math.abs(this.z - raw.eye[2]) > STEADY.lag) this.z = raw.eye[2] + Math.sign(this.z - raw.eye[2]) * STEADY.lag;
+    [this.pitch, this.pitchV] = spring(this.pitch, this.pitchV, raw.pitch, STEADY.pitch, step);
+    this.fov += (raw.fov - this.fov) * (1 - Math.exp(-step * STEADY.fov));
+    const c = Math.cos(this.yaw);
+    const s = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+    return {
+      eye: [raw.eye[0], raw.eye[1], this.z],
+      forward: [c * cp, s * cp, sp],
+      up: [-c * sp, -s * sp, cp],
+      fov: this.fov,
+      far: raw.far,
+      pitch: this.pitch,
+      roll: 0,
+    };
+  }
+
+  /** The way the steadied eyes look, as a map angle; null before the first shot. */
+  get look(): number | null {
+    return this.on ? this.yaw : null;
+  }
 }

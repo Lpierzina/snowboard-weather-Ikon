@@ -63,7 +63,7 @@ import { closed, hatchPolygon, samplePath, smoothPath } from './art/paths';
 import { buildScenery } from './art/scenery';
 import { RESORT_BOUNDS, SURROUND } from './art/terrain';
 import { ChaseBuilder, SHEET, chaseCamera, earTurn, strokes, wrap } from './chase';
-import { EYES, blendAngle, easeLook, eyeShot, type EyeShot, type EyesOf } from './chase/eyes';
+import { EYES, SteadyEyes, blendAngle, easeLook, eyeShot, type EyeShot, type EyesOf } from './chase/eyes';
 import { GOGGLE_SCAN, goggleMarks, type GoggleMark } from './chase/goggle-marks';
 import { dogSense, type SenseMark } from './chase/dog-sense';
 import { bareEyes, bareEyesLook, drawBareEyes, drawDogEyes, drawGoggles, easeBareEyes, type LensFrame, type Projected } from './chase/goggle-view';
@@ -660,6 +660,8 @@ export class WorldScene extends Phaser.Scene {
   private eyeYaw: number | null = null;
   /** The shot the eyes had this frame, for the overlay and a check from outside. */
   private eyeNow: EyeShot | null = null;
+  /** Moxie's eyes on their springs: her look, height and tip carried from frame to frame (see eyes.ts). */
+  private readonly dogEyes = new SteadyEyes();
   /** Over the picture: the lens's colour, the smear of bare eyes in the wind, and the canvas the lens is drawn on. */
   private eyesTint: HTMLDivElement | null = null;
   private eyesBlur: HTMLDivElement | null = null;
@@ -1724,21 +1726,32 @@ export class WorldScene extends Phaser.Scene {
       // Not on a machine or a chair, not with the saw, and not down in a crash, which the camera behind films.
       const eyes: EyesOf | null = lead && !outside && !chair && !driving && want === 'lead' && app.leadCamera === 'first' && !this.leadTumbleNow && !(p.ride?.down ?? 0) ? 'lead'
         : played && !lead && want === 'moxie' && app.settings.moxieEyes && c.camera === 'follow' && !m.aboard ? 'moxie' : null;
-      if (eyes !== this.eyesOf) this.eyeYaw = null;
+      if (eyes !== this.eyesOf) {
+        this.eyeYaw = null;
+        this.dogEyes.reset();
+      }
       this.eyesOf = eyes;
       if (eyes) {
         const rideHeading = p.ride && p.mode === 'ski' && !p.hike ? p.ride.heading : null;
         const wantYaw = eyes === 'moxie' ? d.heading + d.cameraYaw
           : (rideHeading !== null ? blendAngle(rideHeading, view.yaw, EYES.lead.toFall) : view.yaw) + view.orbit;
-        this.eyeYaw = this.eyeYaw === null || reduced ? wantYaw : easeLook(this.eyeYaw, wantYaw, dt);
-        const shot = eyeShot({
+        const input = {
           who: eyes, x: eyes === 'lead' ? p.pos.x : m.pos.x, y: eyes === 'lead' ? p.pos.y : m.pos.y, ground: chase.ground,
-          yaw: this.eyeYaw, tilt: eyes === 'lead' ? -view.pitch : d.cameraPitch ?? 0,
+          yaw: wantYaw, tilt: eyes === 'lead' ? -view.pitch : d.cameraPitch ?? 0,
           air: eyes === 'lead' ? riding?.air?.height ?? 0 : Math.max(0, dogJump),
           // Down a tree well the eyes are as low as a tuck's, just over the snow.
           tuck: eyes === 'lead' ? (this.leadSunk() > 0 ? 1 : riding?.tuck ?? 0) : 0, lean: eyes === 'lead' ? p.ride?.lean ?? 0 : 0,
           speed, time: this.animT, reduced,
-        });
+        };
+        let shot: EyeShot;
+        if (eyes === 'moxie') {
+          // Her eyes ride on springs: the turn, a bump in the snow and the tip down a slope are taken by her neck.
+          shot = this.dogEyes.shot(input, s.paused ? 0 : dt);
+          this.eyeYaw = this.dogEyes.look;
+        } else {
+          this.eyeYaw = this.eyeYaw === null || reduced ? wantYaw : easeLook(this.eyeYaw, wantYaw, dt);
+          shot = eyeShot({ ...input, yaw: this.eyeYaw });
+        }
         this.eyeNow = shot;
         chase.rig.seat({
           width: this.scale.width, height: this.scale.height, clear: app.clear,
