@@ -268,7 +268,7 @@ function hunt(app: App, sim: HeliDropSim): string {
 
 /** How to change Moxie's camera on whatever is in the player's hands: V on a keyboard (C turns her camera round). */
 function dogCameraKey(app: App): string {
-  return app.controllerActive ? 'click the right stick' : app.touch ? 'the camera button' : 'V';
+  return app.controllerActive ? 'click the right stick' : app.touch ? 'the Camera button' : 'V';
 }
 
 /**
