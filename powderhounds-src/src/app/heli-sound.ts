@@ -1,7 +1,9 @@
 // What the helicopter sounds like, as numbers: the beat of the main rotor's blades as they come round (the whop-whop
 // that carries across a valley), the turbine's whine over it, the buzz of the tail rotor, and the roar of the rotor's
 // wash beating the snow when it is low over it. The turbine spools up first and the blades come up after it; on the
-// pad with the rotor stopped there is nothing. Heard from outside it is as loud as it is near, the whine and the
+// pad with the rotor stopped there is nothing. The whine is a breathy, middling note, not a whistle: it sings out
+// while the engine is spooling up or down and sinks back under the blades once it holds steady, wavering a little and
+// beating with them, so a long flight is the blades' sound and not one held note. Heard from outside it is as loud as it is near, the whine and the
 // hiss lost first with distance and the beat last; from the cabin it is all of it through the shell, the beat felt
 // more than heard. Pure: audio.ts turns these into oscillators and filtered noise, and the tests read them here.
 
@@ -15,9 +17,21 @@ export const HELI_SOUND = {
   slapDepth: [0.55, 0.92] as const,
   slap: 0.3,
   /** The turbine: its whine as it lights and at full, how loud, and how far ahead of the blades it spools. */
-  whine: [700, 5200] as const,
-  whineGain: 0.03,
+  whine: [380, 1900] as const,
+  whineGain: 0.018,
   lead: 1.7,
+  /**
+   * Its loudness held steady, as a share of its loudness spooling; how fast the rotor's speed must change to be
+   * spooling at all (a share a second); and how quickly it sings out, and settles back after, in seconds.
+   */
+  steady: 0.4,
+  spoolRate: 0.12,
+  spoolUp: 0.3,
+  settle: 2.6,
+  /** In the audio: how much the blades' beat swings the whine, the breath of noise under the note, and its waver. */
+  pulse: 0.35,
+  breath: 0.6,
+  wobble: { rate: [0.31, 0.13], cents: [14, 9] } as const,
   /** The tail rotor's buzz at flying speed, the band it is heard in, and how loud. */
   tail: 96,
   tailTone: 520,
@@ -51,6 +65,8 @@ export interface RotorState {
   far: number;
   /** Listening from its cabin. */
   cabin: boolean;
+  /** How much the turbine is spooling, 0 holding steady to 1 (see `easeSpool`). Left out, steady. */
+  spool?: number;
 }
 
 export interface RotorVoice {
@@ -101,7 +117,7 @@ export function rotorVoice(state: RotorState): RotorVoice {
     slapDepth: mix(H.slapDepth[0], H.slapDepth[1], rotor) * (cabin ? C.depth : 1),
     slapGain: H.slap * turning * reach * (cabin ? C.slap : 1),
     whine: mix(H.whine[0], H.whine[1], turbine),
-    whineGain: H.whineGain * turbine * thin * (cabin ? C.whine : 1),
+    whineGain: H.whineGain * turbine * thin * (cabin ? C.whine : 1) * mix(H.steady, 1, clamp01(state.spool ?? 0)),
     tail: H.tail * rotor,
     tailGain: H.tailGain * turning * thin * (cabin ? C.tail : 1),
     washGain: (H.wash + H.washGround * low) * turning * (cabin ? C.wash : mix(thin, reach, 0.5)),
@@ -122,4 +138,17 @@ export function rotorHeard(
   if (!craft || !(craft.rotor > 0)) return null;
   const far = cabin ? 0 : Math.hypot(craft.x - ear.x, craft.y - ear.y, craft.z - ear.z);
   return { rotor: Math.min(1, craft.rotor), agl: Math.max(0, craft.agl), far: Number.isFinite(far) ? far : HELI_SOUND.far, cabin };
+}
+
+/**
+ * How much the turbine is spooling, from how much it was and how fast the rotor's speed is changing (a share a
+ * second): up quickly while it changes, and settling slowly back to nothing once it holds.
+ */
+export function easeSpool(spool: number, rate: number, dt: number): number {
+  const H = HELI_SOUND;
+  const want = clamp01(Math.abs(Number.isFinite(rate) ? rate : 0) / H.spoolRate);
+  const now = clamp01(spool);
+  if (!(dt > 0)) return now;
+  const tau = want > now ? H.spoolUp : H.settle;
+  return now + (want - now) * (1 - Math.exp(-dt / tau));
 }

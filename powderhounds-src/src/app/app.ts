@@ -41,7 +41,7 @@ import type { Character } from '../sim/control';
 import type { SoundName } from './audio';
 import { HAZARD_TICK, PLANKS, planksCrossed, riverLevel, tunnelEcho } from './night-sound';
 import { carveVoice, creekLevel } from './titan-sound';
-import { rotorHeard, type RotorState } from './heli-sound';
+import { easeSpool, rotorHeard, type RotorState } from './heli-sound';
 import { medevacCeiling } from '../game/vehicle-poses';
 import { titanAir } from '../sim/titan-air';
 import { hazardBlink } from '../sim/night-road';
@@ -431,6 +431,9 @@ export class App {
    * turning); `undefined` while there is no 3D picture, when it is heard where whoever is played stands.
    */
   rotorEar: RotorState | null | undefined = undefined;
+  /** The rotor's speed as last heard, and how much the turbine is spooling (see heli-sound.ts `easeSpool`). */
+  private rotorWas: number | null = null;
+  private rotorSpool = 0;
   /**
    * First-Person, as the scene has it this frame: through the Lead's goggles, through the Lead's bare eyes with the
    * goggles up, or Moxie's eyes; null for any other camera. The HUD steps back for it: what it said is in the lens.
@@ -1037,14 +1040,14 @@ export class App {
    * The helicopter, from wherever it is heard: from the 3D picture's eye while there is one, through the shell from
    * its cabin, and from where whoever is played stands on the map. The resort's medevac as much as the Heli-Drop's.
    */
-  private rotorSounds(): void {
+  private rotorSounds(dt: number): void {
     const s = this.sim.state;
     if (s.phase === 'debrief' || s.phase === 'briefing' || s.paused || this.title) {
-      this.sound.setRotor(null);
+      this.sound.setRotor(this.spooling(null, dt));
       return;
     }
     if (this.rotorEar !== undefined) {
-      this.sound.setRotor(this.rotorEar);
+      this.sound.setRotor(this.spooling(this.rotorEar, dt));
       return;
     }
     const hd = this.heli?.hd;
@@ -1056,7 +1059,20 @@ export class App {
       : !hd && flying && s.heli ? { x: s.heli.pos.x, y: s.heli.pos.y, z: s.heli.altitude * medevacCeiling(), agl: s.heli.altitude * medevacCeiling(), rotor: 1 }
         : null;
     const aboard = !!hd && (moxie ? hd.moxieAboard : hd.leadAboard);
-    this.sound.setRotor(rotorHeard(craft, { x: ear.x, y: ear.y, z: 0 }, aboard));
+    this.sound.setRotor(this.spooling(rotorHeard(craft, { x: ear.x, y: ear.y, z: 0 }, aboard), dt));
+  }
+
+  /** The helicopter as heard, with how much its turbine is spooling: singing out as the rotor's speed changes. */
+  private spooling(state: RotorState | null, dt: number): RotorState | null {
+    if (!state) {
+      this.rotorWas = null;
+      this.rotorSpool = 0;
+      return null;
+    }
+    const rate = this.rotorWas === null || !(dt > 0) ? 0 : (state.rotor - this.rotorWas) / dt;
+    this.rotorWas = state.rotor;
+    this.rotorSpool = easeSpool(this.rotorSpool, rate, dt);
+    return { ...state, spool: this.rotorSpool };
   }
 
   private nightSounds(night: boolean, onRoad: boolean, under: number): void {
@@ -1270,7 +1286,7 @@ export class App {
     this.nightSounds(night, onRoad, under);
     this.catSounds();
     this.titanSounds();
-    this.rotorSounds();
+    this.rotorSounds(dt);
     if (this.heli) {
       this.saveHeliLearned();
       this.offerHeliChoice();
