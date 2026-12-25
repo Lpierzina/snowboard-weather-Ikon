@@ -199,7 +199,8 @@ const lap = await fixture(() => window.__powderhoundsFixture.hd.current?.tomas);
 // The hero camera: never more than three landings worth it in a row go by without one.
 const replays = await fixture(() => ({ ...window.__powderhoundsFixture.hd.replays }));
 console.log('replays', JSON.stringify(replays));
-console.log('moxie on the way', await fixture(() => window.__powderhoundsFixture.hd.hunt?.treed ?? null));
+const onTheWay = await fixture(() => window.__powderhoundsFixture.hd.hunt?.treed ?? 0);
+console.log('moxie on the way', onTheWay);
 assert.ok(replays.played >= 1 || replays.landings <= 3, `a replay within every four landings worth one: ${JSON.stringify(replays)}`);
 assert.ok(lap && Number.isFinite(lap.gap) && lap.jumps > 0, JSON.stringify(lap));
 await page.waitForTimeout(1000);
@@ -255,7 +256,13 @@ await fixture(() => {
     step(dt);
   };
 });
-await until(() => (window.__powderhoundsFixture.hd.hunt?.treed ?? 0) >= 6, 300_000);
+// One treed at the foot, past the ones she brought down (up to ten), and the card's time (TOMAS_HUNT.brief, 12 s of
+// the sim's clock) used up. Waiting for six treed was enough when she brought down four to seven; with ten it was
+// already true at the hand-over, while the card was still up.
+await page.waitForFunction((n) => {
+  const sim = window.__powderhoundsFixture; const h = sim.hd.hunt;
+  return !!h && h.treed > n && h.briefAt !== null && h.briefAt !== undefined && sim.state.clock.shift - h.briefAt > 12;
+}, onTheWay, { timeout: 300_000, polling: 200 });
 await page.waitForTimeout(300);
 assert.match(await text('.heli__body'), new RegExp(`Treed \\d+ of ${GOAL}`));
 // The card has gone; the job is a line in the panel, and the panel ends above Moxie's card.

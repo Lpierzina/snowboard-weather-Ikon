@@ -646,12 +646,35 @@ export function deck(app: App, trayOpen: boolean): string {
   // Under way there is something to brake. At a standstill the same thumb gets Walk / Hike instead.
   const moving = !!ride && (ride.speed > RIDE_RULES.hikeBelow || app.holdBrake);
   const sledMoving = s.player.mode === 'snowmobile' && ((s.snowmobile.motion?.speed ?? 0) > 14 || app.holdBrake);
-  const brake = field && (sledMoving || (ride && moving && (s.phase === 'tour' || s.phase === 'incident' || app.heli !== null))) ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
+  const underWay = !!ride && moving && rideDay(app);
+  const brake = field && (sledMoving || underWay) ? `<button type="button" class="qt qt--brake${app.holdBrake ? ' is-on' : ''}" data-act="brake" data-key="brake" aria-label="Brake: hold to stop">${ICON.stop}<span class="qt__name">Brake</span></button>` : '';
+  const tuck = tuckButton(app);
   const hike = riderOut(app) && (s.player.hike || (ride && !moving)) ? hikeDeckButton(app) : '';
   return `<div class="deck" role="toolbar" aria-label="Actions and tools">
-    ${tools.length || commands || brake || hike ? `<div class="deck__quick">${brake}${hike}${commands}${tools.map(quick).join('')}</div>` : ''}
+    ${tools.length || commands || brake || tuck || hike ? `<div class="deck__quick">${tuck}${brake}${hike}${commands}${tools.map(quick).join('')}</div>` : ''}
     <div class="deck__main"><button type="button" class="qt qt--tools${trayOpen ? ' is-on' : ''}" data-act="tray-toggle" aria-expanded="${trayOpen}" aria-label="${trayOpen ? 'Close the tools tray' : 'Tools: every ability'}">${ICON.tools}<span class="qt__name">Tools</span></button>${main}</div>
   </div>`;
+}
+
+/** A day the Lead rides for themselves: a tour, a shift's incident, or a heli day. */
+const rideDay = (app: App): boolean => {
+  const phase = app.sim.state.phase;
+  return phase === 'tour' || phase === 'incident' || app.heli !== null;
+};
+
+/**
+ * Beside the brake, the way to go faster: Tuck, held under a thumb, crouches the rider low over their skis or board and
+ * takes some of the air's drag off. It is there whenever there is speed to keep, in every camera, and stays under a
+ * finger holding it even as the speed drops. Lit while held, or while the rider is down in a tuck.
+ */
+export function tuckButton(app: App): string {
+  const s = app.sim.state;
+  const p = s.player;
+  const ride = p.mode === 'ski' && !p.hike ? p.ride : null;
+  if (app.view !== 'field' || app.playingMoxie || !ride || !rideDay(app)) return '';
+  if (ride.speed <= RIDE_RULES.hikeBelow && !app.holdTuck) return '';
+  const tucked = app.holdTuck || ride.tuck > 0.5;
+  return `<button type="button" class="qt qt--tuck${tucked ? ' is-on' : ''}" data-act="tuck" data-key="tuck" aria-label="Tuck: hold to crouch low for less drag and more speed" aria-pressed="${tucked}">${ICON.tuck}<span class="qt__name">Tuck</span></button>`;
 }
 
 /** Every ability, each with its name and its state in words, so a locked tool explains itself without a hover. */
@@ -1215,6 +1238,7 @@ const TOUCH_CONTROLS: [string, string][] = [
 const RIDE_KEYS: [string, string][] = [
   ['W A S D / arrows', 'Steer. You ride on momentum: point down the hill to pick up speed, across it to check it. Let go and you glide to a stop'],
   ['B', 'Brake: hold to throw the skis or the board sideways and stop'],
+  ['Shift', 'Tuck: hold to crouch low. Less drag, so more speed wherever the hill is pulling; it never pushes. Held with no direction, you run straight on'],
   ['V', 'Walk / Hike: step out and carry your skis or board. Uphill the hill takes your speed until you stop; this is the way on up, slowly, and the way back to a marker you rode past. V again clips you back in. You have to be stopped'],
   ['N', 'Change between skis and a snowboard. You have to be stopped'],
   ['U', 'Riding HUD: let the panels step back while you ride, or keep the whole HUD up. Resting the pointer on a panel brings it back'],
@@ -1223,6 +1247,7 @@ const RIDE_KEYS: [string, string][] = [
 const RIDE_TOUCH: [string, string][] = [
   ['Stick, lower left', 'Steer. A light push is a gentle turn. Let go and you glide to a stop'],
   ['Brake', 'Hold to stop'],
+  ['Tuck', 'Beside the brake while you are going. Hold to crouch low: less drag, so more speed wherever the hill is pulling. It never pushes. Let go of the stick while holding it and you run straight on'],
   ['Hike · Clip In', 'Beside the brake once you have stopped. Hike carries your skis or board and walks you uphill, slowly. Clip In puts you back on the snow'],
   ['? and the eye', 'On the ride readout. ? shows the riding controls again. The eye keeps every panel up, or lets them step back while you ride'],
 ];
@@ -1504,7 +1529,7 @@ export function dialogOverlay(app: App): string {
 export function hintCard(app: App): string {
   if (app.touch) {
     if (app.sim.state.player.ride) {
-      return `<div class="hint hint--touch" role="note"><b>Riding</b><span>Left thumb on the stick to steer: point down the hill for speed, across it to slow. Let go to glide to a stop, or hold <em>Brake</em>.</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
+      return `<div class="hint hint--touch" role="note"><b>Riding</b><span>Left thumb on the stick to steer: point down the hill for speed, across it to slow. Let go to glide to a stop, or hold <em>Brake</em>. Going, hold <em>Tuck</em> to crouch low and go faster.</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
     }
     const words = app.touchPedals
       ? 'Left thumb on the bar steers: left and right. The gas holds itself and the sled leans into the bends. <em>Brake</em> slows it. Tap <em>Auto</em> off to work the Gas yourself.'

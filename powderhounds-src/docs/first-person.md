@@ -38,7 +38,18 @@ First-Person puts the lens at the Lead's eyes (`src/game/chase/eyes.ts`):
 - **Into a carve:** it rolls a little, never more than 0.2 rad, and not at all with reduced motion.
 - **Speed:** the lens widens a little with speed.
 
-The Lead's own figure and shadow are not drawn, but their skis or board are, as the tips at the foot of the view.
+The Lead's own figure and shadow are not drawn. Their skis or board are, at the foot of the view (`drawTips` and `tipsLayout` in `goggle-view.ts`):
+
+- **Skis** (the default): two ski tips come up from the bottom of the view, one each side of the middle, a boot's width apart and closing toward their tips. Each has a white topsheet, a red stripe, a dark shovel at the tip and the binding's toe at the foot.
+- **Board:** one red patrol board crosses the bottom of the view, with its tail off to one side and its nose up on the other. It has the white patrol cross and the front binding's straps. The Lead rides regular, so the nose is on the left.
+- **Moving with the ride:**
+  - The tips come up in a tuck and in the air.
+  - In a carve they swing to the outside of the view, because the eyes look into the turn ahead of the skis, and the inside ski leads.
+  - They chatter a little above 150 units a second, but not with reduced motion.
+- **Sizes:** everything is sized on the short side of the screen, so the skis look the same on a phone held either way and on a desktop.
+- **Lens colour:** with the goggles down the skis take the lens's colour, as the snow does. With the goggles up they are drawn under bare eyes, untinted.
+
+A play-test on a phone in first person found skis showing as a snowboard. No tips were drawn at all. The goggles' nose bridge was sized on the screen's height, so on an upright phone it stood up as a tall dark point in the middle of the foot of the view, which read as the nose of a board. The bridge is now a low, wide bump sized on the short side (`BRIDGE`), and the skis stand either side of it and reach well past it.
 
 The view stays First-Person while the Lead is riding or walking. It gives way to the usual camera:
 
@@ -65,12 +76,24 @@ With the goggles up there is no tint and no frame.
 | **Jump call** (brackets on the lip, with a lamp) | Lips ahead that the Lead is coming at from the run-in. **Green light** (a pulsing green lamp) when the speed and line suit a clean landing (`forecastFlight` against `CLEAN_IMPACT`). Otherwise it says what is wrong: **Too slow · N km/h**, **Too hot · check speed**, **Square up**, or **Trick to land**. A run of lips is called once. On a Tomas day a jump he has hit says so: **· Tomas's jump**. |
 | **Pillow** (small brackets) | The next powder pillow (mogul) ahead, up to 160 units, with the same call, smaller. Most of the Wild Mountain's landings are pillows, and before they were left out, so on Keep Up with Tomas the lens marked a jump only now and then. |
 | **⚠ … · in your line** (orange triangle) | A trunk, krummholz, boulder, log, stump or rock band that the way the Lead is heading passes through or close by, in the next 1.8 seconds (60 to 260 units out). What is off to one side, or low enough to ride over, is not marked (`inTheLine`). |
-| **Speed** | km/h at the lower left of the lens. |
+| **Speed** | km/h at the lower left of the lens, with **AIR** beside it in the air and **TUCK** down in a tuck. |
 | **Tomas, The bottom** | Chevrons with metres. When off the lens, a pointer at its edge. |
 
 Marks look only ahead, in a cone of about 60° each side, and are worked out 8 times a second. Labels that would overlap are moved clear of each other.
 
 The U toggle (the whole HUD) still works. When something urgent comes up (a fall, a pause, a prompt), or the HUD is woken by a hover or a button, the full HUD comes back as before.
+
+### Tucking
+
+A tuck crouches the rider low over their skis or board. It takes some of the air's drag off and does nothing else, so it is worth the most where the hill is pulling, and it never starts a ride. Held with nothing steered, a rider already going runs straight on instead of gliding to a stop. It works in every camera, not only First-Person:
+
+- **Phone or tablet:** hold **Tuck**, the teal button beside **Brake** on the touch deck. It appears once the Lead is going, and stays under a thumb that is holding it as the speed drops. It lights while held, or while the Lead is down in a tuck.
+- **Keyboard:** hold **Shift**. That matches the controller, where RT is the Lead's tuck and Moxie's sprint, as Shift is Moxie's sprint.
+- **Controller:** RT, as far as it is pulled.
+
+In First-Person a tuck shows three ways: the eye drops from 37 to 25 units, the ski tips rise in the view, and the lens says **TUCK** beside the speed. The ride readout says **TUCK — Reduced Drag**, and the riding hint names the button.
+
+A play-test on a phone, in First-Person on Keep Up with Tomas, could not find how to tuck. A tuck was only ever a controller's RT, with nothing for a thumb or a keyboard. `holdTuck` and `tuckHeld()` in `app.ts` send a held tuck as a full one (`{ carve: null, tuck: 1 }`), the same input RT sends when pulled all the way. On the Tomas run, 8 s down the same line with a tuck held reaches about 151 units a second against 104 standing up. With the stick let go, the tucked rider runs on at about 160 while the upright one stops.
 
 ### Goggles up: hard to see
 
@@ -138,7 +161,7 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
 
 ## Tests and checks
 
-- `tests/first-person.spec.ts` (29 tests):
+- `tests/first-person.spec.ts` (35 tests):
   - the eye's height, tuck, air, slope tip, roll limit and widening with speed;
   - Moxie's eye;
   - jump calls for each case;
@@ -152,7 +175,8 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
   - Down → Up → Auto;
   - bare eyes: 0 with goggles down or standing, and worse with speed, wind and snow;
   - lens colours;
-  - edge pointers and labels kept apart.
+  - edge pointers and labels kept apart;
+  - the Lead's own skis or board: two tips either side of the middle with skis, one board with its nose to one side, the nose bridge kept low under the tips on an upright phone, the tips moving with a tuck, the air and a carve without crossing, and the lens colour over them with goggles down.
 - `tests/moxie-eyes.spec.ts` (4 tests): the bob keeps its stride through a change of speed; a bump in the snow is taken by her neck, never under the snow; a turn starts gently and settles without swinging past; reduced motion snaps.
 - `tests/lead-follow.spec.ts`: updated for the fourth camera. It checks the order, the step over both cameras on the snow without WebGL, and saving and restoring First-Person.
 - `scripts/first-person-check.mjs` (`npm run first-person-check -- --url …`), in headless Chromium on HELI-DROP-TITAN. It checks:
@@ -166,13 +190,15 @@ The debug API has `window.__powderhounds.eyes`, which returns `{ view, bare, len
   - Tab to Moxie, then V steps behind, above, her eyes;
   - her senses include the Lead and the bottom;
   - the HUD steps back for her;
-  - no page errors.
+  - no page errors;
+  - on a phone held upright, by touch only, on Keep Up with Tomas: First-Person by the Camera button, ski tips drawn with skis on, no Tuck standing still, Tuck beside Brake once going, a second thumb holding Tuck while the first steers puts the Lead in a full tuck with the button lit, and letting go stands them up.
+- `tests/tuck.spec.ts` (5 tests): the Tuck button is there going on skis or a board, on a tour, a shift or a heli day; it is lit while held or tucked; it is gone standing, hiking, on foot, on a sled, on the map and for Moxie; it stays under a finger as the speed goes. On the Tomas run, a tuck held by hand crouches the Lead and runs faster than standing up, and with the stick let go runs on rather than stopping.
 - `scripts/lead-select-check.mjs` covers the title rows and the four lenses.
 - `scripts/heli-tomas-check.mjs` rides Keep Up with Tomas in First-Person for a stretch and checks that the lens marks his jumps or the pillows on the Wild Mountain.
 
 ## Known limitations
 
-- The ski and board tips in First-Person are the rider's own field sprites laid on the snow, so they are flat, not modelled.
+- The ski and board tips in First-Person are drawn flat on the lens canvas, not modelled in the 3-D picture. They do not dip into powder or hide behind a mogul.
 - Tomas's goggles follow the same Down/Up/Auto choice, but only the Lead's eyes are ever looked through.
 - Moxie's victim marks need a victim the rules say is showing. In a scenario without victims she senses only squirrels and the three guides.
 - Bare eyes is a picture over the screen. It does not change what the rules let the Lead do, so a rider with goggles up is not slowed or made to fall.

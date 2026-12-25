@@ -133,6 +133,7 @@ export class Hud {
   private trayInfo = false;
   /** The pointer that holds the brake button. */
   private brakePointer: number | null = null;
+  private tuckPointer: number | null = null;
   private gasPointer: number | null = null;
   /** Playing as Moxie: the pointer that holds Sprint, and when one of her buttons was last pressed on its way down. */
   private sprintPointer: number | null = null;
@@ -258,6 +259,10 @@ export class Hud {
         this.brakePointer = e.pointerId;
         app.holdBrake = true;
       }
+      if (el.dataset.act === 'tuck') {
+        this.tuckPointer = e.pointerId;
+        app.holdTuck = true;
+      }
       if (el.dataset.act === 'gas') {
         this.gasPointer = e.pointerId;
         app.holdGas = true;
@@ -295,6 +300,10 @@ export class Hud {
       if (e.pointerId === this.brakePointer) {
         this.brakePointer = null;
         app.holdBrake = false;
+      }
+      if (e.pointerId === this.tuckPointer) {
+        this.tuckPointer = null;
+        app.holdTuck = false;
       }
       if (e.pointerId === this.gasPointer) {
         this.gasPointer = null;
@@ -424,6 +433,7 @@ export class Hud {
     this.releaseStick();
     this.holdPointer = null;
     this.brakePointer = null;
+    this.tuckPointer = null;
     this.sprintPointer = null;
     this.presses.clear();
   }
@@ -799,6 +809,7 @@ export class Hud {
         // Pressed on the way down: pointerdown carries it.
         break;
       case 'brake':
+      case 'tuck':
       case 'dog-sprint':
         // Held, not pressed: pointerdown and the lift carry it.
         break;

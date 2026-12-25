@@ -170,7 +170,7 @@ export function rideLine(app: App, tutorialOpen = false): string {
 export function rideTutorial(app: App): string {
   const tour = app.tour !== null;
   if (app.touch) {
-    return `<div class="hint hint--touch hint--ride" role="note" data-key="ride-tutorial"><b>Riding</b><span>Left thumb on the stick to steer: point down the hill for speed, across it to slow. Let go to glide to a stop, or hold <em>Brake</em>. Uphill you run out of speed: stop, then <em>Hike</em> walks you up and <em>Clip In</em> puts you back on the snow.${tour ? ' <em>Ride</em> follows the marked line for you.' : ''}</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
+    return `<div class="hint hint--touch hint--ride" role="note" data-key="ride-tutorial"><b>Riding</b><span>Left thumb on the stick to steer: point down the hill for speed, across it to slow. Let go to glide to a stop, or hold <em>Brake</em>. Going, hold <em>Tuck</em> to crouch low and go faster. Uphill you run out of speed: stop, then <em>Hike</em> walks you up and <em>Clip In</em> puts you back on the snow.${tour ? ' <em>Ride</em> follows the marked line for you.' : ''}</span><button type="button" class="btn btn--small" data-act="hint-ok"><span class="btn__label">Got it</span></button></div>`;
   }
   const row = (keys: string, text: string): string => `<li><span class="hint__keys">${keys}</span><span>${text}</span></li>`;
   return `<div class="hint hint--ride" role="note" data-key="ride-tutorial">
