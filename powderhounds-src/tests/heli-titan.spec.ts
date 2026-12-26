@@ -3,7 +3,7 @@
 // run off the lodge or the top again. Everything here is played through the sim, as a player plays it.
 import { describe, expect, it } from 'vitest';
 import { closestPointOnPolyline, dist, normalize, pointAlong, polylineLength, sub } from '../src/sim/geometry';
-import { HeliDropSim, trickSpeed } from '../src/sim/heli-drop';
+import { HELI, HeliDropSim, overTrees, trickSpeed } from '../src/sim/heli-drop';
 import { featureAhead, featureById, jumpKey } from '../src/sim/natural-features';
 import { withRegion } from '../src/sim/region';
 import { headingVec, type RideState } from '../src/sim/riding';
@@ -18,11 +18,13 @@ import {
 import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
 import { BOARD_STEP, boardStepAt, craftLocal } from '../src/game/chase/titan-shot';
 import { DT, expectOk, stepFor } from './heli-drive';
+import { heliShotOf } from '../src/app/camera';
 import { FUEL } from '../src/sim/heli-drop-plan';
 import { TOMAS } from '../src/sim/heli-tomas';
 import type { App } from '../src/app/app';
 import { party } from '../src/ui/panels';
 import { titanChase } from '../src/ui/titan-panel';
+import { walkWatcher } from './titan-walks';
 
 const BERM = 'titan-road-berm';
 
@@ -322,6 +324,68 @@ describe('Titan Mountain: the day', () => {
     expect(titanOrbit(hd)).toBe(false);
     // Nowhere else: the Wild Mountain's flights keep their own shots.
     expect(titanOrbit({ region: 'wild', stage: 'flight-out', heli: { phase: 'cruise' }, titan: null })).toBe(false);
+  });
+
+  it('from the pad board Kai is down on the pad picked inside half a minute: a brisk run in over the timber, then down onto it, with no lurch or stop on the way', () => {
+    // Each pad that is open off the board, the lodge pad among them. Stepped as the game is, a frame at a time.
+    const step = 1 / 60;
+    let flown = 0;
+    for (const pad of [...TITAN_DROP_PADS, 'lodge-lz' as const]) {
+      const sim = toBoard();
+      const h = sim.hd.heli;
+      if (sim.checkTitanPad(pad)) continue;
+      expectOk(sim.chooseTitanPad(pad), pad);
+      flown += 1;
+      const at = sim.hd.titan!.pad!;
+      const padAt = TITAN_PADS[at].pos;
+      let t = 0;
+      let fastest = 0;
+      let lurch = 0;
+      let stalled = 0;
+      let lowest = Infinity;
+      let was = h.speed;
+      let underway = false;
+      while (h.phase !== 'landed' && t < 60) {
+        sim.step(step);
+        t += step;
+        fastest = Math.max(fastest, h.speed);
+        // No faster a change of speed than it can make, save the last of it at the touchdown.
+        if ((h.phase as string) !== 'landed') lurch = Math.max(lurch, Math.abs(h.speed - was) / step);
+        was = h.speed;
+        if (h.speed > 40) underway = true;
+        // Once on its way, never held up over the country, nor low over the trees, until it settles into the pad's clearing.
+        const out = dist(h.pos, padAt);
+        if (underway && out > TITAN_DAY.padRun.short && h.speed < 5) stalled += 1;
+        if (out > TITAN_DAY.padRun.short) lowest = Math.min(lowest, h.agl - overTrees('titan', h.pos));
+      }
+      expect(h.phase, pad).toBe('landed');
+      expect(h.at, pad).toBe(pad);
+      // Down in well under half a minute (it had been 49 to 84 s at the last of a landing's crawl the whole way).
+      expect(t, pad).toBeLessThan(25);
+      expect(fastest, pad).toBeGreaterThanOrEqual(HELI.approach);
+      expect(fastest, pad).toBeLessThanOrEqual(HELI.cruise);
+      expect(lurch, pad).toBeLessThanOrEqual(HELI.accel * 1.01);
+      expect(stalled, pad).toBe(0);
+      expect(lowest, pad).toBeGreaterThan(0);
+    }
+    expect(flown).toBeGreaterThanOrEqual(4);
+  });
+
+  it('getting out at the pad is watched on the aircraft’s own shot, until all are clear of it and the run is on', () => {
+    const sim = toBoard();
+    const hd = sim.hd;
+    expectOk(sim.chooseTitanPad('west-shoulder-lz'), 'pad');
+    const seen: string[] = [];
+    let outAboard = 0;
+    expect(stepFor(sim, 200, () => {
+      const stage = heliShotOf(hd);
+      if (seen[seen.length - 1] !== stage) seen.push(stage);
+      // The Lead out of the door and walking clear of it, and still the aircraft's shot.
+      if (hd.stage === 'drop' && !hd.leadAboard && stage === 'aboard') outAboard += 1;
+      return hd.stage === 'descent';
+    })).toBe(true);
+    expect(seen).toEqual(['aboard', 'snow']);
+    expect(outAboard).toBeGreaterThan(0);
   });
 
   it('on a top pad the group stands a moment while the camera looks round at the face, then the run is on; Skip cuts it short', () => {
@@ -633,7 +697,14 @@ describe('Titan Mountain: the day', () => {
         expect(hd.titan?.line).toBe('lodge-creek');
       } else {
         expectOk(sim.flyFromLodge(), 'fly to the top');
-        expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
+        // Round the aircraft on the lodge pad to the door, not through the basket, the hull or a skid.
+        const walks = walkWatcher(sim);
+        expect(stepFor(sim, 200, () => {
+          walks.look();
+          return !!hd.titan?.board;
+        })).toBe(true);
+        expect(walks.seen).toBeGreaterThan(50);
+        expect(walks.problems).toEqual([]);
         // None picked: on the second run, his second line from the Summit, the Transept.
         dropAt(sim, 'titan-summit-lz');
       }
@@ -705,15 +776,20 @@ describe('Titan Mountain: the day', () => {
     expectOk(sim.titanOnward('fly'), 'the copter to the top');
     let moxieFastest = 0;
     let boarded = -1;
+    // Round the aircraft to the door, not through the basket, the hull or a skid.
+    const walks = walkWatcher(sim);
     for (let i = 0; i < 60 * 40 && boarded < 0; i++) {
       const from = { ...s.moxie.pos };
       sim.step(1 / 60);
+      walks.look();
       if (!hd.moxieAboard) moxieFastest = Math.max(moxieFastest, dist(from, s.moxie.pos) * 60);
       if (hd.leadAboard && hd.moxieAboard && hd.guests[0].mode === 'seated') boarded = i / 60;
     }
     expect(boarded).toBeGreaterThan(0);
     expect(boarded).toBeLessThan(20);
     expect(moxieFastest).toBeLessThanOrEqual(TITAN_DAY.boardRun + 1);
+    expect(walks.seen).toBeGreaterThan(100);
+    expect(walks.problems).toEqual([]);
     expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
     expect(hd.titan?.run).toBe(2);
     expect(hd.decisions.some((d) => d.choice === 'Copter to the top')).toBe(true);

@@ -52,7 +52,7 @@ import { DEPTH, drawnOnTop } from './depth';
 import { LANDING_ZONE_IDS, LANDING_ZONES, WILD, WILD_PLAY, WILD_ROUTES } from '../sim/wild-mountain';
 import { APRES_FURNITURE, TITAN, TITAN_APRES, TITAN_LINES, TITAN_PADS, TITAN_PLAY, apresDeckTop } from '../sim/titan-mountain';
 import { TITAN_BOARD, titanBoarding, titanDoorOpen, titanOrbit, titanSceneShot } from '../sim/titan-day';
-import { boardShot, boardStepAt, craftLocal, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
+import { boardShot, boardStepHeight, craftFrame, craftPoint, lunchShot, revealShot, type CraftFrame, type TitanShot } from './chase/titan-shot';
 import { CRAFT } from '../sim/craft';
 import { titanProp, type TitanProp } from './chase/titan-props';
 import { AIRCRAFT_CABIN, cabinSeat, underRotor, type TurningRotor } from './chase/aircraft';
@@ -1203,17 +1203,16 @@ export class WorldScene extends Phaser.Scene {
   // --- Moxie's follow camera -------------------------------------------------
 
   /**
-   * How far up someone is climbing into the helicopter at (x, y) in the boarding scene: nothing out on the snow, up
-   * on the skid as they cross it, and up to the cabin floor in the doorway. They are drawn in the cabin once in.
+   * How far over the snow under them someone at (x, y) stands climbing into or out of the helicopter on Titan
+   * Mountain, wherever it is down: nothing out on the snow, up on the skid as they cross it, and up to the cabin floor
+   * in the doorway. The skid and the floor are the aircraft's own, where it stands on the highest snow under its skids
+   * (aircraftBase), not the snow under them. They are drawn in the cabin once in.
    */
-  private boardStep(x: number, y: number): number {
+  private boardStep(x: number, y: number, ground: (x: number, y: number) => number): number {
     const hd = this.app.heli?.hd;
-    if (hd?.titan?.scene?.id !== 'board') return 0;
+    if (!hd?.titan) return 0;
     const drawn = drawnCraft(hd.heli, hd.region);
-    if (!drawn || drawn.agl > 1) return 0;
-    // Into the aircraft's own axes and units (craftPoint's): x to the nose, y to its left; and back to the map's.
-    const at = craftLocal(drawn, x, y);
-    return boardStepAt(at.x, at.y) * CRAFT.size;
+    return drawn ? boardStepHeight(drawn, x, y, ground) : 0;
   }
 
   /** The ground and the clear looks the hero camera needs, from the follow camera's own world. */
@@ -1284,6 +1283,14 @@ export class WorldScene extends Phaser.Scene {
     return r ? { id: r.id, kind: r.kind, what: r.what, shot: r.shot, t: r.t, length: r.length, tape: this.tape.length } : null;
   }
 
+  /**
+   * The flight camera in the front seat, looking out past Kai: as picked, while the one played rides in the cabin. Once
+   * out of it (on Titan the aircraft's shot stays up while the party gets out at the pad) the shot is from outside.
+   */
+  private frontSeat(hd: HeliDropState, s: MissionState): boolean {
+    return hd.camera === 'cabin' && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie'));
+  }
+
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
   private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay' | null {
     const m = s.moxie;
@@ -1298,8 +1305,10 @@ export class WorldScene extends Phaser.Scene {
     // Aboard the helicopter nobody is on the snow: the 3D camera rides with the aircraft, outside it or in the front
     // seat, as the flight camera says. The tactical flight camera is the field view following it from above, and so
     // is the moment between the two mountains, while the aircraft is on neither.
+    // On Titan the party getting out at the pad is watched on the aircraft's own shot until all are clear of it: the
+    // Lead walks out of the door, and a camera behind the Lead would start out on the far side of the hull.
     const hd = this.app.heli?.hd;
-    if (hd && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie'))) {
+    if (hd && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie') || (!!hd.titan && hd.stage === 'drop'))) {
       return this.app.view === 'field' && hd.camera !== 'tactical' && drawnCraft(hd.heli, hd.region) ? 'heli' : null;
     }
     if (this.app.view !== 'field' || s.phase === 'briefing' || s.phase === 'debrief') return null;
@@ -1583,7 +1592,7 @@ export class WorldScene extends Phaser.Scene {
       const peak = hd.stage !== 'flight-out' || orbit ? null : hd.region === 'wild' ? LANDING_ZONES['summit-lz'].pos : hd.region === 'titan' ? TITAN_PADS['titan-summit-lz'].pos : null;
       this.heliShot.step({
         dt: s.paused ? 0 : dt,
-        mode: hd.camera === 'cabin' ? 'cabin' : 'exterior',
+        mode: this.frontSeat(hd, s) ? 'cabin' : 'exterior',
         x: craft.x, y: craft.y, heading: craft.heading, agl: craft.agl,
         ground: chase.ground,
         peak,
@@ -1880,7 +1889,9 @@ export class WorldScene extends Phaser.Scene {
     const tomas = hd.guests.find((g) => g.name === 'Tomas');
     if (id === 'board') {
       const drawn = drawnCraft(hd.heli, hd.region);
-      const craft: CraftFrame = { x: drawn?.x ?? hd.heli.pos.x, y: drawn?.y ?? hd.heli.pos.y, heading: drawn?.heading ?? hd.heli.heading, base: ground(drawn?.x ?? hd.heli.pos.x, drawn?.y ?? hd.heli.pos.y) };
+      // On its skids where the hull is drawn standing, on the highest snow under them: the bench, who sits on it,
+      // Moxie on the floor and the camera all go up with it, not on the snow under its middle.
+      const craft: CraftFrame = craftFrame(drawn ?? { x: hd.heli.pos.x, y: hd.heli.pos.y, heading: hd.heli.heading, agl: 0 }, ground);
       const b = titanBoarding(t);
       const C = AIRCRAFT_CABIN;
       for (const who of ['tomas', 'lead'] as const) {
@@ -2019,7 +2030,7 @@ export class WorldScene extends Phaser.Scene {
     } : null;
     const rack = m.aboard && mounted && pose ? snowmobileRack(pose, ground(pose.x, pose.y)) : null;
     const sledDog = !!rack;
-    const base = rack?.z ?? ground(m.pos.x, m.pos.y) + this.boardStep(m.pos.x, m.pos.y);
+    const base = rack?.z ?? ground(m.pos.x, m.pos.y) + this.boardStep(m.pos.x, m.pos.y, ground);
     const heading = rack && pose ? pose.heading : played ? d.heading : Math.atan2(m.facing.y, m.facing.x);
     // Clipped in aboard the helicopter she is not on the snow: nothing of her is drawn under it.
     // In the back of the snowcat she is drawn where the machine has her (below), not where the map has her.
@@ -2093,7 +2104,7 @@ export class WorldScene extends Phaser.Scene {
       const e = this.flightEase;
       flownPose.x = e.x; flownPose.y = e.y; flownPose.heading = e.heading; flownPose.agl = e.agl;
       // Riding in its cabin, looking forward past Kai: its inside drawn, and the windscreen open to look out through.
-      if (hdNow?.camera === 'cabin') {
+      if (hdNow && this.frontSeat(hdNow, s)) {
         flownPose.interior = true;
         flownPose.cockpit = true;
       }
@@ -2417,7 +2428,7 @@ export class WorldScene extends Phaser.Scene {
         const shape = this.characters.shape(obj);
         const first = figures.vertices;
         const sunk = obj === this.player ? this.leadSunk() : 0;
-        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift + this.boardStep(gx, gy) - sunk, Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) {
+        if (shape && figures.add(shape, gx, gy, ground(gx, gy) + lift + this.boardStep(gx, gy, ground) - sunk, Math.abs(obj.scaleY) * CHARACTER_ATLAS.resolution, turn, figureFar < FIGURES.trim)) {
           // The Lead tumbling: the whole figure turned over about the hips, laid out first for a roll.
           const tb = obj === this.player ? this.leadTumbleNow : null;
           if (tb) {

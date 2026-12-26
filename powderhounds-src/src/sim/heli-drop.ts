@@ -99,8 +99,8 @@ import { pointInPolygon } from './geometry';
 import { TITAN_APRES, TITAN_CAT, TITAN_FINISH, TITAN_LINES, TITAN_PADS, TITAN_ROAD, TITAN_TERRAIN, inCreekWater, creekAt, titanLineFrom, titanLinesFrom, titanRoadAt, titanRoadPoint, titanTreeline, titanWellAt, type TitanLine, type TitanPadId } from './titan-mountain';
 import { TITAN_CLIFFS } from './titan-hazards';
 import {
-  TITAN_BOARD, TITAN_DAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanNext, titanPadHold, titanPadsFor, titanRun, titanRunDone,
-  titanScene, titanSky, type TitanDayState, type TitanRunResult, type TitanScene, type TitanStuck,
+  TITAN_BOARD, TITAN_DAY, TITAN_DOORWAY, TITAN_DROP_PADS, newTitanCat, newTitanDay, plowStep, plowedShare, sceneLines, titanBoarding, titanCatAim, titanCatCap, titanNext, titanPadHold, titanPadsFor, titanRun, titanRunDone,
+  titanDoorOut, titanDoorStep, titanQueueStep, titanScene, titanSky, type TitanDayState, type TitanRunResult, type TitanScene, type TitanStuck,
 } from './titan-day';
 import { stepSnowcatDrive, snowcatAssist, SNOWCAT_DRIVE } from './snowcat-drive';
 
@@ -112,6 +112,8 @@ export const HELI = {
   approach: 120,
   /** How fast it gains and sheds speed. */
   accel: 70,
+  /** The share of that it brakes at, coming in to a given speed: short of all it has, so it holds to the curve. */
+  brake: 0.8,
   /** Height above the ground it flies at, and climbs and settles at. */
   cruiseAgl: 220,
   hoverAgl: 60,
@@ -507,11 +509,19 @@ export interface HeliFreeride {
 type Leg =
   | { kind: 'spool'; hold: () => string | null }
   | { kind: 'climb'; agl: number }
-  | { kind: 'fly'; path: Vec[]; agl: number; speed: number; recon?: boolean }
+  /**
+   * On over `path` at `speed`, `agl` over the snow at the least and clear of the trees. With `end`, it is brought down
+   * to that speed by the end of the way (`FLY_THERE` short of it), on a curve it can brake to (`HELI.brake`), for a landing taken up from there
+   * at the speed it comes in at; without, it brakes as it can for a hover or a turn there.
+   */
+  | { kind: 'fly'; path: Vec[]; agl: number; speed: number; recon?: boolean; end?: number }
   | { kind: 'transit'; to: RegionId; entry: Vec; heading: number; seconds?: number }
   | { kind: 'hover'; why: 'dialogue' | 'route' | 'weather'; until: () => boolean; hold?: () => string | null }
   | { kind: 'land'; at: PadId; hold: () => string | null }
   | { kind: 'spindown' };
+
+/** How near a point of its way the aircraft is at it, flying on. */
+const FLY_THERE = 2;
 
 const SEAT_OFFSETS: readonly Vec[] = [
   { x: 2, y: -5 },
@@ -1509,13 +1519,17 @@ export class HeliDropSim extends MissionSim {
     const h = this.hd;
     this.doorClock -= dt;
     const door = this.door();
-    // On Titan Mountain the party skates over to the aircraft together, and takes its turn at the door.
+    // On Titan Mountain the party skates over to the aircraft together, and takes its turn at the door: the way round
+    // to it past the front of the basket and over the skid, never through the basket or the hull (titanDoorStep).
     const titan = this.titanDay;
     const pace = titan ? TITAN_DAY.skate : HELI.walk;
+    const toward = (p: Vec): Vec => (titan ? this.towardDoor(p) : door);
     for (const g of h.guests) {
       if (g.mode !== 'boarding') continue;
-      g.pos = this.walk(g.pos, door, dt, pace);
-      g.facing = normalize(sub(door, g.pos));
+      const aim = toward(g.pos);
+      const from = g.pos;
+      g.pos = this.walk(from, aim, dt, pace);
+      g.facing = normalize(sub(aim, from));
       if (dist(g.pos, door) < 4 && this.doorClock <= 0) {
         const seat = this.firstFreeSeat();
         h.heli.seats[seat] = g.id;
@@ -1535,9 +1549,10 @@ export class HeliDropSim extends MissionSim {
       // Called in from wherever she is: at a run while she is far off, at the party's walk over the last of it.
       // On Titan Mountain she trots over at the Lead's side at her run; elsewhere she is called in flat out from far off.
       const far = dist(from, door) > HELI.aircraftReach * 1.5;
-      s.moxie.pos = this.walk(from, door, dt, titan ? (far ? TITAN_DAY.boardRun : TITAN_DAY.skate) : far ? HELI.moxieCalled : HELI.walk * 1.2);
+      const aim = toward(from);
+      s.moxie.pos = this.walk(from, aim, dt, titan ? (far ? TITAN_DAY.boardRun : TITAN_DAY.skate) : far ? HELI.moxieCalled : HELI.walk * 1.2);
       s.moxie.moving = dist(from, s.moxie.pos) > 0.01;
-      if (s.moxie.moving) s.moxie.facing = normalize(sub(door, from));
+      if (s.moxie.moving) s.moxie.facing = normalize(sub(aim, from));
       if (dist(s.moxie.pos, door) < 5 && this.doorClock <= 0) {
         s.moxie.moving = false;
         s.moxie.cue = '';
@@ -1554,9 +1569,10 @@ export class HeliDropSim extends MissionSim {
         s.player.hike = null;
       }
       const from = s.player.pos;
-      s.player.pos = this.walk(from, door, dt, pace);
+      const aim = toward(from);
+      s.player.pos = this.walk(from, aim, dt, pace);
       s.player.moving = dist(from, s.player.pos) > 0.01;
-      if (s.player.moving) s.player.facing = normalize(sub(door, from));
+      if (s.player.moving) s.player.facing = normalize(sub(aim, from));
       if (dist(s.player.pos, door) < 5 && this.doorClock <= 0) {
         s.player.moving = false;
         h.leadAboard = true;
@@ -1570,34 +1586,53 @@ export class HeliDropSim extends MissionSim {
   }
 
   /**
-   * Titan Mountain: while Tomas is still on his way in, the Lead skates over beside him and Moxie lopes at the Lead's
-   * side, and both stop a step back from the door until it is their turn.
+   * Titan Mountain: while Tomas is still on his way in, the Lead skates over and Moxie lopes at the Lead's side, round
+   * the aircraft to the front of the door (titanQueueStep), and both wait out there until it is their turn.
    */
   private queueForDoor(door: Vec, guestsIn: boolean, dt: number): void {
     const h = this.hd;
     const s = this.state;
-    const wait = TITAN_DAY.queue;
-    if (!h.leadAboard && !(guestsIn && h.moxieAboard) && dist(s.player.pos, door) > wait) {
+    const Q = TITAN_DOORWAY.queue;
+    const lead = this.onCraft(Q.lead);
+    if (!h.leadAboard && !(guestsIn && h.moxieAboard) && dist(s.player.pos, lead) > 1) {
       if (s.player.mode === 'ski') {
         s.player.mode = 'foot';
         s.player.ride = null;
         s.player.hike = null;
       }
       const from = s.player.pos;
-      const to = add(door, scale(normalize(sub(from, door)), wait));
+      const to = this.onCraft(titanQueueStep(this.craftAxes(from), Q.lead));
       s.player.pos = this.walk(from, to, dt, TITAN_DAY.skate);
       s.player.moving = dist(from, s.player.pos) > 0.01;
-      if (s.player.moving) s.player.facing = normalize(sub(door, from));
+      if (s.player.moving) s.player.facing = normalize(sub(to, from));
+      else s.player.facing = normalize(sub(door, from));
     }
-    if (!h.moxieAboard && !guestsIn) {
+    const moxie = this.onCraft(Q.moxie);
+    if (!h.moxieAboard && !guestsIn && dist(s.moxie.pos, moxie) > 1) {
       const from = s.moxie.pos;
-      const side = add(s.player.pos, scale(normalize(sub(door, s.player.pos)), -10));
-      const to = dist(side, door) < wait ? add(door, scale(normalize(sub(from, door)), wait)) : side;
-      const far = dist(from, to);
+      const to = this.onCraft(titanQueueStep(this.craftAxes(from), Q.moxie));
+      const far = dist(from, moxie);
       s.moxie.pos = this.walk(from, to, dt, far > 60 ? TITAN_DAY.boardRun : TITAN_DAY.skate);
       s.moxie.moving = dist(from, s.moxie.pos) > 0.01;
       if (s.moxie.moving) s.moxie.facing = normalize(sub(to, from));
-    }
+    } else if (!h.moxieAboard && !guestsIn) s.moxie.moving = false;
+  }
+
+  /** A point given in the aircraft's own axes and units (x to the nose, y to its left: TITAN_DOORWAY's), on the map. */
+  private onCraft(p: Vec): Vec {
+    return this.byCraft(p.x, -p.y);
+  }
+
+  /** Where a point on the map is in the aircraft's own axes and units: x to the nose, y to its left (TITAN_DOORWAY's). */
+  private craftAxes(p: Vec): Vec {
+    const h = this.hd.heli;
+    const d = rotate(sub(p, h.pos), -h.heading);
+    return { x: d.x / CRAFT.size, y: -d.y / CRAFT.size };
+  }
+
+  /** The next point on the way to the door round the aircraft from `p`, on the map: titanDoorStep. */
+  private towardDoor(p: Vec): Vec {
+    return this.onCraft(titanDoorStep(this.craftAxes(p)));
   }
 
   private walk(from: Vec, to: Vec, dt: number, speed: number = HELI.walk): Vec {
@@ -1713,7 +1748,7 @@ export class HeliDropSim extends MissionSim {
         const target = leg.path[0];
         const gap = dist(h.pos, target);
         const final = leg.path.length === 1;
-        const want = final ? Math.min(leg.speed, Math.sqrt(2 * HELI.accel * gap) + 8) : leg.speed;
+        const want = !final ? leg.speed : leg.end !== undefined ? Math.min(leg.speed, Math.sqrt(leg.end * leg.end + 2 * HELI.accel * HELI.brake * Math.max(0, gap - FLY_THERE))) : Math.min(leg.speed, Math.sqrt(2 * HELI.accel * gap) + 8);
         h.speed += clamp(want - h.speed, -HELI.accel * dt, HELI.accel * dt);
         // Clear of the trees along its way: it climbs for what is coming, and goes no further than it is clear.
         const C = HELI.canopy;
@@ -1737,7 +1772,7 @@ export class HeliDropSim extends MissionSim {
           while (turn < -Math.PI) turn += Math.PI * 2;
           h.heading += clamp(turn, -1.6 * dt, 1.6 * dt);
         }
-        if (dist(h.pos, target) < 2) {
+        if (dist(h.pos, target) < FLY_THERE) {
           leg.path.shift();
           if (!leg.path.length) {
             this.legs.shift();
@@ -2186,7 +2221,12 @@ export class HeliDropSim extends MissionSim {
     const door = this.door();
     const lz = hd.heli.at === 'helipad' ? HELIPAD.pos : LANDING_ZONES[hd.heli.at as LandingZoneId]?.pos ?? hd.heli.pos;
     const away = hd.heli.at === 'helipad' ? HELIPAD.muster : add(lz, { x: -46, y: 30 });
-    const spot = (i: number): Vec => add(away, { x: (i - 1.5) * 14, y: (i % 2) * 8 });
+    // On Titan Mountain each steps out over the skid and round the front of the basket to a place clear of it, out on
+    // the door's side (titanDoorOut), as they got in; elsewhere they walk to the muster.
+    const titan = !!hd.titan;
+    const O = TITAN_DOORWAY.out;
+    const spot = (i: number): Vec => (titan ? this.onCraft({ x: O.guest.x + i * O.apart, y: O.guest.y + (i % 2) * 6 }) : add(away, { x: (i - 1.5) * 14, y: (i % 2) * 8 }));
+    const stepOut = (from: Vec, to: Vec): Vec => (titan ? this.onCraft(titanDoorOut(this.craftAxes(from), this.craftAxes(to))) : to);
     const next = hd.guests.find((g) => g.mode === 'unloading');
     if (next && this.doorClock <= 0) {
       hd.heli.seats[next.seat as number] = null;
@@ -2199,8 +2239,9 @@ export class HeliDropSim extends MissionSim {
     for (const g of hd.guests) {
       if (g.mode !== 'walking') continue;
       const to = spot(g.id);
-      if (dist(g.pos, to) > 1) g.facing = normalize(sub(to, g.pos));
-      g.pos = this.walk(g.pos, to, dt);
+      const aim = stepOut(g.pos, to);
+      if (dist(g.pos, aim) > 1) g.facing = normalize(sub(aim, g.pos));
+      g.pos = this.walk(g.pos, aim, dt);
       if (dist(g.pos, to) < 1) g.mode = hd.stage === 'return-flight' ? 'waiting' : 'ready';
     }
     if (!next && hd.moxieAboard && this.doorClock <= 0) {
@@ -2212,9 +2253,35 @@ export class HeliDropSim extends MissionSim {
     if (!next && !hd.moxieAboard && hd.leadAboard && this.doorClock <= 0) {
       hd.leadAboard = false;
       hd.heli.seats[SEAT.lead] = null;
-      s.player.pos = nearestClear(add(door, { x: -6, y: 6 }));
+      s.player.pos = titan ? { ...door } : nearestClear(add(door, { x: -6, y: 6 }));
       s.player.mode = 'foot';
     }
+    if (titan) {
+      // Moxie and the Lead out of the door and clear of it too, the way the others went.
+      if (!hd.moxieAboard) this.stepOutTo(s.moxie, this.onCraft(O.moxie), dt, stepOut);
+      if (!hd.leadAboard) this.stepOutTo(s.player, this.onCraft(O.lead), dt, stepOut);
+    }
+  }
+
+  /** Walks the Lead or Moxie a step on the way out of the door to `to`, and stops them there. */
+  private stepOutTo(who: { pos: Vec; facing: Vec; moving: boolean }, to: Vec, dt: number, stepOut: (from: Vec, to: Vec) => Vec): void {
+    const from = who.pos;
+    if (dist(from, to) <= 1) {
+      who.moving = false;
+      return;
+    }
+    const aim = stepOut(from, to);
+    who.pos = this.walk(from, aim, dt);
+    who.moving = true;
+    who.facing = normalize(sub(aim, from));
+  }
+
+  /** On Titan Mountain, the Lead and Moxie are out of the door and stood clear of it; elsewhere nobody waits on them. */
+  private clearOfDoor(): boolean {
+    const hd = this.hd;
+    if (!hd.titan) return true;
+    const O = TITAN_DOORWAY.out;
+    return !hd.moxieAboard && !hd.leadAboard && dist(this.state.moxie.pos, this.onCraft(O.moxie)) <= 1 && dist(this.state.player.pos, this.onCraft(O.lead)) <= 1;
   }
 
   private startDescent(): void {
@@ -3704,6 +3771,14 @@ export class HeliDropSim extends MissionSim {
     this.say('Tomas', (this.titanLine as TitanLine).says, 'info');
     this.say('Kai', `${pad.name}. Setting down.`, 'info');
     this.log('crew', `Run ${t.run} on Titan Mountain: ${pad.name}, then ${t.lineName}.`);
+    // Off the hover and across to it at a brisk run over the timber, not the crawl of the last of a landing the whole
+    // way (well over a minute to the far pads): to just short of it, then down onto it as onto any pad.
+    const A = TITAN_DAY.padRun;
+    const at = this.padPos(id);
+    const from = hd.heli.pos;
+    hd.heli.dest = pad.name;
+    // In at the speed the landing takes it up at from there (`min(30, gap)`), so there is no lurch at the change.
+    if (dist(from, at) > A.short + 1) this.plan({ kind: 'fly', path: [add(at, scale(normalize(sub(from, at)), A.short))], agl: HELI.hoverAgl * 2, speed: A.speed, end: A.short + FLY_THERE / 2 });
     this.plan({ kind: 'land', at: id, hold: () => titanPadHold(this.skyNow('titan'), id) });
     return OK;
   }
@@ -8896,7 +8971,7 @@ export class HeliDropSim extends MissionSim {
         const dropAt: PadId = hd.point ? 'slide-lz' : hd.titan?.pad ?? 'summit-lz';
         if (hd.heli.at !== dropAt || hd.heli.phase !== 'landed') break;
         this.stepUnloading(dt);
-        if (!hd.leadAboard && hd.guests.every((g) => g.mode !== 'unloading' && g.mode !== 'walking')) {
+        if (!hd.leadAboard && hd.guests.every((g) => g.mode !== 'unloading' && g.mode !== 'walking') && this.clearOfDoor()) {
           if (hd.point) this.startRescue();
           else this.startDescent();
         }
@@ -9285,7 +9360,8 @@ export class HeliDropSim extends MissionSim {
       pos: { ...g.pos },
       // On foot and going somewhere (to the door, off it, up a rise) is drawn as walking, gear carried: 'skiing' with
       // `hiking` is the walking figure. Standing about is 'waiting'.
-      state: g.mode === 'seated' || g.mode === 'buried' || g.mode === 'patient' || g.mode === 'evacuated' || g.region !== hd.region ? 'away'
+      // Waiting a turn at the door to get out, still in a seat, is still aboard: not on the snow under the cabin.
+      state: g.mode === 'seated' || (g.mode === 'unloading' && g.seat !== null) || g.mode === 'buried' || g.mode === 'patient' || g.mode === 'evacuated' || g.region !== hd.region ? 'away'
         // On a rescue Tomas is on foot the whole time, standing or not: the walking figure, with whatever his hands are doing.
         : g.mode === 'riding' || g.mode === 'boarding' || g.mode === 'unloading' || g.mode === 'walking' || g.mode === 'arriving' || (hd.point && g.mode === 'ready') ? 'skiing'
           : g.mode === 'held' ? 'held' : 'waiting',
