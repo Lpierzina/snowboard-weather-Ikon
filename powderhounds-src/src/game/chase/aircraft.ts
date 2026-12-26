@@ -92,6 +92,16 @@ export function aircraftLift(heading: number, ground: (dx: number, dy: number) =
   return lift;
 }
 
+/**
+ * The height its skids stand at, at (x, y) heading `heading`: on the highest snow under them (aircraftLift), and `agl`
+ * up from there in the air. Whatever is placed in or on it (the bench and who sits on it, Moxie on the floor, the
+ * step up at the door, a camera in the cabin) goes on this, where the hull is drawn, not on the snow under its middle.
+ */
+export function aircraftBase(x: number, y: number, heading: number, agl: number, groundAt: (x: number, y: number) => number): number {
+  const base = groundAt(x, y);
+  return base + aircraftLift(heading, (dx, dy) => groundAt(x + dx, y + dy) - base) + Math.max(0, agl);
+}
+
 export const AIRCRAFT_VERTEX = MACHINE_VERTEX;
 export const AIRCRAFT_MAX_VERTICES = 14400;
 
