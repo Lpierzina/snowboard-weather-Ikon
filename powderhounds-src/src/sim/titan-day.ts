@@ -100,9 +100,8 @@ export const TITAN_DAY = {
   /** Her flat-out run back to the Lead at the foot, and how far off she comes down the line the run was skied. */
   runBack: 245,
   runPath: 600,
-  /** Over the snow at the foot to the aircraft the party skates, not walks; and waits this far back from the door. */
+  /** Over the snow at the foot to the aircraft the party skates, not walks (and waits its turn at TITAN_DOORWAY.queue). */
   skate: 64,
-  queue: 14,
   /** Her run, coming in to the aircraft beside the Lead: not the flat-out dash that carries her across a valley. */
   boardRun: 135,
   /** The morning wind in the pads, at dawn and once it has dropped for the second run. */
@@ -253,6 +252,82 @@ export function titanBoarding(t: number): TitanBoarding {
     belted: { tomas: t >= B.belts.tomas, lead: t >= B.belts.lead, moxie: t >= B.belts.moxie },
     door: t < B.door,
   };
+}
+
+/**
+ * The way to and from the left door round the aircraft standing on a pad, in its own axes and units: x to the nose,
+ * y to its left (the door's side), as the picture's AIRCRAFT_CABIN has them. The ski basket hangs on the outside of
+ * the left skid aft of the door, the tips of the skis in it out forward past the door's middle, and the hull stands
+ * out over the skids either side of the door's gap. So the way in is the loading-up's: past the front of the basket
+ * (`past`), over the skid by the door's forward edge (`skid`), and in (`door`, the sim's door).
+ */
+export const TITAN_DOORWAY = {
+  door: { x: 0, y: 13 },
+  skid: { x: 14, y: 20 },
+  past: { x: 16, y: 31 },
+  /** Stepping out: off the step past the skid, the way in turned round. */
+  off: { x: 15.4, y: 20.7 },
+  /** In the doorway: between the hull and the skid's outer edge, across the door's gap. */
+  doorway: { x0: -6, x1: 16, y0: 11, y1: 20.5 },
+  /** Forward of this beside the door, clear of the ski tips; out past `outside`, off the skid; past `basketOut`, clear of the basket. */
+  lane: 10,
+  outside: 21,
+  basketOut: 27,
+  /** Between the skids, and how far along they run (with the hull over them). */
+  skids: { half: 18, x0: -30 },
+  /** Out this far from either side; round ahead of the nose and the skids' front ends at `front`, or behind them at `aft`. */
+  clear: 36,
+  front: 60,
+  aft: -32,
+  /** How near a corner of the way counts as at it. */
+  near: 0.5,
+  /** Where the Lead and Moxie wait their turn at the door, out in front of it. */
+  queue: { lead: { x: 22, y: 38 }, moxie: { x: 30, y: 44 } },
+  /** Where each stands clear on getting out: the Lead, Moxie, and the guests from the first. */
+  out: { lead: { x: 18, y: 42 }, moxie: { x: 26, y: 50 }, guest: { x: 34, y: 44 }, apart: 12 },
+} as const;
+
+const inDoorway = (p: Vec): boolean => {
+  const d = TITAN_DOORWAY.doorway;
+  return p.x >= d.x0 && p.x <= d.x1 && p.y >= d.y0 && p.y <= d.y1;
+};
+
+/**
+ * The next point on the way in from `p` (in the aircraft's axes: see TITAN_DOORWAY), the door last. From in front
+ * of the door: to the step on the skid and in. From aft of it on the left: out past the basket and forward round its
+ * front. From ahead of the nose: out to the left side. From between the skids: along them to their front ends (or
+ * their back ends, aft of the door) and out. From the right side: out from it and round ahead of the nose. Never
+ * through the basket, the skis in it or the hull, and over the skid only at the step.
+ */
+export function titanDoorStep(p: Vec): Vec {
+  const W = TITAN_DOORWAY;
+  // Each corner of the way counts as reached a little short of it (`W.near`): got to, it is never asked for again
+  // by someone standing a hair short of it, as the sim's walkers do in the aircraft's axes, turned and back.
+  // In the doorway, still forward of the step on the skid outside its tube: to the step, then in.
+  if (inDoorway(p)) return p.y > W.skids.half && p.x > W.skid.x + W.near ? W.skid : W.door;
+  if (p.x >= W.lane && p.y >= W.outside) return W.skid;
+  if (p.y >= W.basketOut) return p.y >= W.clear - 2 ? W.past : { x: p.x, y: W.clear };
+  if (p.x >= W.front - W.near) return { x: p.x, y: W.clear };
+  if (Math.abs(p.y) < W.skids.half && p.x > W.skids.x0) return { x: p.x > W.door.x ? W.front : W.aft, y: p.y };
+  if (p.y < 0) return p.y > 2 - W.clear ? { x: p.x, y: -W.clear } : { x: W.front, y: Math.min(p.y, -W.clear) };
+  return p.x >= W.lane ? W.skid : { x: p.x, y: W.clear };
+}
+
+/** The next point on the way out of the door to `to` (out on the left side, forward of the basket): titanDoorStep backwards. */
+export function titanDoorOut(p: Vec, to: Vec): Vec {
+  const W = TITAN_DOORWAY;
+  if (inDoorway(p)) return W.off;
+  if (p.y < W.basketOut && p.x >= W.lane) return W.past;
+  return to;
+}
+
+/**
+ * The next point on the way to `spot` out in front of the door, where the Lead or Moxie waits a turn at it: round to
+ * the front of the door by titanDoorStep's way, then out to the spot by titanDoorOut's.
+ */
+export function titanQueueStep(p: Vec, spot: Vec): Vec {
+  const W = TITAN_DOORWAY;
+  return inDoorway(p) || (p.x >= W.lane && p.y >= W.skids.half) ? titanDoorOut(p, spot) : titanDoorStep(p);
 }
 
 /** How far the left door stands open, `t` seconds into the loading-up: wide until Kai's word, then sliding shut. */

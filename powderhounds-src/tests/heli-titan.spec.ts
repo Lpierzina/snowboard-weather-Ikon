@@ -23,6 +23,7 @@ import { TOMAS } from '../src/sim/heli-tomas';
 import type { App } from '../src/app/app';
 import { party } from '../src/ui/panels';
 import { titanChase } from '../src/ui/titan-panel';
+import { walkWatcher } from './titan-walks';
 
 const BERM = 'titan-road-berm';
 
@@ -633,7 +634,14 @@ describe('Titan Mountain: the day', () => {
         expect(hd.titan?.line).toBe('lodge-creek');
       } else {
         expectOk(sim.flyFromLodge(), 'fly to the top');
-        expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
+        // Round the aircraft on the lodge pad to the door, not through the basket, the hull or a skid.
+        const walks = walkWatcher(sim);
+        expect(stepFor(sim, 200, () => {
+          walks.look();
+          return !!hd.titan?.board;
+        })).toBe(true);
+        expect(walks.seen).toBeGreaterThan(50);
+        expect(walks.problems).toEqual([]);
         // None picked: on the second run, his second line from the Summit, the Transept.
         dropAt(sim, 'titan-summit-lz');
       }
@@ -705,15 +713,20 @@ describe('Titan Mountain: the day', () => {
     expectOk(sim.titanOnward('fly'), 'the copter to the top');
     let moxieFastest = 0;
     let boarded = -1;
+    // Round the aircraft to the door, not through the basket, the hull or a skid.
+    const walks = walkWatcher(sim);
     for (let i = 0; i < 60 * 40 && boarded < 0; i++) {
       const from = { ...s.moxie.pos };
       sim.step(1 / 60);
+      walks.look();
       if (!hd.moxieAboard) moxieFastest = Math.max(moxieFastest, dist(from, s.moxie.pos) * 60);
       if (hd.leadAboard && hd.moxieAboard && hd.guests[0].mode === 'seated') boarded = i / 60;
     }
     expect(boarded).toBeGreaterThan(0);
     expect(boarded).toBeLessThan(20);
     expect(moxieFastest).toBeLessThanOrEqual(TITAN_DAY.boardRun + 1);
+    expect(walks.seen).toBeGreaterThan(100);
+    expect(walks.problems).toEqual([]);
     expect(stepFor(sim, 200, () => !!hd.titan?.board)).toBe(true);
     expect(hd.titan?.run).toBe(2);
     expect(hd.decisions.some((d) => d.choice === 'Copter to the top')).toBe(true);
