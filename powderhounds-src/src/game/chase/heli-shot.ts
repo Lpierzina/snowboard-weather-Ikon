@@ -4,7 +4,7 @@
 // Pure numbers: no Phaser, no DOM, no WebGL. The scene hands the result to `ChaseRig.seat`.
 
 import { CRAFT } from '../../sim/craft';
-import { aircraftLift } from './aircraft';
+import { aircraftBase } from './aircraft';
 import type { HeightAt, V2 } from './rig';
 
 export type HeliShotMode = 'exterior' | 'cabin';
@@ -148,9 +148,7 @@ export class HeliShot {
       e[0] = ax + (cos * c.ahead + sin * c.across) * CRAFT.size;
       e[1] = ay + (sin * c.ahead - cos * c.across) * CRAFT.size;
       // Riding in it, as it stands: on its skids on the highest snow under them, or in the air over the snow there.
-      const base = ground(ax, ay);
-      const lift = aircraftLift(input.heading, (dx, dy) => ground(ax + dx, ay + dy) - base);
-      e[2] = base + lift + Math.max(0, input.agl) + c.up * CRAFT.size;
+      e[2] = aircraftBase(ax, ay, input.heading, input.agl, ground) + c.up * CRAFT.size;
       f[0] = cos * Math.cos(c.pitch);
       f[1] = sin * Math.cos(c.pitch);
       f[2] = Math.sin(c.pitch);

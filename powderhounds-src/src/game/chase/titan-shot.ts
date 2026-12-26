@@ -6,6 +6,7 @@
 
 import { CRAFT } from '../../sim/craft';
 import type { TitanBoardShot } from '../../sim/titan-day';
+import { aircraftBase } from './aircraft';
 import type { HeightAt } from './rig';
 
 export type P3 = [number, number, number];
@@ -17,8 +18,13 @@ export interface TitanShot {
   far: number;
 }
 
-/** The aircraft as it sits: the point under it, its heading (map angle), and the snow under it. */
+/** The aircraft as it sits: the point under it, its heading (map angle), and the height its skids stand at. */
 export interface CraftFrame { x: number; y: number; heading: number; base: number }
+
+/** The aircraft as drawn, `agl` over the snow: its frame, standing where the hull is drawn standing (aircraftBase). */
+export function craftFrame(c: { x: number; y: number; heading: number; agl: number }, ground: HeightAt): CraftFrame {
+  return { x: c.x, y: c.y, heading: c.heading, base: aircraftBase(c.x, c.y, c.heading, c.agl, ground) };
+}
 
 /**
  * A point in the aircraft's own axes and units (x to the nose, +y its left, z up from the skids) on the map: the
@@ -94,10 +100,34 @@ export const TITAN_SHOT = {
  */
 export function boardStepAt(lx: number, ly: number): number {
   const D = BOARD_STEP;
-  if (lx < D.door[0] - D.reach || lx > D.door[1] + D.reach || ly < 0) return 0;
-  const k = smooth((D.out - ly) / (D.out - D.skid));
+  const k = boardStepOn(lx, ly);
+  if (k <= 0) return 0;
   const up = smooth((D.skid - ly) / (D.skid - D.in));
   return k * D.skidTop + up * (D.floor - D.skidTop);
+}
+
+/**
+ * How far onto the aircraft someone at (lx, ly) in its axes is, by the door: 0 out on the snow, 1 on the skid and in
+ * from it. Out there they stand on the snow under them; from the skid in, on the aircraft (see WorldScene.boardStep).
+ */
+export function boardStepOn(lx: number, ly: number): number {
+  const D = BOARD_STEP;
+  if (lx < D.door[0] - D.reach || lx > D.door[1] + D.reach || ly < 0) return 0;
+  return smooth((D.out - ly) / (D.out - D.skid));
+}
+
+/**
+ * How far over the snow under them someone at (x, y) on the map stands, climbing in or out at the door of the
+ * aircraft `c` down on the snow (0 with it in the air): on the snow out there, up on the skid as they cross it, and
+ * up to the cabin floor in the doorway; the skid and the floor where the hull is drawn standing (craftFrame), on the
+ * highest snow under its skids, not on the snow under them.
+ */
+export function boardStepHeight(c: { x: number; y: number; heading: number; agl: number }, x: number, y: number, ground: HeightAt): number {
+  if (c.agl > 1) return 0;
+  const at = craftLocal(c, x, y);
+  const on = boardStepOn(at.x, at.y);
+  if (on <= 0) return 0;
+  return on * (craftFrame(c, ground).base - ground(x, y)) + boardStepAt(at.x, at.y) * CRAFT.size;
 }
 
 /** The door on the left and the step up to it: see boardStepAt. */

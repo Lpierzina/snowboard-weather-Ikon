@@ -1339,8 +1339,9 @@ export class CabLook {
 /** Where a Heli-Drop trip is, as its camera sees it. */
 export type HeliShotStage = 'pad' | 'boarding' | 'aboard' | 'snow';
 
-export function heliShotOf(hd: Pick<HeliDropState, 'leadAboard' | 'stage' | 'region'>): HeliShotStage {
-  if (hd.leadAboard) return 'aboard';
+export function heliShotOf(hd: Pick<HeliDropState, 'leadAboard' | 'stage' | 'region' | 'titan'>): HeliShotStage {
+  // On Titan Mountain the aircraft's shot stays up while the party gets out at the pad, until all are clear of it.
+  if (hd.leadAboard || (!!hd.titan && hd.stage === 'drop')) return 'aboard';
   if (hd.stage === 'helipad') return 'pad';
   if (hd.stage === 'flight-out' && hd.region === 'resort') return 'boarding';
   return 'snow';
