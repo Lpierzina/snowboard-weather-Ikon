@@ -18,6 +18,7 @@ import {
 import { AIRCRAFT_CABIN } from '../src/game/chase/aircraft';
 import { BOARD_STEP, boardStepAt, craftLocal } from '../src/game/chase/titan-shot';
 import { DT, expectOk, stepFor } from './heli-drive';
+import { heliShotOf } from '../src/app/camera';
 import { FUEL } from '../src/sim/heli-drop-plan';
 import { TOMAS } from '../src/sim/heli-tomas';
 import type { App } from '../src/app/app';
@@ -323,6 +324,23 @@ describe('Titan Mountain: the day', () => {
     expect(titanOrbit(hd)).toBe(false);
     // Nowhere else: the Wild Mountain's flights keep their own shots.
     expect(titanOrbit({ region: 'wild', stage: 'flight-out', heli: { phase: 'cruise' }, titan: null })).toBe(false);
+  });
+
+  it('getting out at the pad is watched on the aircraft’s own shot, until all are clear of it and the run is on', () => {
+    const sim = toBoard();
+    const hd = sim.hd;
+    expectOk(sim.chooseTitanPad('west-shoulder-lz'), 'pad');
+    const seen: string[] = [];
+    let outAboard = 0;
+    expect(stepFor(sim, 200, () => {
+      const stage = heliShotOf(hd);
+      if (seen[seen.length - 1] !== stage) seen.push(stage);
+      // The Lead out of the door and walking clear of it, and still the aircraft's shot.
+      if (hd.stage === 'drop' && !hd.leadAboard && stage === 'aboard') outAboard += 1;
+      return hd.stage === 'descent';
+    })).toBe(true);
+    expect(seen).toEqual(['aboard', 'snow']);
+    expect(outAboard).toBeGreaterThan(0);
   });
 
   it('on a top pad the group stands a moment while the camera looks round at the face, then the run is on; Skip cuts it short', () => {

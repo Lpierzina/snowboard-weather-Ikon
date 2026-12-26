@@ -1283,6 +1283,14 @@ export class WorldScene extends Phaser.Scene {
     return r ? { id: r.id, kind: r.kind, what: r.what, shot: r.shot, t: r.t, length: r.length, tape: this.tape.length } : null;
   }
 
+  /**
+   * The flight camera in the front seat, looking out past Kai: as picked, while the one played rides in the cabin. Once
+   * out of it (on Titan the aircraft's shot stays up while the party gets out at the pad) the shot is from outside.
+   */
+  private frontSeat(hd: HeliDropState, s: MissionState): boolean {
+    return hd.camera === 'cabin' && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie'));
+  }
+
   /** Whether the follow camera is what the player should be seeing now. Anywhere it is not, the field view follows her from above. */
   private chaseWanted(s: MissionState): 'lead' | 'moxie' | 'cat' | 'heli' | 'titan' | 'replay' | null {
     const m = s.moxie;
@@ -1297,8 +1305,10 @@ export class WorldScene extends Phaser.Scene {
     // Aboard the helicopter nobody is on the snow: the 3D camera rides with the aircraft, outside it or in the front
     // seat, as the flight camera says. The tactical flight camera is the field view following it from above, and so
     // is the moment between the two mountains, while the aircraft is on neither.
+    // On Titan the party getting out at the pad is watched on the aircraft's own shot until all are clear of it: the
+    // Lead walks out of the door, and a camera behind the Lead would start out on the far side of the hull.
     const hd = this.app.heli?.hd;
-    if (hd && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie'))) {
+    if (hd && (hd.leadAboard || (hd.moxieAboard && s.control.owner === 'moxie') || (!!hd.titan && hd.stage === 'drop'))) {
       return this.app.view === 'field' && hd.camera !== 'tactical' && drawnCraft(hd.heli, hd.region) ? 'heli' : null;
     }
     if (this.app.view !== 'field' || s.phase === 'briefing' || s.phase === 'debrief') return null;
@@ -1582,7 +1592,7 @@ export class WorldScene extends Phaser.Scene {
       const peak = hd.stage !== 'flight-out' || orbit ? null : hd.region === 'wild' ? LANDING_ZONES['summit-lz'].pos : hd.region === 'titan' ? TITAN_PADS['titan-summit-lz'].pos : null;
       this.heliShot.step({
         dt: s.paused ? 0 : dt,
-        mode: hd.camera === 'cabin' ? 'cabin' : 'exterior',
+        mode: this.frontSeat(hd, s) ? 'cabin' : 'exterior',
         x: craft.x, y: craft.y, heading: craft.heading, agl: craft.agl,
         ground: chase.ground,
         peak,
@@ -2094,7 +2104,7 @@ export class WorldScene extends Phaser.Scene {
       const e = this.flightEase;
       flownPose.x = e.x; flownPose.y = e.y; flownPose.heading = e.heading; flownPose.agl = e.agl;
       // Riding in its cabin, looking forward past Kai: its inside drawn, and the windscreen open to look out through.
-      if (hdNow?.camera === 'cabin') {
+      if (hdNow && this.frontSeat(hdNow, s)) {
         flownPose.interior = true;
         flownPose.cockpit = true;
       }
