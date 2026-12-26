@@ -3,7 +3,7 @@
 // run off the lodge or the top again. Everything here is played through the sim, as a player plays it.
 import { describe, expect, it } from 'vitest';
 import { closestPointOnPolyline, dist, normalize, pointAlong, polylineLength, sub } from '../src/sim/geometry';
-import { HeliDropSim, trickSpeed } from '../src/sim/heli-drop';
+import { HELI, HeliDropSim, overTrees, trickSpeed } from '../src/sim/heli-drop';
 import { featureAhead, featureById, jumpKey } from '../src/sim/natural-features';
 import { withRegion } from '../src/sim/region';
 import { headingVec, type RideState } from '../src/sim/riding';
@@ -324,6 +324,51 @@ describe('Titan Mountain: the day', () => {
     expect(titanOrbit(hd)).toBe(false);
     // Nowhere else: the Wild Mountain's flights keep their own shots.
     expect(titanOrbit({ region: 'wild', stage: 'flight-out', heli: { phase: 'cruise' }, titan: null })).toBe(false);
+  });
+
+  it('from the pad board Kai is down on the pad picked inside half a minute: a brisk run in over the timber, then down onto it, with no lurch or stop on the way', () => {
+    // Each pad that is open off the board, the lodge pad among them. Stepped as the game is, a frame at a time.
+    const step = 1 / 60;
+    let flown = 0;
+    for (const pad of [...TITAN_DROP_PADS, 'lodge-lz' as const]) {
+      const sim = toBoard();
+      const h = sim.hd.heli;
+      if (sim.checkTitanPad(pad)) continue;
+      expectOk(sim.chooseTitanPad(pad), pad);
+      flown += 1;
+      const at = sim.hd.titan!.pad!;
+      const padAt = TITAN_PADS[at].pos;
+      let t = 0;
+      let fastest = 0;
+      let lurch = 0;
+      let stalled = 0;
+      let lowest = Infinity;
+      let was = h.speed;
+      let underway = false;
+      while (h.phase !== 'landed' && t < 60) {
+        sim.step(step);
+        t += step;
+        fastest = Math.max(fastest, h.speed);
+        // No faster a change of speed than it can make, save the last of it at the touchdown.
+        if ((h.phase as string) !== 'landed') lurch = Math.max(lurch, Math.abs(h.speed - was) / step);
+        was = h.speed;
+        if (h.speed > 40) underway = true;
+        // Once on its way, never held up over the country, nor low over the trees, until it settles into the pad's clearing.
+        const out = dist(h.pos, padAt);
+        if (underway && out > TITAN_DAY.padRun.short && h.speed < 5) stalled += 1;
+        if (out > TITAN_DAY.padRun.short) lowest = Math.min(lowest, h.agl - overTrees('titan', h.pos));
+      }
+      expect(h.phase, pad).toBe('landed');
+      expect(h.at, pad).toBe(pad);
+      // Down in well under half a minute (it had been 49 to 84 s at the last of a landing's crawl the whole way).
+      expect(t, pad).toBeLessThan(25);
+      expect(fastest, pad).toBeGreaterThanOrEqual(HELI.approach);
+      expect(fastest, pad).toBeLessThanOrEqual(HELI.cruise);
+      expect(lurch, pad).toBeLessThanOrEqual(HELI.accel * 1.01);
+      expect(stalled, pad).toBe(0);
+      expect(lowest, pad).toBeGreaterThan(0);
+    }
+    expect(flown).toBeGreaterThanOrEqual(4);
   });
 
   it('getting out at the pad is watched on the aircraft’s own shot, until all are clear of it and the run is on', () => {

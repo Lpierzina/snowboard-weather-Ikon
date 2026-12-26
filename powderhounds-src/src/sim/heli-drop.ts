@@ -112,6 +112,8 @@ export const HELI = {
   approach: 120,
   /** How fast it gains and sheds speed. */
   accel: 70,
+  /** The share of that it brakes at, coming in to a given speed: short of all it has, so it holds to the curve. */
+  brake: 0.8,
   /** Height above the ground it flies at, and climbs and settles at. */
   cruiseAgl: 220,
   hoverAgl: 60,
@@ -507,11 +509,19 @@ export interface HeliFreeride {
 type Leg =
   | { kind: 'spool'; hold: () => string | null }
   | { kind: 'climb'; agl: number }
-  | { kind: 'fly'; path: Vec[]; agl: number; speed: number; recon?: boolean }
+  /**
+   * On over `path` at `speed`, `agl` over the snow at the least and clear of the trees. With `end`, it is brought down
+   * to that speed by the end of the way (`FLY_THERE` short of it), on a curve it can brake to (`HELI.brake`), for a landing taken up from there
+   * at the speed it comes in at; without, it brakes as it can for a hover or a turn there.
+   */
+  | { kind: 'fly'; path: Vec[]; agl: number; speed: number; recon?: boolean; end?: number }
   | { kind: 'transit'; to: RegionId; entry: Vec; heading: number; seconds?: number }
   | { kind: 'hover'; why: 'dialogue' | 'route' | 'weather'; until: () => boolean; hold?: () => string | null }
   | { kind: 'land'; at: PadId; hold: () => string | null }
   | { kind: 'spindown' };
+
+/** How near a point of its way the aircraft is at it, flying on. */
+const FLY_THERE = 2;
 
 const SEAT_OFFSETS: readonly Vec[] = [
   { x: 2, y: -5 },
@@ -1738,7 +1748,7 @@ export class HeliDropSim extends MissionSim {
         const target = leg.path[0];
         const gap = dist(h.pos, target);
         const final = leg.path.length === 1;
-        const want = final ? Math.min(leg.speed, Math.sqrt(2 * HELI.accel * gap) + 8) : leg.speed;
+        const want = !final ? leg.speed : leg.end !== undefined ? Math.min(leg.speed, Math.sqrt(leg.end * leg.end + 2 * HELI.accel * HELI.brake * Math.max(0, gap - FLY_THERE))) : Math.min(leg.speed, Math.sqrt(2 * HELI.accel * gap) + 8);
         h.speed += clamp(want - h.speed, -HELI.accel * dt, HELI.accel * dt);
         // Clear of the trees along its way: it climbs for what is coming, and goes no further than it is clear.
         const C = HELI.canopy;
@@ -1762,7 +1772,7 @@ export class HeliDropSim extends MissionSim {
           while (turn < -Math.PI) turn += Math.PI * 2;
           h.heading += clamp(turn, -1.6 * dt, 1.6 * dt);
         }
-        if (dist(h.pos, target) < 2) {
+        if (dist(h.pos, target) < FLY_THERE) {
           leg.path.shift();
           if (!leg.path.length) {
             this.legs.shift();
@@ -3761,6 +3771,14 @@ export class HeliDropSim extends MissionSim {
     this.say('Tomas', (this.titanLine as TitanLine).says, 'info');
     this.say('Kai', `${pad.name}. Setting down.`, 'info');
     this.log('crew', `Run ${t.run} on Titan Mountain: ${pad.name}, then ${t.lineName}.`);
+    // Off the hover and across to it at a brisk run over the timber, not the crawl of the last of a landing the whole
+    // way (well over a minute to the far pads): to just short of it, then down onto it as onto any pad.
+    const A = TITAN_DAY.padRun;
+    const at = this.padPos(id);
+    const from = hd.heli.pos;
+    hd.heli.dest = pad.name;
+    // In at the speed the landing takes it up at from there (`min(30, gap)`), so there is no lurch at the change.
+    if (dist(from, at) > A.short + 1) this.plan({ kind: 'fly', path: [add(at, scale(normalize(sub(from, at)), A.short))], agl: HELI.hoverAgl * 2, speed: A.speed, end: A.short + FLY_THERE / 2 });
     this.plan({ kind: 'land', at: id, hold: () => titanPadHold(this.skyNow('titan'), id) });
     return OK;
   }

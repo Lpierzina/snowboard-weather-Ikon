@@ -23,8 +23,8 @@ export const TITAN_DAY = {
   dawn: 6.35,
   hoursPerSecond: 1 / 300,
   /**
-   * Kai's fuel for another lift (up from the foot, the board, the drop and down again: 53 as measured, with some over)
-   * or the shorter one up from the lodge pad (42 measured), and for the flight home from the foot: a lift is flown only
+   * Kai's fuel for another lift (up from the foot, the board, the drop and down again: 42 to 45 as measured, with some
+   * over) or the shorter one up from the lodge pad (32 to 33 measured), and for the flight home from the foot: a lift is flown only
    * with it and the flight home and the reserve left after them. Short of that, he goes to refuel. Tanks fit for a lift
    * from the foot are still fit for one from the lodge after the hop up to it.
    */
@@ -100,6 +100,11 @@ export const TITAN_DAY = {
   /** Her flat-out run back to the Lead at the foot, and how far off she comes down the line the run was skied. */
   runBack: 245,
   runPath: 600,
+  /**
+   * Kai's run in from the hover over the face to the pad picked: at this speed (a brisk approach, under the cruise),
+   * to `short` short of it, then down onto it as onto any pad.
+   */
+  padRun: { speed: 170, short: 22 },
   /** Over the snow at the foot to the aircraft the party skates, not walks (and waits its turn at TITAN_DOORWAY.queue). */
   skate: 64,
   /** Her run, coming in to the aircraft beside the Lead: not the flat-out dash that carries her across a valley. */
